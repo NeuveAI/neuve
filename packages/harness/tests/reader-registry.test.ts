@@ -910,26 +910,100 @@ const canDropKey = (schema: z.core.$ZodType) =>
     schema.def.catchall instanceof z.ZodNever) ||
   schema instanceof z.ZodRecord;
 
+const constrainsBranch = (source: z.core.$ZodType, other: z.core.$ZodType) => {
+  const seen = new Map<z.core.$ZodType, ReadonlyArray<z.core.$ZodType>[]>();
+  const visit = (
+    branches: ReadonlyArray<z.core.$ZodType>,
+    constraint: z.core.$ZodType,
+  ): boolean => {
+    const checked = seen.get(constraint) ?? [];
+    if (
+      checked.some(
+        (prior) =>
+          prior.length === branches.length &&
+          prior.every((branch, index) => branch === branches[index]),
+      )
+    )
+      return false;
+    checked.push(branches);
+    seen.set(constraint, checked);
+    if (
+      constraint instanceof z.ZodUnion ||
+      constraint instanceof z.ZodIntersection
+    )
+      return schemaEdges(constraint).some((side) => visit(branches, side));
+    if ("unwrap" in constraint && typeof constraint.unwrap === "function")
+      return visit(branches, constraint.unwrap());
+    if (branches.length === 1) {
+      const [schema] = branches;
+      if (schema instanceof z.ZodUnion)
+        return (
+          (someSchema(schema, canDropKey) &&
+            visit(schema.options, constraint)) ||
+          schema.options.some((branch) => visit([branch], constraint))
+        );
+      if (schema instanceof z.ZodIntersection)
+        return schemaEdges(schema).some((side) => visit([side], constraint));
+      if (schema && "unwrap" in schema && typeof schema.unwrap === "function")
+        return visit([schema.unwrap()], constraint);
+    }
+    if (
+      constraint instanceof z.ZodArray &&
+      branches.every((branch) => branch instanceof z.ZodArray)
+    )
+      return visit(
+        branches.map((branch) => branch.element),
+        constraint.element,
+      );
+    if (
+      constraint instanceof z.ZodRecord &&
+      branches.every((branch) => branch instanceof z.ZodRecord)
+    )
+      return visit(
+        branches.map((branch) => branch.valueType),
+        constraint.valueType,
+      );
+    if (
+      !(constraint instanceof z.ZodObject) ||
+      !branches.every((branch) => branch instanceof z.ZodObject)
+    )
+      return false;
+    const keys = new Set(Object.keys(constraint.shape));
+    if (constraint.def.catchall instanceof z.ZodNever && branches.length > 1)
+      for (const branch of branches)
+        for (const key of Object.keys(branch.shape)) keys.add(key);
+    return [...keys].some((key) => {
+      const fields = branches.flatMap((branch) =>
+        Object.hasOwn(branch.shape, key) ? [branch.shape[key]!] : [],
+      );
+      return (
+        fields.length > 0 &&
+        (fields.length < branches.length ||
+          (Object.hasOwn(constraint.shape, key) &&
+            visit(fields, constraint.shape[key]!)))
+      );
+    });
+  };
+  return visit([source], other);
+};
+
 const hasCoupledBranch = (root: z.core.$ZodType) =>
   someSchema(root, (schema) => {
-    const hasOutsideCheck =
-      schema instanceof z.ZodIntersection ||
-      (schema instanceof z.ZodPipe &&
-        !(schema instanceof z.ZodCodec) &&
-        !transformingInput(schema.in)) ||
-      schema._zod.def.checks?.some(
-        (check) => check._zod.def.check === "custom",
+    if (schema instanceof z.ZodIntersection)
+      return (
+        constrainsBranch(schema.def.left, schema.def.right) ||
+        constrainsBranch(schema.def.right, schema.def.left)
       );
-    return (
-      !!hasOutsideCheck &&
-      schemaEdges(schema).some((child) =>
-        someSchema(
-          child,
-          (nested) =>
-            nested instanceof z.ZodUnion && someSchema(nested, canDropKey),
-        ),
-      )
-    );
+    if (
+      schema instanceof z.ZodPipe &&
+      !(schema instanceof z.ZodCodec) &&
+      !transformingInput(schema.in)
+    )
+      return (
+        constrainsBranch(schema.in, schema.out) ||
+        constrainsBranch(schema.out, schema.in)
+      );
+    return false;
   });
 
 const audit = (
@@ -1022,13 +1096,27 @@ const audit = (
   for (const child of schemaEdges(schema)) audit(child, name, seen);
 };
 
-test("the registry flags outside checks over a union reachable on retry", () => {
+test("the registry flags operands that constrain fields that differ across branches", () => {
   const a = z.strictObject({ a: z.number() });
   const b = z.strictObject({ b: z.number() });
   const choice = z.union([a, b]);
-  expect(hasCoupledBranch(z.array(choice).refine(() => true))).toBe(true);
   expect(hasCoupledBranch(z.intersection(choice, b))).toBe(true);
   expect(hasCoupledBranch(choice.pipe(b))).toBe(true);
+  expect(
+    hasCoupledBranch(z.object({ item: choice }).pipe(z.object({ item: b }))),
+  ).toBe(true);
+  expect(hasCoupledBranch(z.intersection(z.object({ item: choice }), b))).toBe(
+    false,
+  );
+  const shared = z.union([
+    a.extend({ common: z.number() }),
+    b.extend({ common: z.number() }),
+  ]);
+  expect(
+    hasCoupledBranch(z.intersection(shared, z.object({ common: z.number() }))),
+  ).toBe(false);
+  expect(hasCoupledBranch(z.array(choice).refine(() => true))).toBe(false);
+  expect(hasCoupledBranch(z.array(choice).superRefine(() => {}))).toBe(false);
   expect(hasCoupledBranch(choice.refine(() => true))).toBe(false);
 });
 

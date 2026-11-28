@@ -34,6 +34,7 @@ type UnionBranch = {
   readonly union: z.ZodUnion;
   readonly input: unknown;
   readonly schema: z.core.$ZodType;
+  readonly hasChoice: boolean;
 };
 type Branch =
   | UnionBranch
@@ -507,8 +508,10 @@ const unchanged = (value: unknown): Copy => ({
   refusals: [],
 });
 
-const hasUnionChoice = (copy: Copy) =>
-  copy.branches.some((branch) => branch.kind === "union");
+const isUnionChoice = (
+  branch: Branch,
+): branch is UnionBranch & { readonly hasChoice: true } =>
+  branch.kind === "union" && branch.hasChoice;
 
 const rejectsUnionChoice = (
   issues: ReadonlyArray<z.core.$ZodIssue>,
@@ -517,7 +520,7 @@ const rejectsUnionChoice = (
 ) => {
   const paths = emptyPath();
   for (const branch of branches)
-    if (branch.kind === "union")
+    if (isUnionChoice(branch))
       addPath(
         paths,
         branch.steps.slice(depth).map((step) => step.key),
@@ -583,7 +586,7 @@ function copyOccurrence(
     schema._zod.def.checks?.some(
       (check) => check._zod.def.check === "custom",
     ) &&
-    hasUnionChoice(copy) &&
+    copy.branches.some(isUnionChoice) &&
     !copy.refusals.length &&
     rejectedByOwnCheck(schema, copy.value)
       ? { ...copy, refusals: [coupled] }
@@ -612,11 +615,21 @@ function copyOccurrence(
   if (schema instanceof z.ZodUnion) {
     if (z.core.safeParse(schema, input).success) return unchanged(input);
     const refusals: RefusedShape[] = [];
-    for (const option of schema.options) {
+    let accepted = 0;
+    const localCandidate = (option: z.core.$ZodType) => {
       const candidate = walk(option, input, [...aliases, schema]);
       refusals.push(...candidate.refusals);
-      if (!z.core.safeParse(option, candidate.value).success) continue;
+      return z.core.safeParse(option, candidate.value).success
+        ? candidate
+        : undefined;
+    };
+    for (const [index, option] of schema.options.entries()) {
+      const candidate = localCandidate(option);
+      if (!candidate) continue;
+      accepted++;
       if (z.core.safeParse(schema, candidate.value).success) {
+        const hasChoice =
+          accepted > 1 || schema.options.slice(index + 1).some(localCandidate);
         return {
           ...candidate,
           branches: [
@@ -628,11 +641,12 @@ function copyOccurrence(
               union: schema,
               input,
               schema: option,
+              hasChoice,
             },
           ],
         };
       }
-      if (hasUnionChoice(candidate)) refusals.push(coupled);
+      if (candidate.branches.some(isUnionChoice)) refusals.push(coupled);
     }
     return { ...unchanged(input), refusals };
   }
@@ -710,7 +724,7 @@ function copyOccurrence(
     const copy = { value, drops, branches, refusals };
     if (
       !refusals.length &&
-      hasUnionChoice(copy) &&
+      branches.some(isUnionChoice) &&
       (!pipe || parsed?.success)
     ) {
       const checked = z.core.safeParse(schema, value);

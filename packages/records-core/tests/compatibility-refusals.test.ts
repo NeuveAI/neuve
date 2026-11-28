@@ -5,6 +5,7 @@ import {
   registerCompatibilityRefusals,
   safeRead,
 } from "@neuve/records-schema";
+import { ContractState } from "../../harness/src/pi/stages/contract-schema.ts";
 
 // The owner's refusal boundary preserves the strict result and never repairs known corruption.
 test("a parent refinement cannot choose branches for shared or distinct union inputs", () => {
@@ -124,6 +125,73 @@ test("a malformed sibling remains an ordinary parse failure", () => {
     const read = safeRead(schema, stored, { notice: false });
     expect(read.success).toBe(false);
     expect(read).not.toHaveProperty("refusals");
+  }
+});
+
+test("a contract outcome missing its resume point remains a validation failure", () => {
+  const outcome = {
+    status: "failed",
+    disposition: "reusable",
+    failure: { _tag: "TurnFailed", account: "a", reason: "protocol-error" },
+    retry: { kind: "protocol", continuation: "resume" },
+  };
+  const event = {
+    type: "turn.finished",
+    turnId: "t",
+    at: "2026-01-01T00:00:00Z",
+    outcome: { ...outcome, future: true },
+  };
+  const state = {
+    contextKey: "",
+    agent: "",
+    stage: "frame",
+    kind: "frame",
+    account: "a",
+    continuation: { runtime: "claude-code", key: "a" },
+    startedAt: 0,
+    system: "",
+    outputSchema: {},
+    declarations: [],
+    model: { id: "", effort: "low" },
+    native: null,
+    rounds: [],
+    events: [event],
+    calls: {},
+    toolState: null,
+    reminder: false,
+    endedMessages: [],
+  };
+  const captures: unknown[] = [];
+  const stop = registerCompatibilityRefusals((shape) => {
+    captures.push(shape);
+    return true;
+  });
+  try {
+    const strict = ContractState.safeParse(state);
+    const read = safeRead(ContractState, state, { notice: false });
+    expect(read.success).toBe(false);
+    if (strict.success || read.success)
+      throw new Error("Expected validation failure");
+    expect(read.error.issues).toEqual(strict.error.issues);
+    expect(read).not.toHaveProperty("refusals");
+    expect(captures).toEqual([]);
+
+    const repaired = safeRead(
+      ContractState,
+      { ...state, events: [{ ...event, resumePoint: "r" }] },
+      { notice: false },
+    );
+    expect(repaired).toMatchObject({
+      success: true,
+      droppedPaths: [["events", 0, "outcome", "future"]],
+    });
+    if (!repaired.success) throw repaired.error;
+    expect<unknown>(repaired.data.events).toEqual([
+      { ...event, outcome, resumePoint: "r" },
+    ]);
+    expect(captures).toEqual([]);
+  } finally {
+    stop();
   }
 });
 
