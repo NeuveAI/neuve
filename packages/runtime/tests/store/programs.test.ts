@@ -8,17 +8,16 @@ import { AccountStore, scratch } from "./fixtures.ts";
 
 const codex = AccountName.parse("codex");
 
-// Reason: a built-in account has no record, so the program path a person sets for it is kept in a
-// file of its own; it must persist privately, be read back, and be forgotten without leaving a file.
-test("the program path set for an account is kept privately, read back and forgotten", () => {
+// The path shared by Codex accounts persists privately and can be forgotten.
+test("the Codex program path is kept privately, read back and forgotten", () => {
   const { home, close } = scratch();
   try {
-    expect(AccountStore.programPath(home, codex)).toBeUndefined();
-    AccountStore.setProgramPath(home, codex, "/opt/codex/bin/codex");
-    expect(AccountStore.programPath(home, codex)).toBe("/opt/codex/bin/codex");
+    expect(AccountStore.programPath(home)).toBeUndefined();
+    AccountStore.setProgramPath(home, "/opt/codex/bin/codex");
+    expect(AccountStore.programPath(home)).toBe("/opt/codex/bin/codex");
     expect(statSync(AccountStore.programsPath(home)).mode & 0o777).toBe(0o600);
-    AccountStore.setProgramPath(home, codex, undefined);
-    expect(AccountStore.programPath(home, codex)).toBeUndefined();
+    AccountStore.setProgramPath(home, undefined);
+    expect(AccountStore.programPath(home)).toBeUndefined();
     expect(() => statSync(AccountStore.programsPath(home))).toThrow();
   } finally {
     close();
@@ -29,9 +28,7 @@ test("the program path set for an account is kept privately, read back and forgo
 test("a program file that is not Neuve's is refused, and a relative path is never kept", () => {
   const { home, close } = scratch();
   try {
-    expect(() =>
-      AccountStore.setProgramPath(home, codex, "relative/codex"),
-    ).toThrow();
+    expect(() => AccountStore.setProgramPath(home, "relative/codex")).toThrow();
     const path = AccountStore.programsPath(home);
     privateDirectory(home, join(path, ".."));
     writeFileSync(
@@ -41,7 +38,7 @@ test("a program file that is not Neuve's is refused, and a relative path is neve
         mode: 0o600,
       },
     );
-    expect(() => AccountStore.programPath(home, codex)).toThrow();
+    expect(() => AccountStore.programPath(home)).toThrow();
     expect(readFileSync(path, "utf8")).toContain('"x"');
   } finally {
     close();

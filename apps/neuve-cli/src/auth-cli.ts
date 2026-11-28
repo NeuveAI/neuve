@@ -64,11 +64,11 @@ export const AUTH_HELP = `Usage:
               Sign in using the account's own command. --print only shows the command.
   neuve auth lease <account>  Write the account's ChatGPT access token to a pipe for Codex.
   neuve auth program <account> [<path> | --find | --unset]
-              Set the program an account runs on, such as the Codex the codex account uses,
-              then check it. Once set, only that program is used. --find looks once for Codex,
+              Set the program all Codex accounts run, then check the named account.
+              Once set, only that program is used. --find looks once for Codex,
               on the PATH and, on macOS, in the installed apps, says what it asked and why each
               was skipped, and stores the first that answers as Codex. --unset forgets the path,
-              and the account uses the codex the PATH resolves to.
+              and Codex accounts use the codex the PATH resolves to.
   neuve auth remove <account> [--force]
               Stop use, sign out, then remove the sign-in. --force allows removal when
               Claude Code is missing; its sign-in may remain in the Keychain.
@@ -187,9 +187,9 @@ export interface CodexLook {
   readonly lines: ReadonlyArray<string>;
   /** Programs named `codex` on the PATH that did not answer as Codex. */
   readonly strangers: ReadonlyArray<string>;
-  /** The path stored for the account, when it no longer answers as Codex. */
+  /** The path stored for Codex, when it no longer answers as Codex. */
   readonly stale?: string;
-  /** In `find`: the path stored as the account's program, and the account's checked status. */
+  /** In `find`: the path stored for Codex, and the account's checked status. */
   readonly stored?: { readonly path: string; readonly account: AccountStatus };
 }
 
@@ -250,17 +250,17 @@ const lookOf = (
 });
 
 /**
- * Looking for the codex account's program. `find` is `neuve auth program codex --find`, which
+ * Looking for the Codex program. `find` is `neuve auth program codex --find`, which
  * setup also runs: the path already set, every `codex` on the PATH, then (on macOS) OpenAI's
  * apps, each started once as its app server to ask its version; the first that answers as Codex
- * is stored as the account's program and the account is checked. `check` is doctor's: only what
+ * is stored as the Codex program and the account is checked. `check` is doctor's: only what
  * run time would start, the stored path or else the PATH's one `codex`, asked its version, and
  * nothing stored.
  */
 export const lookForCodex = async (
   mode: "find" | "check",
   options: AuthCliOptions & {
-    /** The account whose program is looked for; the built-in `codex` by default. */
+    /** The account checked after discovery; the built-in `codex` by default. */
     readonly account?: string;
     readonly environment?: Readonly<Record<string, string | undefined>>;
   } = {},
@@ -279,7 +279,7 @@ export const lookForCodex = async (
         find({
           home,
           environment,
-          setting: AccountStore.programPath(home, name),
+          setting: AccountStore.programPath(home),
           scan: false,
         }).pipe(Effect.provide(personLogs)),
       ),
@@ -310,7 +310,7 @@ const findAndStore = (
       home,
       environment,
       codexHome: yield* prepareCodexHome(home, account),
-      setting: AccountStore.programPath(home, name),
+      setting: AccountStore.programPath(home),
     });
     const look = lookOf(found, true);
     if (found.found === undefined)
@@ -320,7 +320,7 @@ const findAndStore = (
       } satisfies CodexLook;
     const path = found.found.candidate.path;
     yield* Effect.try({
-      try: () => AccountStore.setProgramPath(home, name, path),
+      try: () => AccountStore.setProgramPath(home, path),
       catch: (error) =>
         error instanceof AccountStore.StoreError
           ? error
@@ -387,7 +387,7 @@ const PROGRAM_FOUND: Record<
   NonNullable<AccountStatus["program"]>["found"],
   string
 > = {
-  set: "the path set for this account",
+  set: "the path set for Codex",
   path: "found on the PATH",
   app: "found in an installed app",
 };
@@ -518,7 +518,7 @@ const runAccountCommand = async (
               ...(look.stored === undefined
                 ? []
                 : [
-                    `Stored ${look.stored.path} as ${name.data}'s program.`,
+                    `Stored ${look.stored.path} as the Codex program.`,
                     accountDescription(look.stored.account),
                   ]),
             ].join("\n"),
@@ -529,7 +529,6 @@ const runAccountCommand = async (
           try: () =>
             AccountStore.setProgramPath(
               home,
-              name.data,
               given === undefined ? undefined : resolvePath(given),
             ),
           catch: (error) =>

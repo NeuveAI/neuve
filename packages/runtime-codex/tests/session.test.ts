@@ -219,19 +219,29 @@ test("an expired Neuve sign-in refuses a turn before it starts", async () => {
   );
 });
 
-const unauthorized = completed("failed", {
-  message: "Unauthorized",
-  codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
-});
+const neuveLogin = {
+  kind: "command",
+  command: "neuve auth login",
+  account,
+} as const;
 
-test("a new session on the same account uses the renewed sign-in", async () => {
+const retryRefusal = (fake: ReturnType<typeof codex>, status: 401 | 403) =>
+  fake.send("error", {
+    threadId: "thread-1",
+    turnId: "codex-turn",
+    willRetry: true,
+    error: {
+      message: "Reconnecting",
+      codexErrorInfo: {
+        responseStreamDisconnected: { httpStatusCode: status },
+      },
+    },
+  });
+
+// The retry must see the renewed sign-in before Codex reports completion of this turn.
+test("the first retrying 401 renews the sign-in and the same turn completes", async () => {
   const fake = codex();
   let token = "stored-token";
-  const checkSignIn: CodexSignInCheck = (rejected) =>
-    Effect.sync(() => {
-      if (rejected === token) token = "renewed-token";
-      return token;
-    });
   await run(
     fake,
     (session, read) =>
@@ -241,79 +251,18 @@ test("a new session on the same account uses the renewed sign-in", async () => {
         expect(
           JSON.stringify({ args: process.args, env: process.env }),
         ).not.toContain(token);
-        fake.send("error", {
-          threadId: "thread-1",
-          turnId: "codex-turn",
-          willRetry: true,
-          error: {
-            message: "Reconnecting",
-            codexErrorInfo: {
-              responseStreamDisconnected: { httpStatusCode: 401 },
-            },
-          },
-        });
+        retryRefusal(fake, 401);
         expect(yield* read.next("retry")).toMatchObject({
           turnId: "turn",
           attempt: 1,
         });
-        fake.send("turn/completed", unauthorized);
+        expect(token).toBe("renewed-token");
+        fake.send("turn/completed", completed("completed"));
         expect(yield* read.next("turn.finished")).toMatchObject({
-          outcome: {
-            status: "failed",
-            disposition: "reusable",
-            failure: {
-              _tag: "TurnFailed",
-              account,
-              reason: "provider-failed",
-            },
-          },
-        });
-        expect(fake.current()).toBe(process);
-      }),
-    { checkSignIn },
-  );
-
-  const next = codex();
-  await run(
-    next,
-    (session, read) =>
-      Effect.gen(function* () {
-        expect(token === "renewed-token").toBe(true);
-        yield* startOn(next, session, readOnly);
-        next.send("turn/completed", completed("completed"));
-        expect(yield* read.next("turn.finished")).toMatchObject({
+          turnId: "turn",
           outcome: { status: "completed" },
         });
-      }),
-    { checkSignIn },
-  );
-});
-
-test("a 401 reply to turn/start renews Neuve sign-in and ends the turn as provider-failed", async () => {
-  const fake = codex((message, process) => {
-    if (message.method !== "turn/start") return;
-    queueMicrotask(() =>
-      process.io.send({
-        id: message.id,
-        error: { code: 401, message: "Unauthorized" },
-      }),
-    );
-    return SILENT;
-  });
-  let token = "stored-token";
-  await run(
-    fake,
-    (session, read) =>
-      Effect.gen(function* () {
-        yield* startOn(fake, session, readOnly);
-        expect(yield* read.next("turn.finished")).toMatchObject({
-          outcome: {
-            status: "failed",
-            disposition: "reusable",
-            failure: { _tag: "TurnFailed", account, reason: "provider-failed" },
-          },
-        });
-        expect(token === "renewed-token").toBe(true);
+        expect(fake.current()).toBe(process);
       }),
     {
       checkSignIn: (rejected) =>
@@ -325,53 +274,148 @@ test("a 401 reply to turn/start renews Neuve sign-in and ends the turn as provid
   );
 });
 
-test("a refused renewal leaves the failed turn reusable and the next check asks for sign-in", async () => {
+for (const status of [401, 403] as const) {
+  // A second 401 or any 403 gives the sign-in command without spending another renewal.
+  test(`a refused ${status} ends with the Neuve sign-in command`, async () => {
+    const fake = codex();
+    const renewals: string[] = [];
+    await run(
+      fake,
+      (session, read) =>
+        Effect.gen(function* () {
+          yield* startOn(fake, session, readOnly);
+          retryRefusal(fake, status);
+          if (status === 401) {
+            yield* read.next("retry");
+            retryRefusal(fake, status);
+            yield* read.next("retry");
+            fake.send(
+              "turn/completed",
+              completed("failed", {
+                message: "Provider refusal text",
+                codexErrorInfo: {
+                  httpConnectionFailed: { httpStatusCode: status },
+                },
+              }),
+            );
+          }
+          expect(yield* read.next("turn.finished")).toMatchObject({
+            outcome: {
+              status: "failed",
+              disposition: status === 401 ? "reusable" : "broken",
+              failure: {
+                _tag: "AccountRejected",
+                account,
+                hint: neuveLogin,
+                reason: "other",
+              },
+            },
+          });
+          expect(renewals).toEqual(status === 401 ? ["stored-token"] : []);
+        }),
+      {
+        checkSignIn: (rejected) =>
+          Effect.sync(() => {
+            if (rejected !== undefined) renewals.push(rejected);
+            return renewals.length === 0 ? "stored-token" : "renewed-token";
+          }),
+      },
+    );
+  });
+}
+
+// A plain HTTP 401 on Codex's own login keeps main's outcome: ruling 17.19 covers Neuve's sign-in only.
+test("a terminal HTTP 401 on Codex's own login is not a refused account", async () => {
   const fake = codex();
-  const hint = {
-    kind: "command",
-    command: "neuve auth login",
-    account,
-  } as const;
-  let signedIn = true;
+  await run(fake, (session, read) =>
+    Effect.gen(function* () {
+      yield* startOn(fake, session, readOnly);
+      fake.send(
+        "turn/completed",
+        completed("failed", {
+          message: "Provider refusal text",
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
+        }),
+      );
+      expect(yield* read.next("turn.finished")).toMatchObject({
+        outcome: {
+          status: "failed",
+          disposition: "reusable",
+          failure: {
+            _tag: "TurnFailed",
+            account,
+            reason: "provider-unavailable",
+          },
+        },
+      });
+    }),
+  );
+});
+
+// A 403 must give the account's sign-in hint even if Codex ends the turn without a retry.
+test("a terminal HTTP 403 rejects the account with its sign-in command", async () => {
+  const fake = codex();
+  await run(fake, (session, read) =>
+    Effect.gen(function* () {
+      yield* startOn(fake, session, readOnly);
+      fake.send(
+        "turn/completed",
+        completed("failed", {
+          message: "Provider refusal text",
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } },
+        }),
+      );
+      expect(yield* read.next("turn.finished")).toMatchObject({
+        outcome: {
+          status: "failed",
+          disposition: "reusable",
+          failure: {
+            _tag: "AccountRejected",
+            account,
+            hint: { kind: "command", command: "codex login" },
+            reason: "other",
+          },
+        },
+      });
+    }),
+  );
+});
+
+// A rejected request with no retry cannot renew after it has already failed.
+test("a 401 reply to turn/start rejects the account without renewing", async () => {
+  const fake = codex((message, process) => {
+    if (message.method !== "turn/start") return;
+    queueMicrotask(() =>
+      process.io.send({
+        id: message.id,
+        error: { code: 401, message: "Unauthorized" },
+      }),
+    );
+    return SILENT;
+  });
   await run(
     fake,
     (session, read) =>
       Effect.gen(function* () {
         yield* startOn(fake, session, readOnly);
-        fake.send("turn/completed", unauthorized);
         expect(yield* read.next("turn.finished")).toMatchObject({
           outcome: {
             status: "failed",
             disposition: "reusable",
-            failure: { _tag: "TurnFailed", account, reason: "provider-failed" },
+            failure: {
+              _tag: "AccountRejected",
+              account,
+              hint: neuveLogin,
+              reason: "other",
+            },
           },
         });
-        yield* session.startTurn({
-          turnId: "next",
-          message: "continue",
-          workspace: readOnly,
-        });
-        expect(yield* read.next("turn.finished")).toMatchObject({
-          turnId: "next",
-          outcome: {
-            status: "failed",
-            disposition: "reusable",
-            failure: { _tag: "SignInRequired", account, hint },
-          },
-        });
-        expect(written(fake.current(), "turn/start")).toHaveLength(1);
       }),
     {
       checkSignIn: (rejected) =>
-        Effect.suspend((): ReturnType<CodexSignInCheck> => {
-          if (!signedIn)
-            return Effect.fail(new SignInRequired({ account, hint }));
-          if (rejected !== "stored-token")
-            return Effect.succeed("stored-token");
-          signedIn = false;
-          return Effect.fail(
-            new AccountRejected({ account, hint, reason: "other" }),
-          );
+        Effect.sync(() => {
+          expect(rejected).toBeUndefined();
+          return "stored-token";
         }),
     },
   );

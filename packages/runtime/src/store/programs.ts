@@ -10,35 +10,30 @@ import {
 } from "./files.ts";
 
 /**
- * The program a person set for an account with `neuve auth program`, kept beside the account
- * records so a built-in account, which has no record, can have one too. The runtime that finds a
- * program asks it first ([finding the program](../../../../process/proposals/codex-runtime.md#finding-the-program)).
+ * The Codex program set with `neuve auth program`, kept beside the account records.
+ * Codex asks it first ([finding the program](../../../../process/proposals/codex-runtime.md#finding-the-program)).
  */
 const Programs = z.strictObject({
   version: z.literal(1),
   programs: z.record(AccountName, AbsoluteFolder),
 });
+const codex = AccountName.parse("codex");
 export const programsPath = (home: string) =>
   join(neuveFolder(home), "accounts", "programs.json");
 
-export function programPath(
-  home: string,
-  name: AccountName,
-): string | undefined {
-  return readJson(home, programsPath(home), Programs)?.programs[name];
+export function programPath(home: string): string | undefined {
+  return readJson(home, programsPath(home), Programs)?.programs[codex];
 }
 
-/** Sets the account's program, or forgets it when `path` is absent. */
-export function setProgramPath(
-  home: string,
-  name: AccountName,
-  path: string | undefined,
-): void {
+/** Sets the Codex program, or forgets it when `path` is absent. */
+export function setProgramPath(home: string, path: string | undefined): void {
   if (path !== undefined && !AbsoluteFolder.safeParse(path).success)
     throw new StoreError({ message: "Set the program by its absolute path." });
-  const { [name]: _previous, ...others } =
-    readJson(home, programsPath(home), Programs)?.programs ?? {};
-  const programs = path === undefined ? others : { ...others, [name]: path };
-  if (Object.keys(programs).length === 0) unlinkIfPresent(programsPath(home));
-  else writeJson(home, programsPath(home), { version: 1, programs });
+  readJson(home, programsPath(home), Programs);
+  if (path === undefined) unlinkIfPresent(programsPath(home));
+  else
+    writeJson(home, programsPath(home), {
+      version: 1,
+      programs: { [codex]: path },
+    });
 }
