@@ -1088,7 +1088,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 				|| request.op === "release" || request.op === "terminal-input"
 				|| request.op === "terminal-resize"
 				|| (request.op === "channel"
-					&& ["watch", "info", "models", "typing"].includes(request.request.op));
+					&& ["watch", "history", "info", "models", "typing"].includes(request.request.op));
 			const handling = closing || (updating && request.op !== "update-cancel")
 				? Promise.reject(new Error("Neuve is pausing or shutting down"))
 				: dispatchGateway(socket.data, request, trace, (channel) => connection(socket.data, channel), (native) => handle(socket, native, send, id, trace), socket.data.disconnected.signal);
