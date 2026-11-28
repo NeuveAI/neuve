@@ -172,9 +172,10 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
     "--no-stack",
   );
   expect(enabled.code, enabled.stderr).toBe(0);
-  const before = await Promise.all(
-    [f.claude, f.codex].map((path) => readFile(path, "utf8")),
-  );
+  const [claudeBefore, codexBefore] = await Promise.all([
+    readFile(f.claude, "utf8"),
+    readFile(f.codex, "utf8"),
+  ]);
   const hooks = ["prepare-commit-msg", "post-rewrite", "post-commit"];
   const original = JSON.parse(await readFile(f.config, "utf8"));
   await writeFile(f.config, JSON.stringify({ ...original, gitHooks: hooks }));
@@ -185,7 +186,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
 
   const fromSource = await f.source("setup", "upgrade", "--no-skills");
   expect(fromSource.code, fromSource.stderr).toBe(0);
-  expect(await readFile(f.claude, "utf8")).toBe(before[0]);
+  expect(await readFile(f.claude, "utf8")).toBe(claudeBefore);
   const originalGitHook = await readFile(f.gitHook("post-commit"), "utf8");
   await writeFile(f.claude, "not JSON");
   const refused = await f.upgrade();
@@ -194,7 +195,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
     `${f.claude} can't be read as claude-code's hook file`,
   );
   expect(await readFile(f.claude, "utf8")).toBe("not JSON");
-  expect(await readFile(f.codex, "utf8")).toBe(before[1]);
+  expect(await readFile(f.codex, "utf8")).toBe(codexBefore);
   expect(await readFile(f.gitHook("post-commit"), "utf8")).toBe(
     originalGitHook,
   );
@@ -202,7 +203,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
     f.copy,
     "hook",
   ]);
-  await writeFile(f.claude, before[0]!);
+  await writeFile(f.claude, claudeBefore);
 
   const repaired = await f.upgrade();
   expect(repaired.code, repaired.stderr).toBe(0);
@@ -222,7 +223,10 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
     expect(await readFile(f.gitHook(name), "utf8")).toContain(
       `${binary} hook git ${name}`,
     );
-  for (const [index, path] of [f.claude, f.codex].entries()) {
+  for (const [path, written] of [
+    [f.claude, claudeBefore],
+    [f.codex, codexBefore],
+  ] as const) {
     const settings = await readFile(path, "utf8");
     expect(JSON.parse(settings).hooks.Stop[0]).toEqual(foreign);
     expect(settings).toContain(`${binary} hook`);
@@ -234,7 +238,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
       await Promise.all(
         backups.map((name) => readFile(join(dirname(path), name), "utf8")),
       ),
-    ).toContain(before[index]);
+    ).toContain(written);
   }
   expect(await readFile(f.stack, "utf8")).toBe(stack);
   expect((await stat(f.stack)).mtimeMs).toBe(past.getTime());
