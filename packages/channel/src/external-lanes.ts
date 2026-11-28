@@ -64,6 +64,13 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const base = (await git(env, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], context, { cwd: place.project })).trim();
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
+		// Work saved when the lane was removed comes back uncommitted, as it was.
+		const ref = `refs/neuve/snapshots/${branch}`;
+		const snapshot = (await git(env, ["for-each-ref", "--format=%(objectname)", ref], context, { cwd: place.project })).trim();
+		if (snapshot) {
+			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
+			await git(env, ["update-ref", "-d", ref, snapshot], context, { cwd: place.project });
+		}
 		return { path, branch, base: recorded?.base ?? base };
 	}
 	// An unrecorded branch with no matching worktree is not an interrupted creation we can prove.

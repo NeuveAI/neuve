@@ -1,11 +1,13 @@
 import {extendModels} from "./model-availability";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
+import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { available, choose, usable } from "@ace/channel/models";
 
@@ -207,23 +209,62 @@ async function disposeLanes(record: catalog.Listing, scope: "chat" | "all"): Pro
 		return [];
 	});
 	for (const { name, path, branch } of lanes) {
+		// A worktree the channel was given is the person's, never the host's to remove.
+		if (record.lane?.path === path) continue;
 		try {
 			if (scope === "chat") {
 				const owned = record.chatLanes?.[name];
-				if (!owned || record.lane?.path === path || !existsSync(path)) continue;
+				if (!owned || !existsSync(path)) continue;
 				if (!/^chat-\d+$/.test(name) || owned.path !== path || owned.branch !== `${record.prefix}/${name}`) {
 					throw new Error("The work lane does not match its host-owned location and branch");
 				}
 				if (branch !== owned.branch) throw new Error("The work lane's Git registration changed, so it was kept");
 			}
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
-			const removed = await git(record.project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
-			if (removed.status !== 0) throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
+			const visible = ["status.showUntrackedFiles=normal"];
+			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
+			if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
+			const snapshot = status.stdout.trim() && branch ? await snapshotLane(record.project, path, branch) : undefined;
+			const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
+			if (removed.status !== 0) {
+				// The work is still in the lane, so its snapshot is not needed.
+				if (snapshot) await git(record.project, ["update-ref", "-d", `refs/neuve/snapshots/${branch}`, snapshot]);
+				throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
+			}
 			if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
-			log("info", "chat.lane.removed", { channel: record.id, path, branch });
+			log("info", "chat.lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 		} catch (error) {
 			retained(path, error);
 		}
+	}
+}
+
+/**
+ * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
+ * on top of the lane's HEAD, built in a temporary index and kept at refs/neuve/snapshots/<branch>.
+ * Re-adding the lane from its branch restores it. Ignored files are not kept.
+ */
+async function snapshotLane(project: string, path: string, branch: string): Promise<string> {
+	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
+	try {
+		const index = { GIT_INDEX_FILE: join(scratch, "index") };
+		const run = async (dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) => {
+			const result = await git(dir, args, config, env);
+			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
+			return result.stdout.trim();
+		};
+		await run(path, ["read-tree", "HEAD"], [], index);
+		await run(path, ["add", "-A"], [], index);
+		const tree = await run(path, ["write-tree"], [], index);
+		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
+			["user.name=Neuve", "user.email=neuve@localhost"]);
+		const ref = `refs/neuve/snapshots/${branch}`;
+		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
+		await run(project, ["update-ref", ref, commit, ""]);
+		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
+		return commit;
+	} finally {
+		await rm(scratch, { recursive: true, force: true });
 	}
 }
 

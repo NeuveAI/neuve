@@ -34,7 +34,7 @@ let running = 0;
 const waiting: (() => void)[] = [];
 
 /** Git runs off the gateway's event loop, so a slow repository cannot stall every client. */
-export async function git(dir: string, args: GitCommand, config?: readonly string[]): Promise<Git> {
+export async function git(dir: string, args: GitCommand, config?: readonly string[], env?: Record<string, string>): Promise<Git> {
 	const command = gitArgs(args, config);
 	// A finishing call hands its slot straight to the next waiter, so the limit holds.
 	if (running < LIMIT) running++;
@@ -42,7 +42,7 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	try {
 		// Without `env`, Bun resolves `git` on the startup PATH, before the login shell's is adopted.
 		const child = Bun.spawn(["git", "-C", dir, ...command], {
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
