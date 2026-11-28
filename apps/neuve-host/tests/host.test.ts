@@ -463,7 +463,7 @@ describe("inherited Git state", () => {
 });
 
 describe("retained lane names", () => {
-	test("a deleted channel's name returns with new branches while dirty work and old branches survive", async () => {
+	test("a deleted channel's name returns with new branches while its dirty work is saved and old branches survive", async () => {
 		const at = await setup([
 			{ tool: "lane", args: { action: "start", name: "feature" }, id: "call-lane" },
 			{ text: "started" },
@@ -494,8 +494,11 @@ describe("retained lane names", () => {
 		});
 
 		expect(await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/neuve/demo/")).toBe(heads);
-		expect(await git(kept, "status", "--porcelain")).toBe("?? draft.txt");
-		expect(await readFile(join(kept, "draft.txt"), "utf8")).toBe("uncommitted\n");
+		// Deleting the channel saved the dirty lane's draft as a snapshot on its last commit, then removed it.
+		await expect(readdir(kept)).rejects.toMatchObject({ code: "ENOENT" });
+		const snapshot = "refs/neuve/snapshots/neuve/demo/work";
+		expect(await git(at.project, "rev-parse", `${snapshot}^`)).toBe(await git(at.project, "rev-parse", "refs/heads/neuve/demo/work"));
+		expect(await git(at.project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted");
 		await expect(readdir(old)).rejects.toMatchObject({ code: "ENOENT" });
 
 		await client.request({ op: "delete", channel: second.id });
