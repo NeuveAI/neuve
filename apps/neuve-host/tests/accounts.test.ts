@@ -51,6 +51,69 @@ test("a frame that is truly malformed is still refused", () => {
   expect(() => parseHostFrame('{"unrecognized":true}')).toThrow();
 });
 
+const approvalFrame = (count: number) => ({
+  id: 1,
+  event: {
+    kind: "approval-requests",
+    chat: 1,
+    requests: Array.from({ length: count }, (_, index) => ({
+      requestId: String(index),
+      callId: "call",
+      input: {},
+      asked: { kind: "unrecognised" },
+      work: "tool",
+      openedAt: index,
+      state: { kind: "closed", reason: "message", by: "fixture" },
+    })),
+  },
+});
+
+for (const count of [7, 50])
+  test(`an older app reads ${count} approval requests with newer state fields within 200 ms`, () => {
+    const frame = approvalFrame(count);
+    const key = `addedByHost${count}`;
+    const payload = JSON.stringify({
+      ...frame,
+      event: {
+        ...frame.event,
+        requests: frame.event.requests.map((request) => ({
+          ...request,
+          state: { ...request.state, [key]: true },
+        })),
+      },
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const started = performance.now();
+      const read = parseHostFrame(payload);
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(read).toEqual(frame);
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(`event.requests.[].state.${key}`)],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+test("one malformed field among 50 additive approval requests is refused within 200 ms", () => {
+  const frame = approvalFrame(50);
+  const payload = JSON.stringify({
+    ...frame,
+    event: {
+      ...frame.event,
+      requests: frame.event.requests.map((request, index) => ({
+        ...request,
+        openedAt: index === 49 ? "wrong" : request.openedAt,
+        state: { ...request.state, addedByHost: true },
+      })),
+    },
+  });
+  const started = performance.now();
+  expect(() => parseHostFrame(payload)).toThrow();
+  expect(performance.now() - started).toBeLessThan(200);
+});
+
 test("every coding and desk fixture stays a real snapshot as the contract moves", () => {
   for (const fixtures of [coding, desk])
     for (const accounts of Object.values(fixtures)) {

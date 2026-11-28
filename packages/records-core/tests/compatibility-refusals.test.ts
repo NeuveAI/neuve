@@ -7,7 +7,7 @@ import {
 } from "@neuve/records-schema";
 
 // The owner's refusal boundary preserves the strict result and never repairs known corruption.
-test("F31 diverging aliased union occurrences refuse with their schema location", () => {
+test("a parent refinement cannot choose branches for shared or distinct union inputs", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),
     z.strictObject({ b: z.number() }),
@@ -25,10 +25,7 @@ test("F31 diverging aliased union occurrences refuse with their schema location"
   const read = safeRead(schema, input);
   expect(read).toMatchObject({
     success: false,
-    refusals: [
-      { kind: "diverging-alias", path: "x" },
-      { kind: "diverging-alias", path: "y" },
-    ],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
   });
   if (read.success || strict.success) throw new Error("Expected refusal");
   expect(read.error.issues.slice(0, strict.error.issues.length)).toEqual(
@@ -37,13 +34,16 @@ test("F31 diverging aliased union occurrences refuse with their schema location"
   expect(() =>
     preserveUnknown(schema, input, { x: { a: 2 }, y: { b: 3 } }),
   ).toThrow();
-  expect(safeRead(schema, { x: { ...shared }, y: { ...shared } }).success).toBe(
-    true,
-  );
+  expect(
+    safeRead(schema, { x: { ...shared }, y: { ...shared } }),
+  ).toMatchObject({
+    success: false,
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
   expect(schema.safeParse({ x: { a: 1 }, y: { b: 2 } }).success).toBe(true);
 });
 
-test("diverging aliases in array and record entries refuse with redacted paths", () => {
+test("array and record refinements refuse coupled branches", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),
     z.strictObject({ b: z.number() }),
@@ -61,13 +61,95 @@ test("diverging aliases in array and record entries refuse with redacted paths",
     );
   expect(safeRead(arrays, [shared, shared])).toMatchObject({
     success: false,
-    refusals: [{ kind: "diverging-alias", path: "[]" }],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
   });
   expect(
     safeRead(records, { "secret-one": shared, "secret-two": shared }),
   ).toMatchObject({
     success: false,
-    refusals: [{ kind: "diverging-alias", path: "[entry]" }],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
+});
+
+test("intersection operands and pipe outputs capture a coupled branch at their occurrence", () => {
+  const a = z.strictObject({ a: z.number() });
+  const b = z.strictObject({ b: z.number() });
+  const choice = z.union([a, b]);
+  const captured: unknown[] = [];
+  const stop = registerCompatibilityRefusals((shape) => {
+    captured.push(shape);
+    return true;
+  });
+  try {
+    for (const coupled of [z.intersection(choice, b), choice.pipe(b)]) {
+      const schema = z.record(z.string(), coupled);
+      expect(safeRead(schema, { private: { b: 2 } }).success).toBe(true);
+      expect(
+        safeRead(schema, { private: { a: 1, b: 2, future: true } }),
+      ).toMatchObject({
+        success: false,
+        refusals: [{ kind: "coupled-branch", path: "[entry]" }],
+        error: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message:
+                "Corrupt record: additive retry refused coupled-branch at [entry]",
+            }),
+          ]),
+        },
+      });
+    }
+    expect(captured).toEqual([
+      { kind: "coupled-branch", path: "[entry]" },
+      { kind: "coupled-branch", path: "[entry]" },
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test("a malformed sibling remains an ordinary parse failure", () => {
+  const option = z.union([
+    z.strictObject({ a: z.number() }),
+    z.strictObject({ b: z.number() }),
+  ]);
+  const left = z.object({ choice: option });
+  const right = z.object({ malformed: z.number() });
+  const input = { choice: { a: 1, b: 2, future: true }, malformed: "wrong" };
+  const cases: ReadonlyArray<readonly [z.ZodType, unknown]> = [
+    [z.intersection(left, right), input],
+    [z.intersection(option, right), { ...input.choice, malformed: "wrong" }],
+  ];
+  for (const [schema, stored] of cases) {
+    const read = safeRead(schema, stored, { notice: false });
+    expect(read.success).toBe(false);
+    expect(read).not.toHaveProperty("refusals");
+  }
+});
+
+test("an unrelated additive repair can keep a strictly accepted codec intersection", () => {
+  const leaf = z.strictObject({ used: z.number() });
+  const codec = z.codec(z.unknown(), leaf, {
+    decode: (value) => value,
+    encode: (value) => value,
+  });
+  const schema = z.object({
+    inner: z.intersection(codec, z.strictObject({ keep: z.boolean() })),
+    other: leaf,
+  });
+  expect(
+    safeRead(
+      schema,
+      {
+        inner: { used: 1, keep: true },
+        other: { used: 2, future: true },
+      },
+      { notice: false },
+    ),
+  ).toMatchObject({
+    success: true,
+    data: { inner: { used: 1, keep: true }, other: { used: 2 } },
+    droppedPaths: [["other", "future"]],
   });
 });
 
