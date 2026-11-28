@@ -39,7 +39,7 @@ export async function offline<T>(
 			return env;
 		},
 		directory: {
-			self: { id: record.id, name: record.prefix },
+			self: catalog.channelSelf(record),
 			list: async () => [],
 			deliver: async () => {
 				throw new Error("A channel that isn't listed yet delivers nothing");

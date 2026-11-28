@@ -17,7 +17,7 @@ The native extension binding installs before harness open/recovery and attaches 
 | File | Correspondence and reason | Seam ranges against pinned source |
 | --- | --- | --- |
 | `packages/channel/package.json` | Keep original @ace package identity, native dependencies and exports. Materialize exact root catalog pins, add own adapter exports/dependencies, and pair actual source with generated declaration type exports for strict Neuve callers. The runtime dependency supplies the Zod-only approval contract. The host imports the argument helpers through `./tool-arguments`. | `@@ -4,23 +4,101 @@` |
-| `packages/channel/src/agents.ts` | Validates chat tool arguments before pi so agents see accepted fields and values. Explains how to find a destination channel and reports a child chat's failure with its model. | Changed |
+| `packages/channel/src/agents.ts` | Validates chat tool arguments before pi so agents see accepted fields and values. Explains how to find a destination channel and reports a child chat's failure with its model. Names other channels' agents by the last segment of their prefix. | Changed |
 | `packages/channel/src/browser.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/captions.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/changes.ts` | Retain two existing correctness fixes. Parse numstat using only its first two tabs so tab-containing filenames survive; parse name-status records sequentially so status-shaped filenames cannot include unrelated diffs. Actual Git regression evidence is core-lifecycle-tests.log and core-channel-tests.log. | `@@ -60,7 +60,12 @@`<br>`@@ -223,8 +228,14 @@` |
@@ -27,11 +27,11 @@ The native extension binding installs before harness open/recovery and attaches 
 | `packages/channel/src/git.ts` | Builds protected Git arguments and uses them for channel Git commands. | Changed |
 | `packages/channel/src/handoffs.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/images.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `packages/channel/src/index.ts` | Pinned upstream bytes retained. | Byte-identical |
+| `packages/channel/src/index.ts` | Also exports the channel name read from a branch prefix. | Changed |
 | `packages/channel/src/lanes.ts` | Stores work lane assignments and host ownership. Defines the lane tool arguments, refusals, base selection, and busy chat check. | Changed |
 | `packages/channel/src/log.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/messages.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `packages/channel/src/metadata.ts` | Pinned upstream bytes retained. | Byte-identical |
+| `packages/channel/src/metadata.ts` | Reads a channel's name from the last segment of its prefix, which a branch prefix setting can make two segments. | Changed |
 | `packages/channel/src/models.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/progress.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/protocol.ts` | Unknown pricing omits optional Usage.cost rather than representing an unknown price as zero. Preserve optional metadata.shared and desktop/watch compatibility. Tool-result images name only their media type. Add the read-only tool image request by chat, call and index. Add the optional watch turn count and the live event's older-history flag. | `@@ -15,7 +15,7 @@`<br>Against the channel-switch base<br>`@@ -702,0 +703 @@`<br>`@@ -822 +823,2 @@`<br>Against the recent-history base<br>`@@ -707,0 +708,2 @@`<br>`@@ -859 +861,6 @@` |

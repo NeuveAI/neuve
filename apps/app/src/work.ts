@@ -22,8 +22,11 @@ export function byBranch(channels: Listing[], user: string): Map<string, Listing
 	return found;
 }
 
-const onBranch = (item: GithubItem, channels: Map<string, Listing>) =>
-	item.head ? channels.get(item.head.split("/")[0]!) : undefined;
+/** A channel's branches are `<prefix>/<lane>`, and a lane name has no `/`. */
+export const onBranch = (item: GithubItem, channels: Map<string, Listing>) => {
+	const end = item.head?.lastIndexOf("/") ?? -1;
+	return end > 0 ? channels.get(item.head!.slice(0, end)) : undefined;
+};
 
 /**
  * Old Ace's ranking: items with a channel first, then the viewer's drafts, their other pull

@@ -12,11 +12,13 @@ import { unready } from "../src/compute";
 import { configure, bindConfiguredCatalog } from "../src/host-config";
 import { archive, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
+import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
 import { nativeHandoff } from "../src/review";
 import { setLanePreferences } from "../src/settings";
 import { startHost } from "./fixture-host";
+import { isAuthor } from "../../../packages/channel/src/room";
 import { plantNested } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
@@ -72,6 +74,10 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	const next = await assign(catalog.create(project, undefined, "fresh"));
 	const path = join(custom, next.id, "work");
 	expect(next.lane?.path).toBe(path);
+	expect(next.prefix).toBe("Agent_ops.1/fresh");
+	const self = catalog.channelSelf(next);
+	expect(self.name).toBe("fresh");
+	expect(isAuthor(`agent@${self.name}`)).toBe(true);
 	expect(git(path, "branch", "--show-current")).toBe("Agent_ops.1/fresh/work");
 	git(project, "branch", "Agent_ops.1/release/old-work");
 	expect(catalog.create(project, undefined, "release").prefix).toBe("Agent_ops.1/release-2");
@@ -92,6 +98,27 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("cleared/work");
 	await remove(next.id);
 	expect(existsSync(path)).toBe(false);
+});
+
+test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
+	const { record, project } = await local();
+	const refusal = "The branch prefix cleanup is already used by another channel. Choose a different branch prefix.";
+	catalog.claim(record.id, "renamed", true);
+	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
+	expect(lanePreferences().branchPrefix).toBe("");
+	saveLanePreferences({ branchPrefix: "cleanup" });
+	expect(() => catalog.create(project, undefined, "fresh")).toThrow(refusal);
+});
+
+test("a prefixed channel avoids existing channel names and the last segments of their prefixes", async () => {
+	const { record, project } = await local();
+	catalog.claim(record.id, "release-2", true);
+	await setLanePreferences({ branchPrefix: "old" });
+	const previous = catalog.create(project, undefined, "release-3");
+	catalog.claim(previous.id, "renamed", true);
+	await setLanePreferences({ branchPrefix: "new" });
+	git(project, "branch", "new/release/work");
+	expect(catalog.create(project, undefined, "release").prefix).toBe("new/release-4");
 });
 
 test("archive removes only host-created clean chat worktrees, retains refs/history and repeats safely", async () => {

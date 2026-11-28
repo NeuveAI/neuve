@@ -18,7 +18,7 @@ import { z } from "zod";
 
 import type { Delivery, ModelRef } from "./protocol";
 import type { Channel } from "./channel";
-import { MetadataExtension } from "./metadata";
+import { channelNameFromPrefix, MetadataExtension } from "./metadata";
 import * as room from "./room";
 import { toolArguments, toolRefusal } from "./tool-arguments";
 
@@ -104,7 +104,7 @@ export type Directory = {
 	list(context: Context): Promise<{
 		id: string;
 		name: string;
-		/** The channel's original name, which its agent's messages are authored `agent@<prefix>` by. */
+		/** The branch namespace. Its last segment identifies the channel in agent authors. */
 		prefix: string;
 		project: string;
 		summary?: string;
@@ -125,15 +125,15 @@ const messageArguments = toolArguments("message", z.strictObject({
 }, { coerce: true });
 
 /**
- * Other channels' current names, as `#name`, keyed by the author their agents' messages carry. That
- * author keeps the name a channel was created with, which nobody knows it by after a rename.
+ * Other channels' current names, as `#name`, keyed by the author their agents' messages carry.
+ * The author keeps the last segment of the channel's branch namespace across renames.
  */
 export async function senders(
 	directory: Directory,
 	context: Context,
 ): Promise<Map<string, string>> {
 	const channels = await directory.list(context);
-	return new Map(channels.map((channel) => [`agent@${channel.prefix}`, `#${channel.name}`]));
+	return new Map(channels.map((channel) => [`agent@${channelNameFromPrefix(channel.prefix)}`, `#${channel.name}`]));
 }
 
 /** Names the author of another channel's message as people see it, leaving the stored entry alone. */

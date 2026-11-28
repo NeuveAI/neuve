@@ -5,6 +5,7 @@ import { available } from "@ace/channel/models";
 import { isBranchPrefix } from "@ace/channel/git";
 import { homedir } from "node:os";
 
+import { assertBranchPrefixAvailable } from "./catalog";
 import { computeSettings } from "./compute";
 import { config } from "./config";
 import * as directory from "./directory";
@@ -309,6 +310,7 @@ export async function setLanePreferences({ lanesFolder, branchPrefix }: {
 		|| (await git(host.home, ["check-ref-format", "--branch", branchPrefix])).status !== 0)) {
 		throw new Error("Enter a valid Git branch prefix of 1 to 40 letters, digits, dots, underscores, or hyphens starting with a letter or digit");
 	}
+	if (branchPrefix) assertBranchPrefixAvailable(branchPrefix);
 	saveLanePreferences({
 		...(lanesFolder === undefined ? {} : { lanesFolder }),
 		...(branchPrefix === undefined ? {} : { branchPrefix }),

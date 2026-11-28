@@ -98,8 +98,8 @@ export type Listing = {
 	host: string;
 	name: string;
 	/**
-	 * The channel's original name, which stays unique on its host across renames. Messages its agent
-	 * sends other channels are authored `agent@<prefix>`. Older hosts omit it.
+	 * The channel's branch namespace, fixed across renames. Its last segment identifies the channel
+	 * in cross-channel agent authors. Older hosts omit it.
 	 */
 	prefix?: string;
 	summary?: string;

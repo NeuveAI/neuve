@@ -12,7 +12,7 @@ import {
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
-import { type Metadata, type ModelRef, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
+import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
 import { gitArgs } from "@ace/channel/git";
 
 import { config } from "./config";
@@ -161,10 +161,13 @@ function pick(words: string[]): string {
 	return words[randomBytes(1)[0] % words.length];
 }
 
+export function channelSelf(record: Listing) {
+	return { id: record.id, name: channelNameFromPrefix(record.prefix) };
+}
+
 /** Hidden channels keep their lane branches in the same projects, so names stay unique across all. */
-function taken(except?: string): Set<string> {
-	const others = records().filter((record) => record.id !== except);
-	return new Set(others.flatMap((record) => [record.name, record.prefix]));
+function taken(channels = records()): Set<string> {
+	return new Set(channels.flatMap((record) => [record.name, record.prefix]));
 }
 
 /** `base`, or the first of `base-2`, `base-3`, … not in `names`, within the 63-character limit. */
@@ -176,13 +179,17 @@ function unused(base: string, names: Set<string>, first = 2): string {
 	return name;
 }
 
-function lanePrefix(project: string, name: string, names: Set<string>, branchPrefix: string): string {
+export function assertBranchPrefixAvailable(branchPrefix: string, channels = records()): void {
+	if (channels.some((channel) => channel.prefix === branchPrefix)) {
+		throw new Error(`The branch prefix ${branchPrefix} is already used by another channel. Choose a different branch prefix.`);
+	}
+}
+
+function lanePrefix(project: string, name: string, branchPrefix: string, channels: Listing[], reserved: Set<string>): string {
 	const namespace = branchPrefix ? `${branchPrefix}/` : "";
-	const reserved = namespace ? new Set<string>() : names;
-	if (namespace) {
-		for (const taken of names) {
-			if (taken.startsWith(namespace)) reserved.add(taken.slice(namespace.length));
-		}
+	if (branchPrefix) {
+		assertBranchPrefixAvailable(branchPrefix, channels);
+		for (const channel of channels) reserved.add(channelNameFromPrefix(channel.prefix));
 	}
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
@@ -225,7 +232,7 @@ function exclusive<T>(work: () => T): T {
  */
 export function claim(id: string, name: string, exact: boolean): string {
 	return exclusive(() => {
-		const names = taken(id);
+		const names = taken(records().filter((record) => record.id !== id));
 		if (exact && names.has(name)) throw new Error(`A channel named ${name} already exists`);
 		const chosen = unused(name, names);
 		write({ ...read(id), name: chosen });
@@ -259,7 +266,8 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 				: "Restart ace serve: it started before Tailscale was running.",
 		);
 	}
-	const names = taken();
+	const channels = records();
+	const names = taken(channels);
 	const random = () => `${pick(WORDS[0])}-${pick(WORDS[1])}`;
 	let chosen = name ? validateName(name) : random();
 	if (name && names.has(chosen)) throw new Error(`A channel named ${chosen} already exists`);
@@ -270,7 +278,7 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 		version: 2,
 		id: randomBytes(8).toString("hex"),
 		name: chosen,
-		prefix: lanePrefix(project, chosen, names, branchPrefix),
+		prefix: lanePrefix(project, chosen, branchPrefix, channels, names),
 		named: !!name,
 		owner: user,
 		...(local ? {local: true as const} : {tailnet}),

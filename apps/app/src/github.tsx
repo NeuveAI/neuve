@@ -43,7 +43,7 @@ import { host } from "./host";
 import { githubReturnList, githubReturnQuery, type GithubReturnTarget } from "./github-return";
 import type { AppProject } from "./projects";
 import { openReviewWhenShown, reviewChannel } from "./review-destination";
-import { byBranch } from "./work";
+import { byBranch, onBranch } from "./work";
 
 const NAMES = { issues: "Issues", prs: "Pull requests" };
 const DATE = new Intl.DateTimeFormat(undefined, {
@@ -636,7 +636,7 @@ export function Github(
 		const id = reviewChannel(receipt.url);
 		const channels = host.channels.filter((value) => value.state !== "archived");
 		const channel = (id ? channels.find((value) => value.id === id) : undefined)
-			?? (item.head ? byBranch(channels, user).get(item.head.split("/")[0]!) : undefined);
+			?? onBranch(item, byBranch(channels, user));
 		if (channel && onOpenChannel) {
 			openReviewWhenShown(channel.id, path);
 			return onOpenChannel(channel);
