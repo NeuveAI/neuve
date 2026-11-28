@@ -152,6 +152,7 @@ export type AccountProbe = z.infer<typeof AccountProbe>;
 export const AccountStatus = z.strictObject({
   name: AccountName,
   kind: AccountKind,
+  builtIn: z.literal(true).optional(),
   ...AccountProbe.shape,
 });
 export type AccountStatus = z.infer<typeof AccountStatus>;

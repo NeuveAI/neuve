@@ -41,6 +41,8 @@ import {
   status,
   TOKEN_COMMAND_VARIABLE,
 } from "./openai-auth.ts";
+import { fetchModelCatalogue } from "./openai-route.ts";
+import { OPENAI_BASE_URL } from "./provider-urls.ts";
 import type { ReadinessStatuses } from "./route-provider.ts";
 import {
   piStatusRuntime,
@@ -65,6 +67,14 @@ export interface HarnessRuntimesOptions<E, R> extends PiStatusRuntimeOptions {
   readonly codex?: CodexRuntimeConfig | false;
 }
 
+const neuveSignInHint = (account: AccountName) =>
+  ({ kind: "command", command: "neuve auth login", account }) as const;
+
+const rejectAccount = (
+  account: AccountName,
+  reason: AccountRejected["reason"],
+) => new AccountRejected({ account, hint: neuveSignInHint(account), reason });
+
 export const codexRuntimeOptions = (
   home = homedir(),
   command: ReadonlyArray<string> = [],
@@ -73,13 +83,8 @@ export const codexRuntimeOptions = (
   programPath: () => AccountStore.programPath(home),
   neuveSignIn: {
     command,
-    checkSignIn: ({ name: account, credential }, rejected) => {
-      const hint = {
-        kind: "command",
-        command: "neuve auth login",
-        account,
-      } as const;
-      return Effect.tryPromise({
+    checkSignIn: ({ name: account, credential }, rejected) =>
+      Effect.tryPromise({
         try: async (signal) =>
           (
             await accessToken(
@@ -93,19 +98,20 @@ export const codexRuntimeOptions = (
           if (error instanceof OpenAiAuthError) {
             switch (error.code) {
               case "signed-out":
-                return new SignInRequired({ account, hint });
-              case "access-expired":
-                return new AccountRejected({
+                return new SignInRequired({
                   account,
-                  hint,
-                  reason: "expired",
+                  hint: neuveSignInHint(account),
                 });
+              case "access-expired":
+                return rejectAccount(account, "expired");
               case "refresh-unusable":
               case "plan-usage-not-granted":
               case "access-denied":
               case "account-mismatch":
               case "invalid-id-token":
-                return new AccountRejected({ account, hint, reason: "other" });
+              case "token-endpoint":
+                if (error.code === "token-endpoint" && error.transient) break;
+                return rejectAccount(account, "other");
             }
           }
           const fix = signInFileFix(error);
@@ -113,8 +119,21 @@ export const codexRuntimeOptions = (
             ? new TurnFailed({ account, reason: "provider-unavailable" })
             : new CodexSignInFileError(account, fix);
         }),
-      );
-    },
+      ),
+    checkCatalogue: ({ name: account }, token) =>
+      fetchModelCatalogue(token, {
+        baseUrl: OPENAI_BASE_URL,
+        fetch: globalThis.fetch,
+      }).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.matchEffect({
+          onFailure: () => Effect.void,
+          onSuccess: ({ status }) =>
+            status === 401 || status === 403
+              ? Effect.fail(rejectAccount(account, "other"))
+              : Effect.void,
+        }),
+      ),
     readEmail: ({ credential }) => {
       if (
         credential.folder === undefined &&

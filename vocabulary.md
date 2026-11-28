@@ -153,9 +153,9 @@ These terms name the surfaces, elements and actions of the Neuve web review UI. 
 | Broker | A sandbox's only way out (12.29). It swaps in the vault's real value for a stand-in only on requests to that secret's own hosts, answers Git only for the chat's own repository, and labels secrets in what leaves without blocking (12.30). Its lifetime follows its sandboxes. |
 | Permission request | What a runtime with tools of its own asks a person in an [attended](#runtime) chat before one piece of its own work, such as a command, a file change or wider access, which the person allows or denies. It covers that piece of work only: it is not a [disposition](#responsibility-and-review-flow) and not an [approved plan](#responsibility-and-review-flow). |
 | Attended | Said of a chat whose runtime may send a [permission request](#runtime), because the last person to write in it did so from Ace, where the request can be answered. It does not mean a person is there now: leaving the app does not change it. |
-| Coordinator | The planning chat of an [approved plan](#responsibility-and-review-flow), which started that plan's agents and can message and stop them (17.89). |
-| Engine | The one place on a machine that lets heavy work start, queues the rest, and gives each job's place back when it ends ([record 0019](architecture/decisions/0019-agent-control-plane.md)). It is the host of the machine's [capacity](#runtime), runs only while there is work (17.90), and there is one per machine (17.95). |
-| Job | One piece of heavy work, named by what it does and its inputs. It waits, runs while it holds a grant from the [engine](#runtime), then completes or fails with its cause. |
+| Coordinator | The planning chat of an [approved plan](#responsibility-and-review-flow): the chat that drafted the plan and messages its agents; the host starts them, and a person stops them (17.89, 17.97). |
+| Engine | The one place on a machine that lets heavy work start, queues the rest, and gives each job's place back when it ends ([record 0019](architecture/decisions/0019-agent-control-plane.md)). |
+| Job | One piece of heavy work, named by what it does and its inputs. It waits, runs while it holds a grant, then completes or fails with its cause. |
 | Process | An operating-system process a running [job](#runtime) starts. It ends with whatever started it. |
 | Resource | What a [job](#runtime) draws on: CPU, model calls, or a [pool](#runtime). |
 | Pool | A counted [resource](#runtime) for whole processes: lane builds, agents and browsers. |

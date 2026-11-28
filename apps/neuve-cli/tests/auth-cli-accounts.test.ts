@@ -169,6 +169,16 @@ test("removal finishes when the old Codex home can't be deleted", async () => {
 // Account removal must also take old rollouts outside the sign-in folder without deleting a sibling home.
 test("a second Codex account uses the stored program and removal deletes both of its Codex homes", async () => {
   const home = scratch();
+  const catalogueUrl = `${RouteProvider.OPENAI_BASE_URL}/models`;
+  const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (url: Parameters<typeof fetch>[0]) =>
+        url === catalogueUrl
+          ? Response.json({ data: [] })
+          : new Response(null, { status: 404 }),
+      { preconnect: globalThis.fetch.preconnect },
+    ),
+  );
   try {
     await capture(() =>
       runAuthCli(["add", "chatgpt", "work", "--runtime", "codex"], { home }),
@@ -223,6 +233,7 @@ test("a second Codex account uses the stored program and removal deletes both of
     expect(status.out).toContain(
       `work  chatgpt-subscription  signed-in\n  program ${program} (0.171.0), the path set for Codex`,
     );
+    expect(fetcher).toHaveBeenCalledWith(catalogueUrl, expect.anything());
 
     const codexHome = join(folder, "codex");
     const thread = join(codexHome, "thread.jsonl");
@@ -247,6 +258,7 @@ test("a second Codex account uses the stored program and removal deletes both of
       "old thread\n",
     );
   } finally {
+    fetcher.mockRestore();
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -570,6 +582,80 @@ test("login --print prints its hint and signed-in accounts exit successfully", a
     expect(signed.value).toBe(0);
     expect(signed.out).toContain("signed-in");
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ChatGPT login forgets the stored refusal before checking the new sign-in", async () => {
+  const home = scratch();
+  const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  const refused = {
+    state: "credential-rejected",
+    reason: "expired",
+    hint: {
+      kind: "command",
+      command: "neuve auth login",
+      account: AccountName.parse("work"),
+    },
+  } as const;
+  const unchecked = { state: "unknown", reason: "not-checked" } as const;
+  const signedIn = {
+    state: "signed-in",
+    credentialSource: "neuve-sign-in",
+  } as const;
+  const observed: Array<AccountStatus["signIn"] | undefined> = [];
+  let completed = false;
+  const work = () =>
+    AccountStore.readStatuses(home).find(({ name }) => name === "work");
+  const codex: RuntimeShape = {
+    ...fakeRuntime([]),
+    kind: "codex",
+    probe: () =>
+      Effect.sync(() => {
+        const previous = work()?.signIn;
+        observed.push(previous);
+        return {
+          signIn:
+            completed && previous?.state !== "credential-rejected"
+              ? signedIn
+              : refused,
+          checkedAt: new Date(Date.UTC(2026, 0, observed.length)).toISOString(),
+          limits: [],
+        };
+      }),
+  };
+  const signIn = spyOn(RouteProvider.OpenAiAuth, "signIn").mockImplementation(
+    async () => {
+      completed = true;
+      return {
+        signedIn: true,
+        clientRegistered: true,
+        planUsage: true,
+        file: join(home, "synthetic-sign-in"),
+      };
+    },
+  );
+  try {
+    const options = { home, runtimes: [codex] };
+    await capture(() =>
+      runAuthCli(["add", "chatgpt", "work", "--runtime", "codex"], options),
+    );
+    await capture(() => runAuthCli(["status", "work", "--check"], options));
+    expect(work()?.signIn).toEqual(refused);
+    Object.defineProperty(process.stdin, "isTTY", {
+      configurable: true,
+      value: true,
+    });
+    expect(RouteProvider.OpenAiAuth.signIn).toBe(signIn);
+    const result = await capture(() => runAuthCli(["login", "work"], options));
+    expect(observed).toEqual([unchecked, refused, unchecked]);
+    expect(result.value).toBe(0);
+    expect(result.out).toContain("work  chatgpt-subscription  signed-in");
+    expect(work()?.signIn).toEqual(signedIn);
+  } finally {
+    signIn.mockRestore();
+    if (tty === undefined) Reflect.deleteProperty(process.stdin, "isTTY");
+    else Object.defineProperty(process.stdin, "isTTY", tty);
     rmSync(home, { recursive: true, force: true });
   }
 });
