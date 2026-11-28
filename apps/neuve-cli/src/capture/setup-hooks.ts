@@ -1279,10 +1279,7 @@ export const repairCapture = async (
     harnesses: hooked,
     prefix: shellCommand(hookCommand),
   });
-  if (parts.every((part) => part.state === "ok")) {
-    await screen.step("done", "Capture", `nothing to do in ${shown(root)}`);
-    return;
-  }
+  if (parts.every((part) => part.state === "ok")) return;
   const changes = await writeCapture({
     root,
     location,

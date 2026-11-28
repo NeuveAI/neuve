@@ -260,12 +260,8 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
   for (const result of [setup, upgrade]) {
     expect(result.code, result.stderr).toBe(0);
     expect(
-      result.stdout
-        .split("\n")
-        .filter(
-          (line) => line.includes("nothing to do") && line.includes("Capture"),
-        ),
-    ).toHaveLength(1);
+      result.stdout.split("\n").filter((line) => /^\S+ +Capture/.test(line)),
+    ).toHaveLength(0);
   }
   expect(
     await Promise.all(files.map(async (path) => (await stat(path)).mtimeMs)),
@@ -286,7 +282,6 @@ test("upgrade keeps an absent Codex listed and leaves its hook file absent", asy
   const healthy = await f.upgrade();
   expect(healthy.code, healthy.stderr).toBe(0);
   expect(healthy.stdout).toMatch(/Codex +not found/);
-  expect(healthy.stdout).toMatch(/Capture +nothing to do/);
   expect(await Bun.file(f.codex).exists()).toBe(false);
 
   const config = JSON.parse(await readFile(f.config, "utf8"));
@@ -317,7 +312,7 @@ test("setup reports an unreadable capture.json and still reaches its closing sum
     "none",
     "--no-skills",
   );
-  expect(setup.code, setup.stderr).toBe(0);
+  expect(setup.code, setup.stderr).toBe(1);
   expect(setup.stdout).toMatch(
     /Capture +stopped in .*capture\.json can't be kept as written/,
   );

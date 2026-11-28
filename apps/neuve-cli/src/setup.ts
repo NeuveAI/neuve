@@ -394,13 +394,19 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     record: repositoryStepsRecord(layout.directory),
     where: repository,
   });
-  await repairCapture(
+  const captured = await repairCapture(
     repository,
     screen,
     wanted.length === AGENT_IDS.length ? programs.found : undefined,
-  ).catch((error: unknown) => reportCaptureFailure(screen, repository, error));
+  ).then(
+    () => true,
+    async (error: unknown) => {
+      await reportCaptureFailure(screen, repository, error);
+      return false;
+    },
+  );
   await screen.closing({ next: `neuve review HEAD~1..HEAD${repo}` });
-  return 0;
+  return captured ? 0 : 1;
 };
 
 const reportCaptureFailure = (
