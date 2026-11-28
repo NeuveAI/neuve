@@ -146,9 +146,9 @@ A `chatgpt-subscription` account may run on pi, as today, or on Codex. On Codex 
 - **Signed-in state** is asked of Codex (`account/read`) by a short-lived probe process that sends no model request, as T3 Code does. Signed out, the account shows the command that fixes it: `codex login`, with the folder when it is not the default. The probe also gives the plan and, where Codex reports them, the usage limits.
 - **Codex refreshes its own login.**
 - **The person's Codex settings stay theirs.** Their skills, MCP servers and settings live in that same folder and load as they do in their own Codex, as in T3 Code. Their threads and Neuve's share Codex's thread folder; Neuve resumes only threads it started.
-- **Neuve's sign-in, when needed.** Codex uses a Neuve-owned Codex home and gets its token from `neuve auth lease <account>`. If Codex ends a turn with a refused token, Neuve renews the sign-in without restarting Codex.
+- **Neuve's sign-in, when needed.** Codex uses a Neuve-owned Codex home and gets its token from `neuve auth lease <account>`. Neuve renews the sign-in during the turn at the first HTTP 401 that Codex will retry.
 - **What OpenAI says, which the owner has seen.** Its documentation states that app-server sign-in "has never been permitted for commercial or hosted services", that a local or open-source application "can continue using it", and that it recommends Sign in with ChatGPT. The owner ruled for Codex's own login with that before them (decision 14.65). Neuve's sign-in is the path that statement recommends, which is one reason it stays.
-- **Continuation identity** is the runtime kind plus the Codex home's path, since a thread can be resumed only from the folder that holds it.
+- **Continuation identity** is the runtime kind plus the Codex home's path, with Neuve's sign-in keeping the old home path as its stable key.
 
 ### Finding the program
 
@@ -157,8 +157,8 @@ At run time, what T3 Code does for a Codex the person installed, and nothing mor
 ```
  where it is taken from            what is checked                         what the person sees otherwise
  ──────────────────────            ───────────────                         ──────────────────────────────
- a path the person set for the     the app server starts and its           "Codex is not installed", with the
- account; otherwise the name       handshake answers, giving the           install command and OpenAI's page
+ a path set for all Codex          the app server starts and its           "Codex is not installed", with the
+ accounts; otherwise the name      handshake answers, giving the           install command and OpenAI's page
  `codex`, resolved through the     version
  PATH by the operating system                                              "Found <path>, which did not answer
                                    that version is looked up in a          as Codex", with the same fix

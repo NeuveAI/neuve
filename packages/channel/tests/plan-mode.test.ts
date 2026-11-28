@@ -9,8 +9,8 @@ import { Channel, type Options } from "../src/channel";
 import { EventSchema } from "../src/frame";
 import { parseRequest } from "../src/parse";
 import { ChatModesDoc } from "../src/plan-mode";
-import type { ChannelInfo, ChatMode, Event, Request } from "../src/protocol";
-import { faux, Fixture, isolateClaudeConfig, MODEL, OWNER, scratch, scratchEnv, until } from "./helpers";
+import type { ChannelInfo, ChatMode, Event, Plan, Request, RunEnd } from "../src/protocol";
+import { faux, Fixture, isolateClaudeConfig, MODEL, OWNER, scratch, scratchEnv, until, type Watch } from "./helpers";
 
 // Both composers send through this parser before admission.
 test("an ask carries only a recognized chat mode through the parser", () => {
@@ -22,6 +22,7 @@ test("an ask carries only a recognized chat mode through the parser", () => {
 	expect(() => parseRequest({ op: "ask", text: "Draft a plan", mode: "write" }, "member")).toThrow("at mode");
 });
 
+const planFiles: NonNullable<Options["planFiles"]> = { stage: async () => {}, read: async (_file, _hash, bytes) => bytes };
 const roots: string[] = [];
 afterEach(async () => {
 	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -60,7 +61,7 @@ async function memoryChannel(options: Partial<Options> = {}) {
 
 // Listing the writer alone lets a planning agent deliver its plan as an ordinary reply.
 test("only planning requests tell the agent to deliver a plan or revision with one standalone call", async () => {
-	const run = await memoryChannel({ planFiles: { stage: async () => {}, read: async (_file, _hash, bytes) => bytes } });
+	const run = await memoryChannel({ planFiles });
 	const prompts: string[] = [];
 	const tools: string[][] = [];
 	try {
@@ -76,7 +77,10 @@ test("only planning requests tell the agent to deliver a plan or revision with o
 		expect(prompts[0]).toContain(instruction);
 		expect(prompts[1]).not.toContain(instruction);
 		expect(tools[0]).toContain("plan_write");
+		expect(tools[0]).not.toContain("plan_enter");
 		expect(tools[1]).not.toContain("plan_write");
+		expect(tools[1]).toContain("plan_enter");
+		expect(prompts[1]).not.toContain("Plans for the person to approve are written in Plan mode");
 	} finally {
 		await run.channel.close();
 	}
@@ -283,6 +287,265 @@ const question = (id: string) => fauxAssistantMessage(fauxToolCall("question", {
 		multiple: false,
 	}],
 }, { id }), { stopReason: "toolUse" });
+
+const enterPlan = () => fauxAssistantMessage(fauxToolCall("plan_enter", {}, { id: "enter-plan" }), { stopReason: "toolUse" });
+
+async function waitForPlanQuestion(watch: Watch, runs: RunEnd[]) {
+	await watch.until("tool", event => event.call === "enter-plan");
+	expect(await until(() => runs.some(run => run.outcome === "question") ? "waiting"
+		: watch.of("result").some(event => event.call === "enter-plan") ? "finished" : undefined)).toBe("waiting");
+}
+
+test.each(["live", "replayed", "published"] as const)("Plan mode entry keeps the person's credit when %s", async delivery => {
+	const runs: RunEnd[] = [];
+	const fixture = await Fixture.create({
+		onRun: run => runs.push(run),
+		planFiles,
+	});
+	const watch = await fixture.watch();
+	const text = "Make a plan";
+	const note = "Plan mode is on.";
+	try {
+		fixture.script(
+			enterPlan(),
+			fauxAssistantMessage("Planning now"),
+		);
+		await fixture.request({ op: "ask", author: OWNER, text });
+		await waitForPlanQuestion(watch, runs);
+		await fixture.request({ op: "answer", author: OWNER, call: "enter-plan", answers: [{ choices: [0] }] });
+		await watch.until("reply", event => event.text === "Planning now");
+		if (delivery === "published") {
+			const done = await until(() => {
+				const completed = runs.filter(run => run.outcome === "done");
+				return completed.length === 2 && completed[1];
+			}, 15_000, "both completed runs");
+			expect(done).toMatchObject({ author: OWNER, outcome: "done" });
+			expect(done.system).toBeUndefined();
+			return;
+		}
+		let transcript = watch;
+		if (delivery === "replayed") {
+			await watch.stop();
+			await fixture.restart();
+			transcript = await fixture.watch();
+		}
+		try {
+			const human = await transcript.until("message", event => event.text === text);
+			expect(EventSchema.parse(human)).toMatchObject({ author: OWNER });
+			expect(human.system).toBeUndefined();
+			const entry = await transcript.until("message", event => event.text.includes(note));
+			expect(EventSchema.parse(entry)).toMatchObject({ system: { kind: "neuve:plan:entered" } });
+		} finally {
+			if (transcript !== watch) await transcript.stop();
+		}
+	} finally {
+		await watch.stop();
+		await fixture.dispose();
+	}
+});
+
+test("reopening retries a Plan mode input whose submission was interrupted", async () => {
+	let interrupt = false;
+	let preparations = 0;
+	const runs: RunEnd[] = [];
+	const interruption = "Interrupted before submitting the Plan mode input";
+	const fixture = await Fixture.create({
+		planFiles,
+		onRun: run => runs.push(run),
+		prepareModels: async () => {
+			preparations++;
+			if (interrupt) throw new Error(interruption);
+		},
+	});
+	try {
+		const question = await fixture.watch();
+		fixture.script(enterPlan());
+		await fixture.request({ op: "ask", author: OWNER, text: "Make a plan" });
+		await waitForPlanQuestion(question, runs);
+		interrupt = true;
+		await fixture.request({ op: "answer", author: OWNER, call: "enter-plan", answers: [{ choices: [0] }] });
+		await until(() => fixture.log.find(entry => entry.event === "plan.mode.reconcile"), 15_000, "the interrupted input");
+		await question.stop();
+		const restartLog = fixture.log.length;
+		await fixture.restart();
+		expect(await fixture.request<ChannelInfo>({ op: "info" })).toMatchObject({ chats: [{ mode: "plan", busy: false }] });
+		const failure = await until(() => fixture.log.slice(restartLog).find(entry => entry.event === "plan.mode.reconcile"));
+		expect(failure).toMatchObject({ level: "error", fields: { error: interruption } });
+
+		interrupt = false;
+		fixture.script(fauxAssistantMessage("Planning after reopening"));
+		const beforeAdministration = preparations;
+		fixture.options.resume = false;
+		await fixture.restart();
+		expect(await fixture.request<ChannelInfo>({ op: "info" })).toMatchObject({ chats: [{ mode: "plan", busy: false }] });
+		await fixture.channel.close();
+		expect(preparations).toBe(beforeAdministration);
+		expect(fixture.faux.state.callCount).toBe(1);
+
+		fixture.options.resume = true;
+		await fixture.restart();
+		const watch = await fixture.watch();
+		await watch.until("reply", event => event.text === "Planning after reopening", 2_000);
+		await watch.stop();
+		await fixture.restart();
+		const replay = await fixture.watch();
+		expect(replay.of("message").filter(event => event.text.startsWith("[Neuve system note]"))).toEqual([
+			expect.objectContaining({ system: { kind: "neuve:plan:entered" } }),
+		]);
+		expect(fixture.faux.state.callCount).toBe(2);
+		await replay.stop();
+	} finally {
+		await fixture.dispose();
+	}
+});
+
+test("a waiting Plan mode question can be answered after reopening", async () => {
+	const runs: RunEnd[] = [];
+	const fixture = await Fixture.create({ planFiles, onRun: run => runs.push(run) });
+	try {
+		const watch = await fixture.watch();
+		fixture.script(enterPlan(), fauxAssistantMessage("Planning after the answer."));
+		await fixture.request({ op: "ask", author: OWNER, text: "Make a plan" });
+		await waitForPlanQuestion(watch, runs);
+		await watch.stop();
+		await fixture.restart();
+
+		const replay = await fixture.watch();
+		await fixture.request({ op: "answer", author: OWNER, call: "enter-plan", answers: [{ choices: [0] }] });
+		expect(await replay.until("reply", event => event.text === "Planning after the answer.")).toMatchObject({ mode: "plan" });
+		expect(replay.of("tool").filter(event => event.name === "plan_enter")).toHaveLength(1);
+		await replay.stop();
+	} finally {
+		await fixture.dispose();
+	}
+});
+
+test.each(["Yes", "No", "skip", "message"] as const)("Plan mode follows the person's response of %s", async response => {
+	const runs: RunEnd[] = [];
+	let harness: Harness | undefined;
+	const fixture = await Fixture.create({
+		planFiles,
+		onRun: run => runs.push(run),
+		feed: async value => { harness = value; return { close: async () => {}, pending: () => false }; },
+	});
+	const watch = await fixture.watch({ op: "watch", plans: true });
+	const text = "Make a plan to add a settings shortcut";
+	try {
+		fixture.script(enterPlan(), request => {
+			if (response !== "Yes") return fauxAssistantMessage("Continuing in this chat.");
+			expect(request.messages.findLast(message => message.role === "user")?.content).toContain("Plan mode is on");
+			const tools = getCurrentTools(request.messages).map(tool => tool.name);
+			expect(tools).toContain("plan_write");
+			expect(tools).not.toContain("plan_enter");
+			return fauxAssistantMessage(fauxToolCall("plan_write", { text: "# Settings shortcut" }, { id: "write-plan" }), { stopReason: "toolUse" });
+		});
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text });
+		await waitForPlanQuestion(watch, runs);
+		expect((await fixture.channel.info()).chats[0]).toMatchObject({ mode: "ace", busy: true });
+
+		const target = { author: OWNER, call: "enter-plan" };
+		if (response === "Yes") {
+			const refusal = "Choose Yes or No for Plan mode.";
+			await expect(fixture.request({ op: "answer", author: OWNER, text: "Yes, plan it" })).rejects.toThrow(refusal);
+			await expect(fixture.request({ op: "answer", ...target, answers: [{ custom: "No, fix the flag instead" }] })).rejects.toThrow(refusal);
+			// Only a person answers the Plan mode card; an agent's Yes is refused.
+			await expect(fixture.request({ op: "answer", ...target, author: "agent@other", answers: [{ choices: [0] }] })).rejects.toThrow("Only a person");
+		}
+		if (response === "message") await fixture.request({ op: "ask", author: OWNER, text: "Keep going here." });
+		else if (response === "skip") await fixture.request({ op: "skip", ...target });
+		else await fixture.request({ op: "answer", ...target, answers: [{ choices: [response === "Yes" ? 0 : 1] }] });
+
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		if (response === "Yes") {
+			expect(await watch.until("result", event => event.call === "enter-plan")).toMatchObject({ error: false });
+			expect(await watch.until("agent", event => event.mode === "plan")).toMatchObject({ chat: ROOT_CONVERSATION_ID });
+			const { plans } = await watch.until("plans", event => event.plans.length > 0);
+			expect(plans[0]).toMatchObject({ call: "write-plan", title: "Settings shortcut", state: "draft" });
+			await until(async () => (await fixture.channel.info()).chats[0]?.busy === false);
+			expect((await fixture.channel.info()).chats[0]).toMatchObject({ mode: "plan", busy: false });
+			expect(watch.of("message").filter(event => event.text === text)).toHaveLength(1);
+			expect(fixture.log.filter(entry => entry.event === "plan.mode.entered")).toEqual([{
+				level: "info", event: "plan.mode.entered",
+				fields: { channel: "one", chat: ROOT_CONVERSATION_ID, previousChatMode: "ace", chatMode: "plan" },
+			}]);
+		} else {
+			expect(await watch.until("reply", event => event.text === "Continuing in this chat.")).toMatchObject({ mode: "ace" });
+			expect(await watch.until("result", event => event.call === "enter-plan")).toMatchObject({
+				error: false, text: "The person kept this chat as it is.",
+			});
+			expect((await fixture.channel.info()).chats[0]).toMatchObject({ mode: "ace", busy: false });
+			if (!harness) throw new Error("Missing fixture harness");
+			const modes = await harness.snapshot(ChatModesDoc, BACKGROUND_CONTEXT);
+			expect(modes?.pendingEntries?.[ROOT_CONVERSATION_ID]).toBeUndefined();
+		}
+	} finally {
+		await watch.stop();
+		await fixture.dispose();
+	}
+});
+
+test("a child chat is offered tools without the Plan mode switch", async () => {
+	const run = await memoryChannel({ planFiles });
+	let tools: string[] = [];
+	let refusal: unknown;
+	try {
+		run.fake.appendResponses([
+			fauxAssistantMessage(fauxToolCall("subagent", { task: "Read the repo" }), { stopReason: "toolUse" }),
+			request => {
+				tools = getCurrentTools(request.messages).map(tool => tool.name);
+				// A child's model that calls the switch anyway is refused by the tool itself.
+				return fauxAssistantMessage(fauxToolCall("plan_enter", {}), { stopReason: "toolUse" });
+			},
+			request => {
+				refusal = request.messages.findLast(message => message.role === "toolResult");
+				return fauxAssistantMessage("Child ready");
+			},
+			fauxAssistantMessage("Parent ready"),
+		]);
+		expect(await run.wait(await run.ask())).toBe("done");
+		expect((await run.channel.info()).chats.find(chat => chat.parent === ROOT_CONVERSATION_ID)?.mode).toBe("ace");
+		expect(tools.filter(name => name === "read" || name === "plan_enter")).toEqual(["read"]);
+		expect(refusal).toMatchObject({ isError: true, content: [{ text: "Plan mode can only be offered in the person's own chat." }] });
+	} finally {
+		await run.channel.close();
+	}
+});
+
+test("a build agent's chat is offered questions without the Plan mode switch", async () => {
+	const fixture: Fixture = await Fixture.create({
+		planFiles,
+		build: {
+			share: (_key, run) => run(),
+			worktree: async () => ({ ...fixture.lane, branch: fixture.lane.name }),
+		},
+	});
+	const watch = await fixture.watch({ op: "watch", plans: true, builds: true });
+	let tools: string[] = [];
+	try {
+		fixture.script(
+			fauxAssistantMessage(fauxToolCall("plan_write", { text: "# Settings shortcut" }), { stopReason: "toolUse" }),
+			request => {
+				tools = getCurrentTools(request.messages).map(tool => tool.name);
+				return fauxAssistantMessage("Implemented.");
+			},
+		);
+		const { submission } = await fixture.request<{ submission: number }>({
+			op: "ask", author: OWNER, mode: "plan", text: "Make a plan",
+		});
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		const { plans: [plan] } = await watch.until("plans", event => event.plans.length > 0);
+		if (!plan) throw new Error("No plan was drafted");
+		await fixture.request<Plan>({ op: "plan-approve", author: OWNER, plan: plan.id, hash: plan.hash });
+		const event = await watch.until("builds", event => event.builds[0]?.agents[0]?.state === "done");
+		const agent = event.builds[0]?.agents[0];
+		expect(agent?.role).toBe("implementer");
+		expect((await fixture.channel.info()).chats.find(chat => chat.id === agent?.chat)?.parent).toBeUndefined();
+		expect(tools.filter(name => name === "question" || name === "plan_enter")).toEqual(["question"]);
+	} finally {
+		await watch.stop();
+		await fixture.dispose();
+	}
+});
 
 // A question keeps the actual pi run busy while a person's second message crosses the same ingress.
 test.each([OWNER, "teammate"])("%s can keep, but cannot switch, a busy chat's mode", async (author) => {

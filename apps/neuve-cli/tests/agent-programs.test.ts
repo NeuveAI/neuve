@@ -35,7 +35,7 @@ import { runHook } from "../src/capture/hook-cli.ts";
 import { offerSkillsAfterSetup } from "../src/skills-cli.ts";
 import { found } from "./fixtures/agent-programs.ts";
 import { findCodexProgram } from "@neuve/harness/runtimes";
-import { AccountName, AccountStore } from "@neuve/runtime";
+import { AccountStore } from "@neuve/runtime";
 import { findAgentPrograms, machineOffers } from "../src/agent-programs.ts";
 import { lookForCodex } from "../src/auth-cli.ts";
 import { writeInstallation } from "../src/installation.ts";
@@ -328,8 +328,7 @@ test("doctor reports each program in setup's words, and a stored path that stops
 
   // A stored path that no longer answers is a warning, with setup's look as the fix.
   const gone = join(root, "gone", "codex");
-  const { AccountStore, AccountName } = await import("@neuve/runtime");
-  AccountStore.setProgramPath(home, AccountName.parse("codex"), gone);
+  AccountStore.setProgramPath(home, gone);
   expect(await check("Codex")).toEqual({
     check: "Codex",
     status: "warning",
@@ -379,14 +378,13 @@ const discovery = (path: string) => {
   };
   return { find, asked };
 };
-const codexName = AccountName.parse("codex");
 
-test("setup stores the Codex it finds as the account's program, asking the stored path first", async () => {
+test("setup stores the Codex it finds as the shared program, asking the stored path first", async () => {
   const home = join(await scratch(), "home");
   // Nothing runs at either path, so the account check after storing starts no program.
   const earlier = join(home, "earlier", "codex");
   const app = join(home, "apps", "Example.app", "bin", "codex");
-  AccountStore.setProgramPath(home, codexName, earlier);
+  AccountStore.setProgramPath(home, earlier);
   const { find, asked } = discovery(app);
   const ids = await setUpAgentPrograms(
     ["codex"],
@@ -398,7 +396,7 @@ test("setup stores the Codex it finds as the account's program, asking the store
   expect(asked).toHaveLength(1);
   expect(asked[0]?.scan).not.toBe(false);
   expect(asked[0]?.setting).toBe(earlier);
-  expect(AccountStore.programPath(home, codexName)).toBe(app);
+  expect(AccountStore.programPath(home)).toBe(app);
 
   // The same function is auth program codex --find: it too asks the stored path first.
   const again = discovery(app);

@@ -65,6 +65,15 @@ export type ReviewNotice = { kind: "neuve:review:terminal"; review: string };
  */
 export type BuildNotice = { kind: "neuve:build:brief"; build: string };
 
+/** The host's input that starts the next turn in Plan mode. */
+export type PlanNotice = { kind: "neuve:plan:entered" };
+
+export const PLAN_REQUEST_PREFIX = "neuve.plan:enter:";
+
+export function reservedPlanRequestId(requestId: string | undefined): boolean {
+	return requestId?.startsWith(PLAN_REQUEST_PREFIX) ?? false;
+}
+
 export function reservedReviewRequestId(requestId: string | undefined): boolean {
 	return requestId?.startsWith("neuve.review:") ?? false;
 }
@@ -188,6 +197,19 @@ export type Plan = {
 
 /** The tool by which a planning chat's agent writes its plan; the only writer of plan files. */
 export const PLAN_TOOL = "plan_write";
+export const PLAN_ENTER_TOOL = "plan_enter";
+/** The question plan_enter puts to the person, in the question tool's own shape. */
+export const PLAN_ENTER_QUESTIONS = [{
+	header: "Plan mode",
+	question: "Switch this chat to Plan mode?",
+	options: [
+		{ label: "Yes", description: "Write a plan to approve before any change" },
+		{ label: "No", description: "Keep working in this chat" },
+	],
+	multiple: false,
+}] as const;
+/** Tools whose pending call is a question card the person answers. */
+export const QUESTION_TOOLS: ReadonlySet<string> = new Set(["question", PLAN_ENTER_TOOL]);
 
 // Comments on a plan.
 
@@ -573,7 +595,7 @@ export type QueuedMessage = {
 	images?: Image[];
 	files?: TextFile[];
 	invoked: boolean;
-	system?: ReviewNotice | BuildNotice;
+	system?: ReviewNotice | BuildNotice | PlanNotice;
 };
 
 export type Answer = { choices: number[] } | { custom: string };
@@ -652,11 +674,11 @@ export type Request =
 		effort?: Effort;
 	}
 	| { op: "chat"; author: string; model?: ModelRef }
-	/** Answer a pending `question` tool call: each question's chosen option indices or written answer. */
+	/** Answer a pending question card: each question's chosen option indices or written answer. */
 	| { op: "answer"; chat?: ChatId; call: string; author: string; answers: Answer[] }
 	/** Answer every item of `call`, or of the chat's newest open question, with one written answer. */
 	| { op: "answer"; chat?: ChatId; call?: string; author: string; text: string }
-	/** Decline a pending `question` tool call; the agent hears that no answer was given. */
+	/** Decline a pending question card; the agent hears that no answer was given. */
 	| { op: "skip"; chat?: ChatId; call: string; author: string }
 	/** The current text of one of the chat's plans, with the hash of exactly those bytes. */
 	| { op: "plan"; chat?: ChatId; plan: string }
@@ -801,7 +823,7 @@ export type Event =
 		images?: Image[];
 		files?: TextFile[];
 		invoked: boolean;
-		system?: ReviewNotice | BuildNotice;
+		system?: ReviewNotice | BuildNotice | PlanNotice;
 		/** The channel fills this with the chats of the agents the message was delivered to. */
 		agents?: ChatId[];
 		deleted?: boolean;

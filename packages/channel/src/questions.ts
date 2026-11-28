@@ -10,10 +10,12 @@ import {
 	InboxDoc,
 	type InboxState,
 	LiveDoc,
+	type ToolExecutionApi,
 	type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
 
-import type { Answer, RunEnd } from "./protocol";
+import { requirePerson } from "./approvals";
+import { PLAN_ENTER_TOOL, QUESTION_TOOLS, type Answer, type RunEnd } from "./protocol";
 import * as room from "./room";
 
 const MAX_CUSTOM = 4000;
@@ -30,7 +32,9 @@ type Answered = { question: string; choices: string[] } | { question: string; cu
 /** Who answered, or with `skipped`, who declined to; a skip records no answers. */
 type Recorded = { author: string; at: number; answers: Answered[]; skipped?: true };
 
-/** Each `question` call's items and, once someone submits, their answers; keyed by call ID. */
+type Reply = Recorded | { dismissedBy: string };
+
+/** Each pending question and its submitted answer, keyed by call ID. */
 export const QuestionsDoc = defineDoc<{
 	questions: Record<string, {
 		items: Item[];
@@ -155,6 +159,46 @@ export class Questions {
 		this.#waits.inbox(chat, state);
 	}
 
+	ask = async (items: readonly Item[], api: ToolExecutionApi, context: Context): Promise<Reply> => {
+		const chat = api.conversationId;
+		const call = api.callId;
+		const { promise, resolve, reject } = Promise.withResolvers<Reply>();
+		// Listen before reading the inbox, so a message queued in between is not missed.
+		const waiting = this.#waits.listen(chat, "question", author => resolve({ dismissedBy: author }));
+		try {
+			const before = this.#waits.queued(chat, "question")
+				|| queued(await api.snapshot(InboxDoc, chat, context)).question;
+			if (before) return { dismissedBy: before };
+			const created = await api.commit(async (tx) => {
+				const doc = await tx.doc(QuestionsDoc, chat);
+				if (doc.questions[call]) return false;
+				doc.questions[call] = { items: [...items] };
+				return true;
+			}, context);
+			waiting.start(created);
+			const watch = (await api.watchDoc(QuestionsDoc, chat, context))!;
+			const settle = (value: typeof watch.value) => {
+				const answer = value?.questions[call]?.answer;
+				if (answer) resolve(answer);
+			};
+			const abort = () => reject(context.abortSignal!.reason);
+			context.abortSignal?.addEventListener("abort", abort, { once: true });
+			try {
+				if (context.abortSignal?.aborted) abort();
+				settle(watch.value);
+				watch.start(async (value) => settle(value));
+				const result = await promise;
+				waiting.stop(true);
+				return result;
+			} finally {
+				context.abortSignal?.removeEventListener("abort", abort);
+				await watch.stop();
+			}
+		} finally {
+			waiting.stop();
+		}
+	};
+
 	readonly extension: Extension = defineExtension({
 		name: "ace-questions",
 		tools: [
@@ -166,43 +210,8 @@ export class Questions {
 				// A rerun finds the question it recorded, or the answer someone already gave.
 				replay: "safe",
 				execute: async (args, api, context) => {
-					const chat = api.conversationId;
-					const call = api.callId;
-					const { promise, resolve, reject } = Promise.withResolvers<ToolExecutionResult>();
-					// Listen before reading the inbox, so a message queued in between is not missed.
-					const waiting = this.#waits.listen(chat, "question", author => resolve(dismissed(author)));
-					try {
-						const before = this.#waits.queued(chat, "question")
-							|| queued(await api.snapshot(InboxDoc, chat, context)).question;
-						if (before) return dismissed(before);
-						const created = await api.commit(async (tx) => {
-							const doc = await tx.doc(QuestionsDoc, chat);
-							if (doc.questions[call]) return false;
-							doc.questions[call] = { items: args.questions };
-							return true;
-						}, context);
-						waiting.start(created);
-						const watch = (await api.watchDoc(QuestionsDoc, chat, context))!;
-						const settle = (value: typeof watch.value) => {
-							const answer = value?.questions[call]?.answer;
-							if (answer) resolve(answered(answer));
-						};
-						const abort = () => reject(context.abortSignal!.reason);
-						context.abortSignal?.addEventListener("abort", abort, { once: true });
-						try {
-							if (context.abortSignal?.aborted) abort();
-							settle(watch.value);
-							watch.start(async (value) => settle(value));
-							const result = await promise;
-							waiting.stop(true);
-							return result;
-						} finally {
-							context.abortSignal?.removeEventListener("abort", abort);
-							await watch.stop();
-						}
-					} finally {
-						waiting.stop();
-					}
+					const reply = await this.ask(args.questions, api, context);
+					return "dismissedBy" in reply ? dismissed(reply.dismissedBy) : answered(reply);
 				},
 			}),
 		],
@@ -248,7 +257,7 @@ export async function answer(
 	const live = await harness.snapshot(LiveDoc, chat, context);
 	// A slot pi has not resumed yet after a restart still takes the answer its rerun will find.
 	const open = (value: { name: string; status: string }) =>
-		value.name === "question" && value.status !== "done";
+		QUESTION_TOOLS.has(value.name) && value.status !== "done";
 	const slot = call === undefined
 		? live?.tools?.findLast(open)
 		: live?.tools?.find((value) => value.callId === call);
@@ -257,6 +266,7 @@ export async function answer(
 			call === undefined ? "No question is waiting" : "This question is no longer open",
 		);
 	}
+	if (slot.name === PLAN_ENTER_TOOL) requirePerson(author);
 	await harness.commit(async (tx) => {
 		const doc = await tx.doc(QuestionsDoc, chat);
 		const pending = doc.questions[slot.callId];
@@ -269,6 +279,9 @@ export async function answer(
 		const given = typeof answers === "string"
 			? pending.items.map((): Answer => ({ custom: answers }))
 			: answers;
+		if (slot.name === PLAN_ENTER_TOOL && given.some(value => "custom" in value)) {
+			throw new Error("Choose Yes or No for Plan mode.");
+		}
 		if (given.length !== pending.items.length) throw new Error("Answer every question");
 		const recorded = pending.items.map((item, index): Answered => {
 			const value = given[index]!;

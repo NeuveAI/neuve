@@ -100,7 +100,7 @@ const accountFailures = [
   },
   {
     error: new AccountRejected({ account: account().name }),
-    text: "Sign in again for subscription.",
+    text: "The account subscription was refused.",
   },
   {
     error: new RuntimeUnavailable({

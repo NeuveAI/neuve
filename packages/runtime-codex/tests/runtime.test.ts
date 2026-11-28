@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,6 +16,7 @@ import {
   Account,
   AccountRejected,
   AccountName,
+  AccountStore,
   DEFAULT_ACCOUNTS,
   SignInRequired,
   TurnLimit,
@@ -127,16 +130,23 @@ const probe = (
     ),
   );
 
+// Saved rollout paths require both the probe and the session to use the existing home in place.
 // Both login paths must launch Codex with the right provider arguments.
-test("Neuve's sign-in probes the catalogue without a Codex login", async () => {
+test("Neuve's sign-in keeps using an old Codex home and probes without a Codex login", async () => {
   const home = scratchFolder();
   const program = file(home);
   const fake = fakeWith([], null);
+  const neuve = AccountStore.neuveFolder(home);
+  const signInFolder = join(neuve, "accounts", "chatgpt", "sign-in");
+  const previousKey = createHash("sha256").update(signInFolder).digest("hex");
+  const oldHome = join(neuve, "codex", "work", previousKey);
+  AccountStore.privateDirectory(home, oldHome);
+  writeFileSync(join(oldHome, "session.jsonl"), "old thread\n");
   const named = Account.parse({
     name: "work",
     kind: "chatgpt-subscription",
     runtime: "codex",
-    credential: { kind: "neuve-sign-in", folder: join(home, "sign-in") },
+    credential: { kind: "neuve-sign-in", folder: signInFolder },
   });
   const options = {
     home,
@@ -202,9 +212,11 @@ test("Neuve's sign-in probes the catalogue without a Codex login", async () => {
   const managedHome = child.env.CODEX_HOME;
   if (managedHome === undefined)
     throw new Error("expected a Neuve-owned Codex home");
-  expect(managedHome).toStartWith(home);
-  expect(child.env.CODEX_HOME).not.toBe(join(home, ".codex"));
-  expect(child.env.CODEX_HOME).not.toBe(join(home, "sign-in"));
+  expect(managedHome).toBe(oldHome);
+  expect(existsSync(join(signInFolder, "codex"))).toBe(false);
+  expect(readFileSync(join(managedHome, "session.jsonl"), "utf8")).toBe(
+    "old thread\n",
+  );
   const keys = await Effect.runPromise(
     makeRuntime(options).pipe(
       Effect.map((runtime) => [
@@ -214,7 +226,7 @@ test("Neuve's sign-in probes the catalogue without a Codex login", async () => {
       Effect.provide(fake.layer),
     ),
   );
-  expect(keys).toEqual([managedHome, "default"]);
+  expect(keys).toEqual([oldHome, "default"]);
   expect(child.io.written.map(({ method }) => method)).toEqual([
     "initialize",
     "initialized",
@@ -241,6 +253,10 @@ test("Neuve's sign-in probes the catalogue without a Codex login", async () => {
       ),
     );
   expect(await open(options)).toBe("thread-1");
+  expect(existsSync(join(signInFolder, "codex"))).toBe(false);
+  expect(readFileSync(join(managedHome, "session.jsonl"), "utf8")).toBe(
+    "old thread\n",
+  );
   const session = fake.current();
   expect(session.env.CODEX_HOME).toBe(child.env.CODEX_HOME);
   expect(session.env.HOME).toBe(home);
