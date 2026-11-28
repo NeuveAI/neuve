@@ -791,10 +791,6 @@ export const make = (
   });
 
 export const layer = (home: string) => Layer.effect(AccountStore, make(home));
-export const directoryLayer = Layer.effect(
-  AccountDirectory,
-  Effect.map(AccountStore, (store) => store.directory),
-);
 
 /** Never echo incidental I/O diagnostics or a record path. Folder checks supply safe typed details. */
 export const refusedStore = (

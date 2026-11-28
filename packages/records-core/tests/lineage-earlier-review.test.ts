@@ -1,8 +1,6 @@
-// Why: which earlier review a review compares with, and which earlier units people decided, are
-// what carried decisions and the desk's earlier-decision notes rest on. At the records-core
-// boundary: the review origin first, the ancestor fallback second, nothing else; a person's
-// current decisions only, never an agent's, a retracted or a superseded one; old-shape units and
-// unreadable blobs listed so a caller can tell they cannot be matched by key.
+// Why: which earlier review a review compares with is what carried decisions rest on: the review
+// origin first, the ancestor fallback second, nothing else. Which of a person's retractions are
+// their last act follows the decision that stood when they retracted, in the store's append order.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -131,6 +129,21 @@ const setup = async () => {
 };
 
 const yes = () => Effect.succeed(true);
+/** Who `lastActs` carries a decision for, asked of each old-shape unit alone (no section keys). */
+const carriedFor = (units: ReadonlyArray<string>) =>
+  Effect.map(
+    Lineage.lastActs(
+      units.map((unit) => ({ units: [unit], sectionKeys: null })),
+    ),
+    (answers) =>
+      answers.map((answer) =>
+        answer.kind === "known"
+          ? answer.people.flatMap((p) =>
+              p.kind === "carry" ? [p.actorId] : [],
+            )
+          : "not-known",
+      ),
+  );
 const no = () => Effect.succeed(false);
 
 test("the earlier review is the newest cycle sharing the review origin, else an ancestor on the same base", async () => {
@@ -198,174 +211,6 @@ test("the earlier review is the newest cycle sharing the review origin, else an 
   ]);
 });
 
-test("units people decided are listed with what matches them; agents', retracted and superseded decisions are not", async () => {
-  const { location, fixture, old, packets } = await setup();
-  const result = await runOn(
-    location,
-    Effect.gen(function* () {
-      const [u1, u2, u3] = old.units;
-      const first = decision(human, old.cycleId, u1);
-      const replaced = decision(human, old.cycleId, u1, first.id);
-      const kept = decision(human, old.cycleId, u2);
-      const retractedOne = decision(human, old.cycleId, u3);
-      const retractionId = mintUlid();
-      const large = decision(human, fixture.cycleId, fixture.units.large);
-      // The person's newer decision supersedes `large`; their later retraction of the old one
-      // withdraws nothing, so it is not an act.
-      const largeNewer = {
-        ...decision(human, fixture.cycleId, fixture.units.large, large.id),
-        payload: {
-          verdict: "request-changes",
-          reviewedHeadOid: headOid,
-          restsOn: [],
-          proof: [],
-        },
-      };
-      const stale = {
-        id: mintUlid(),
-        kind: "disposition.retracted@1",
-        idempotencyKey: `retract:${large.id}`,
-        actor: human,
-        occurredAt: at,
-        attribution: {
-          cycleId: fixture.cycleId,
-          unitIds: [fixture.units.large],
-        },
-        causation: { supersedes: large.id },
-        payload: {},
-      };
-      const small = decision(human, fixture.cycleId, fixture.units.small);
-      yield* Log.append([
-        first,
-        replaced,
-        kept,
-        retractedOne,
-        {
-          id: retractionId,
-          kind: "disposition.retracted@1",
-          idempotencyKey: `retract:${retractedOne.id}`,
-          actor: human,
-          occurredAt: at,
-          attribution: { cycleId: old.cycleId, unitIds: [u3] },
-          causation: { supersedes: retractedOne.id },
-          payload: {},
-        },
-        large,
-        largeNewer,
-        stale,
-        small,
-      ]);
-      const listed = yield* Lineage.personDecidedUnitsOf([
-        { packetId: packets.fresh, cycleId: fixture.cycleId, sameCycle: false },
-        { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
-      ]);
-      return {
-        listed,
-        replaced,
-        kept,
-        large,
-        largeNewer,
-        small,
-        u1,
-        u2,
-        u3,
-        retractedOne,
-        retractionId,
-      };
-    }).pipe(Effect.provide(contentLayer(location))),
-  );
-  const byUnit = Object.fromEntries(
-    result.listed.map((unit) => [unit.unitId, unit]),
-  );
-  // The old shape's u1 (a person's decision superseded by their own newer one), u2, u3 (whose
-  // only person's decision was retracted: listed with the retraction and no decision), and both
-  // new-shape units.
-  expect(Object.keys(byUnit).sort()).toEqual(
-    [
-      result.u1,
-      result.u2,
-      result.u3,
-      fixture.units.large,
-      fixture.units.small,
-    ].sort(),
-  );
-  expect(byUnit[result.u3]).toMatchObject({
-    decisions: [],
-    decidedBy: [],
-    retractions: [
-      {
-        retractionId: result.retractionId,
-        actorId: human,
-        retracted: result.retractedOne.id,
-      },
-    ],
-  });
-  // Each decision and counted retraction with its place in the store's append order.
-  expect(byUnit[result.u1]!.decisions).toEqual([
-    {
-      dispositionId: result.replaced.id,
-      actorId: human,
-      verdict: "approve",
-      seq: expect.any(Number),
-      recorded: { id: result.replaced.id, seq: expect.any(Number) },
-    },
-  ]);
-  expect(byUnit[result.u3]!.retractions[0]!.seq).toBeGreaterThan(
-    byUnit[result.u2]!.decisions[0]!.seq,
-  );
-  expect(byUnit[result.u2]).toEqual({
-    unitId: result.u2,
-    cycleId: old.cycleId,
-    path: "src/b.ts",
-    key: null,
-    sectionKeys: [],
-    lane: "human-suggested",
-    judgements: null,
-    sections: null,
-    decisions: [
-      {
-        dispositionId: result.kept.id,
-        actorId: human,
-        verdict: "approve",
-        seq: expect.any(Number),
-        recorded: { id: result.kept.id, seq: expect.any(Number) },
-      },
-    ],
-    retractions: [],
-    decidedBy: [human],
-  });
-  // The stale retraction is not listed; the person's newer decision is current there. They are
-  // not named on it (the store-wide rule, round 13): their decision on `small` is newer, and
-  // `small`'s sections blob is not in this store, so the store cannot show that decision is about
-  // other code. It counts as their last act about `large`'s changes, and `large` does not hold it.
-  expect(byUnit[fixture.units.large]).toMatchObject({
-    decisions: [
-      {
-        dispositionId: result.largeNewer.id,
-        actorId: human,
-        verdict: "request-changes",
-      },
-    ],
-    retractions: [],
-    decidedBy: [],
-  });
-  expect(byUnit[fixture.units.large]).toMatchObject({
-    cycleId: fixture.cycleId,
-    path: "src/large.ts",
-    key: (fixture.events.units.large.payload as { key: string }).key,
-    sectionKeys: [fixture.sectionKeys.k1, fixture.sectionKeys.k2],
-    lane: "human-suggested",
-    judgements: fixture.events.assessments.large.refs[0]!.ref,
-    sections: fixture.events.units.large.refs[0]!.ref,
-  });
-  // A blob this store does not hold: listed, with no section keys to match by.
-  expect(byUnit[fixture.units.small]).toMatchObject({
-    sectionKeys: [],
-    sections: fixture.events.units.small.refs[0]!.ref,
-    lane: "human-required",
-  });
-});
-
 const retraction = (
   actor: string,
   cycleId: string,
@@ -386,7 +231,7 @@ const retraction = (
 // for them, the one `Dispositions.current` names; a retraction of an older decision that did not
 // stand must leave the newer one deciding the unit, or the next review asks the person again.
 test("a retraction of a person's decision that did not stand is no act; one of the decision that stood is", async () => {
-  const { location, old, packets } = await setup();
+  const { location, old } = await setup();
   const result = await runOn(
     location,
     Effect.gen(function* () {
@@ -416,44 +261,12 @@ test("a retraction of a person's decision that did not stand is no act; one of t
         c2,
         cRetract,
       ]);
-      const listed = yield* Lineage.personDecidedUnitsOf([
-        { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
-      ]);
-      return { listed, u1, u2, u3, a2, b2, c1, cRetract, c2 };
+      return yield* carriedFor([u1, u2, u3]);
     }).pipe(Effect.provide(contentLayer(location))),
   );
-  const byUnit = Object.fromEntries(
-    result.listed.map((unit) => [unit.unitId, unit]),
-  );
-  expect(byUnit[result.u1]).toMatchObject({
-    decisions: [
-      { dispositionId: result.a2.id, actorId: human, verdict: "approve" },
-    ],
-    retractions: [],
-    decidedBy: [human],
-  });
-  expect(byUnit[result.u2]).toMatchObject({
-    decisions: [
-      { dispositionId: result.b2.id, actorId: human, verdict: "approve" },
-    ],
-    retractions: [],
-    decidedBy: [human],
-  });
-  // The retraction withdrew the decision that stood: it is the person's last act, so they have
-  // not decided the unit, though their older decision is still current.
-  expect(byUnit[result.u3]).toMatchObject({
-    decisions: [
-      { dispositionId: result.c1.id, actorId: human, verdict: "approve" },
-    ],
-    retractions: [
-      {
-        retractionId: result.cRetract.id,
-        actorId: human,
-        retracted: result.c2.id,
-      },
-    ],
-    decidedBy: [],
-  });
+  // On u1 and u2 the decision that stood is untouched; on u3 the retraction withdrew it and is
+  // the person's last act, though their older decision is still current.
+  expect(result).toEqual([[human], [human], []]);
 });
 
 /** Three IDs minted in one millisecond, in ID order, each after every ID minted before them. */
@@ -469,7 +282,7 @@ const sameMillisecond = () => {
 // stood when the person retracted, and whether their last act is a decision, must follow the
 // order the store appended them, or a withdrawn decision decides the unit again.
 test("a retraction whose ID sorts before the decision it withdrew still withdraws it", async () => {
-  const { location, old, packets } = await setup();
+  const { location, old } = await setup();
   const result = await runOn(
     location,
     Effect.gen(function* () {
@@ -481,35 +294,19 @@ test("a retraction whose ID sorts before the decision it withdrew still withdraw
       yield* Log.append([
         { ...decision(human, old.cycleId, u1), id: a1 },
         { ...decision(human, old.cycleId, u1), id: a2 },
-        { ...retraction(human, old.cycleId, u1, a2), id: aRetract },
         { ...decision(human, old.cycleId, u2), id: b1 },
         { ...decision(human, old.cycleId, u2), id: b2 },
+      ]);
+      const decided = yield* carriedFor([u1, u2]);
+      yield* Log.append([
+        { ...retraction(human, old.cycleId, u1, a2), id: aRetract },
         { ...retraction(human, old.cycleId, u2, b2), id: bRetract },
       ]);
-      const listed = yield* Lineage.personDecidedUnitsOf([
-        { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
-      ]);
-      return { listed, u1, u2, a1, a2, aRetract, b1, b2, bRetract };
+      return { decided, retracted: yield* carriedFor([u1, u2]) };
     }).pipe(Effect.provide(contentLayer(location))),
   );
-  const byUnit = Object.fromEntries(
-    result.listed.map((unit) => [unit.unitId, unit]),
-  );
   // The retraction withdrew the decision that stood: the person's last act on each unit.
-  expect(byUnit[result.u1]).toMatchObject({
-    decisions: [{ dispositionId: result.a1, actorId: human }],
-    retractions: [
-      { retractionId: result.aRetract, actorId: human, retracted: result.a2 },
-    ],
-    decidedBy: [],
-  });
-  expect(byUnit[result.u2]).toMatchObject({
-    decisions: [{ dispositionId: result.b1, actorId: human }],
-    retractions: [
-      { retractionId: result.bRetract, actorId: human, retracted: result.b2 },
-    ],
-    decidedBy: [],
-  });
+  expect(result).toEqual({ decided: [[human], [human]], retracted: [[], []] });
 });
 
 // Why: a person's last act on the same unchanged change decides. Withdrawn through its copy on a
@@ -517,7 +314,7 @@ test("a retraction whose ID sorts before the decision it withdrew still withdraw
 // unit it was recorded on, so a reader of that unit asks the person again rather than treating it
 // as decided.
 test("a decision withdrawn through its carried copy no longer decides the unit it was recorded on", async () => {
-  const { location, old, fixture, packets } = await setup();
+  const { location, old, fixture } = await setup();
   const result = await runOn(
     location,
     Effect.gen(function* () {
@@ -579,35 +376,11 @@ test("a decision withdrawn through its carried copy no longer decides the unit i
         fixture.units.large,
         copy.id,
       );
-      yield* Log.append([approved, linked, copy, withdrawal]);
-      const listed = yield* Lineage.personDecidedUnitsOf([
-        { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
-      ]);
-      return { listed, u1, approved, withdrawal };
+      yield* Log.append([approved, linked, copy]);
+      const decided = yield* carriedFor([u1]);
+      yield* Log.append([withdrawal]);
+      return { decided, withdrawn: yield* carriedFor([u1]) };
     }).pipe(Effect.provide(contentLayer(location))),
   );
-  const onU1 = result.listed.find((unit) => unit.unitId === result.u1);
-  expect(onU1).toMatchObject({
-    decisions: [
-      {
-        dispositionId: result.approved.id,
-        recorded: { id: result.approved.id },
-      },
-    ],
-    decidedBy: [],
-  });
-});
-
-test("an agent's decision alone lists no unit", async () => {
-  const { location, old, packets } = await setup();
-  const listed = await runOn(
-    location,
-    Effect.gen(function* () {
-      yield* Log.append([decision(agent, old.cycleId, old.units[1])]);
-      return yield* Lineage.personDecidedUnitsOf([
-        { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
-      ]);
-    }).pipe(Effect.provide(contentLayer(location))),
-  );
-  expect(listed).toEqual([]);
+  expect(result).toEqual({ decided: [[human]], withdrawn: [[]] });
 });

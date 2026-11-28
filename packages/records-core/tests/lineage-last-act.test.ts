@@ -14,8 +14,7 @@ import {
   mintUlid,
   sha256Hex,
 } from "../src/index.ts";
-import { contentLayer, storeContent } from "./new-shape-support.ts";
-import { newShapeReview } from "./review-fixtures.ts";
+import { contentLayer } from "./new-shape-support.ts";
 import {
   agent,
   cycleEvents,
@@ -131,7 +130,7 @@ const retract = (cycleId: string, unitId: string, target: string) => ({
   payload: {},
 });
 
-// B5 at the boundary: twenty copies in a row are one decision, followed to its end; a withdrawal
+// Twenty copies in a row are one decision, followed to its end; a withdrawal
 // of the last copy is the last act on every unit of the chain.
 test("a decision copied twenty times is followed back to the one recorded, and its withdrawal reaches every unit", async () => {
   const { cycleId, unitIds, events } = units(21);
@@ -186,7 +185,7 @@ test("a decision copied twenty times is followed back to the one recorded, and i
   ]);
 });
 
-// B7 at the boundary: every decision the person recorded on the change is an act, whichever unit
+// Every decision the person recorded on the change is an act, whichever unit
 // or branch it is on; the newest decides, and where no given unit holds it, it is withheld.
 test("the newest decision on any branch of the change is the last act", async () => {
   const { cycleId, unitIds, events } = units(3);
@@ -423,7 +422,7 @@ test("an agent's decision, a copy and a retraction that withdrew nothing are not
 });
 
 // ---------------------------------------------------------------------------------------------
-// Round 2: the same change is a section key. A person's acts about a new unit are those on the
+// The same change is a section key. A person's acts about a new unit are those on the
 // connected units that hold at least one of its section keys.
 // ---------------------------------------------------------------------------------------------
 
@@ -523,7 +522,7 @@ const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {
 const K1 = sha256Hex("section:k1");
 const K2 = sha256Hex("section:k2");
 
-// The split shape (B8): a wide unit of two changes, then each change alone, unchanged from it.
+// The split shape: a wide unit of two changes, then each change alone, unchanged from it.
 // A request for changes on the first part, then an approval of the second: each new unit's acts
 // are those on units holding its change, so each part carries its own decision. Asked with no
 // keys, every connected unit counts and the first part's request is passed over.
@@ -642,57 +641,7 @@ test("merged: an act on a unit sharing one change counts for both", async () => 
   ]);
 });
 
-// `decidedBy` is `lastActs` asked of the unit alone with its own section keys: an act on a
-// connected unit that holds none of them does not unname the person.
-test("decidedBy equals lastActs asked of the unit alone with its own keys", async () => {
-  const location = freshLocation();
-  const fixture = newShapeReview();
-  const result = await runOn(
-    location,
-    Effect.gen(function* () {
-      yield* storeContent(fixture);
-      yield* Log.append([...fixture.all]);
-      const { large, small } = fixture.units;
-      const approved = decide(fixture.cycleId, large);
-      const asked = decide(fixture.cycleId, small, "request-changes");
-      yield* Log.append([
-        link(fixture.cycleId, small, [large]),
-        approved,
-        asked,
-      ]);
-      const listed = yield* Lineage.personDecidedUnitsOf([
-        {
-          packetId: fixture.events.second.id,
-          cycleId: fixture.cycleId,
-          sameCycle: false,
-        },
-      ]);
-      const alone = yield* Lineage.lastActs(
-        listed.map((unit) => ({
-          units: [unit.unitId],
-          sectionKeys: unit.sectionKeys,
-        })),
-      );
-      return {
-        listed: listed.map((unit) => [unit.unitId, unit.decidedBy]),
-        alone: alone.map((a) =>
-          a.kind === "known"
-            ? a.people.filter((p) => p.kind === "carry").map((p) => p.actorId)
-            : [],
-        ),
-        large,
-        small,
-      };
-    }).pipe(Effect.provide(contentLayer(location))),
-  );
-  expect(result.listed.map(([, by]) => by)).toEqual(result.alone);
-  expect(Object.fromEntries(result.listed)).toEqual({
-    [result.large]: [human],
-    [result.small]: [human],
-  });
-});
-
-// Round 3: units that overlap without one holding the other are connected through the lineage
+// Units that overlap without one holding the other are connected through the lineage
 // entry that counts their shared change (`changed`, `unchanged: 1`), and a unit given as
 // `sharing` is a start of the walk but never a unit a decision is carried from.
 test("overlapping units are connected, and nothing is carried from a sharing unit", async () => {
@@ -750,7 +699,7 @@ test("overlapping units are connected, and nothing is carried from a sharing uni
   ]);
 });
 
-// Round 13: an older-shape unit (owned ranges, no section keys) counts for a new unit whose keys
+// An older-shape unit (owned ranges, no section keys) counts for a new unit whose keys
 // are known only when one of its ranges is in a file the new unit holds. A person's later
 // decision on one in another file does not withhold their approval; in the same file, or with the
 // new unit's files not given, it is their last act about the change and withholds it.

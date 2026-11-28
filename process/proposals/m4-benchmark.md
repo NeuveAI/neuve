@@ -287,7 +287,7 @@ Every dense arm runs all three topologies. Because RRF underperformed once, I do
 **Held fixed across arms:**
 
 - the base snapshot;
-- one chunker for every non-Graph arm: symbol chunks for code, heading sections for docs, and the `utf8-line-window-4k-v1` line-window recipe ([source-index.ts](../../packages/semantic-client/src/source-index.ts), line 20) as the fallback;
+- one chunker for every non-Graph arm: symbol chunks for code, heading sections for docs, and the `utf8-line-window-4k-v1` line-window recipe as the fallback;
 - the query text;
 - the candidate pool given to rerankers;
 - the token budget;

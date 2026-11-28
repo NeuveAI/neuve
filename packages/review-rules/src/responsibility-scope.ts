@@ -127,15 +127,6 @@ function canonicalScope(
   return parsed.data;
 }
 
-/** Throws ResponsibilityScopeError for an invalid or overlapping scope. */
-export function canonicalizeResponsibilityScope(
-  input: unknown,
-): RangedResponsibilityScope {
-  const parsed = RangedResponsibilityScope.safeParse(input);
-  if (!parsed.success) throw failure("input", "Invalid responsibility scope");
-  return canonicalScope(parsed.data);
-}
-
 export interface ResponsibilityAllocation {
   readonly repository: string;
   readonly revisionId: string;

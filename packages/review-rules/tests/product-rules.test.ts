@@ -8,14 +8,12 @@ import {
 import {
   ResponsibilityScopeError,
   assessResponsibilityAllocation,
-  canonicalizeResponsibilityScope,
 } from "../src/responsibility-scope.ts";
 import { projectSubmittedChangedRanges } from "../src/submitted-hunks.ts";
 
-// Why: these rules moved from Effect Schema and Effect.gen to zod and plain
-// functions in M2 S2. This pins the accepted and rejected inputs the ported
-// rules must keep: line accounting, overlap refusal, allocation completeness
-// and anchor matching on one small committed submission.
+// Why: the accepted and rejected inputs of the review rules on one small
+// committed submission: line accounting, overlap refusal, allocation
+// completeness and anchor matching.
 
 const revision = "a".repeat(40);
 const submission: SubmittedBranchReview = {
@@ -99,25 +97,28 @@ const member = (side: "old" | "new", startLine: number, lineCount: number) => ({
   lineCount,
 });
 
-test("scopes merge adjacent members and refuse overlap or excess keys", () => {
+test("a unit's scope merges adjacent members and refuses overlap or excess keys", () => {
+  const allocate = (members: unknown[]) =>
+    assessResponsibilityAllocation({
+      submission,
+      units: [
+        {
+          unitId: "u1",
+          revisionId: revision,
+          responsibility: { kind: "changed-ranges", members },
+        },
+      ],
+    });
   expect(
-    canonicalizeResponsibilityScope({
-      kind: "changed-ranges",
-      members: [member("new", 3, 1), member("new", 2, 1)],
-    }).members,
+    allocate([member("new", 3, 1), member("new", 2, 1)]).units[0]!
+      .responsibility.members,
   ).toEqual([member("new", 2, 2)]);
-  expect(() =>
-    canonicalizeResponsibilityScope({
-      kind: "changed-ranges",
-      members: [member("new", 2, 2), member("new", 3, 1)],
-    }),
-  ).toThrow(ResponsibilityScopeError);
-  expect(() =>
-    canonicalizeResponsibilityScope({
-      kind: "changed-ranges",
-      members: [{ ...member("new", 2, 1), extra: true }],
-    }),
-  ).toThrow(ResponsibilityScopeError);
+  expect(() => allocate([member("new", 2, 2), member("new", 3, 1)])).toThrow(
+    ResponsibilityScopeError,
+  );
+  expect(() => allocate([{ ...member("new", 2, 1), extra: true }])).toThrow(
+    ResponsibilityScopeError,
+  );
 });
 
 test("allocation is complete only when every changed line has one owner", () => {

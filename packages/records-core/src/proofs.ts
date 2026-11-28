@@ -31,12 +31,12 @@ import { readSession, readSubagent } from "./sessions.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
- * Proof records (11.3, 11.8; proposal §12, slice H4b). An agent records what it observed (a test
+ * Proof records. An agent records what it observed (a test
  * run, a type check, a log, telemetry, a screenshot or a video its tools saved) against the range it
  * works on; Records keeps every record as a `proof.recorded@1` event with its artefact as a blob.
  * Recording happens outside the harness: the harness only reads the records and their artefacts,
- * so its tracked-work rule (10.34) is unchanged. Whether a record is current for a unit is decided
- * when it is read, from git objects (11.10): stale proof is disclosed, never treated as forged.
+ * so its tracked-work rule is unchanged. Whether a record is current for a unit is decided
+ * when it is read, from git objects: stale proof is disclosed, never treated as forged.
  */
 
 /** A proof was not recorded: the reason is a sentence for the agent or person who asked. */
@@ -58,7 +58,7 @@ export const RANGE_COMMITS_MAX = 10_000;
 export const LIST_MAX = 1_000;
 
 /**
- * Runs git against object IDs only, never the working tree, at nice 10 (6.10). Returns the exit
+ * Runs git against object IDs only, never the working tree, at nice 10. Returns the exit
  * code with the output, so callers read "no" answers (`merge-base --is-ancestor`) as data.
  */
 const git = (repository: string, args: ReadonlyArray<string>) =>
@@ -167,11 +167,11 @@ export const resolveRange = (repository: string, text: string) =>
   });
 
 // ---------------------------------------------------------------------------------------------
-// The currency rule (11.10)
+// The currency rule
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Whether a record counts for a unit (11.10, proposal §8.4). `current`: it observed a commit in the
+ * Whether a record counts for a unit. `current`: it observed a commit in the
  * head's history after which none of the unit's owned files changed up to the head. Anything else is
  * `stale`, which counts at most toward shallow coverage and is disclosed as stale, never as forged:
  * `changed-after` names the owned files that changed since (at most 20, with the count);
@@ -198,7 +198,7 @@ const CHANGED_SHOWN = 20;
  * the files changed between two known commits, and whether one is in the other's history, never
  * change. Keyed by the repository and both full OIDs only; an unknown commit is not kept, since a
  * fetch can bring it in. Bounded, oldest first out: every packet read and every run's check of the
- * same head asks git once per commit (11.18 checks on every run; the desk reads on every load).
+ * same head asks git once per commit (checks run on every review; the desk reads on every load).
  */
 const KNOWN_MAX = 256;
 const KNOWN_PATHS_MAX = 20_000;
@@ -401,7 +401,7 @@ export interface RecordRequest {
   readonly repository: string;
   /**
    * Masks credential shapes and clear identifiers in what the record stores as text: the claim, the
-   * requirement and a `text` artefact (10.5, 10.8). Callers pass the harness's `maskText`, the one
+   * requirement and a `text` artefact. Callers pass the harness's `maskText`, the one
    * set of patterns, which Records cannot import.
    */
   readonly mask: (text: string) => string;
@@ -475,7 +475,7 @@ const worktreeRoot = (repository: string) =>
 
 /**
  * Which files an artefact may be read from, so the recording surfaces never act as a confused deputy
- * that reads past the agent's own sandbox or puts credentials into Records (10.5). The path is
+ * that reads past the agent's own sandbox or puts credentials into Records. The path is
  * resolved through every symbolic link first, and the real path must be inside the repository's
  * working tree, tracked or untracked but never git-ignored (which covers `.env.local`), or inside a
  * system temp folder. Anything under a `.git` folder and any `.env` file is refused wherever it is.
@@ -813,7 +813,7 @@ const storeProof = (
 
 /**
  * What `neuve proof record` and the MCP `record_proof` tool do: tie the call to its agent session
- * (D23, as vents do), then record. With no session, or more than one, nothing is recorded.
+ * (as vents do), then record. With no session, or more than one, nothing is recorded.
  */
 export type CallerRecordResult =
   | (RecordResult & {
@@ -927,7 +927,7 @@ export interface ProofRecordView {
   };
   /** The recorder's working tree when it recorded (dirty tracked files, the commit checked out). */
   readonly worktree: ProofWorktree;
-  /** Who recorded it (M2's identity): weigh an implementer's own proof with 10.63's skepticism. */
+  /** Who recorded it: weigh an implementer's own proof with skepticism. */
   readonly recorder: {
     readonly actorId: string;
     readonly alias: string;
@@ -1022,7 +1022,7 @@ export interface ListedProof extends ProofRecordView {
   readonly atHead: boolean;
   /** Its commit is in `base..head`, the range's own commits. */
   readonly inRange: boolean;
-  /** Present when owned paths were given (11.10). */
+  /** Present when owned paths were given. */
   readonly currency: Currency | null;
 }
 
@@ -1134,25 +1134,8 @@ export const currencyCounts = (proofs: RangeProofs) => {
   return counts;
 };
 
-/**
- * An artefact's text, for kinds whose artefact is text; none for images and video, or once
- * retention pruned the bytes.
- */
-export const artefactText = (view: ProofRecordView) =>
-  Effect.gen(function* () {
-    if (
-      view.artefact.mediaType.startsWith("image/") ||
-      view.artefact.mediaType.startsWith("video/")
-    )
-      return Option.none<string>();
-    const read = yield* (yield* BlobStore).get(view.artefact.hash);
-    return read._tag === "Pruned"
-      ? Option.none<string>()
-      : Option.some(new TextDecoder().decode(read.bytes));
-  });
-
 // ---------------------------------------------------------------------------------------------
-// Retention (8.10; proposal §10.2)
+// Retention
 // ---------------------------------------------------------------------------------------------
 
 export interface Promotion {
@@ -1164,7 +1147,7 @@ export interface Promotion {
 
 /**
  * Promotes the artefacts of the proof records a published packet cites from raw capture to durable,
- * because re-reviews reuse them (4.7, 10.68). Publish calls this (slice H8 wires it). Idempotent:
+ * because re-reviews reuse them. Publish calls this. Idempotent:
  * promoting again answers `durable`. An artefact retention already pruned stays pruned and says so;
  * its record stays. Uncited artefacts keep the raw-capture retention.
  */

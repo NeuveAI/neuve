@@ -8,7 +8,6 @@
     ".": "./src/index.ts",
     "./file-lock": "./src/file-lock.ts",
     "./read-only": "./src/read-only.ts",
-    "./spool": "./src/spool.ts",
     "./capture": "./src/capture.ts",
     "./shared-work": "./src/shared-work.ts",
     "./shared-work-effect": "./src/shared-work-effect.ts",

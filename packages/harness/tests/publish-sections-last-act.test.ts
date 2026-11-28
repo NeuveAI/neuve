@@ -1,10 +1,9 @@
 // Why: what a new review carries of a person's decisions on an unchanged unit is decided by their
 // last act, in the store's append order, on any earlier unit of the same unchanged change, never
-// by following one decision's copies and replacements (the records lane's design, 12 November).
-// Through the real publisher and the real commands: B5 (a 17th copy and deeper), B7 (two
-// replacements of one decision on two units), Q1 (a first request for changes on a review that no
-// longer stands), B6 (`decidedBy` and the publisher agree), the acts-read bound, the late review
-// (R2b), and the orderings that must still carry.
+// by following one decision's copies and replacements. Through the real publisher and the real
+// commands: a 17th copy and deeper, two replacements of one decision on two units, a first request
+// for changes on a review that no longer stands, `lastActs` and the publisher agreeing, the
+// acts-read bound, the late review, and the orderings that must still carry.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -285,7 +284,6 @@ const review = () => {
         unitIds: (g.attribution as { unitIds?: ReadonlyArray<string> }).unitIds,
       }));
   });
-  const newestCycle = () => cycles.at(-1)!;
   /** The gap kinds the newest cycle's standing packet names about `unit`. */
   const gapsOn = (unit: Unit) =>
     Effect.map(gaps, (all) =>
@@ -301,7 +299,6 @@ const review = () => {
     configurationThree,
     gaps,
     gapsOn,
-    newestCycle,
     range,
     open,
     cycles,
@@ -367,7 +364,7 @@ const eighteenCycles = (r: ReturnType<typeof review>) =>
     return { onA: last!, carried };
   });
 
-// B5, reproduction 1: the copy on cycle 18 is the 17th; its withdrawal is the person's last act.
+// The copy on cycle 18 is the 17th; its withdrawal is the person's last act.
 test("an approval carried through 18 cycles and withdrawn on the 18th is carried by no later configuration", async () => {
   const r = review();
   const result = await r.s.run(
@@ -386,7 +383,7 @@ test("an approval carried through 18 cycles and withdrawn on the 18th is carried
   expect(result.c).toEqual(OPEN);
 }, 120_000);
 
-// B5, reproduction 2: the 18th cycle's first copy replaced by a request after a second
+// The 18th cycle's first copy replaced by a request after a second
 // configuration carried the approval on.
 test("an approval carried through 18 cycles and replaced by a request on the 18th is carried by no later configuration", async () => {
   const r = review();
@@ -407,7 +404,7 @@ test("an approval carried through 18 cycles and replaced by a request on the 18t
   expect(result.d).toEqual(OPEN_GAP);
 }, 120_000);
 
-// B7, reproduction 1: two replacements of one decision, then a later act on the older one.
+// Two replacements of one decision, then a later act on the older one.
 test("a second request on A after B's copy was replaced by an approval: nothing carries, with the gap", async () => {
   const r = review();
   const result = await r.s.run(
@@ -430,7 +427,7 @@ test("a second request on A after B's copy was replaced by an approval: nothing 
   expect(result.next).toEqual(OPEN_GAP);
 }, 60_000);
 
-// B7, reproduction 2 (Neuve's ordering): A's copy and B's copy each replaced by an approval, then
+// A's copy and B's copy each replaced by an approval, then
 // A's replacement withdrawn.
 test("an approval on A, an approval on B, the first withdrawn: nothing carries", async () => {
   const r = review();
@@ -452,7 +449,7 @@ test("an approval on A, an approval on B, the first withdrawn: nothing carries",
   expect(result.d).toEqual(OPEN);
 }, 60_000);
 
-// B7, reproduction 3: through the ancestor. A request on A, an approval replacing the original on
+// Through the ancestor. A request on A, an approval replacing the original on
 // cycle 1, B carries that approval, then a second request on A.
 test("a second request on A after the original was replaced on cycle 1: nothing carries, with the gap", async () => {
   const r = review();
@@ -478,7 +475,7 @@ test("a second request on A after the original was replaced on cycle 1: nothing 
   expect(result.d).toEqual(OPEN_GAP);
 }, 60_000);
 
-// Q1: the person's first request for changes, on A after B stands, is their last act on the change.
+// The person's first request for changes, on A after B stands, is their last act on the change.
 test("a first request for changes on A after B carried an approval of cycle 1: C and D carry nothing, with the gap", async () => {
   const r = review();
   const result = await r.s.run(
@@ -500,18 +497,9 @@ test("a first request for changes on A after B carried an approval of cycle 1: C
   expect(result.d).toEqual(OPEN_GAP);
 }, 60_000);
 
-/**
- * The next configuration published after `before`, and what both readers said of it beforehand:
- * `Lineage.lastActs` for the units it is unchanged from, and `decidedBy` on the units of the
- * packets it compares with.
- */
+/** The next configuration published after `before`, and what `Lineage.lastActs` says of it. */
 const agreement = (r: ReturnType<typeof review>, key: string) =>
   Effect.gen(function* () {
-    const packets = yield* Lineage.earlierReview({
-      cycleId: r.newestCycle(),
-      isAncestor: () => Effect.succeed(false),
-    });
-    const decided = yield* Lineage.personDecidedUnitsOf(packets);
     const unit = yield* r.configuration(key);
     const from = (unit.lineage?.payload.from ?? [])
       .filter((e) => e.relation === "unchanged")
@@ -523,7 +511,6 @@ const agreement = (r: ReturnType<typeof review>, key: string) =>
     return {
       from,
       answer: answer!,
-      decided,
       carried: unit.carriedDecisions.map((d) => ({
         actorId: d.actor,
         judgement: d.payload.from.judgement,
@@ -533,7 +520,7 @@ const agreement = (r: ReturnType<typeof review>, key: string) =>
     };
   });
 
-/** The function and the publisher agree for every person, and `decidedBy` names no one else. */
+/** The function and the publisher agree for every person. */
 const expectAgreement = (
   seen: Effect.Success<ReturnType<typeof agreement>>,
 ) => {
@@ -546,12 +533,9 @@ const expectAgreement = (
   expect(seen.later).toBe(
     seen.answer.people.some((p) => p.kind === "withheld"),
   );
-  for (const unit of seen.decided)
-    for (const actorId of unit.decidedBy)
-      expect(carries.map((p) => p.actorId)).toContain(actorId);
 };
 
-// B6, ordering 1: an approval on A, then on cycle 1, then A's withdrawn. The last act is the
+// An approval on A, then on cycle 1, then A's withdrawn. The last act is the
 // withdrawal: nothing carries, and no unit names the person (a change of rule, toward asking).
 test("B6 ordering 1: the readers agree, and nothing carries after the withdrawal", async () => {
   const r = review();
@@ -567,11 +551,10 @@ test("B6 ordering 1: the readers agree, and nothing carries after the withdrawal
   );
   expectAgreement(seen);
   expect(seen.carried).toEqual([]);
-  expect(seen.decided.flatMap((u) => u.decidedBy)).toEqual([]);
   expect(seen.closed).toBe(false);
 }, 60_000);
 
-// B6, ordering 2: carried to A; a request replaces the original on cycle 1; A's copy withdrawn.
+// Carried to A; a request replaces the original on cycle 1; A's copy withdrawn.
 test("B6 ordering 2: the readers agree, and nothing carries after the withdrawal", async () => {
   const r = review();
   const seen = await r.s.run(
@@ -586,11 +569,10 @@ test("B6 ordering 2: the readers agree, and nothing carries after the withdrawal
   );
   expectAgreement(seen);
   expect(seen.carried).toEqual([]);
-  expect(seen.decided.flatMap((u) => u.decidedBy)).toEqual([]);
   expect(seen.closed).toBe(false);
 }, 60_000);
 
-// B6, ordering 3: carried to A and B; an approval replaces B's copy; A's copy withdrawn.
+// Carried to A and B; an approval replaces B's copy; A's copy withdrawn.
 test("B6 ordering 3: the readers agree, and nothing carries after the withdrawal", async () => {
   const r = review();
   const seen = await r.s.run(
@@ -605,11 +587,10 @@ test("B6 ordering 3: the readers agree, and nothing carries after the withdrawal
   );
   expectAgreement(seen);
   expect(seen.carried).toEqual([]);
-  expect(seen.decided.flatMap((u) => u.decidedBy)).toEqual([]);
   expect(seen.closed).toBe(false);
 }, 60_000);
 
-// B6, ordering 4: carried to A and B; an approval replaces B's copy; a request replaces A's copy.
+// Carried to A and B; an approval replaces B's copy; a request replaces A's copy.
 test("B6 ordering 4: the readers agree, and the request withholds with the gap", async () => {
   const r = review();
   const seen = await r.s.run(
@@ -629,7 +610,6 @@ test("B6 ordering 4: the readers agree, and the request withholds with the gap",
   });
   expect(seen.carried).toEqual([]);
   expect(seen.later).toBe(true);
-  expect(seen.decided.flatMap((u) => u.decidedBy)).toEqual([]);
   expect(seen.closed).toBe(false);
 }, 60_000);
 
@@ -840,7 +820,7 @@ test("a fresh approval after a withdrawal, on a unit the next configuration comp
 }, 60_000);
 
 // ---------------------------------------------------------------------------------------------
-// Round 2: the same change is a section key (B8). A person's acts about a new unit are their acts
+// The same change is a section key. A person's acts about a new unit are their acts
 // on the connected units that hold at least one of its changes.
 // ---------------------------------------------------------------------------------------------
 
@@ -879,7 +859,7 @@ const UNDECIDED = {
   later: false,
 };
 
-// B8's reproduction: cycle 1 holds both changes in one human-required unit; cycle 2 cuts them in
+// Cycle 1 holds both changes in one human-required unit; cycle 2 cuts them in
 // two, and the person asks for changes on the agentic one and approves the other. Each decision
 // is the person's last act on its own change: each carries to its own unit, on every later review.
 test("B8: two units an earlier review held as one each carry their own decision", async () => {
@@ -910,7 +890,7 @@ test("B8: two units an earlier review held as one each carry their own decision"
   );
 }, 60_000);
 
-// B8 inside one cycle: three configurations, the first holding both changes in one unit.
+// Three configurations, the first holding both changes in one unit.
 test("B8 in one cycle: after a wide first configuration, each part carries its own decision", async () => {
   const r = review();
   const result = await r.s.run(
@@ -929,7 +909,7 @@ test("B8 in one cycle: after a wide first configuration, each part carries its o
 // Two human-required units decided apart (an approval of the first, then a request for changes
 // on the second), then a review holding both as one unit, then apart again. The rule at each step:
 // apart, each part carries its own decision; the wide unit is `changed` from each part (it holds
-// a change the part does not), so nothing carries and it stays open, and since round 4 it is asked
+// a change the part does not), so nothing carries and it stays open, and it is asked
 // with no unit to carry from: the request on the second part is the person's last act on one of
 // its changes, a decision, so it is withheld and the gap says so; apart again, each part is
 // unchanged from the wide unit and from its own earlier part, and the acts about it are those on
@@ -1123,7 +1103,7 @@ test("a connected unit whose sections cannot be read keeps its acts", async () =
   expect(result.two).toEqual(UNDECIDED);
 }, 60_000);
 
-// R1: a carried copy enters the store only with its unit's lineage. The batch's whole append is
+// A carried copy enters the store only with its unit's lineage. The batch's whole append is
 // refused (another event already holds the lineage event's ID), so the publisher falls back to
 // appending one event at a time; the lineage is refused, and neither the carried request for
 // changes nor the comment it rests on may enter without it. Each refusal is disclosed.
@@ -1231,7 +1211,7 @@ test("a carried copy is never saved without its unit's lineage", async () => {
 }, 60_000);
 
 // ---------------------------------------------------------------------------------------------
-// Round 3: units that overlap are connected too (R2a). The walk follows every lineage entry that
+// Units that overlap are connected too. The walk follows every lineage entry that
 // counts at least one unchanged change, so a unit of X and Y reaches a unit of Y and Z.
 // ---------------------------------------------------------------------------------------------
 
@@ -1243,7 +1223,7 @@ const WITHHELD = {
   later: true,
 };
 
-// R2a, first ordering: an approval of X and Y; a unit of Y and Z with a request for changes; X
+// First ordering: an approval of X and Y; a unit of Y and Z with a request for changes; X
 // and Y again. The request is the last act on a unit holding Y, and X and Y is not unchanged
 // from that unit: nothing carries, open, gap; on a third configuration and on cycle 3 too.
 test("R2a: a request on an overlapping unit stops an approval of X and Y", async () => {
@@ -1265,7 +1245,7 @@ test("R2a: a request on an overlapping unit stops an approval of X and Y", async
   expect(result).toEqual([WITHHELD, WITHHELD, WITHHELD]);
 }, 90_000);
 
-// R2a, second ordering: X alone and Y-and-Z both approved; X-and-Y and Z alone, with a request
+// Second ordering: X alone and Y-and-Z both approved; X-and-Y and Z alone, with a request
 // for changes on X and Y; X alone and Y-and-Z again. X alone is wholly unchanged from the unit of
 // X and Y it is compared with, which holds the request: the request carries. Y and Z share Y with
 // it and are not unchanged from it: nothing carries, open, gap.
@@ -1379,7 +1359,7 @@ test("a withdrawal left out for one new unit, counted for the next, left out aga
 }, 90_000);
 
 // ---------------------------------------------------------------------------------------------
-// Round 4: a new unit wholly unchanged from no compared unit is asked too, with no unit to carry
+// A new unit wholly unchanged from no compared unit is asked too, with no unit to carry
 // from. A person whose last act on one of its changes is a decision is withheld, and a gap says
 // so, in words true whether the unit is open or the review's agent closed it.
 // ---------------------------------------------------------------------------------------------
@@ -1489,7 +1469,7 @@ test("another person's decision on an overlapping unit is counted in the gap, no
 }, 60_000);
 
 // ---------------------------------------------------------------------------------------------
-// Round 5: the late review (R2b). A review of an earlier range published after a later range's
+// The late review. A review of an earlier range published after a later range's
 // only review: no lineage entry joins their units. A person's acts about a new unit are those on
 // every unit in the store that holds one of its changes, joined by lineage or not.
 // ---------------------------------------------------------------------------------------------
