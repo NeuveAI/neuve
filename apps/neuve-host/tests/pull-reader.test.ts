@@ -21,14 +21,17 @@ function detail(number: number, branch: string, state: "open" | "closed" | "merg
 	};
 }
 
-function transport(route: (url: URL, etag: string | null) => Response | undefined) {
+function transport(
+	route: (url: URL, etag: string | null) => Response | undefined,
+	review = () => ({ out: "APPROVED\n", error: "", code: 0 }),
+) {
 	return pullGithub(async (args, _body, _cwd, signal) => {
 		signal?.throwIfAborted();
 		expect(args[0]).toBe("api");
 		if (args[1] === "graphql") {
 			expect(args.join(" ")).toContain("reviewDecision");
 			expect(args.slice(-2)).toEqual(["--jq", ".data.node.reviewDecision"]);
-			return { out: "APPROVED\n", error: "", code: 0 };
+			return review();
 		}
 		expect(args[1]).toBe("-i");
 		const url = new URL(args.at(-1)!, "https://api.github.com");
@@ -199,6 +202,28 @@ test("a watched branch recovers after its first read fails", async () => {
 		expect(card.values).toHaveLength(2);
 		expect(card.values[1]?.pull?.number).toBe(7);
 		expect(card.values[1]?.error).toBeUndefined();
+	} finally {
+		readers.close();
+	}
+});
+
+test("a watched pull request recovers its review decision after a GitHub error", async () => {
+	let reviews = 0;
+	const github = transport((url, tag) => {
+		if (url.pathname.endsWith("/pulls")) return Response.json([detail(7, branch)]);
+		if (url.pathname.endsWith("/pulls/7")) {
+			return tag === '"open"' ? new Response(null, { status: 304 })
+				: Response.json(detail(7, branch), { headers: { etag: '"open"' } });
+		}
+	}, () => ++reviews === 1
+		? { out: "", error: "GitHub is unavailable.", code: 1 }
+		: { out: "APPROVED\n", error: "", code: 0 });
+	const readers = new PullReaders(github, () => {}, undefined, { pending: 10_000, idle: 10 });
+	try {
+		const card = updates(readers, branch);
+		await until(() => card.values.at(-1)?.pull?.review === "approved");
+		expect(card.values[0]?.pull).toMatchObject({ number: 7, state: "open" });
+		expect(card.values.map(value => value.pull?.review)).toEqual([undefined, "approved"]);
 	} finally {
 		readers.close();
 	}

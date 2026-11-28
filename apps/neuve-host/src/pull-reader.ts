@@ -132,6 +132,7 @@ export class PullReaders {
 		const samePull = pull?.number === number ? pull : undefined;
 		const review = value.state === "open" && status !== 304
 			? await this.github.review(value.node_id, signal).catch(error => {
+				cache.delete(`/repos/${repo}/pulls/${number}`);
 				if (!signal.aborted) this.log("warn", "pull.review.failed", { repo, number, ...failure(error) });
 				return samePull?.review;
 			})
