@@ -55,6 +55,7 @@ import {
 	type Row,
 	type TimelineItem,
 	type TimelineWorking,
+	turnKey,
 	type WorkingItem,
 } from "../../lib/timeline";
 
@@ -626,7 +627,7 @@ function finalWorkingIds(items: TimelineItem[]): string[] {
 	let ids: string[] = [];
 	for (let item of items) {
 		if (item.kind !== "group") continue;
-		if (item.turn?.final && item.turn.working.length) ids.push(item.group.id);
+		if (item.turn?.final && item.turn.working.length) ids.push(turnKey(item.group, item.turn));
 	}
 	return ids;
 }
@@ -769,9 +770,10 @@ function frame(
 ) {
 	let content = width - PAD * 2 - AVATAR - AVATAR_GAP;
 	let text = content - BUBBLE_PAD_X * 2;
-	let workingExpanded = !!turn && (!turn.final || openWorking.has(group.id));
-	let workingOpen = workingExpanded || settlingWorking.has(group.id);
-	let workingSettling = settlingWorking.has(group.id);
+	let opened = turnKey(group, turn);
+	let workingExpanded = !!turn && (!turn.final || openWorking.has(opened));
+	let workingOpen = workingExpanded || settlingWorking.has(opened);
+	let workingSettling = settlingWorking.has(opened);
 	let label = group.role === "user"
 		? group.display || String(group.sender || "User")
 		: group.display || (group.run ? "Neuve" : "neuve");
@@ -1061,7 +1063,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						open={workingOpen}
 						expanded={workingExpanded}
 						settling={workingSettling}
-						groupId={group.id}
+						groupId={opened}
 						openGroups={openGroups}
 						onToggle={onToggleWorking}
 						onToggleGroup={onToggleGroup}
@@ -1102,13 +1104,13 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 
 				{(turn.artifacts.length > 0 || turn.files.length > 0) && (
 					<TurnSummary
-						id={group.id}
+						id={opened}
 						artifacts={turn.artifacts}
 						files={turn.files}
-						artifactsExpanded={openGroups.has(summaryId(group.id, "artifacts"))}
-						filesExpanded={openGroups.has(summaryId(group.id, "files"))}
-						onToggleArtifacts={() => onToggleGroup(summaryId(group.id, "artifacts"))}
-						onToggleFiles={() => onToggleGroup(summaryId(group.id, "files"))}
+						artifactsExpanded={openGroups.has(summaryId(opened, "artifacts"))}
+						filesExpanded={openGroups.has(summaryId(opened, "files"))}
+						onToggleArtifacts={() => onToggleGroup(summaryId(opened, "artifacts"))}
+						onToggleFiles={() => onToggleGroup(summaryId(opened, "files"))}
 						onFileOpen={onFileOpen}
 						onEditedFileOpen={onDiffFileOpen}
 						onLink={onLink}
@@ -1850,6 +1852,7 @@ function Timeline(input: TimelineProps) {
 					gap={GAP}
 					end={TAIL}
 					itemKey={(i) => rowKey(timeline[i]!)}
+					head={events[0]?.uid}
 					onRangeChange={setRange}
 					onScrollStart={onScrollStart}
 					onScrollEnd={onScrollEnd}

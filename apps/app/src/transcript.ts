@@ -6,6 +6,7 @@ import type {
 	BuildNotice,
 	ChatId,
 	ChatMode,
+	HistoryPage,
 	Image,
 	Plan,
 	PlanComment,
@@ -140,6 +141,8 @@ export type Transcript = {
 	live: boolean;
 	/** The replay left out the chat's older entries. */
 	older: boolean;
+	/** Where the next older page ends: the first entry shown, while older ones are left out. */
+	before?: number;
 	/** Whether teammates may invoke agents, from the newest metadata event that reported it. */
 	shared?: boolean;
 	desktop?: boolean;
@@ -366,7 +369,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 			return { ...state, items: [...state.items, item] };
 		}
 		case "live":
-			return { ...state, live: true, older: !!event.older };
+			return { ...state, live: true, older: !!event.older, before: event.before };
 		case "agent":
 			return state;
 		case "metadata": {
@@ -443,6 +446,19 @@ export function useTyping(typing: Record<string, number>): string[] {
 	return fresh.map(([author]) => author);
 }
 
+/** Puts an older page of the chat above what is shown, as T3 Code merges an older page into a thread. */
+export function prepend(state: Transcript, events: Event[], before: number | undefined): Transcript {
+	const page = events.reduce(apply, EMPTY);
+	return {
+		...state,
+		items: [...page.items, ...state.items],
+		captions: { ...page.captions, ...state.captions },
+		recaps: { ...page.recaps, ...state.recaps },
+		older: before !== undefined,
+		before,
+	};
+}
+
 /** Automatic re-watches allowed before a watch stays open for `STABLE` ms. */
 const RECOVERIES = 3;
 const STABLE = 60_000;
@@ -510,8 +526,9 @@ export function useTranscript(
 	useEffect(() => {
 		latest.current = { transcript: state, info, turns };
 	});
-	/** Older turns were asked for and the larger replay is not complete yet. */
+	/** An older page was asked for and has not landed. */
 	const loading = useRef(false);
+	const page = useRef<(before: number) => void>(undefined);
 	const [error, setError] = useState<string>();
 	/** The channel's worker ended the watch and a re-watch is waiting for it to come back. */
 	const [restarting, setRestarting] = useState(false);
@@ -550,6 +567,7 @@ export function useTranscript(
 		const start = (restart = false) => {
 			const version = ++generation;
 			started = Date.now();
+			loading.current = false;
 			setError(undefined);
 			setRestarting(restart);
 			const current = () => active && version === generation;
@@ -583,21 +601,33 @@ export function useTranscript(
 			};
 			refresh.current = () => void read();
 			void read();
+			const shown = { captions: true, actions: true, stops: true, ...(chat === undefined ? {} : { chat }) } as const;
+			// Older pages are read beside the watch, so it keeps streaming while they load.
+			page.current = (before) => {
+				loading.current = true;
+				host.channel<HistoryPage>(channel, { op: "history", before, turns: OLDER, ...shown })
+					.then((older) => {
+						if (!current()) return;
+						loading.current = false;
+						setTurns((value) => value + OLDER);
+						setState((state) => state.before === before ? prepend(state, older.events, older.before) : state);
+					}, () => {
+						if (current()) loading.current = false;
+					});
+			};
 			host.channel(channel, {
 				op: "watch",
 				queue: true,
-				captions: true,
 				progress: true,
-				actions: true,
 				typing: true,
 				agent: true,
-				stops: true,
 				plans: true,
 				approvals: true,
 				planComments: true,
 				builds: true,
-				turns,
-				...(chat === undefined ? {} : { chat }),
+				// A re-watch replays as many turns as were loaded.
+				turns: latest.current?.turns ?? turns,
+				...shown,
 			}, {
 				event(event) {
 					if (!current()) return;
@@ -606,7 +636,6 @@ export function useTranscript(
 					else {
 						setState(apply(replay, event));
 						setRestarting(false);
-						loading.current = false;
 						replay = undefined;
 					}
 					// Any chat's model change comes as its `agent` event; a mode change only info holds.
@@ -658,7 +687,7 @@ export function useTranscript(
 			watching.delete(channel);
 			host.request({ op: "release", channel }).catch(() => {});
 		};
-	}, [channel, chat, attempt, turns]);
+	}, [channel, chat, attempt]);
 	// Hosts that predate sharing in metadata events report it only through `info`, which is not
 	// read again after a share; `sharedLive` says whether changes will arrive.
 	const shared = state.shared ?? info?.shared;
@@ -673,11 +702,9 @@ export function useTranscript(
 		error,
 		restarting,
 		retry: () => setAttempt((value) => value + 1),
-		/** Watches again with older turns, one load at a time, while the replay left some out. */
+		/** Reads the page of older turns before the first one shown, one load at a time. */
 		more: () => {
-			if (!state.older || loading.current) return;
-			loading.current = true;
-			setTurns((value) => value + OLDER);
+			if (state.before !== undefined && !loading.current) page.current?.(state.before);
 		},
 	};
 }

@@ -48,6 +48,12 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	children: ScrollViewRender;
 	/** Each item's identity, so the item in view stays in place when items arrive above it. */
 	itemKey?: (index: number) => string | undefined;
+	/**
+	 * The identity of the oldest content. When it changes, older content arrived above everything
+	 * shown, so the reader keeps their distance from the end, even inside an item that grew, and the
+	 * range is reported again.
+	 */
+	head?: string;
 	/** Called with the actually visible item range and bottom-pinned state. */
 	onRangeChange?: (range: ScrollViewRange) => void;
 	/** Called when native scrolling starts changing the viewport. */
@@ -67,6 +73,7 @@ function ScrollView(
 		overscan = 300,
 		children,
 		itemKey,
+		head,
 		onRangeChange,
 		onScrollStart,
 		onScrollEnd,
@@ -88,6 +95,7 @@ function ScrollView(
 	let scrolling = useRef(false);
 	let project = useRef<(flush: boolean) => void>(() => {});
 	let identify = useRef(itemKey);
+	let headShown = useRef(head);
 	// The first visible item with an identity, as of the last projection.
 	let anchor = useRef<{ index: number; key: string } | null>(null);
 	let report = useRef(onRangeChange);
@@ -328,12 +336,20 @@ function ScrollView(
 
 		let prev = prevFrame.current;
 		prevFrame.current = frame;
+		let above = headShown.current !== head;
+		headShown.current = head;
 
 		let target = pending.current;
 		if (target !== null && jump(target, false)) {
 			pending.current = null;
 		} else if (pin.current) {
 			el.scrollTop = Math.max(0, frame.total - el.clientHeight);
+		} else if (prev !== frame && prev.items.length > 0 && above) {
+			let max = Math.max(0, frame.total - el.clientHeight);
+			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + frame.total - prev.total));
+			// Older content can join the item at the top and leave the range as it was; reporting it
+			// again lets a reader still at the top ask for the page before.
+			reported.current = { start: -1, end: -1, pinned: false };
 		} else if (prev !== frame && prev.items.length > 0) {
 			let { start } = scroll.visible(prev, el.scrollTop, el.clientHeight);
 			let from = start;
@@ -355,7 +371,7 @@ function ScrollView(
 		}
 
 		project.current(false);
-	}, [frame, ready]);
+	}, [frame, ready, head]);
 
 	return (
 		<div

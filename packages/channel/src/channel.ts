@@ -103,11 +103,13 @@ import type {
 	ChatMode,
 	Effort,
 	Event,
+	HistoryPage,
 	Metadata,
 	ModelOption,
 	ModelRef,
 	PendingModel,
 	Request,
+	ReplayFlags,
 	RunEnd,
 	ReviewCard,
 	ReviewNewCommits,
@@ -224,6 +226,11 @@ export type Options = {
 };
 
 type Send = (event: Event) => void;
+type MessageEvent = Extract<Event, { kind: "message" }>;
+type NoticeIndex = {
+	entries: Map<number, ReviewNotice | BuildNotice>; submissions: Map<number, ReviewNotice | BuildNotice>;
+	pendingEntries: Set<number>; pendingSubmissions: Set<number>;
+};
 type PlanDelivery = {
 	chat: ConversationId;
 	requestId: string;
@@ -746,17 +753,14 @@ export class Channel {
 			...("requestId" in request && request.requestId ? { requestId: request.requestId } : {}),
 			...("model" in request && request.model ? { model: request.model } : {}),
 		};
+		const quiet = request.op === "watch" || request.op === "info" || request.op === "models" || request.op === "history";
 		try {
-			if (this.#resuming && request.op !== "watch" && request.op !== "info" && request.op !== "models" && request.op !== "tool-image") {
+			if (this.#resuming && !quiet && request.op !== "tool-image") {
 				await this.#resuming;
 				if (this.#closed) throw new Error("The channel is shutting down");
 			}
 			const value = await this.#handle(request, send);
-			// Watches and polls are constant traffic; their failures still log below.
-			const level = request.op === "watch" || request.op === "info" || request.op === "models"
-				? "debug"
-				: "info";
-			this.#log(level, "request", { ...fields, ms: Date.now() - start, ...result(value) });
+			this.#log(quiet ? "debug" : "info", "request", { ...fields, ms: Date.now() - start, ...result(value) });
 			return value;
 		} catch (error) {
 			// Refused requests are expected; their message is enough.
@@ -896,6 +900,8 @@ export class Channel {
 				return this.#rename(request);
 			case "watch":
 				return this.#watch(request, send);
+			case "history":
+				return this.#history(request);
 			case "tool-image":
 				return this.#toolImage(request);
 			case "typing": {
@@ -2016,6 +2022,93 @@ export class Channel {
 		throw new Error("No such tool image");
 	}
 
+	async #readNotices(chat: ConversationId): Promise<NoticeIndex> {
+		const index: NoticeIndex = { entries: new Map(), submissions: new Map(), pendingEntries: new Set(), pendingSubmissions: new Set() };
+		const brief = this.#builds.agent(chat);
+		if (brief) {
+			const record = await this.#harness.commit(tx => tx.submissionByRequest(chat, brief.requestId), context);
+			if (record?.type === "input") {
+				const system: BuildNotice = { kind: "neuve:build:brief", build: brief.build };
+				index.submissions.set(record.id, system);
+				if (record.entry !== undefined) index.entries.set(record.entry, system);
+			}
+		}
+		const feed = await this.#harness.snapshot(ReviewFeedDoc, chat, context);
+		for (const [review, notice] of Object.entries(feed?.notices ?? {})) {
+			if (notice.chat !== chat) continue;
+			if (notice.delivered && notice.submission !== undefined) {
+				const submission = await this.#harness.submission(notice.submission as SubmissionId, context);
+				const record = await submission?.status(context);
+				if (record?.type !== "input" || record.conversationId !== chat) continue;
+				const system: ReviewNotice = { kind: "neuve:review:terminal", review };
+				index.submissions.set(record.id, system);
+				if (record.entry !== undefined) index.entries.set(record.entry, system);
+			} else if (!notice.delivered && notice.requestId) {
+				const requestId = notice.requestId;
+				const record = await this.#harness.commit(tx => tx.submissionByRequest(chat, requestId), context);
+				if (record?.type !== "input") continue;
+				// Hold placement until the feed records its exact submission ID and acknowledges it.
+				index.pendingSubmissions.add(record.id);
+				if (record.entry !== undefined) index.pendingEntries.add(record.entry);
+			}
+		}
+		return index;
+	}
+
+	#entrySender(
+		flags: ReplayFlags,
+		notices: ReadonlyMap<number, NoticeIndex>,
+		deleted: Readonly<Messages>["deleted"],
+		send: Send,
+		held?: Map<number, MessageEvent>,
+	): Send {
+		return (event) => {
+			if (event.kind === "message") {
+				const index = notices.get(event.chat);
+				if (index?.pendingEntries.has(event.entry)) { held?.set(event.entry, event); return; }
+				const system = index?.entries.get(event.entry);
+				if (system) event = { ...event, system };
+				const agents = this.#builds.mentionAgents(event.entry);
+				if (agents) event = { ...event, agents };
+			}
+			if ((event.kind === "deleted" || event.kind === "edited") && !flags.actions) return;
+			if (event.kind === "stopped" && !flags.stops) return;
+			if (event.kind !== "message" || !deleted[event.entry]) return send(event);
+			const { images: _, files: __, edited: ___, ...rest } = event;
+			send({ ...rest, text: "", deleted: true });
+		};
+	}
+
+	async #replayCaptions(chat: ConversationId, replayedCalls: ReadonlySet<string> | undefined, send: Send) {
+		const captions = await this.#harness.snapshot(CaptionsDoc, chat, context);
+		for (const { calls, text } of Object.values(captions?.groups || {})) {
+			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
+			send({ kind: "caption", chat, calls, text });
+		}
+		for (const { calls, text } of Object.values(captions?.recaps || {})) {
+			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
+			send({ kind: "recap", chat, calls, text });
+		}
+	}
+
+	async #history(request: Extract<Request, { op: "history" }>): Promise<HistoryPage> {
+		const conversation = await this.#conversation(request.chat);
+		const { entries } = await conversation.context(context);
+		const end = entries.findIndex(entry => entry.id === request.before);
+		if (end <= 0) return { events: [] };
+		const start = replayStart(entries.slice(0, end), request.turns);
+		const page = entries.slice(start, end);
+		const notices = new Map<number, NoticeIndex>();
+		for (const chat of sourceChats(page).add(conversation.id)) notices.set(chat, await this.#readNotices(chat));
+		const messages = await this.#harness.snapshot(MessagesDoc, conversation.id, context);
+		const events: Event[] = [];
+		const send: Send = event => { events.push(event); };
+		const forward = this.#entrySender(request, notices, messages?.deleted || {}, send);
+		const calls = replayEntries(entries, page, !!request.captions, forward);
+		if (request.captions) await this.#replayCaptions(conversation.id, calls, send);
+		return { events, ...(start > 0 ? { before: page[0]!.id } : {}) };
+	}
+
 	/** Replays the chat's active transcript, then streams. Resolves when the stream ends. */
 	async #watch(request: Extract<Request, { op: "watch" }>, send: Send) {
 		const conversation = await this.#conversation(request.chat);
@@ -2023,12 +2116,8 @@ export class Channel {
 		const entries = stream.snapshot.entries;
 		const start = request.turns === undefined ? 0 : replayStart(entries, request.turns);
 		const observedChats = new Set<ConversationId>([conversation.id]);
-		type NoticeIndex = {
-			entries: Map<number, ReviewNotice | BuildNotice>; submissions: Map<number, ReviewNotice | BuildNotice>;
-			pendingEntries: Set<number>; pendingSubmissions: Set<number>;
-		};
 		const notices = new Map<number, NoticeIndex>();
-		const held = new Map<number, Extract<Event, { kind: "message" }>>();
+		const held = new Map<number, MessageEvent>();
 		let stopped = false;
 		let refreshing = Promise.resolve();
 		let queueSending = Promise.resolve();
@@ -2041,36 +2130,7 @@ export class Channel {
 				for (const chat of selected) {
 					if (stopped) return;
 					observedChats.add(chat);
-					const index: NoticeIndex = { entries: new Map(), submissions: new Map(), pendingEntries: new Set(), pendingSubmissions: new Set() };
-					const brief = this.#builds.agent(chat);
-					if (brief) {
-						const record = await this.#harness.commit(tx => tx.submissionByRequest(chat, brief.requestId), context);
-						if (record?.type === "input") {
-							const system: BuildNotice = { kind: "neuve:build:brief", build: brief.build };
-							index.submissions.set(record.id, system);
-							if (record.entry !== undefined) index.entries.set(record.entry, system);
-						}
-					}
-					const feed = await this.#harness.snapshot(ReviewFeedDoc, chat, context);
-					for (const [review, notice] of Object.entries(feed?.notices ?? {})) {
-						if (notice.chat !== chat) continue;
-						if (notice.delivered && notice.submission !== undefined) {
-							const submission = await this.#harness.submission(notice.submission as SubmissionId, context);
-							const record = await submission?.status(context);
-							if (record?.type !== "input" || record.conversationId !== chat) continue;
-							const system: ReviewNotice = { kind: "neuve:review:terminal", review };
-							index.submissions.set(record.id, system);
-							if (record.entry !== undefined) index.entries.set(record.entry, system);
-						} else if (!notice.delivered && notice.requestId) {
-							const requestId = notice.requestId;
-							const record = await this.#harness.commit(tx => tx.submissionByRequest(chat, requestId), context);
-							if (record?.type !== "input") continue;
-							// Hold placement until the feed records its exact submission ID and acknowledges it.
-							index.pendingSubmissions.add(record.id);
-							if (record.entry !== undefined) index.pendingEntries.add(record.entry);
-						}
-					}
-					notices.set(chat, index);
+					notices.set(chat, await this.#readNotices(chat));
 				}
 				if (!stopped) releaseHeld();
 			});
@@ -2090,7 +2150,6 @@ export class Channel {
 			held.clear();
 			await Promise.allSettled([...updates, refreshing, queueSending]);
 		};
-		const sourceChats = (entries: readonly EntryRecord[]) => new Set(entries.filter(entry => entry.kind === "pi.user").map(entry => entry.conversationId));
 		const markQueue = (messages: QueuedMessage[]): QueuedMessage[] => {
 			const index = notices.get(conversation.id);
 			return messages.flatMap(message => {
@@ -2187,42 +2246,14 @@ export class Channel {
 		this.#listeners.add(listener);
 		// Read after the stream's snapshot, so every deletion it holds is here; later ones arrive live.
 		const messages = await this.#harness.snapshot(MessagesDoc, conversation.id, context);
-		const deleted = messages?.deleted || {};
-		// Clients that did not opt in never see deletions or edits as events, but replay still drops
-		// a deleted message's content and shows an edited one's newest text.
+		const sendEntry = this.#entrySender(request, notices, messages?.deleted || {}, send, held);
 		const forward = (event: Event) => {
-			if (stopped) return;
-			if (event.kind === "message") {
-				const index = notices.get(event.chat);
-				if (index?.pendingEntries.has(event.entry)) { held.set(event.entry, event); return; }
-				const system = index?.entries.get(event.entry);
-				if (system) event = { ...event, system };
-				const agents = this.#builds.mentionAgents(event.entry);
-				if (agents) event = { ...event, agents };
-			}
-			if ((event.kind === "deleted" || event.kind === "edited") && !actions) return;
-			if (event.kind === "stopped" && !request.stops) return;
-			if (event.kind !== "message" || !deleted[event.entry]) return send(event);
-			const { images: _, files: __, edited: ___, ...rest } = event;
-			send({ ...rest, text: "", deleted: true });
+			if (!stopped) sendEntry(event);
 		};
 		releaseHeld = () => {
 			const messages = [...held.values()];
 			held.clear();
 			for (const message of messages) forward(message);
-		};
-		// An edit follows its message, so replay folds the newest one in and sends no earlier text.
-		const edits = new Map<number, { text: string; at: number }>();
-		for (const entry of entries) {
-			if (EditEntry.is(entry)) edits.set(entry.data.target, entry.data);
-		}
-		const replayedCalls = request.turns !== undefined && request.captions ? new Set<string>() : undefined;
-		const replay = (event: Event) => {
-			if (event.kind === "tool") replayedCalls?.add(event.call);
-			if (event.kind === "edited") return;
-			if (event.kind !== "message") return forward(event);
-			const edited = edits.get(event.entry);
-			forward(edited ? { ...event, text: edited.text, edited: edited.at } : event);
 		};
 		void stream.closed.then(async () => {
 			await stopDocs();
@@ -2233,22 +2264,12 @@ export class Channel {
 		});
 		void view?.closed.then(() => stream.stop());
 		send(this.#event(conversation.id));
-		for (let i = start; i < entries.length; i++) for (const event of events(entries[i]!)) replay(event);
+		const calls = replayEntries(entries, entries.slice(start), request.turns !== undefined && !!request.captions, forward);
 		// A commit while the document was read has already sent its newer state.
 		if (actions && !listener.reacted && Object.keys(messages?.reactions || {}).length) {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
 		}
-		if (request.captions) {
-			const captions = await this.#harness.snapshot(CaptionsDoc, conversation.id, context);
-			for (const { calls, text } of Object.values(captions?.groups || {})) {
-				if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
-				send({ kind: "caption", chat: conversation.id, calls, text });
-			}
-			for (const { calls, text } of Object.values(captions?.recaps || {})) {
-				if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
-				send({ kind: "recap", chat: conversation.id, calls, text });
-			}
-		}
+		if (request.captions) await this.#replayCaptions(conversation.id, calls, send);
 		if (stream.snapshot.run) send({ kind: "run", chat: conversation.id, state: "start" });
 		tools?.snapshot(stream.snapshot.tools);
 		if (view) {
@@ -2271,7 +2292,7 @@ export class Channel {
 				await queueChanged();
 			});
 		}
-		send({ kind: "live", chat: conversation.id, ...(start > 0 ? { older: true } : {}) });
+		send({ kind: "live", chat: conversation.id, ...(start > 0 ? { older: true, before: entries[start]!.id } : {}) });
 		stream.start(async (batch) => {
 			const chats = new Set<ConversationId>();
 			for (const event of batch) {
@@ -2298,13 +2319,53 @@ export class Channel {
 	}
 }
 
-/** Where a replay of the newest `turns` turns starts: at that turn, or inside it at 50 entries a turn, as T3 Code bounds a long turn. */
+function sourceChats(entries: readonly EntryRecord[]) {
+	return new Set(entries.filter(entry => entry.kind === "pi.user").map(entry => entry.conversationId));
+}
+
+function replayEntries(entries: readonly EntryRecord[], page: readonly EntryRecord[], trackCalls: boolean, send: Send) {
+	// Edits outside the page still affect the messages it contains.
+	const edits = new Map<number, { text: string; at: number }>();
+	for (const entry of entries) {
+		if (EditEntry.is(entry)) edits.set(entry.data.target, entry.data);
+	}
+	const calls = trackCalls ? new Set<string>() : undefined;
+	for (const entry of page) {
+		for (const event of events(entry)) {
+			if (event.kind === "edited") continue;
+			if (event.kind === "tool") calls?.add(event.call);
+			if (event.kind !== "message") {
+				send(event);
+				continue;
+			}
+			const edit = edits.get(event.entry);
+			send(edit ? { ...event, text: edit.text, edited: edit.at } : event);
+		}
+	}
+	return calls;
+}
+
 function replayStart(entries: readonly EntryRecord[], turns: number): number {
 	const cap = Math.max(0, entries.length - turns * 50);
+	let start = cap;
 	for (let i = entries.length - 1; i >= cap; i--) {
-		if (room.human(entries[i]!) && --turns === 0) return i;
+		if (room.human(entries[i]!) && --turns === 0) {
+			start = i;
+			break;
+		}
 	}
-	return cap;
+	if (start === 0) return start;
+	const role = (index: number) => entries[index]?.model?.[0]?.role;
+	// Results before the next assistant reply belong to the earlier reply, even with messages between them.
+	for (let i = start; i < entries.length; i++) {
+		const next = role(i);
+		if (next === "assistant") break;
+		if (next === "toolResult") {
+			while (start > 0 && role(start) !== "assistant") start--;
+			break;
+		}
+	}
+	return start;
 }
 
 function usage(state: Readonly<UsageState> | undefined): Usage {
