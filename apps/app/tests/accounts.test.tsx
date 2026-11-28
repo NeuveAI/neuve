@@ -73,15 +73,48 @@ test("accounts of one sign-in show as one row, and a different sign-in keeps its
 	const one = [
 		chatgpt("chatgpt", { state: "signed-in", email: "alex@example.com" }),
 		chatgpt("codex", { state: "signed-in" }, [{ window: "weekly", status: "allowed", utilization: 0.35, resetsAt }]),
-		chatgpt("main", { state: "not-signed-in", hint: { kind: "command", command: "neuve auth login", account: "main" } }),
 	];
 	const text = await card(one);
 	expect(text.match(/ChatGPT/g)).toHaveLength(1);
 	expect(text).toContain("Signed in as alex@example.com");
 	expect(text).toContain("Weekly limit: 35% used");
-	expect(text).not.toContain("neuve auth login");
 
 	const two = await card([...one, chatgpt("work", { state: "signed-in", email: "sam@example.com" })]);
 	expect(two).toContain("ChatGPT · chatgpt");
 	expect(two).toContain("ChatGPT · work");
+});
+
+// Why: a ChatGPT account that OpenAI refused folded into the signed-in row, so the refusal never showed.
+// The owner, 28 November 2026: an account that needs you to sign in again keeps its own row (17.88).
+test("an added account that needs signing in again keeps its own row; built-ins fold as before", async () => {
+	const chatgpt = (name: string, signIn: AccountStatus["signIn"], builtIn = false) =>
+		AccountStatus.parse({ name, kind: "chatgpt-subscription", signIn, limits: [], checkedAt: "2026-11-24T10:00:00Z", ...(builtIn ? { builtIn } : {}) });
+	const builtIns = [
+		chatgpt("chatgpt", { state: "not-signed-in", hint: { kind: "command", command: "neuve auth login", account: "chatgpt" } }, true),
+		chatgpt("codex", { state: "not-signed-in", hint: { kind: "command", command: "codex login" } }, true),
+	];
+	const nothingSignedIn = await card(builtIns);
+	expect(nothingSignedIn.match(/ChatGPT/g)).toHaveLength(1);
+	expect(nothingSignedIn).not.toContain("ChatGPT · ");
+
+	const refused = chatgpt("work", { state: "credential-rejected", hint: { kind: "command", command: "neuve auth login", account: "work" } });
+	const cleared = chatgpt("work", { state: "not-signed-in", hint: { kind: "command", command: "neuve auth login", account: "work" } });
+	const signedIn = [chatgpt("chatgpt", { state: "signed-in" }, true), chatgpt("codex", { state: "signed-in" }, true)];
+	for (const accounts of [[...builtIns, refused], [refused, ...builtIns], [...signedIn, refused], [...signedIn, cleared], [cleared, ...signedIn]]) {
+		const text = await card(accounts);
+		expect(text.match(/ChatGPT · /g)).toHaveLength(2);
+		expect(text).toContain("ChatGPT · work");
+		expect(text).toContain("neuve auth login work");
+	}
+	expect(await card([...signedIn, refused])).toContain("ChatGPT rejected this sign-in");
+	expect(await card([...signedIn, cleared])).toContain("Not signed in");
+
+	const builtInRefused = await card([
+		chatgpt("chatgpt", { state: "credential-rejected", hint: { kind: "command", command: "neuve auth login", account: "chatgpt" } }, true),
+		chatgpt("codex", { state: "signed-in", email: "alex@example.com" }, true),
+	]);
+	expect(builtInRefused.match(/ChatGPT · /g)).toHaveLength(2);
+	expect(builtInRefused).toContain("ChatGPT rejected this sign-in");
+	expect(builtInRefused).toContain("neuve auth login chatgpt");
+	expect(builtInRefused).toContain("Signed in as alex@example.com");
 });
