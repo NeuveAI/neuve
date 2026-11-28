@@ -39,23 +39,24 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ScrollView } = await import("@ace/ui");
 
-type Row = { key: string; label: string };
+type Row = { key: string; label: string; height?: number };
 const rows = (prefix: string, count: number): Row[] =>
 	Array.from({ length: count }, (_, i) => ({ key: `${prefix}${i}`, label: `${prefix}${i}` }));
 const settle = () => act(async () => void await new Promise((done) => setTimeout(done, 20)));
 
 /** A timeline of 100 px rows; the oldest row's key is the scroll view's head, as the timeline passes it. */
-async function timeline(shown: Row[]) {
+async function timeline(shown: Row[], reported: { start: number }[] = []) {
 	const element = document.body.appendChild(document.createElement("div"));
 	const root = createRoot(element);
-	const draw = async (next: Row[]) => {
+	const draw = async (next: Row[], head = next[0]!.key) => {
 		await act(async () =>
 			root.render(
 				<ScrollView
 					count={next.length}
-					height={() => 100}
+					height={(i) => next[i]!.height ?? 100}
 					itemKey={(i) => next[i]!.key}
-					head={next[0]!.key}
+					head={head}
+					onRangeChange={(range) => reported.push(range)}
 				>
 					{(i) => <p data-label={next[i]!.label}>{next[i]!.label}</p>}
 				</ScrollView>,
@@ -105,4 +106,16 @@ test("rows on screen are not drawn again when older rows arrive or a step joins 
 	await chat.draw([...rows("o", 2), ...grown, { key: "n1", label: "N1" }]);
 	expect(chat.row("M2")).toBe(read);
 	expect(chat.row("turn")).toBe(turn);
+});
+
+test("a reader at the top is told again when older steps join the folded turn there", async () => {
+	// A folded turn keeps its height and key as older steps join it, so only its oldest step changes.
+	const turn = [{ key: "a39", label: "turn", height: 1000 }];
+	const reported: { start: number }[] = [];
+	const chat = await timeline(turn, reported);
+	await chat.read(0);
+	const before = reported.length;
+	await chat.draw(turn, "a10");
+	expect(reported.length).toBeGreaterThan(before);
+	expect(reported.at(-1)!.start).toBe(0);
 });
