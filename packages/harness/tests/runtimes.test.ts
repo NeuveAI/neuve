@@ -549,7 +549,16 @@ test("Codex uses the named Neuve sign-in and tells the person which account to s
   });
 });
 
-test.each([
+type CodexProbeCase = [
+  scenario: string,
+  statuses: readonly (number | "hang" | null)[],
+  refresh: number | string | null,
+  state: "credential-rejected" | "not-signed-in" | "signed-in",
+  storedState?: "credential-rejected" | "signed-in",
+  expired?: boolean,
+];
+
+test.each<CodexProbeCase>([
   [
     "keeps a stored refusal without fetching an expired token",
     [200],
@@ -619,7 +628,7 @@ test.each([
     200,
     "signed-in",
   ],
-] as const)(
+])(
   "Codex's Neuve sign-in probe %s",
   async (
     _scenario,
@@ -647,12 +656,14 @@ test.each([
       command: "neuve auth login",
       account: account.name,
     } as const;
-    const alreadyRefused = storedState === "credential-rejected";
     const storedCheckedAt = "2026-11-01T12:00:00.000Z";
-    const storedSignIn = alreadyRefused
-      ? { state: storedState, hint, reason: "expired" }
-      : { state: storedState };
-    if (storedState !== undefined) {
+    const storedSignIn: AccountStatus["signIn"] | undefined =
+      storedState === "credential-rejected"
+        ? { state: storedState, hint, reason: "expired" }
+        : storedState === "signed-in"
+          ? { state: storedState }
+          : undefined;
+    if (storedSignIn !== undefined) {
       const entry = AccountStore.readAccounts(home).find(
         ({ account: stored }) => stored.name === account.name,
       );
@@ -696,8 +707,8 @@ test.each([
     const catalogueStarted = Promise.withResolvers<void>();
     const catalogueTokens: (string | null)[] = [];
     const refreshes: (string | null)[] = [];
-    const fetcher = spyOn(globalThis, "fetch").mockImplementation(
-      async (input, init) => {
+    const mockFetch: typeof fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const url = String(input);
         if (url === `${probeIssuer}/.well-known/openid-configuration`)
           return Response.json({
@@ -738,7 +749,9 @@ test.each([
         }
         throw new Error(`unexpected request to ${url}`);
       },
+      { preconnect: globalThis.fetch.preconnect },
     );
+    const fetcher = spyOn(globalThis, "fetch").mockImplementation(mockFetch);
     try {
       const check = makeRuntime({
         ...codexRuntimeOptions(home, ["/neuve"]),
@@ -758,7 +771,7 @@ test.each([
             }).pipe(Effect.provide(TestClock.layer()))
           : check,
       );
-      if (alreadyRefused) {
+      if (storedSignIn?.state === "credential-rejected") {
         expect(result.checkedAt).toBe(storedCheckedAt);
         expect({ signIn: result.signIn, refreshes, catalogueTokens }).toEqual({
           signIn: storedSignIn,
@@ -779,11 +792,11 @@ test.each([
           email: "fake@example.invalid",
         });
       } else {
-        expect(result.signIn).toEqual({
-          state,
-          hint,
-          ...(state === "credential-rejected" ? { reason: "other" } : {}),
-        });
+        expect(result.signIn).toEqual(
+          state === "credential-rejected"
+            ? { state, hint, reason: "other" }
+            : { state, hint },
+        );
       }
       expect(result.models?.map(({ id }) => id)).toEqual(
         hanging ? ["gpt-test"] : [],

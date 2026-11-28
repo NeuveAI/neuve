@@ -170,10 +170,14 @@ test("removal finishes when the old Codex home can't be deleted", async () => {
 test("a second Codex account uses the stored program and removal deletes both of its Codex homes", async () => {
   const home = scratch();
   const catalogueUrl = `${RouteProvider.OPENAI_BASE_URL}/models`;
-  const fetcher = spyOn(globalThis, "fetch").mockImplementation(async (url) =>
-    url === catalogueUrl
-      ? Response.json({ data: [] })
-      : new Response(null, { status: 404 }),
+  const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(
+      async (url: Parameters<typeof fetch>[0]) =>
+        url === catalogueUrl
+          ? Response.json({ data: [] })
+          : new Response(null, { status: 404 }),
+      { preconnect: globalThis.fetch.preconnect },
+    ),
   );
   try {
     await capture(() =>
@@ -588,7 +592,11 @@ test("ChatGPT login forgets the stored refusal before checking the new sign-in",
   const refused = {
     state: "credential-rejected",
     reason: "expired",
-    hint: { kind: "command", command: "neuve auth login", account: "work" },
+    hint: {
+      kind: "command",
+      command: "neuve auth login",
+      account: AccountName.parse("work"),
+    },
   } as const;
   const unchecked = { state: "unknown", reason: "not-checked" } as const;
   const signedIn = {

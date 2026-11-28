@@ -84,7 +84,7 @@ try {
       statusPath,
       JSON.stringify({
         version: 1,
-        accounts: statuses.map((status) => ({
+        accounts: statuses.map(({ builtIn: _builtIn, ...status }) => ({
           ...status,
           identity: status.name,
         })),
