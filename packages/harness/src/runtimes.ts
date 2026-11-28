@@ -70,8 +70,10 @@ export interface HarnessRuntimesOptions<E, R> extends PiStatusRuntimeOptions {
 const neuveSignInHint = (account: AccountName) =>
   ({ kind: "command", command: "neuve auth login", account }) as const;
 
-const rejectAccount = (account: AccountName, reason: AccountRejected["reason"]) =>
-  new AccountRejected({ account, hint: neuveSignInHint(account), reason });
+const rejectAccount = (
+  account: AccountName,
+  reason: AccountRejected["reason"],
+) => new AccountRejected({ account, hint: neuveSignInHint(account), reason });
 
 export const codexRuntimeOptions = (
   home = homedir(),
