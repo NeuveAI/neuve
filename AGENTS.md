@@ -20,10 +20,10 @@ Explanations for the owner follow the [show-don't-tell principle](foundations/10
 
 ## Build the least, as a thin layer
 
-The owner, 28 November 2026: "Always read and research literature and available resources, first principles, design patters and data design patterns for us to build this properly. Remember the fact that we should build the least possible. We want to build this as a thin layer following good design practices."
+These follow the owner's words of 28 November 2026 ([17.100](process/decisions.md#build-the-least-as-a-thin-layer)).
 
-- **Research before building.** Before planning or writing code, read the literature and the resources at hand: how T3 Code, OpenCode and the other references in `/Volumes/LaCie Blu/code/.better-coding-agents/resources/` solve the same problem, first principles, design patterns and data design patterns. Name what you took and from where.
-- **Build the least possible.** Use the primitives that already exist (Git, Records, the channel's event log, the shipped helpers) and add nothing they already do. Building is product first.
+- **Research before building.** Before planning or writing code, read the literature and the resources at hand: how others solve the same problem, first principles, design patterns and data design patterns. Name what you took and from where. Maintainers read the reference sources named in [15.6 and 17.31 of the decisions record](process/decisions.md#how-lanes-run).
+- **Build the least possible.** Use the primitives that already exist (Git, Records, the channel's event log) and add nothing they already do. Building and maintaining code is product first at its core.
 - **A thin layer, built well.** What you add sits thinly over those primitives and follows good design practice. Every change says what it replaces or consolidates: a good change adds few lines, a great one removes more than it adds.
 
 ## How agents build Neuve
