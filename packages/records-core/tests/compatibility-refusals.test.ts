@@ -236,7 +236,7 @@ test("a contract outcome missing its resume point remains a validation failure",
 test("an unrelated additive repair can keep a strictly accepted codec intersection", () => {
   const leaf = z.strictObject({ used: z.number() });
   const codec = z.codec(z.unknown(), leaf, {
-    decode: (value) => value,
+    decode: (value) => value as z.output<typeof leaf>,
     encode: (value) => value,
   });
   const schema = z.object({
