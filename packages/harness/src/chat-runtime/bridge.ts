@@ -2362,7 +2362,12 @@ function handOver(messages: Context["messages"], fork: number): ContentBlock[] {
       (calls[0]?.name === PLAN_TOOL || calls[0]?.name === PLAN_ENTER_TOOL) &&
       result?.role === "toolResult" &&
       result.toolCallId === calls[0].id &&
-      !result.isError
+      !result.isError &&
+      !(calls[0].name === PLAN_ENTER_TOOL &&
+        result.details &&
+        typeof result.details === "object" &&
+        "keptChatMode" in result.details &&
+        result.details.keptChatMode === true)
     );
   });
   const interrupted = unheld.some(

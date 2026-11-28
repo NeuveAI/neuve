@@ -314,6 +314,10 @@ export class Channel {
 		let channel: Channel;
 		const planning: IsPlanning = async (chat, context) =>
 			isPlanning(channel.#harness, chat, context, id => channel.#changingModes.get(id));
+		const canEnterPlan: IsPlanning = (chat, context) => channel.#harness.commit(async tx => {
+			const conversation = await tx.conversation(chat);
+			return !!conversation && !conversation.owner && !channel.#builds.agent(chat);
+		}, context);
 		const registry = createRegistry();
 		const { plugins } = options;
 		const modelSettings = new ModelSettings(options.models, options.defaultModel, options.extension?.thinkingLevel,
@@ -379,9 +383,9 @@ export class Channel {
 			] }),
 		);
 		registry.install(approvals.extension);
-		registry.install(planModeExtension(planning));
+		registry.install(planModeExtension(planning, canEnterPlan));
 		const plans = new Plans(options.planFiles);
-		const plan = plans.extension(planning, (chat, work) => channel.#admitted(chat, work), log);
+		const plan = plans.extension(planning, canEnterPlan, questions.ask, (chat, work) => channel.#admitted(chat, work), log);
 		if (plan) registry.install(plan);
 		registry.install(planCommentAnswers(planning));
 		const { agents, query, clearInheritedQuery } = buildTools(() => channel.#builds);
