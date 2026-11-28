@@ -49,6 +49,9 @@ export function checkWorkLaneName(args: LaneChange) {
 	if (!laneChangeFields.name.safeParse(args.name).success) laneArguments.prepareArguments(args);
 }
 
+/** A recorded lane whose folder the host doesn't own, such as a worktree the channel was given. */
+export class ForeignLaneError extends Error {}
+
 /** A lane's base and the commit a new worktree starts from. */
 export type Selection = { base: string; commit: string };
 

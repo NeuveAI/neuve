@@ -70,7 +70,7 @@ import { changes, fetchBase, patch } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
-import { LanesDoc } from "./lanes";
+import { ForeignLaneError, LanesDoc } from "./lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -1689,6 +1689,7 @@ export class Channel {
 				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
 				// The host refuses a folder it doesn't own, such as a worktree the channel was given.
 				const restored = await host.worktree(laneName, undefined, lane).catch(error => {
+					if (!(error instanceof ForeignLaneError)) throw error;
 					this.#log("warn", "chat.lane.kept", { chat, path: cwd, ...failure(error) });
 				});
 				if (restored) this.#log("info", "chat.lane", { chat, ...restored });

@@ -138,6 +138,19 @@ test("a lane the agent started comes back after archive, with the work saved in 
 	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/").trim()).toBe("");
 });
 
+test("a chat whose removed lane can't be re-added stops, rather than running in a missing folder", async () => {
+	const run = await setup(), { fixture } = run;
+	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name: "draft" }, { id: "start-draft" }), { stopReason: "toolUse" }), fauxAssistantMessage("Started"));
+	await ask(fixture);
+	const path = join(fixture.lanes, "draft");
+	git(fixture.project, "worktree", "remove", "--force", path);
+	run.fail(true);
+	const calls = fixture.faux.state.callCount;
+	fixture.script(fauxAssistantMessage("Should not run"));
+	await expect(ask(fixture)).rejects.toThrow("Git refused the work lane");
+	expect(fixture.faux.state.callCount).toBe(calls);
+});
+
 test("a snapshot isn't restored onto a branch that moved on, and stays for the person", async () => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name: "draft" }, { id: "start-draft" }), { stopReason: "toolUse" }), fauxAssistantMessage("Started"));
