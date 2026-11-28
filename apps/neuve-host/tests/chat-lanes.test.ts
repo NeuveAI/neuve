@@ -110,6 +110,16 @@ test("a branch prefix cannot reuse an existing channel's branch namespace", asyn
 	expect(() => catalog.create(project, undefined, "fresh")).toThrow(refusal);
 });
 
+test("with the branch prefix cleared, a new channel avoids both segments of prefixed channels", async () => {
+	const { project } = await local();
+	await setLanePreferences({ branchPrefix: "vt" });
+	const prefixed = catalog.create(project, undefined, "foo");
+	catalog.claim(prefixed.id, "bar", true);
+	await setLanePreferences({ branchPrefix: "" });
+	expect(catalog.create(project, undefined, "foo").prefix).toBe("foo-2");
+	expect(catalog.create(project, undefined, "vt").prefix).toBe("vt-2");
+});
+
 test("a prefixed channel avoids existing channel names and the last segments of their prefixes", async () => {
 	const { record, project } = await local();
 	catalog.claim(record.id, "release-2", true);

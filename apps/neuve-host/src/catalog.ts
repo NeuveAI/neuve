@@ -187,10 +187,10 @@ export function assertBranchPrefixAvailable(branchPrefix: string, channels = rec
 
 function lanePrefix(project: string, name: string, branchPrefix: string, channels: Listing[], reserved: Set<string>): string {
 	const namespace = branchPrefix ? `${branchPrefix}/` : "";
-	if (branchPrefix) {
-		assertBranchPrefixAvailable(branchPrefix, channels);
-		for (const channel of channels) reserved.add(channelNameFromPrefix(channel.prefix));
-	}
+	if (branchPrefix) assertBranchPrefixAvailable(branchPrefix, channels);
+	// A channel's first segment holds its branches and its last segment names it in messages,
+	// whichever setting it was created under.
+	for (const { prefix } of channels) reserved.add(prefix.split("/", 1)[0]!).add(channelNameFromPrefix(prefix));
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
 		const env = { ...process.env };

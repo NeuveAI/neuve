@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 
-import { Channel, type Envelope, type Frame, type Log, type ModelRef } from "@ace/channel";
+import { Channel, channelNameFromPrefix, type Envelope, type Frame, type Log, type ModelRef } from "@ace/channel";
 import { createCatalogue } from "@ace/channel/models";
 import { RequestSchema } from "@ace/channel/parse";
 import {
@@ -176,7 +176,7 @@ export class HostedChannel extends DurableObject<Env> {
 					return found;
 				},
 				directory: {
-					self: { id: config.id, name: config.prefix },
+					self: { id: config.id, name: channelNameFromPrefix(config.prefix) },
 					list: async () => [],
 					deliver: async () => {
 						throw new Error("Hosted channels cannot message other channels yet");
