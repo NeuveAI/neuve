@@ -818,6 +818,7 @@ function frame(
 	return {
 		content,
 		text,
+		opened,
 		workingExpanded,
 		workingOpen,
 		workingSettling,
@@ -1050,7 +1051,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		onLink,
 		onReviewChanges,
 	} = props;
-	let { text, content, workingOpen, workingExpanded, workingSettling } = state;
+	let { text, content, opened, workingOpen, workingExpanded, workingSettling } = state;
 	if (!turn) return null;
 	return (
 		<div className="relative">
