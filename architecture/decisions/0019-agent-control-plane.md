@@ -1,6 +1,6 @@
-# 0018: The agent control plane: one engine and one data model over the stores that exist
+# 0019: The agent control plane: one engine and one data model over the stores that exist
 
-Status: accepted by the owner, 28 November 2026, with the rulings in [17.88 to 17.94](../../process/decisions.md#the-agent-control-plane), for [NEU-570](https://linear.app/neuve/issue/NEU-570). Not built. Source: the owner's words in NEU-570 (28 November 2026), decisions [5.2, 1.7, 6.3, 6.9, 6.10, 8.2, 8.12, 10.31, 10.91 to 10.94, 12.51 and 17.55 to 17.57](../../process/decisions.md), the [machine budget proposal](../../process/proposals/machine-budget.md), and records [0001](0001-layers-and-responsibilities.md), [0002](0002-event-driven-processes.md), [0004](0004-persistence-and-range-immutability.md), [0013](0013-graph-search-service.md), [0016](0016-shared-work.md) and [0017](0017-runtime-contract-and-accounts.md).
+Status: accepted by the owner, 28 November 2026, with the rulings in [17.89 to 17.95](../../process/decisions.md#the-agent-control-plane), for [NEU-570](https://linear.app/neuve/issue/NEU-570). Not built. Source: the owner's words in NEU-570 (28 November 2026), decisions [5.2, 1.7, 6.3, 6.9, 6.10, 8.2, 8.12, 10.31, 10.91 to 10.94, 12.51 and 17.55 to 17.57](../../process/decisions.md), the [machine budget proposal](../../process/proposals/machine-budget.md), and records [0001](0001-layers-and-responsibilities.md), [0002](0002-event-driven-processes.md), [0004](0004-persistence-and-range-immutability.md), [0013](0013-graph-search-service.md), [0016](0016-shared-work.md) and [0017](0017-runtime-contract-and-accounts.md).
 
 **In short.** No new store and no new scheduler. Channels, plans and agents stay in Ace's channel documents, what happened stays in Records, and the machine budget's host becomes the engine. It gains counted pools for lane builds, agents and browsers, and one command, `neuve run`. Everything that starts heavy work asks the engine first, waits when the machine is full, and ends its processes with its owner.
 
@@ -27,7 +27,7 @@ Today only the review harness and Graph take budget grants, and the review desk'
 | Entity | What it is | Type today | Owning store | Identity | States |
 | --- | --- | --- | --- | --- | --- |
 | **Channel** | A shared space with one project and its chats | `ChannelInfo` | Channel documents | `ChannelInfo.id` | — |
-| **Coordinator** | The chat that holds a plan's agents together | Not a type yet. Today the planning chat drafts the plan and messages its agents, and the host starts agents for it (ruled: the planning chat, 17.88) | Channel documents | `ChatId` | `AgentState` |
+| **Coordinator** | The chat that holds a plan's agents together | Not a type yet. Today the planning chat drafts the plan and messages its agents, and the host starts agents for it (ruled: the planning chat, 17.89) | Channel documents | `ChatId` | `AgentState` |
 | **Agent** | A chat the host started for an approved plan | `BuildAgent` and its `Chat`. In Records, proposed: an actor whose `parentActor` is the coordinator's, once the sessions link registers Ace's chats | Channel documents hold it; Records reads it after the run, from the channel's session dump | The build's id (`buildId(chat, hash)`) with the agent's role and part, which names one `ChatId`. In Records, its fingerprint (0009) | `running`, **`queued`** (new), `waiting`, `done`, `failed`, `stopped` |
 | **Job** | One piece of heavy work | A Records job when an event enqueues it; a budget `Request` when its caller is present | Records for durable jobs; the engine for live ones | Its idempotency key (0016): the operation, its version and its inputs | Records' states: `waiting`, `delayed`, `active`, `completed`, and `failed` with its cause |
 | **Process** | The OS processes a running job starts | The child that inherits the grant's descriptor, in its own process group (MB8) | The starter, which ends it when its scope closes (0017). The engine sees only the grant | The grant's connection | Alive while the grant is open |
@@ -71,7 +71,7 @@ Records has no column of its own for Ace's agents: nothing copies a session live
 
 ### Across machines
 
-"Distributed" here means one engine per machine, each the only admission point for that machine, joined by events rather than by one central scheduler. Channel documents already move between hosts with their channel, Records is per repository, and owner paths are made of ids that don't depend on the machine. A shared channel's sandbox on the tailnet runs its own engine for its own machine. The hosted adapters behind the same admission port (the machine budget proposal's Cloudflare and container adapters, and 0016's Durable Object for claims) serve a hosted Neuve. One engine admitting work across several machines is not designed here (ruled: one engine per machine, 17.94).
+"Distributed" here means one engine per machine, each the only admission point for that machine, joined by events rather than by one central scheduler. Channel documents already move between hosts with their channel, Records is per repository, and owner paths are made of ids that don't depend on the machine. A shared channel's sandbox on the tailnet runs its own engine for its own machine. The hosted adapters behind the same admission port (the machine budget proposal's Cloudflare and container adapters, and 0016's Durable Object for claims) serve a hosted Neuve. One engine admitting work across several machines is not designed here (ruled: one engine per machine, 17.95).
 
 ### The engine
 
@@ -119,8 +119,8 @@ Each caller adds one step to what it already does: it asks before it spawns.
 
 | Rule | Where this design meets it | What needs settling |
 | --- | --- | --- |
-| No always-on service, and a worker exits when idle (6.9, 0002) | Only a Records worker may host the engine today (`local.ts` line 158). A lane build, or a session outside Ace with no worker running, has no engine | Amend so that any process that queues work may start the host, and the host stays while any grant, claim or waiter is open; the machine budget proposal already flagged this for the owner. If "centralized" means a service that is always up, 6.3's open point is decided the other way (ruled: on demand, 17.89) |
-| A process that can't reach the host computes alone and says so (10.94) | The owner's "not a rule agents can ignore" | Pools fail closed: the caller waits for a host rather than run unbounded. CPU work keeps its disclosed floor. For pools this departs from 10.94 and needs the owner's ruling (ruled: pool work waits, 17.90) |
+| No always-on service, and a worker exits when idle (6.9, 0002) | Only a Records worker may host the engine today (`local.ts` line 158). A lane build, or a session outside Ace with no worker running, has no engine | Amend so that any process that queues work may start the host, and the host stays while any grant, claim or waiter is open; the machine budget proposal already flagged this for the owner. If "centralized" means a service that is always up, 6.3's open point is decided the other way (ruled: on demand, 17.90) |
+| A process that can't reach the host computes alone and says so (10.94) | The owner's "not a rule agents can ignore" | Pools fail closed: the caller waits for a host rather than run unbounded. CPU work keeps its disclosed floor. For pools this departs from 10.94 and needs the owner's ruling (ruled: pool work waits, 17.91) |
 | Records never orchestrates agents, and there are six layers (0001) | The engine admits work; it doesn't orchestrate. But its code sits in the harness, its shared-work host in `records-core`, and Ace and `bun workspace` import the budget by a relative path into the harness | Put the admission port (`admit`, `capacity`, `observe`, `admitProcess`) in one small package that the harness, Ace and the CLI all link, rather than adding a seventh layer |
 | Nothing is taken while a grant is held (MB5) | An agent holds an `agent` grant and may start a lane build that waits for the `lane` pool | Extended, not replaced: no holder waits for its own kind, and across kinds a holder waits only further down the fixed order, with inheritance for work inside its own footprint. One hole is closed by refusal: a lane build started from inside a lane build is refused at once with a plain error, since its agents hold that lane by inheritance and waiting would deadlock. That limits processes in our own dev tool, not anyone's judgement |
 | The worker's two slots (10.31), and "slot" as the word for them | The pools | Pools sit beside the two slots and don't change them; this record says "grant from a pool", never "slot", for the new kind |
@@ -131,7 +131,7 @@ Each caller adds one step to what it already does: it asks before it spawns.
 | A plan's branch moves only by fast-forward, one at a time (17.57) | Landing agents' work | Git's atomic ref update already serializes it. The engine adds no lock and no resource for landing |
 | Every channel's agents run in isolates (17.55) | Each isolate is a micro-VM (the [isolate design](../../process/proposals/agents-in-shared-channels.md), line 92), whose processes the host can't see | Once isolates exist, an isolate is the process the `agent` pool counts, and its teardown is the reaper. A stopped, saved micro-VM gives its grant back |
 | Event-driven; the web app projects and relays (5.2, 1.7) | The build card, `neuve jobs` and any view of the queue | Met: views project channel documents and the engine's pushes, and no logic moves into a backend |
-| No coded caps on agents' work (the owner, 20 November) | Pool caps | That ruling is about rounds, counters and stops in agents' work; it keeps the machine budget. The engine orders agents' work and never judges it. It refuses in two places, both about processes: a lane build started inside a lane build, and pool work when no current engine can be reached (ruled: pool work waits, 17.90) |
+| No coded caps on agents' work (the owner, 20 November) | Pool caps | That ruling is about rounds, counters and stops in agents' work; it keeps the machine budget. The engine orders agents' work and never judges it. It refuses in two places, both about processes: a lane build started inside a lane build, and pool work when no current engine can be reached (ruled: pool work waits, 17.91) |
 | The vocabulary | Coordinator, job, process, resource and cap are the owner's words; pool and engine are new. Only job means something in the code today | Adding them to the vocabulary needs the owner's approval |
 
 ## The order in which callers move onto it
@@ -148,15 +148,15 @@ Done when a wave of lanes started at once keeps the Mac's load bounded while the
 
 ## The owner's rulings (28 November 2026)
 
-The owner accepted every recommendation: "all of your recommendations hold well, this is why I asked you to think and reason like I did." They are rows 17.88 to 17.94 of the [decisions record](../../process/decisions.md#the-agent-control-plane).
+The owner accepted every recommendation: "all of your recommendations hold well, this is why I asked you to think and reason like I did." They are rows 17.89 to 17.95 of the [decisions record](../../process/decisions.md#the-agent-control-plane).
 
-1. **The coordinator is the planning chat** (17.88). No new role or type.
-2. **The engine runs while there is work**, and any process that asks may start it (17.89).
-3. **Pool work waits** when no current engine can be reached; CPU work keeps its floor (17.90).
-4. **Sessions outside Ace come in by two steps:** the person's DevTools plugin is turned off at user level and kept in Ace, and lanes move to Ace channels. No hook (17.91).
-5. **A killed starter's leftovers keep their grant** and show in the job list; no sweeper (17.92).
-6. **No process history in Records**; telemetry and the live list (17.93).
-7. **One engine per machine** (17.94).
+1. **The coordinator is the planning chat** (17.89). No new role or type.
+2. **The engine runs while there is work**, and any process that asks may start it (17.90).
+3. **Pool work waits** when no current engine can be reached; CPU work keeps its floor (17.91).
+4. **Sessions outside Ace come in as lanes move to Ace channels.** No hook, and the person's own DevTools plugin stays on (17.92).
+5. **A killed starter's leftovers keep their grant** and show in the job list; no sweeper (17.93).
+6. **No process history in Records**; telemetry and the live list (17.94).
+7. **One engine per machine** (17.95).
 
 The terms coordinator, engine, job, process, resource, pool and cap are in the [vocabulary](../../vocabulary.md#runtime), approved by the owner the same day.
 
@@ -169,7 +169,7 @@ Paths are under `/Volumes/LaCie Blu/code/.better-coding-agents/resources/`.
 | **T3 Code** | An append-only event log with a sequence number, stamped with its thread, run and node (`t3code/apps/server/src/persistence/Migrations/055_OrchestrationV2.ts` lines 20–39). Commands are idempotent through a receipt per command. Runs have a status list that includes `queued` and `waiting` (`t3code/packages/contracts/src/orchestrationV2.ts` lines 597–608), and a queue position. A subagent is a thread with a parent link. Side effects go through a queue that runs one per thread, using timed leases | The log and its projections are Records'. Idempotent commands are 0016's. `queued` beside `waiting` in an agent's state. Not the leases (8.2) |
 | **OpenCode** | A subagent is a child session through `parent_id` (`opencode/packages/core/src/session/sql.ts` lines 22–30). One runner per session, cancelled when its scope closes (`opencode/packages/opencode/src/session/run-state.ts` lines 38–48). Subagent depth is capped at 1 by default (`opencode/packages/opencode/src/tool/task.ts` lines 104–116). Background jobs are kept in memory | Agents are chats with a parent, with no separate agent store. A run ends with its owner's scope |
 | **Codex** | Threads, turns and items, with `turn/started` and `turn/completed` events and a status per turn. Subagents are child threads, capped by `agents.max_concurrent_threads_per_session` and `agents.max_depth` (docs: the app server's "Core primitives" at developers.openai.com/codex/app-server, the subagents page, and the config schema's `AgentsToml`). A rollout file per thread | One live Codex process is what an `agent` grant covers. Its caps are per session; the engine's are per machine |
-| **Claude Code** | Subagents, at most 20 at once and 3 deep (code.claude.com/docs/en/sub-agents, read in part). Agent teams (code.claude.com/docs/en/agent-teams, "Architecture"): a lead, teammates, a shared task list whose tasks are claimed under a file lock, and a mailbox, kept in `~/.claude/teams/` and `~/.claude/tasks/`. Hooks at `SubagentStart`, `SubagentStop`, `TaskCompleted` and `TeammateIdle` | The coordinator and its agents match a team's lead and teammates; Ace's build and its messages already hold the roster and the mailbox. Its hooks are the way in for sessions outside Ace (ruled: 17.91) |
+| **Claude Code** | Subagents, at most 20 at once and 3 deep (code.claude.com/docs/en/sub-agents, read in part). Agent teams (code.claude.com/docs/en/agent-teams, "Architecture"): a lead, teammates, a shared task list whose tasks are claimed under a file lock, and a mailbox, kept in `~/.claude/teams/` and `~/.claude/tasks/`. Hooks at `SubagentStart`, `SubagentStop`, `TaskCompleted` and `TeammateIdle` | The coordinator and its agents match a team's lead and teammates; Ace's build and its messages already hold the roster and the mailbox. Its hooks are the way in for sessions outside Ace (ruled: 17.92) |
 
 What all four share: an agent is a session with a parent link, work over a cap waits rather than being refused, and each tool's caps are counts within one session or process. None of them caps the machine as a whole, which is the part only the engine adds.
 
