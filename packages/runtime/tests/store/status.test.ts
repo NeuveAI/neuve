@@ -871,12 +871,12 @@ test("new statusSource and watchStatuses subscribers start current and expose no
           const store = yield* AccountStore.make(home);
           const source = AccountStore.statusSource(home);
           expect(
-            source.current().map(({ name, builtIn }) => [name, builtIn]),
+            source.current().map(({ name, builtIn }) => `${name} ${builtIn}`),
           ).toEqual([
-            ["anthropic", true],
-            ["chatgpt", true],
-            ["claude", true],
-            ["codex", true],
+            "anthropic true",
+            "chatgpt true",
+            "claude true",
+            "codex true",
           ]);
           const unsubscribe = source.subscribe(() => {});
           yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
