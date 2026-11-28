@@ -337,15 +337,6 @@ const Result = Part.extend({
 });
 type Result = z.infer<typeof Result>;
 
-// These adapters omit only the Mac storage preflight. Refuse source changes until their
-// compiler/build invocations have been reconciled with the new scripts.
-const adapters = {
-  "scripts/build-ace-types.ts":
-    "ccab17686f5a9e75a2848c4412f189ae2b69f94591a6230d0f25a96a707f0780",
-  "scripts/check-ace.ts":
-    "23d9ff5ca12cefeeabb72f5d7faa9d182093503173df96a32ced771b0a61ac00",
-};
-
 const Package = z.object({
   name: z.string().regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/),
   scripts: z.record(z.string(), z.string()).default({}),
@@ -442,7 +433,7 @@ export const remotePlan = async (
   plan.push({
     id: "check-ace",
     cwd: ".",
-    command: ["bun", "--no-env-file", "./.remote-check-ace.ts"],
+    command: ["bun", "--no-env-file", "./scripts/check-ace.ts"],
   });
   return plan;
 };
@@ -656,11 +647,6 @@ const main = async () => {
     throw new Error(
       "The target lockfile differs; install its dependencies in a checkout of that commit before checking it",
     );
-  for (const [path, hash] of Object.entries(adapters))
-    if (digest(await git(source, "show", `${commit}:${path}`)) !== hash)
-      throw new Error(
-        `Reconcile the remote adapter with ${path} before running`,
-      );
   if (Bun.version !== "1.4.4")
     throw new Error("The check requires Bun 1.4.4 locally and remotely");
   const common = (
@@ -704,8 +690,6 @@ const main = async () => {
         archive,
         join(directory, "plan.json"),
         directory,
-        join(source, "scripts/remote-check/build-types.ts"),
-        join(source, "scripts/remote-check/check-ace.ts"),
       ],
       { cwd: source, stdout: "inherit", stderr: "inherit" },
     );
@@ -880,7 +864,6 @@ const main = async () => {
         "apps/neuve-graph (submodule)",
         "design, research data and validation evidence; only the test fixtures listed in source-files.json are sent",
       ],
-      adapters,
       image: await readFile(join(directory, "image.json"), "utf8").then(
         (text) => JSON.parse(text),
         () => ({ error: "Image did not build" }),

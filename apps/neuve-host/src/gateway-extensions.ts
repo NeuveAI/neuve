@@ -69,7 +69,7 @@ export async function dispatchGateway(
 		}
 		return assigned ?? value;
 	}
-	if (nativeOperations.has(request.op)) return native(parseNativeHostRequest(request));
+	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
 	requireOwner();
 	switch (request.op) {
 		case "review-prepare": {
@@ -174,8 +174,7 @@ export async function dispatchGateway(
 }
 
 import { z } from "zod";
-import { NativeOperations, parseNativeHostRequest } from "./native-request";
-const nativeOperations = NativeOperations;
+import { NativeHostRequestSchema, NativeOperations } from "./parse";
 const CreatedRecord = z.object({id: z.string().regex(/^[0-9a-f]{16}$/)});
 
 function acceptedReceipt(receipt: ReviewReceipt): ReviewReceipt {

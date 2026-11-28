@@ -1,151 +1,46 @@
 # Ace host upstream boundary
 
-Pinned source is [Ace fe662779](https://github.com/githubnext/ace/tree/fe66277931d2c46f12dcc250b63e1b4428a4e9ee), mapped from `apps/host/` to `apps/neuve-host/`. Every original tracked file is present. Original package names and source paths remain authoritative.
+This package comes from `apps/host/` in [Ace fe662779](https://github.com/githubnext/ace/tree/fe66277931d2c46f12dcc250b63e1b4428a4e9ee). It keeps Ace's package name, `@ace/host`, and its original source paths. [NOTICE](NOTICE) keeps Ace's MIT license.
 
-The prior `apps/neuve-host/src/capabilities.ts` blanket refusal module and `apps/neuve-host/src/browser-client.ts` duplicate path are removed. The original browser module is restored at `gateway-client.ts`; the private transport has its own path.
+The boundary rules that hold today:
 
-Neuve runs beside Ace through the seams below. Its review admission, Records validation, provider capture and storage ownership stay in own modules or outer composition. No original capability is replaced by a blanket refusal. Real machine prerequisites and the original standalone entry behavior remain.
+- Ace's request and frame types stay in `protocol.ts`. Neuve's own host requests are declared in `extension-protocol.ts` and dispatched by `gateway-extensions.ts`. `parse.ts`, our own, validates both at the gateway.
+- Browser code uses `gateway-client.ts`. Server code that holds the owner's token uses `private-gateway-client.ts`, which is built on the `ws` package and is never bundled for the browser.
 
-Managed hosts use the actual tailnet when available. Explicit loopback or missing actual identity uses a separate `local: true` owner namespace; it never fabricates a team or tailnet. Owned Neuve startup tags only untagged legacy channel metadata as local before catalog filtering or resume. Existing local and tailnet tags remain unchanged; local channels are accessed with `--loopback` and are never automatically shared. Configured workers and the managed CLI share validated configuration. Private `ace-token.` credentials remain server-side.
+## Changed upstream files
 
-Channel document kinds/versions stay compatible. Legacy external reference objects stay readable; only the host interprets precise GitHub/Records meaning. Full native snapshots retain pi documents, tasks, submissions and children; editable seeds intentionally omit those archival details.
+`bun scripts/ace-diff.ts apps/neuve-host changed` regenerates this list; `git log -- <file>` holds the reason for each change.
 
-The native extension binding installs before harness open/recovery and attaches before resume. Native close joins producer work before capture export while raw storage is readable, then confirms storage close before releasing source/home ownership.
-
-## Original files
-
-| File | Correspondence and reason | Seam ranges against pinned source |
-| --- | --- | --- |
-| `apps/neuve-host/package.json` | Keep original @ace package identity, native dependencies and exports. Materialize exact root catalog pins, add own adapter exports/dependencies, and pair actual source with generated declaration type exports for strict Neuve callers. | `@@ -4,24 +4,105 @@` |
-| `apps/neuve-host/src/access.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/asks.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/auth.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/backup.ts` | Keep the native SQLite snapshot, checksum manifest, destination refusal, transfer import and catalog-last restore algorithm. Optional own lifecycle calls checkpoint a frozen SQLite digest through private Unix IPC, adopt authority before destination IO, verify copied bytes, await the creation lease after confirmed close, and retain uncertain destinations. Only opaque authority receipt id/digest enters the checksummed backup. | `@@ -1,3 +1,4 @@`<br>`@@ -102,6 +103,8 @@`<br>`@@ -164,10 +167,11 @@`<br>`@@ -176,13 +180,15 @@` |
-| `apps/neuve-host/src/browser.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/catalog.ts` | Library binding changes home/user only before entry execution. Explicit local:true records form an owner-local namespace, never a fabricated tailnet. Native unconfigured listing and real-tailnet prerequisites remain. External lane paths are supplied by configured runtime hooks. The catalog records ownership only for chat worktrees the host provisions, before returning placement to pi; archive does not infer disposal authority from a name. Plan files live in the channel's storage directory and leave with that directory at deletion. | `@@ -1,3 +1,4 @@`<br>`@@ -34,6 +35,8 @@`<br>`@@ -66,15 +69,24 @@`<br>`@@ -96,7 +108,7 @@`<br>`@@ -198,7 +210,7 @@`<br>`@@ -220,7 +232,7 @@`<br>`@@ -296,7 +308,7 @@` |
-| `apps/neuve-host/src/cli.ts` | Optional own command callback runs before original strict parseArgs. Every original command and handler remains. Neuve review proxies the same admission as standalone neuve. The plan command reads a displayed version. The watch prints plan references and comment threads. | `@@ -152,6 +152,8 @@` |
-| `apps/neuve-host/src/client.ts` | Separate extension request union crosses native IPC; generic frame validation rejects malformed worker output and closes the transport. Native transport, hosting auth, move fencing and worker launching remain. Releasing a channel detaches watches immediately and rejects new requests. The transport closes after sent commands receive their replies. | `@@ -1,8 +1,11 @@`<br>`@@ -126,7 +129,10 @@`<br>Against the recent-history base<br>`@@ -122,7 +122,7 @@`<br>`@@ -137,10 +137,9 @@`<br>`@@ -192,8 +191,9 @@`<br>`@@ -201,17 +201,32 @@` |
-| `apps/neuve-host/src/compute.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/config.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/demo.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/desktop.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/diagnostics.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/directory-server.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/directory.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/environment.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/gateway-client.ts` | This is the original browser/peer GatewayClient. Parameter types admit the separate extension protocol; a neutral frame validator closes malformed connections. Legacy Neuve-only hello pushes are ignored here. Private credentials remain in private-gateway-client.ts. | `@@ -1,10 +1,12 @@`<br>`@@ -106,7 +108,11 @@`<br>`@@ -286,7 +292,7 @@` |
-| `apps/neuve-host/src/gateway.ts` | Separate authenticated extension dispatcher wraps native handling, including shutdown/update fences. Native models are retained alongside injected models. start extracts a returnable listener lifecycle; serve still starts every original listener/tailnet/directory/presence/peer path and waits forever. Managed port zero is bound to actual listener authority before resume. Startup/close join native work and close listeners before ownership can release. team() records the actual Bun HTTPS port before Host/Origin checks and web advertisement. Closing startup rejects only in managed mode, where the shared stop promise joins cleanup; unmanaged serve retains upstream waiting for process exit. All 28 restored operation bodies remain. The owner and team listeners serve stored tool images after their existing browser access checks. The HTTP handler shares channel routing and project access checks with the WebSocket handler and closes its temporary connections. The team listener passes the request origin to the image response after the existing WebSocket origin and tailnet identity checks. | `@@ -1,3 +1,6 @@`<br>`@@ -962,7 +965,13 @@`<br>`@@ -984,7 +993,9 @@`<br>`@@ -1044,11 +1055,13 @@`<br>`@@ -1096,8 +1109,7 @@`<br>`@@ -1143,6 +1155,9 @@`<br>`@@ -1218,7 +1233,10 @@`<br>`@@ -1228,8 +1246,15 @@`<br>`@@ -1252,12 +1277,15 @@`<br>`@@ -1265,10 +1293,15 @@`<br>`@@ -1278,7 +1311,7 @@`<br>`@@ -1290,7 +1323,10 @@`<br>`@@ -1375,5 +1411,15 @@`<br>Against the channel-switch base<br>`@@ -81,0 +82 @@`<br>`@@ -565,0 +567,78 @@`<br>`@@ -925,40 +1004 @@`<br>`@@ -981,2 +1021 @@`<br>`@@ -1056,4 +1095 @@`<br>`@@ -1150 +1186,2 @@`<br>`@@ -1152,0 +1190 @@`<br>`@@ -1185,0 +1224 @@`<br>`@@ -1189 +1228 @@`<br>`@@ -1195 +1234 @@`<br>`@@ -1215 +1254 @@`<br>`@@ -1227,0 +1267,3 @@` |
-| `apps/neuve-host/src/github.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/health.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/helper.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/http.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/images.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/keys.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/lines.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/lobby.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/log.ts` | open rebinds the log directory to the current owned library home. Native operational logger otherwise remains original; Neuve channel payload logging uses own private-log.ts. | `@@ -7,7 +7,7 @@`<br>`@@ -30,6 +30,7 @@` |
-| `apps/neuve-host/src/logs.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/loopback.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/manage.ts` | Shares managed model availability with Settings, the gateway, and the CLI. Forks use protected Git to place the new worktree at the source lane's head. The fork-origin callback copies provenance. Channel deletion removes worktrees in the channel's state directory and keeps branches. Archive stops the worker and removes only clean, unlocked chat worktrees whose Git registration matches the host's record. | `@@ -1,3 +1,4 @@`<br>`@@ -25,7 +26,7 @@`<br>`@@ -125,8 +126,13 @@`<br>`@@ -273,7 +279,7 @@` |
-| `apps/neuve-host/src/move.ts` | The native snapshot carries the plans in session state. The worker repairs any stale plan file when it is read after moving back. | `toLocal` |
-| `apps/neuve-host/src/peers.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/preferences.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/projects.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/protocol.ts` | The window tab type includes Plan. The host tab fields stay the same. | `Tab` |
-| `apps/neuve-host/src/seed.ts` | Keep native editable seed validation, import/export and offline channel options. Administrative opens pass resume:false so pending durable tasks await the normal configured worker. Own precreation callback records external ancestry before SQLite, tracks confirmed raw close, awaits lease cleanup and preserves storage on uncertain close. No historical credential authority is invented. | `@@ -1,3 +1,4 @@`<br>`@@ -22,6 +23,7 @@`<br>`@@ -29,7 +31,7 @@`<br>`@@ -82,6 +84,7 @@`<br>`@@ -89,7 +92,8 @@` |
-| `apps/neuve-host/src/settings.ts` | Wrap the native Settings model snapshot with the same managed model availability used by native preference admission. Provider/key status and check/set/remove flows remain original; adding a configured route never invents a provider credential. | `@@ -1,3 +1,4 @@`<br>`@@ -59,7 +60,7 @@` |
-| `apps/neuve-host/src/shutdown.ts` | After socket closure, verify matching worker PID, successful close receipt and actual process exit. Use the validated managed workerCloseTimeoutMs hook for both close and exit deadlines; a worker that closes a capture waits at least the capture close allowance plus one minute, through the shared chained deadline timer. Unconfigured native behavior retains 10 seconds. Actual owned capture took 14.576 seconds and succeeded after the former fixed 10-second host wait falsely failed. | `@@ -1,3 +1,4 @@`<br>`@@ -20,7 +21,8 @@`<br>`@@ -35,6 +37,7 @@`<br>`@@ -45,12 +48,12 @@` |
-| `apps/neuve-host/src/tabs.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/tailnet.ts` | Keep upstream discovery, transport and identity field reads. Treat identity output that is not JSON, or a status without this machine's user ID, as no identity, so catalog imports and CLI help survive unavailable Tailscale. | `@@ -50,8 +50,15 @@` |
-| `apps/neuve-host/src/team.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/terminals.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/web.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/windows.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/src/worker.ts` | Own preflight opens SourceOwnership before native pi storage and Models factories; unconfigured factories remain original. Typed ingress dispatches separate extension operations beside Channel.handle with original parked/moving/frozen/archived gates. Own close receipt records joined native/capture/environment outcomes before clients close. Archived channels refuse plan approval and comment mutations and allow plan reads. Opens the worker's live file in the project's Ace channel session directory and clears it on close. If the live file cannot be opened, the channel still starts and the worker logs the cause. Caches shell environments by folder and chat, with the chat variable set only for chat shells. A failed background recovery closes the worker and disconnects watches so the next connection can reopen the channel. | `@@ -1,3 +1,9 @@`<br>`@@ -28,6 +34,7 @@`<br>`@@ -62,9 +69,10 @@`<br>`@@ -80,7 +88,7 @@`<br>`@@ -107,7 +115,7 @@`<br>`@@ -130,17 +138,21 @@`<br>`@@ -158,10 +170,10 @@`<br>`@@ -181,7 +193,8 @@`<br>`@@ -195,7 +208,8 @@`<br>Against the recovery review base<br>`@@ -174 +174 @@`<br>`@@ -237,0 +238 @@` |
-| `apps/neuve-host/src/workspace.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `apps/neuve-host/tsconfig.json` | Path-only reference to the exact pinned Ace compiler base. Host additionally accepts .ts imports from its own Neuve Records adapter; channel retains runtime-neutral types/lib options. No broad strictness weakening or mechanical source churn. | `@@ -1,7 +1,8 @@` |
-
-## Own files
-
-| File | Why it lives beside Ace |
-| --- | --- |
-| `apps/neuve-host/NOTICE` | Own integration module retained beside pinned Ace source; channel files stay runtime-neutral and import no Neuve package. |
-| `apps/neuve-host/src/app-gateway.ts` | Own same-origin loopback browser bridge/static host. The server alone holds the private native gateway credential; original browser GatewayClient stays intact. The coding listener checks the same browser credential for an image GET as for a socket, then forwards it to the private owner listener.<br>Against the channel-switch base<br>`@@ -11,0 +12 @@`<br>`@@ -166 +167,2 @@`<br>`@@ -175,0 +178,12 @@` |
-| `apps/neuve-host/src/tool-images.ts` | Parse one tool image address, restrict the response to inert image media types, and set private cache headers. Team image responses set the CORS allow-origin header from the admitted request origin. Image responses use the same-origin resource policy and vary the private cache by Origin. The seam is the entire file. |
-| `apps/neuve-host/src/channel-create.ts` | Validates explicit work lane assignments and rolls back failed preparation. The configured worker places ordinary chats in worktrees at first write admission. |
-| `apps/neuve-host/src/extension-protocol.ts` | Host-owned review/Records public DTOs retain precise validation types and reference channel extension requests through the data-only operations-protocol leaf. No Models or pi harness runtime declaration edge is required for browser DTOs. |
-| `apps/neuve-host/src/external-ref.ts` | Channel owns opaque neutral references and legacy JSON receipts. Host alone validates/maps precise GitHub references, with an explicit versioned new encoding; existing durable values are not reinterpreted. |
-| `apps/neuve-host/src/fork-origin.ts` | Creates fork worktrees in the catalog's lane directory. Copies external refs and records the source channel and chat. |
-| `apps/neuve-host/src/gateway-extensions.ts` | Dispatch Neuve review operations beside native operations. GitHub-item creates preserve native authorization, compute admission, exact result and subsequent ask. Only explicitly configured Neuve workers receive best-effort local provenance, which never holds the create reply. Explicit lane requests keep their separate owner-local policy. |
-| `apps/neuve-host/src/host-config.ts` | Validated Neuve entry configuration and secret-free worker serialization. Binds the managed CLI to the host catalog and registers the fork provenance callback. Propagate the validated worker close budget to the native shutdown wait and the optional validated HTTPS web port to native configuration. The workspace chooses HTTPS port zero for a dynamic host unless ACE_WEB_PORT is explicit, and gateway.team records the actual bound port before origin checks and advertisement. Strips the Ace chat variable from the host and worker configuration at startup. |
-| `apps/neuve-host/src/host-frame.ts` | Generic complete native frame schema plus legacy Neuve hello compatibility. No provider credentials or Records runtime imports reach the browser validator. |
-| `apps/neuve-host/src/host.ts` | Own managed library adapter over the full native gateway. Acquire physical-home ownership, migrate untagged legacy metadata to local before catalog/resume, bind actual scope, preflight known startup failures, close native work and capture, and release ownership after cleanup. Registers the fork provenance callback. |
-| `apps/neuve-host/src/legacy-channels.ts` | Neuve-only adoption of untagged channel metadata into the existing local catalog. Atomic scope insertion preserves all other JSON bytes and leaves already-scoped records untouched on every start. |
-| `apps/neuve-host/src/model-availability.ts` | Own exact-identity merge of authentic native availability with configured routes, with native errors preserved when no managed route exists. No synthetic provider credential or copied Settings policy. |
-| `apps/neuve-host/src/native-request.ts` | Native schema parsing and operation names stay separate from extension operation schemas. |
-| `apps/neuve-host/src/native-review.ts` | Server-held native review capability. Private owner credential never enters pi configuration, tool output, browser state or capture. |
-| `apps/neuve-host/src/{extension-protocol,gateway-extensions,gateway,native-review,parse,review-protocol}.ts` | An owner-local request waits for Records to report reviews requested from the channel's shells. Socket close cancels the wait. A reply can advance past unreadable requests with an empty batch. The worker appends each request entry and writes its card in one chat commit, then follows it through the existing review feed. |
-| `apps/neuve-host/tests/review-feed.test.ts` | Checks request entries and cards during live delivery and after the channel reopens its SQLite store. |
-| `apps/neuve-host/src/native-source-lifecycle.ts` | Own managed native creation transaction. Authority prepares before SQLite writes; raw-handle close tracking retains ownership on uncertainty. Frozen backups request an opaque private checkpoint from the existing Unix worker; target bytes are checked before relocation. Native codecs stay in original backup.ts/seed.ts. |
-| `apps/neuve-host/src/native-source-protocol.ts` | Own strict private Unix checkpoint request and opaque authority receipt schemas. No browser HostRequest, model tool or channel protocol admits this operation; raw keys and detector state never cross it. |
-| `apps/neuve-host/src/ownership.ts` | Own integration module retained beside pinned Ace source; channel files stay runtime-neutral and import no Neuve package. |
-| `apps/neuve-host/src/parse.ts` | Strict native ingress schema and verified-author stamping live beside the protocol declarations. Window updates and tab results accept the Plan tab kind. |
-| `apps/neuve-host/src/plan-git.ts` | Confines pi's file opens to the chat's working tree in plan mode. A read exception grants access to installed skills and their references under the configured user and repository skill roots and the folder of skills the host carries. Paths outside the exception use the working-tree checks. The exploring tool runs fixed Git commands with the pager, optional locks, fsmonitor, lazy fetching, and external diff and text conversion disabled. Compare checks changed paths and omits those it cannot read in plan mode. |
-| `apps/neuve-host/src/planning.ts` | Own integration module retained beside pinned Ace source; channel files stay runtime-neutral and import no Neuve package. |
-| `apps/neuve-host/src/private-gateway-client.ts` | Private server-only BFF transport uses original ace and ace-token authentication and validated frames. Browser code continues to use original gateway-client.ts. |
-| `apps/neuve-host/src/private-log.ts` | Masks payloads in private operational logs. Plan and comment requests and the plan writer and answer tool retain their operation names. |
-| `apps/neuve-host/src/review-github.ts` | Own precise GitHub descriptor/source acquisition beside the unchanged native GitHub implementation. |
-| `apps/neuve-host/src/review-projects.ts` | Own storage-volume and repository admission validation beside unchanged native project operations. |
-| `apps/neuve-host/src/review-protocol.ts` | Channel stores preparation receipts as neutral JSON and bounded identifiers. Host adapter separately validates precise Records/GitHub preparation and attribution before admission. |
-| `apps/neuve-host/src/review.ts` | Own precise Git/Records preparation, immutable range selection, external source validation and admission policy. |
-| `apps/neuve-host/src/runtime-hooks.ts` | Stores immutable runtime callbacks for commands, fork provenance, lane directory selection, and host and worker setup. The channelProvenance flag is registered only by the launcher whose worker implements the extension; generic host configuration never enables it. Reuses native pi scheduling and native operation implementations. |
-| `apps/neuve-host/src/worker-close.ts` | Generic worker close receipt binds result to PID and confirms producer/storage/capture completion. A timeout getter reads the explicit configured budget with the native 10-second fallback. No extra native SQL tables. |
-| `apps/neuve-host/src/worker-runtime.ts` | Own configured worker adapter over the original entry. Native Models supplied to outer capture composition; SourceOwnership precedes mutable pi storage, raw storage remains readable through capture export, and ownership releases only after confirmed native close. Optional `WorkerSetup.extensions` appends native extensions and runs both attach callbacks before channel recovery, so the chat runtime observes Stop and reset commits. Managed and standalone workers install the exploring tool and wrap file access per chat. Both install the external work lane tool when a lanes directory is configured. Both give the plan writer a channel-owned directory and publish staged Markdown after the session commits it. Configured worktree creation also provisions chat placement, restores recorded missing lanes from retained branches, and records host ownership before the chat can submit writable input. Reads check the file's hash and repair missing or changed copies from the session. Pass the configured worker’s optional model preparation to the channel so it can use resolved limits before running. Remove the unused `workerModels` helper.<br>Against the channel-switch base<br>`@@ -66,0 +67 @@`<br>`@@ -231,0 +233 @@`<br>`@@ -438,4 +439,0 @@` |
-| `apps/neuve-host/tests/plans.test.ts` | Exercises native plan writes, approval, file repair, and opt-in watches. Backup, restore, and snapshot transfer preserve plan bytes, comment threads, and earlier anchor versions. |
-| `apps/neuve-host/tests/plan-mode.test.ts` | Exercises gateway parsing, pi's read path rewrites, and the real Git command boundary with local fixtures. |
-| `apps/neuve-host/tests/app-gateway.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. Check image bytes and response headers, rejection of active content, and owner and coding listener access. Check the image response's CORS header, resource policy and cache variation for trusted, untrusted and missing origins.<br>Against the channel-switch base<br>`@@ -9,0 +10 @@`<br>`@@ -17,0 +19 @@`<br>`@@ -170 +172 @@`<br>`@@ -176 +178,3 @@`<br>`@@ -226,0 +231,22 @@`<br>`@@ -231,0 +258,38 @@` |
-| `apps/neuve-host/tests/application.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/client.test.ts` | Exercises the worker Unix socket to check that releasing a channel ends accepted watches immediately and delivers a sent command's reply before the connection closes. |
-| `apps/neuve-host/tests/dispatch.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/environment.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. Checks that a host and worker started with an inherited Ace chat drop it. |
-| `apps/neuve-host/tests/fixture-host.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/fixtures/github-pr-711.json` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/fixtures/memory-secrets.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/fixtures/refused-review-wire.json` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/fixtures/gateway-startup.ts` | Private process fixture with controlled Tailscale identity, certificates and cleanup barriers. Retains actual native listeners and watcher paths without publishing to the owner's tailnet; supplies the desktop CLI help mode. |
-| `apps/neuve-host/tests/gateway-startup.test.ts` | R2/R6/R7 regressions exercise actual private HTTPS listeners at dynamic, high and colliding ports, Host/Origin checks, managed and unmanaged startup cleanup, watcher lifecycle and the corrected desktop source CLI help entry. |
-| `apps/neuve-host/tests/gateway-client.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/legacy-channels.test.ts` | Actual private-home startup, catalog and worker resume prove that legacy metadata is locally visible before resume and that existing scope/data survive restart. |
-| `apps/neuve-host/tests/native-create.test.ts` | Controlled native handler regressions cover cloud items, plain Ace workers, owner tailnet-web admission and rejected or pending provenance without blocking create then ask. |
-| `apps/neuve-host/tests/native-create-worker.test.ts` | Actual loopback native gateway and configured faux worker prove create then ask and eventual provenance without a creation-time lane requirement. No cloud or real model is invoked. |
-| `apps/neuve-host/tests/chat-lanes.test.ts` | Exercises native catalog creation, first-turn shell/file access, durable host ownership, safe clean/dirty/locked archive, explicit-name collisions, and unarchive on the retained branch through real Git, pi, gateway and worker boundaries. |
-| `apps/neuve-host/tests/host.test.ts` | The archived-plan test sends approval and comment requests directly to the worker socket. Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/log.test.ts` | Exercises private log files and rotation, including retention of comment operation names and masking of comment text. |
-| `apps/neuve-host/tests/model-availability.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/native-source-lifecycle.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/ownership-host.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/ownership.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/planning.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/restored-boundary.test.ts` | Checks native ingress schemas, window updates through the host registry, and watch flags through gateway and worker ingress. |
-| `apps/neuve-host/tests/shutdown-budget.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/worker-storage-lifecycle.test.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-| `apps/neuve-host/tests/worker.ts` | Owned behavioral fixture or regression test. Exercise actual native pi/Git/SQLite/HTTP boundaries; host fixtures force loopback, replace only OS secrets with memory, and refuse external fetches. They do not claim real keychain/team/cloud/provider success. |
-
-34 of 48 original tracked files retain exact pinned bytes. The machine manifest records SHA-256 for every original and own file; changed originals also have full unified diffs in the review evidence. No normalization of scopes, whitespace or optional types is applied.
-
-## Verification and limits
-
-The existing SQLite backups and transfer snapshots carry the session document with each plan's Markdown and approval record. The session is the source of truth. The worker materializes missing files and repairs stale copies on read. The snapshot-only hosting service can read or approve a transferred plan from those bytes. Writing a new plan there requires a host-owned file adapter.
-
-| Integration file | Approval and build behavior |
-| --- | --- |
-| `apps/neuve-host/src/cli.ts` | Adds the opt-in `ace watch --builds` flag and prints build updates. |
-| `apps/neuve-host/src/parse.ts`, `apps/neuve-host/src/protocol.ts` | Add the Work log tab to window snapshots. |
-| `apps/neuve-host/src/private-log.ts` | Records build, branch, and part hashes, the agent’s role, build tool names, and the stop-all operation. |
-| `apps/neuve-host/src/worker-runtime.ts` | Supplies shared work, worktree creation, and the absolute plan path. Creates a reviewer’s worktree from the implementer’s branch. |
-| `apps/neuve-host/tests/host.test.ts` | Checks stop-all through the archived channel gateway and lists a published Work log tab through `ace tabs`. |
-| `apps/neuve-host/tests/restored-boundary.test.ts` | Checks that the window parser and registry keep a Work log tab. |
-
-Actual focused evidence uses native pi 1.0.0, real SQLite/Git, local HTTP/WebSockets and faux provider calls. Full snapshot/seed separation, complete ingress schemas, request retry, startup/close, physical-home/source ownership and native review admission have focused tests. The existing real-Git filename regression tests substantiate the two changes.ts hunks.
-
-The coordinator runs the full composed check and isolated browser/CLI journeys at the frozen product hashes. Team membership, cloud deploy/compute, real keychain/provider authentication and remote transfers are not established by these tests. External independent review remains owner-operated; implementation completion and passing tests do not grant approval.
+- `apps/neuve-host/package.json`
+- `apps/neuve-host/src/auth.ts`
+- `apps/neuve-host/src/backup.ts`
+- `apps/neuve-host/src/browser.ts`
+- `apps/neuve-host/src/catalog.ts`
+- `apps/neuve-host/src/cli.ts`
+- `apps/neuve-host/src/client.ts`
+- `apps/neuve-host/src/compute.ts`
+- `apps/neuve-host/src/config.ts`
+- `apps/neuve-host/src/desktop.ts`
+- `apps/neuve-host/src/environment.ts`
+- `apps/neuve-host/src/gateway-client.ts`
+- `apps/neuve-host/src/gateway.ts`
+- `apps/neuve-host/src/github.ts`
+- `apps/neuve-host/src/health.ts`
+- `apps/neuve-host/src/helper.ts`
+- `apps/neuve-host/src/keys.ts`
+- `apps/neuve-host/src/log.ts`
+- `apps/neuve-host/src/loopback.ts`
+- `apps/neuve-host/src/manage.ts`
+- `apps/neuve-host/src/move.ts`
+- `apps/neuve-host/src/preferences.ts`
+- `apps/neuve-host/src/projects.ts`
+- `apps/neuve-host/src/protocol.ts`
+- `apps/neuve-host/src/seed.ts`
+- `apps/neuve-host/src/settings.ts`
+- `apps/neuve-host/src/shutdown.ts`
+- `apps/neuve-host/src/tailnet.ts`
+- `apps/neuve-host/src/team.ts`
+- `apps/neuve-host/src/web.ts`
+- `apps/neuve-host/src/windows.ts`
+- `apps/neuve-host/src/worker.ts`
+- `apps/neuve-host/tsconfig.json`

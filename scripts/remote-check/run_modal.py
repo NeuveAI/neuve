@@ -36,7 +36,7 @@ async def capture(stream, path):
 
 
 async def main():
-    archive, plan_file, output, builder, checker = map(Path, sys.argv[1:])
+    archive, plan_file, output = map(Path, sys.argv[1:])
     plan = json.loads(plan_file.read_text())
     output.mkdir(parents=True, exist_ok=True)
     image = (modal.Image.from_registry(BUN_IMAGE, add_python="3.12")
@@ -50,12 +50,9 @@ async def main():
         .run_commands("mkdir -p /tmp/check-home /tmp/check-tmp /tmp/check-cache", "git init -q", "git add -f .",
                       "git -c user.name=check -c user.email=check@example.invalid commit -qm 'Tracked source snapshot'",
                       "bun --no-env-file install --frozen-lockfile")
-        .add_local_file(builder, "/workspace/.remote-build-types.ts", copy=True)
-        .run_commands("bun --no-env-file ./.remote-build-types.ts && rm .remote-build-types.ts",
+        .run_commands("bun --no-env-file ./scripts/build-ace-types.ts",
                       "cd apps/neuve-web/packages/diffs && bun --no-env-file node_modules/typescript/bin/tsc -p tsconfig.build.json")
-        .add_local_file(checker, "/workspace/.remote-check-ace.ts", copy=True)
-        .run_commands("printf '/.remote-*.ts\\n' >> .git/info/exclude",
-                      "test -z \"$(git status --porcelain)\"",
+        .run_commands("test -z \"$(git status --porcelain)\"",
                       "useradd --uid 1100 --no-create-home checker",
                       "chown -R checker:checker /workspace /tmp/check-home /tmp/check-tmp /tmp/check-cache"))
     app = modal.App("neuve-repo-check")

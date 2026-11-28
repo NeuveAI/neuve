@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const GithubKindSchema = z.enum(["issues", "prs"]);
 export const GithubFilterSchema = z.enum(["open", "closed", "all"]);
-export const GithubItemSchema = z.object({
+const GithubItemSchema = z.object({
 	kind: GithubKindSchema,
 	number: z.int().positive(),
 	title: z.string(),
@@ -15,21 +15,21 @@ export const GithubItemSchema = z.object({
 	head: z.string().optional(),
 	fork: z.boolean().optional(),
 });
-export const GithubListSchema = z.object({
+const GithubListSchema = z.object({
 	items: z.array(GithubItemSchema),
 	more: z.boolean(),
 });
-export const GithubCheckSchema = z.object({
+const GithubCheckSchema = z.object({
 	name: z.string(),
 	url: z.string().optional(),
 	state: z.enum(["pending", "passed", "failed", "skipped"]),
 });
-export const GithubPullSchema = GithubItemSchema.extend({
+const GithubPullSchema = GithubItemSchema.extend({
 	checks: z.array(GithubCheckSchema),
 	sha: z.string().optional(),
 	review: z.enum(["approved", "changes", "required"]).optional(),
 });
-export const GithubCommentSchema = z.object({
+const GithubCommentSchema = z.object({
 	id: z.string(),
 	url: z.string(),
 	author: z.string(),
@@ -59,7 +59,7 @@ export const GithubDetailSchema = GithubItemSchema.extend({
 		})
 		.optional(),
 });
-export const GithubFileSchema = z.object({
+const GithubFileSchema = z.object({
 	file: z.string(),
 	from: z.string().optional(),
 	adds: z.number(),
@@ -96,21 +96,3 @@ export const GithubPullDescriptorSchema = z.object({
 	files: z.int().nonnegative(),
 });
 export type GithubPullDescriptor = z.infer<typeof GithubPullDescriptorSchema>;
-
-/** Persisted queries are validated together with their cached GitHub response. */
-export const GithubCacheRequestSchema = z.discriminatedUnion("op", [
-	z.object({
-		op: z.literal("project-repo"),
-		project: z.string(),
-		host: z.string().optional(),
-	}),
-	z.object({
-		op: z.literal("github-list"),
-		repo: z.string(),
-		kind: GithubKindSchema,
-		state: GithubFilterSchema,
-		search: z.string().max(4096),
-		limit: z.int().min(1).max(1000),
-	}),
-]);
-export type GithubCacheRequest = z.infer<typeof GithubCacheRequestSchema>;

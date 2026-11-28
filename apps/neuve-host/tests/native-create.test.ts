@@ -32,7 +32,7 @@ async function setup(configured: boolean) {
 	return join(root, "project");
 }
 
-for (const [branch, prefix] of [["release", "release-2"], ["release/old-work", "release-2"], ["release-notes", "release"]] as const) {
+for (const [branch, prefix] of [["neuve/release", "neuve/release-2"], ["neuve/release/old-work", "neuve/release-2"], ["neuve/release-notes", "neuve/release"]] as const) {
 	test(`native create chooses ${prefix} when ${branch} exists`, async () => {
 		const project = await setup(false);
 		const git = (...args: string[]) => {

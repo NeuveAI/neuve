@@ -11,7 +11,7 @@ type Decision = "allow" | "deny";
  * Sends one answer and resolves to the channel's refusal, if any. The reply is not read: the card
  * changes only when the channel's approval-requests event says so.
  */
-export async function answerApproval(
+async function answerApproval(
 	channel: string,
 	chat: number,
 	author: string,

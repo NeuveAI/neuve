@@ -57,9 +57,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
 		entered = true;
 		served = await gateway.start(config.port, options.loopback ?? false, undefined, true);
 		const port = served.server.port!;
-		config.port = port;
-		process.env.NEUVE_HOST_CONFIG = JSON.stringify(config);
-		await Bun.write(join(config.home, "host.port"), String(port));
 		return {url: `ws://127.0.0.1:${port}/ws`, port, token: (await import("./auth")).token(), close};
 	} catch (error) {
 		try { if (entered) await close(); else release(); } catch (cleanup) { throw new AggregateError([error, cleanup], "Host startup and cleanup failed"); }

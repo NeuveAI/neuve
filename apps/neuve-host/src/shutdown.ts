@@ -22,7 +22,7 @@ function remember(ids: string[]): void {
 
 async function close(id: string, connection: Connection): Promise<void> {
 	let stopTimer: (() => void) | undefined;
-	const timeout = workerCloseTimeout(catalog.paths(id).base);
+	const timeout = workerCloseTimeout();
 	const deadline = Date.now() + timeout;
 	try {
 		await Promise.race([

@@ -61,7 +61,7 @@ export const ApprovalRequestSchema = z.union([
 	z.strictObject({ ...approvalRequest, work: WorkKind }),
 ]) satisfies z.ZodType<ApprovalRequest>;
 
-export const ReviewCardSchema = z.discriminatedUnion("kind", [
+const ReviewCardSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("refused"), reason: RefusalReasonSchema, title: text, detail: text, fix: text }),
 	z.object({ kind: z.literal("review"), review: text, source: z.enum(["branch", "pull_request", "lane"]), label: text,
 		range: ReviewRangeSchema, recovered: z.boolean(), notify: z.boolean(),
@@ -74,7 +74,7 @@ export const ReviewCardSchema = z.discriminatedUnion("kind", [
 	}),
 ]) satisfies z.ZodType<ReviewCard>;
 
-export const PlanSchema = z.object({
+const PlanSchema = z.object({
 	id: text,
 	hash: text,
 	call: text,
@@ -87,7 +87,7 @@ export const PlanSchema = z.object({
 // Comments on a plan.
 const fileLine = z.object({ line: id, text });
 const send = z.object({ at: z.number(), submission: id, entry: id.optional() });
-export const PlanCommentSchema = z.object({
+const PlanCommentSchema = z.object({
 	id: text,
 	plan: text,
 	author: text,
@@ -151,7 +151,7 @@ const BuildSchema = z.object({
 }) satisfies z.ZodType<Build>;
 
 const workMessage = z.object({ build: text, from: id, to: id, at: z.number(), text });
-export const WorkMessageSchema = z.union([
+const WorkMessageSchema = z.union([
 	workMessage.extend({
 		kind: z.literal("agent-failure"),
 		failure: AgentFailureSchema,

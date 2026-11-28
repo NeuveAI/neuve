@@ -27,10 +27,6 @@
 		"@types/ws": "8.18.2"
 	},
 	"exports": {
-		"./judgement-hooks": {
-			"types": "./.types/src/judgement-hooks.d.ts",
-			"default": "./src/judgement-hooks.ts"
-		},
 		"./protocol": {
 			"types": "./.types/src/protocol.d.ts",
 			"default": "./src/protocol.ts"
@@ -82,10 +78,6 @@
 		"./native-review": {
 			"types": "./.types/src/native-review.d.ts",
 			"default": "./src/native-review.ts"
-		},
-		"./parse": {
-			"types": "./.types/src/parse.d.ts",
-			"default": "./src/parse.ts"
 		},
 		"./app-gateway": {
 			"types": "./.types/src/app-gateway.d.ts",

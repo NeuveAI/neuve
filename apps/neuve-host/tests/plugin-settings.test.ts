@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { calls } from "./fixtures/memory-secrets";
 import { config } from "../src/config";
-import { parseNativeHostRequest } from "../src/native-request";
+import { NativeHostRequestSchema } from "../src/parse";
 import { saveFolder, savePlugins } from "../src/preferences";
 import { removePluginKey, setPluginKey, settings } from "../src/settings";
 
@@ -28,19 +28,19 @@ test("plugin settings validate native payloads, preserve preferences, and restri
 		expect(await plugins()).toEqual([{
 			name: "linear", displayName: "Linear", description, enabled: false, signIn: { signedIn: false }, credentials: [{ name, source: "missing", stored: false }],
 		}, devtools]);
-		const preferences = parseNativeHostRequest({ op: "preferences", plugins: { linear: true, "chrome-devtools": false } });
+		const preferences = NativeHostRequestSchema.parse({ op: "preferences", plugins: { linear: true, "chrome-devtools": false } });
 		if (preferences.op !== "preferences" || !preferences.plugins) throw new Error("Missing plugin preferences");
 		savePlugins(preferences.plugins);
 		saveFolder(root);
 		expect(await plugins()).toEqual([{
 			name: "linear", displayName: "Linear", description, enabled: true, signIn: { signedIn: false }, credentials: [{ name, source: "missing", stored: false }],
 		}, { ...devtools, enabled: false }]);
-		expect(() => parseNativeHostRequest({ op: "preferences", plugins: { linear: "on" } })).toThrow();
+		expect(() => NativeHostRequestSchema.parse({ op: "preferences", plugins: { linear: "on" } })).toThrow();
 
-		expect(parseNativeHostRequest({ op: "plugin-sign-in", plugin: "linear" })).toEqual({
+		expect(NativeHostRequestSchema.parse({ op: "plugin-sign-in", plugin: "linear" })).toEqual({
 			op: "plugin-sign-in", plugin: "linear",
 		});
-		expect(parseNativeHostRequest({ op: "plugin-sign-out", plugin: "linear" })).toEqual({
+		expect(NativeHostRequestSchema.parse({ op: "plugin-sign-out", plugin: "linear" })).toEqual({
 			op: "plugin-sign-out", plugin: "linear",
 		});
 
@@ -49,13 +49,13 @@ test("plugin settings validate native payloads, preserve preferences, and restri
 		await expect(removePluginKey("linear", "OPENAI_API_KEY")).rejects.toThrow("Choose a credential used by the plugin");
 		expect(calls.set).toBe(set);
 		expect(calls.delete).toBe(removed);
-		const stored = parseNativeHostRequest({ op: "plugin-key-set", plugin: "linear", name, value: "fixture-key" });
+		const stored = NativeHostRequestSchema.parse({ op: "plugin-key-set", plugin: "linear", name, value: "fixture-key" });
 		if (stored.op !== "plugin-key-set") throw new Error("Missing key set request");
 		await setPluginKey(stored.plugin, stored.name, stored.value);
 		expect(await plugins()).toEqual([{
 			name: "linear", displayName: "Linear", description, enabled: true, signIn: { signedIn: false }, credentials: [{ name, source: "keychain", stored: true }],
 		}, { ...devtools, enabled: false }]);
-		const remove = parseNativeHostRequest({ op: "plugin-key-remove", plugin: "linear", name });
+		const remove = NativeHostRequestSchema.parse({ op: "plugin-key-remove", plugin: "linear", name });
 		if (remove.op !== "plugin-key-remove") throw new Error("Missing key remove request");
 		await removePluginKey(remove.plugin, remove.name);
 		await writeFile(join(root, "settings.json"), JSON.stringify({ folder: root, plugins: "on" }));

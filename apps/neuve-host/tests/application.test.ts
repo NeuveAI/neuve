@@ -198,7 +198,7 @@ describe("Ace application host boundaries", () => {
 			"origin",
 			"https://github.com/githubnext/ace.git",
 		);
-		expect(await (await import("../src/review-projects")).repository(at.project)).toBe("githubnext/ace");
+		expect(await (await import("../src/github")).project(at.project)).toBe("githubnext/ace");
 		const found = await projects.setup("githubnext/ace", at.project);
 		expect({ repo: found.repo, found: found.found }).toEqual({
 			repo: "githubnext/ace",

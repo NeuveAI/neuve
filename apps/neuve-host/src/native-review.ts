@@ -1,4 +1,3 @@
-import { observeJudgementBranch } from "./judgement-hooks";
 import { ReviewAdmissionSchema, ReviewStatusSchema, ReviewOutcomeSchema, ReviewRefusalSchema, ReviewRefusalError, reviewRefusal } from "@ace/channel/review-protocol";
 import { ReviewFeedReplySchema, ReviewRequestsReplySchema, ReviewSubmissionSchema, reviewFeedFailure } from "./review-protocol";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
@@ -10,7 +9,7 @@ import { admittedReviewCard, ReviewCardsDoc, type ReviewCard } from "@ace/channe
 export { ReviewCardsDoc } from "@ace/channel/review-cards";
 import { ReviewFeedSnapshotSchema } from "./review-protocol";
 import { projectReviewCard } from "./review";
-import { git } from "./review-projects";
+import { git } from "./projects";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Review } from "@ace/channel/review";
@@ -476,7 +475,6 @@ export async function updateReviewBranch(harness: Harness, chat: ConversationId,
 	const head = value.stdout.trim();
 	if (value.status !== 0 || head === card.range.head) return;
 	const parsed = GitHeadSchema.parse(head);
-	await observeJudgementBranch({ project, branch: card.range.branch, base: card.range.base, head: parsed, previousHead: card.range.head, reviewed: true, openPullRequest: false, trigger: "head" });
 	const key = `${project}\0${ref}\0${card.range.base}`;
 	let prepared = preparedHeads.get(harness);
 	if (!prepared) { prepared = new Map(); preparedHeads.set(harness, prepared); }
