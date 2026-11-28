@@ -45,13 +45,14 @@ async function copy(command: string) {
 
 const email = ({ signIn }: AccountStatus) =>
   signIn.state === "signed-in" ? signIn.email : undefined;
-const needsSignIn = ({ signIn }: AccountStatus) =>
-  signIn.state === "not-signed-in" || signIn.state === "credential-rejected";
+const needsSignInAgain = ({ builtIn, signIn }: AccountStatus) =>
+  !builtIn &&
+  (signIn.state === "not-signed-in" || signIn.state === "credential-rejected");
 
 /**
  * One row per sign-in. Accounts of one kind are the same sign-in reached through different
- * runtimes unless they are signed in as different people or one needs signing in; a row shows its
- * signed-in account, with the limits whichever signed-in account reports.
+ * runtimes unless they are signed in as different people or an added one needs signing in again;
+ * a row shows its signed-in account, with the limits whichever signed-in account reports.
  */
 function signIns(accounts: readonly AccountStatus[]) {
   const groups: AccountStatus[][] = [];
@@ -61,8 +62,8 @@ function signIns(accounts: readonly AccountStatus[]) {
         members[0]!.kind === account.kind &&
         members.every(
           (member) =>
-            !needsSignIn(member) &&
-            !needsSignIn(account) &&
+            !needsSignInAgain(member) &&
+            !needsSignInAgain(account) &&
             (!email(member) || !email(account) || email(member) === email(account)),
         ),
     );

@@ -85,7 +85,7 @@ export const recordPath = (home: string, entry: AccountRecord) =>
     claimPath(home, entry.account.name),
     `${entry.folderId ?? "default"}.${entry.state}.json`,
   );
-const isDefault = (name: AccountName) =>
+export const isDefault = (name: AccountName) =>
   DEFAULT_ACCOUNTS.some((account) => account.name === name);
 
 type AccountEntry = AccountRecord | { state: "refused"; name: AccountName };

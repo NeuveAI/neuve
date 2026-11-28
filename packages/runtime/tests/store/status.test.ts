@@ -443,12 +443,14 @@ test("two services merge probe and event observations, preserving newest windows
             const entries = AccountStore.readAccounts(home);
             const initialFile = {
               version: 1,
-              accounts: AccountStore.readStatuses(home).map((status) => ({
-                ...status,
-                identity:
-                  entries.find((entry) => entry.account.name === status.name)
-                    ?.folderId ?? status.name,
-              })),
+              accounts: AccountStore.readStatuses(home).map(
+                ({ builtIn: _builtIn, ...status }) => ({
+                  ...status,
+                  identity:
+                    entries.find((entry) => entry.account.name === status.name)
+                      ?.folderId ?? status.name,
+                }),
+              ),
             };
             const replaceFile = (snapshot: typeof initialFile) =>
               Effect.sync(() => {
@@ -868,6 +870,14 @@ test("new statusSource and watchStatuses subscribers start current and expose no
         Effect.gen(function* () {
           const store = yield* AccountStore.make(home);
           const source = AccountStore.statusSource(home);
+          expect(
+            source.current().map(({ name, builtIn }) => [name, builtIn]),
+          ).toEqual([
+            ["anthropic", true],
+            ["chatgpt", true],
+            ["claude", true],
+            ["codex", true],
+          ]);
           const unsubscribe = source.subscribe(() => {});
           yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
           yield* Effect.gen(function* () {
@@ -875,6 +885,22 @@ test("new statusSource and watchStatuses subscribers start current and expose no
             const statuses = yield* AccountStore.makeStatuses(home, registry);
             const account = yield* store.add("claude", "work");
             const checked = yield* statuses.check(account.name);
+            const checkedDefault = yield* statuses.check(
+              AccountName.parse("claude"),
+            );
+            expect(checkedDefault.builtIn).toBe(true);
+            expect(checked).not.toHaveProperty("builtIn");
+            const saved: { accounts: unknown[] } = JSON.parse(
+              readFileSync(AccountStore.statusesPath(home), "utf8"),
+            );
+            expect(saved.accounts).toContainEqual(
+              expect.objectContaining({
+                name: "claude",
+                checkedAt: checkedDefault.checkedAt,
+              }),
+            );
+            for (const entry of saved.accounts)
+              expect(entry).not.toHaveProperty("builtIn");
             const delivered: Array<ReadonlyArray<AccountStatus>> = [];
             const leave = source.subscribe((values) => {
               delivered.push(values);
@@ -883,7 +909,10 @@ test("new statusSource and watchStatuses subscribers start current and expose no
               expect(delivered).toEqual([yield* statuses.read]);
               expect(
                 delivered[0]?.find((status) => status.name === account.name),
-              ).toEqual(checked);
+              ).toStrictEqual(checked);
+              expect(
+                delivered[0]?.find((status) => status.name === "claude"),
+              ).toEqual(checkedDefault);
               for (const value of delivered[0] ?? [])
                 expect(AccountStatus.safeParse(value).success).toBe(true);
             } finally {
