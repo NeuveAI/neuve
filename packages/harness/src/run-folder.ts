@@ -1,4 +1,5 @@
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import type { AuthorityCloseFailure } from "./pi/capture/authority-close.ts";
 import { readLegacyReceiptCapture } from "./pi/capture/export.ts";
 import { readRawManifest } from "./pi/capture/raw.ts";

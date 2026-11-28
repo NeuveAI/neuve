@@ -1,4 +1,5 @@
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { join } from "node:path";
 import { Effect } from "effect";

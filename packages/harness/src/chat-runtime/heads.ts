@@ -2,7 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { ContinuationIdentity } from "@neuve/runtime";
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { resumeFailed } from "./failure.ts";
 
 const Head = z.strictObject({

@@ -1,4 +1,4 @@
-import { preserveUnknown } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { closeInspectionBudget } from "./safety.ts";
 import { scanFailureKind } from "./scan-failure.ts";
 import { FILING_TIMEOUT_MS } from "./filing.ts";

@@ -18,7 +18,6 @@ export {
   sayOnce,
   type ReadOptions,
 } from "./compatible-read.ts";
-export { preserveUnknown } from "./preserve-unknown.ts";
 
 export * from "./compatibility-refusals.ts";
 export * from "./reader-shapes.ts";

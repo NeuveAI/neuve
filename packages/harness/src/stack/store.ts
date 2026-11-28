@@ -1,6 +1,7 @@
 import { processAlive, withFileLock } from "@neuve/records-core/file-lock";
 import { knownStackIndex } from "./index-meta.ts";
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { randomUUID } from "node:crypto";
 import {
   chmod,

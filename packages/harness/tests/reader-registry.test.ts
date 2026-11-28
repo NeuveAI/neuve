@@ -50,6 +50,7 @@ const readerRoots = async (fixture: string) => {
     baseUrl: root,
     paths: {
       "@neuve/records-schema": ["packages/records-schema/src/index.ts"],
+      "@neuve/records-schema/*": ["packages/records-schema/src/*"],
       "@neuve/records-core": ["packages/records-core/src/index.ts"],
       "@neuve/records-core/*": ["packages/records-core/src/*"],
       "@neuve/runtime": ["packages/runtime/src/index.ts"],

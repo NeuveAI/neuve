@@ -1,6 +1,7 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import type { RuntimeError } from "../errors.ts";
 import { dirname } from "node:path";
 import {
