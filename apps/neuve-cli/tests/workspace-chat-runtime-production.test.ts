@@ -968,11 +968,7 @@ test("the workspace account check replaces a stale Claude sign-in", async () => 
   const builtIn = DEFAULT_ACCOUNTS.find(
     (account) => account.name === "claude",
   )!;
-  AccountStore.setProgramPath(
-    at.home,
-    AccountName.parse("codex"),
-    join(at.root, "no-codex"),
-  );
+  AccountStore.setProgramPath(at.home, join(at.root, "no-codex"));
   saveStatus(at.home, builtIn, {
     state: "signed-in",
     credentialSource: "environment",

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import {
@@ -48,9 +49,8 @@ type NeuveAccount = CodexAccount & {
 };
 
 export interface CodexRuntimeConfig {
-  /** The program the person set for an account (`neuve auth program`), asked before any other. */
-  readonly programPath?:
-    ((account: AccountName) => string | undefined) | undefined;
+  /** The program set for Codex (`neuve auth program`), asked before any other. */
+  readonly programPath?: (() => string | undefined) | undefined;
   readonly environment?:
     Readonly<Record<string, string | undefined>> | undefined;
   /** The home the person's Applications folder is in, for discovery; the real one by default. */
@@ -91,9 +91,8 @@ const supported = (
 const usesNeuveSignIn = (account: CodexAccount): account is NeuveAccount =>
   account.credential.kind === "neuve-sign-in";
 
-const codexHomeOf = (home: string, account: CodexAccount) => {
+const originalCodexHome = (home: string, account: NeuveAccount) => {
   const folder = account.credential.folder;
-  if (!usesNeuveSignIn(account)) return folder;
   const key =
     folder === undefined
       ? "default"
@@ -128,9 +127,18 @@ const signInFailure = (error: RuntimeError): SignInState => {
 export const prepareCodexHome = (home: string, account: CodexAccount) =>
   Effect.try({
     try: () => {
-      const folder = codexHomeOf(home, account);
-      if (usesNeuveSignIn(account) && folder !== undefined)
-        AccountStore.privateDirectory(home, folder);
+      if (!usesNeuveSignIn(account)) return account.credential.folder;
+      const original = originalCodexHome(home, account);
+      const signInFolder = account.credential.folder;
+      if (signInFolder === undefined) {
+        AccountStore.privateDirectory(home, original);
+        return original;
+      }
+      // A home made before homes moved into the account's folder stays where it is: Codex's own
+      // index holds absolute paths into it, so moving it would stop its saved chats resuming.
+      const own = join(signInFolder, "codex");
+      const folder = existsSync(own) || !existsSync(original) ? own : original;
+      AccountStore.privateDirectory(home, folder);
       return folder;
     },
     catch: () => unavailableStart(account),
@@ -247,7 +255,7 @@ const modelsOf = (connection: CodexConnection) =>
  * runs too): the path already set, then every `codex` on the PATH, then OpenAI's apps by
  * identifier and manifest, each asked the version question as the app server in order. Every
  * answer is returned, with the first that answered as Codex, for the caller to store as the
- * account's program. With `scan: false` (doctor) only what run time would ask is asked: the set
+ * Codex program. With `scan: false` (doctor) only what run time would ask is asked: the set
  * path, else the PATH's one `codex`. Status checks and sessions never run it.
  */
 export const discoverCodex = (
@@ -323,9 +331,9 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
       AccountName,
       { readonly candidate: Candidate; readonly setting: string | undefined }
     >();
-    const settingOf = (account: CodexAccount) =>
+    const settingOf = () =>
       Effect.try({
-        try: () => config.programPath?.(account.name),
+        try: () => config.programPath?.(),
         catch: (error) =>
           error instanceof Error
             ? error.message
@@ -362,7 +370,7 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
       Effect.gen(function* () {
         // The person's setting is read at every open, so one set or unset from the CLI is used by
         // a workspace that is already running.
-        const setting = yield* settingOf(account).pipe(
+        const setting = yield* settingOf().pipe(
           Effect.mapError(
             () =>
               new RuntimeUnavailable({
@@ -393,7 +401,11 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
       kind: "codex",
       continuation: (account) => {
         const folder =
-          account.runtime === "codex" ? codexHomeOf(home, account) : undefined;
+          account.runtime !== "codex"
+            ? undefined
+            : usesNeuveSignIn(account)
+              ? originalCodexHome(home, account)
+              : account.credential.folder;
         return {
           runtime: "codex",
           key: folder === undefined ? "default" : resolvePath(folder),
@@ -454,7 +466,7 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
               checkedAt,
             } satisfies AccountProbe;
           const onNeuveSignIn = usesNeuveSignIn(codex);
-          const setting = yield* settingOf(codex).pipe(Effect.result);
+          const setting = yield* settingOf().pipe(Effect.result);
           if (setting._tag === "Failure") {
             const unreadable: AccountProbe = {
               signIn: {
@@ -563,18 +575,24 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
           return used;
         }),
       signOut: (account) =>
-        supported(account).pipe(
-          Effect.flatMap((codex) =>
-            usesNeuveSignIn(codex)
-              ? (neuveSignIn?.signOut(codex) ??
-                Effect.fail(
-                  new RuntimeUnavailable({
-                    account: codex.name,
-                    reason: "sign-out-failed",
-                  }),
-                ))
-              : Effect.void,
-          ),
-        ),
+        Effect.gen(function* () {
+          const codex = yield* supported(account);
+          if (!usesNeuveSignIn(codex)) return;
+          const unavailable = new RuntimeUnavailable({
+            account: codex.name,
+            reason: "sign-out-failed",
+          });
+          yield* neuveSignIn?.signOut(codex) ?? Effect.fail(unavailable);
+          // An old home outside the account's folder goes with it; one that can't be deleted stays
+          // behind and never stops the removal.
+          yield* Effect.ignore(
+            Effect.try(() => {
+              const original = originalCodexHome(home, codex);
+              if (!existsSync(original)) return;
+              AccountStore.privateDirectory(home, original);
+              rmSync(original, { recursive: true, force: true });
+            }),
+          );
+        }),
     } satisfies RuntimeShape;
   });

@@ -98,7 +98,7 @@ export type CodexSignInCheck = (
 
 export interface CodexSessionOptions {
   readonly account: AccountName;
-  /** The program the account names, found by the caller; never looked up here. */
+  /** The Codex program, found by the caller; never looked up here. */
   readonly program: string;
   /** Required on Neuve's sign-in. Otherwise absent selects the person's default. */
   readonly codexHome?: string | undefined;
@@ -146,6 +146,7 @@ interface Turn {
   interrupt: { readonly reason: InterruptReason | undefined } | undefined;
   finished: boolean;
   lastError: z.infer<typeof Decode.ErrorNotice>["error"] | undefined;
+  tokenToRenew: string | undefined;
   lastText: string | undefined;
   baseline: Decode.Breakdown | undefined;
   retries: number;
@@ -369,7 +370,6 @@ export const openCodexSession = Effect.fnUntraced(function* (
   let threadId = "";
   let own: { settings: OwnSettings; allowedSkills: SkillPaths } | undefined;
   let current: Current | undefined;
-  let lastCheckedToken: string | undefined;
   let generation = 0;
   let dead = false;
   let turn: Turn | undefined;
@@ -484,22 +484,24 @@ export const openCodexSession = Effect.fnUntraced(function* (
       return turnFailure("provider-unavailable");
     return turnFailure("provider-failed");
   };
-  const finishError = (active: Turn, info: unknown, requestCode?: number) =>
-    Effect.gen(function* () {
-      if (active.finished) return;
-      const name = infoName(info);
-      if (
-        neuveSignIn !== undefined &&
-        (name === "unauthorized" ||
-          httpStatusOf(info) === 401 ||
-          requestCode === 401)
-      ) {
-        if (lastCheckedToken !== undefined)
-          yield* Effect.ignore(neuveSignIn.checkSignIn(lastCheckedToken));
-        return yield* finish(active, turnFailure("provider-failed"));
-      }
-      return yield* finish(active, errorOutcome(name));
-    });
+  const accountRejected = {
+    _tag: "AccountRejected",
+    account,
+    hint,
+    reason: "other",
+  } satisfies RuntimeFailure;
+  const finishError = (active: Turn, info: unknown, requestCode?: number) => {
+    const name = infoName(info);
+    const status = httpStatusOf(info) ?? requestCode;
+    return finish(
+      active,
+      status === 403 ||
+        (neuveSignIn !== undefined &&
+          (status === 401 || name === "unauthorized"))
+        ? failure(accountRejected)
+        : errorOutcome(name),
+    );
+  };
 
   /**
    * Whether a notification is the open turn's. Codex names the turn in turn/start's answer and in
@@ -721,7 +723,21 @@ export const openCodexSession = Effect.fnUntraced(function* (
             !matches(active, notice.data.turnId)
           )
             return;
-          if (notice.data.willRetry)
+          const { error, willRetry } = notice.data;
+          const status = httpStatusOf(error.codexErrorInfo);
+          if (willRetry) {
+            if (status === 403)
+              return yield* finish(active, failure(accountRejected, "broken"));
+            if (
+              status === 401 &&
+              neuveSignIn !== undefined &&
+              active.tokenToRenew !== undefined
+            ) {
+              const rejected = active.tokenToRenew;
+              active.tokenToRenew = undefined;
+              yield* Effect.ignore(neuveSignIn.checkSignIn(rejected));
+              if (active.finished) return;
+            }
             emit({
               type: "retry",
               turnId: active.id,
@@ -729,7 +745,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
               attempt: ++active.retries,
               delayMs: 0,
             });
-          else active.lastError = notice.data.error;
+          } else active.lastError = error;
           return;
         }
         case "serverRequest/resolved": {
@@ -1352,8 +1368,10 @@ export const openCodexSession = Effect.fnUntraced(function* (
     live(active) ? Effect.void : Effect.fail(turnFailed("session-stopped"));
   const ensure = (configuration: Configuration, active?: Turn) =>
     Effect.gen(function* () {
-      if (neuveSignIn !== undefined)
-        lastCheckedToken = yield* neuveSignIn.checkSignIn();
+      if (neuveSignIn !== undefined) {
+        const token = yield* neuveSignIn.checkSignIn();
+        if (active !== undefined) active.tokenToRenew = token;
+      }
       yield* still(active);
       if (current?.configuration === configuration) return;
       const previous = current;
@@ -1583,6 +1601,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
         interrupt: undefined,
         finished: false,
         lastError: undefined,
+        tokenToRenew: undefined,
         lastText: undefined,
         baseline: undefined,
         retries: 0,

@@ -5,6 +5,28 @@ import { failureStream, terminalText } from "../../src/chat-runtime/failure.ts";
 import { account, fixture } from "./fixture.ts";
 
 const now = Date.parse("2026-11-10T12:00:00Z");
+
+// A refused account must get the exact command when it exists, without forwarding provider text.
+test("account refusal text gives the sign-in command only when it is available", () => {
+  const refusal = {
+    _tag: "AccountRejected",
+    account: account().name,
+    reason: "other",
+  } as const;
+  expect(terminalText(refusal)).toBe("The account subscription was refused.");
+  expect(
+    terminalText({
+      ...refusal,
+      hint: {
+        kind: "command",
+        command: "neuve auth login",
+        account: refusal.account,
+      },
+    }),
+  ).toBe(
+    "The account subscription was refused. To sign in again, run neuve auth login subscription on this machine, then send your message again.",
+  );
+});
 for (const { label, resetsAt, options } of [
   {
     label: "under a day",
