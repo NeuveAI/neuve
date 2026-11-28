@@ -209,7 +209,7 @@ test("a project cannot be opened inside the lanes folder saved in Settings", asy
 	expect(() => validatePath(join(custom, "project"))).toThrow("A project cannot be opened inside the host's state or lane directories.");
 });
 
-test("a cloud move counts the worktree a channel was given, wherever it lives", async () => {
+test("a cloud move and a review count the worktree a channel was given, wherever it lives", async () => {
 	const { record, project, root } = await local();
 	const origin = join(root, "origin.git");
 	git(root, "init", "--bare", origin);
@@ -221,6 +221,11 @@ test("a cloud move counts the worktree a channel was given, wherever it lives", 
 	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
 	git(path, "push", "-u", "origin", branch);
 	expect(await unready(given)).toEqual([]);
+	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, planning: { selection: null, review: null }, items: [] });
+	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
+	const other = join(root, "other");
+	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");
+	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
 });
 
 test("delete removes clean lanes and keeps dirty work and all branches", async () => {

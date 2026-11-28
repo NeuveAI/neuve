@@ -17,6 +17,7 @@ import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 import * as catalog from "./catalog";
 import type { Connection } from "./client";
 import { git } from "./review-projects";
+import { workLanes } from "./projects";
 import type { ReviewHandoff, LaneReviewHandoff, PullReviewHandoff, ReviewReceipt } from "./extension-protocol";
 
 export type Review = (handoff: ReviewHandoff) => Promise<ReviewReceipt>;
@@ -276,22 +277,18 @@ export async function nativeHandoff(
 			: {}),
 	};
 }
+/** A lane is one Git lists for the channel: in its lanes folder, or the worktree it was given. */
 async function lanePath(
 	channel: string,
 	name: string,
 	path: string,
 ): Promise<string> {
-	const { realpath } = await import("node:fs/promises");
-	const { resolve, sep } = await import("node:path");
-	const root = await realpath(catalog.paths(channel).lanes);
+	const record = catalog.read(channel);
 	const actual = await realpath(path);
-	if (
-		!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name) ||
-		actual !== resolve(root, name) ||
-		!actual.startsWith(root + sep)
-	)
-		throw new Error("The lane path does not belong to this channel");
-	return actual;
+	for (const lane of await workLanes(record.project, catalog.paths(record).lanes, record.lane)) {
+		if (lane.name === name && await realpath(lane.path).catch(() => undefined) === actual) return actual;
+	}
+	throw new Error("The lane path does not belong to this channel");
 }
 async function commit(cwd: string, revision: string): Promise<string> {
 	const result = await git(cwd, [
