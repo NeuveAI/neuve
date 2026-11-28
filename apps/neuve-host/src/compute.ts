@@ -146,6 +146,8 @@ export async function adoption(record: catalog.Listing) {
 			model: record.model,
 			project: record.project,
 			lanes: ready,
+			lanesFolder: catalog.paths(record).lanes,
+			...(record.lane ? { given: record.lane.path } : {}),
 		},
 	};
 }

@@ -941,7 +941,7 @@ describe("the mode table", () => {
         "-m",
         "fixture",
       );
-      const lanePath = ".lane/trees/chan/lane1";
+      const lanePath = "lanes/chan/lane1";
       git("worktree", "add", "-q", "-b", "chan/lane1", lanePath);
 
       const folder = resolve(root, lanePath);
