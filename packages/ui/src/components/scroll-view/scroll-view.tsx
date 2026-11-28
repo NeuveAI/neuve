@@ -381,6 +381,8 @@ function ScrollView(
 		project.current(false);
 	}, [frame, ready, head]);
 
+	// Until the layout effect renumbers the containers, items that arrived above shift the rest.
+	let shift = arrived(headShown.current !== head, prevFrame.current, frame);
 	return (
 		<div
 			ref={viewport}
@@ -390,8 +392,6 @@ function ScrollView(
 		>
 			<div ref={canvas} className="relative" style={{ height: frame.total }} />
 			{Array.from({ length: visible.end - visible.start }, (_, i) => {
-				// Until the layout effect renumbers the containers, items that arrived above shift the rest.
-				let shift = arrived(headShown.current !== head, prevFrame.current, frame);
 				let idx = visible.start + shift + i;
 				if (!frame.items[idx]) return null;
 				let container = cache.current.get(idx - shift);
