@@ -181,7 +181,8 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 		},
 		...(repo ? { pulls: {
 			repo, gh: runGh,
-			git: args => git(place.project, args, ["protocol.ext.allow=never"]),
+			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
+			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
 		async worktree(...[target, source]) {
 			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source);
