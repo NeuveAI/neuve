@@ -137,10 +137,9 @@ export class Connection {
 		connection.closed = connection.#transport.closed;
 		connection.closed.then(() => {
 			const error = CHANNEL_CLOSED;
-			// Every accepted watch ends here, so relays can drop it; its owner decides whether to watch again.
 			for (const [id, watch] of connection.#watchers) {
 				if (connection.#pending.has(id)) continue;
-				watch?.closed?.(connection.#released ? "The watch was released" : error);
+				watch?.closed?.(error);
 			}
 			connection.#watchers.clear();
 			for (const { reject } of connection.#pending.values()) reject(new Error(error));
@@ -204,12 +203,15 @@ export class Connection {
 	close(): void {
 		if (this.#released) return;
 		this.#released = true;
-		for (const id of this.#watchers.keys()) {
-			const pending = this.#pending.get(id);
-			if (!pending) continue;
+		for (const [id, watch] of this.#watchers) {
 			this.#watchers.delete(id);
-			this.#pending.delete(id);
-			pending.reject(new Error(CHANNEL_CLOSED));
+			const pending = this.#pending.get(id);
+			if (pending) {
+				this.#pending.delete(id);
+				pending.reject(new Error(CHANNEL_CLOSED));
+			} else {
+				watch?.closed?.("The watch was released");
+			}
 		}
 		if (!this.#pending.size) this.#transport.end();
 	}
