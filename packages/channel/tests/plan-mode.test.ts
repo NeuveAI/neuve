@@ -487,11 +487,17 @@ test.each(["Yes", "No", "skip", "message"] as const)("Plan mode follows the pers
 test("a child chat is offered tools without the Plan mode switch", async () => {
 	const run = await memoryChannel({ planFiles });
 	let tools: string[] = [];
+	let refusal: unknown;
 	try {
 		run.fake.appendResponses([
 			fauxAssistantMessage(fauxToolCall("subagent", { task: "Read the repo" }), { stopReason: "toolUse" }),
 			request => {
 				tools = getCurrentTools(request.messages).map(tool => tool.name);
+				// A child's model that calls the switch anyway is refused by the tool itself.
+				return fauxAssistantMessage(fauxToolCall("plan_enter", {}), { stopReason: "toolUse" });
+			},
+			request => {
+				refusal = request.messages.findLast(message => message.role === "toolResult");
 				return fauxAssistantMessage("Child ready");
 			},
 			fauxAssistantMessage("Parent ready"),
@@ -499,6 +505,7 @@ test("a child chat is offered tools without the Plan mode switch", async () => {
 		expect(await run.wait(await run.ask())).toBe("done");
 		expect((await run.channel.info()).chats.find(chat => chat.parent === ROOT_CONVERSATION_ID)?.mode).toBe("ace");
 		expect(tools.filter(name => name === "read" || name === "plan_enter")).toEqual(["read"]);
+		expect(refusal).toMatchObject({ isError: true, content: [{ text: "Plan mode can only be offered in the person's own chat." }] });
 	} finally {
 		await run.channel.close();
 	}
