@@ -114,9 +114,13 @@ test("offline, a chat lane starts from the default branch origin last named", as
 	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkout);
 });
 
-test("without origin, a chat lane starts from the project's HEAD", async () => {
+for (const origin of ["none", "offline with a pruned default branch"] as const) test(`with origin ${origin}, a chat lane starts from the project's HEAD`, async () => {
 	const run = await setup(), { fixture } = run;
 	const checkout = git(fixture.project, "rev-parse", "HEAD").trim();
+	if (origin !== "none") {
+		git(fixture.project, "remote", "add", "origin", join(fixture.root, "unreachable.git"));
+		git(fixture.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master");
+	}
 	fixture.script(shell("pwd"), fauxAssistantMessage("Done"));
 	await ask(fixture);
 	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);

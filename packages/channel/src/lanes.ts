@@ -96,8 +96,11 @@ export async function select(
 			return await advertised(run, "origin");
 		} catch {
 			context.abortSignal?.throwIfAborted();
-			const base = await run(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], true).then((ref) => ref.trim(), () => "");
-			if (base) return { base, commit: (await run(["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`])).trim() };
+			const known = (args: GitCommand) => run(args, true).then((output) => output.trim(), () => "");
+			const base = await known(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+			// A pruned branch can leave origin/HEAD naming nothing.
+			const commit = base && await known(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
+			if (commit) return { base, commit };
 		}
 	}
 	requested ||= "HEAD";
