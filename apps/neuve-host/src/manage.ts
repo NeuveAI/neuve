@@ -202,11 +202,14 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 }
 
 /** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
-async function disposeLanes(record: catalog.Listing): Promise<void> {
-	const { lanes: folder } = catalog.paths(record.id);
-	if (!folder) return;
-	const retained = (path: string, error: unknown) =>
+async function disposeLanes(record: catalog.Listing): Promise<string[]> {
+	// A host without a lanes folder once made fork lanes inside the channel's own folder.
+	const folder = catalog.paths(record.id).lanes ?? join(catalog.dir(record.id), "lanes");
+	const kept: string[] = [];
+	const retained = (path: string, error: unknown) => {
+		kept.push(path);
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
+	};
 	const lanes = await workLanes(record.project, folder).catch(error => {
 		retained(folder, error);
 		return [];
@@ -232,6 +235,7 @@ async function disposeLanes(record: catalog.Listing): Promise<void> {
 			retained(path, error);
 		}
 	}
+	return kept;
 }
 
 /**
@@ -354,7 +358,11 @@ export async function remove(id: string): Promise<void> {
 		await stopChannelLaneWorkspaces(record);
 	}
 	try {
-		await disposeLanes(record);
+		const base = catalog.dir(id);
+		// Removing the channel's folder would take a kept lane inside it.
+		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
+			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
+		}
 		catalog.remove(id);
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);

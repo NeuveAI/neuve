@@ -195,7 +195,7 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 	// The prefix may be the default the person never chose, so the refusal says where to change it.
 	const settings = "Choose a different branch prefix for new channels in Settings.";
 	if (branchPrefix && channels.some((channel) => channel.prefix === branchPrefix)) {
-		throw new Error(`The branch prefix ${JSON.stringify(branchPrefix)} is already another channel's. ${settings}`);
+		throw new Error(`That branch prefix is already another channel's. ${settings}`);
 	}
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
@@ -206,7 +206,7 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 		if (!refs.success) throw new Error(refs.stderr.toString().trim() || "Could not read the project's Git branches.");
 		for (const ref of refs.stdout.toString().trimEnd().split("\n")) {
 			if (namespace && ref === branchPrefix) {
-				throw new Error(`The project already has a branch named like the branch prefix ${JSON.stringify(branchPrefix)}. ${settings}`);
+				throw new Error(`The project already has a branch named like that branch prefix. ${settings}`);
 			}
 			if (!ref.startsWith(namespace)) continue;
 			const [prefix] = ref.slice(namespace.length).split("/", 1);

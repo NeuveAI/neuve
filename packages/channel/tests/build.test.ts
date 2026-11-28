@@ -207,6 +207,7 @@ test("a new plan starts from the checkout's HEAD, even when origin's default bra
 	const checkoutHead = git(fixture.project, "rev-parse", "HEAD").trim();
 	const elsewhere = git(fixture.project, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Origin's default branch").trim();
 	git(fixture.project, "remote", "add", "origin", origin);
+	git(fixture.project, "push", "-q", origin, `${elsewhere}:refs/heads/main`);
 	git(fixture.project, "update-ref", "refs/remotes/origin/main", elsewhere);
 	git(fixture.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 

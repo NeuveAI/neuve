@@ -92,7 +92,7 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	await setLanePreferences({ branchPrefix: "blocked" });
 	git(project, "branch", "blocked");
 	expect(() => catalog.create(project, undefined, "blocked-channel"))
-		.toThrow('The project already has a branch named like the branch prefix "blocked". Choose a different branch prefix for new channels in Settings.');
+		.toThrow('The project already has a branch named like that branch prefix. Choose a different branch prefix for new channels in Settings.');
 	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
 	const cleared = catalog.create(project, undefined, "cleared");
 	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
@@ -110,11 +110,11 @@ test("a branch prefix cannot reuse an existing channel's branch namespace", asyn
 	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
 	expect(lanePreferences().branchPrefix).toBe("neuve");
 	saveLanePreferences({ branchPrefix: "cleanup" });
-	expect(() => catalog.create(project, undefined, "fresh")).toThrow('The branch prefix "cleanup" is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+	expect(() => catalog.create(project, undefined, "fresh")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
 	// The default the person never chose is refused the same way, with the same way out.
 	saveLanePreferences({ branchPrefix: "" });
 	catalog.write({ ...catalog.read(record.id), prefix: "neuve" });
-	expect(() => catalog.create(project, undefined, "another")).toThrow('The branch prefix "neuve" is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+	expect(() => catalog.create(project, undefined, "another")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
 });
 
 test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
@@ -339,6 +339,45 @@ test("a host without a lanes folder, as the desktop helper runs, gives a channel
 		expect(catalog.paths(record.id).lanes).toBeUndefined();
 		await remove(record.id);
 		expect(catalog.owns(record.id)).toBe(false);
+	} finally {
+		Object.assign(config, { lanes: saved ?? lanes });
+	}
+});
+
+test("deleting a fork whose lane a host without a lanes folder made in the channel's folder saves its work, or keeps the channel", async () => {
+	const { record, lanes } = await local();
+	const saved = config.lanes;
+	Reflect.deleteProperty(config, "lanes");
+	try {
+		const listing = catalog.read(record.id);
+		Reflect.deleteProperty(listing, "lanes");
+		catalog.write(listing);
+		const inFolder = (name: string) => {
+			const path = join(catalog.dir(record.id), "lanes", name);
+			git(record.project, "worktree", "add", "-q", "-b", `${record.prefix}/${name}`, path, "HEAD");
+			return path;
+		};
+		const dirty = inFolder("work");
+		await writeFile(join(dirty, "notes.txt"), "the person's work");
+		const merging = inFolder("merging");
+		git(record.project, "branch", "side");
+		const side = join(lanes, "side");
+		git(record.project, "worktree", "add", "-q", side, "side");
+		await writeFile(join(side, "side.txt"), "side");
+		git(side, "add", "side.txt");
+		git(side, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "side");
+		git(merging, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "side");
+
+		await expect(remove(record.id)).rejects.toThrow("so the channel was kept");
+		expect(catalog.owns(record.id)).toBe(true);
+		expect(existsSync(dirty)).toBe(false);
+		expect(git(record.project, "show", `refs/neuve/snapshots/${record.prefix}/work:notes.txt`)).toBe("the person's work");
+		expect(git(merging, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+
+		git(merging, "merge", "--abort");
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+		expect(existsSync(merging)).toBe(false);
 	} finally {
 		Object.assign(config, { lanes: saved ?? lanes });
 	}
