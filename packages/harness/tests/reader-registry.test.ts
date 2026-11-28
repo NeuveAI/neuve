@@ -655,7 +655,11 @@ const readerRoots = async () => {
     return (
       definition &&
       ts.isVariableDeclaration(definition) &&
-      definition.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+      definition.getSourceFile().fileName.endsWith(
+        definition.name.getText() === "preserveUnknown"
+          ? "/preserve-unknown.ts"
+          : "/compatible-read.ts",
+      ) &&
       ["safeRead", "readData", "preserveUnknown"].includes(
         definition.name.getText(),
       )
@@ -719,7 +723,11 @@ const readerRoots = async () => {
           value &&
           (parameterReaders.has(value) ||
             (ts.isVariableDeclaration(value) &&
-              value.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+              value.getSourceFile().fileName.endsWith(
+                value.name.getText() === "preserveUnknown"
+                  ? "/preserve-unknown.ts"
+                  : "/compatible-read.ts",
+              ) &&
               ["safeRead", "readData", "preserveUnknown"].includes(
                 value.name.getText(),
               )))
@@ -779,7 +787,11 @@ const readerRoots = async () => {
         const reader =
           decl &&
           ts.isVariableDeclaration(decl) &&
-          decl.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+          decl.getSourceFile().fileName.endsWith(
+            decl.name.getText() === "preserveUnknown"
+              ? "/preserve-unknown.ts"
+              : "/compatible-read.ts",
+          ) &&
           ["safeRead", "readData", "preserveUnknown"].includes(
             decl.name.getText(),
           );
