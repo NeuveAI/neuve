@@ -40,7 +40,7 @@ export async function git(
 	env: ExecutionEnv,
 	args: GitCommand,
 	context: Context,
-	options: { cwd?: string; ok?: number[]; quiet?: boolean } = {},
+	options: { cwd?: string; ok?: number[]; quiet?: boolean; timeout?: number | undefined } = {},
 ): Promise<string> {
 	const command = gitArgs(args).map(quote).join(" ");
 	const shell = `GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 git ${command}${options.quiet ? " 2>/dev/null" : ""}`;
@@ -49,6 +49,7 @@ export async function git(
 		shell,
 		{
 			...(options.cwd ? { cwd: options.cwd } : {}),
+			...(options.timeout ? { timeout: options.timeout } : {}),
 			onOutput: (chunk) => (output += chunk),
 		},
 		context,

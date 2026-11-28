@@ -114,6 +114,24 @@ test("offline, a chat lane starts from the default branch origin last named", as
 	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkout);
 });
 
+test("a silent origin can't hold a chat's first turn: its lane starts from the default branch origin last named", async () => {
+	const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+	try {
+		const run = await setup(), { fixture } = run;
+		const known = git(fixture.project, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Origin's last known default branch").trim();
+		git(fixture.project, "remote", "add", "origin", `git://127.0.0.1:${silent.port}/project.git`);
+		git(fixture.project, "update-ref", "refs/remotes/origin/main", known);
+		git(fixture.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+		fixture.script(shell("pwd"), fauxAssistantMessage("Done"));
+		const started = Date.now();
+		await ask(fixture);
+		expect(Date.now() - started).toBeLessThan(15_000);
+		expect(git(join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`), "rev-parse", "HEAD").trim()).toBe(known);
+	} finally {
+		silent.stop(true);
+	}
+}, 30_000);
+
 for (const origin of ["none", "offline with a pruned default branch"] as const) test(`with origin ${origin}, a chat lane starts from the project's HEAD`, async () => {
 	const run = await setup(), { fixture } = run;
 	const checkout = git(fixture.project, "rev-parse", "HEAD").trim();
