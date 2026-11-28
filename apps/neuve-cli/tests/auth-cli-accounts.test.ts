@@ -126,6 +126,46 @@ async function capture<A>(run: () => Promise<A>) {
   }
 }
 
+// An old home that can't be deleted must never stop a removal: the person is already signed out by then.
+test("removal finishes when the old Codex home can't be deleted", async () => {
+  const home = scratch();
+  try {
+    await capture(() =>
+      runAuthCli(["add", "chatgpt", "work", "--runtime", "codex"], { home }),
+    );
+    const account = AccountStore.readAccounts(home).find(
+      ({ account }) => account.name === "work",
+    )?.account;
+    if (
+      account?.credential.kind !== "neuve-sign-in" ||
+      account.credential.folder === undefined
+    )
+      throw new Error("Expected a named sign-in folder.");
+    const oldHome = join(
+      AccountStore.neuveFolder(home),
+      "codex",
+      "work",
+      createHash("sha256")
+        .update(resolve(account.credential.folder))
+        .digest("hex"),
+    );
+    AccountStore.privateDirectory(home, oldHome);
+    // Neuve's folder check refuses a home others can read, so deleting it fails.
+    chmodSync(oldHome, 0o755);
+    expect(
+      (await capture(() => runAuthCli(["remove", "work"], { home }))).value,
+    ).toBe(0);
+    expect(
+      AccountStore.readAccounts(home).some(
+        ({ account }) => account.name === "work",
+      ),
+    ).toBe(false);
+    expect(existsSync(account.credential.folder)).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // Account removal must also take old rollouts outside the sign-in folder without deleting a sibling home.
 test("a second Codex account uses the stored program and removal deletes both of its Codex homes", async () => {
   const home = scratch();

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve as resolvePath, sep } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import {
   AccountStore,
   EffortLevel,
@@ -130,10 +130,14 @@ export const prepareCodexHome = (home: string, account: CodexAccount) =>
       if (!usesNeuveSignIn(account)) return account.credential.folder;
       const original = originalCodexHome(home, account);
       const signInFolder = account.credential.folder;
-      const folder =
-        signInFolder === undefined || existsSync(original)
-          ? original
-          : join(signInFolder, "codex");
+      if (signInFolder === undefined) {
+        AccountStore.privateDirectory(home, original);
+        return original;
+      }
+      // A home made before homes moved into the account's folder stays where it is: Codex's own
+      // index holds absolute paths into it, so moving it would stop its saved chats resuming.
+      const own = join(signInFolder, "codex");
+      const folder = existsSync(own) || !existsSync(original) ? own : original;
       AccountStore.privateDirectory(home, folder);
       return folder;
     },
@@ -579,17 +583,16 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
             reason: "sign-out-failed",
           });
           yield* neuveSignIn?.signOut(codex) ?? Effect.fail(unavailable);
-          yield* Effect.try({
-            try: () => {
+          // An old home outside the account's folder goes with it; one that can't be deleted stays
+          // behind and never stops the removal.
+          yield* Effect.ignore(
+            Effect.try(() => {
               const original = originalCodexHome(home, codex);
-              const parent = join(AccountStore.neuveFolder(home), "codex");
-              if (!original.startsWith(parent + sep) || !existsSync(original))
-                return;
+              if (!existsSync(original)) return;
               AccountStore.privateDirectory(home, original);
               rmSync(original, { recursive: true, force: true });
-            },
-            catch: () => unavailable,
-          });
+            }),
+          );
         }),
     } satisfies RuntimeShape;
   });
