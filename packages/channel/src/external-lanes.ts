@@ -11,6 +11,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { git } from "./git";
 import {
 	checkWorkLaneName,
+	ForeignLaneError,
 	guard,
 	laneArguments,
 	LanesDoc,
@@ -43,12 +44,11 @@ async function addWorktree(env: ExecutionEnv, project: string, branch: string, p
 	await git(env, ["worktree", "add", "-b", branch, path, commit], context, { cwd: project });
 }
 
-export async function buildWorktree(place: Place, name: string, context: Context, source?: { branch: string; base: string } | "origin", recorded?: { path: string; base?: string }) {
+export async function buildWorktree(place: Place, name: string, context: Context, review?: { branch: string; base: string }, recorded?: { path: string; base?: string }) {
 	const env = place.env(place.project);
 	const path = `${place.lanes}/${name}`;
 	const branch = `${place.name}/${name}`;
-	const review = typeof source === "object" ? source : undefined;
-	if (recorded && recorded.path !== path) throw new Error("The recorded work lane is outside its host-owned location.");
+	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
 	const exists = await env.exists(path, context);
 	if (!exists.ok) throw exists.error;
 	if (exists.value || recorded) {
@@ -65,13 +65,21 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		const base = (await git(env, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], context, { cwd: place.project })).trim();
 		const prunable = found?.some(field => field === "prunable" || field.startsWith("prunable "));
 		await git(env, ["worktree", "add", ...(prunable ? ["-f"] : []), path, branch], context, { cwd: place.project });
+		// Work saved when the lane was removed comes back uncommitted, as it was.
+		const ref = `refs/neuve/snapshots/${branch}`;
+		const snapshot = (await git(env, ["for-each-ref", "--format=%(objectname)", ref], context, { cwd: place.project })).trim();
+		// Only onto the commit it was saved from: a branch that moved on would have its newer commits undone.
+		if (snapshot && (await git(env, ["rev-parse", "--verify", `${snapshot}^`], context, { cwd: place.project })).trim() === base) {
+			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
+			await git(env, ["update-ref", "-d", ref, snapshot], context, { cwd: place.project });
+		}
 		return { path, branch, base: recorded?.base ?? base };
 	}
 	// An unrecorded branch with no matching worktree is not an interrupted creation we can prove.
 	const collision = await git(env, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`], context, { cwd: place.project });
 	if (collision.split("\n").includes(`refs/heads/${branch}`)) throw new Error(`Branch ${branch} already exists without a recorded worktree; it was not adopted.`);
-	const requested = review ? `refs/heads/${review.branch}` : source === "origin" ? undefined : "HEAD";
-	const { commit } = await select(env, place.project, requested, context);
+	// Without a source, every lane starts where the lane tool's does: the checkout's HEAD.
+	const { commit } = await select(env, place.project, review && `refs/heads/${review.branch}`, context);
 	await addWorktree(env, place.project, branch, path, commit, context);
 	return { path, branch, base: review?.base ?? commit };
 }
@@ -83,7 +91,7 @@ export function lanes(place: Place): Extension {
 			defineTool({
 				...laneArguments,
 				description:
-					"Start a work lane (an isolated Git worktree and branch outside the project checkout) for a new unit of work, switch to an existing work lane, or list work lanes. A new work lane starts from origin's default branch, fetched first, or from the project's HEAD without origin, unless base names a branch, tag, or commit; a remote branch such as origin/release is fetched first. The work lane's Diff compares against that base. Passing base for an existing work lane only changes what its Diff compares against; it never moves the worktree. Starting or switching makes the work lane your working directory.",
+					"Start a work lane (an isolated Git worktree and branch outside the project checkout) for a new unit of work, switch to an existing work lane, or list work lanes. A new work lane starts from the project checkout's HEAD unless base names a branch, tag, or commit; a remote branch such as origin/release is fetched first. The work lane's Diff compares against that base. Passing base for an existing work lane only changes what its Diff compares against; it never moves the worktree. Starting or switching makes the work lane your working directory.",
 				// A rerun reuses its memoized base and finds the worktree it created.
 				replay: "safe",
 				executionMode: "sequential",

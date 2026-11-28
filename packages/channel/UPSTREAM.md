@@ -17,7 +17,7 @@ The native extension binding installs before harness open/recovery and attaches 
 | File | Correspondence and reason | Seam ranges against pinned source |
 | --- | --- | --- |
 | `packages/channel/package.json` | Keep original @ace package identity, native dependencies and exports. Materialize exact root catalog pins, add own adapter exports/dependencies, and pair actual source with generated declaration type exports for strict Neuve callers. The runtime dependency supplies the Zod-only approval contract. The host imports the argument helpers through `./tool-arguments`. | `@@ -4,23 +4,101 @@` |
-| `packages/channel/src/agents.ts` | Validates chat tool arguments before pi so agents see accepted fields and values. Explains how to find a destination channel and reports a child chat's failure with its model. | Changed |
+| `packages/channel/src/agents.ts` | Validates chat tool arguments before pi so agents see accepted fields and values. Explains how to find a destination channel and reports a child chat's failure with its model. Names other channels' agents by the last segment of their prefix. | Changed |
 | `packages/channel/src/browser.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/captions.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/changes.ts` | Retain two existing correctness fixes. Parse numstat using only its first two tabs so tab-containing filenames survive; parse name-status records sequentially so status-shaped filenames cannot include unrelated diffs. Actual Git regression evidence is core-lifecycle-tests.log and core-channel-tests.log. | `@@ -60,7 +60,12 @@`<br>`@@ -223,8 +228,14 @@` |
@@ -27,17 +27,17 @@ The native extension binding installs before harness open/recovery and attaches 
 | `packages/channel/src/git.ts` | Builds protected Git arguments and uses them for channel Git commands. | Changed |
 | `packages/channel/src/handoffs.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/images.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `packages/channel/src/index.ts` | Pinned upstream bytes retained. | Byte-identical |
+| `packages/channel/src/index.ts` | Also exports the channel name read from a branch prefix. | Changed |
 | `packages/channel/src/lanes.ts` | Stores work lane assignments and host ownership. Defines the lane tool arguments, refusals, base selection, and busy chat check. | Changed |
 | `packages/channel/src/log.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/messages.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `packages/channel/src/metadata.ts` | Pinned upstream bytes retained. | Byte-identical |
+| `packages/channel/src/metadata.ts` | Reads a channel's name from the last segment of its prefix, which a branch prefix setting can make two segments. | Changed |
 | `packages/channel/src/models.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/progress.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/protocol.ts` | Unknown pricing omits optional Usage.cost rather than representing an unknown price as zero. Preserve optional metadata.shared and desktop/watch compatibility. Tool-result images name only their media type. Add the read-only tool image request by chat, call and index. Add the optional watch turn count and the live event's older-history flag. | `@@ -15,7 +15,7 @@`<br>Against the channel-switch base<br>`@@ -702,0 +703 @@`<br>`@@ -822 +823,2 @@`<br>Against the recent-history base<br>`@@ -707,0 +708,2 @@`<br>`@@ -859 +861,6 @@` |
 | `packages/channel/src/questions.ts` | Shares message dismissal and the waiting mark with runtime approvals. | Changed |
 | `packages/channel/src/queue.ts` | Pinned upstream bytes retained. | Byte-identical |
-| `packages/channel/src/room.ts` | Pinned upstream bytes retained. | Byte-identical |
+| `packages/channel/src/room.ts` | Describes work lanes as Git worktrees and tells agents to push with `git push -u origin <branch>`. Keeps staging limited to known paths. | Work lane instructions in the room prompt |
 | `packages/channel/src/seed.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/tabs.ts` | Pinned upstream bytes retained. | Byte-identical |
 | `packages/channel/src/transfer.ts` | Pinned upstream bytes retained. | Byte-identical |
@@ -128,7 +128,7 @@ The channel dispatches comment requests through the same chat admission queue as
 | `packages/channel/src/build.ts` | Stores agent starts, revision deliveries, and work log messages. Approval and `agent_start` share the same start steps. Keeps a stop pending until Pi has stopped all the build’s chats. Pauses active builds in the sharing commit. Records thread mentions and steers each named agent after the message posts. |
 | `packages/channel/src/channel.ts` | Registers build tools before wrapping them. Marks briefs, keeps build messages out of teammate notifications, and updates the work log from chat events. Keeps build chats read-only on write routes and reuses the chat stop path for stop-all. Publishes mentions on posted thread messages and returns the agents’ final replies to those threads. |
 | `packages/channel/src/extensions.ts` | The tool wrapper refuses new tool calls while the agent’s build is paused. |
-| `packages/channel/src/external-lanes.ts` | Shares Git worktree creation between the lane tool and the host. A reviewer’s branch starts at the implementer’s head and keeps its base. Recorded chat lanes can restore a missing folder from the existing branch without resetting commits or the diff base; unrecorded branch collisions are refused. Existing matching Git worktrees recover creation interrupted before pi persistence. |
+| `packages/channel/src/external-lanes.ts` | Shares Git worktree creation between the lane tool and the host. A lane given no source starts from the checkout's HEAD, as the lane tool's does. A lane re-added from its branch gets back the work saved in its snapshot. A reviewer’s branch starts at the implementer’s head and keeps its base. Recorded chat lanes can restore a missing folder from the existing branch without resetting commits or the diff base; unrecorded branch collisions are refused. Existing matching Git worktrees recover creation interrupted before pi persistence. |
 | `packages/channel/src/handoffs.ts` | Leaves the recipient’s shell running when another agent of the build sends a message. |
 | `packages/channel/src/plan.ts` | Runs the build decision inside the first approval’s transaction. |
 | `packages/channel/src/room.ts` | Leaves the rolling summary out of a reviewer’s prompt. Skips the instruction to create a lane for build agents. |
@@ -140,7 +140,7 @@ The channel dispatches comment requests through the same chat admission queue as
 | --- | --- |
 | `packages/channel/src/channel.ts` | Supplies model metadata and the last reported context use to the environment section. Logs committed compactions with the chat and reason. |
 
-Actual focused evidence uses native pi 1.0.0, real SQLite/Git, local HTTP/WebSockets and faux provider calls. Full snapshot/seed separation, complete ingress schemas, request retry, startup/close, physical-home/source ownership and native review admission have focused tests. The existing real-Git filename regression tests substantiate the two changes.ts hunks.
+Actual focused evidence uses native pi 1.0.0, real SQLite/Git, local HTTP/WebSockets and faux provider calls. Full snapshot/seed separation, complete ingress schemas, request retry, startup/close, physical-home/source ownership and native review admission have focused tests. The existing real-Git filename regression tests substantiate the filename parsing fixes in changes.ts.
 
 The coordinator runs the full composed check and isolated browser/CLI journeys at the frozen product hashes. Team membership, cloud deploy/compute, real keychain/provider authentication and remote transfers are not established by these tests. External independent review remains owner-operated; implementation completion and passing tests do not grant approval.
 

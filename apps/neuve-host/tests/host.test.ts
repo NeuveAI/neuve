@@ -11,6 +11,7 @@ import { execute, withStore } from "../../neuve-cli/src/records-cli";
 import { receipt } from "../../../packages/records-core/tests/review-fixtures";
 import "./fixtures/memory-secrets";
 import type { PreparedReview } from "@ace/channel/review-protocol";
+import { channelNameFromPrefix } from "@ace/channel";
 import { Connection } from "../src/client";
 import { assign } from "../src/channel-create";
 import type { GitHubExternalRef } from "@neuve/records-schema";
@@ -132,7 +133,10 @@ async function host(
 /** Lane-dependent fixtures opt into Neuve placement after Ace's ordinary create. */
 async function createLane(client: GatewayClient, request: Extract<import("../src/extension-protocol").HostRequest, {op: "create"}>): Promise<ChannelRecord> {
 	const {items, ...plain} = request;
-	const record = await assign(await client.request<ChannelRecord>(plain));
+	const created = await client.request<ChannelRecord>(plain);
+	const path = join(catalog.paths(created.id).lanes, "work");
+	await git(created.project, "worktree", "add", "-q", "-b", `${created.prefix}/work`, path, "HEAD");
+	const record = await assign(created, { name: "work", path });
 	if (items?.length) {
 		const connection = await Connection.open(record.id);
 		try { await connection.request({op: "review-origin-set", items}); }
@@ -459,54 +463,57 @@ describe("inherited Git state", () => {
 });
 
 describe("retained lane names", () => {
-	test("a deleted channel's name returns with new lane branches; its lanes and branches stay as they were", async () => {
+	test("a deleted channel's name returns with new branches while its dirty work is saved and old branches survive", async () => {
 		const at = await setup([
 			{ tool: "lane", args: { action: "start", name: "feature" }, id: "call-lane" },
 			{ text: "started" },
 		]);
 		const client = await connect(await host(at));
 		const first = await createLane(client, { op: "create", project: at.project, name: "demo" });
-		expect(first.prefix).toBe("demo");
+		expect(first.prefix).toBe("neuve/demo");
 		const kept = join(at.lanes, first.id, "work");
 		await writeFile(join(kept, "committed.txt"), "committed\n");
 		await git(kept, "add", "committed.txt");
 		await git(kept, "commit", "-q", "-m", "work worth keeping");
 		await writeFile(join(kept, "draft.txt"), "uncommitted\n");
 		const old = join(at.lanes, first.id, "feature");
-		await git(at.project, "worktree", "add", "-q", "-b", "demo/feature", old, "HEAD");
-		const heads = await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/demo/");
+		await git(at.project, "worktree", "add", "-q", "-b", "neuve/demo/feature", old, "HEAD");
+		const heads = await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/neuve/demo/");
 		await client.request({ op: "delete", channel: first.id });
 
 		const second = await createLane(client, { op: "create", project: at.project, name: "demo" });
-		expect(second).toMatchObject({ name: "demo", prefix: "demo-2" });
+		expect(second).toMatchObject({ name: "demo", prefix: "neuve/demo-2" });
 		const lane = join(at.lanes, second.id, "work");
-		expect(await git(lane, "rev-parse", "--abbrev-ref", "HEAD")).toBe("demo-2/work");
+		expect(await git(lane, "rev-parse", "--abbrev-ref", "HEAD")).toBe("neuve/demo-2/work");
 		const events = await watch(client, second.id);
 		await client.channel(second.id, { op: "ask", author: OWNER, text: "start the feature lane" });
 		await until(() => events.find((event) => event.kind === "reply" && event.text === "started"), "the reply");
 		expect(events.find((event) => event.kind === "result" && event.call === "call-lane")).toMatchObject({
 			error: false,
-			text: expect.stringContaining("on branch demo-2/feature"),
+			text: expect.stringContaining("on branch neuve/demo-2/feature"),
 		});
 
-		expect(await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/demo/")).toBe(heads);
-		expect(await git(kept, "status", "--porcelain")).toBe("?? draft.txt");
-		expect(await readFile(join(kept, "draft.txt"), "utf8")).toBe("uncommitted\n");
-		expect(await git(old, "rev-parse", "--abbrev-ref", "HEAD")).toBe("demo/feature");
+		expect(await git(at.project, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/neuve/demo/")).toBe(heads);
+		// Deleting the channel saved the dirty lane's draft as a snapshot on its last commit, then removed it.
+		await expect(readdir(kept)).rejects.toMatchObject({ code: "ENOENT" });
+		const snapshot = "refs/neuve/snapshots/neuve/demo/work";
+		expect(await git(at.project, "rev-parse", `${snapshot}^`)).toBe(await git(at.project, "rev-parse", "refs/heads/neuve/demo/work"));
+		expect(await git(at.project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted");
+		await expect(readdir(old)).rejects.toMatchObject({ code: "ENOENT" });
 
 		await client.request({ op: "delete", channel: second.id });
 		const third = await createLane(client, { op: "create", project: at.project, name: "demo" });
-		expect(third).toMatchObject({ name: "demo", prefix: "demo-3" });
+		expect(third).toMatchObject({ name: "demo", prefix: "neuve/demo-3" });
 	});
 
 	test("a lane left by a create that never saved its channel doesn't block the name", async () => {
 		const at = await setup();
 		const client = await connect(await host(at));
 		const orphan = join(at.lanes, "0123456789abcdef", "work");
-		await git(at.project, "worktree", "add", "-q", "-b", "demo/work", orphan, "HEAD");
+		await git(at.project, "worktree", "add", "-q", "-b", "neuve/demo/work", orphan, "HEAD");
 		const record = await createLane(client, { op: "create", project: at.project, name: "demo" });
-		expect(record).toMatchObject({ name: "demo", prefix: "demo-2" });
-		expect(await git(orphan, "rev-parse", "--abbrev-ref", "HEAD")).toBe("demo/work");
+		expect(record).toMatchObject({ name: "demo", prefix: "neuve/demo-2" });
+		expect(await git(orphan, "rev-parse", "--abbrev-ref", "HEAD")).toBe("neuve/demo/work");
 	});
 
 	test("concurrent creates of one name admit one channel and leave no lane of the other behind", async () => {
@@ -522,7 +529,7 @@ describe("retained lane names", () => {
 			expect(created).toHaveLength(1);
 			expect(refused).toEqual([expect.stringContaining("already exists")]);
 			const branches = (await git(at.project, "for-each-ref", "--format=%(refname:short)", "refs/heads/")).split("\n");
-			expect(branches.filter((branch) => branch.startsWith(name))).toEqual([`${created[0]!.prefix}/work`]);
+			expect(branches.filter((branch) => branch.startsWith(`neuve/${name}`))).toEqual([`${created[0]!.prefix}/work`]);
 		}
 		const worktrees = (await git(at.project, "worktree", "list", "--porcelain")).split("\n").filter((line) =>
 			line.startsWith("worktree ")
@@ -564,7 +571,7 @@ describe("injected capabilities and other channels", () => {
 		const received = await watch(client, receiver.id);
 		await until(() => received.find((event) => event.kind === "live"), "the receiver's replay");
 		expect(received.filter((event) => event.kind === "message")).toEqual([
-			expect.objectContaining({ author: `agent@${sender.prefix}`, text: "please look", invoked: false }),
+			expect.objectContaining({ author: `agent@${channelNameFromPrefix(sender.prefix!)}`, text: "please look", invoked: false }),
 		]);
 	});
 

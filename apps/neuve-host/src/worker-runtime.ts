@@ -161,8 +161,9 @@ export async function runWorker(setup: WorkerSetup): Promise<void> {
 export async function openChannel(options: Options, stateDirectory: string): Promise<Channel> {
 	const setup = runtimeHooks().worker;
 	const plans = resolve(stateDirectory, "plans");
-	const place = config.lanes && {
-		name: options.prefix || options.name, project: options.project, lanes: join(config.lanes, options.id), env: options.env,
+	const lanes = catalog.paths(options.id).lanes;
+	const place = config.lanes && lanes && {
+		name: options.prefix || options.name, project: options.project, lanes, env: options.env,
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
 	const files = planFiles(plans);
@@ -181,10 +182,11 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 		},
 		...(repo ? { pulls: {
 			repo, gh: runGh,
-			git: args => git(place.project, args, ["protocol.ext.allow=never"]),
+			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
+			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
-		async worktree(...[target, source]) {
-			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source);
+		async worktree(...[target, source, recorded]) {
+			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source, recorded);
 			const name = `chat-${target.chat}`;
 			const known = catalog.read(options.id).chatLanes?.[name];
 			// The chat can change its Diff base after the host records ownership.

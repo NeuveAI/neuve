@@ -70,7 +70,7 @@ import { changes, fetchBase, patch } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
-import { LanesDoc } from "./lanes";
+import { ForeignLaneError, LanesDoc } from "./lanes";
 import { failure, type Log, logging, scoped } from "./log";
 import {
 	DeletionEntry,
@@ -1684,12 +1684,24 @@ export class Channel {
 		// Plan never leaves the checkout, but can restore its already assigned snapshot after archive.
 		if (cwd === this.#options.project && await isPlanning(this.#harness, chat, callContext, () => undefined)) return;
 		const name = `chat-${chat}`;
-		const recorded = (await this.#harness.snapshot(LanesDoc, callContext))?.lanes[name];
+		const lanes = (await this.#harness.snapshot(LanesDoc, callContext))?.lanes ?? {};
+		const recorded = lanes[name];
 		if (cwd !== this.#options.project) {
-			if (!recorded?.hostCreated || recorded.chat !== chat || recorded.path !== cwd) return;
+			const [laneName, lane] = Object.entries(lanes).find(([, value]) => value.chat === chat && value.path === cwd) ?? [];
+			if (!laneName || !lane || (laneName === name && !lane.hostCreated)) return;
 			const exists = await this.#options.env(cwd).exists(cwd, callContext);
 			if (!exists.ok) throw exists.error;
 			if (exists.value) return;
+			if (laneName !== name) {
+				// Archive removed a lane the chat started; it comes back from its branch, with its saved work.
+				// The host refuses a folder it doesn't own, such as a worktree the channel was given.
+				const restored = await host.worktree(laneName, undefined, lane).catch(error => {
+					if (!(error instanceof ForeignLaneError)) throw error;
+					this.#log("warn", "chat.lane.kept", { chat, path: cwd, ...failure(error) });
+				});
+				if (restored) this.#log("info", "chat.lane", { chat, ...restored });
+				return;
+			}
 		}
 		if (recorded && (!recorded.hostCreated || recorded.chat !== chat)) throw new Error(`Work lane ${name} is already assigned; it was not adopted.`);
 		const lane = await host.worktree({ chat, ...(recorded ? { recorded } : {}) });

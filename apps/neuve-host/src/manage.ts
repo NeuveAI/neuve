@@ -1,11 +1,13 @@
 import {extendModels} from "./model-availability";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai";
 
+import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { available, choose, usable } from "@ace/channel/models";
 
@@ -17,7 +19,7 @@ import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
 import { preference } from "./preferences";
-import { checkout, git } from "./projects";
+import { checkout, git, workLanes } from "./projects";
 import { isInactive } from "./protocol";
 import { failure, log } from "./log";
 import { stopLaneWorkspaces } from "./lane-workspace";
@@ -116,10 +118,11 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 	}
 	const root = info.chats.find((chat) => chat.id === ROOT_CONVERSATION_ID);
 	const record = catalog.fork(source, root?.model || source.model);
-	const lane = changes.lane
+	const path = changes.lane ? await forkLane(record, changes.head, changes.lane) : undefined;
+	const lane = changes.lane && path
 		? {
 			name: changes.lane,
-			path: await forkLane(source.project, `${record.prefix}/${changes.lane}`, changes.head, record.id, changes.lane),
+			path,
 			// The source's fork point, so the Diff shows its commits as well as the fork's own.
 			base: changes.base,
 		}
@@ -182,7 +185,7 @@ export async function archive(id: string, archived: boolean, stopWorkspaces = st
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
-		await disposeChatLanes(record);
+		await disposeLanes(record);
 	}
 	return record;
 }
@@ -198,28 +201,93 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 	}
 }
 
-/** Ownership is durable, not inferred from a folder name; explicit and build lanes stay put. */
-async function disposeChatLanes(record: catalog.Listing): Promise<void> {
-	for (const [name, lane] of Object.entries(record.chatLanes ?? {})) {
+/** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
+async function disposeLanes(record: catalog.Listing): Promise<string[]> {
+	// A host without a lanes folder once made fork lanes inside the channel's own folder.
+	const folder = catalog.paths(record.id).lanes ?? join(catalog.dir(record.id), "lanes");
+	const kept: string[] = [];
+	const retained = (path: string, error: unknown) => {
+		kept.push(path);
+		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
+	};
+	const lanes = await workLanes(record.project, folder).catch(error => {
+		retained(folder, error);
+		return [];
+	});
+	for (const { name, path, branch } of lanes) {
+		if (!existsSync(path)) continue;
 		try {
-			const path = join(catalog.paths(record.id).lanes, name);
-			if (!/^chat-\d+$/.test(name) || lane.path !== path || lane.branch !== `${record.prefix}/${name}`) {
-				throw new Error("The work lane does not match its host-owned location and branch");
+			if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
+			// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
+			for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+				if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
 			}
-			if (record.lane?.path === path || !existsSync(path)) continue;
-			const listed = await git(record.project, ["worktree", "list", "--porcelain", "-z"]);
-			if (listed.status !== 0) throw new Error(listed.stderr || "Could not read Git worktrees");
-			const found = listed.stdout.split("\0\0").map(item => item.split("\0")).find(fields => fields[0] === `worktree ${path}`);
-			if (!found?.includes(`branch refs/heads/${lane.branch}`)) throw new Error("The work lane's Git registration changed, so it was kept");
+			// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
+			for (const state of ["sequencer", "rebase-apply"]) {
+				const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
+				if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+			}
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
-			const removed = await git(record.project, ["worktree", "remove", "--", path], ["status.showUntrackedFiles=normal"]);
-			if (removed.status !== 0) throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
+			const visible = ["status.showUntrackedFiles=normal"];
+			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
+			if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
+			const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch) : undefined;
+			const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
+			if (removed.status !== 0) {
+				// The work is still in the lane, so its snapshot is not needed.
+				if (snapshot) await git(record.project, ["update-ref", "-d", `refs/neuve/snapshots/${branch}`, snapshot]);
+				throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
+			}
 			if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
-			log("info", "chat.lane.removed", { channel: record.id, path, branch: lane.branch });
+			log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 		} catch (error) {
-			// The channel is archived even when disposal is refused. History and dirty work survive.
-			log("warn", "chat.lane.retained", { channel: record.id, path: lane.path, ...failure(error) });
+			retained(path, error);
 		}
+	}
+	return kept;
+}
+
+/**
+ * Saves a lane's uncommitted and untracked work, as Codex does before it deletes a worktree: a commit
+ * on top of the lane's HEAD, built in a temporary index and kept at refs/neuve/snapshots/<branch>.
+ * Re-adding the lane from its branch restores it. Ignored files are not kept.
+ */
+async function snapshotLane(project: string, path: string, branch: string): Promise<string> {
+	const scratch = await mkdtemp(join(tmpdir(), "neuve-snapshot-"));
+	try {
+		const index = { GIT_INDEX_FILE: join(scratch, "index") };
+		const run = async (dir: string, args: GitCommand, config: string[] = [], env?: Record<string, string>) => {
+			const result = await git(dir, args, config, env);
+			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
+			return result.stdout.trim();
+		};
+		const listed = async (args: GitCommand) => {
+			const result = await git(path, args);
+			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
+			return new Set(result.stdout.split("\0").filter(Boolean));
+		};
+		// A snapshot holds the files on disk, so a file staged at another version would lose it; keep that lane.
+		const staged = await listed(["diff", "--cached", "--name-only", "-z"]);
+		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {
+			throw new Error("The lane has staged changes that differ from its files, so it was kept");
+		}
+		await run(path, ["read-tree", "HEAD"], [], index);
+		await run(path, ["add", "-A"], [], index);
+		const tree = await run(path, ["write-tree"], [], index);
+		// A nested repository or submodule is only a pointer in a commit; its own files and history
+		// would be lost, so such a lane is kept for Git's own removal check, as before.
+		for (const treeish of [tree, "HEAD"]) {
+			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
+		}
+		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
+			["user.name=Neuve", "user.email=neuve@localhost"]);
+		const ref = `refs/neuve/snapshots/${branch}`;
+		// Created only when absent, so an earlier snapshot that was never restored is not replaced.
+		await run(project, ["update-ref", ref, commit, ""]);
+		if (await run(project, ["rev-parse", "--verify", ref]) !== commit) throw new Error("The lane's snapshot was not saved");
+		return commit;
+	} finally {
+		await rm(scratch, { recursive: true, force: true });
 	}
 }
 
@@ -263,11 +331,11 @@ async function hold(id: string): Promise<void> {
 }
 
 /**
- * Removes the channel and its state directory's worktrees. Lane branches stay in the project.
+ * Removes the channel and its clean worktrees. Lane branches stay in the project.
  */
 export async function remove(id: string): Promise<void> {
 	const record = catalog.read(id);
-	const { project, hosted, compute } = record;
+	const { hosted, compute } = record;
 	if (compute) {
 		// The service's DELETE also deletes the channel and ends its run, which a frozen channel
 		// (a failed start) would refuse to the host's own kill.
@@ -294,10 +362,11 @@ export async function remove(id: string): Promise<void> {
 		await hold(id);
 		await stopChannelLaneWorkspaces(record);
 	}
-	const { lanes } = catalog.paths(id);
 	try {
-		for (const lane of !(await import("./runtime-hooks")).runtimeHooks().lanes && existsSync(lanes) ? readdirSync(lanes) : []) {
-			await git(project, ["worktree", "remove", "--force", `${lanes}/${lane}`]);
+		const base = catalog.dir(id);
+		// Removing the channel's folder would take a kept lane inside it.
+		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
+			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
 		catalog.remove(id);
 	} catch (error) {

@@ -20,7 +20,7 @@ export const AGENT = "ace:agent";
 export function sources(channels: Listing[], host: string): Map<string, Listing> {
 	return new Map(
 		channels.flatMap((channel) =>
-			channel.host === host && channel.prefix ? [[`agent@${channel.prefix}`, channel]] : []
+			channel.host === host && channel.prefix ? [[`agent@${channel.prefix.slice(channel.prefix.lastIndexOf("/") + 1)}`, channel]] : []
 		),
 	);
 }

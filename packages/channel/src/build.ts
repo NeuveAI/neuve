@@ -24,7 +24,7 @@ type ReviewSource = Pick<Worktree, "branch" | "base">;
 export type BuildHost = {
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: ReviewSource | "origin"]
+		| [name: string, source?: ReviewSource, recorded?: { path: string; base?: string }]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	pulls?: {
@@ -302,7 +302,7 @@ function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: S
 		`Approved plan "${plan.title}" (${plan.hash}).`,
 		`Work on branch ${branch} in the worktree at ${path}.`,
 		"Load the Neuve skill.",
-		"Push your work with lane push. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
+		"Push your work with `git push -u origin <branch>`. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
 		...(start.role === "implementer" ? ["Once you push your work, use agent_start to start the plan's reviewer."] : []),
 		"If you push a new head to the plan's branch after the plan's Neuve review has published, use agent_message to ask the plan's reviewer to review the new head and request a fresh Neuve review once they approve it.",
 		...(query ? ["Ask for your scope with neuve_query using the plan's goal and done-when items as your question."] : []),
@@ -1301,8 +1301,7 @@ export class Builds {
 		try {
 			let worktree = start.worktree;
 			if (!worktree) {
-				const source = role === "reviewer" ? start.source : first ? "origin" : undefined;
-				worktree = await host.worktree(lane, source);
+				worktree = await host.worktree(lane, role === "reviewer" ? start.source : undefined);
 				const created = worktree;
 				await update((saved, build) => {
 					saved.worktree = created;

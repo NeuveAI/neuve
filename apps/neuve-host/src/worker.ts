@@ -115,7 +115,7 @@ const channel = await openChannel({
 		return env;
 	},
 	directory: {
-		self: { id, name: record.prefix },
+		self: catalog.channelSelf(record),
 		list: async () => catalog.list().filter((other) => other.id !== id && !other.archived),
 		async deliver(delivery) {
 			const op = delivery.invoke ? "ask" : "say";

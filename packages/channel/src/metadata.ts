@@ -19,6 +19,10 @@ export const MetadataDoc = defineDoc<
 
 export const MetadataExtension = defineExtension({ name: "ace-metadata" });
 
+export function channelNameFromPrefix(prefix: string): string {
+	return prefix.slice(prefix.lastIndexOf("/") + 1);
+}
+
 export function validateName(value: string): string {
 	const name = value.trim();
 	if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {

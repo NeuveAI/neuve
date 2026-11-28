@@ -49,6 +49,9 @@ export function checkWorkLaneName(args: LaneChange) {
 	if (!laneChangeFields.name.safeParse(args.name).success) laneArguments.prepareArguments(args);
 }
 
+/** A recorded lane whose folder the host doesn't own, such as a worktree the channel was given. */
+export class ForeignLaneError extends Error {}
+
 /** A lane's base and the commit a new worktree starts from. */
 export type Selection = { base: string; commit: string };
 
@@ -78,9 +81,8 @@ async function advertised(run: (args: GitCommand, quiet?: boolean) => Promise<st
 }
 
 /**
- * Resolves a requested base in the project. Without one, a lane starts from origin's advertised
- * default branch, which a stale or missing local origin/HEAD can't be trusted to name, or from
- * the project's HEAD in a repository without origin, such as a folder Ace initialized.
+ * Resolves a requested base in the project. Without one, a lane starts from the checkout's HEAD, as
+ * OpenCode's do. A named remote branch is fetched first.
  */
 export async function select(
 	env: ExecutionEnv,
@@ -90,7 +92,6 @@ export async function select(
 ): Promise<Selection> {
 	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet });
 	const remotes = (await run(["remote"])).split("\n");
-	if (!requested && remotes.includes("origin")) return advertised(run, "origin");
 	requested ||= "HEAD";
 	const ref = requested.replace(/^refs\/remotes\//, "");
 	const remote = remotes

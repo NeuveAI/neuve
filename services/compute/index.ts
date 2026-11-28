@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { validateName } from "@ace/channel";
+import { isBranchPrefix } from "@ace/channel/git";
 import type { ModelRef } from "@ace/channel/protocol";
 import type { Snapshot } from "@ace/channel/transfer";
 import { credential } from "@ace/directory/credential";
@@ -29,8 +30,11 @@ type Settings = {
 	project?: string;
 	/** A moved channel's lanes, as pushed branches the workspace checks out at their old paths. */
 	lanes?: Lane[];
+	/** The channel's lanes folder on its old host, and the worktree it was given, if any. */
+	lanesFolder?: string;
+	given?: string;
 };
-type Lane = { path: string; branch: string; base?: string };
+type Lane = { path: string; branch: string };
 type Manifest = {
 	version: 1;
 	generation: string;
@@ -133,6 +137,8 @@ export class Compute extends DurableObject<Env> {
 			owner: settings.owner,
 			project: settings.project,
 			lanes: settings.lanes,
+			lanesFolder: settings.lanesFolder,
+			given: settings.given,
 		});
 		if (thaw && this.ctx.storage.kv.get("frozen")) await this.#channel("thaw");
 	}
@@ -276,6 +282,11 @@ export class Compute extends DurableObject<Env> {
 			}
 			if (!author?.name || !author.email) throw new Error("Author name and email are required");
 			const name = validateName(String(body.name || id));
+			const [first = "", second, extra] = String(body.prefix || name).trim().split("/");
+			if (extra !== undefined || (second !== undefined && !isBranchPrefix(first))) {
+				throw new Error("Enter a valid branch prefix for the channel");
+			}
+			const prefix = second === undefined ? validateName(first) : `${first}/${validateName(second)}`;
 			const project = action === "import" ? String(body.project) : "/workspace/project";
 			const settings: Settings = {
 				id,
@@ -283,13 +294,17 @@ export class Compute extends DurableObject<Env> {
 				hosted: url.origin,
 				owner: author,
 				size: size(body.size || "standard-1"),
-				...(action === "import" ? { project, lanes: body.lanes as Lane[] } : {}),
+				...(action === "import" ? {
+					project, lanes: body.lanes as Lane[],
+					...(typeof body.lanesFolder === "string" ? { lanesFolder: body.lanesFolder } : {}),
+					...(typeof body.given === "string" ? { given: body.given } : {}),
+				} : {}),
 			};
 			const config = {
 				version: 2,
 				id,
 				name,
-				prefix: validateName(String(body.prefix || name)),
+				prefix,
 				named: !!body.named,
 				owner: body.owner,
 				project,

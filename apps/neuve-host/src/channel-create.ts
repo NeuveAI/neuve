@@ -1,11 +1,10 @@
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { GitCommand } from "@ace/channel/git";
 import * as catalog from "./catalog";
 import { config, inside } from "./host-config";
 import {git} from "./projects";
 import type {LaneAssignment} from "./extension-protocol";
-const FIRST_LANE = "work";
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 async function output(dir: string, args: GitCommand): Promise<string> {
 	const result = await git(dir, args);
@@ -32,28 +31,13 @@ async function base(dir: string, revision: string): Promise<string> {
 
 /**
  * The root chat's lane for a new channel: the worktree `requested` names, once it proves to be a
- * worktree of the project's repository outside the checkout, or else a new `work` lane the host
- * creates from the project's HEAD.
+ * worktree of the project's repository outside the checkout.
  */
 export async function lane(
 	record: catalog.Listing,
-	requested: LaneAssignment | undefined,
+	requested: LaneAssignment,
 ): Promise<{ name: string; path: string; base: string }> {
-	const against = await base(record.project, requested?.base || "HEAD");
-	if (!requested) {
-		const path = join(catalog.paths(record.id).lanes, FIRST_LANE);
-		const commit = await output(record.project, ["rev-parse", "--verify", "HEAD^{commit}"]);
-		mkdirSync(catalog.paths(record.id).lanes, { recursive: true });
-		await output(record.project, [
-			"worktree",
-			"add",
-			"-b",
-			`${record.prefix}/${FIRST_LANE}`,
-			path,
-			commit,
-		]);
-		return { name: FIRST_LANE, path: realpathSync(path), base: against };
-	}
+	const against = await base(record.project, requested.base || "HEAD");
 	if (!NAME.test(requested.name)) throw new Error("A lane name must be lowercase kebab-case");
 	if (!isAbsolute(requested.path) || !existsSync(requested.path)) {
 		throw new Error(`There's no worktree at ${requested.path}`);
@@ -77,7 +61,7 @@ export async function lane(
 
 
 /** Neuve's coding isolation policy is composed after ordinary native channel admission. */
-export async function assign(record: catalog.Listing, requested?: LaneAssignment): Promise<catalog.Listing> {
+export async function assign(record: catalog.Listing, requested: LaneAssignment): Promise<catalog.Listing> {
 	try {
 		const assigned = await lane(record, requested);
 		catalog.write({...record, lane: assigned});

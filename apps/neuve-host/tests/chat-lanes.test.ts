@@ -1,6 +1,6 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,17 @@ import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import * as catalog from "../src/catalog";
 import { assign } from "../src/channel-create";
 import { unready } from "../src/compute";
-import { configure, bindConfiguredCatalog } from "../src/host-config";
-import { archive } from "../src/manage";
+import { config, configure, bindConfiguredCatalog } from "../src/host-config";
+import { archive, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
+import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
+import type { Settings } from "../src/protocol";
 import { nativeHandoff } from "../src/review";
+import { validatePath } from "../src/review-projects";
+import { setLanePreferences } from "../src/settings";
 import { startHost } from "./fixture-host";
+import { isAuthor } from "../../../packages/channel/src/room";
 import { plantNested } from "../../../packages/channel/tests/helpers";
 
 const roots: string[] = [];
@@ -49,17 +54,103 @@ function owned(record: catalog.Listing, name = `chat-${ROOT_CONVERSATION_ID}`) {
 	return lane;
 }
 
-test("archive removes only host-created clean chat worktrees, retains refs/history and repeats safely", async () => {
+test("lane preferences choose new worktree locations and branch namespaces without moving old lanes", async () => {
+	const { record, root, lanes, project, home } = await local();
+	const oldPath = join(lanes, record.id, "work");
+	expect(owned(record, "work").path).toBe(oldPath);
+	const old = catalog.read(record.id);
+	expect(old.lanes).toBe(lanes);
+	delete old.lanes;
+	catalog.write(old);
+	const custom = join(root, "custom");
+	await mkdir(custom);
+	await expect(setLanePreferences({ lanesFolder: home })).rejects.toThrow("separate from the host's state folder");
+	await expect(setLanePreferences({ lanesFolder: root })).rejects.toThrow("separate from the host's state folder");
+	await expect(setLanePreferences({ lanesFolder: project })).rejects.toThrow("outside Git checkouts");
+	await expect(setLanePreferences({ lanesFolder: "relative" })).rejects.toThrow("Enter a full folder path");
+	await expect(setLanePreferences({ lanesFolder: join(custom, "missing") })).rejects.toThrow("Choose an existing directory");
+	await setLanePreferences({ lanesFolder: custom, branchPrefix: "Agent_ops.1" });
+	await expect(setLanePreferences({ branchPrefix: "bad/prefix" })).rejects.toThrow("Enter a valid Git branch prefix");
+	await expect(setLanePreferences({ branchPrefix: "bad..prefix" })).rejects.toThrow("Enter a valid Git branch prefix");
+	const next = catalog.create(project, undefined, "fresh");
+	const path = join(custom, next.id, "work");
+	expect(owned(next, "work").path).toBe(path);
+	expect(next.prefix).toBe("Agent_ops.1/fresh");
+	const self = catalog.channelSelf(next);
+	expect(self.name).toBe("fresh");
+	expect(isAuthor(`agent@${self.name}`)).toBe(true);
+	expect(git(path, "branch", "--show-current")).toBe("Agent_ops.1/fresh/work");
+	git(project, "branch", "Agent_ops.1/release/old-work");
+	expect(catalog.create(project, undefined, "release").prefix).toBe("Agent_ops.1/release-2");
+	const worktrees = () => git(project, "worktree", "list", "--porcelain");
+	expect(worktrees()).toContain(`worktree ${oldPath}`);
+	await remove(old.id);
+	expect(existsSync(oldPath)).toBe(false);
+	expect(worktrees()).not.toContain(`worktree ${oldPath}`);
+	expect(worktrees()).toContain(`worktree ${path}`);
+
+	await setLanePreferences({ branchPrefix: "blocked" });
+	git(project, "branch", "blocked");
+	expect(() => catalog.create(project, undefined, "blocked-channel"))
+		.toThrow('The project already has a branch named like that branch prefix. Choose a different branch prefix for new channels in Settings.');
+	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
+	const cleared = catalog.create(project, undefined, "cleared");
+	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
+	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("neuve/cleared/work");
+	await remove(next.id);
+	expect(existsSync(path)).toBe(false);
+});
+
+test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
+	const { record, project } = await local();
+	const refusal = "That branch prefix is already used by another channel. Choose a different branch prefix.";
+	// A channel from before the default prefix keeps its one-part namespace.
+	catalog.write({ ...catalog.read(record.id), prefix: "cleanup" });
+	catalog.claim(record.id, "renamed", true);
+	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
+	expect(lanePreferences().branchPrefix).toBe("neuve");
+	saveLanePreferences({ branchPrefix: "cleanup" });
+	expect(() => catalog.create(project, undefined, "fresh")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+	// The default the person never chose is refused the same way, with the same way out.
+	saveLanePreferences({ branchPrefix: "" });
+	catalog.write({ ...catalog.read(record.id), prefix: "neuve" });
+	expect(() => catalog.create(project, undefined, "another")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+});
+
+test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
+	const { project } = await local();
+	await setLanePreferences({ branchPrefix: "vt" });
+	const prefixed = catalog.create(project, undefined, "foo");
+	catalog.claim(prefixed.id, "bar", true);
+	await setLanePreferences({ branchPrefix: "" });
+	expect(() => catalog.create(project, undefined, "foo")).toThrow("A channel named foo already exists");
+	expect(() => catalog.create(project, undefined, "vt")).toThrow("A channel named vt already exists");
+});
+
+test("a prefixed channel avoids existing channel names and the last segments of their prefixes", async () => {
+	const { record, project } = await local();
+	catalog.claim(record.id, "release-2", true);
+	await setLanePreferences({ branchPrefix: "old" });
+	const previous = catalog.create(project, undefined, "release-3");
+	catalog.claim(previous.id, "renamed", true);
+	await setLanePreferences({ branchPrefix: "new" });
+	git(project, "branch", "new/release/work");
+	expect(catalog.create(project, undefined, "release").prefix).toBe("new/release-4");
+});
+
+test("archive removes every lane the host made, saving a draft first, and retains refs/history and repeats safely", async () => {
 	const { record } = await local();
 	const lane = owned(record);
-	const build = join(catalog.paths(record.id).lanes, "build-example");
-	git(record.project, "worktree", "add", "-b", "cleanup/build-example", build, "HEAD");
+	const started = join(catalog.paths(record.id).lanes, "build-example");
+	git(record.project, "worktree", "add", "-b", `${record.prefix}/build-example`, started, "HEAD");
+	await writeFile(join(started, "draft.txt"), "agent's draft");
 	await writeFile(join(catalog.paths(record.id).base, "history-proof.txt"), "retained history");
 	await archive(record.id, true);
 	expect(existsSync(lane.path)).toBe(false);
-	expect(git(record.project, "worktree", "list", "--porcelain")).not.toContain(`worktree ${lane.path}`);
+	expect(git(record.project, "worktree", "list", "--porcelain")).not.toContain(catalog.paths(record.id).lanes);
 	expect(git(record.project, "rev-parse", `refs/heads/${lane.branch}`)).toBe(lane.base);
-	expect(existsSync(build)).toBe(true);
+	expect(existsSync(started)).toBe(false);
+	expect(git(record.project, "show", `refs/neuve/snapshots/${record.prefix}/build-example:draft.txt`)).toBe("agent's draft");
 	expect(await readFile(join(catalog.paths(record.id).base, "history-proof.txt"), "utf8")).toBe("retained history");
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect((await archive(record.id, false)).chatLanes).toEqual(catalog.read(record.id).chatLanes);
@@ -83,9 +174,11 @@ test("review, compute and archive never run a nested repository's settings", asy
 	await rm(join(lane.path, "loose"), { recursive: true });
 	const reviewed = await review().catch((error: Error) => error.message);
 
-	const cloud = join(record.project, ".lane", "trees", record.prefix, "cloud");
+	const cloud = join(catalog.paths(record.id).lanes, "cloud");
 	git(record.project, "worktree", "add", "-qb", `${record.prefix}/cloud`, cloud, lane.base);
 	git(record.project, "remote", "add", "origin", record.project);
+	git(lane.path, "push", "-u", "origin", lane.branch);
+	git(cloud, "push", "-u", "origin", `${record.prefix}/cloud`);
 	await mkdir(join(root, "cloud"));
 	const cloudPlant = await plantNested(cloud, join(root, "cloud"));
 	await rm(join(cloud, "loose"), { recursive: true });
@@ -100,21 +193,274 @@ test("review, compute and archive never run a nested repository's settings", asy
 	expect(archived).toBe(true);
 });
 
-for (const reason of ["dirty", "locked", "changed registration"] as const) test(`archive honestly retains ${reason} lanes with a warning`, async () => {
+test("a cloud move reports an unpushed work lane in the channel's lanes folder", async () => {
+	const { record, project, root } = await local();
+	const origin = join(root, "origin.git");
+	git(root, "init", "--bare", origin);
+	git(project, "remote", "add", "origin", origin);
+	const name = "release-fix";
+	const branch = `${record.prefix}/${name}`;
+	const path = join(catalog.paths(record.id).lanes, name);
+	git(project, "worktree", "add", "-b", branch, path, "HEAD");
+	git(path, "push", "-u", "origin", branch);
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "lane work");
+
+	expect(await unready(record)).toEqual([{ name, path, branch, problem: "not pushed" }]);
+});
+
+test("a project cannot be opened inside the lanes folder saved in Settings", async () => {
+	const { root } = await local();
+	const custom = join(root, "custom");
+	await mkdir(custom);
+	expect(() => validatePath(join(custom, "project"))).not.toThrow();
+	await setLanePreferences({ lanesFolder: custom });
+	expect(() => validatePath(join(custom, "project"))).toThrow("A project cannot be opened inside the host's state or lane directories.");
+});
+
+test("a cloud move and a review count the worktree a channel was given, wherever it lives", async () => {
+	const { record, project, root } = await local();
+	const origin = join(root, "origin.git");
+	git(root, "init", "--bare", origin);
+	git(project, "remote", "add", "origin", origin);
+	const name = "given", branch = "person/given-work", path = join(root, "given");
+	git(project, "worktree", "add", "-b", branch, path, "HEAD");
+	const given = await assign(record, { name, path });
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "given work");
+	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
+	git(path, "push", "-u", "origin", branch);
+	expect(await unready(given)).toEqual([]);
+	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, planning: { selection: null, review: null }, items: [] });
+	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
+	const other = join(root, "other");
+	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");
+	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
+});
+
+test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
+	const { record, home, project } = await local();
+	const clean = owned(record);
+	const folder = catalog.paths(record.id).lanes;
+	const explicitPath = join(folder, "build-example");
+	const explicitBranch = `${record.prefix}/build-example`;
+	git(project, "worktree", "add", "-b", explicitBranch, explicitPath, "HEAD");
+	const dirtyPath = join(folder, "release-fix");
+	const dirtyBranch = `${record.prefix}/release-fix`;
+	git(project, "worktree", "add", "-b", dirtyBranch, dirtyPath, "HEAD");
+	git(project, "config", "status.showUntrackedFiles", "no");
+	await writeFile(join(dirtyPath, "draft.txt"), "uncommitted work");
+	await writeFile(join(dirtyPath, "README.md"), "edited\n");
+
+	await remove(record.id);
+
+	expect(catalog.owns(record.id)).toBe(false);
+	for (const path of [clean.path, explicitPath, dirtyPath]) expect(existsSync(path)).toBe(false);
+	expect(git(project, "worktree", "list", "--porcelain")).not.toContain(folder);
+	for (const branch of [clean.branch, explicitBranch, dirtyBranch]) {
+		expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBe(clean.base);
+	}
+	const snapshot = `refs/neuve/snapshots/${dirtyBranch}`;
+	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(clean.base);
+	expect(git(project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted work");
+	expect(git(project, "show", `${snapshot}:README.md`)).toBe("edited");
+	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).not.toContain(clean.branch);
+	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.removed", channel: record.id, path: dirtyPath, snapshot: git(project, "rev-parse", snapshot) }));
+});
+
+for (const reason of ["a snapshot that can't be saved", "locked", "locked with uncommitted work", "changed registration"] as const) test(`archive keeps a lane with ${reason}, with a warning`, async () => {
 	const { record, home } = await local();
 	const lane = owned(record);
-	if (reason === "dirty") {
-		git(lane.path, "config", "status.showUntrackedFiles", "no");
-		await writeFile(join(lane.path, "untracked.txt"), "do not discard");
-	} else if (reason === "locked") git(record.project, "worktree", "lock", "--reason", "owner work", lane.path);
-	else git(lane.path, "checkout", "-b", "different-owner");
+	const snapshot = `refs/neuve/snapshots/${lane.branch}`;
+	if (reason !== "locked" && reason !== "changed registration") await writeFile(join(lane.path, "untracked.txt"), "do not discard");
+	// An earlier snapshot that was never restored is never replaced.
+	if (reason === "a snapshot that can't be saved") git(record.project, "update-ref", snapshot, lane.base);
+	if (reason.startsWith("locked")) git(record.project, "worktree", "lock", "--reason", "owner work", lane.path);
+	if (reason === "changed registration") git(lane.path, "checkout", "-b", "different-owner");
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect(existsSync(lane.path)).toBe(true);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 	const error = reason === "changed registration" ? "The work lane's Git registration changed, so it was kept" : expect.any(String);
-	expect(logs).toContainEqual(expect.objectContaining({ event: "chat.lane.retained", channel: record.id, path: lane.path, error }));
-	if (reason === "dirty") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
+	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.retained", channel: record.id, path: lane.path, error }));
+	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
+	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");
 	expect(git(record.project, "show-ref", "--verify", `refs/heads/${lane.branch}`)).toContain(lane.base);
+});
+
+test("archive keeps a lane holding a nested repository, whose files a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	const nested = join(lane.path, "vendor");
+	await mkdir(nested);
+	git(nested, "init", "-q");
+	await writeFile(join(nested, "s.txt"), "nested work");
+	git(nested, "add", "s.txt");
+	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
+	await archive(record.id, true);
+	expect(await readFile(join(nested, "s.txt"), "utf8")).toBe("nested work");
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test("archive keeps a lane whose staged changes differ from its files, which a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	await writeFile(join(lane.path, "README.md"), "staged version\n");
+	git(lane.path, "add", "README.md");
+	await writeFile(join(lane.path, "README.md"), "checkout\n");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "show", ":README.md")).toBe("staged version");
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test("archive keeps a lane with a merge in progress, whose state a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	git(record.project, "branch", "side", lane.base);
+	const side = join(catalog.paths(record.id).lanes, "..", "side");
+	git(record.project, "worktree", "add", side, "side");
+	await writeFile(join(side, "side.txt"), "side");
+	git(side, "add", "side.txt");
+	git(side, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "side");
+	git(lane.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "side");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test("a host without a lanes folder, as the desktop helper runs, gives a channel no lanes and still deletes it", async () => {
+	const { record, lanes } = await local();
+	const saved = config.lanes;
+	Reflect.deleteProperty(config, "lanes");
+	try {
+		const listing = catalog.read(record.id);
+		Reflect.deleteProperty(listing, "lanes");
+		catalog.write(listing);
+		expect(catalog.paths(record.id).lanes).toBeUndefined();
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+	} finally {
+		Object.assign(config, { lanes: saved ?? lanes });
+	}
+});
+
+test("deleting a fork whose lane a host without a lanes folder made in the channel's folder saves its work, or keeps the channel", async () => {
+	const { record, lanes } = await local();
+	const saved = config.lanes;
+	Reflect.deleteProperty(config, "lanes");
+	try {
+		const listing = catalog.read(record.id);
+		Reflect.deleteProperty(listing, "lanes");
+		catalog.write(listing);
+		const inFolder = (name: string) => {
+			const path = join(catalog.dir(record.id), "lanes", name);
+			git(record.project, "worktree", "add", "-q", "-b", `${record.prefix}/${name}`, path, "HEAD");
+			return path;
+		};
+		const dirty = inFolder("work");
+		await writeFile(join(dirty, "notes.txt"), "the person's work");
+		const merging = inFolder("merging");
+		git(record.project, "branch", "side");
+		const side = join(lanes, "side");
+		git(record.project, "worktree", "add", "-q", side, "side");
+		await writeFile(join(side, "side.txt"), "side");
+		git(side, "add", "side.txt");
+		git(side, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "side");
+		git(merging, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "side");
+
+		await expect(remove(record.id)).rejects.toThrow("so the channel was kept");
+		expect(catalog.owns(record.id)).toBe(true);
+		expect(existsSync(dirty)).toBe(false);
+		expect(git(record.project, "show", `refs/neuve/snapshots/${record.prefix}/work:notes.txt`)).toBe("the person's work");
+		expect(git(merging, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+
+		git(merging, "merge", "--abort");
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+		expect(existsSync(merging)).toBe(false);
+	} finally {
+		Object.assign(config, { lanes: saved ?? lanes });
+	}
+});
+
+test("archive keeps a clean lane with a merge in progress that changes no file", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	git(record.project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "empty");
+	git(lane.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "main");
+	expect(git(lane.path, "status", "--porcelain")).toBe("");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+});
+
+test("archive keeps lanes paused in a cherry-pick or revert series, or a stopped git am, which leave no *_HEAD", async () => {
+	const { record } = await local();
+	const commit = (dir: string, ...args: string[]) =>
+		git(dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
+	const tryCommit = (dir: string, ...args: string[]) =>
+		Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
+	// Two commits on main: the first conflicts with each lane's own edit, the second applies cleanly.
+	const base = git(record.project, "rev-parse", "HEAD");
+	await writeFile(join(record.project, "README.md"), "main\n");
+	commit(record.project, "commit", "-qam", "main edit");
+	await writeFile(join(record.project, "other.txt"), "other\n");
+	git(record.project, "add", "other.txt");
+	commit(record.project, "commit", "-qm", "other");
+	const lane = (name: string) => {
+		const path = join(catalog.paths(record.id).lanes!, name);
+		git(record.project, "worktree", "add", "-q", "-b", `${record.prefix}/${name}`, path, base);
+		return path;
+	};
+	const paused = (name: string, command: string[]) => {
+		const path = lane(name);
+		writeFileSync(join(path, "README.md"), `${name}\n`);
+		commit(path, "commit", "-qam", "lane edit");
+		tryCommit(path, ...command);
+		// Resolve and commit the stopped pick, which drops its *_HEAD but leaves the series paused.
+		writeFileSync(join(path, "README.md"), "resolved\n");
+		git(path, "add", "README.md");
+		commit(path, "commit", "-q", "--no-edit");
+		return path;
+	};
+	const picking = paused("picking", ["cherry-pick", "main~1", "main"]);
+	const reverting = lane("reverting");
+	commit(reverting, "cherry-pick", "main~1", "main");
+	writeFileSync(join(reverting, "README.md"), "lane\n");
+	commit(reverting, "commit", "-qam", "lane edit");
+	tryCommit(reverting, "revert", "--no-edit", "HEAD~2", "HEAD~1");
+	writeFileSync(join(reverting, "README.md"), "resolved\n");
+	git(reverting, "add", "README.md");
+	commit(reverting, "commit", "-q", "--no-edit");
+	const patches = join(catalog.paths(record.id).lanes!, "..", "patches");
+	git(record.project, "format-patch", "-q", "-1", "main~1", "-o", patches);
+	const applying = lane("applying");
+	writeFileSync(join(applying, "README.md"), "lane\n");
+	commit(applying, "commit", "-qam", "lane edit");
+	expect(tryCommit(applying, "am", join(patches, readdirSync(patches)[0]!)).exitCode).not.toBe(0);
+	for (const path of [picking, reverting, applying]) {
+		for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+			expect(tryCommit(path, "rev-parse", "--quiet", "--verify", ref).exitCode).not.toBe(0);
+		}
+		expect(git(path, "status", "--porcelain")).toBe("");
+	}
+
+	await archive(record.id, true);
+
+	for (const [path, state] of [[picking, "sequencer"], [reverting, "sequencer"], [applying, "rebase-apply"]] as const) {
+		expect(existsSync(path)).toBe(true);
+		expect(existsSync(git(path, "rev-parse", "--path-format=absolute", "--git-path", state))).toBe(true);
+	}
+});
+
+test("deleting a forked channel removes the lane the host made for the fork", async () => {
+	const { record, project } = await local();
+	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;
+	git(project, "worktree", "add", "-b", branch, path, "HEAD");
+	catalog.write({ ...catalog.read(record.id), lane: { name: "work", path, base: git(project, "rev-parse", "HEAD") } });
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBeTruthy();
 });
 
 test("a caller-supplied explicit chat-* worktree is not host disposal authority", async () => {
@@ -122,13 +468,19 @@ test("a caller-supplied explicit chat-* worktree is not host disposal authority"
 	const name = `chat-${ROOT_CONVERSATION_ID}`, path = join(catalog.paths(record.id).lanes, name);
 	git(record.project, "worktree", "add", "-b", "caller/chat", path, "HEAD");
 	await assign(record, { name, path, base: "HEAD" });
+	await writeFile(join(path, "given.txt"), "the person's work");
 	await archive(record.id, true);
 	expect(existsSync(path)).toBe(true);
 	expect(catalog.read(record.id).chatLanes).toBeUndefined();
+	await remove(record.id);
+	expect(await readFile(join(path, "given.txt"), "utf8")).toBe("the person's work");
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
 test("native catalog creation reaches shell/files on first worker turn; archive/unarchive restores work, history and the Diff base", async () => {
 	const place = await setup();
+	const custom = join(place.root, "custom");
+	await mkdir(custom);
 	const script = join(place.root, "s.json");
 	await writeFile(script, JSON.stringify([
 		{ tool: "bash", args: { command: "pwd; git branch --show-current; git rev-parse --git-common-dir" }, id: "first-shell" },
@@ -141,7 +493,7 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 	await writeFile(`${script}.cursor`, "0");
 	const host = await startHost({ models: () => [{ provider: "faux", modelId: "coder", efforts: ["off"] }], config: {
 		home: place.home, lanes: place.lanes, user: "owner", port: 0,
-		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), NEUVE_TEST_SCRIPT: script },
+		environment: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ACE_CONFIG_HOME: join(place.home, "settings"), NEUVE_TEST_SCRIPT: script },
 		worker: [process.execPath, "--preload", join(import.meta.dir, "fixtures/memory-secrets.ts"), ...(process.env.NEUVE_TEST_TSCONFIG ? ["--tsconfig-override", process.env.NEUVE_TEST_TSCONFIG] : []), join(import.meta.dir, "worker.ts")],
 	} });
 	const client = new GatewayClient(host.url, host.token);
@@ -151,15 +503,21 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 			const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
 			if (client.status === "open") { stop(); resolve(); }
 		});
+		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: place.lanes, branchPrefix: "neuve" });
+		await client.request({ op: "preferences", lanesFolder: custom, branchPrefix: "worker.Test" });
+		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: custom, branchPrefix: "worker.Test" });
 		// The CLI's native `ace new` writes the catalog, not the extension create path.
 		record = catalog.create(place.project, undefined, "ordinary");
 		expect(record.lane).toBeUndefined();
+		await client.request({ op: "preferences", lanesFolder: "", branchPrefix: "" });
 		const before = { head: git(place.project, "rev-parse", "HEAD"), index: await readFile(join(place.project, ".git/index")), status: git(place.project, "status", "--porcelain") };
 		const events: Event[] = [];
 		await client.channel(record.id, { op: "watch", queue: true, progress: true }, { event: value => events.push(value) });
 		const { submission } = await client.channel<{ submission: number }>(record.id, { op: "ask", author: "owner", text: "First write-capable turn" });
 		expect(await client.channel(record.id, { op: "wait", submission })).toBe("done");
 		const lane = catalog.read(record.id).chatLanes![`chat-${ROOT_CONVERSATION_ID}`]!;
+		expect(lane.path).toBe(join(custom, record.id, `chat-${ROOT_CONVERSATION_ID}`));
+		expect(git(lane.path, "branch", "--show-current")).toBe(`worker.Test/ordinary/chat-${ROOT_CONVERSATION_ID}`);
 		expect(lane.base).toBe(before.head);
 		expect((await client.channel<Changes>(record.id, { op: "changes" })).against).toBe("refs/heads/main");
 		expect(JSON.stringify(events.filter(event => event.kind === "result"))).toContain(lane.path);
@@ -170,14 +528,22 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		git(lane.path, "add", "committed.txt");
 		git(lane.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "committed work");
 		const retained = git(lane.path, "rev-parse", "HEAD");
+		await writeFile(join(lane.path, "committed.txt"), "edited, not committed");
+		await writeFile(join(lane.path, "draft.txt"), "untracked");
 		await client.request({ op: "archive", channel: record.id, archived: true });
 		expect(existsSync(lane.path)).toBe(false);
 		expect(git(place.project, "rev-parse", `refs/heads/${lane.branch}`)).toBe(retained);
+		const snapshot = `refs/neuve/snapshots/${lane.branch}`;
+		expect(git(place.project, "rev-parse", `${snapshot}^`)).toBe(retained);
 		await client.request({ op: "archive", channel: record.id, archived: true });
 		await client.request({ op: "archive", channel: record.id, archived: false });
 		const again = await client.channel<{ submission: number }>(record.id, { op: "ask", author: "owner", text: "Read the retained work" });
 		expect(await client.channel(record.id, { op: "wait", submission: again.submission })).toBe("done");
 		expect(git(lane.path, "rev-parse", "HEAD")).toBe(retained);
+		expect(await readFile(join(lane.path, "committed.txt"), "utf8")).toBe("edited, not committed");
+		expect(await readFile(join(lane.path, "draft.txt"), "utf8")).toBe("untracked");
+		expect(git(lane.path, "status", "--porcelain")).toBe("M committed.txt\n?? draft.txt");
+		expect(git(place.project, "for-each-ref", snapshot)).toBe("");
 		expect((await client.channel<Changes>(record.id, { op: "changes" })).against).toBe("refs/heads/main");
 		const info = await client.channel<ChannelInfo>(record.id, { op: "info" });
 		expect(info.chats[0]?.id).toBe(ROOT_CONVERSATION_ID);

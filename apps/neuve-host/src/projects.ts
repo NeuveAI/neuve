@@ -13,8 +13,9 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import * as catalog from "./catalog";
 import { config } from "./config";
@@ -33,7 +34,7 @@ let running = 0;
 const waiting: (() => void)[] = [];
 
 /** Git runs off the gateway's event loop, so a slow repository cannot stall every client. */
-export async function git(dir: string, args: GitCommand, config?: readonly string[]): Promise<Git> {
+export async function git(dir: string, args: GitCommand, config?: readonly string[], env?: Record<string, string>): Promise<Git> {
 	const command = gitArgs(args, config);
 	// A finishing call hands its slot straight to the next waiter, so the limit holds.
 	if (running < LIMIT) running++;
@@ -41,7 +42,7 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	try {
 		// Without `env`, Bun resolves `git` on the startup PATH, before the login shell's is adopted.
 		const child = Bun.spawn(["git", "-C", dir, ...command], {
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -60,6 +61,28 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 		if (next) next();
 		else running--;
 	}
+}
+
+/** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
+export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }) {
+	const parent = folder === undefined ? undefined : await realpath(folder).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	if (parent === undefined && !given) return [];
+	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
+	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
+	return listed.stdout.split("\0\0").flatMap(block => {
+		const [worktree, ...fields] = block.split("\0");
+		if (!worktree?.startsWith("worktree ")) return [];
+		const path = worktree.slice("worktree ".length);
+		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
+		if (!lane) return [];
+		return [{
+			...lane,
+			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
+			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
+		}];
+	});
 }
 
 /**

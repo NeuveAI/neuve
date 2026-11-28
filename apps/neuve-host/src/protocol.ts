@@ -98,8 +98,8 @@ export type Listing = {
 	host: string;
 	name: string;
 	/**
-	 * The channel's original name, which stays unique on its host across renames. Messages its agent
-	 * sends other channels are authored `agent@<prefix>`. Older hosts omit it.
+	 * The channel's branch namespace, fixed across renames. Its last segment identifies the channel
+	 * in cross-channel agent authors. Older hosts omit it.
 	 */
 	prefix?: string;
 	summary?: string;
@@ -319,6 +319,8 @@ export type PluginSettings = {
 export type Settings = {
 	providers: ProviderSettings[];
 	plugins: PluginSettings[];
+	lanesFolder: string;
+	branchPrefix: string;
 	model: ModelRef | null;
 	modelOverride?: ModelRef;
 	models: ModelRef[];
@@ -389,7 +391,7 @@ export type HostRequest =
 	/** The projects folder, where a clone by URL goes unless the person picks another folder. */
 	| { op: "folder" }
 	/** Each field present is saved; the others keep their saved values. */
-	| { op: "preferences"; model?: ModelRef | null; compute?: Compute; folder?: string; plugins?: Record<string, boolean> }
+	| { op: "preferences"; model?: ModelRef | null; compute?: Compute; folder?: string; lanesFolder?: string; branchPrefix?: string; plugins?: Record<string, boolean> }
 	/** Saves or removes, in the keychain, a variable a carried plugin's servers receive. */
 	| { op: "plugin-key-set"; plugin: string; name: string; value: string }
 	| { op: "plugin-key-remove"; plugin: string; name: string }

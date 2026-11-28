@@ -21,6 +21,7 @@ import {
 	restore,
 	WORKSPACE_ROOT,
 } from "./checkpoint";
+import { type Lane, placeLanes } from "./lanes";
 import { assertQuiescent, initializeQuiescence } from "./quiescence";
 
 type Setup = {
@@ -32,7 +33,10 @@ type Setup = {
 	owner: { name: string; email: string };
 	/** A moved channel's project path on its old host, which its records still name. */
 	project?: string;
-	lanes?: { path: string; branch: string; base?: string }[];
+	lanes?: Lane[];
+	/** The channel's lanes folder on its old host, and the worktree it was given, if any. */
+	lanesFolder?: string;
+	given?: string;
 };
 
 const MAX_OUTPUT = 64 * 1024;
@@ -268,17 +272,8 @@ function validate(input: Setup): Setup {
 	) {
 		throw new Error("Project must be an absolute path outside the workspace");
 	}
-	for (const lane of input.lanes || []) {
-		if (
-			!project || lane.path !== resolve(lane.path)
-			|| !lane.path.startsWith(`${project}/.lane/trees/`)
-		) {
-			throw new Error("Each lane must be in the project's .lane/trees");
-		}
-		if (!/^[\w.-]+(\/[\w.-]+)*$/.test(lane.branch) || (lane.base && /\s/.test(lane.base))) {
-			throw new Error(`Invalid lane branch ${lane.branch}`);
-		}
-	}
+	if (input.lanes?.length && !project) throw new Error("Lanes move only with their project");
+	placeLanes(input.lanes || [], input.lanesFolder, input.given, WORKSPACE_ROOT);
 	return {
 		...input,
 		repository: repository.href.replace(/\/$/, ""),
@@ -287,27 +282,24 @@ function validate(input: Setup): Setup {
 }
 
 /**
- * A moved channel's records name its old host's paths, so the clone answers to that project path
- * too. Lanes are added at their real paths, since checkpoints hold only the workspace and worktree
- * metadata keeps absolute paths.
+ * A moved channel's records name its old host's paths, so the clone and each lane answer to those
+ * paths too. Lanes live in the workspace, which checkpoints keep, and their old paths link there.
  */
-async function adopt(project: string, lanes: NonNullable<Setup["lanes"]>): Promise<void> {
+async function adopt(project: string, input: Setup): Promise<void> {
 	if (!existsSync(project)) {
 		await mkdir(dirname(project), { recursive: true });
 		await symlink(PROJECT_ROOT, project);
 	}
-	for (const lane of lanes) {
-		const path = PROJECT_ROOT + lane.path.slice(project.length);
-		if (existsSync(path)) continue;
-		const remote = `refs/remotes/origin/${lane.branch}`;
-		await run(["git", "fetch", "origin", `+refs/heads/${lane.branch}:${remote}`], PROJECT_ROOT);
-		await run(["git", "worktree", "add", "-B", lane.branch, path, remote], PROJECT_ROOT);
-		await run(
-			["git", "branch", `--set-upstream-to=origin/${lane.branch}`, lane.branch],
-			PROJECT_ROOT,
-		);
-		if (lane.base) {
-			await run(["git", "config", `lane.${lane.branch}.base`, lane.base], PROJECT_ROOT);
+	for (const { lane, at } of placeLanes(input.lanes || [], input.lanesFolder, input.given, WORKSPACE_ROOT)) {
+		if (!existsSync(at)) {
+			const remote = `refs/remotes/origin/${lane.branch}`;
+			await run(["git", "fetch", "origin", `+refs/heads/${lane.branch}:${remote}`], PROJECT_ROOT);
+			await run(["git", "worktree", "add", "-B", lane.branch, at, remote], PROJECT_ROOT);
+			await run(["git", "branch", `--set-upstream-to=origin/${lane.branch}`, lane.branch], PROJECT_ROOT);
+		}
+		if (!existsSync(lane.path)) {
+			await mkdir(dirname(lane.path), { recursive: true });
+			await symlink(at, lane.path);
 		}
 	}
 }
@@ -327,7 +319,7 @@ async function setup(input: Setup): Promise<void> {
 	await run(["git", "config", "user.name", next.owner.name], PROJECT_ROOT);
 	await run(["git", "config", "user.email", next.owner.email], PROJECT_ROOT);
 	await run(["lane", "install", "hooks"], PROJECT_ROOT);
-	if (next.project) await adopt(next.project, next.lanes || []);
+	if (next.project) await adopt(next.project, next);
 	link = connect(next);
 }
 

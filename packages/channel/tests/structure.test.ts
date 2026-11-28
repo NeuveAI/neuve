@@ -172,7 +172,7 @@ describe("children and other channels", () => {
 					self: { id, name: id },
 					list: async () =>
 						[...channels.keys()].filter((other) => other !== id)
-							.map((other) => ({ id: other, name: other, prefix: other, project: dir })),
+							.map((other) => ({ id: other, name: other, prefix: `team/${other}`, project: dir })),
 					async deliver(delivery) {
 						delivered.push(delivery);
 						const target = channels.get(delivery.channel)!;
@@ -212,6 +212,17 @@ describe("children and other channels", () => {
 			expect(events.filter((event) => event.kind === "message")).toEqual([
 				expect.objectContaining({ author: "agent@sender", text: "please review", invoked: false }),
 			]);
+			let message: unknown;
+			receiver.scripted.faux.appendResponses([(request) => {
+				message = request.messages.find((entry) => entry.role === "user")?.content;
+				return fauxAssistantMessage("Ready to review");
+			}]);
+			const followup = await receiver.channel.handle(
+				{ op: "ask", author: OWNER, text: "read the request", model: MODEL },
+				() => {},
+			) as { submission: number };
+			await receiver.channel.handle({ op: "wait", submission: followup.submission }, () => {});
+			expect(message).toBe("#sender: please review");
 		} finally {
 			for (const channel of channels.values()) await channel.close();
 			await rm(root, { recursive: true, force: true });
