@@ -63,22 +63,22 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 	}
 }
 
-export async function workLanes(project: string, folder: string) {
+/** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
+export async function workLanes(project: string, folder: string, given?: { name: string; path: string }) {
 	const parent = await realpath(folder).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
 	});
-	if (parent === undefined) return [];
+	if (parent === undefined && !given) return [];
 	const listed = await git(project, ["worktree", "list", "--porcelain", "-z"]);
 	if (listed.status !== 0) throw new Error(listed.stderr.trim() || "Could not read Git worktrees");
 	return listed.stdout.split("\0\0").flatMap(block => {
 		const [worktree, ...fields] = block.split("\0");
 		if (!worktree?.startsWith("worktree ")) return [];
 		const path = worktree.slice("worktree ".length);
-		if (dirname(path) !== parent) return [];
-		const name = basename(path);
+		const lane = path === given?.path ? given : dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
+		if (!lane) return [];
 		return [{
-			name,
-			path: join(folder, name),
+			...lane,
 			head: fields.find(field => field.startsWith("HEAD "))?.slice("HEAD ".length),
 			branch: fields.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length),
 		}];

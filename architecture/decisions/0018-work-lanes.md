@@ -1,6 +1,6 @@
 # 0018: Work lanes: one rule for where they live, how they're found and how they go
 
-Status: accepted, 28 November 2026. Source: [NEU-567](https://linear.app/neuve/issue/NEU-567), the owner's frame for it ("the lanes just gotta be aware of what branch they belong to or what work tree and what folder... Git exists, branches exists, we have the right primitives"), and decisions [12.21, 17.1, 17.4, 17.33, 17.56, 17.57 and 17.82](../../process/decisions.md). This is the one place the rules for work lanes are written down.
+Status: accepted, 28 November 2026. Source: [NEU-567](https://linear.app/neuve/issue/NEU-567), the owner's frame for it ("the lanes just gotta be aware of what branch they belong to or what work tree and what folder... Git exists, branches exists, we have the right primitives"), and decisions [12.21, 17.1, 17.4, 17.33, 17.56, 17.57, 17.82 and 17.85](../../process/decisions.md). This is the one place the rules for work lanes are written down.
 
 ## Context
 
@@ -10,12 +10,12 @@ A work lane is a chat's own Git worktree ([12.21](../../process/decisions.md)). 
 
 | Question | Rule |
 | --- | --- |
-| **Where it lives** | `<lanes folder>/<channel id>/<name>`, the host's `catalog.paths(id).lanes`, outside the project checkout. The lanes folder is a setting, below |
+| **Where it lives** | `<lanes folder>/<channel id>/<name>`, the host's `catalog.paths(id).lanes`, outside the project checkout, for every lane the host makes. The lanes folder is a setting, below. A worktree a channel was given lives where it is, and is that channel's lane too ([17.85](../../process/decisions.md)) |
 | **Its branch** | `<channel prefix>/<name>`. The prefix is the channel's first name, kept clear of the project's existing branch namespaces, and can be preceded by a branch prefix set in the settings, below |
-| **What it starts from** | The base it is given. A reviewer's lane starts at the implementer's head, a fork's at its source lane's head, and the first implementer's lane, which holds the plan's branch, at origin's default branch ([17.56](../../process/decisions.md)). Which commit any other lane starts from when it is given none is open: see below |
-| **How it is recognised** | From Git's own worktree list: a worktree whose folder sits directly in the channel's lanes folder. The branch is the one Git lists for it. The cloud move, review and cleanup ask this; nothing infers a lane from a branch name alone |
+| **What it starts from** | The base it is given: a reviewer's lane starts at the implementer's head, and a fork's at its source lane's head. Every other new lane, the plan's branch included, starts from origin's default branch, fetched, or from the project's HEAD where there is no origin ([17.85](../../process/decisions.md)) |
+| **How it is recognised** | From Git's own worktree list: a worktree whose folder sits directly in the channel's lanes folder, or the worktree the channel was given. The branch is the one Git lists for it. The cloud move, review and cleanup ask this; nothing infers a lane from a branch name alone. Codex's Git grants ([17.1](../../process/decisions.md), [17.82](../../process/decisions.md)) apply to any linked worktree Git lists, wherever it lives; they need the branch to have a namespace, because the grant is that namespace's folder and must not be every branch |
 | **How it is pushed** | With plain Git: `git push -u origin <branch>`. The upstream that sets is what the changes view counts unpushed commits against. Nothing rebases or lands a lane for the agent, and nothing merges on the host ([17.57](../../process/decisions.md)) |
-| **How it is removed** | `git worktree remove <path>`, never with force. Git refuses a lane with uncommitted or untracked work, so that lane stays and the refusal is logged. The branch stays until its work is merged, so an archived chat's lane can be restored from it. Archive removes chat lanes; deleting a channel removes all of its lanes the same way. Once a plan's pull request merges, its lanes are removed the same way and each local branch is deleted only while it is at the merged head |
+| **How it is removed** | `git worktree remove <path>`, never with force. Git refuses a lane with uncommitted or untracked work, so that lane stays and the refusal is logged. The branch stays until its work is merged, so an archived chat's lane can be restored from it. Archive removes chat lanes; deleting a channel removes all the lanes the host made the same way. A worktree the channel was given stays the person's. Once a plan's pull request merges, its lanes are removed the same way and each local branch is deleted only while it is at the merged head |
 
 **Both are settings, as in the Claude Code app and T3 Code (owner, 28 November 2026).** The Claude Code app has a branch prefix (default `claude`, giving `claude/<name>`) and a worktree location in its settings. T3 Code has `branchNamePrefix` (default `t3`) and `worktreesDirectory` (empty means its default), and keeps the folders used before so their worktrees are still found (`packages/contracts/src/settings.ts`, `apps/server/src/worktreesDirectory.ts`). Ace keeps both in the settings it already has, the host's `settings.json` that `apps/neuve-host/src/preferences.ts` reads and writes beside the default clone folder:
 
@@ -29,10 +29,6 @@ A setting applies to channels created after it changes. No new settings system i
 `LanesDoc` keeps which chat owns a lane and the base its Diff compares against. The catalog's chat lanes and the build record keep the path and branch they hold. Git is the authority for which worktrees exist and what they have checked out; no wrapper or base tracking sits around it.
 
 **The plan's branch has a worktree for now.** [17.57](../../process/decisions.md) says the plan's branch needs no worktree, because in its design each agent works in an isolate and the host only fast-forwards the plan's ref. Until isolates exist, the plan's branch is the first implementer's lane branch, which has one. The coordinator's reading: 17.57's "needs no worktree" applies once isolates are built.
-
-**Open, for the owner; both stay exactly as they are today until the owner rules:**
-- Where a new lane given no base starts. The lane tool and the first implementer start it from origin's default branch, fetched. Chat lanes, the first lane and other build lanes start from the project's checkout.
-- Whether a channel given an existing worktree outside the lanes folder counts as a lane. That decides whether Codex's Git grants ([17.1](../../process/decisions.md), [17.82](../../process/decisions.md)) apply there. Until then the grants keep their current test: a linked worktree on a namespaced branch.
 
 **Known disagreement, left until compute is built:** the cloud service accepts imported lanes only inside `<project>/.lane/trees` (`services/compute/runner.ts`), so a channel whose lanes live in its lanes folder can't move to a cloud workspace yet. Compute isn't turned on anywhere.
 

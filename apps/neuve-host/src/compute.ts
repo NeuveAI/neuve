@@ -80,11 +80,11 @@ async function output(dir: string, args: GitCommand): Promise<string> {
 
 /** A cloud workspace starts from a fresh clone, so lanes travel only as pushed branches. */
 async function lanes(record: catalog.Listing): Promise<{ ready: Lane[]; unready: Unready[] }> {
-	const { project: root, prefix, id } = record;
-	const found = await workLanes(root, catalog.paths(id).lanes);
+	const { project: root, id } = record;
+	const found = await workLanes(root, catalog.paths(id).lanes, record.lane);
 	if (!found.length) return { ready: [], unready: [] };
 	const pushed = new Map(
-		(await output(root, ["ls-remote", "origin", `refs/heads/${prefix}/*`])).split("\n")
+		(await output(root, ["ls-remote", "--heads", "origin", ...found.flatMap(lane => lane.branch ? [lane.branch] : [])])).split("\n")
 			.filter(Boolean)
 			.map((line) => {
 				const [commit, ref] = line.split("\t");

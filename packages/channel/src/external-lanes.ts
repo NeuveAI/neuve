@@ -43,11 +43,10 @@ async function addWorktree(env: ExecutionEnv, project: string, branch: string, p
 	await git(env, ["worktree", "add", "-b", branch, path, commit], context, { cwd: project });
 }
 
-export async function buildWorktree(place: Place, name: string, context: Context, source?: { branch: string; base: string } | "origin", recorded?: { path: string; base?: string }) {
+export async function buildWorktree(place: Place, name: string, context: Context, review?: { branch: string; base: string }, recorded?: { path: string; base?: string }) {
 	const env = place.env(place.project);
 	const path = `${place.lanes}/${name}`;
 	const branch = `${place.name}/${name}`;
-	const review = typeof source === "object" ? source : undefined;
 	if (recorded && recorded.path !== path) throw new Error("The recorded work lane is outside its host-owned location.");
 	const exists = await env.exists(path, context);
 	if (!exists.ok) throw exists.error;
@@ -70,8 +69,8 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	// An unrecorded branch with no matching worktree is not an interrupted creation we can prove.
 	const collision = await git(env, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`], context, { cwd: place.project });
 	if (collision.split("\n").includes(`refs/heads/${branch}`)) throw new Error(`Branch ${branch} already exists without a recorded worktree; it was not adopted.`);
-	const requested = review ? `refs/heads/${review.branch}` : source === "origin" ? undefined : "HEAD";
-	const { commit } = await select(env, place.project, requested, context);
+	// Without a source, every lane starts where the lane tool's does: origin's default branch.
+	const { commit } = await select(env, place.project, review && `refs/heads/${review.branch}`, context);
 	await addWorktree(env, place.project, branch, path, commit, context);
 	return { path, branch, base: review?.base ?? commit };
 }

@@ -82,6 +82,23 @@ for (const { label, checkout, branch } of [
 	}
 });
 
+test("a chat lane starts from origin's default branch, not the checkout's HEAD", async () => {
+	const run = await setup(), { fixture } = run;
+	const origin = join(fixture.root, "origin.git"), ahead = join(fixture.root, "ahead");
+	git(fixture.root, "clone", "--bare", "-q", fixture.project, origin);
+	git(fixture.root, "clone", "-q", origin, ahead);
+	git(ahead, "commit", "--allow-empty", "-qm", "Advance origin's default branch");
+	git(ahead, "push", "-q", "origin", "HEAD");
+	git(fixture.project, "remote", "add", "origin", origin);
+	const checkout = git(fixture.project, "rev-parse", "HEAD").trim(), remote = git(ahead, "rev-parse", "HEAD").trim();
+	fixture.script(shell("pwd"), fauxAssistantMessage("Done"));
+	await ask(fixture);
+	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
+	expect(await cwd(run)).toBe(lane);
+	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(remote);
+	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkout);
+});
+
 test("pending work resumes in its recorded lane after switching branches", async () => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Placed"));

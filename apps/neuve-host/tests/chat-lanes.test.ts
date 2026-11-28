@@ -55,9 +55,9 @@ function owned(record: catalog.Listing, name = `chat-${ROOT_CONVERSATION_ID}`) {
 
 test("lane preferences choose new worktree locations and branch namespaces without moving old lanes", async () => {
 	const { record, root, lanes, project, home } = await local();
-	const old = await assign(record);
-	const oldPath = join(lanes, old.id, "work");
-	expect(old.lane?.path).toBe(oldPath);
+	const oldPath = join(lanes, record.id, "work");
+	expect(owned(record, "work").path).toBe(oldPath);
+	const old = catalog.read(record.id);
 	expect(old.lanes).toBe(lanes);
 	delete old.lanes;
 	catalog.write(old);
@@ -71,9 +71,9 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	await setLanePreferences({ lanesFolder: custom, branchPrefix: "Agent_ops.1" });
 	await expect(setLanePreferences({ branchPrefix: "bad/prefix" })).rejects.toThrow("Enter a valid Git branch prefix");
 	await expect(setLanePreferences({ branchPrefix: "bad..prefix" })).rejects.toThrow("Enter a valid Git branch prefix");
-	const next = await assign(catalog.create(project, undefined, "fresh"));
+	const next = catalog.create(project, undefined, "fresh");
 	const path = join(custom, next.id, "work");
-	expect(next.lane?.path).toBe(path);
+	expect(owned(next, "work").path).toBe(path);
 	expect(next.prefix).toBe("Agent_ops.1/fresh");
 	const self = catalog.channelSelf(next);
 	expect(self.name).toBe("fresh");
@@ -93,8 +93,8 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	expect(() => catalog.create(project, undefined, "blocked-channel"))
 		.toThrow("The project already has a branch named blocked, so choose a different branch prefix");
 	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
-	const cleared = await assign(catalog.create(project, undefined, "cleared"));
-	expect(cleared.lane?.path).toBe(join(lanes, cleared.id, "work"));
+	const cleared = catalog.create(project, undefined, "cleared");
+	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
 	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("cleared/work");
 	await remove(next.id);
 	expect(existsSync(path)).toBe(false);
@@ -197,6 +197,20 @@ test("a cloud move reports an unpushed work lane in the channel's lanes folder",
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "lane work");
 
 	expect(await unready(record)).toEqual([{ name, path, branch, problem: "not pushed" }]);
+});
+
+test("a cloud move counts the worktree a channel was given, wherever it lives", async () => {
+	const { record, project, root } = await local();
+	const origin = join(root, "origin.git");
+	git(root, "init", "--bare", origin);
+	git(project, "remote", "add", "origin", origin);
+	const name = "given", branch = "person/given-work", path = join(root, "given");
+	git(project, "worktree", "add", "-b", branch, path, "HEAD");
+	const given = await assign(record, { name, path });
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "given work");
+	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
+	git(path, "push", "-u", "origin", branch);
+	expect(await unready(given)).toEqual([]);
 });
 
 test("delete removes clean lanes and keeps dirty work and all branches", async () => {

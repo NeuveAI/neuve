@@ -132,7 +132,10 @@ async function host(
 /** Lane-dependent fixtures opt into Neuve placement after Ace's ordinary create. */
 async function createLane(client: GatewayClient, request: Extract<import("../src/extension-protocol").HostRequest, {op: "create"}>): Promise<ChannelRecord> {
 	const {items, ...plain} = request;
-	const record = await assign(await client.request<ChannelRecord>(plain));
+	const created = await client.request<ChannelRecord>(plain);
+	const path = join(catalog.paths(created.id).lanes, "work");
+	await git(created.project, "worktree", "add", "-q", "-b", `${created.prefix}/work`, path, "HEAD");
+	const record = await assign(created, { name: "work", path });
 	if (items?.length) {
 		const connection = await Connection.open(record.id);
 		try { await connection.request({op: "review-origin-set", items}); }

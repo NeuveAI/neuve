@@ -24,7 +24,7 @@ type ReviewSource = Pick<Worktree, "branch" | "base">;
 export type BuildHost = {
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: ReviewSource | "origin"]
+		| [name: string, source?: ReviewSource]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	pulls?: {
@@ -1301,8 +1301,7 @@ export class Builds {
 		try {
 			let worktree = start.worktree;
 			if (!worktree) {
-				const source = role === "reviewer" ? start.source : first ? "origin" : undefined;
-				worktree = await host.worktree(lane, source);
+				worktree = await host.worktree(lane, role === "reviewer" ? start.source : undefined);
 				const created = worktree;
 				await update((saved, build) => {
 					saved.worktree = created;
