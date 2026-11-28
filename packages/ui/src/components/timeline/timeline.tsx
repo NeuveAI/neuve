@@ -1852,7 +1852,7 @@ function Timeline(input: TimelineProps) {
 					gap={GAP}
 					end={TAIL}
 					itemKey={(i) => rowKey(timeline[i]!)}
-					head={events[0]?.uid}
+					head={input.events[0]?.uid}
 					onRangeChange={setRange}
 					onScrollStart={onScrollStart}
 					onScrollEnd={onScrollEnd}
