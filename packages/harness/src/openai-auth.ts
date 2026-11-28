@@ -677,7 +677,7 @@ const tokenRequest = async (
         ? "refresh-unusable"
         : "token-endpoint",
       `the token endpoint answered HTTP ${response.status}${code === undefined ? "" : ` (${code})`}`,
-      response.status >= 500,
+      response.status >= 500 || response.status === 429,
     );
   }
   return data;

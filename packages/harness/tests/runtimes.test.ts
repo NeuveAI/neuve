@@ -598,6 +598,7 @@ test.each([
     "no-refresh-token",
     "not-signed-in",
   ],
+  ["stays signed in when renewal returns 429", [401], 429, "signed-in"],
   ["stays signed in when renewal returns 500", [401], 500, "signed-in"],
   ["stays signed in when the catalogue returns 500", [500], null, "signed-in"],
   [
@@ -647,6 +648,7 @@ test.each([
       account: account.name,
     } as const;
     const alreadyRefused = storedState === "credential-rejected";
+    const storedCheckedAt = "2026-11-01T12:00:00.000Z";
     const storedSignIn = alreadyRefused
       ? { state: storedState, hint, reason: "expired" }
       : { state: storedState };
@@ -665,7 +667,7 @@ test.each([
               identity: entry?.folderId,
               signIn: storedSignIn,
               limits: [],
-              checkedAt: new Date().toISOString(),
+              checkedAt: storedCheckedAt,
             },
           ],
         }),
@@ -717,8 +719,8 @@ test.each([
                 refresh_token: "renewed-refresh",
               })
             : Response.json(
-                { error: refresh === 500 ? "server_error" : refresh },
-                { status: refresh === 500 ? 500 : 400 },
+                { error: typeof refresh === "string" ? refresh : undefined },
+                { status: typeof refresh === "number" ? refresh : 400 },
               );
         }
         if (
@@ -757,6 +759,7 @@ test.each([
           : check,
       );
       if (alreadyRefused) {
+        expect(result.checkedAt).toBe(storedCheckedAt);
         expect({ signIn: result.signIn, refreshes, catalogueTokens }).toEqual({
           signIn: storedSignIn,
           refreshes: [],

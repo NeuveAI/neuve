@@ -463,9 +463,12 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
                 ({ name }) => name === codex.name,
               ),
             ).pipe(Effect.orElseSucceed(() => undefined));
-            const signIn = stored?.signIn;
-            if (signIn?.state === "credential-rejected")
-              return { signIn, limits: [], checkedAt } satisfies AccountProbe;
+            if (stored?.signIn.state === "credential-rejected")
+              return {
+                signIn: stored.signIn,
+                limits: [],
+                checkedAt: stored.checkedAt,
+              } satisfies AccountProbe;
           }
           const launch = yield* Effect.gen(function* () {
             const signIn = yield* signInFor(codex);
