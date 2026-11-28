@@ -383,6 +383,17 @@ test("deleting a fork whose lane a host without a lanes folder made in the chann
 	}
 });
 
+test("archive keeps a clean lane with a merge in progress that changes no file", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	git(record.project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "empty");
+	git(lane.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "main");
+	expect(git(lane.path, "status", "--porcelain")).toBe("");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+});
+
 test("deleting a forked channel removes the lane the host made for the fork", async () => {
 	const { record, project } = await local();
 	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;

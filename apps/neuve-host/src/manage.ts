@@ -218,6 +218,10 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 		if (!existsSync(path)) continue;
 		try {
 			if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
+			// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop, even with no file changed.
+			for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+				if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
+			}
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 			const visible = ["status.showUntrackedFiles=normal"];
 			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
@@ -257,10 +261,6 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
 			return new Set(result.stdout.split("\0").filter(Boolean));
 		};
-		// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop.
-		for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
-			if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
-		}
 		// A snapshot holds the files on disk, so a file staged at another version would lose it; keep that lane.
 		const staged = await listed(["diff", "--cached", "--name-only", "-z"]);
 		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {
