@@ -9,6 +9,7 @@ import {
 
 import {
 	IconBranch,
+	IconChecklist,
 	IconChevronDown,
 	IconExternal,
 	IconFileDiff,
@@ -28,6 +29,7 @@ import { CreatePrMenu } from "../create-pr-menu";
 import { type GitAction, GitActionButton } from "../git-action";
 import { LoadingSpinner } from "../session-item/session-item-loading";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
+import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
 export type DetailsPullState = "open" | "draft" | "closed" | "merged";
 export type DetailsCheck = Check;
@@ -45,6 +47,15 @@ export type DetailsSubagent = {
 	state: "running" | "waiting" | "done" | "failed" | "stopped";
 	/** Opens where the agent's work is read, such as a build's agent on the work log. */
 	open?: () => void;
+};
+/** One of the channel's approved plans: its branch, its pull request, and its newest Neuve review. */
+export type DetailsPlan = {
+	id: string;
+	title: string;
+	branch?: string;
+	pull?: DetailsPull;
+	/** Units needing a person in the plan's newest finished review, and its batch on the desk. */
+	review?: { humanRequired: number; desk: string | null };
 };
 export type DetailsLink = { url: string; label: string; kind: "issue" | "pull" | "web" };
 export type DetailsFact = { label: string; value: string; title?: string };
@@ -67,6 +78,8 @@ export type SessionDetailsViewProps = {
 	/** `null` once looked up and none exists; absent while unknown or unavailable. */
 	pull?: DetailsPull | null;
 	subagents?: DetailsSubagent[];
+	/** The channel's approved plans, newest first. */
+	plans?: DetailsPlan[];
 	/** The builds' agents, each opening its own work on the work log. */
 	workers?: DetailsSubagent[];
 	links?: DetailsLink[];
@@ -90,7 +103,7 @@ const ROW =
 const ACTIVE = "hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
 
-const PULL_ICONS: Record<DetailsPullState, [Icon, string]> = {
+export const PULL_ICONS: Record<DetailsPullState, [Icon, string]> = {
 	open: [IconPullRequest, "text-success"],
 	draft: [IconPullRequest, "text-muted-foreground"],
 	closed: [IconPullRequestClosed, "text-destructive"],
@@ -333,7 +346,8 @@ function Summary({ text }: { text: string }) {
 	);
 }
 
-function Pull({ pull }: { pull: DetailsPull }) {
+/** A pull request and its checks; under its plan's title, by its number alone. */
+function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) {
 	const [Icon, color] = PULL_ICONS[pull.state];
 	const failed = pull.checks.some((check) => check.state === "failed");
 	// A closed pull request's checks are history; only live ones say anything about the branch.
@@ -344,11 +358,11 @@ function Pull({ pull }: { pull: DetailsPull }) {
 		<>
 			<External
 				href={pull.url}
-				label={`Pull request #${pull.number}, ${pull.state}: ${pull.title}`}
+				label={`Pull request #${pull.number}, ${pull.state}${titled ? `: ${pull.title}` : ""}`}
 			>
 				<Icon className={cn(GLYPH, color)} aria-hidden />
-				<span className="min-w-0 truncate">{pull.title}</span>
-				<span className="shrink-0 text-muted-foreground tabular-nums">#{pull.number}</span>
+				{titled && <span className="min-w-0 truncate">{pull.title}</span>}
+				<span className={cn("shrink-0 tabular-nums", titled && "text-muted-foreground")}>#{pull.number}</span>
 			</External>
 			{summary && (
 				<Checks
@@ -359,6 +373,54 @@ function Pull({ pull }: { pull: DetailsPull }) {
 			)}
 		</>
 	);
+}
+
+/** How many units of a finished review need a person, as the build card and the plans say it. */
+export function needPerson(count: number): string {
+	if (count === 0) return "No units need a person";
+	return count === 1 ? "1 unit needs a person" : `${count} units need a person`;
+}
+
+/** Each plan under its title: its branch, its pull request with its checks, and its review's units. */
+function Plans({ plans }: { plans?: DetailsPlan[] }) {
+	if (!plans?.length) return null;
+	return (
+		<Section title="Plans">
+			{plans.map((plan, index) => (
+				<div key={plan.id} className={cn("flex min-w-0 flex-col gap-1", REVIEW_LANE_COLORS, index > 0 && "mt-2")}>
+					<div className={cn(ROW, "font-medium")} title={plan.title}>
+						<IconChecklist className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
+						<bdi className="min-w-0 truncate">{plan.title}</bdi>
+					</div>
+					{plan.branch && (
+						<div className={ROW} title={plan.branch}>
+							<IconBranch className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
+							<span className="min-w-0 truncate font-mono text-xs">{plan.branch}</span>
+						</div>
+					)}
+					{plan.pull && <Pull pull={plan.pull} titled={false} />}
+					{plan.review && <PlanReview review={plan.review} />}
+				</div>
+			))}
+		</Section>
+	);
+}
+
+function PlanReview({ review }: { review: NonNullable<DetailsPlan["review"]> }) {
+	const count = review.humanRequired;
+	const content = (
+		<>
+			<span className="grid size-4 shrink-0 place-items-center">
+				<LaneGlyph shape={count > 0 ? "required" : "agentic"} />
+			</span>
+			<span className={cn("min-w-0 truncate", count > 0 && "font-medium text-(--review-req-ink)")}>
+				{needPerson(count)}
+			</span>
+		</>
+	);
+	return review.desk
+		? <External href={review.desk} label={`${needPerson(count)}, open review desk`}>{content}</External>
+		: <div className={ROW}>{content}</div>;
 }
 
 /**
@@ -372,6 +434,7 @@ export function SessionDetailsView(
 		branch,
 		pull,
 		subagents,
+		plans,
 		workers,
 		links,
 		facts,
@@ -441,6 +504,7 @@ export function SessionDetailsView(
 			)}
 
 			<Agents title="Subagents" agents={subagents} icons={SUBAGENT_STATE_ICONS} />
+			<Plans plans={plans} />
 			<Agents title="Agents" agents={workers} icons={AGENT_STATE_ICONS} />
 
 			{shown && shown.length > 0 && (
