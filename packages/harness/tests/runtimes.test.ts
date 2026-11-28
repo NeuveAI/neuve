@@ -24,7 +24,8 @@ import {
   type SessionPolicy,
 } from "@neuve/runtime";
 import { makeRuntime } from "@neuve/runtime-codex";
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, Fiber, Layer, type Scope } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { codex } from "../../runtime-codex/tests/codex-fake.ts";
 import { authFilePath, readAuth, writeAuth } from "../src/openai-auth.ts";
 import { piStatusRuntime } from "../src/pi/status-runtime.ts";
@@ -548,9 +549,35 @@ test("Codex uses the named Neuve sign-in and tells the person which account to s
 });
 
 test.each([
+  [
+    "does not renew an already refused sign-in on 401",
+    [401],
+    null,
+    "credential-rejected",
+    "credential-rejected",
+  ],
+  [
+    "accepts a new sign-in on 200 after a stored refusal",
+    [200],
+    null,
+    "signed-in",
+    "credential-rejected",
+  ],
   ["renews after 401 and stays signed in on 200", [401, 200], 200, "signed-in"],
-  ["reports rejection after two 401s", [401, 401], 200, "credential-rejected"],
+  [
+    "renews a previously signed-in account once before reporting rejection",
+    [401, 401],
+    200,
+    "credential-rejected",
+    "signed-in",
+  ],
   ["reports rejection after two 403s", [403, 403], 200, "credential-rejected"],
+  [
+    "reports rejection when a renewed token gets a 403 after a 401",
+    [401, 403],
+    200,
+    "credential-rejected",
+  ],
   [
     "reports rejection when renewal is refused",
     [401],
@@ -572,6 +599,12 @@ test.each([
   ["stays signed in when renewal returns 500", [401], 500, "signed-in"],
   ["stays signed in when the catalogue returns 500", [500], null, "signed-in"],
   [
+    "stays signed in and keeps its models when the catalogue hangs",
+    ["hang"],
+    null,
+    "signed-in",
+  ],
+  [
     "stays signed in when the catalogue is unreachable",
     [null],
     null,
@@ -585,26 +618,60 @@ test.each([
   ],
 ] as const)(
   "Codex's Neuve sign-in probe %s",
-  async (_scenario, statuses, refresh, state) => {
+  async (_scenario, statuses, refresh, state, storedState = undefined) => {
     const home = folder();
-    const directory = join(AccountStore.neuveFolder(home), "sign-in");
-    AccountStore.privateDirectory(home, directory);
+    const account = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(AccountStore.make(home), (store) =>
+          store.add("chatgpt", "work", "codex"),
+        ),
+      ),
+    );
+    const { credential } = account;
+    if (credential.kind !== "neuve-sign-in" || credential.folder === undefined)
+      throw new Error("missing sign-in folder for the test account");
+    const directory = credential.folder;
     const probeIssuer = "https://codex-probe-issuer.invalid";
-    const account = Account.parse({
-      name: "work",
-      kind: "chatgpt-subscription",
-      runtime: "codex",
-      credential: { kind: "neuve-sign-in", folder: directory },
-    });
+    if (storedState !== undefined) {
+      const entry = AccountStore.readAccounts(home).find(
+        ({ account: stored }) => stored.name === account.name,
+      );
+      writeFileSync(
+        AccountStore.statusesPath(home),
+        JSON.stringify({
+          version: 1,
+          accounts: [
+            {
+              name: account.name,
+              kind: account.kind,
+              identity: entry?.folderId,
+              signIn: { state: storedState },
+              limits: [],
+              checkedAt: new Date().toISOString(),
+            },
+          ],
+        }),
+        { mode: 0o600 },
+      );
+      expect(
+        AccountStore.readStatuses(home).find(({ name }) => name === account.name)
+          ?.signIn.state,
+      ).toBe(storedState);
+    }
     fakeSignIn(
       directory,
       undefined,
       probeIssuer,
       refresh !== "no-refresh-token",
     );
+    const hanging = statuses[0] === "hang";
+    const modelRows = hanging
+      ? [{ id: "gpt-test", displayName: "Test model" }]
+      : [];
     const fake = codex((message) =>
-      message.method === "model/list" ? { data: [] } : undefined,
+      message.method === "model/list" ? { data: modelRows } : undefined,
     );
+    const catalogueStarted = Promise.withResolvers<void>();
     const catalogueTokens: (string | null)[] = [];
     const refreshes: (string | null)[] = [];
     const fetcher = spyOn(globalThis, "fetch").mockImplementation(
@@ -640,6 +707,10 @@ test.each([
         ) {
           const status = statuses[catalogueTokens.length];
           catalogueTokens.push(new Headers(init?.headers).get("authorization"));
+          if (status === "hang") {
+            catalogueStarted.resolve();
+            return new Promise<Response>(() => {});
+          }
           if (status == null) throw new Error("catalogue unreachable");
           return Response.json({ models: [] }, { status });
         }
@@ -647,15 +718,28 @@ test.each([
       },
     );
     try {
+      const check = makeRuntime({
+        ...codexRuntimeOptions(home, ["/neuve"]),
+        environment: { PATH: "" },
+        programPath: () => process.execPath,
+      }).pipe(
+        Effect.flatMap((runtime) => runtime.probe(account)),
+        Effect.provide(fake.layer),
+      );
       const result = await Effect.runPromise(
-        makeRuntime({
-          ...codexRuntimeOptions(home, ["/neuve"]),
-          environment: { PATH: "" },
-          programPath: () => process.execPath,
-        }).pipe(
-          Effect.flatMap((runtime) => runtime.probe(account)),
-          Effect.provide(fake.layer),
-        ),
+        hanging
+          ? Effect.gen(function* () {
+              const checking = yield* Effect.forkChild(check);
+              yield* Effect.promise(() => catalogueStarted.promise);
+              yield* TestClock.adjust("25 seconds");
+              return yield* Fiber.join(checking);
+            }).pipe(Effect.provide(TestClock.layer()))
+          : check,
+      );
+      expect(refreshes).toEqual(
+        refresh === null || refresh === "no-refresh-token"
+          ? []
+          : ["fake-refresh-secret"],
       );
       if (state === "signed-in") {
         expect(result.signIn).toEqual({
@@ -674,16 +758,13 @@ test.each([
           ...(state === "credential-rejected" ? { reason: "other" } : {}),
         });
       }
-      expect(result.models).toEqual([]);
+      expect(result.models?.map(({ id }) => id)).toEqual(
+        hanging ? ["gpt-test"] : [],
+      );
       expect(catalogueTokens).toEqual(
         statuses.length === 1
           ? ["Bearer fake-access-secret"]
           : ["Bearer fake-access-secret", "Bearer renewed-access"],
-      );
-      expect(refreshes).toEqual(
-        refresh === null || refresh === "no-refresh-token"
-          ? []
-          : ["fake-refresh-secret"],
       );
       if (statuses.length === 2)
         expect(readAuth(directory)?.session?.accessToken).toBe(

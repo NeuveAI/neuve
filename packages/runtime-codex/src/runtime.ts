@@ -10,6 +10,7 @@ import {
   type Account,
   type AccountName,
   type AccountProbe,
+  type AccountRejected,
   type RuntimeError,
   type RuntimeModel,
   type RuntimeShape,
@@ -65,7 +66,10 @@ export interface CodexRuntimeConfig {
           account: NeuveAccount,
           rejected?: string,
         ) => ReturnType<CodexSignInCheck>;
-        readonly catalogueRejects: (token: string) => Effect.Effect<boolean>;
+        readonly checkCatalogue: (
+          account: NeuveAccount,
+          token: string,
+        ) => Effect.Effect<void, AccountRejected>;
         readonly readEmail?: (account: NeuveAccount) => string | undefined;
         readonly signOut: (
           account: NeuveAccount,
@@ -524,32 +528,33 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
                           state: "signed-in",
                           ...(email === undefined ? {} : { email }),
                         };
-                } else if (
-                  neuveSignIn !== undefined &&
-                  token !== undefined &&
-                  (yield* neuveSignIn.catalogueRejects(token))
-                ) {
-                  const renewed = yield* neuveSignIn
-                    .checkSignIn(codex, token)
-                    .pipe(Effect.result);
-                  if (renewed._tag === "Failure") {
-                    if (
-                      renewed.failure._tag === "AccountRejected" ||
-                      renewed.failure._tag === "SignInRequired"
-                    )
-                      signIn = signInFailure(renewed.failure);
-                  } else if (
-                    yield* neuveSignIn.catalogueRejects(renewed.success)
+                } else if (neuveSignIn !== undefined && token !== undefined) {
+                  const checkToken = (token: string) =>
+                    neuveSignIn.checkCatalogue(codex, token);
+                  const checked = yield* checkToken(token).pipe(
+                    Effect.catchTag("AccountRejected", (rejected) =>
+                      Effect.gen(function* () {
+                        const alreadyRefused = yield* Effect.try(() =>
+                          AccountStore.readStatuses(home).some(
+                            (status) =>
+                              status.name === codex.name &&
+                              status.signIn.state === "credential-rejected",
+                          ),
+                        ).pipe(Effect.orElseSucceed(() => false));
+                        if (alreadyRefused) return yield* rejected;
+                        return yield* neuveSignIn
+                          .checkSignIn(codex, token)
+                          .pipe(Effect.flatMap(checkToken));
+                      }),
+                    ),
+                    Effect.result,
+                  );
+                  if (
+                    checked._tag === "Failure" &&
+                    (checked.failure._tag === "AccountRejected" ||
+                      checked.failure._tag === "SignInRequired")
                   )
-                    signIn = {
-                      state: "credential-rejected",
-                      hint: {
-                        kind: "command",
-                        command: "neuve auth login",
-                        account: codex.name,
-                      },
-                      reason: "other",
-                    };
+                    signIn = signInFailure(checked.failure);
                 }
                 const models = yield* modelsOf(connection).pipe(Effect.option);
                 const limits = onNeuveSignIn

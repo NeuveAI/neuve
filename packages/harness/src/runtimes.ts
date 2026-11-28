@@ -67,6 +67,12 @@ export interface HarnessRuntimesOptions<E, R> extends PiStatusRuntimeOptions {
   readonly codex?: CodexRuntimeConfig | false;
 }
 
+const neuveSignInHint = (account: AccountName) =>
+  ({ kind: "command", command: "neuve auth login", account }) as const;
+
+const rejectAccount = (account: AccountName, reason: AccountRejected["reason"]) =>
+  new AccountRejected({ account, hint: neuveSignInHint(account), reason });
+
 export const codexRuntimeOptions = (
   home = homedir(),
   command: ReadonlyArray<string> = [],
@@ -75,13 +81,8 @@ export const codexRuntimeOptions = (
   programPath: () => AccountStore.programPath(home),
   neuveSignIn: {
     command,
-    checkSignIn: ({ name: account, credential }, rejected) => {
-      const hint = {
-        kind: "command",
-        command: "neuve auth login",
-        account,
-      } as const;
-      return Effect.tryPromise({
+    checkSignIn: ({ name: account, credential }, rejected) =>
+      Effect.tryPromise({
         try: async (signal) =>
           (
             await accessToken(
@@ -95,13 +96,12 @@ export const codexRuntimeOptions = (
           if (error instanceof OpenAiAuthError) {
             switch (error.code) {
               case "signed-out":
-                return new SignInRequired({ account, hint });
-              case "access-expired":
-                return new AccountRejected({
+                return new SignInRequired({
                   account,
-                  hint,
-                  reason: "expired",
+                  hint: neuveSignInHint(account),
                 });
+              case "access-expired":
+                return rejectAccount(account, "expired");
               case "refresh-unusable":
               case "plan-usage-not-granted":
               case "access-denied":
@@ -109,7 +109,7 @@ export const codexRuntimeOptions = (
               case "invalid-id-token":
               case "token-endpoint":
                 if (error.code === "token-endpoint" && error.transient) break;
-                return new AccountRejected({ account, hint, reason: "other" });
+                return rejectAccount(account, "other");
             }
           }
           const fix = signInFileFix(error);
@@ -117,16 +117,19 @@ export const codexRuntimeOptions = (
             ? new TurnFailed({ account, reason: "provider-unavailable" })
             : new CodexSignInFileError(account, fix);
         }),
-      );
-    },
-    catalogueRejects: (token) =>
+      ),
+    checkCatalogue: ({ name: account }, token) =>
       fetchModelCatalogue(token, {
         baseUrl: OPENAI_BASE_URL,
         fetch: globalThis.fetch,
       }).pipe(
-        Effect.match({
-          onFailure: () => false,
-          onSuccess: ({ status }) => status === 401 || status === 403,
+        Effect.timeout("10 seconds"),
+        Effect.matchEffect({
+          onFailure: () => Effect.void,
+          onSuccess: ({ status }) =>
+            status === 401 || status === 403
+              ? Effect.fail(rejectAccount(account, "other"))
+              : Effect.void,
         }),
       ),
     readEmail: ({ credential }) => {
