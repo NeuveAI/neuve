@@ -210,8 +210,7 @@ async function disposeLanes(record: catalog.Listing): Promise<void> {
 		return [];
 	});
 	for (const { name, path, branch } of lanes) {
-		// A worktree the channel was given is the person's, never the host's to remove.
-		if (record.lane?.path === path || !existsSync(path)) continue;
+		if (!existsSync(path)) continue;
 		try {
 			if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
@@ -250,6 +249,11 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 		await run(path, ["read-tree", "HEAD"], [], index);
 		await run(path, ["add", "-A"], [], index);
 		const tree = await run(path, ["write-tree"], [], index);
+		// A nested repository or submodule is only a pointer in a commit; its own files and history
+		// would be lost, so such a lane is kept for Git's own removal check, as before.
+		for (const treeish of [tree, "HEAD"]) {
+			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
+		}
 		const commit = await run(path, ["commit-tree", tree, "-p", "HEAD", "-m", `Snapshot of ${branch} before its lane was removed`],
 			["user.name=Neuve", "user.email=neuve@localhost"]);
 		const ref = `refs/neuve/snapshots/${branch}`;

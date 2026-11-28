@@ -92,7 +92,7 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	await setLanePreferences({ branchPrefix: "blocked" });
 	git(project, "branch", "blocked");
 	expect(() => catalog.create(project, undefined, "blocked-channel"))
-		.toThrow("The project already has a branch with that name, so choose a different branch prefix.");
+		.toThrow('The project already has a branch named like the branch prefix "blocked". Choose a different branch prefix for new channels in Settings.');
 	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
 	const cleared = catalog.create(project, undefined, "cleared");
 	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
@@ -110,7 +110,11 @@ test("a branch prefix cannot reuse an existing channel's branch namespace", asyn
 	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
 	expect(lanePreferences().branchPrefix).toBe("neuve");
 	saveLanePreferences({ branchPrefix: "cleanup" });
-	expect(() => catalog.create(project, undefined, "fresh")).toThrow(refusal);
+	expect(() => catalog.create(project, undefined, "fresh")).toThrow('The branch prefix "cleanup" is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+	// The default the person never chose is refused the same way, with the same way out.
+	saveLanePreferences({ branchPrefix: "" });
+	catalog.write({ ...catalog.read(record.id), prefix: "neuve" });
+	expect(() => catalog.create(project, undefined, "another")).toThrow('The branch prefix "neuve" is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
 });
 
 test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
@@ -280,6 +284,30 @@ for (const reason of ["a snapshot that can't be saved", "locked", "locked with u
 	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
 	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");
 	expect(git(record.project, "show-ref", "--verify", `refs/heads/${lane.branch}`)).toContain(lane.base);
+});
+
+test("archive keeps a lane holding a nested repository, whose files a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	const nested = join(lane.path, "vendor");
+	await mkdir(nested);
+	git(nested, "init", "-q");
+	await writeFile(join(nested, "s.txt"), "nested work");
+	git(nested, "add", "s.txt");
+	git(nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "nested");
+	await archive(record.id, true);
+	expect(await readFile(join(nested, "s.txt"), "utf8")).toBe("nested work");
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test("deleting a forked channel removes the lane the host made for the fork", async () => {
+	const { record, project } = await local();
+	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;
+	git(project, "worktree", "add", "-b", branch, path, "HEAD");
+	catalog.write({ ...catalog.read(record.id), lane: { name: "work", path, base: git(project, "rev-parse", "HEAD") } });
+	await remove(record.id);
+	expect(existsSync(path)).toBe(false);
+	expect(git(project, "rev-parse", `refs/heads/${branch}`)).toBeTruthy();
 });
 
 test("a caller-supplied explicit chat-* worktree is not host disposal authority", async () => {

@@ -67,7 +67,8 @@ export async function buildWorktree(place: Place, name: string, context: Context
 		// Work saved when the lane was removed comes back uncommitted, as it was.
 		const ref = `refs/neuve/snapshots/${branch}`;
 		const snapshot = (await git(env, ["for-each-ref", "--format=%(objectname)", ref], context, { cwd: place.project })).trim();
-		if (snapshot) {
+		// Only onto the commit it was saved from: a branch that moved on would have its newer commits undone.
+		if (snapshot && (await git(env, ["rev-parse", "--verify", `${snapshot}^`], context, { cwd: place.project })).trim() === base) {
 			await git(env, ["restore", `--source=${snapshot}`, "--worktree", "--", "."], context, { cwd: path });
 			await git(env, ["update-ref", "-d", ref, snapshot], context, { cwd: place.project });
 		}

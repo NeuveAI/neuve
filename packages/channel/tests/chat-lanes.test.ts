@@ -146,6 +146,32 @@ test("a lane the agent started comes back after archive, with the work saved in 
 	expect(git(fixture.project, "for-each-ref", "refs/neuve/snapshots/").trim()).toBe("");
 });
 
+test("a snapshot isn't restored onto a branch that moved on, and stays for the person", async () => {
+	const run = await setup(), { fixture } = run;
+	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "start", name: "draft" }, { id: "start-draft" }), { stopReason: "toolUse" }), fauxAssistantMessage("Started"));
+	await ask(fixture);
+	const path = join(fixture.lanes, "draft");
+	await writeFile(join(path, "README.md"), "edited\n");
+	const index = join(fixture.root, "snapshot-index");
+	const withIndex = (...args: string[]) => {
+		const result = Bun.spawnSync(["git", "-C", path, ...args], { env: { ...process.env, GIT_INDEX_FILE: index } });
+		if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+		return result.stdout.toString().trim();
+	};
+	withIndex("read-tree", "HEAD"); withIndex("add", "-A");
+	const snapshot = git(path, "commit-tree", withIndex("write-tree"), "-p", "HEAD", "-m", "snapshot").trim();
+	git(fixture.project, "update-ref", "refs/neuve/snapshots/one/draft", snapshot);
+	git(fixture.project, "worktree", "remove", "--force", path);
+	// The branch moves on elsewhere after the lane was removed.
+	const newer = git(fixture.project, "commit-tree", "refs/heads/one/draft^{tree}", "-p", "refs/heads/one/draft", "-m", "newer work").trim();
+	git(fixture.project, "update-ref", "refs/heads/one/draft", newer);
+	fixture.script(fauxAssistantMessage("Back"));
+	await ask(fixture);
+	expect(git(path, "rev-parse", "HEAD").trim()).toBe(newer);
+	expect(git(path, "status", "--porcelain").trim()).toBe("");
+	expect(git(fixture.project, "rev-parse", "refs/neuve/snapshots/one/draft").trim()).toBe(snapshot);
+});
+
 test("pending work resumes in its recorded lane after switching branches", async () => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Placed"));
