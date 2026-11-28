@@ -475,7 +475,13 @@ export async function fixture(
   };
   const extension = chatRuntimeExtension(bridge, layer.owns, options.approvals);
   const pi = createRegistry();
-  if (options.plugins) pi.install(planModeExtension(async () => false));
+  if (options.plugins)
+    pi.install(
+      planModeExtension(
+        async () => false,
+        async () => false,
+      ),
+    );
   const executed: number[] = [];
   let conversation: Conversation;
   pi.install(

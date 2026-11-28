@@ -12,7 +12,7 @@ import {
 	type Harness,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { AGENT_MESSAGE_TOOL, AGENT_MODEL_TOOL, PLAN_COMMENT_TOOL, PLAN_TOOL, type ChatMode } from "./protocol";
+import { AGENT_MESSAGE_TOOL, AGENT_MODEL_TOOL, PLAN_COMMENT_TOOL, PLAN_ENTER_TOOL, PLAN_REQUEST_PREFIX, PLAN_TOOL, type ChatMode } from "./protocol";
 import { ATTENDED_SECTION } from "./approvals";
 
 export type PlanExit = { plan: string; hash: string };
@@ -20,6 +20,8 @@ export type ModeTransition = { chat: ConversationId; previous: ChatMode; mode: C
 
 export const ChatModesDoc = defineDoc<{
 	chats: Record<string, ChatMode>;
+	pendingEntries?: Record<string, true | string>;
+	entered?: Record<string, string[]>;
 	pendingExits?: Record<string, PlanExit>;
 }>({
 	kind: "neuve.chat-modes",
@@ -117,12 +119,36 @@ export async function reconcilePlanExit(tx: Tx, chat: ConversationId): Promise<M
 	return { chat, previous: "plan", mode: "ace", approval: { ...approval } };
 }
 
+export async function reconcilePlanEntry(tx: Tx, chat: ConversationId) {
+	const doc = await tx.doc(ChatModesDoc);
+	const entries = doc.pendingEntries;
+	const pending = entries?.[chat];
+	if (!entries || !pending) return;
+	if (pending !== true) {
+		if (doc.chats[chat] === "plan") return { requestId: pending };
+		delete entries[chat];
+		return;
+	}
+	if (!await checkIdle(tx, chat, doc.chats)) return;
+	if (doc.chats[chat] === "plan") {
+		delete entries[chat];
+		return;
+	}
+	await setChatMode(tx, chat, "plan");
+	const requestId = `${PLAN_REQUEST_PREFIX}${crypto.randomUUID()}`;
+	entries[chat] = requestId;
+	doc.entered ??= {};
+	doc.entered[chat] = [...(doc.entered[chat] ?? []), requestId];
+	return { requestId, mode: "plan" } as const;
+}
+
 // The bridge strips marked tool offers from the transcript. A true value denotes Plan mode.
 const planningRequest = Symbol.for("neuve.chat.plan-request");
 const sandboxPluginTools = Symbol.for("neuve.chat.sandbox-plugin-tools");
 const nativePluginServers = Symbol.for("neuve.chat.native-plugin-servers");
 const deferredPluginTools = Symbol.for("neuve.chat.deferred-plugin-tools");
 const requestMode = "neuve.chat.request-mode";
+const planEntryAllowed = "neuve.chat.plan-entry-allowed";
 
 export type PluginOffers = {
 	httpTools(): ReadonlySet<string>;
@@ -137,10 +163,11 @@ export function planModeModels(
 	plugins?: PluginOffers,
 ): Models {
 	const streamSimple: Models["streamSimple"] = (model, request, options) => {
-		const decision = request.messages.findLast(message =>
+		const decision = request.messages.findLast((message): message is SystemMessage =>
 			message.role === "system" && message.sections?.[requestMode] !== undefined);
-		const mode = decision?.role === "system" && decision.sections?.[requestMode];
+		const mode = decision?.sections?.[requestMode];
 		if (mode !== "ace" && mode !== "plan") throw new Error("Pi's model request is missing the chat mode.");
+		const canEnter = decision?.sections?.[planEntryAllowed] === "true";
 		const keepAttendance = receivesAttendance(model.provider);
 		const attendance = request.messages.findLast(message =>
 			message.role === "system" && Object.hasOwn(message.sections ?? {}, ATTENDED_SECTION));
@@ -149,7 +176,8 @@ export function planModeModels(
 			keepAttendance || message.role !== "system" || !Object.hasOwn(message.sections ?? {}, ATTENDED_SECTION)
 		)).map(message =>
 			mode === "ace" && message.role === "system" && message.toolsAdded
-				? { ...message, toolsAdded: message.toolsAdded.filter(tool => tool.name !== PLAN_COMMENT_TOOL && tool.name !== PLAN_TOOL) }
+				? { ...message, toolsAdded: message.toolsAdded.filter(tool =>
+					tool.name !== PLAN_COMMENT_TOOL && tool.name !== PLAN_TOOL && (canEnter || tool.name !== PLAN_ENTER_TOOL)) }
 				: message);
 		if (mode === "plan" || ((attended || keepAttendance) && plugins?.nativeTool)) {
 			// Add the marker after all request hooks, which may copy the transcript.
@@ -198,7 +226,7 @@ export function planModeModels(
 	});
 }
 
-export function planModeExtension(planning: IsPlanning) {
+export function planModeExtension(planning: IsPlanning, canEnterPlan: IsPlanning) {
 	return defineExtension({
 		name: "neuve-chat-mode",
 		hooks: [hook(GenerationTask, {
@@ -206,7 +234,10 @@ export function planModeExtension(planning: IsPlanning) {
 				const mode = await planning(api.conversationId, context) ? "plan" : "ace";
 				const decision: SystemMessage = {
 					role: "system", content: "", timestamp: messages.at(-1)?.timestamp ?? 0,
-					sections: { [requestMode]: mode },
+					sections: {
+						[requestMode]: mode,
+						[planEntryAllowed]: String(mode === "ace" && await canEnterPlan(api.conversationId, context)),
+					},
 				};
 				return { messages: [...messages, decision] };
 			},

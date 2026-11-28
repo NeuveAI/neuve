@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { EffortSchema } from "@ace/channel/parse";
-import type { ChannelInfo, ChatId, Event, ModelRef, Request } from "@ace/channel/protocol";
+import { PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type ModelRef, type Request } from "@ace/channel/protocol";
 
 import { appUrl, token } from "./auth";
 import { backup, restore } from "./backup";
@@ -75,6 +75,8 @@ const USAGE = `ace — channels on this host
                                                  is one the model lists, kept for the chat's later runs
   ace watch <channel> [--chat <id>] [--plans] [--builds]
   ace answer <channel> [--chat <id>] <text…>     answer the chat's waiting question in writing
+  ace answer <channel> [--chat <id>] --choice <number> <call>
+                                                select an option on the displayed question
   ace plan <channel> [--chat <id>] <plan> [--json]
   ace chat <channel> [--model <provider/id>]     open another chat
   ace stop <channel> [--chat <id>]               stop the chat's current run
@@ -128,6 +130,7 @@ const OPTIONS = {
 	port: { type: "string" },
 	all: { type: "boolean" },
 	plans: { type: "boolean" },
+	choice: { type: "string" },
 	builds: { type: "boolean" },
 	team: { type: "boolean" },
 	detach: { type: "boolean" },
@@ -206,18 +209,21 @@ function render(event: Event, info: ChannelInfo) {
 		}
 		case "tool": {
 			if (event.unrun) return console.log(dim(`${tag}  → ${event.name} (not run)`));
-			if (event.name !== "question") {
+			if (!QUESTION_TOOLS.has(event.name)) {
 				return console.log(dim(`${tag}  → ${event.name} ${clip(JSON.stringify(event.args), 100)}`));
 			}
-			const { questions } = event.args as {
+			const planEntry = event.name === PLAN_ENTER_TOOL;
+			const questions = planEntry ? PLAN_ENTER_QUESTIONS : (event.args as {
 				questions: { question: string; options: { label: string }[] }[];
-			};
+			}).questions;
 			for (const item of questions) {
 				console.log(`${tag}  ? ${item.question}`);
-				console.log(dim(`${tag}    ${item.options.map((option) => option.label).join(" · ")}`));
+				const options = item.options.map(({ label }, index) => planEntry ? `${index + 1}. ${label}` : label);
+				console.log(dim(`${tag}    ${options.join(" · ")}`));
 			}
 			const flag = event.chat === 1 ? "" : ` --chat ${event.chat}`;
-			return console.log(dim(`${tag}  (answer with: ace answer ${info.name}${flag} <text…>)`));
+			const answer = planEntry ? `--choice <number> ${event.call}` : "<text…>";
+			return console.log(dim(`${tag}  (answer with: ace answer ${info.name}${flag} ${answer})`));
 		}
 		case "result":
 			return console.log(dim(`${tag}  ${event.error ? "✗" : "←"} ${clip(event.text, 100)}`));
@@ -755,10 +761,21 @@ async function main() {
 					if (status === "unanswered" || unanswered) process.exit(1);
 					return;
 				}
-				case "answer":
-					if (!text) throw new Error("Nothing to answer");
-					await session.request({ op: "answer", chat: chat(), author: catalog.user, text });
+				case "answer": {
+					const target = { op: "answer", chat: chat(), author: catalog.user } as const;
+					if (flags.choice === undefined) {
+						if (!text) throw new Error("Nothing to answer");
+						await session.request({ ...target, text });
+					} else {
+						const choice = Number(flags.choice);
+						const [call] = rest;
+						if (!Number.isSafeInteger(choice) || choice < 1 || !call || rest.length !== 1) {
+							throw new Error("Give a positive option number and the call shown by ace watch.");
+						}
+						await session.request({ ...target, call, answers: [{ choices: [choice - 1] }] });
+					}
 					return console.log(`Answered the question in ${name}.`);
+				}
 				case "plan": {
 					const [plan] = rest;
 					if (!plan || rest.length !== 1) throw new Error("Give the plan shown by ace watch --plans.");

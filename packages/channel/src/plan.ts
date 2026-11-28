@@ -4,7 +4,8 @@ import { defineDoc, defineExtension, defineTool, LiveDoc, type ConversationId, t
 import type { Admission } from "./extensions";
 import type { Log } from "./log";
 import { ChatModesDoc, type IsPlanning } from "./plan-mode";
-import { PLAN_TOOL, type Plan, type PlanComment } from "./protocol";
+import { PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, PLAN_TOOL, type Plan, type PlanComment } from "./protocol";
+import type { Questions } from "./questions";
 
 declare const crypto: {
 	randomUUID(): string;
@@ -119,7 +120,7 @@ export class Plans {
 		return approved;
 	}
 
-	extension(planning: IsPlanning, serialize: Admission["serialize"], log: Log) {
+	extension(planning: IsPlanning, canEnterPlan: IsPlanning, ask: Questions["ask"], serialize: Admission["serialize"], log: Log) {
 		const files = this.files;
 		if (!files) return;
 		return defineExtension({
@@ -174,6 +175,38 @@ export class Plans {
 						log("info", "plan.written", { chat });
 						return { content: [{ type: "text", text: `Plan ready for approval.\n\n${markdown}` }], control: { terminate: true } };
 					});
+				},
+			}), defineTool({
+				name: PLAN_ENTER_TOOL,
+				description: "Offer to switch this chat to Plan mode when the person asks for a plan; Ace asks them and switches only if they agree.",
+				replay: "safe",
+				parameters: Type.Object({}, { additionalProperties: false }),
+				async execute(_, api, context) {
+					const chat = api.conversationId;
+					if (await planning(chat, context)) {
+						return { isError: true, content: [{ type: "text", text: "This chat is already in Plan mode." }] };
+					}
+					if ((await api.snapshot(LiveDoc, chat, context))?.tools?.length !== 1) {
+						return { isError: true, content: [{ type: "text", text: "Call plan_enter on its own to end the turn." }] };
+					}
+					if (!await canEnterPlan(chat, context)) {
+						return { isError: true, content: [{ type: "text", text: "Plan mode can only be offered in the person's own chat." }] };
+					}
+					const questions = PLAN_ENTER_QUESTIONS.map(item => ({ ...item, options: [...item.options] }));
+					const reply = await ask(questions, api, context);
+					const answer = "answers" in reply ? reply.answers[0] : undefined;
+					if (!answer || !("choices" in answer) || answer.choices[0] !== "Yes") {
+						return {
+							content: [{ type: "text", text: "The person kept this chat as it is." }],
+							details: { keptChatMode: true },
+						};
+					}
+					await api.commit(async tx => {
+						const modes = await tx.doc(ChatModesDoc);
+						modes.pendingEntries ??= {};
+						modes.pendingEntries[chat] = true;
+					}, context);
+					return { content: [{ type: "text", text: "Plan mode will start after this turn." }], control: { terminate: true } };
 				},
 			})],
 		});
