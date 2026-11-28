@@ -156,7 +156,6 @@ export function buildView(
 			? {
 				pull: {
 					number: pull.number,
-					title: pull.title,
 					url: pull.url,
 					state: pull.state,
 					checks: pull.checks,

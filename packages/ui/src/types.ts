@@ -359,7 +359,6 @@ export type BuildCardView = {
 	/** The plan's pull request, as the host's reader last saw it. */
 	pull?: {
 		number: number;
-		title: string;
 		url: string;
 		state: "open" | "draft" | "closed" | "merged";
 		checks: { name: string; url?: string; state: "pending" | "passed" | "failed" | "skipped" }[];

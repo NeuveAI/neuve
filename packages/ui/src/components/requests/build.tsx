@@ -67,7 +67,7 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 	return CARD.border * 2 + head + rows;
 }
 
-/** The plan's pull request on one line: its state, title and number, then its checks or conflicts. */
+/** The plan's pull request on one line: its state and number, then its checks or conflicts. */
 function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 	const [Icon, color] = PULL_ICONS[pull.state];
 	const live = pull.state === "open" || pull.state === "draft";
@@ -79,13 +79,12 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 			target="_blank"
 			rel="noopener noreferrer"
 			title={pull.url}
-			aria-label={`Pull request #${pull.number}, ${pull.state}: ${pull.title}`}
+			aria-label={`Pull request #${pull.number}, ${pull.state}`}
 			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md squircle px-1 text-xs outline-none hover:bg-muted/60 focus-visible:bg-muted/60"
 			style={{ blockSize: ROW }}
 		>
 			<Icon className={cn("size-4 shrink-0", color)} aria-hidden />
-			<bdi className="min-w-0 truncate">{pull.title}</bdi>
-			<span className="shrink-0 text-muted-foreground tabular-nums">#{pull.number}</span>
+			<span className="shrink-0 tabular-nums">#{pull.number}</span>
 			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
 				{live && pull.conflicts
 					? <span className="text-destructive">Conflicts with its base</span>

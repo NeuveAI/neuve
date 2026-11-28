@@ -346,7 +346,8 @@ function Summary({ text }: { text: string }) {
 	);
 }
 
-function Pull({ pull }: { pull: DetailsPull }) {
+/** A pull request and its checks; under its plan's title, by its number alone. */
+function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) {
 	const [Icon, color] = PULL_ICONS[pull.state];
 	const failed = pull.checks.some((check) => check.state === "failed");
 	// A closed pull request's checks are history; only live ones say anything about the branch.
@@ -357,11 +358,11 @@ function Pull({ pull }: { pull: DetailsPull }) {
 		<>
 			<External
 				href={pull.url}
-				label={`Pull request #${pull.number}, ${pull.state}: ${pull.title}`}
+				label={`Pull request #${pull.number}, ${pull.state}${titled ? `: ${pull.title}` : ""}`}
 			>
 				<Icon className={cn(GLYPH, color)} aria-hidden />
-				<span className="min-w-0 truncate">{pull.title}</span>
-				<span className="shrink-0 text-muted-foreground tabular-nums">#{pull.number}</span>
+				{titled && <span className="min-w-0 truncate">{pull.title}</span>}
+				<span className={cn("shrink-0 tabular-nums", titled && "text-muted-foreground")}>#{pull.number}</span>
 			</External>
 			{summary && (
 				<Checks
@@ -397,7 +398,7 @@ function Plans({ plans }: { plans?: DetailsPlan[] }) {
 							<span className="min-w-0 truncate font-mono text-xs">{plan.branch}</span>
 						</div>
 					)}
-					{plan.pull && <Pull pull={plan.pull} />}
+					{plan.pull && <Pull pull={plan.pull} titled={false} />}
 					{plan.review && <PlanReview review={plan.review} />}
 				</div>
 			))}
