@@ -338,6 +338,14 @@ function ScrollView(
 		prevFrame.current = frame;
 		let above = headShown.current !== head;
 		headShown.current = head;
+		let shift = arrived(above, prev, frame);
+		if (shift) {
+			// Items that arrived above take the lower numbers, and every shown item keeps its container,
+			// so what it holds on screen, such as a selection, stays.
+			cache.current = new Map([...cache.current].map(([i, node]) => [i + shift, node]));
+			range.current = { start: range.current.start + shift, end: range.current.end + shift };
+			setVisible(range.current);
+		}
 
 		let target = pending.current;
 		if (target !== null && jump(target, false)) {
@@ -382,14 +390,21 @@ function ScrollView(
 		>
 			<div ref={canvas} className="relative" style={{ height: frame.total }} />
 			{Array.from({ length: visible.end - visible.start }, (_, i) => {
-				let idx = visible.start + i;
+				// Until the layout effect renumbers the containers, items that arrived above shift the rest.
+				let shift = arrived(headShown.current !== head, prevFrame.current, frame);
+				let idx = visible.start + shift + i;
 				if (!frame.items[idx]) return null;
-				let container = cache.current.get(idx);
+				let container = cache.current.get(idx - shift);
 				if (!container) return null;
-				return createPortal(children(idx, width), container, String(idx));
+				return createPortal(children(idx, width), container, itemKey?.(idx) ?? `#${idx}`);
 			})}
 		</div>
 	);
+}
+
+/** How many items arrived above everything shown between two frames. */
+function arrived(above: boolean, prev: scroll.Frame, next: scroll.Frame): number {
+	return above && prev !== next && prev.items.length ? Math.max(0, next.items.length - prev.items.length) : 0;
 }
 
 export { ScrollView };
