@@ -89,9 +89,10 @@ export async function select(
 	requested: string | undefined,
 	context: Context,
 ): Promise<Selection> {
-	// Seconds. A silent origin must not hold a chat's first turn; a fetch starts only once origin answered.
-	const timeout = (args: GitCommand) => ({ "ls-remote": 5, fetch: 20 } as Record<string, number>)[args[0]];
-	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet, timeout: timeout(args) });
+	// Seconds, only for a lane given no base, which falls back: a silent origin must not hold a chat's
+	// first turn. A base the agent named waits for origin as long as it takes.
+	const limits: Record<string, number> = requested ? {} : { "ls-remote": 5, fetch: 20 };
+	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet, timeout: limits[args[0]] });
 	const remotes = (await run(["remote"])).split("\n");
 	if (!requested && remotes.includes("origin")) {
 		try {

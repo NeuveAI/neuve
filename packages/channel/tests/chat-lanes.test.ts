@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { AgentDoc, configure, ROOT_CONVERSATION_ID, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import type { BuildHost } from "../src/build";
 import { buildWorktree } from "../src/external-lanes";
-import { LanesDoc } from "../src/lanes";
+import { LanesDoc, select } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { planFileAccess } from "../../../apps/neuve-host/src/plan-git";
 import { Fixture, git, MODEL, OWNER, scratchEnv } from "./helpers";
@@ -131,6 +131,19 @@ test("a silent origin can't hold a chat's first turn: its lane starts from the d
 		silent.stop(true);
 	}
 }, 30_000);
+
+test("a base the agent names waits for a slow origin instead of being cut off", async () => {
+	const { fixture } = await setup();
+	const origin = join(fixture.root, "slow.git"), slow = join(fixture.root, "slow-upload-pack");
+	git(fixture.root, "clone", "--bare", "-q", fixture.project, origin);
+	await writeFile(slow, "#!/bin/sh\nsleep 6\nexec git upload-pack \"$@\"\n", { mode: 0o755 });
+	git(fixture.project, "remote", "add", "origin", origin);
+	git(fixture.project, "config", "remote.origin.uploadpack", `'${slow}'`);
+	const started = Date.now();
+	const selection = await select(scratchEnv(fixture.project, fixture.root), fixture.project, "origin/HEAD", context);
+	expect(Date.now() - started).toBeGreaterThan(5_000);
+	expect(selection.commit).toBe(git(origin, "rev-parse", "HEAD").trim());
+}, 60_000);
 
 for (const origin of ["none", "offline with a pruned default branch"] as const) test(`with origin ${origin}, a chat lane starts from the project's HEAD`, async () => {
 	const run = await setup(), { fixture } = run;
