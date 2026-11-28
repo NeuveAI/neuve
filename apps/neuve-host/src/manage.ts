@@ -246,7 +246,15 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
 			return result.stdout.trim();
 		};
-		const listed = async (args: GitCommand) => new Set((await run(path, args)).split("\0").filter(Boolean));
+		const listed = async (args: GitCommand) => {
+			const result = await git(path, args);
+			if (result.status !== 0) throw new Error(`Could not read the lane's changes (${result.stderr.trim()})`);
+			return new Set(result.stdout.split("\0").filter(Boolean));
+		};
+		// A merge, cherry-pick or revert in progress lives in Git's own state, which removal would drop.
+		for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+			if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
+		}
 		// A snapshot holds the files on disk, so a file staged at another version would lose it; keep that lane.
 		const staged = await listed(["diff", "--cached", "--name-only", "-z"]);
 		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {

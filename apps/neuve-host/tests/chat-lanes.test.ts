@@ -312,6 +312,22 @@ test("archive keeps a lane whose staged changes differ from its files, which a s
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
+test("archive keeps a lane with a merge in progress, whose state a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	git(record.project, "branch", "side", lane.base);
+	const side = join(catalog.paths(record.id).lanes, "..", "side");
+	git(record.project, "worktree", "add", side, "side");
+	await writeFile(join(side, "side.txt"), "side");
+	git(side, "add", "side.txt");
+	git(side, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "side");
+	git(lane.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "--no-commit", "side");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
 test("deleting a forked channel removes the lane the host made for the fork", async () => {
 	const { record, project } = await local();
 	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;
