@@ -420,7 +420,7 @@ test("a waiting Plan mode question can be answered after reopening", async () =>
 	}
 });
 
-test.each(["Yes", "No", "written Yes", "skip", "message"] as const)("Plan mode follows the person's response of %s", async response => {
+test.each(["Yes", "No", "skip", "message"] as const)("Plan mode follows the person's response of %s", async response => {
 	const runs: RunEnd[] = [];
 	let harness: Harness | undefined;
 	const fixture = await Fixture.create({
@@ -444,9 +444,13 @@ test.each(["Yes", "No", "written Yes", "skip", "message"] as const)("Plan mode f
 		expect((await fixture.channel.info()).chats[0]).toMatchObject({ mode: "ace", busy: true });
 
 		const target = { author: OWNER, call: "enter-plan" };
+		if (response === "Yes") {
+			const refusal = "Choose Yes or No for Plan mode.";
+			await expect(fixture.request({ op: "answer", author: OWNER, text: "Yes, plan it" })).rejects.toThrow(refusal);
+			await expect(fixture.request({ op: "answer", ...target, answers: [{ custom: "No, fix the flag instead" }] })).rejects.toThrow(refusal);
+		}
 		if (response === "message") await fixture.request({ op: "ask", author: OWNER, text: "Keep going here." });
 		else if (response === "skip") await fixture.request({ op: "skip", ...target });
-		else if (response === "written Yes") await fixture.request({ op: "answer", ...target, text: "Yes" });
 		else await fixture.request({ op: "answer", ...target, answers: [{ choices: [response === "Yes" ? 0 : 1] }] });
 
 		expect(await fixture.request({ op: "wait", submission })).toBe("done");

@@ -279,6 +279,9 @@ export async function answer(
 		const given = typeof answers === "string"
 			? pending.items.map((): Answer => ({ custom: answers }))
 			: answers;
+		if (slot.name === PLAN_ENTER_TOOL && given.some(value => "custom" in value)) {
+			throw new Error("Choose Yes or No for Plan mode.");
+		}
 		if (given.length !== pending.items.length) throw new Error("Answer every question");
 		const recorded = pending.items.map((item, index): Answered => {
 			const value = given[index]!;

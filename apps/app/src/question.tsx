@@ -124,17 +124,20 @@ export function Question({ channel, chat, call, user, mayAnswer, requester = "th
 						multiple
 							? { mode: "choices", options: { ...current.options, [option]: checked } }
 							: { mode: "choices", choice: option }),
-				custom: (question) => (
-					<QuestionInput
-						label={question.header}
-						name={`question-${call.call}-${question.id}`}
-						active={entry(question.id).mode === "custom"}
-						value={entry(question.id).custom}
-						disabled={!mayAnswer || submitting}
-						onActive={() => update(question.id, () => ({ mode: "custom" }))}
-						onChange={(custom) => update(question.id, () => ({ mode: "custom", custom }))}
-					/>
-				),
+				// The switch to Plan mode takes only Yes or No; written words would have nowhere to go.
+				...(call.name === PLAN_ENTER_TOOL ? {} : {
+					custom: (question: QuestionItem) => (
+						<QuestionInput
+							label={question.header}
+							name={`question-${call.call}-${question.id}`}
+							active={entry(question.id).mode === "custom"}
+							value={entry(question.id).custom}
+							disabled={!mayAnswer || submitting}
+							onActive={() => update(question.id, () => ({ mode: "custom" }))}
+							onChange={(custom) => update(question.id, () => ({ mode: "custom", custom }))}
+						/>
+					),
+				}),
 				submit,
 			}}
 		/>
