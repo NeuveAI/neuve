@@ -138,7 +138,7 @@ function reviewView(review: BuildReview, pull: GithubPull | null | undefined): B
  * a plan delivered to agents already building, has no card: the plan's card turning Approved
  * answers the press, and the card comes with the first agent.
  */
-export function buildView(
+function buildView(
 	build: Build,
 	name: (author: string) => string,
 	pull?: GithubPull | null,

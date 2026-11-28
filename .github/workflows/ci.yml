@@ -170,10 +170,7 @@ jobs:
       - name: Build portable declarations
         if: matrix.group == 'packages'
         run: |
-          cp scripts/remote-check/build-types.ts .remote-build-types.ts
-          cp scripts/remote-check/check-ace.ts .remote-check-ace.ts
-          printf '/.remote-*.ts\n' >> .git/info/exclude
-          bun --no-env-file .remote-build-types.ts
+          bun --no-env-file scripts/build-ace-types.ts
           cd apps/neuve-web/packages/diffs
           bun --no-env-file node_modules/typescript/bin/tsc -p tsconfig.build.json
       - name: Run the check:remote Linux plan

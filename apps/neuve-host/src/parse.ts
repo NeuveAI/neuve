@@ -131,6 +131,8 @@ z.strictObject({ op: z.literal("terminal-close"), terminal }),
 z.strictObject({ op: z.literal("terminals"), channel }),
 z.strictObject({ op: z.literal("release"), channel })
 ]);
+/** The op names the native schema accepts, the one test for whether a request is native. */
+export const NativeOperations = new Set<unknown>(NativeHostRequestSchema.options.map((option) => option.shape.op.value));
 
 const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
 z.strictObject({ op: z.literal("planning-connections") }),
@@ -189,7 +191,7 @@ export function parseHostEnvelope(text: string, verified: string): HostEnvelope 
 	const envelope = EnvelopeSchema.safeParse(value);
 	if (!envelope.success) throw new Refused(undefined, z.prettifyError(envelope.error));
 	const { id, trace, ...body } = envelope.data;
-	const native = NativeHostRequestSchema.options.some((option) => option.shape.op.value === body.op);
+	const native = NativeOperations.has(body.op);
 	const extended = (body.op === "create" && ("items" in body || "lane" in body)) || (body.op === "channel" && ExtensionRequestSchema.safeParse(body.request).success);
 	const parsed = (native && !extended ? NativeHostRequestSchema : HostRequestSchema).safeParse(body);
 	if (!parsed.success) throw new Refused(id, z.prettifyError(parsed.error));

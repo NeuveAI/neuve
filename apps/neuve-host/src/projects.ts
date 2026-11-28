@@ -1,6 +1,5 @@
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { gitArgs, type GitCommand } from "@ace/channel/git";
-import { observeJudgementFetch } from "./judgement-hooks";
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -52,7 +51,6 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 			new Response(child.stderr).text(),
 			child.exited,
 		]);
-		if (status === 0 && args[0] === "fetch") queueMicrotask(() => { void observeJudgementFetch(dir); });
 		return { status, stdout, stderr };
 	} catch {
 		return { status: null, stdout: "", stderr: "" };

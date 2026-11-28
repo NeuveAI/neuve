@@ -77,7 +77,8 @@ async function tree(cwd: string, context: Context): Promise<Tree> {
 	return { root, gitDirectories: await Promise.all([realpath(gitDir), realpath(commonDir)]) };
 }
 
-function below(root: string, path: string): string | undefined {
+/** `path` relative to `root`, or undefined when it lies outside it. */
+export function below(root: string, path: string): string | undefined {
 	const name = relative(root, path);
 	if (name === ".." || name.startsWith(`..${sep}`) || isAbsolute(name)) return;
 	return name;

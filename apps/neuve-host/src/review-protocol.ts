@@ -66,7 +66,7 @@ export const PreparedReviewSchema = z.strictObject({
 export type PreparedReview = z.infer<typeof PreparedReviewSchema>;
 export const ReviewSubmissionSchema = PreparedReviewSchema.extend({ notify: z.boolean().optional() });
 export type ReviewSubmission = z.infer<typeof ReviewSubmissionSchema>;
-export const ReviewFailureSchema = z.strictObject({
+const ReviewFailureSchema = z.strictObject({
 	kind: z.literal("failure"),
 	reason: z.enum(["unavailable", "refused", "disconnected", "not-found"]),
 	message: z.string().max(1000),

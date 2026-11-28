@@ -5,17 +5,14 @@ import {
 	type SubmissionId,
 	type Tx,
 } from "@earendil-works/pi-durable";
-
-declare const crypto: {
-	subtle: { digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer> };
-};
+import { sha256 } from "./plan";
 
 /**
  * Each client `requestId` a chat admitted, with a digest of the payload it named. pi returns the
  * existing submission for a repeated `requestId` of the same type whatever its content, so a reused
  * id carrying another message would silently become the earlier one.
  */
-export const RequestsDoc = defineDoc<{ requests: Record<string, string> }>({
+const RequestsDoc = defineDoc<{ requests: Record<string, string> }>({
 	kind: "neuve.requests",
 	version: 1,
 	scope: "conversation",
@@ -36,9 +33,7 @@ function canonical(value: JsonValue | Payload): string {
 }
 
 export async function digest(value: Payload): Promise<string> {
-	const bytes = new TextEncoder().encode(canonical(value));
-	const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-	return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+	return sha256(new TextEncoder().encode(canonical(value)));
 }
 
 /**
