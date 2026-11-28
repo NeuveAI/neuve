@@ -4,7 +4,7 @@
 // real sidecar-less file here, in check:remote's macOS parts, with and without forced collection.
 // Each must read it without writing beside it and say so, or refuse and say why.
 import { Database } from "bun:sqlite";
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -12,7 +12,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -22,7 +21,6 @@ import { DatabaseSync } from "node:sqlite";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Exit } from "effect";
 import { rearmWaitingReviews } from "../src/review-worker.ts";
-import { attributeTree } from "../../../packages/evaluation/src/harness-compare/run-attribution-tree.ts";
 import {
   benchChunkSpec,
   VectorStoreReader,
@@ -216,78 +214,6 @@ test("the E0 vector reader sees what a writer stores after it opened", () => {
   } finally {
     reader.close();
   }
-});
-
-test("the attribution tree reads its store, writes nothing and says what it read", async () => {
-  const { location } = await closedStore();
-  const said = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    const at = "2026-11-07T00:00:00.000Z";
-    attributeTree(
-      [
-        { type: "run.started", runId: "none", at },
-        { type: "run.completed", runId: "none", at },
-      ],
-      { store: location.database },
-    );
-    expect(said.mock.calls.flat().join("\n")).toMatch(NO_LOG);
-  } finally {
-    said.mockRestore();
-  }
-  expect(sidecars(location.database)).toEqual([]);
-});
-
-test("the proof export reads a copied store, writes nothing and says what it read", async () => {
-  const { directory, location } = await closedStore();
-  const commits = join(root, `commits-${cases}`);
-  const out = join(root, `proofs-${cases}.json`);
-  writeFileSync(commits, "");
-  const exported = await run([
-    process.execPath,
-    "--no-env-file",
-    "packages/evaluation/src/harness-compare/harness-side.ts",
-    "export-proofs",
-    "--commits",
-    commits,
-    "--source-store",
-    directory,
-    "--out",
-    out,
-  ]);
-  expect(exported.code, exported.stderr).toBe(0);
-  expect(exported.stderr).toMatch(NO_LOG);
-  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
-    events: [],
-    blobs: [],
-  });
-  expect(sidecars(location.database)).toEqual([]);
-});
-
-test("the shared export reads a store, leaves its bytes alone and says what it read", async () => {
-  const { repository, location } = await closedStore();
-  const initialized = await run(["git", "init", "-q", repository]);
-  expect(initialized.code, initialized.stderr).toBe(0);
-  const before = readFileSync(location.database);
-  const out = join(root, `shared-${cases++}.json`);
-  const exported = await run([
-    process.execPath,
-    "--no-env-file",
-    "packages/evaluation/src/harness-compare/harness-side.ts",
-    "export",
-    "--ops",
-    "scope-only",
-    "--from",
-    repository,
-    "--out",
-    out,
-  ]);
-  expect(exported.code, exported.stderr).toBe(0);
-  expect(exported.stderr).toMatch(NO_LOG);
-  expect(readFileSync(out, "utf8")).toContain(
-    Buffer.from("SHARED-OUTPUT").toString("base64"),
-  );
-  expect(sidecars(location.database)).toEqual([]);
-  expect(readFileSync(location.database).equals(before)).toBe(true);
 });
 
 test("a reader that must see every commit is refused, with the reason", async () => {

@@ -24,18 +24,17 @@ import {
  * Hybrid leads (9.61, 10.117): the benchmark's R(H3-E0), live. For one query:
  *
  * 1. BM25 and E0 (exact cosine over the tree's local vectors) rank every chunk; each list's head is
- *    cut at 256k tokens and no fewer than 50 items, its deep list at 512k (`retrieval-bench/run-
- *    pools.ts`, FUSION_INPUT_TOKENS and DEEP_TOKENS). Token counts are the chunks' own estimate;
- *    the benchmark counted with Qwen3's BPE, which only moves where a head ends far below the
- *    fused head the reranker reads.
+ *    cut at 256k tokens and no fewer than 50 items, its deep list at 512k. Token counts are the
+ *    chunks' own estimate; the benchmark counted with Qwen3's BPE, which only moves where a head
+ *    ends far below the fused head the reranker reads.
  * 2. Graph's pool answer (top 50), projected onto the tree's chunks in its order
- *    (`projectToChunks`). If Graph has no answer, the fusion goes on without it and says so, as the
+ *    (`projectRegions`). If Graph has no answer, the fusion goes on without it and says so, as the
  *    benchmark's leads did.
- * 3. Layered reciprocal rank fusion, k = 60, Graph then BM25 then E0 (`fusion.ts`, `layeredRrf`):
+ * 3. Layered reciprocal rank fusion, k = 60, Graph then BM25 then E0 (`layeredRrf`):
  *    best first, ties by id.
- * 4. Qwen3-Reranker-0.6B over the fused list's top 50: by its score, ties by fused rank
- *    (`rerank.ts`, `rerankRow`). Each (query, document) score is stored under the benchmark's pair
- *    key with this machine's device, so a pair is scored once.
+ * 4. Qwen3-Reranker-0.6B over the fused list's top 50: by its score, ties by fused rank.
+ *    Each (query, document) score is stored under the benchmark's pair key with this machine's
+ *    device, so a pair is scored once.
  *
  * Every result names its place in each source and the fused list (3.4). Each step is a span (10.97).
  */
@@ -55,7 +54,7 @@ const order = (scores: Map<string, number>): Array<Ranked> =>
     .map(([id, score]) => ({ id, score }))
     .sort((a, b) => b.score - a.score || byCodepoint(a.id, b.id));
 
-/** Reciprocal rank fusion, as `retrieval-bench/fusion.ts` `rrf` (unweighted). */
+/** Reciprocal rank fusion, unweighted. */
 export const rrf = (
   lists: ReadonlyArray<ReadonlyArray<string>>,
   k = RRF_K,
@@ -68,7 +67,7 @@ export const rrf = (
   return order(scores);
 };
 
-/** `retrieval-bench/fusion.ts` `layeredRrf`: the fused heads, then the deeper lists' new items. */
+/** Layered fusion: the fused heads, then the deeper lists' new items. */
 export const layeredRrf = (
   heads: ReadonlyArray<ReadonlyArray<string>>,
   deeper: ReadonlyArray<ReadonlyArray<string>>,
@@ -104,7 +103,7 @@ export const cutByTokens = <T>(
 };
 
 /**
- * A doc's id in the fusion: the benchmark's chunk id (`corpus.ts` `chunkId`, path and lines), so
+ * A doc's id in the fusion: the benchmark's chunk id (path and lines), so
  * tied scores break in the benchmark's order and one blob at two paths is two items.
  */
 export const fusionId = (index: TreeIndex, doc: number) => {
@@ -114,7 +113,7 @@ export const fusionId = (index: TreeIndex, doc: number) => {
 
 /**
  * Graph's regions projected onto the tree's chunks, in Graph's order: every chunk on the region's
- * path that overlaps its lines, each once (`retriever.ts` `projectToChunks` in the benchmark).
+ * path that overlaps its lines, each once.
  */
 export const projectRegions = (
   index: TreeIndex,

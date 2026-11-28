@@ -6,7 +6,7 @@ The required check remains `portable`. It needs all Linux groups, `release-scope
 
 ## Graph cases
 
-The following 118 unique cases require the engine and now run on all PRs, including forks. This inventory combines the prerequisite gates with the older remote-plan exclusions, deduplicating cases present in both. The older remote runner still defaults to a plan without Graph; PR CI always requests the Graph plan. A local package test can skip unavailable Graph prerequisites, but check mode cannot.
+The following 114 unique cases require the engine and now run on all PRs, including forks. This inventory combines the prerequisite gates with the older remote-plan exclusions, deduplicating cases present in both. The older remote runner still defaults to a plan without Graph; PR CI always requests the Graph plan. A local package test can skip unavailable Graph prerequisites, but check mode cannot.
 
 ### apps/neuve-cli/tests/setup-next-steps.test.ts
 
@@ -209,13 +209,6 @@ The following 118 unique cases require the engine and now run on all PRs, includ
 - the worker's and the preparation child's clones give the same index, repoKey included
 - with the commit's hunks held by another caller, the preparation reads no relations
 
-### packages/evaluation/tests/retrieval-bench-cancel.test.ts
-
-- interrupting a one-file benchmark view aborts its real Graph symbols command
-- interrupting a one-file benchmark query aborts its real Graph symbols command
-- interrupting a one-file benchmark changed-symbols aborts its real Graph symbols command
-- benchmark CLI shutdown reaches provider setup before its command starts
-
 ## Cases kept off Linux
 
 The portable plan retains these existing platform boundaries. They are not new skips:
@@ -223,7 +216,6 @@ The portable plan retains these existing platform boundaries. They are not new s
 - Root: `the generated protocol preserves SDK and native types`, which reads the Mac native SDK.
 - Records: names beginning `a process that can only read an older store`, which use macOS `chflags uchg` to make the store immutable to its owner. Local checks run them.
 - Web: names beginning `the web app and the CLI freeze the same run key`, whose fixture still writes settings under the macOS `Library/Application Support` path. Local checks run them.
-- Evaluation: `the committed harness holds every snapshot marker the seam path needs`, which reads the owner's installed archive. Local checks run it.
 - CLI: names beginning `the worker this build starts loads neither the project's`, which exercise this checkout's source worker environment. The legacy plan runs this test locally; a current macOS-only requirement has not been established. This exclusion is unchanged and needs reassessment when CI can run again.
 - The `@ace/host` suite stays outside the portable plan, as before. It includes the native host runtime and stays local in the legacy plan.
 

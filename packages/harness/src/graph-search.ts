@@ -64,7 +64,7 @@ import { METRICS, secondsBetween, recordLate, spanClock } from "./telemetry.ts";
  * Graph's semantic query behind the retriever port (10.89): the question goes unchanged through
  * `@neuve/graph-client`, the one validated boundary to Neuve Graph, to the fork (9.62) reading a
  * complete full-profile snapshot of the range's base commit, as the benchmark's G-fork arm and H3's
- * Graph input did (`packages/evaluation/src/retrieval-bench/graph.ts`). Only `query` is used: no
+ * Graph input did. Only `query` is used: no
  * relationship plan and no structural lookup (10.10). Results are normalised observations only;
  * nothing here parses a Graph receipt.
  *

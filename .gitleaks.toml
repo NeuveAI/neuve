@@ -32,14 +32,6 @@ regexTarget = "match"
 regexes = ['''^privateKey = "neu130privateidentifier"$''']
 
 [[allowlists]]
-description = "Synthetic JWT used by redaction tests"
-targetRules = ["jwt"]
-condition = "AND"
-paths = ['''(?:^|/)packages/evaluation/tests/pr\-replay\-redact\.test\.ts$''']
-regexTarget = "secret"
-regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJGQUtFLVVTRVItMDAxIn0\.FAKEsignatureFAKEsignature0123$''']
-
-[[allowlists]]
 description = "Fixed route budget identity digest"
 targetRules = ["generic-api-key"]
 condition = "AND"
@@ -56,28 +48,12 @@ regexTarget = "match"
 regexes = ['''^ACE_KEYCHAIN_SERVICE: "synthetic\-r8\-private"$''']
 
 [[allowlists]]
-description = "Field name compared by the score serializer"
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)packages/evaluation/src/harness\-compare/score\.ts$''']
-regexTarget = "match"
-regexes = ['''^key === "identicalTop3"$''']
-
-[[allowlists]]
 description = "Batch key in the redesigned desk fixtures"
 targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(?:^|/)apps/neuve\-web/packages/ui/src/fixtures/redesigned\-desk\.fixtures\.ts$''']
 regexTarget = "secret"
 regexes = ['''^01M7C5G7NR000D79S1ZJCY4XSB$''']
-
-[[allowlists]]
-description = "Reading group, decision and section digests in the readings gate fixtures"
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)packages/evaluation/tests/harness\-compare\-readings\-gate\.test\.ts$''']
-regexTarget = "secret"
-regexes = ['''^02cb5d767546be6e1b8b99557e7b9453809ada202b52331b0c3aa1acba2d8ac8$''', '''^26d13a2d885c802cefb0593c33fb946f59ddf780a2b0b5b9a021186a31ba43c4$''', '''^3854be78c6b7c53fa705d550a6fa03833b5c73101dc7ec4b45aa792fe78f2848$''', '''^7b0dd660a0346dd6c32ebfc0d629c62e919fd9e3c4a17cdea19ae0db1def4b16$''', '''^83092e7821e9b491356068f1833e467cff156271a3f91f9324cf472128ea8c2c$''', '''^b388863bd5834d8574c939282f989cc13d87c4d0dbe5ab89a36c6459fef1057a$''', '''^e2256a69a30fc951e105df8ffbf670113957fc169b6fc1dc93dac6c135218f70$''']
 
 [[allowlists]]
 description = "Blob structure cache key digest"

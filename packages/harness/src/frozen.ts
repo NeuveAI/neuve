@@ -27,7 +27,7 @@ import {
  * (`results/full-test/leads/`) carry no benchmark hunk ID but the hunk's path, spans and exact
  * diff text (`diffText`). A row is
  * matched to the range's harness hunk on the same path by diff text, else by header, else by
- * overlapping lines (the rule harness-compare's `matchHunks` uses). Each region becomes a search
+ * overlapping lines. Each region becomes a search
  * result at the base tree with the 10.45 metadata of the shared chunk it overlaps most; a region
  * not in the base tree is skipped. A hunk no row matches gets the fallback retriever's leads.
  */

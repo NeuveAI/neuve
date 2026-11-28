@@ -14,8 +14,6 @@
     "./runtimes": "./src/runtimes.ts",
     "./git-objects": "./src/git-objects.ts",
     "./held-reviews": "./src/held-reviews.ts",
-    "./lane-rule": "./src/lane-rule.ts",
-    "./lane-context": "./src/lane-context.ts",
     "./session-dump": "./src/session-dump.ts",
     "./coding": "./src/coding.ts",
     "./native-models-capture": "./src/pi/providers/native-models-capture.ts",

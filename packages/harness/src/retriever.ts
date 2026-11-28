@@ -20,7 +20,7 @@ import {
 
 /**
  * The retriever port (XC18, 10.25, 10.77): the shape of the benchmark's one retriever interface
- * (`packages/evaluation/src/retrieval-bench/retriever.ts`: a query in, ranked regions out, with the
+ * (a query in, ranked regions out, with the
  * arm's description and timing), without its path-derived `kind`, plus the metadata of 10.45 on
  * every result. BM25 is the default. 10.89 widens it to the retrievers of 9.61's stage: E0
  * (`e0.ts`), Graph's semantic query (`graph-search.ts`; never a structural tool, 10.10), and a
@@ -97,8 +97,8 @@ export type GraphConfig = z.infer<typeof GraphConfig>;
 export type SearchedConfig = Bm25Config | E0Config | GraphConfig;
 
 /**
- * Qwen3-Reranker-0.6B as the benchmark's R arm ran it (`retrieval-bench/models.ts` `MODELS.R`,
- * its prompt and yes-no scoring), on this machine (10.117): the model's identity, where its scores
+ * Qwen3-Reranker-0.6B as the benchmark's R arm ran it (its prompt and yes-no scoring), on this
+ * machine (10.117): the model's identity, where its scores
  * are computed, and how deep it reads the fused list (the benchmark's pool depth).
  */
 export const RerankerConfig = z.strictObject({
@@ -120,7 +120,7 @@ export type RerankerConfig = z.infer<typeof RerankerConfig>;
 
 /**
  * Hybrid leads (9.61, 10.117): Graph, BM25 and E0, each at the benchmark's depth, fused by
- * layered reciprocal rank fusion with k = 60 (`retrieval-bench/fusion.ts`, H3), then the reranker
+ * layered reciprocal rank fusion with k = 60 (H3), then the reranker
  * over the fused list's head, as the benchmark's R(H3-E0) ranked the full test's leads. Computed at
  * commit time only (10.118); a review reads them stored and never waits for them.
  */

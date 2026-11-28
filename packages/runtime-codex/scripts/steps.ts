@@ -33,12 +33,8 @@ const refuse = (): Answer => ({
 
 /**
  * Features 0.171.0-alpha.13 enables by default here that give the model a tool, load outside code,
- * or are not on the replay judge's safe list, each switched off. It is not yet the one list the
- * design asks for: it switches off twelve names the replay judge's Mac list
- * (`MAC_DISABLED_FEATURES` in packages/evaluation/src/pr-replay/codex.ts) does not, all enabled
- * by default in this release and absent or safe-listed when that list was made, and leaves out
- * two of that list's names (`plugin_discovery_prefetch`, `multi_agent_v2`) that are off by default
- * here. `unified_exec` is on the judge's safe list and is switched off here; Codex ignores that.
+ * or were not vetted as safe, each switched off. `unified_exec` is switched off here too; Codex
+ * ignores that.
  */
 export const DISABLED_FEATURES = [
   "tui_workspace",

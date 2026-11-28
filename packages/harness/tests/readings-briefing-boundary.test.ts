@@ -9,7 +9,6 @@ import { publishSettled } from "../src/publish-sections.ts";
 import { GENERATED_GROUP } from "../src/readings/settled.ts";
 import { DIGEST_FAILED } from "../src/readings/briefing-settle.ts";
 import type { GroupEvidence } from "../src/readings/evidence.ts";
-import { briefingUsefulness } from "../../evaluation/src/harness-compare/full-test/readings-gate.ts";
 import {
   HEAD,
   MAP_GROUP,
@@ -204,20 +203,19 @@ test("a same-batch reference by code, each range's hunk, the unit lead and the B
     expect(cited.length).toBeGreaterThan(0);
     expect(cited.every((c) => c.resolution?.kind === "hunk")).toBe(true);
   }
-  // The gates' briefing measure (rubric 3.8) on this packet, as `show.json` would hold it.
-  const measured = briefingUsefulness(JSON.parse(JSON.stringify(read)));
-  expect(measured.citeShare).toBe(1);
-  expect(measured.explainedIds).toBe(0);
-  // Only the generated batch's one unit leads with its Facts, by rule; no unit of several sections.
-  expect(measured.leadIsFactsOnMultiSection).toBe(0);
-  expect(measured.leadIsFacts).toBe(
-    read.batches
-      .filter((b) => b.digest?.source !== "agent")
-      .flatMap((b) => b.units).length,
-  );
-  expect(measured.modelByKind.lead.texts).toBeGreaterThan(0);
-  expect(measured.bySource.agent.fileListTexts).toBe(0);
-  expect(measured.fails).toEqual([]);
+  // A unit leads with its Facts when it has no lead. Only the generated batch's units do, by rule,
+  // and never a unit of several sections.
+  const units = read.batches.flatMap((b) => b.units);
+  const leadsWithFacts = (unit: (typeof units)[number]) =>
+    (unit.content.briefed?.text ?? "").trim() === "";
+  const generated = read.batches
+    .filter((b) => b.digest?.source !== "agent")
+    .flatMap((b) => b.units);
+  expect(generated.length).toBeGreaterThan(0);
+  expect(units.filter(leadsWithFacts)).toEqual(generated);
+  expect(
+    units.filter((u) => (u.sections ?? []).length > 1 && leadsWithFacts(u)),
+  ).toEqual([]);
 });
 
 // Reason: the coordinator's rulings on line cites and titles. A phrase's cite of a hunk's lines

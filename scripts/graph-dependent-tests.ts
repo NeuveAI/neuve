@@ -179,18 +179,6 @@ export const GRAPH_DEPENDENT_TESTS = [
       "with the commit's hunks held by another caller, the preparation reads no relations",
     ],
   },
-  // The CLI copies the committed validation manifest before starting its fake provider; keep that startup/SIGINT case local.
-
-  {
-    cwd: "packages/evaluation",
-    file: "tests/retrieval-bench-cancel.test.ts",
-    names: [
-      "interrupting a one-file benchmark view aborts its real Graph symbols command",
-      "interrupting a one-file benchmark query aborts its real Graph symbols command",
-      "interrupting a one-file benchmark changed-symbols aborts its real Graph symbols command",
-      "benchmark CLI shutdown reaches provider setup before its command starts",
-    ],
-  },
 ];
 
 export const escapeTestName = (name: string) =>

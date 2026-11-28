@@ -405,11 +405,9 @@ export const remotePlan = async (
             ? "a process that can only read an older store"
             : pkg.name === "web"
               ? "the web app and the CLI freeze the same run key"
-              : pkg.name === "@neuve/evaluation"
-                ? "the committed harness holds every snapshot marker the seam path needs"
-                : pkg.name === "@neuve/cli"
-                  ? "the worker this build starts loads neither the project's"
-                  : undefined;
+              : pkg.name === "@neuve/cli"
+                ? "the worker this build starts loads neither the project's"
+                : undefined;
       const excludedNames =
         kind === "test" && !options.graph
           ? GRAPH_DEPENDENT_TESTS.filter(
@@ -643,12 +641,6 @@ const CLOSED_SOURCE_TESTS = [
   "apps/neuve-cli/tests/sidecarless-wal-readers.test.ts",
   "apps/neuve-cli/tests/sidecarless-wal-readers-archive.test.ts",
   "apps/neuve-cli/tests/capture-close-diagnostic-archive.test.ts",
-  "packages/evaluation/tests/retrieval-bench-heldout-archive.test.ts",
-  "packages/evaluation/tests/review-quality-archive.test.ts",
-  "packages/evaluation/tests/external-validation-case-archive.test.ts",
-  "packages/evaluation/tests/retrieval-bench-stage-archive.test.ts",
-  "packages/evaluation/tests/retrieval-bench-cancel-archive.test.ts",
-  "packages/evaluation/tests/harness-compare-run-folder-archive.test.ts",
 ];
 
 const main = async () => {
@@ -811,22 +803,6 @@ const main = async () => {
           "--no-env-file",
           join(source, "scripts/test-budget.ts"),
           "src/server/review-request.test.ts",
-        ],
-      },
-      {
-        id: "local-historical-source",
-        cwd: "packages/evaluation",
-        command: [
-          process.execPath,
-          "--no-env-file",
-          join(source, "scripts/test-budget.ts"),
-          targetFiles.has(
-            "packages/evaluation/tests/harness-compare-full-test-archive.test.ts",
-          )
-            ? "tests/harness-compare-full-test-archive.test.ts"
-            : "tests/harness-compare-full-test.test.ts",
-          "--test-name-pattern",
-          "^the committed harness holds every snapshot marker the seam path needs$",
         ],
       },
       {

@@ -27,9 +27,8 @@ import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
  * range base's shared chunks. Two halves, each named in the retriever's config:
  *
  * - **Chunk vectors** are the benchmark's own (`documents`): read from a Records store under the
- *   benchmark's encoding contract (`packages/evaluation/src/retrieval-bench/dense.ts`, `encodeSpec`:
- *   the chunk text's SHA-256 and its path, under the model identity recorded in
- *   the private archive's arms identity record, `encoding.E0.identity`), so an agent's search ranks the
+ *   benchmark's encoding contract (the chunk text's SHA-256 and its path, under the model
+ *   identity recorded in the private archive's arms identity record, `encoding.E0.identity`), so an agent's search ranks the
  *   same vectors the seeded leads were ranked with. A chunk with no stored vector is not searched,
  *   and every answer counts and discloses those. Nothing here encodes chunks: encoding at commit
  *   time is C10's open question (full-test.md), not ruled.
@@ -40,8 +39,8 @@ import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
  */
 
 /**
- * The benchmark's E0 model identity, the `config.model` of its encoding computations
- * (`modelIdentity(MODELS.E0)` in retrieval-bench/models.ts). It must equal that object exactly, or
+ * The benchmark's E0 model identity, the `config.model` of its encoding computations. It must
+ * equal that object exactly, or
  * no stored vector is found, which the answer then reports.
  */
 export const BENCH_E0_IDENTITY = {

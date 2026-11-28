@@ -33,7 +33,6 @@ const longestFirst = [
   "@neuve/cli",
   "@ace/host",
   "@neuve/records-core",
-  "@neuve/evaluation",
   "@neuve/graph-client",
   "@workspace/diffs",
 ];

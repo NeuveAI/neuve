@@ -472,7 +472,7 @@ const unusedFixture = (() => {
 const NO_BATCH =
   "unit counts at 10, 20 and 40 lines (10.70): no batch was assembled in this run";
 
-/** The evaluation's rule (`packages/evaluation` `executionOf`): every listed stage done. */
+/** Every listed stage done. */
 const everyRowDone = (receipt: ReturnType<typeof buildReceipt>) =>
   receipt.stages.every(
     (row) => row.status === "computed" || row.status === "reused",

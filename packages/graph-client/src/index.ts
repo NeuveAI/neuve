@@ -122,13 +122,11 @@ import {
 } from "./git-read-qualification.ts";
 export {
   GitReadRefusal,
-  GitReadNonBlobEntry,
   preflightLocalGitRead,
   qualifyLocalGitRead,
   runQualifiedGit,
   gitReadText,
   recheckLocalGitRead,
-  readQualifiedGitBlob,
   assessLocalGitEnvironment,
   prepareLocalGitRead,
   describeGitReadAssessment,
@@ -144,7 +142,6 @@ export type {
   GitReadRun,
   GitReadReceipt,
   GitReadObservation,
-  RecognizedNonBlobGitEntry,
 } from "./git-read-qualification.ts";
 export {
   resolveQualifiedCommitSourceView,

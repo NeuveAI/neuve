@@ -18,7 +18,6 @@ import {
   JobQueue,
   Starter,
   JOB_POLICIES,
-  Blobs,
   SCHEMA_VERSION,
 } from "@neuve/records-core";
 import { z } from "zod";
@@ -866,56 +865,6 @@ for (const mode of ["older-sql", "commit-kill"] as const) {
     },
     60_000,
   );
-}
-
-// Why: cancelling the last subscriber must stop inference, settle cleanup and produce no unhandled rejection.
-for (const mode of ["cancel", "failure", "defect"] as const) {
-  // Why: every batch exit must settle its resources and produce no unhandled rejection.
-  test(`benchmark ${mode === "cancel" ? "last subscriber cancellation" : mode} settles batch cleanup`, async () => {
-    const { hostBudget } = await import("../src/budget/local.ts");
-    const s = await setup();
-    const host = await hostBudget({
-      directory: s.directory,
-      threads: 2,
-      fixed: 4,
-    });
-    await host?.claims.ready;
-    try {
-      const chunk = await Effect.runPromise(
-        Blobs.BlobStore.use((blobs) =>
-          blobs.put({
-            bytes: new TextEncoder().encode("one"),
-            mediaType: "text/plain",
-            retention: "durable",
-          }),
-        ).pipe(
-          Effect.provide(Blobs.layer(s.location)),
-          Effect.provide(Store.layer(s.location, { create: false })),
-          Effect.provide(BunFileSystem.layer),
-        ),
-      );
-      const child = s.spawn(
-        { chunks: [chunk.blob.hash], mode },
-        s.repository,
-        {},
-        "shared-dense-cancel.ts",
-      );
-      await child.wait("encode");
-      if (mode === "cancel") {
-        child.send("cancel");
-        await child.wait("encoder-stopped");
-      }
-      await child.wait(mode);
-      expect(await within(child.wait("settled"))).toEqual({ event: "settled" });
-      expect(await child.child.exited).toBe(0);
-      expect(
-        child.events.filter((event) => event.event === "unhandled"),
-      ).toEqual([]);
-    } finally {
-      await s.close();
-      await host?.close();
-    }
-  }, 60_000);
 }
 
 // Why: an empty outbox must cause no database write and no further drain without another event.

@@ -50,7 +50,6 @@
     "tests/heavy-query-gate.test.ts": 2352,
     "tests/hybrid-leads.test.ts": 20220,
     "tests/hybrid-models.test.ts": 4,
-    "tests/hybrid-parity.test.ts": 23,
     "tests/hybrid-processes.test.ts": 4236,
     "tests/hybrid-settings.test.ts": 7,
     "tests/index-budget.test.ts": 21864,

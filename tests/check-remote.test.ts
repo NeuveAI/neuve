@@ -181,8 +181,7 @@ test("historical uploads keep their inputs and targets with a cut list omit priv
     "validation/benchmarks/m4/results/dev/score.dev.json",
     "validation/benchmarks/m4/results/harness-compare/sticky-leads/sol/spend.json",
   ];
-  const keptFixture =
-    "packages/evaluation/tests/fixtures/frozen-dev-choices.json";
+  const keptFixture = "packages/harness/tests/fixtures/kept.json";
   for (const path of [...inputs, keptFixture]) {
     await mkdir(join(repo, path, ".."), { recursive: true });
     await writeFile(join(repo, path), "{}\n");
@@ -377,7 +376,6 @@ test("the remote plan excludes exactly the Graph cases and the local part select
   for (const [cwd, name] of [
     ["apps/neuve-cli", "@neuve/cli"],
     ["packages/harness", "@neuve/harness"],
-    ["packages/evaluation", "@neuve/evaluation"],
     ["packages/records-core", "@neuve/records-core"],
   ] satisfies [string, string][]) {
     await mkdir(join(repo, cwd), { recursive: true });
@@ -433,25 +431,13 @@ test("the remote plan excludes exactly the Graph cases and the local part select
     const id =
       entry.cwd === "packages/harness"
         ? "test-neuve-harness"
-        : entry.cwd === "packages/evaluation"
-          ? "test-neuve-evaluation"
-          : "test-neuve-cli";
+        : "test-neuve-cli";
     for (const name of entry.names) {
       expect(pattern(id).test(name)).toBe(false);
       expect(local.test(name)).toBe(true);
       expect(pattern(id).test(`${name} another case`)).toBe(true);
     }
   }
-  expect(
-    pattern("test-neuve-evaluation").test(
-      "leads root interrupts its in-flight plan before publishing",
-    ),
-  ).toBe(true);
-  expect(
-    pattern("test-neuve-evaluation").test(
-      "symbol-batch measurement requires an explicitly configured effect repository",
-    ),
-  ).toBe(true);
 
   for (const name of [
     "past the review's wait, Graph's leads and answers fall back, disclosed and counted, while Graph finishes and keeps them",
