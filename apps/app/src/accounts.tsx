@@ -46,13 +46,14 @@ async function copy(command: string) {
 const email = ({ signIn }: AccountStatus) =>
   signIn.state === "signed-in" ? signIn.email : undefined;
 const needsSignInAgain = ({ builtIn, signIn }: AccountStatus) =>
-  !builtIn &&
-  (signIn.state === "not-signed-in" || signIn.state === "credential-rejected");
+  signIn.state === "credential-rejected" ||
+  (!builtIn && signIn.state === "not-signed-in");
 
 /**
  * One row per sign-in. Accounts of one kind are the same sign-in reached through different
- * runtimes unless they are signed in as different people or an added one needs signing in again;
- * a row shows its signed-in account, with the limits whichever signed-in account reports.
+ * runtimes unless they are signed in as different people or one needs signing in again: any
+ * refused account, or an added one that isn't signed in. A row shows its signed-in account, with
+ * the limits whichever signed-in account reports.
  */
 function signIns(accounts: readonly AccountStatus[]) {
   const groups: AccountStatus[][] = [];

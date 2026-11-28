@@ -108,4 +108,13 @@ test("an added account that needs signing in again keeps its own row; built-ins 
 	}
 	expect(await card([...signedIn, refused])).toContain("ChatGPT rejected this sign-in");
 	expect(await card([...signedIn, cleared])).toContain("Not signed in");
+
+	const builtInRefused = await card([
+		chatgpt("chatgpt", { state: "credential-rejected", hint: { kind: "command", command: "neuve auth login", account: "chatgpt" } }, true),
+		chatgpt("codex", { state: "signed-in", email: "alex@example.com" }, true),
+	]);
+	expect(builtInRefused.match(/ChatGPT · /g)).toHaveLength(2);
+	expect(builtInRefused).toContain("ChatGPT rejected this sign-in");
+	expect(builtInRefused).toContain("neuve auth login chatgpt");
+	expect(builtInRefused).toContain("Signed in as alex@example.com");
 });
