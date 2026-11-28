@@ -448,6 +448,8 @@ test.each(["Yes", "No", "skip", "message"] as const)("Plan mode follows the pers
 			const refusal = "Choose Yes or No for Plan mode.";
 			await expect(fixture.request({ op: "answer", author: OWNER, text: "Yes, plan it" })).rejects.toThrow(refusal);
 			await expect(fixture.request({ op: "answer", ...target, answers: [{ custom: "No, fix the flag instead" }] })).rejects.toThrow(refusal);
+			// Only a person answers the Plan mode card; an agent's Yes is refused.
+			await expect(fixture.request({ op: "answer", ...target, author: "agent@other", answers: [{ choices: [0] }] })).rejects.toThrow("Only a person");
 		}
 		if (response === "message") await fixture.request({ op: "ask", author: OWNER, text: "Keep going here." });
 		else if (response === "skip") await fixture.request({ op: "skip", ...target });
