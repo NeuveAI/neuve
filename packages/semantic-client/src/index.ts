@@ -33,7 +33,7 @@ const ARTIFACT_SHA256 = {
 export const WORKER_SHA256 =
   "440df7da7762fc090a345418f6509040bd05f1792cd4e291eeefa31fd2dc22f8";
 /**
- * The reranker worker's SHA-256 (`reranker_worker.py`, hybrid leads, 10.117): the harness refuses
+ * The reranker worker's SHA-256 (`reranker_worker.py`, hybrid leads): the harness refuses
  * any other file, wherever it is installed.
  */
 export const RERANKER_WORKER_SHA256 =
@@ -126,12 +126,6 @@ export type PoolResult<Reference> =
       interpretation: "pool-local-cosine-only";
     }>;
 
-export const BASE_RETRIEVAL_PAIR_RECIPE =
-  "embeddinggemma2-base-retrieval-pair-v1";
-export const BASE_EVIDENCE_PAIR_RECIPE =
-  "embeddinggemma2-base-evidence-pair-v1";
-export type RetrievalQueryRole = "code-query" | "document-query";
-
 /** A caller may gate the exact synchronous process launch, after all queued preparation. */
 export type SemanticSpawn = (
   launch: () => ChildProcessWithoutNullStreams,
@@ -145,9 +139,9 @@ export type SemanticClientConfig = Readonly<{
     | Readonly<{ kind: "base" }>
     | Readonly<{ kind: "tuned"; artifactReference: string }>;
   startupTimeoutMs?: number;
-  /** Scheduling priority for the worker process (6.10's bounded CPU: the harness passes 10). */
+  /** Scheduling priority for the worker process (bounded CPU: the harness passes 10). */
   niceness?: number;
-  /** Where the model runs: the CPU (the default) or Apple's GPU (10.117). */
+  /** Where the model runs: the CPU (the default) or Apple's GPU. */
   device?: "cpu" | "mps";
   requestTimeoutMs?: number;
 }>;
@@ -178,62 +172,6 @@ const IdentitySchema = Schema.Struct({
   maxTokens: Schema.Literal(8192),
   recipe: Schema.Literal("embeddinggemma2-text-prefix-v1"),
 });
-const EncodedSchema = Schema.Struct({
-  kind: Schema.Literal("base-vector"),
-  role: Schema.Union([
-    Schema.Literal("code-query"),
-    Schema.Literal("document-query"),
-    Schema.Literal("document"),
-    Schema.Literal("classification"),
-    Schema.Literal("similarity"),
-  ]),
-  formattedSha256: Schema.String,
-  encoderFingerprint: Schema.String,
-  identity: IdentitySchema,
-  tokenCount: Schema.Number,
-  values: Schema.Array(Schema.Number),
-});
-const BasePairSchema = Schema.Struct({
-  kind: Schema.Literal("supported-base-pair"),
-  schemaVersion: Schema.Literal(1),
-  operation: Schema.Union([
-    Schema.Literal("retrieval"),
-    Schema.Literal("evidence-role"),
-  ]),
-  recipe: Schema.Union([
-    Schema.Literal(BASE_RETRIEVAL_PAIR_RECIPE),
-    Schema.Literal(BASE_EVIDENCE_PAIR_RECIPE),
-  ]),
-  compatibilityBasis: Schema.Literal("product-supported-base-v1"),
-  queryRole: Schema.Union([
-    Schema.Literal("code-query"),
-    Schema.Literal("document-query"),
-    Schema.Literal("classification"),
-  ]),
-  documentRole: Schema.Union([
-    Schema.Literal("document"),
-    Schema.Literal("classification"),
-  ]),
-  identity: IdentitySchema,
-  modelFingerprint: Schema.String,
-  queryRoleFingerprint: Schema.String,
-  documentRoleFingerprint: Schema.String,
-  dimension: Schema.Literal(768),
-  normalization: Schema.Literal("l2-unit-1e-4"),
-  pairId: Schema.String,
-});
-export type SupportedBasePair = Readonly<typeof BasePairSchema.Type>;
-
-const RegisteredBasePairSchema = Schema.Struct({
-  kind: Schema.Literal("records-registered-base-pair"),
-  artifactId: Schema.String,
-  recordId: Schema.String,
-  pair: BasePairSchema,
-});
-/** Records supplies this reference only after resolving its immutable registration. */
-export type RegisteredBasePairRef = Readonly<
-  typeof RegisteredBasePairSchema.Type
->;
 const MessageSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("ready"),
@@ -260,16 +198,6 @@ type WorkerMessage = typeof MessageSchema.Type;
 const sha256 = (value: string) =>
   createHash("sha256").update(value, "utf8").digest("hex");
 const sha256Pattern = /^[a-f0-9]{64}$/;
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value !== null && typeof value === "object")
-    return `{${Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-      .join(",")}}`;
-  return JSON.stringify(value) ?? "null";
-};
-
 function supportedBaseIdentity(input: unknown): BaseIdentity | null {
   let identity: typeof IdentitySchema.Type;
   try {
@@ -335,64 +263,8 @@ export function fingerprintBaseIdentity(identity: BaseIdentity): string {
   );
 }
 
-const roleFormatFingerprint = (role: InputRole) =>
-  sha256(
-    JSON.stringify(
-      role === "document"
-        ? [
-            formatSemanticInput({ role, text: "pair-format-control" }),
-            formatSemanticInput({
-              role,
-              text: "pair-format-control",
-              title: "pair-title-control",
-            }),
-          ]
-        : [formatSemanticInput({ role, text: "pair-format-control" })],
-    ),
-  );
-
-export const fingerprintBaseRole = (identity: BaseIdentity, role: InputRole) =>
-  sha256(
-    JSON.stringify([
-      "base-role-encoder-v1",
-      fingerprintBaseIdentity(identity),
-      role,
-      roleFormatFingerprint(role),
-      identity.dimension,
-      "l2-unit-1e-4",
-    ]),
-  );
-
-const makeSupportedBasePair = (
-  identity: BaseIdentity,
-  operation: SupportedBasePair["operation"],
-  queryRole: SupportedBasePair["queryRole"],
-): SupportedBasePair => {
-  const documentRole =
-    operation === "retrieval" ? "document" : "classification";
-  const body: Omit<SupportedBasePair, "pairId"> = {
-    kind: "supported-base-pair" as const,
-    schemaVersion: 1 as const,
-    operation,
-    recipe:
-      operation === "retrieval"
-        ? BASE_RETRIEVAL_PAIR_RECIPE
-        : BASE_EVIDENCE_PAIR_RECIPE,
-    compatibilityBasis: "product-supported-base-v1" as const,
-    queryRole,
-    documentRole,
-    identity,
-    modelFingerprint: fingerprintBaseIdentity(identity),
-    queryRoleFingerprint: fingerprintBaseRole(identity, queryRole),
-    documentRoleFingerprint: fingerprintBaseRole(identity, documentRole),
-    dimension: 768 as const,
-    normalization: "l2-unit-1e-4" as const,
-  };
-  return { ...body, pairId: sha256(canonical(body)) };
-};
-
 /** Check the pinned BASE vector before it can qualify a product recipe. */
-export const validBaseVector = (value: Encoded): boolean => {
+const validBaseVector = (value: Encoded): boolean => {
   const identity = supportedBaseIdentity(value.identity);
   return (
     value.kind === "base-vector" &&
@@ -409,131 +281,6 @@ export const validBaseVector = (value: Encoded): boolean => {
   );
 };
 
-/** Decode retained JSON without trusting its claimed BASE identity or values. */
-export const validateRecordedBaseVector = (input: unknown): Encoded | null => {
-  let decoded: typeof EncodedSchema.Type;
-  try {
-    decoded = Schema.decodeUnknownSync(EncodedSchema, {
-      onExcessProperty: "error",
-    })(input);
-  } catch {
-    return null;
-  }
-  return validBaseVector(decoded) ? decoded : null;
-};
-
-/** A product-owned BASE recipe candidate; Records must register it before use. */
-export const qualifySupportedBasePair = (
-  input: Readonly<{
-    observedDocument: Encoded;
-    queryRole: RetrievalQueryRole;
-  }>,
-): SupportedBasePair | Refusal =>
-  input.observedDocument.role === "document" &&
-  validBaseVector(input.observedDocument)
-    ? makeSupportedBasePair(
-        input.observedDocument.identity,
-        "retrieval",
-        input.queryRole,
-      )
-    : { kind: "refusal", reason: "unqualified-base-document-observation" };
-
-/** Evidence-role templates use their own symmetric classification recipe. */
-export const qualifySupportedBaseEvidencePair = (
-  observedClassification: Encoded,
-): SupportedBasePair | Refusal =>
-  observedClassification.role === "classification" &&
-  validBaseVector(observedClassification)
-    ? makeSupportedBasePair(
-        observedClassification.identity,
-        "evidence-role",
-        "classification",
-      )
-    : {
-        kind: "refusal",
-        reason: "unqualified-base-classification-observation",
-      };
-
-/** Reconstruct the supported recipe; an edited or unequal caller pair refuses. */
-export const validateSupportedBasePair = (
-  input: unknown,
-): SupportedBasePair | null => {
-  let pair: typeof BasePairSchema.Type;
-  try {
-    pair = Schema.decodeUnknownSync(BasePairSchema, {
-      onExcessProperty: "error",
-    })(input);
-  } catch {
-    return null;
-  }
-  if (
-    supportedBaseIdentity(pair.identity) === null ||
-    (pair.operation === "retrieval" &&
-      pair.queryRole !== "code-query" &&
-      pair.queryRole !== "document-query") ||
-    (pair.operation === "evidence-role" && pair.queryRole !== "classification")
-  )
-    return null;
-  const expected = makeSupportedBasePair(
-    pair.identity,
-    pair.operation,
-    pair.queryRole,
-  );
-  return canonical(pair) === canonical(expected) ? pair : null;
-};
-
-/** Shape and recipe check only; Records must prove the reference exists. */
-export const validateRegisteredBasePairRef = (
-  input: unknown,
-): RegisteredBasePairRef | null => {
-  let registration: typeof RegisteredBasePairSchema.Type;
-  try {
-    registration = Schema.decodeUnknownSync(RegisteredBasePairSchema, {
-      onExcessProperty: "error",
-    })(input);
-  } catch {
-    return null;
-  }
-  return registration.artifactId.length > 0 &&
-    registration.recordId.length > 0 &&
-    validateSupportedBasePair(registration.pair)
-    ? registration
-    : null;
-};
-
-/** Mechanical vector check; it does not qualify the declaration as authority. */
-export const matchesDeclaredVectorPair = (
-  declaration: Readonly<{
-    queryRole: InputRole;
-    documentRole: InputRole;
-    queryRoleFingerprint: string;
-    documentRoleFingerprint: string;
-    dimension: number;
-    normalization: string;
-  }>,
-  query: Readonly<{
-    role: InputRole;
-    fingerprint: string;
-    dimension: number;
-    normalization: string;
-  }>,
-  document: Readonly<{
-    role: InputRole;
-    fingerprint: string;
-    dimension: number;
-    normalization: string;
-  }>,
-) =>
-  query.role === declaration.queryRole &&
-  document.role === declaration.documentRole &&
-  query.fingerprint === declaration.queryRoleFingerprint &&
-  document.fingerprint === declaration.documentRoleFingerprint &&
-  query.dimension === declaration.dimension &&
-  document.dimension === declaration.dimension &&
-  query.normalization === declaration.normalization &&
-  document.normalization === declaration.normalization &&
-  Number.isSafeInteger(declaration.dimension) &&
-  declaration.dimension > 0;
 const validPositiveTimeout = (value: number) =>
   Number.isSafeInteger(value) && value > 0 && value <= 10 * 60 * 1000;
 

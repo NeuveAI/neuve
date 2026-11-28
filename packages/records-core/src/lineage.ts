@@ -1,13 +1,6 @@
 import { Context, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import {
-  PacketManifest,
-  safeRead,
-  type Lane,
-  type RecordEvent,
-  type StoredEvent,
-} from "@neuve/records-schema";
-import { BlobStore } from "./blobs.ts";
+import type { StoredEvent } from "@neuve/records-schema";
 import { dispositionRows } from "./carried-relations.ts";
 import { current as dispositionsNow, liveDisposition } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
@@ -254,9 +247,8 @@ export const ActsReadMax = Context.Reference<number>(
 );
 
 /**
- * For a new unit whose section keys are not known only (an old-shape unit, which `decidedBy` asks
- * of; the publisher always asks with keys): the most units `lastActs` reads as one unchanged
- * change through lineage. A unit reviewed unchanged through C configurations of each of N cycles
+ * For a new unit whose section keys are not known (null or empty): the most units `lastActs`
+ * reads as one unchanged change through lineage. A unit reviewed unchanged through C configurations of each of N cycles
  * is connected to about C × N units (more when a cut of the same lines splits it); 4,096 holds 64
  * configurations of 64 cycles, far past any review run so far, and reading that many costs one
  * indexed query per unit. Past it nothing is carried for anyone on a unit connected to them
@@ -389,10 +381,9 @@ const pages = <A>(items: ReadonlyArray<A>) => {
 };
 
 /**
- * The reads `lastActs` and `personDecidedUnitsOf` share within one call, each done once: which
- * actors are registered people, whether a retraction counted, the recorded decision behind each
- * disposition, each person's acts as far as a walk has read them, each unit's section keys, and
- * each unit's current dispositions.
+ * The reads one `lastActs` call makes, each done once: which actors are registered people, whether
+ * a retraction counted, the recorded decision behind each disposition, each person's acts as far
+ * as a walk has read them, each unit's section keys, and each unit's current dispositions.
  */
 const reading = Effect.gen(function* () {
   const sql = yield* SqlClient;
@@ -906,7 +897,7 @@ const reading = Effect.gen(function* () {
       return answers;
     });
 
-  return { isHuman, counts, recordedOf, answer };
+  return answer;
 });
 
 /**
@@ -921,10 +912,9 @@ const reading = Effect.gen(function* () {
  * so the order reviews were published in must not decide whose acts count). An older-shape unit
  * (owned ranges, no sections) counts when one of its ranges is in a file of the new unit's
  * `paths` (every one counts when they are not given); a version 3 unit whose sections cannot be
- * read counts, since the store cannot show it does not hold the change. A new unit asked with no keys (an old-shape unit, which only `decidedBy`
- * asks of; the publisher always asks with keys) has nothing to match on: its acts are those on
- * the units connected to `units` and `sharing` through lineage links that count at least one
- * unchanged change, either way, as before this rule. Their acts are the decisions
+ * read counts, since the store cannot show it does not hold the change. A new unit asked with no keys
+ * has nothing to match on: its acts are those on the units connected to `units` and `sharing`
+ * through lineage links that count at least one unchanged change, either way. Their acts are the decisions
  * they recorded themselves and their retractions that withdrew what stood for them on its unit
  * just before it; a carried copy is not an act. A withdrawal as the last act, or no act, brings
  * nothing. A decision as the last act is `carry` when one of `units` (never `sharing`) holds it or
@@ -943,268 +933,6 @@ const reading = Effect.gen(function* () {
 export const lastActs = (asked: ReadonlyArray<NewUnit>) =>
   Effect.gen(function* () {
     yield* assertCompatible;
-    const read = yield* reading;
-    return yield* read.answer(asked);
+    const answer = yield* reading;
+    return yield* answer(asked);
   }).pipe(Effect.withSpan("records.lineage.last-acts"));
-
-/** A unit of an earlier packet that holds a registered human's current disposition. */
-export interface PersonDecidedUnit {
-  readonly unitId: string;
-  readonly cycleId: string;
-  /** Its file: a version 3 unit's path, else the first path its ranges name; null when none. */
-  readonly path: string | null;
-  /** A version 3 unit's key; null for a unit of the old shape. */
-  readonly key: string | null;
-  /** From its sections blob; empty for an old-shape unit or a blob that cannot be read. */
-  readonly sectionKeys: ReadonlyArray<string>;
-  /** As its newest recorded assessment says; null when it has none. */
-  readonly lane: Lane | null;
-  /** `computation:<hash>` of its version 4 assessment's judgements; null otherwise. */
-  readonly judgements: string | null;
-  /** `blob:<hash>` of its version 3 sections blob; null for an old-shape unit. */
-  readonly sections: string | null;
-  readonly decisions: ReadonlyArray<{
-    readonly dispositionId: string;
-    readonly actorId: string;
-    readonly verdict: "approve" | "request-changes";
-    /**
-     * The decision's place in the store's append order (`events.seq`): when it entered the store.
-     * The order of a person's acts is this order, never their IDs'.
-     */
-    readonly seq: number;
-    /**
-     * The decision the person actually recorded that this one is or copies (through each carried
-     * decision's `from.judgement`, to its end), with its place in the store's order; the
-     * disposition itself when the copies cannot be followed back to one.
-     */
-    readonly recorded: RecordedDecision;
-  }>;
-  /**
-   * Registered people's retractions on the unit that count as acts, oldest first in the store's
-   * append order: those that withdrew the person's own standing decision. A retraction of a
-   * decision the same person had already superseded withdrew nothing and is not listed.
-   */
-  readonly retractions: ReadonlyArray<{
-    readonly retractionId: string;
-    readonly actorId: string;
-    /** The disposition it retracted. */
-    readonly retracted: string;
-    /** The retraction's place in the store's append order (`events.seq`). */
-    readonly seq: number;
-  }>;
-  /**
-   * The registered people `lastActs` asked of this unit alone answers `carry` for: their last act
-   * on any unit holding one of its section keys is a decision that stands on it, itself or a copy.
-   * Kept for compatibility; a reader deciding what a new unit carries asks `lastActs` with every
-   * unit the new unit is unchanged from, and never `decisions.length`: a unit is listed for a
-   * retraction too.
-   */
-  readonly decidedBy: ReadonlyArray<string>;
-}
-
-/**
- * The units of these packets where a registered human acted: their current dispositions (carried
- * ones included; a retracted or superseded one is not current) and the retractions that count as
- * acts, with what a caller needs to match the units by section and to read their judgements.
- * `decidedBy` names the people `lastActs` would carry from the unit; what a new unit carries is
- * `lastActs`'s answer.
- */
-export const personDecidedUnitsOf = (packets: ReadonlyArray<EarlierPacket>) =>
-  Effect.gen(function* () {
-    yield* assertCompatible;
-    const sql = yield* SqlClient;
-    const blobs = yield* BlobStore;
-    const read = yield* reading;
-    const found: Array<Omit<PersonDecidedUnit, "decidedBy">> = [];
-    // Each found unit's files, for `lastActs`: its path and every path its ranges name.
-    const filesOf: Array<ReadonlyArray<string>> = [];
-    for (const { packetId } of packets) {
-      const held = yield* get(packetId);
-      if (Option.isNone(held)) continue;
-      const packet = held.value.event;
-      if (
-        packet.kind !== "packet.published@1" &&
-        packet.kind !== "packet.published@2"
-      )
-        continue;
-      const ref = packet.refs[0].ref;
-      if (!ref.startsWith("blob:")) continue;
-      const blob = yield* Effect.result(blobs.get(ref.slice("blob:".length)));
-      if (blob._tag === "Failure" || blob.success._tag === "Pruned") continue;
-      let json: unknown;
-      try {
-        json = JSON.parse(new TextDecoder().decode(blob.success.bytes));
-      } catch {
-        continue;
-      }
-      const manifest = safeRead(PacketManifest, json);
-      if (!manifest.success) continue;
-      const cycleId = packet.attribution.cycleId;
-      for (const batch of manifest.data.batches) {
-        const events: Array<RecordEvent> = [];
-        const seen = new Set<string>();
-        for (const named of [
-          ...batch.events,
-          ...batch.units.flatMap((unit) => unit.events ?? []),
-        ]) {
-          if (typeof named.id !== "string" || seen.has(named.id)) continue;
-          seen.add(named.id);
-          const event = yield* get(named.id);
-          if (Option.isSome(event)) events.push(event.value.event);
-        }
-        for (const unit of batch.units) {
-          const current = yield* dispositionsNow({
-            unitId: unit.unitId,
-            cycleId,
-          });
-          const retracted = yield* sql<{
-            id: string;
-            seq: number;
-            actorId: string;
-            target: string | null;
-          }>`SELECT e.id, e.seq, e.actor_id, json_extract(e.envelope, '$.causation.supersedes') AS target
-            FROM event_units u JOIN events e ON e.seq = u.event_seq
-            WHERE u.unit_id = ${unit.unitId} AND e.kind = 'disposition.retracted@1'
-              AND json_extract(e.envelope, '$.attribution.cycleId') = ${cycleId}
-            ORDER BY e.seq`;
-          if (current.length === 0 && retracted.length === 0) continue;
-          const decisions: Array<PersonDecidedUnit["decisions"][number]> = [];
-          for (const d of current) {
-            if (!(yield* read.isHuman(d.actorId))) continue;
-            const [row] = yield* sql<{
-              seq: number;
-            }>`SELECT seq FROM events WHERE id = ${d.eventId}`;
-            if (row === undefined) continue;
-            decisions.push({
-              dispositionId: d.eventId,
-              actorId: d.actorId,
-              verdict: d.verdict,
-              seq: row.seq,
-              recorded: (yield* read.recordedOf(d.eventId)) ?? {
-                id: d.eventId,
-                seq: row.seq,
-              },
-            });
-          }
-          const retractions: Array<PersonDecidedUnit["retractions"][number]> =
-            [];
-          for (const r of retracted) {
-            if (!(yield* read.isHuman(r.actorId)) || r.target === null)
-              continue;
-            if (
-              yield* read.counts(r.actorId, {
-                kind: "retraction",
-                id: r.id,
-                seq: r.seq,
-                target: r.target,
-                unitId: unit.unitId,
-                cycleId,
-              })
-            )
-              retractions.push({
-                retractionId: r.id,
-                actorId: r.actorId,
-                retracted: r.target,
-                seq: r.seq,
-              });
-          }
-          if (decisions.length === 0 && retractions.length === 0) continue;
-          const on = events.filter(
-            (e) =>
-              (e.attribution as { unitIds?: ReadonlyArray<string> } | undefined)
-                ?.unitIds?.[0] === unit.unitId,
-          );
-          const newest = <E extends RecordEvent>(list: ReadonlyArray<E>) =>
-            list.reduce<E | undefined>(
-              (best, e) => (best === undefined || e.id > best.id ? e : best),
-              undefined,
-            );
-          const recording = newest(on.filter(isUnitEvent));
-          const assessment = newest(
-            on.filter(
-              (
-                e,
-              ): e is Extract<
-                RecordEvent,
-                {
-                  kind:
-                    | "assessment.recorded@1"
-                    | "assessment.recorded@2"
-                    | "assessment.recorded@3"
-                    | "assessment.recorded@4";
-                }
-              > => e.kind.startsWith("assessment.recorded@"),
-            ),
-          );
-          const ranges =
-            recording === undefined ? undefined : yield* unitRanges(recording);
-          const v3 =
-            recording?.kind === "unit.recorded@3" ? recording : undefined;
-          filesOf.push([
-            ...new Set([
-              ...(v3 === undefined ? [] : [v3.payload.path]),
-              ...(ranges?._tag === "Ranges"
-                ? ranges.ranges.map((range) => range.path)
-                : []),
-            ]),
-          ]);
-          found.push({
-            unitId: unit.unitId,
-            cycleId,
-            path:
-              v3?.payload.path ??
-              (ranges?._tag === "Ranges"
-                ? ranges.ranges[0]?.path
-                : undefined) ??
-              null,
-            key: v3?.payload.key ?? null,
-            sectionKeys:
-              v3 !== undefined && ranges?._tag === "Ranges"
-                ? (ranges.sections ?? []).map((section) => section.key)
-                : [],
-            lane: assessment?.payload.lane ?? null,
-            judgements:
-              assessment?.kind === "assessment.recorded@4"
-                ? assessment.refs[0].ref
-                : null,
-            sections: v3?.refs[0].ref ?? null,
-            decisions,
-            retractions,
-          });
-        }
-      }
-    }
-    // Each unit asked alone with its own section keys and files, so a person is named on a unit only when
-    // their last act about its changes is a decision that stands on it: never where `lastActs`
-    // would carry nothing of theirs from it.
-    const answers = yield* read.answer(
-      found.map((unit, n) => ({
-        units: [unit.unitId],
-        sectionKeys: unit.sectionKeys.length === 0 ? null : unit.sectionKeys,
-        paths: filesOf[n]!,
-      })),
-    );
-    return found.map((unit, n): PersonDecidedUnit => ({
-      ...unit,
-      decidedBy:
-        answers[n]!.kind === "known"
-          ? answers[n]!.people.flatMap((person) =>
-              person.kind === "carry" ? [person.actorId] : [],
-            )
-          : [],
-    }));
-  }).pipe(Effect.withSpan("records.lineage.person-decided-units"));
-
-/**
- * The units of the earlier packets a review of `cycleId` compares with (`earlierReview`) that a
- * registered human has a current disposition on: for the readers lane, which shows earlier
- * decisions beside the units that now hold their sections. What a new unit carries from them is
- * `lastActs`'s answer for the units it is unchanged from.
- */
-export const personDecidedUnits = <R>(input: {
-  readonly cycleId: string;
-  readonly isAncestor: IsAncestor<R>;
-}) =>
-  Effect.flatMap(earlierReview(input), (packets) =>
-    personDecidedUnitsOf(packets),
-  );

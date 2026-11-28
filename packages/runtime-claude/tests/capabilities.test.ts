@@ -97,6 +97,33 @@ test("production lookup rejects a missing configured path for capabilities and o
   }
 });
 
+// Reason: the registry refuses approvals, structured output, steering, interrupts and model
+// switches, and the chat bridge branches on resuming in a turn, by these flags.
+test("a Claude subscription runtime offers the operations the registry and chat bridge rely on", async () => {
+  const runtime = await Effect.runPromise(
+    productionSetup(process.execPath).runtime,
+  );
+  expect(await Effect.runPromise(runtime.capabilities(account))).toEqual({
+    ownsLoop: true,
+    toolEndsTurn: true,
+    resumeInTurn: true,
+    perMessageUsage: true,
+    resume: true,
+    fork: true,
+    interrupt: true,
+    modelSwitchInSession: true,
+    structuredOutput: true,
+    steering: true,
+    approvals: true,
+    nativeToolServer: true,
+    statusProbe: true,
+    internalRetries: true,
+    perRequestTelemetry: false,
+    ownTools: false,
+    byteExactCapture: false,
+  });
+});
+
 // Reason: checking a configured path must still admit an existing executable without executing it.
 test("production lookup accepts an existing configured executable", async () => {
   const fake = productionSetup(process.execPath);

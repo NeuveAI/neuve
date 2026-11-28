@@ -15,10 +15,9 @@
     "zod": "4.6.7"
   },
   "scripts": {
-    "format": "prettier --write src tests scripts package.json tsconfig.json",
-    "format:check": "prettier --check src tests scripts package.json tsconfig.json",
+    "format": "prettier --write src tests package.json tsconfig.json",
+    "format:check": "prettier --check src tests package.json tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "bun test --parallel --timeout=30000 ./tests",
-    "verify:prepared": "bun ./scripts/verify-prepared.ts"
+    "test": "bun test --parallel --timeout=30000 ./tests"
   }
 }

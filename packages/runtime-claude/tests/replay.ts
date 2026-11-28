@@ -9,14 +9,19 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { RuntimeEvent } from "@neuve/runtime";
+import type { RuntimeEvent, RuntimeSession } from "@neuve/runtime";
 import { Effect, Layer, Stream } from "effect";
 import { ClaudeSdk, ClaudeSdkError } from "../src/services.ts";
 import { assistant } from "./frames.ts";
-import { frameShapeIssues, validFrame } from "../src/protocol.ts";
 import { TOOL_USE_ID_META } from "../src/tools.ts";
-import { fixtureSchema } from "../src/smoke-fixture-recorder.ts";
 import { z } from "zod";
+
+/** A recorded shape fixture: frames with content emptied and identities replaced by placeholders. */
+export const fixtureSchema = z.object({
+  version: z.literal(1),
+  sends: z.number().int().nonnegative(),
+  frames: z.array(z.record(z.string(), z.json())),
+});
 
 /** Rehydrate reviewed shape fixtures; SDK-only mandatory content fields use empty defaults. */
 export function fixtureReplay(
@@ -159,7 +164,7 @@ export function fixtureReplay(
         : [];
       if (ready.length > 0)
         entries.push({
-          type: "smoke.tool.calls",
+          type: "tool.calls",
           dispatchOnly: true,
           schemas,
           calls: ready,
@@ -236,16 +241,8 @@ export type Entry =
         input: Record<string, unknown>;
       }>;
       check?: (results: unknown[]) => void;
-    }
-  | {
-      type: "smoke.tool.calls";
-      dispatchOnly?: boolean;
-      calls: ReadonlyArray<{
-        name: string;
-        callId: string;
-        input: Record<string, unknown>;
-      }>;
-      schemas: Record<string, unknown>;
+      /** Each listed tool's input schema, by name; absent, every tool has the shared test schema. */
+      schemas?: Record<string, unknown>;
     }
   | { type: "runtime_exit" }
   | { type: "stream_failure" };
@@ -361,53 +358,9 @@ export function replay(entries: ReadonlyArray<Entry>) {
                       callbacks.delete(callback);
                     });
                   callbacks.add(callback);
-                } else if (entry?.type === "smoke.tool.calls") {
-                  cursor++;
-                  signal();
-                  const modelMessage = assistant(undefined);
-                  modelMessage.message.id = crypto.randomUUID();
-                  modelMessage.message.stop_reason = "tool_use";
-                  modelMessage.message.content = entry.calls.map((call) => ({
-                    type: "tool_use",
-                    id: call.callId,
-                    name: `mcp__neuve__${call.name}`,
-                    input: call.input,
-                  }));
-                  if (!entry.dispatchOnly) yield modelMessage;
-                  const server = options.mcpServers?.neuve;
-                  if (server?.type !== "sdk")
-                    throw new Error("Missing SDK server");
-                  if (client === undefined) {
-                    client = new Client({ name: "smoke-test", version: "1" });
-                    const [clientTransport, serverTransport] =
-                      InMemoryTransport.createLinkedPair();
-                    await Promise.all([
-                      client.connect(clientTransport),
-                      server.instance.connect(serverTransport),
-                    ]);
-                    const listed = await client.listTools();
-                    expect<unknown>(
-                      Object.fromEntries(
-                        listed.tools.map((tool) => [
-                          tool.name,
-                          tool.inputSchema,
-                        ]),
-                      ),
-                    ).toEqual(entry.schemas);
-                  }
-                  await Promise.all(
-                    entry.calls.map((call) =>
-                      client!.callTool({
-                        name: call.name,
-                        arguments: call.input,
-                        _meta: { [TOOL_USE_ID_META]: call.callId },
-                      }),
-                    ),
-                  );
                 } else if (entry?.type === "tool.calls") {
                   cursor++;
                   signal();
-                  // Model delivery precedes MCP dispatch under the amended contract.
                   const modelMessage = entry.message ?? assistant(undefined);
                   modelMessage.message.id = crypto.randomUUID();
                   modelMessage.message.stop_reason = "tool_use";
@@ -430,14 +383,27 @@ export function replay(entries: ReadonlyArray<Entry>) {
                       server.instance.connect(serverTransport),
                     ]);
                     const listed = await client.listTools();
-                    expect(listed.tools.length).toBeGreaterThan(0);
-                    for (const tool of listed.tools)
-                      expect(tool.inputSchema).toEqual({
-                        type: "object",
-                        properties: { value: { type: "string", minLength: 2 } },
-                        required: ["value"],
-                        additionalProperties: false,
-                      });
+                    if (entry.schemas !== undefined)
+                      expect<unknown>(
+                        Object.fromEntries(
+                          listed.tools.map((tool) => [
+                            tool.name,
+                            tool.inputSchema,
+                          ]),
+                        ),
+                      ).toEqual(entry.schemas);
+                    else {
+                      expect(listed.tools.length).toBeGreaterThan(0);
+                      for (const tool of listed.tools)
+                        expect(tool.inputSchema).toEqual({
+                          type: "object",
+                          properties: {
+                            value: { type: "string", minLength: 2 },
+                          },
+                          required: ["value"],
+                          additionalProperties: false,
+                        });
+                    }
                   }
                   const results = Promise.all(
                     entry.calls.map((call) =>
@@ -475,15 +441,6 @@ export function replay(entries: ReadonlyArray<Entry>) {
               messages: Stream.fromAsyncIterable(
                 { [Symbol.asyncIterator]: messages },
                 () => new ClaudeSdkError({ method: "messages" }),
-              ).pipe(
-                Stream.tap((frame) =>
-                  Effect.sync(() => {
-                    // Reason: every delivered fixture must give identical validity through both schema entrypoints.
-                    expect(frameShapeIssues(frame).length === 0).toBe(
-                      validFrame(frame),
-                    );
-                  }),
-                ),
               ),
               offer: (message) =>
                 Effect.sync(() => {
@@ -553,3 +510,13 @@ export function toolLifecycle() {
     }
   };
 }
+
+export const collect = (session: RuntimeSession) =>
+  Stream.runCollect(
+    session.events.pipe(
+      Stream.takeUntil((event) => event.type === "turn.finished"),
+    ),
+  );
+export const point = (events: readonly RuntimeEvent[]) =>
+  events.findLast((event) => event.type === "turn.finished")?.resumePoint ??
+  events.findLast((event) => event.type === "message.finished")?.resumePoint;

@@ -225,7 +225,7 @@ async function finalOutputFormat(
 }
 
 // Reason: Zod's draft declaration must not reach Claude Code or be removed from the caller's policy.
-test("R22b final output omits the top-level $schema without mutating the policy", async () => {
+test("final output omits the top-level $schema without mutating the policy", async () => {
   const outputSchema = JsonSchema.parse(
     z.toJSONSchema(z.strictObject({ ok: z.boolean() })),
   );
@@ -239,7 +239,7 @@ test("R22b final output omits the top-level $schema without mutating the policy"
 });
 
 // Reason: passes before, guards behaviour for callers that already omit the draft declaration.
-test("R22b a schema without $schema passes unchanged", async () => {
+test("a schema without $schema passes unchanged", async () => {
   const outputSchema = {
     type: "object",
     properties: { ok: { type: "boolean" } },
@@ -253,7 +253,7 @@ test("R22b a schema without $schema passes unchanged", async () => {
 });
 
 // Reason: passes before, guards behaviour so non-final turns never request structured output.
-test("R22b non-final opens carry no outputFormat", async () => {
+test("non-final opens carry no outputFormat", async () => {
   let options: Options | undefined;
   await sessionTest(
     [
@@ -286,7 +286,7 @@ test("R22b non-final opens carry no outputFormat", async () => {
 });
 
 // Reason: dropping the top-level declaration must preserve nested $schema keys and all other schema data.
-test("R22b nested $schema stays unchanged when the top-level key is omitted", async () => {
+test("nested $schema stays unchanged when the top-level key is omitted", async () => {
   const nested = {
     type: "object",
     properties: {

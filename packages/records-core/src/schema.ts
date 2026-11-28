@@ -14,69 +14,18 @@ import {
 import { ventMigration, ventReconciliationMigration } from "./vent-schema.ts";
 
 /**
- * Versions this build declares (D2, 12.24). `SCHEMA_VERSION` is the newest migration below.
+ * Versions this build declares. `SCHEMA_VERSION` is the newest migration below.
  * `PROJECTOR_VERSION` changes whenever a projector's output changes, and a build ahead of the
  * store's projections rebuilds them on open. `MIN_WRITER_VERSION` is what migrating stores as the
  * minimum writer: the highest floor a breaking migration declares (`MIGRATION_MIN_WRITERS`). Builds
  * whose `WRITER_VERSION` is below a store's minimum writer refuse it; every other build uses it.
  */
 export const SCHEMA_VERSION = 21;
-// 20: additive evictable outputs: kinds declared recomputable, pending blob removals, and the
-// "never delete" triggers made conditional; writer and projector floors stay unchanged.
-// 19: additive worker ownership marker and durable terminal job notices.
-// 18: additive computation operation lookup index; writer and projector floors stay unchanged.
-// 17: additive capture lookup indexes; writer and projector floors stay unchanged.
-// 16: channel review origins can omit lane when reviewing the connected project branch.
-// 15: the review-origins projection, with a nullable lane (`review.origin-recorded@1`).
-// 14: no table changes; migrating records writer 13 as the stores' minimum (the `commit.hybrid` job).
-// 13: no table changes; migrating records writer 12 as the stores' minimum (`assessment.recorded@3`).
-// 12: no table changes; migrating records writer 11 as the stores' minimum (`feedback.recorded@2`).
-// 11: one row per feedback answer (`feedback.recorded@1`, M5 FB1).
-// 10: no table changes; migrating records writer 9 as the stores' minimum (the stack job kinds).
-// 5: commit link columns and the declared-commit count (8.13).
-// 6: M3's event versions and their projections (proposal §10.2, PU5).
-// 7: proof records (`proof.recorded@1`, slice H4b).
-// 8: a stage's and a run's cost may be null, unknown (10.85).
 export const PROJECTOR_VERSION = 11;
-// 11: `unit.recorded@3` and `assessment.recorded@4` project into the units table as their older
-// versions do; `packet.published@2` records only its supersession; `comment.recorded@3`,
-// `lineage.recorded@1` and the packet itself are read from the log. No older kind's rows change,
-// so the baseline stays 9.
-// 10: `review.origin-recorded@1` projects into `projection_review_origins`; the cycle scope events
-// project nothing. No older kind's rows change, so the baseline stays 9.
-// 9: `feedback.recorded@1` projects into `projection_feedback`.
-// 3: `turn.summarized@1`, transcript offsets on turn and session events, the computation store.
-// 4: `vent.recorded@1` and the `retention.prune` job, which older builds cannot decode.
-// 5: `vent.recorded@2`, the `declared` commit link and its `linkSource`, which older builds cannot
-// decode, and the per-reconciliation vent index, which older builds do not check before appending.
-// 6: `review.requested@1` and M3's event versions (unit, context, assessment, comment and
-// disposition version 2; delivery, packet, gap, stage and run events), which older builds cannot
-// decode, and the rule that a request for changes rests only on comments on its own unit.
-// 7: `proof.recorded@1`, which older builds cannot decode or project.
-// 8: receipts that name the Neuve sign-in instead of a key variable, and stage and run costs that
-// are null (unknown, 10.85), which older builds cannot decode.
-// 9: the `stack.fetch` and `stack.index` jobs (11.15), which older builds cannot decode.
-// 10: `feedback.recorded@1` (M5 FB1), which older builds cannot decode or project, and the rules
-// that check its target and corrections, which older builds do not check before appending.
-// 11: `feedback.recorded@2` (10.107: the reference rubric and the harness's grade), which older
-// builds cannot decode, project or check before appending.
-// 12: `assessment.recorded@3` (11.16, 11.17: the checkpoints' anchors, kinds and sources), which
-// older builds cannot decode or project.
-// 13: the `commit.hybrid` job (10.118), which older builds cannot decode.
-// 14, 15: the review-origin and cycle scope events, which older builds skip (12.24).
-// 16: compatibility mode (12.24). Never stored as a floor; it tells this build apart from the
-// transition build before it, which shares writer 15 but refuses stores this build leaves at the
-// baseline main accepts.
-// 17: `unit.recorded@3`, `assessment.recorded@4`, `comment.recorded@3`, `lineage.recorded@1` and
-// `packet.published@2`, which older builds skip (12.24).
-// 18: `review-list.cleared@1`, which older builds skip (12.24).
-// 19: `query.recorded@1`, which older builds skip.
-// 20: `cycle.opened@2` and `scope.fetch@2`, which older builds skip.
-// 21: `cycle.local-scope-selected@1`, which older builds skip.
 export const WRITER_VERSION = 21;
 
 /**
- * The oldest projector whose rows, for the event kinds it knows, are this build's (12.24). It is what
+ * The oldest projector whose rows, for the event kinds it knows, are this build's. It is what
  * the store's shared `projector_version` holds, so an older build whose projector reaches it keeps
  * reading and writing; it rises only with a projector that changes the rows of kinds older builds
  * write. This build's own projector is recorded beside it, as `projections_version`.
@@ -85,10 +34,9 @@ export const PROJECTOR_BASELINE = 9;
 
 /**
  * The minimum writer each breaking migration declares: the oldest build that can still use the
- * store without corrupting it (12.24). An additive migration (a new table or nullable column, new
- * event or job kinds) is absent, and leaves the stored minimum writer alone. The floors up to 14 date
- * from before 12.24, when every new kind raised the floor; they stay, because the builds they keep
- * out have no compatibility mode and stop at the first kind they cannot decode.
+ * store without corrupting it. An additive migration (a new table or nullable column, new event or
+ * job kinds) is absent, and leaves the stored minimum writer alone. The floors 10 to 14 keep out
+ * builds with no compatibility mode, which stop at the first kind they cannot decode.
  */
 export const MIGRATION_MIN_WRITERS: Readonly<Record<number, number>> = {
   10: 9,
@@ -152,8 +100,8 @@ const initialSchema = [
   `CREATE TABLE records_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID`,
   // Written in the migrator's transaction, so a store never exists with migrations but no versions.
   `INSERT INTO records_meta (key, value) VALUES ('min_writer_version', ${MIN_WRITER_VERSION}), ('projector_version', ${PROJECTOR_BASELINE}), ('projections_version', ${PROJECTOR_VERSION})`,
-  // Each event is stored once (D6). `envelope` is the producer's event as canonical JSON;
-  // `fingerprint` hashes the content the idempotency key is checked against (D4).
+  // Each event is stored once. `envelope` is the producer's event as canonical JSON;
+  // `fingerprint` hashes the content the idempotency key is checked against.
   `CREATE TABLE events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
@@ -172,7 +120,7 @@ const initialSchema = [
   ...appendOnly("events"),
   ...appendOnly("event_units"),
   ...appendOnly("event_cycles"),
-  // Filled in the append transaction (D16). No lease or expiry column exists (8.2).
+  // Filled in the append transaction. No lease or expiry column exists.
   `CREATE TABLE jobs (
     job_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -183,7 +131,7 @@ const initialSchema = [
     attempts INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX jobs_state ON jobs (state, job_seq)`,
-  // Projections: one row per entity, rebuilt from the log (D7).
+  // Projections: one row per entity, rebuilt from the log.
   `CREATE TABLE projection_actors (
     actor_id TEXT PRIMARY KEY, actor_kind TEXT NOT NULL, harness TEXT NOT NULL, session_id TEXT,
     subagent_id TEXT, parent_actor TEXT, model TEXT, display_name TEXT, email TEXT, event_id TEXT NOT NULL
@@ -213,10 +161,10 @@ const initialSchema = [
 ];
 
 /**
- * Migration 8: one row per proof record (slice H4b), for listing a range's records by the revision
- * they observed or the range they were recorded for, and for counting them by kind. The claim and
- * requirement text stay in the event, read by its ID; currency is decided when a record is read
- * (11.10), so nothing here goes stale.
+ * Migration 8: one row per proof record, for listing a range's records by the revision they
+ * observed or the range they were recorded for, and for counting them by kind. The claim and
+ * requirement text stay in the event, read by its ID; currency is decided when a record is read,
+ * so nothing here goes stale.
  */
 const proofProjection = [
   `CREATE TABLE projection_proofs (
@@ -230,7 +178,7 @@ const proofProjection = [
 ];
 
 /**
- * Migration 11: one row per feedback answer (M5 FB1), for reading a person's answers on a target,
+ * Migration 11: one row per feedback answer, for reading a person's answers on a target,
  * a unit or a cycle and which answer supersedes which. The scales and note stay in the event, read
  * by its ID. The projector version rises with it, so migrate fills it from the log.
  */
@@ -245,7 +193,7 @@ const feedbackProjection = [
 ];
 
 /**
- * Migrations by `<id>_<name>`, run by the first build ahead of a store to open it (12.24), by an
+ * Migrations by `<id>_<name>`, run by the first build ahead of a store to open it, by an
  * explicit migrate, or when a database is first created. A breaking one declares its floor in
  * `MIGRATION_MIN_WRITERS`.
  */

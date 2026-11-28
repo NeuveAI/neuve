@@ -7,13 +7,13 @@ export const Sha256 = z
   .regex(/^[0-9a-f]{64}$/, "Expected a sha256 hex digest");
 
 /**
- * How long a blob's bytes are kept (8.10, D26). `durable` blobs are outputs the pipeline reuses and
+ * How long a blob's bytes are kept. `durable` blobs are outputs the pipeline reuses and
  * are kept permanently. `raw-capture` blobs (transcripts, raw tool outputs, model bodies) may be
  * pruned 30 days after `capturedAt`, leaving a tombstone; fetching one again is a new capture.
  */
 export const BlobRetention = z.enum(["durable", "raw-capture"]);
 
-/** Small blobs live in the database row, larger ones in `blobs/sha256/<ab>/<rest>` (D11). */
+/** Small blobs live in the database row, larger ones in `blobs/sha256/<ab>/<rest>`. */
 export const BlobPlacement = z.enum(["inline", "file"]);
 
 /** A blob's stored metadata; its bytes are read through the blob store, which re-hashes them. */
@@ -28,7 +28,7 @@ export const BlobRow = z.strictObject({
   prunedAt: Instant.nullable(),
 });
 
-/** An attempt's outcome. `abandoned`: a dead worker left it running (8.2: nothing expires). */
+/** An attempt's outcome. `abandoned`: a dead worker left it running (nothing expires). */
 export const AttemptOutcome = z.enum([
   "running",
   "succeeded",
@@ -44,29 +44,9 @@ export const TokenUsage = z.strictObject({
   output: z.int().min(0),
 });
 
-/** One attempt at a computation (D12). Every attempt is kept, with its usage, because its tokens count. */
-export const AttemptRow = z.strictObject({
-  attemptId: Ulid,
-  key: Sha256,
-  n: z.int().min(1),
-  op: z.string().min(1).max(128),
-  startedAt: Instant,
-  endedAt: Instant.nullable(),
-  outcome: AttemptOutcome,
-  errorTag: z.string().nullable(),
-  errorMessage: z.string().nullable(),
-  /** A raw capture of what went wrong, such as a model's error body; session data. */
-  causeBlob: Sha256.nullable(),
-  /** The output this attempt produced; it binds the computation only if it was the first success. */
-  outputHash: Sha256.nullable(),
-  /** JSON of `TokenUsage`, when the attempt called a model. */
-  usage: z.string().nullable(),
-  model: z.string().nullable(),
-});
-
 /**
  * A finished computation: its key, what the key was computed from (`material`, canonical JSON), and
- * the durable output blob bound by its first successful attempt, permanently (D12).
+ * the durable output blob bound by its first successful attempt, permanently.
  */
 export const ComputationRow = z.strictObject({
   key: Sha256,
@@ -80,7 +60,7 @@ export const ComputationRow = z.strictObject({
 
 /**
  * What one transcript segment says about the turn it covers: the output of the `transcript.summary`
- * computation and the payload of `turn.summarized`. It never holds transcript text (D25).
+ * computation and the payload of `turn.summarized`. It never holds transcript text.
  */
 export const TranscriptSummary = z.strictObject({
   /** The model of the segment's last model response, when the transcript names one. */
@@ -106,7 +86,6 @@ export type BlobRetention = z.infer<typeof BlobRetention>;
 export type BlobPlacement = z.infer<typeof BlobPlacement>;
 export type BlobRow = z.infer<typeof BlobRow>;
 export type AttemptOutcome = z.infer<typeof AttemptOutcome>;
-export type AttemptRow = z.infer<typeof AttemptRow>;
 export type ComputationRow = z.infer<typeof ComputationRow>;
 export type TokenUsage = z.infer<typeof TokenUsage>;
 export type TranscriptSummary = z.infer<typeof TranscriptSummary>;

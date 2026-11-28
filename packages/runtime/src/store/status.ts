@@ -8,7 +8,6 @@ import {
   Cause,
   Context,
   Effect,
-  Layer,
   Queue,
   type Scope,
   Semaphore,
@@ -612,8 +611,6 @@ export const makeStatuses = (
       ),
     });
   });
-export const statusesLayer = (home: string, registry: RuntimeRegistryShape) =>
-  Layer.effect(AccountStatuses, makeStatuses(home, registry));
 
 /** Node-only status source used by the host and BFF, sharing the process's folder watches. */
 export function statusSource(home: string): {

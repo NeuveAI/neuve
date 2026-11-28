@@ -170,114 +170,29 @@ export function validFrame(frame: SDKMessage): boolean {
   return true;
 }
 
-/** Shape-only diagnostics, in validFrame's validation order. Never used by the runtime. */
-export function frameShapeIssues(
-  frame: SDKMessage,
-): readonly { path: string; code: string }[] {
-  const issues = (schema: z.ZodType, value: unknown) => {
-    const parsed = schema.safeParse(value);
-    return parsed.success
-      ? []
-      : parsed.error.issues.map((issue) => ({
-          // Record keys are provider values, unlike schema field names.
-          path: issue.path.reduce<string>(
-            (path, part, index) =>
-              typeof part === "number" ||
-              (issue.path[0] === "modelUsage" && index === 1)
-                ? `${path}[]`
-                : `${path}${path ? "." : ""}${String(part)}`,
-            "",
-          ),
-          code: issue.code,
-        }));
-  };
-  if (
-    frame === null ||
-    typeof frame !== "object" ||
-    typeof frame.type !== "string"
-  )
-    return issues(z.object({ type: z.string() }), frame);
-  if (
-    frame.type === "result" ||
-    frame.type === "assistant" ||
-    frame.type === "stream_event"
-  ) {
-    const binding = issues(replyBinding, frame);
-    if (binding.length > 0) return binding;
-  }
-  if (frame.type === "conversation_reset")
-    return issues(z.object({ new_conversation_id: z.string().min(1) }), frame);
-  if (frame.type === "result") {
-    const result = issues(resultFrame, frame);
-    if (result.length > 0) return result;
-    return issues(
-      frame.subtype === "success"
-        ? z.object({ result: z.string() })
-        : z.object({ errors: z.array(z.string()) }),
-      frame,
-    );
-  }
-  if (frame.type === "user")
-    return issues(
-      z.object({
-        parent_tool_use_id: z.string().nullable(),
-        uuid: z.string().min(1).optional(),
-        message: z.object({
-          content: z.union([
-            z.string(),
-            z.array(z.object({ type: z.string() })),
-          ]),
-        }),
-      }),
-      frame,
-    );
-  if (frame.type === "assistant") return issues(assistantFrame, frame);
-  if (frame.type === "stream_event") return issues(streamFrame, frame);
-  if (frame.type === "rate_limit_event")
-    return issues(z.object({ rate_limit_info: rateInfo }), frame);
-  if (frame.type === "system") {
-    if (frame.subtype === "api_retry")
-      return issues(
-        z.object({
-          attempt: z.number().int().positive(),
-          max_retries: z.number().int().positive(),
-          retry_delay_ms: z.number().nonnegative(),
-          error_status: z.number().int().min(100).max(599).nullable(),
-        }),
-        frame,
-      );
-    return frame.subtype === "init"
-      ? issues(z.object({ session_id: z.string() }), frame)
-      : [];
-  }
-  return [];
-}
-
-// Fixed call-site names are shared with the diagnose logger; no provider values belong here.
-export const protocolErrorSite = z.enum([
-  "permission-unknown-tool",
-  "permission-input-json",
-  "tool-input-json",
-  "tool-completion-receive",
-  "tool-server-protocol",
-  "tool-server-create",
-  "invalid-frame",
-  "valid-frame-throw",
-  "init-receive",
-  "reset-receive",
-  "reply-binding",
-  "published-tail-receive",
-  "published-frame-ending",
-  "retry-without-turn",
-  "published-frame-open-turn",
-  "message-receive",
-  "stream-unknown-tool",
-  "assistant-unknown-tool",
-  "start-effort-refused",
-  "start-pending-protocol",
-  "model-effort-refused",
-]);
-export type ProtocolErrorSite = z.infer<typeof protocolErrorSite>;
+/** Fixed adapter call sites named in protocol-error log lines; never provider values. */
+export type ProtocolErrorSite =
+  | "permission-unknown-tool"
+  | "permission-input-json"
+  | "tool-input-json"
+  | "tool-completion-receive"
+  | "tool-server-protocol"
+  | "tool-server-create"
+  | "invalid-frame"
+  | "valid-frame-throw"
+  | "init-receive"
+  | "reset-receive"
+  | "reply-binding"
+  | "published-tail-receive"
+  | "published-frame-ending"
+  | "retry-without-turn"
+  | "published-frame-open-turn"
+  | "message-receive"
+  | "stream-unknown-tool"
+  | "assistant-unknown-tool"
+  | "start-effort-refused"
+  | "start-pending-protocol"
+  | "model-effort-refused";
 // SDK 0.3.316 sdk.d.ts SDKMessage and BetaRawMessageStreamEvent discriminants.
 const frameTypes = new Set<string>([
   "assistant",

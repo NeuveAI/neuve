@@ -15,7 +15,7 @@ import {
 import { ProofKind } from "./proofs.ts";
 
 /**
- * The stored content of a published packet (M5 RD1; record 0011): what Assemble stores for each
+ * The stored content of a published packet (record 0011): what Assemble stores for each
  * candidate batch, the Guided basis Dispose stores, the delivery content Publish stores as
  * computations, and the manifest `packet.published@1` names. The harness writes these shapes and
  * Records' read model (`PublishedPackets`) reads them, so they are defined here once. Moving them
@@ -37,13 +37,13 @@ export const LedgerSource = z.discriminatedUnion("origin", [
     path: z.string(),
     startLine: z.int().min(1),
     endLine: z.int().min(1),
-    /** Declared kinds of the path (10.23), never inferred from its name. */
+    /** Declared kinds of the path, never inferred from its name. */
     kind: z.union([z.array(z.string()), z.literal("undeclared")]),
-    /** Changed hunks of the range the region overlaps, for same-batch context (4.12). */
+    /** Changed hunks of the range the region overlaps, for same-batch context. */
     sameBatch: z.array(z.string()),
   }),
   /**
-   * A stack source (11.15, SC9): a region of a pinned dependency's published package or upstream
+   * A stack source: a region of a pinned dependency's published package or upstream
    * tree, read with the stack tools. Its repository fields name the store's tree (`revision` is the
    * tree's commit there, `rev` is `stack`); `stack` holds its provenance and the cited lines kept as
    * an excerpt, so a citation outlives the store losing the entry. Only while the stack tools are on.
@@ -131,12 +131,12 @@ const UnitChange = z.strictObject({
   units: z.array(z.string()),
   parts: z.array(z.array(z.string())),
   reason: z.string(),
-  /** Whether code applied it; a refused change says why (10.70 records every merge and split). */
+  /** Whether code applied it; a refused change says why (every merge and split is recorded). */
   applied: z.boolean(),
   note: z.string(),
 });
 
-/** How a candidate batch was confirmed (10.1) and the unit changes asked for (10.70). */
+/** How a candidate batch was confirmed and the unit changes asked for. */
 export const UnitsConfirmation = z.strictObject({
   decision: z.enum(["confirm", "re-split"]),
   reason: z.string(),
@@ -170,7 +170,7 @@ export const ConfirmedUnit = z.strictObject({
   changedLines: z.int().min(0),
   /** The default units (at 20 lines, on the candidate batch) its hunks came from. */
   from: z.array(z.string()),
-  /** As `unit.recorded@2` carries it (10.70). */
+  /** As `unit.recorded@2` carries it. */
   grouping: z.strictObject({
     gapLines: z.int().min(0),
     adjustment: z
@@ -178,7 +178,7 @@ export const ConfirmedUnit = z.strictObject({
       .optional(),
   }),
   ownedRanges: z.array(OwnedRangeOut),
-  /** Paths on either side, for the proof currency check (11.10). */
+  /** Paths on either side, for the proof currency check. */
   ownedPaths: z.array(z.string()),
 });
 export type ConfirmedUnit = z.infer<typeof ConfirmedUnit>;
@@ -195,7 +195,7 @@ export const ConfirmedBatch = z.strictObject({
 });
 export type ConfirmedBatch = z.infer<typeof ConfirmedBatch>;
 
-/** A context reference: ledger entries projected onto the units owning their anchors (3.5). */
+/** A context reference: ledger entries projected onto the units owning their anchors. */
 export const AssembledReference = z.strictObject({
   id: z.string(),
   /** The qualified ledger entries (`p1.e3`) it was projected from: one region, one reference. */
@@ -223,7 +223,7 @@ export const AssembledReference = z.strictObject({
 });
 export type AssembledReference = z.infer<typeof AssembledReference>;
 
-/** A proof record of the range as Assemble lists it, with its currency for each unit (11.10). */
+/** A proof record of the range as Assemble lists it, with its currency for each unit. */
 export const ProofEntry = z.strictObject({
   id: z.string(),
   kind: ProofKind,
@@ -238,7 +238,7 @@ export const ProofEntry = z.strictObject({
 });
 export type ProofEntry = z.infer<typeof ProofEntry>;
 
-/** How the batch's 40 turns are shared (10.28): the confirmation, the groups, the digests. */
+/** How the batch's 40 turns are shared: the confirmation, the groups, the digests. */
 export const TurnPlan = z.strictObject({
   limit: z.int().min(1),
   confirm: z.int().min(0),
@@ -252,7 +252,7 @@ export const TurnPlan = z.strictObject({
 export type TurnPlan = z.infer<typeof TurnPlan>;
 
 /**
- * The Explained stop as a unit group's agent writes it and Publish stores it (10.60). The group's
+ * The Explained stop as a unit group's agent writes it and Publish stores it. The group's
  * submission carries exactly this shape, so its bounds and its description of the cited IDs are the
  * agent's contract too.
  */
@@ -279,10 +279,10 @@ export type ExplainedContent = z.infer<typeof ExplainedContent>;
 const Coverage = z.enum(["missing", "shallow", "solid"]);
 
 /**
- * An external source a checkpoint rests on, pinned when the batch is created (11.17): a ticket read
+ * An external source a checkpoint rests on, pinned when the batch is created: a ticket read
  * through an integration, by its ID in the cycle's snapshot (`source`), with the provider's version
  * or update time where it gives one, when it was read and the SHA-256 of what was read. `status` is
- * what this run found when it checked the source against its provider (11.18): `current` when the
+ * what this run found when it checked the source against its provider: `current` when the
  * text is the one pinned (read in this cycle, or read again unchanged), `changed` when the provider
  * now holds other text that this run could not take in, `unchecked` when the provider could not be
  * asked or what was read before is not known. A pin that is not current leaves the checkpoints
@@ -304,7 +304,7 @@ export const SourcePin = z.strictObject({
 });
 export type SourcePin = z.infer<typeof SourcePin>;
 
-/** An owned line range a checkpoint is anchored on (11.17), as the unit's `ownedRanges` hold it. */
+/** An owned line range a checkpoint is anchored on, as the unit's `ownedRanges` hold it. */
 export const CheckpointAnchor = z.strictObject({
   hunk: z.string(),
   path: z.string(),
@@ -332,7 +332,7 @@ export type SectionContent = z.infer<typeof SectionContent>;
 export const AssembledUnit = z.strictObject({
   ...ConfirmedUnit.shape,
   /**
-   * The separate changes of one file this unit holds (10.109): each section's title and the lines
+   * The separate changes of one file this unit holds: each section's title and the lines
    * it owns, in file order. Absent on units assembled before sections.
    */
   sections: z
@@ -383,17 +383,17 @@ export const AssembledUnit = z.strictObject({
           kinds: z.array(ProofKind),
           proof: z.array(z.string()),
           agree: z.boolean(),
-          /** Empty when a test can check it; otherwise the agent's reason no test can (11.20). */
+          /** Empty when a test can check it; otherwise the agent's reason no test can. */
           untested: z.string(),
           coverage: Coverage,
           /** Why the coverage is what it is, in a few words: the kinds current, stale records. */
           coverageNote: z.string(),
-          /** Its checkpoint's proof state as code set it at assembly (11.16). */
+          /** Its checkpoint's proof state as code set it at assembly. */
           proofState: CheckpointState,
           /** What the state rests on, in the reader's plain words. */
           proofNote: z.string(),
           /**
-           * The owned line ranges that meet it (11.17), resolved from its citations and its basis;
+           * The owned line ranges that meet it, resolved from its citations and its basis;
            * empty when it reaches no owned line, so it is anchored to the unit as a whole.
            */
           anchors: z.array(CheckpointAnchor),
@@ -422,7 +422,7 @@ export const AssembledUnit = z.strictObject({
       z.strictObject({ axis: Axis, kind: z.string(), detail: z.string() }),
     ),
     rationale: z.string(),
-    /** 10.55's case: evidence of high complexity, a gap on validation, so human-suggested. */
+    /** Evidence of high complexity, a gap on validation, so human-suggested. */
     highComplexityValidationGap: z.boolean(),
   }),
   content: z.strictObject({
@@ -430,7 +430,7 @@ export const AssembledUnit = z.strictObject({
     facts: z.strictObject({ text: z.string(), cites: z.array(z.string()) }),
     briefed: z.string().nullable(),
     explained: ExplainedContent.nullable(),
-    /** Verdict words flagged in Facts, Briefed and Explained, and lane words in Facts (10.61). */
+    /** Verdict words flagged in Facts, Briefed and Explained, and lane words in Facts. */
     verdictWords: z.int().min(0),
     laneWords: z.int().min(0),
   }),
@@ -458,7 +458,7 @@ export const AssembledBatch = z.strictObject({
   units: z.array(AssembledUnit),
   references: z.array(AssembledReference),
   proofs: z.array(ProofEntry.omit({ listing: true })),
-  /** The external sources the batch's checkpoints rest on, pinned at its creation (11.17). */
+  /** The external sources the batch's checkpoints rest on, pinned at its creation. */
   pins: z.array(SourcePin),
   citations: z.record(z.string(), CitationTarget),
   counts: z.strictObject({
@@ -476,7 +476,7 @@ export const AssembledBatch = z.strictObject({
       shallow: z.int().min(0),
       solid: z.int().min(0),
     }),
-    /** Checkpoints by proof state, and those anchored to their unit as a whole (11.16, 11.17). */
+    /** Checkpoints by proof state, and those anchored to their unit as a whole. */
     checkpoints: z.strictObject({
       missing: z.int().min(0),
       outOfDate: z.int().min(0),
@@ -496,10 +496,10 @@ export const AssembledBatch = z.strictObject({
 export type AssembledBatch = z.infer<typeof AssembledBatch>;
 
 // ---------------------------------------------------------------------------------------------
-// Dispose's Guided basis (10.67)
+// Dispose's Guided basis
 // ---------------------------------------------------------------------------------------------
 
-/** One row of the Guided stop (10.67): an obligation the unit is judged against. */
+/** One row of the Guided stop: an obligation the unit is judged against. */
 export const GuidedRow = z.strictObject({
   row: z.string(),
   text: z.string(),
@@ -516,7 +516,7 @@ export const GuidedRow = z.strictObject({
 });
 export type GuidedRow = z.infer<typeof GuidedRow>;
 
-/** What the Guided stop rests on (10.67): the strongest basis among the unit's obligations. */
+/** What the Guided stop rests on: the strongest basis among the unit's obligations. */
 export const GuidedBasis = z.strictObject({
   level: z.enum(["done-when", "scope", "gathered", "none"]),
   /** Nothing links the change to a scope (Understand's change map). */
@@ -530,12 +530,12 @@ export const GuidedBasis = z.strictObject({
 export type GuidedBasis = z.infer<typeof GuidedBasis>;
 
 // ---------------------------------------------------------------------------------------------
-// Delivery content, as each `delivery.recorded@1` references it (PU3)
+// Delivery content, as each `delivery.recorded@1` references it
 // ---------------------------------------------------------------------------------------------
 // Read schemas: loose objects whose fields later Publish versions added are optional, so content
 // any earlier version stored still decodes, and fields a later version adds pass through.
 
-/** Facts: a cited sentence or two (10.60). */
+/** Facts: a cited sentence or two. */
 export const FactsContent = z.looseObject({
   text: z.string(),
   cites: z.array(z.string()).optional(),
@@ -559,20 +559,20 @@ export type ExplainedStored = z.infer<typeof ExplainedStored>;
 
 const GuidedEvidence = z.array(z.string());
 
-/** One Guided row as Publish stores it: this unit's status for one obligation (10.67, 10.87). */
+/** One Guided row as Publish stores it: this unit's status for one obligation. */
 export const GuidedContentRow = z.looseObject({
   row: z.string(),
   text: z.string(),
   basis: z.string(),
   sectionId: z.string().nullable().optional(),
   scope: z.string().optional(),
-  /** False on a static-automation unit for a row it was not closed on (10.87). */
+  /** False on a static-automation unit for a row it was not closed on. */
   required: z.boolean().optional(),
   closedOn: z.boolean().optional(),
   status: z.string(),
   does: z.string(),
   evidence: GuidedEvidence,
-  /** Assemble rated the row solid and the review disagreed (11.1). */
+  /** Assemble rated the row solid and the review disagreed. */
   disagreement: z.string().optional(),
   requirements: z
     .array(
@@ -634,7 +634,7 @@ export const GuidedContent = z.looseObject({
 });
 export type GuidedContent = z.infer<typeof GuidedContent>;
 
-/** The batch digest: Assemble's digest with each obligation's status across the batch's units (10.87). */
+/** The batch digest: Assemble's digest with each obligation's status across the batch's units. */
 export const BatchDigestContent = z.looseObject({
   batchId: z.string().optional(),
   source: z.string().optional(),
@@ -664,7 +664,7 @@ export const BatchDigestContent = z.looseObject({
 export type BatchDigestContent = z.infer<typeof BatchDigestContent>;
 
 // ---------------------------------------------------------------------------------------------
-// The packet's manifest (8.7, PU2)
+// The packet's manifest
 // ---------------------------------------------------------------------------------------------
 
 /**
@@ -713,7 +713,7 @@ export const ManifestBatch = z.looseObject({
 export type ManifestBatch = z.infer<typeof ManifestBatch>;
 
 /**
- * The small durable manifest `packet.published@1` names (8.7). A read schema: earlier Publish
+ * The small durable manifest `packet.published@1` names. A read schema: earlier Publish
  * versions' manifests decode, and the run's configuration stays as stored.
  */
 export const PacketManifest = z.looseObject({
@@ -750,7 +750,7 @@ export const PacketManifest = z.looseObject({
 export type PacketManifest = z.infer<typeof PacketManifest>;
 
 /**
- * The parts of an assembled batch the read model resolves local IDs through (M5 §2.1): its
+ * The parts of an assembled batch the read model resolves local IDs through: its
  * citation index, its references whole and its units' owned ranges. A read schema over
  * `AssembledBatch`, loose so an assembled batch an earlier Assemble version stored still resolves.
  */
@@ -783,7 +783,7 @@ export const AssembledIndex = z.looseObject({
       ),
     }),
   ),
-  /** The pins of the batch's external sources (11.17); absent before checkpoints were anchored. */
+  /** The pins of the batch's external sources; absent before checkpoints were anchored. */
   pins: z
     .array(
       z.looseObject({
@@ -802,7 +802,7 @@ export const AssembledIndex = z.looseObject({
   units: z.array(
     z.looseObject({
       id: z.string(),
-      /** Each requirement's reason no test can check it (11.20); absent before it was asked. */
+      /** Each requirement's reason no test can check it; absent before it was asked. */
       assessment: z
         .looseObject({
           validation: z.looseObject({
@@ -1155,7 +1155,7 @@ export const AssessedSection = z.looseObject({
    * Why no reading was made of the section: the map excluded its file. `reason` is an open name,
    * so a build reads an entry a later build wrote; today's are `lockfile`, `declared-generated`
    * (the repository declares it generated), `linguist-generated` and `linguist-vendored`
-   * (GitHub Linguist's generated or vendored list marks it, decision 14.18). `by` names the
+   * (GitHub Linguist's generated or vendored list marks it). `by` names the
    * declaration or the rule that fired, as plain text printed only through a cleaner; entries
    * stored before it have none. Such an entry has `assess: null`, `review: null` and no
    * `undecided`. An entry holding both `excluded` and `undecided` is a writer's error for the
@@ -1218,14 +1218,3 @@ export const AssessedSection = z.looseObject({
   context: z.literal(true).optional(),
 });
 export type AssessedSection = z.infer<typeof AssessedSection>;
-
-/**
- * The `judgements` computation an `assessment.recorded@4` names: the lane rule's version and one
- * entry per section. A read schema, loose at every level; Records decodes each entry on its own, so
- * one entry it cannot read leaves the others readable.
- */
-export const AssessedSections = z.looseObject({
-  rule: z.number(),
-  sections: z.array(AssessedSection),
-});
-export type AssessedSections = z.infer<typeof AssessedSections>;

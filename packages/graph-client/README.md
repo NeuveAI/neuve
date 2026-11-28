@@ -90,10 +90,6 @@ are errors. MCP query input exposes the corresponding `prepared_only` boolean.
 Ordinary reuse remains the default until the record-service ingestion gate can
 select prepared reads for a durably published exact revision.
 
-Run `bun run verify:prepared /absolute/path/to/neuve-graph` from this package
-to verify a compiled capable native provider with an isolated no-remote Git
-fixture. This explicitly prepares only that fixture, then exercises the public
-inspection API and its default owner cache; it does not ingest the workspace.
 Detached serving views preserve the original directory basename inside a unique
 owned source parent separated from the pinned executable directory so local provider IDs agree with preparation. This does not fix the
 existing basename collision limitation of `local/<basename>` IDs; cache ownership

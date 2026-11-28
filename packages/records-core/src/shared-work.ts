@@ -6,8 +6,6 @@ export interface PublishedSharedOutcome<A, E> {
   readonly publication: string;
   readonly outcome: SharedOutcome<A, E>;
 }
-export type SharedExecutionOutcome<A, E> =
-  SharedOutcome<A, E> | PublishedSharedOutcome<A, E>;
 export type SharedFloor = "unreachable" | "old-host" | "host-changed";
 export interface SharedResult<A, E> {
   readonly outcome: SharedOutcome<A, E>;
