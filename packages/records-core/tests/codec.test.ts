@@ -7,9 +7,9 @@ import { z } from "zod";
 import {
   RecordEvent,
   safeRead,
-  preserveUnknown,
   compatibilityNotice,
 } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import {
   Admin,
   Blobs,

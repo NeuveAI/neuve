@@ -1,7 +1,7 @@
 import { copyJson, type Context } from "@earendil-works/chord";
 import type { TaskId, Tx, DocumentReader } from "@earendil-works/pi-durable";
 import { readData } from "@neuve/records-core";
-import { preserveUnknown } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { transcriptFacts } from "./agent.ts";
 import { ContractContextDoc } from "./docs.ts";
 import { ContractState, contractUsage } from "./contract-schema.ts";

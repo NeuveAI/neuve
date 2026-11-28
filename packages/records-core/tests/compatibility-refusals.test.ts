@@ -1,10 +1,7 @@
 import { expect, test, spyOn } from "bun:test";
 import { z } from "zod";
-import {
-  preserveUnknown,
-  registerCompatibilityRefusals,
-  safeRead,
-} from "@neuve/records-schema";
+import { registerCompatibilityRefusals, safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { ContractState } from "../../harness/src/pi/stages/contract-schema.ts";
 
 // The owner's refusal boundary preserves the strict result and never repairs known corruption.
