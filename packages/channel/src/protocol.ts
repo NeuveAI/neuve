@@ -606,6 +606,17 @@ export type Reaction = { from: string; emoji: string };
 /** Each message's reactions by entry, in the order people added them. */
 export type Reactions = Record<EntryId, Reaction[]>;
 
+export type ReplayFlags = {
+	/** Include caption and recap events. */
+	captions?: boolean;
+	/** Include deleted events and, when watching live, edits and reactions. */
+	actions?: boolean;
+	/** Include stopped events. */
+	stops?: boolean;
+};
+
+export type HistoryPage = { events: Event[]; before?: number };
+
 export type Request =
 	| { op: "info" }
 	| { op: "models" }
@@ -750,8 +761,10 @@ export type Request =
 	/** Answer one open approval request by its runtime `requestId`. The host stamps the verified author. */
 	| { op: "approval-answer"; chat?: ChatId; author: string; requestId: string; decision: ApprovalDecision }
 	| { op: "tool-image"; chat: ChatId; call: string; index: number }
+	/** Read older transcript entries before the supplied entry, then return one HistoryPage. */
+	| ({ op: "history"; chat?: ChatId; before: number; turns: number } & ReplayFlags)
 	/** Replay the chat's transcript, then stream its events until the connection closes. */
-	| {
+	| ({
 		op: "watch";
 		chat?: ChatId;
 		/** Replay only the newest this many turns. Omit to replay the whole chat. */
@@ -760,25 +773,19 @@ export type Request =
 		approvals?: boolean;
 		/** Include queue events; older clients do not understand them. */
 		queue?: boolean;
-		/** Include caption and recap events; older clients do not understand them. */
-		captions?: boolean;
 		/** Include progress events; older clients do not understand them. */
 		progress?: boolean;
-		/** Include deleted, edited, and reactions events; older clients do not understand them. */
-		actions?: boolean;
 		/** Include typing events; older clients do not understand them. */
 		typing?: boolean;
 		/** Include model and effort updates for every chat in the channel, and mode updates for this chat. */
 		agent?: boolean;
-		/** Include stopped events; older clients do not understand them. */
-		stops?: boolean;
 		/** Include plans events; older clients do not understand them. */
 		plans?: boolean;
 		/** Include plan-comments events; older clients do not understand them. */
 		planComments?: boolean;
 		/** Include builds events; older clients do not understand them. */
 		builds?: boolean;
-	};
+	} & ReplayFlags);
 
 export type ReviewNewCommits = { review: string; branch: string; reviewedHead: string; head: string; label: string };
 
@@ -912,6 +919,8 @@ export type Event =
 		chat: ChatId;
 		/** Entries before the replayed window exist. */
 		older?: true;
+		/** First entry of the replayed window, when older entries exist. */
+		before?: number;
 	}
 	/**
 	 * The chat's complete list of open, answered, and closed approval requests, oldest opening

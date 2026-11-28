@@ -296,6 +296,8 @@ export function reviewTool(
 	tool: Tool,
 	cards: ReviewCards,
 ): { name: string; summary?: string; result?: string } | undefined {
+	// Every tool row asks, so others leave before their result is parsed: a failed parse throws.
+	if (!START.has(tool.name) && tool.name !== STATUS && tool.name !== OUTCOME) return;
 	const value = payload(tool);
 	// A result that isn't the tools' JSON, such as a thrown error, still reads as a sentence.
 	const fallback = tool.result

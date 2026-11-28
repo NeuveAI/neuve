@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { parseFrame } from "../src/frame";
 import { RequestSchema } from "../src/parse";
+import type { HistoryPage } from "../src/protocol";
 import type { SeedChat, SeedItem } from "../src/seed";
 import { Fixture, OWNER } from "./helpers";
 
@@ -39,7 +40,7 @@ test("watch replays the requested suffix and keeps full history available to exi
 	expect(recent.of("message").map(event => event.text)).toEqual(texts.slice(2));
 	expect(recent.of("caption").map(event => event.calls)).toEqual(calls.slice(2).map(call => [call]));
 	expect(recent.of("recap").map(event => event.calls)).toEqual(calls.slice(2).map(call => [call]));
-	expect(parseFrame(JSON.stringify({ id: 0, event: current }))).toEqual({ id: 0, event: { kind: "live", chat: 1, older: true } });
+	expect(parseFrame(JSON.stringify({ id: 0, event: current }))).toEqual({ id: 0, event: { kind: "live", chat: 1, older: true, before: recent.of("message")[0]!.entry } });
 	expect(RequestSchema.parse(request)).toEqual(request);
 	for (const turns of [0, -1, 1.5, "10"]) {
 		expect(RequestSchema.safeParse({ ...request, turns }).success).toBe(false);
@@ -56,13 +57,42 @@ test("watch replays the requested suffix and keeps full history available to exi
 	expect(full.of("recap").map(event => event.calls)).toEqual(calls.map(call => [call]));
 });
 
+test("history follows the watch cursor back to the start with each page's captions and recaps", async () => {
+	const calls = ["first", "second", "third"];
+	const channel = await seed({
+		items: calls.flatMap(call => [message(call), reply(fauxToolCall("read", {}, { id: call }))]),
+		captions: {
+			groups: Object.fromEntries(calls.map(call => [call, { calls: [call], text: `Caption ${call}`, done: true }])),
+			recaps: Object.fromEntries(calls.map(call => [call, { calls: [call], text: `Recap ${call}` }])),
+		},
+	});
+	const flags = { captions: true, actions: true, stops: true };
+	const watch = await channel.watch({ op: "watch", turns: 1, ...flags });
+	const live = await watch.until("live");
+	const { entry } = watch.of("message")[0]!;
+	expect(live.before).toBe(entry);
+	const second = await channel.request<HistoryPage>({ op: "history", chat: live.chat, before: live.before!, turns: 1, ...flags });
+	const first = await channel.request<HistoryPage>({ op: "history", chat: live.chat, before: second.before!, turns: 1, ...flags });
+	await watch.stop();
+	for (const [page, call] of [[second, "second"], [first, "first"]] as const) {
+		expect(page.events).toEqual([
+			expect.objectContaining({ kind: "message", text: call }),
+			expect.objectContaining({ kind: "tool", call }),
+			{ kind: "caption", chat: live.chat, calls: [call], text: `Caption ${call}` },
+			{ kind: "recap", chat: live.chat, calls: [call], text: `Recap ${call}` },
+		]);
+	}
+	expect(second.before).toBe(second.events.find(event => event.kind === "message")?.entry);
+	expect(first).not.toHaveProperty("before");
+});
+
 // A longer request must always return more, or a person scrolling up past a long agent turn sees nothing load.
 test("the replay cap cuts inside a long turn, and every larger request returns more", async () => {
 	const replies = Array.from({ length: 110 }, (_, i) => `Reply ${i + 1}`);
 	const channel = await seed({ items: [message("Long turn"), ...replies.map(reply)] });
 	const recent = await channel.watch({ op: "watch", turns: 1 });
 	await recent.stop();
-	expect(recent.of("live")).toEqual([{ kind: "live", chat: 1, older: true }]);
+	expect(recent.of("live")).toEqual([{ kind: "live", chat: 1, older: true, before: recent.of("reply")[0]!.entry }]);
 	expect(recent.of("reply").map(event => event.text)).toEqual(replies.slice(60));
 
 	const { submission } = await channel.request<{ submission: number }>({ op: "say", author: OWNER, text: "Next turn" });
@@ -71,11 +101,35 @@ test("the replay cap cuts inside a long turn, and every larger request returns m
 	const whole = await channel.watch({ op: "watch", turns: 3 });
 	await expanded.stop();
 	await whole.stop();
-	expect(expanded.of("live")).toEqual([{ kind: "live", chat: 1, older: true }]);
+	expect(expanded.of("live")).toEqual([{ kind: "live", chat: 1, older: true, before: expanded.of("reply")[0]!.entry }]);
 	expect(expanded.of("message").map(event => event.text)).toEqual(["Next turn"]);
 	expect(expanded.of("reply").map(event => event.text)).toEqual(replies.slice(11));
 	expect(whole.of("live")).toEqual([{ kind: "live", chat: 1 }]);
 	expect(whole.of("message").map(event => event.text)).toEqual(["Long turn", "Next turn"]);
+});
+
+test("a cap on a tool result keeps its call and result together in the watch replay", async () => {
+	const batch = Array.from({ length: 55 }, (_, i) => `batch-${i + 1}`);
+	const tail = Array.from({ length: 24 }, (_, i) => `tail-${i + 1}`);
+	const tool = (id: string) => fauxToolCall("read", {}, { id });
+	const result = (call: string): SeedItem => ({
+		agent: {
+			kind: "pi.tool-result",
+			data: { diagnostics: [] },
+			model: [{ role: "toolResult", toolCallId: call, toolName: "read", content: [], isError: false, timestamp: 0 }],
+		},
+	});
+	const channel = await seed({
+		items: [message("Long turn"), reply(batch.map(tool)), ...batch.map(result), ...tail.flatMap(call => [reply(tool(call)), result(call)]), reply("Done")],
+	});
+	const watch = await channel.watch({ op: "watch", turns: 1 });
+	const { before } = await watch.until("live");
+	const page = await channel.request<HistoryPage>({ op: "history", before: before!, turns: 1 });
+	await watch.stop();
+	expect(watch.of("tool").map(event => event.call)).toEqual([...batch, ...tail]);
+	expect(watch.of("result").map(event => event.call)).toEqual([...batch, ...tail]);
+	expect(page.events).toEqual([expect.objectContaining({ kind: "message", text: "Long turn" })]);
+	expect(page).not.toHaveProperty("before");
 });
 
 test("a replayed message shows its latest edit even with actions disabled", async () => {
@@ -83,6 +137,8 @@ test("a replayed message shows its latest edit even with actions disabled", asyn
 	const full = await channel.watch();
 	await full.stop();
 	const original = full.of("message").find(event => event.text === "Original text")!;
+	const older = full.of("message").find(event => event.text === "Older")!;
+	await channel.request({ op: "edit", author: OWNER, entry: older.entry, text: "Older edited" });
 	for (const text of ["First edit", "Final edit"]) {
 		await channel.request({ op: "edit", author: OWNER, entry: original.entry, text });
 	}
@@ -92,4 +148,6 @@ test("a replayed message shows its latest edit even with actions disabled", asyn
 		{ entry: original.entry, text: "Final edit" },
 	]);
 	expect(recent.of("edited")).toEqual([]);
+	const page = await channel.request<HistoryPage>({ op: "history", chat: 1, before: original.entry, turns: 1, actions: false });
+	expect(page.events).toEqual([expect.objectContaining({ kind: "message", entry: older.entry, text: "Older edited" })]);
 });

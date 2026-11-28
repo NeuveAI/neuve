@@ -8,6 +8,12 @@ export { EffortSchema };
 /** pi's chat, entry, and submission IDs. */
 const id = z.int().nonnegative();
 const chat = id.optional();
+const turns = z.int().positive();
+const replayFlags = {
+	captions: z.boolean().optional(),
+	actions: z.boolean().optional(),
+	stops: z.boolean().optional(),
+};
 export const ToolImageRequestSchema = z.strictObject({
 	op: z.literal("tool-image"),
 	chat: id,
@@ -166,18 +172,17 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		file: z.string(),
 		state: z.enum(["committed", "uncommitted", "untracked"]).optional(),
 	}),
+	z.strictObject({ op: z.literal("history"), chat, before: id, turns, ...replayFlags }),
 	z.strictObject({
 		op: z.literal("watch"),
 		chat,
-		turns: z.int().positive().optional(),
+		turns: turns.optional(),
+		...replayFlags,
 		approvals: z.boolean().optional(),
 		queue: z.boolean().optional(),
-		captions: z.boolean().optional(),
 		progress: z.boolean().optional(),
-		actions: z.boolean().optional(),
 		typing: z.boolean().optional(),
 		agent: z.boolean().optional(),
-		stops: z.boolean().optional(),
 		plans: z.boolean().optional(),
 		planComments: z.boolean().optional(),
 		builds: z.boolean().optional(),
