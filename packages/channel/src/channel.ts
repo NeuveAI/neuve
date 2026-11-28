@@ -2103,9 +2103,9 @@ export class Channel {
 							if (record.entry !== undefined) index.entries.set(record.entry, system);
 						}
 					}
-					await this.#harness.commit(async tx => {
-						const { entered } = await tx.doc(ChatModesDoc);
-						for (const requestId of entered?.[chat] ?? []) {
+					const entered = (await this.#harness.snapshot(ChatModesDoc, context))?.entered?.[chat];
+					if (entered?.length) await this.#harness.commit(async tx => {
+						for (const requestId of entered) {
 							const record = await tx.submissionByRequest(chat, requestId);
 							if (record?.type !== "input") continue;
 							const system: PlanNotice = { kind: "neuve:plan:entered" };
