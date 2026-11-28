@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { RouteProvider } from "@neuve/harness";
 import {
@@ -125,8 +126,8 @@ async function capture<A>(run: () => Promise<A>) {
   }
 }
 
-// The real CLI must start the stored program for a named account and remove the home it uses.
-test("a second Codex account uses the stored program and removal deletes its Codex home", async () => {
+// Account removal must also take old rollouts outside the sign-in folder without deleting a sibling home.
+test("a second Codex account uses the stored program and removal deletes both of its Codex homes", async () => {
   const home = scratch();
   try {
     await capture(() =>
@@ -186,11 +187,25 @@ test("a second Codex account uses the stored program and removal deletes its Cod
     const codexHome = join(folder, "codex");
     const thread = join(codexHome, "thread.jsonl");
     writeFileSync(thread, "dummy thread\n");
+    const oldHomes = join(AccountStore.neuveFolder(home), "codex", "work");
+    const oldHome = join(
+      oldHomes,
+      createHash("sha256").update(resolve(folder)).digest("hex"),
+    );
+    const siblingHome = join(oldHomes, "another-generation");
+    for (const directory of [oldHome, siblingHome]) {
+      AccountStore.privateDirectory(home, directory);
+      writeFileSync(join(directory, "thread.jsonl"), "old thread\n");
+    }
     expect(existsSync(thread)).toBe(true);
     expect(
       (await capture(() => runAuthCli(["remove", "work"], { home }))).value,
     ).toBe(0);
     expect(existsSync(codexHome)).toBe(false);
+    expect(existsSync(oldHome)).toBe(false);
+    expect(readFileSync(join(siblingHome, "thread.jsonl"), "utf8")).toBe(
+      "old thread\n",
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

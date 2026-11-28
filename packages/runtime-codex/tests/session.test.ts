@@ -324,6 +324,63 @@ for (const status of [401, 403] as const) {
   });
 }
 
+// A plain HTTP 401 on Codex's own login keeps main's outcome: ruling 17.19 covers Neuve's sign-in only.
+test("a terminal HTTP 401 on Codex's own login is not a refused account", async () => {
+  const fake = codex();
+  await run(fake, (session, read) =>
+    Effect.gen(function* () {
+      yield* startOn(fake, session, readOnly);
+      fake.send(
+        "turn/completed",
+        completed("failed", {
+          message: "Provider refusal text",
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
+        }),
+      );
+      expect(yield* read.next("turn.finished")).toMatchObject({
+        outcome: {
+          status: "failed",
+          disposition: "reusable",
+          failure: {
+            _tag: "TurnFailed",
+            account,
+            reason: "provider-unavailable",
+          },
+        },
+      });
+    }),
+  );
+});
+
+// A 403 must give the account's sign-in hint even if Codex ends the turn without a retry.
+test("a terminal HTTP 403 rejects the account with its sign-in command", async () => {
+  const fake = codex();
+  await run(fake, (session, read) =>
+    Effect.gen(function* () {
+      yield* startOn(fake, session, readOnly);
+      fake.send(
+        "turn/completed",
+        completed("failed", {
+          message: "Provider refusal text",
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } },
+        }),
+      );
+      expect(yield* read.next("turn.finished")).toMatchObject({
+        outcome: {
+          status: "failed",
+          disposition: "reusable",
+          failure: {
+            _tag: "AccountRejected",
+            account,
+            hint: { kind: "command", command: "codex login" },
+            reason: "other",
+          },
+        },
+      });
+    }),
+  );
+});
+
 // A rejected request with no retry cannot renew after it has already failed.
 test("a 401 reply to turn/start rejects the account without renewing", async () => {
   const fake = codex((message, process) => {

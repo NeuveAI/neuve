@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve as resolvePath } from "node:path";
+import { join, resolve as resolvePath, sep } from "node:path";
 import {
   AccountStore,
   EffortLevel,
@@ -91,7 +91,6 @@ const supported = (
 const usesNeuveSignIn = (account: CodexAccount): account is NeuveAccount =>
   account.credential.kind === "neuve-sign-in";
 
-// Keep the existing continuation key so saved chats still match after their home moves.
 const originalCodexHome = (home: string, account: NeuveAccount) => {
   const folder = account.credential.folder;
   const key =
@@ -132,16 +131,9 @@ export const prepareCodexHome = (home: string, account: CodexAccount) =>
       const original = originalCodexHome(home, account);
       const signInFolder = account.credential.folder;
       const folder =
-        signInFolder === undefined ? original : join(signInFolder, "codex");
-      if (
-        signInFolder !== undefined &&
-        !existsSync(folder) &&
-        existsSync(original)
-      ) {
-        AccountStore.privateDirectory(home, signInFolder);
-        // Remove this move once no homes remain at the old path.
-        renameSync(original, folder);
-      }
+        signInFolder === undefined || existsSync(original)
+          ? original
+          : join(signInFolder, "codex");
       AccountStore.privateDirectory(home, folder);
       return folder;
     },
@@ -579,18 +571,25 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
           return used;
         }),
       signOut: (account) =>
-        supported(account).pipe(
-          Effect.flatMap((codex) =>
-            usesNeuveSignIn(codex)
-              ? (neuveSignIn?.signOut(codex) ??
-                Effect.fail(
-                  new RuntimeUnavailable({
-                    account: codex.name,
-                    reason: "sign-out-failed",
-                  }),
-                ))
-              : Effect.void,
-          ),
-        ),
+        Effect.gen(function* () {
+          const codex = yield* supported(account);
+          if (!usesNeuveSignIn(codex)) return;
+          const unavailable = new RuntimeUnavailable({
+            account: codex.name,
+            reason: "sign-out-failed",
+          });
+          yield* neuveSignIn?.signOut(codex) ?? Effect.fail(unavailable);
+          yield* Effect.try({
+            try: () => {
+              const original = originalCodexHome(home, codex);
+              const parent = join(AccountStore.neuveFolder(home), "codex");
+              if (!original.startsWith(parent + sep) || !existsSync(original))
+                return;
+              AccountStore.privateDirectory(home, original);
+              rmSync(original, { recursive: true, force: true });
+            },
+            catch: () => unavailable,
+          });
+        }),
     } satisfies RuntimeShape;
   });

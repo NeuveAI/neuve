@@ -130,9 +130,9 @@ const probe = (
     ),
   );
 
-// A probe and a later open must use the migrated home without moving or losing its files again.
+// Saved rollout paths require both the probe and the session to use the existing home in place.
 // Both login paths must launch Codex with the right provider arguments.
-test("Neuve's sign-in moves the old Codex home once and probes without a Codex login", async () => {
+test("Neuve's sign-in keeps using an old Codex home and probes without a Codex login", async () => {
   const home = scratchFolder();
   const program = file(home);
   const fake = fakeWith([], null);
@@ -212,8 +212,8 @@ test("Neuve's sign-in moves the old Codex home once and probes without a Codex l
   const managedHome = child.env.CODEX_HOME;
   if (managedHome === undefined)
     throw new Error("expected a Neuve-owned Codex home");
-  expect(managedHome).toBe(join(signInFolder, "codex"));
-  expect(existsSync(oldHome)).toBe(false);
+  expect(managedHome).toBe(oldHome);
+  expect(existsSync(join(signInFolder, "codex"))).toBe(false);
   expect(readFileSync(join(managedHome, "session.jsonl"), "utf8")).toBe(
     "old thread\n",
   );
@@ -253,7 +253,7 @@ test("Neuve's sign-in moves the old Codex home once and probes without a Codex l
       ),
     );
   expect(await open(options)).toBe("thread-1");
-  expect(existsSync(oldHome)).toBe(false);
+  expect(existsSync(join(signInFolder, "codex"))).toBe(false);
   expect(readFileSync(join(managedHome, "session.jsonl"), "utf8")).toBe(
     "old thread\n",
   );
