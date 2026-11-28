@@ -1,6 +1,6 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -392,6 +392,65 @@ test("archive keeps a clean lane with a merge in progress that changes no file",
 	await archive(record.id, true);
 	expect(existsSync(lane.path)).toBe(true);
 	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
+});
+
+test("archive keeps lanes paused in a cherry-pick or revert series, or a stopped git am, which leave no *_HEAD", async () => {
+	const { record } = await local();
+	const commit = (dir: string, ...args: string[]) =>
+		git(dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
+	const tryCommit = (dir: string, ...args: string[]) =>
+		Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
+	// Two commits on main: the first conflicts with each lane's own edit, the second applies cleanly.
+	const base = git(record.project, "rev-parse", "HEAD");
+	await writeFile(join(record.project, "README.md"), "main\n");
+	commit(record.project, "commit", "-qam", "main edit");
+	await writeFile(join(record.project, "other.txt"), "other\n");
+	git(record.project, "add", "other.txt");
+	commit(record.project, "commit", "-qm", "other");
+	const lane = (name: string) => {
+		const path = join(catalog.paths(record.id).lanes!, name);
+		git(record.project, "worktree", "add", "-q", "-b", `${record.prefix}/${name}`, path, base);
+		return path;
+	};
+	const paused = (name: string, command: string[]) => {
+		const path = lane(name);
+		writeFileSync(join(path, "README.md"), `${name}\n`);
+		commit(path, "commit", "-qam", "lane edit");
+		tryCommit(path, ...command);
+		// Resolve and commit the stopped pick, which drops its *_HEAD but leaves the series paused.
+		writeFileSync(join(path, "README.md"), "resolved\n");
+		git(path, "add", "README.md");
+		commit(path, "commit", "-q", "--no-edit");
+		return path;
+	};
+	const picking = paused("picking", ["cherry-pick", "main~1", "main"]);
+	const reverting = lane("reverting");
+	commit(reverting, "cherry-pick", "main~1", "main");
+	writeFileSync(join(reverting, "README.md"), "lane\n");
+	commit(reverting, "commit", "-qam", "lane edit");
+	tryCommit(reverting, "revert", "--no-edit", "HEAD~2", "HEAD~1");
+	writeFileSync(join(reverting, "README.md"), "resolved\n");
+	git(reverting, "add", "README.md");
+	commit(reverting, "commit", "-q", "--no-edit");
+	const patches = join(catalog.paths(record.id).lanes!, "..", "patches");
+	git(record.project, "format-patch", "-q", "-1", "main~1", "-o", patches);
+	const applying = lane("applying");
+	writeFileSync(join(applying, "README.md"), "lane\n");
+	commit(applying, "commit", "-qam", "lane edit");
+	expect(tryCommit(applying, "am", join(patches, readdirSync(patches)[0]!)).exitCode).not.toBe(0);
+	for (const path of [picking, reverting, applying]) {
+		for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+			expect(tryCommit(path, "rev-parse", "--quiet", "--verify", ref).exitCode).not.toBe(0);
+		}
+		expect(git(path, "status", "--porcelain")).toBe("");
+	}
+
+	await archive(record.id, true);
+
+	for (const [path, state] of [[picking, "sequencer"], [reverting, "sequencer"], [applying, "rebase-apply"]] as const) {
+		expect(existsSync(path)).toBe(true);
+		expect(existsSync(git(path, "rev-parse", "--path-format=absolute", "--git-path", state))).toBe(true);
+	}
 });
 
 test("deleting a forked channel removes the lane the host made for the fork", async () => {

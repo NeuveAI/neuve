@@ -222,6 +222,11 @@ async function disposeLanes(record: catalog.Listing): Promise<string[]> {
 			for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
 				if ((await git(path, ["rev-parse", "--quiet", "--verify", ref])).status === 0) throw new Error(`The lane has a ${ref.split("_")[0]!.toLowerCase().replace("cherry", "cherry-pick")} in progress, so it was kept`);
 			}
+			// A cherry-pick or revert series paused between commits, or a stopped git am, keeps only a folder in Git's state.
+			for (const state of ["sequencer", "rebase-apply"]) {
+				const found = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", state]);
+				if (found.status !== 0 || existsSync(found.stdout.trim())) throw new Error("The lane has a cherry-pick, revert or git am in progress, so it was kept");
+			}
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 			const visible = ["status.showUntrackedFiles=normal"];
 			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
