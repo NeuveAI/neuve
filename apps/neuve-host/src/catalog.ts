@@ -165,9 +165,13 @@ export function channelSelf(record: Listing) {
 	return { id: record.id, name: channelNameFromPrefix(record.prefix) };
 }
 
-/** Hidden channels keep their lane branches in the same projects, so names stay unique across all. */
+/**
+ * Hidden channels keep their lane branches in the same projects, so names stay unique across all.
+ * A prefix's first segment holds a channel's branches and its last names it in messages, whichever
+ * branch prefix setting it was created under.
+ */
 function taken(channels = records()): Set<string> {
-	return new Set(channels.flatMap((record) => [record.name, record.prefix]));
+	return new Set(channels.flatMap(({ name, prefix }) => [name, prefix.split("/", 1)[0]!, channelNameFromPrefix(prefix)]));
 }
 
 /** `base`, or the first of `base-2`, `base-3`, … not in `names`, within the 63-character limit. */
@@ -188,9 +192,6 @@ export function assertBranchPrefixAvailable(branchPrefix: string, channels = rec
 function lanePrefix(project: string, name: string, branchPrefix: string, channels: Listing[], reserved: Set<string>): string {
 	const namespace = branchPrefix ? `${branchPrefix}/` : "";
 	if (branchPrefix) assertBranchPrefixAvailable(branchPrefix, channels);
-	// A channel's first segment holds its branches and its last segment names it in messages,
-	// whichever setting it was created under.
-	for (const { prefix } of channels) reserved.add(prefix.split("/", 1)[0]!).add(channelNameFromPrefix(prefix));
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
 		const env = { ...process.env };

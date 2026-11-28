@@ -116,8 +116,8 @@ test("with the branch prefix cleared, a new channel avoids both segments of pref
 	const prefixed = catalog.create(project, undefined, "foo");
 	catalog.claim(prefixed.id, "bar", true);
 	await setLanePreferences({ branchPrefix: "" });
-	expect(catalog.create(project, undefined, "foo").prefix).toBe("foo-2");
-	expect(catalog.create(project, undefined, "vt").prefix).toBe("vt-2");
+	expect(() => catalog.create(project, undefined, "foo")).toThrow("A channel named foo already exists");
+	expect(() => catalog.create(project, undefined, "vt")).toThrow("A channel named vt already exists");
 });
 
 test("a prefixed channel avoids existing channel names and the last segments of their prefixes", async () => {
