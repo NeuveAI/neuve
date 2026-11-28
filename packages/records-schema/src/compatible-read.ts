@@ -624,14 +624,20 @@ function copyOccurrence(
         : undefined;
     };
     for (const [index, option] of schema.options.entries()) {
+      const earlierRefusalCount = refusals.length;
       const candidate = localCandidate(option);
       if (!candidate) continue;
       accepted++;
       if (z.core.safeParse(schema, candidate.value).success) {
+        const keptRefusals = refusals.filter(
+          ({ kind }, position) =>
+            position >= earlierRefusalCount || kind === "coupled-branch",
+        );
         const hasChoice =
           accepted > 1 || schema.options.slice(index + 1).some(localCandidate);
         return {
           ...candidate,
+          refusals: keptRefusals,
           branches: [
             ...candidate.branches,
             {
@@ -1357,7 +1363,10 @@ export const readCompatible = <T>(
         conflicts.push(...refusalsAt(schema, input, drop.steps, index));
     }
     refusals.push(...conflicts);
-    if (!conflicts.length) {
+    if (
+      !conflicts.length &&
+      !refusals.some(({ kind }) => kind === "coupled-branch")
+    ) {
       const parsed = schema.safeParse(copy.value);
       if (parsed.success)
         return result(parsed, [

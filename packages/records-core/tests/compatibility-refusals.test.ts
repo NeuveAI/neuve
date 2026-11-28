@@ -72,6 +72,44 @@ test("array and record refinements refuse coupled branches", () => {
   });
 });
 
+{
+  const inner = z.union([
+    z.strictObject({ a: z.number() }),
+    z.strictObject({ b: z.number() }),
+  ]);
+  const option = z.strictObject({ k: inner });
+  const fallback = z.strictObject({ k: z.unknown() });
+  const hasB = ({ k }: { k: unknown }) =>
+    typeof k === "object" && k !== null && "b" in k;
+  const refinedOption = z.union([option.refine(hasB), fallback]);
+  const refinedUnion = z.union([option, fallback]).refine(hasB);
+  const input = { k: { a: 1, b: 2, x: 1 }, y: 1 };
+  const cases: ReadonlyArray<readonly [string, z.ZodType, unknown, string]> = [
+    ["a refined union option", refinedOption, input, "$"],
+    ["a refinement on the union", refinedUnion, input, "$"],
+    ["a union in an array element", z.array(refinedOption), [input], "[]"],
+  ];
+  for (const [name, schema, stored, path] of cases) {
+    test(`${name} captures a coupled branch before a later option accepts`, () => {
+      const captured: unknown[] = [];
+      const stop = registerCompatibilityRefusals((shape) => {
+        captured.push(shape);
+        return true;
+      });
+      try {
+        const refusal = { kind: "coupled-branch", path };
+        expect(safeRead(schema, stored, { notice: false })).toMatchObject({
+          success: false,
+          refusals: [refusal],
+        });
+        expect(captured).toEqual([refusal]);
+      } finally {
+        stop();
+      }
+    });
+  }
+}
+
 test("intersection operands and pipe outputs capture a coupled branch at their occurrence", () => {
   const a = z.strictObject({ a: z.number() });
   const b = z.strictObject({ b: z.number() });
