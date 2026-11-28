@@ -88,6 +88,10 @@ test("8: every channel tool description fits the upfront limit and pi owns valid
       rename: async () => ({ id: "none", tabs: [] }),
       live: async () => ({ id: "none", tabs: [] }),
     },
+    planFiles: {
+      stage: async () => {},
+      read: async (_file, _hash, bytes) => bytes,
+    },
     log: () => {},
     extension: {
       ...operations.extension,
@@ -108,6 +112,7 @@ test("8: every channel tool description fits the upfront limit and pi owns valid
     // Reason: Keep the recovery allowlist tied to the channel tools, including absent file tools.
     expect(RECOVERY_ALLOW_TOOLS).toEqual([
       "question",
+      "plan_enter",
       "read",
       "ls",
       "grep",
@@ -118,7 +123,7 @@ test("8: every channel tool description fits the upfront limit and pi owns valid
         .filter((tool) => RECOVERY_ALLOW_TOOLS.includes(tool.name))
         .map((tool) => tool.name)
         .sort(),
-    ).toEqual(["question", "read"]);
+    ).toEqual(["plan_enter", "question", "read"]);
     expect(
       RECOVERY_ALLOW_TOOLS.filter(
         (name) => !tools.some((tool) => tool.name === name),

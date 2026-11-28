@@ -29,7 +29,10 @@ export const RUNTIME_WORK_TOOL = "runtime_work";
 const CODING_TOOLS = new Set(CodingTools.tools?.map((tool) => tool.name) ?? []);
 export const PLAN_TOOL = "plan_write";
 export const PLAN_ENTER_TOOL = "plan_enter";
-export const QUESTION_TOOLS: ReadonlySet<string> = new Set(["question", PLAN_ENTER_TOOL]);
+export const QUESTION_TOOLS: ReadonlySet<string> = new Set([
+  "question",
+  PLAN_ENTER_TOOL,
+]);
 const PLAN_COMMENT_TOOL = "plan_comment_answer";
 export const ATTENDED_SECTION = "neuve.chat.request-attended";
 const planningRequest = Symbol.for("neuve.chat.plan-request");
