@@ -184,7 +184,7 @@ export async function archive(id: string, archived: boolean, stopWorkspaces = st
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
-		await disposeLanes(record, "chat");
+		await disposeLanes(record);
 	}
 	return record;
 }
@@ -200,31 +200,25 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 	}
 }
 
-async function disposeLanes(record: catalog.Listing, scope: "chat" | "all"): Promise<void> {
+/** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
+async function disposeLanes(record: catalog.Listing): Promise<void> {
 	const { lanes: folder } = catalog.paths(record.id);
 	const retained = (path: string, error: unknown) =>
-		log("warn", "chat.lane.retained", { channel: record.id, path, ...failure(error) });
+		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
 	const lanes = await workLanes(record.project, folder).catch(error => {
 		retained(folder, error);
 		return [];
 	});
 	for (const { name, path, branch } of lanes) {
 		// A worktree the channel was given is the person's, never the host's to remove.
-		if (record.lane?.path === path) continue;
+		if (record.lane?.path === path || !existsSync(path)) continue;
 		try {
-			if (scope === "chat") {
-				const owned = record.chatLanes?.[name];
-				if (!owned || !existsSync(path)) continue;
-				if (!/^chat-\d+$/.test(name) || owned.path !== path || owned.branch !== `${record.prefix}/${name}`) {
-					throw new Error("The work lane does not match its host-owned location and branch");
-				}
-				if (branch !== owned.branch) throw new Error("The work lane's Git registration changed, so it was kept");
-			}
+			if (branch !== `${record.prefix}/${name}`) throw new Error("The work lane's Git registration changed, so it was kept");
 			// Do not let status.showUntrackedFiles=no hide work from Git's removal check.
 			const visible = ["status.showUntrackedFiles=normal"];
 			const status = await git(path, ["status", "--porcelain", "--untracked-files=all"], visible);
 			if (status.status !== 0) throw new Error(status.stderr.trim() || "Git could not read the work lane's status");
-			const snapshot = status.stdout.trim() && branch ? await snapshotLane(record.project, path, branch) : undefined;
+			const snapshot = status.stdout.trim() ? await snapshotLane(record.project, path, branch) : undefined;
 			const removed = await git(record.project, ["worktree", "remove", ...(snapshot ? ["--force"] : []), "--", path], visible);
 			if (removed.status !== 0) {
 				// The work is still in the lane, so its snapshot is not needed.
@@ -232,7 +226,7 @@ async function disposeLanes(record: catalog.Listing, scope: "chat" | "all"): Pro
 				throw new Error((removed.stderr || removed.stdout).trim() || "Git could not remove the work lane");
 			}
 			if (existsSync(path)) throw new Error("Git reported removal but the work lane folder remains");
-			log("info", "chat.lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
+			log("info", "lane.removed", { channel: record.id, path, branch, ...(snapshot ? { snapshot } : {}) });
 		} catch (error) {
 			retained(path, error);
 		}
@@ -340,7 +334,7 @@ export async function remove(id: string): Promise<void> {
 		await stopChannelLaneWorkspaces(record);
 	}
 	try {
-		await disposeLanes(record, "all");
+		await disposeLanes(record);
 		catalog.remove(id);
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);

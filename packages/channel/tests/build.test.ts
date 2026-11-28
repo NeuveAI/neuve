@@ -72,10 +72,10 @@ async function setup(options: {
 			if (outcome.kind === "failed") throw outcome.error;
 			return outcome.value as T;
 		},
-		async worktree(...[target, source]) {
+		async worktree(...[target, source, named]) {
 			await options.beforeWorktree?.();
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
-			const recorded = typeof target === "string" ? undefined : target.recorded;
+			const recorded = typeof target === "string" ? named : target.recorded;
 			const result = await buildWorktree({
 				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);

@@ -24,7 +24,7 @@ type ReviewSource = Pick<Worktree, "branch" | "base">;
 export type BuildHost = {
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: ReviewSource]
+		| [name: string, source?: ReviewSource, recorded?: { path: string; base?: string }]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
 	pulls?: {

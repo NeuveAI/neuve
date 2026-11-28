@@ -134,17 +134,19 @@ test("a prefixed channel avoids existing channel names and the last segments of 
 	expect(catalog.create(project, undefined, "release").prefix).toBe("new/release-4");
 });
 
-test("archive removes only host-created clean chat worktrees, retains refs/history and repeats safely", async () => {
+test("archive removes every lane the host made, saving a draft first, and retains refs/history and repeats safely", async () => {
 	const { record } = await local();
 	const lane = owned(record);
-	const build = join(catalog.paths(record.id).lanes, "build-example");
-	git(record.project, "worktree", "add", "-b", "cleanup/build-example", build, "HEAD");
+	const started = join(catalog.paths(record.id).lanes, "build-example");
+	git(record.project, "worktree", "add", "-b", `${record.prefix}/build-example`, started, "HEAD");
+	await writeFile(join(started, "draft.txt"), "agent's draft");
 	await writeFile(join(catalog.paths(record.id).base, "history-proof.txt"), "retained history");
 	await archive(record.id, true);
 	expect(existsSync(lane.path)).toBe(false);
-	expect(git(record.project, "worktree", "list", "--porcelain")).not.toContain(`worktree ${lane.path}`);
+	expect(git(record.project, "worktree", "list", "--porcelain")).not.toContain(catalog.paths(record.id).lanes);
 	expect(git(record.project, "rev-parse", `refs/heads/${lane.branch}`)).toBe(lane.base);
-	expect(existsSync(build)).toBe(true);
+	expect(existsSync(started)).toBe(false);
+	expect(git(record.project, "show", `refs/neuve/snapshots/${record.prefix}/build-example:draft.txt`)).toBe("agent's draft");
 	expect(await readFile(join(catalog.paths(record.id).base, "history-proof.txt"), "utf8")).toBe("retained history");
 	expect((await archive(record.id, true)).archived).toBe(true);
 	expect((await archive(record.id, false)).chatLanes).toEqual(catalog.read(record.id).chatLanes);
@@ -258,7 +260,7 @@ test("delete removes every lane it made, saving uncommitted work as a snapshot f
 	expect(git(project, "show", `${snapshot}:README.md`)).toBe("edited");
 	expect(git(project, "for-each-ref", "refs/neuve/snapshots/")).not.toContain(clean.branch);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	expect(logs).toContainEqual(expect.objectContaining({ event: "chat.lane.removed", channel: record.id, path: dirtyPath, snapshot: git(project, "rev-parse", snapshot) }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.removed", channel: record.id, path: dirtyPath, snapshot: git(project, "rev-parse", snapshot) }));
 });
 
 for (const reason of ["a snapshot that can't be saved", "locked", "locked with uncommitted work", "changed registration"] as const) test(`archive keeps a lane with ${reason}, with a warning`, async () => {
@@ -274,7 +276,7 @@ for (const reason of ["a snapshot that can't be saved", "locked", "locked with u
 	expect(existsSync(lane.path)).toBe(true);
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 	const error = reason === "changed registration" ? "The work lane's Git registration changed, so it was kept" : expect.any(String);
-	expect(logs).toContainEqual(expect.objectContaining({ event: "chat.lane.retained", channel: record.id, path: lane.path, error }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "lane.retained", channel: record.id, path: lane.path, error }));
 	if (reason !== "locked" && reason !== "changed registration") expect(await readFile(join(lane.path, "untracked.txt"), "utf8")).toBe("do not discard");
 	expect(git(record.project, "for-each-ref", "--format=%(objectname)", snapshot)).toBe(reason === "a snapshot that can't be saved" ? lane.base : "");
 	expect(git(record.project, "show-ref", "--verify", `refs/heads/${lane.branch}`)).toContain(lane.base);
