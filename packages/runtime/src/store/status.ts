@@ -28,9 +28,11 @@ import {
   watchFolder,
   writeJson,
 } from "./files.ts";
-import { readAccounts } from "./index.ts";
+import { isDefault, readAccounts } from "./index.ts";
 
-const Entry = AccountStatus.extend({ identity: z.string().optional() });
+const Entry = AccountStatus.omit({ builtIn: true }).extend({
+  identity: z.string().optional(),
+});
 // Limit windows are preserved individually by full identity before preserving the entry.
 const EntryWithRawLimits = Entry.extend({ limits: z.array(z.unknown()) });
 const File = z.strictObject({
@@ -88,8 +90,10 @@ const refusedIdentity = (saved: Saved, identity: StatusIdentity) =>
 
 const publicStatus = ({
   identity: _identity,
+  builtIn: _builtIn,
   ...status
-}: AccountStatus & { identity?: string | undefined }): AccountStatus => status;
+}: AccountStatus & { identity?: string | undefined }): AccountStatus =>
+  isDefault(status.name) ? { ...status, builtIn: true } : status;
 
 function readSnapshots(
   entries: ReturnType<typeof readAccounts>,
@@ -114,9 +118,9 @@ function readSnapshots(
         identity,
       } satisfies z.infer<typeof Entry>;
     return {
-      ...(savedStatus?.kind !== "readable"
-        ? notChecked(entry.account)
-        : publicStatus(savedStatus.status)),
+      ...(savedStatus?.kind === "readable"
+        ? savedStatus.status
+        : notChecked(entry.account)),
       identity,
     };
   });

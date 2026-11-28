@@ -10,6 +10,7 @@ import {
   type Account,
   type AccountName,
   type AccountProbe,
+  type AccountRejected,
   type RuntimeError,
   type RuntimeModel,
   type RuntimeShape,
@@ -65,6 +66,10 @@ export interface CodexRuntimeConfig {
           account: NeuveAccount,
           rejected?: string,
         ) => ReturnType<CodexSignInCheck>;
+        readonly checkCatalogue: (
+          account: NeuveAccount,
+          token: string,
+        ) => Effect.Effect<void, AccountRejected>;
         readonly readEmail?: (account: NeuveAccount) => string | undefined;
         readonly signOut: (
           account: NeuveAccount,
@@ -451,12 +456,28 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
         Effect.gen(function* () {
           const codex = yield* supported(account);
           const checkedAt = new Date().toISOString();
+          const onNeuveSignIn = usesNeuveSignIn(codex);
+          if (onNeuveSignIn) {
+            const stored = yield* Effect.try(() =>
+              AccountStore.readStatuses(home).find(
+                ({ name }) => name === codex.name,
+              ),
+            ).pipe(Effect.orElseSucceed(() => undefined));
+            if (stored?.signIn.state === "credential-rejected")
+              return {
+                signIn: stored.signIn,
+                limits: [],
+                checkedAt: stored.checkedAt,
+              } satisfies AccountProbe;
+          }
           const launch = yield* Effect.gen(function* () {
             const signIn = yield* signInFor(codex);
-            if (signIn !== undefined) yield* signIn.checkSignIn();
+            const token =
+              signIn === undefined ? undefined : yield* signIn.checkSignIn();
             return {
               codexHome: yield* prepareCodexHome(home, codex),
               tokenCommand: signIn?.tokenCommand,
+              token,
             };
           }).pipe(Effect.result);
           if (launch._tag === "Failure")
@@ -465,7 +486,6 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
               limits: [],
               checkedAt,
             } satisfies AccountProbe;
-          const onNeuveSignIn = usesNeuveSignIn(codex);
           const setting = yield* settingOf().pipe(Effect.result);
           if (setting._tag === "Failure") {
             const unreadable: AccountProbe = {
@@ -490,10 +510,11 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
             credentialSource: "neuve-sign-in",
             ...(storedEmail === undefined ? {} : { email: storedEmail }),
           } satisfies SignInState;
+          const { token, ...processOptions } = launch.success;
           const { found, tried } = yield* find(
             codex,
             setting.success,
-            launch.success,
+            processOptions,
             (connection, candidate) =>
               Effect.gen(function* () {
                 let signIn: SignInState = neuveState;
@@ -520,6 +541,23 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
                           state: "signed-in",
                           ...(email === undefined ? {} : { email }),
                         };
+                } else if (neuveSignIn !== undefined && token !== undefined) {
+                  const checkToken = (token: string) =>
+                    neuveSignIn.checkCatalogue(codex, token);
+                  const checked = yield* checkToken(token).pipe(
+                    Effect.catchTag("AccountRejected", () =>
+                      neuveSignIn
+                        .checkSignIn(codex, token)
+                        .pipe(Effect.flatMap(checkToken)),
+                    ),
+                    Effect.result,
+                  );
+                  if (
+                    checked._tag === "Failure" &&
+                    (checked.failure._tag === "AccountRejected" ||
+                      checked.failure._tag === "SignInRequired")
+                  )
+                    signIn = signInFailure(checked.failure);
                 }
                 const models = yield* modelsOf(connection).pipe(Effect.option);
                 const limits = onNeuveSignIn
