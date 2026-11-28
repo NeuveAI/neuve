@@ -79,8 +79,9 @@ async function advertised(run: (args: GitCommand, quiet?: boolean) => Promise<st
 
 /**
  * Resolves a requested base in the project. Without one, a lane starts from origin's advertised
- * default branch, which a stale or missing local origin/HEAD can't be trusted to name, or from
- * the project's HEAD in a repository without origin, such as a folder Ace initialized.
+ * default branch, fetched. Fetching is best-effort: when origin can't be reached, the lane starts
+ * from the default branch origin last named (origin/HEAD), and without either, or in a repository
+ * without origin, from the project's HEAD.
  */
 export async function select(
 	env: ExecutionEnv,
@@ -90,7 +91,15 @@ export async function select(
 ): Promise<Selection> {
 	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet });
 	const remotes = (await run(["remote"])).split("\n");
-	if (!requested && remotes.includes("origin")) return advertised(run, "origin");
+	if (!requested && remotes.includes("origin")) {
+		try {
+			return await advertised(run, "origin");
+		} catch {
+			context.abortSignal?.throwIfAborted();
+			const base = await run(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], true).then((ref) => ref.trim(), () => "");
+			if (base) return { base, commit: (await run(["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`])).trim() };
+		}
+	}
 	requested ||= "HEAD";
 	const ref = requested.replace(/^refs\/remotes\//, "");
 	const remote = remotes

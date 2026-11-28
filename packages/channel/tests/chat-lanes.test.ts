@@ -99,6 +99,31 @@ test("a chat lane starts from origin's default branch, not the checkout's HEAD",
 	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkout);
 });
 
+test("offline, a chat lane starts from the default branch origin last named", async () => {
+	const run = await setup(), { fixture } = run;
+	const checkout = git(fixture.project, "rev-parse", "HEAD").trim();
+	const known = git(fixture.project, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Origin's last known default branch").trim();
+	git(fixture.project, "remote", "add", "origin", join(fixture.root, "unreachable.git"));
+	git(fixture.project, "update-ref", "refs/remotes/origin/main", known);
+	git(fixture.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+	fixture.script(shell("pwd"), fauxAssistantMessage("Done"));
+	await ask(fixture);
+	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
+	expect(await cwd(run)).toBe(lane);
+	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(known);
+	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkout);
+});
+
+test("without origin, a chat lane starts from the project's HEAD", async () => {
+	const run = await setup(), { fixture } = run;
+	const checkout = git(fixture.project, "rev-parse", "HEAD").trim();
+	fixture.script(shell("pwd"), fauxAssistantMessage("Done"));
+	await ask(fixture);
+	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
+	expect(await cwd(run)).toBe(lane);
+	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(checkout);
+});
+
 test("pending work resumes in its recorded lane after switching branches", async () => {
 	const run = await setup(), { fixture } = run;
 	fixture.script(fauxAssistantMessage("Placed"));
