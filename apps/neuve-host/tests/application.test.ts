@@ -275,7 +275,7 @@ describe("Ace application host boundaries", () => {
 		expect(preferences.folder()).toBe(at.root);
 		expect(computeSettings()).toEqual({enabled: true, url: "https://owned-fixture.invalid"});
 		await setLanePreferences({lanesFolder: "", branchPrefix: ""});
-		expect(await settings()).toMatchObject({lanesFolder: at.lanes, branchPrefix: ""});
+		expect(await settings()).toMatchObject({lanesFolder: at.lanes, branchPrefix: "neuve"});
 	});
 	test("canonical project IDs join checkouts and frame parsing retains repository metadata", () => {
 		expect(

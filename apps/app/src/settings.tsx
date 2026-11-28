@@ -418,7 +418,7 @@ export function Settings(
 										<TextRow
 											label="Branch prefix"
 											description="What new channels' branch names start with"
-											placeholder="none"
+											placeholder="neuve"
 											saved={result.settings?.branchPrefix}
 											disabled={offline}
 											onSave={async (value) => {

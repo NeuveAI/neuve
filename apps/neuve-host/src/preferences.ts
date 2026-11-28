@@ -16,6 +16,8 @@ export function isModel(value: unknown): value is ModelRef {
 }
 
 type LanePreferences = Pick<Settings, "lanesFolder" | "branchPrefix">;
+/** New channels' branches are `neuve/<channel>/<lane>` unless the person sets another prefix. */
+export const DEFAULT_BRANCH_PREFIX = "neuve";
 type Saved = Partial<LanePreferences> & { model?: ModelRef | null; compute?: Compute; folder?: string; plugins?: Record<string, boolean> };
 
 function saved(): Saved {
@@ -51,7 +53,7 @@ export function folder(): string {
 
 export function lanePreferences(): LanePreferences {
 	const { lanesFolder, branchPrefix } = saved();
-	return { lanesFolder: lanesFolder || host.lanes || "", branchPrefix: branchPrefix || "" };
+	return { lanesFolder: lanesFolder || host.lanes || "", branchPrefix: branchPrefix || DEFAULT_BRANCH_PREFIX };
 }
 
 export function saveLanePreferences(patch: Partial<LanePreferences>): void {

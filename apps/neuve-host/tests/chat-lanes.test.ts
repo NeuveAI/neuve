@@ -96,7 +96,7 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
 	const cleared = catalog.create(project, undefined, "cleared");
 	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
-	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("cleared/work");
+	expect(git(join(lanes, cleared.id, "work"), "branch", "--show-current")).toBe("neuve/cleared/work");
 	await remove(next.id);
 	expect(existsSync(path)).toBe(false);
 });
@@ -104,14 +104,16 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
 	const { record, project } = await local();
 	const refusal = "That branch prefix is already used by another channel. Choose a different branch prefix.";
+	// A channel from before the default prefix keeps its one-part namespace.
+	catalog.write({ ...catalog.read(record.id), prefix: "cleanup" });
 	catalog.claim(record.id, "renamed", true);
 	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
-	expect(lanePreferences().branchPrefix).toBe("");
+	expect(lanePreferences().branchPrefix).toBe("neuve");
 	saveLanePreferences({ branchPrefix: "cleanup" });
 	expect(() => catalog.create(project, undefined, "fresh")).toThrow(refusal);
 });
 
-test("with the branch prefix cleared, a new channel avoids both segments of prefixed channels", async () => {
+test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
 	const { project } = await local();
 	await setLanePreferences({ branchPrefix: "vt" });
 	const prefixed = catalog.create(project, undefined, "foo");
@@ -319,7 +321,7 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 			const stop = client.subscribe(() => { if (client.status === "open") { stop(); resolve(); } });
 			if (client.status === "open") { stop(); resolve(); }
 		});
-		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: place.lanes, branchPrefix: "" });
+		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: place.lanes, branchPrefix: "neuve" });
 		await client.request({ op: "preferences", lanesFolder: custom, branchPrefix: "worker.Test" });
 		expect(await client.request<Settings>({ op: "settings" })).toMatchObject({ lanesFolder: custom, branchPrefix: "worker.Test" });
 		// The CLI's native `ace new` writes the catalog, not the extension create path.
