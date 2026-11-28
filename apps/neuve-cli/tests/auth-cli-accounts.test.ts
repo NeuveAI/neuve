@@ -125,6 +125,77 @@ async function capture<A>(run: () => Promise<A>) {
   }
 }
 
+// The real CLI must start the stored program for a named account and remove the home it uses.
+test("a second Codex account uses the stored program and removal deletes its Codex home", async () => {
+  const home = scratch();
+  try {
+    await capture(() =>
+      runAuthCli(["add", "chatgpt", "work", "--runtime", "codex"], { home }),
+    );
+    const account = AccountStore.readAccounts(home).find(
+      ({ account }) => account.name === "work",
+    )?.account;
+    if (
+      account?.credential.kind !== "neuve-sign-in" ||
+      account.credential.folder === undefined
+    )
+      throw new Error("Expected a named sign-in folder.");
+    const folder = account.credential.folder;
+    const { writeAuth, PLAN_SCOPE } = RouteProvider.OpenAiAuth;
+    writeAuth(folder, {
+      version: 1,
+      issuer: "http://127.0.0.1:1",
+      hostId: `urn:uuid:${crypto.randomUUID()}`,
+      session: {
+        accessToken: "dummy-token",
+        idToken: "dummy-id",
+        expiresAt: Date.now() + 3_600_000,
+        scopes: [PLAN_SCOPE],
+        refreshIssuedAt: new Date().toISOString(),
+      },
+    });
+    const fixture = join(home, "fixture.ts");
+    writeFileSync(
+      fixture,
+      `
+      import { createInterface } from "node:readline";
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method } = JSON.parse(line);
+        if (id === undefined) continue;
+        const result = method === "initialize"
+          ? { userAgent: "neuve/0.171.0", codexHome: process.env.CODEX_HOME, platformFamily: "unix", platformOs: "macos" }
+          : { data: [], nextCursor: null };
+        console.log(JSON.stringify({ id, result }));
+      }
+    `,
+    );
+    const program = join(home, "stored-codex");
+    writeFileSync(
+      program,
+      `#!/bin/sh\nexec "${process.execPath}" "${fixture}"\n`,
+      { mode: 0o700 },
+    );
+    AccountStore.setProgramPath(home, program);
+    const status = await capture(() =>
+      runAuthCli(["status", "work", "--check"], { home }),
+    );
+    expect(status.out).toContain(
+      `work  chatgpt-subscription  signed-in\n  program ${program} (0.171.0), the path set for Codex`,
+    );
+
+    const codexHome = join(folder, "codex");
+    const thread = join(codexHome, "thread.jsonl");
+    writeFileSync(thread, "dummy thread\n");
+    expect(existsSync(thread)).toBe(true);
+    expect(
+      (await capture(() => runAuthCli(["remove", "work"], { home }))).value,
+    ).toBe(0);
+    expect(existsSync(codexHome)).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // A removal blocked at sign-out can otherwise look like a startup failure.
 test("auth remove reports a failed Codex account sign-out and names the file to fix", async () => {
   await withBrokenSignIn("codex", async (home, file) => {
@@ -448,19 +519,17 @@ test("login --print prints its hint and signed-in accounts exit successfully", a
   }
 });
 
-// Reason: the done-when's one command. The path a person sets for the codex account is stored,
-// is what the next check uses, and is shown; input that is not a program path, or an account that
-// does not find its own program, is refused without writing anything.
-test("auth program sets the codex account's program, then shows the check that used it", async () => {
+// The command stores the shared path and checks the named account. Invalid input writes nothing.
+test("auth program sets the shared program, then shows the check that used it", async () => {
   const home = scratch();
   try {
     const seen: Array<string | undefined> = [];
     const codex: RuntimeShape = {
       ...fakeRuntime([], true),
       kind: "codex",
-      probe: (account) =>
+      probe: () =>
         Effect.sync(() => {
-          const path = AccountStore.programPath(home, account.name);
+          const path = AccountStore.programPath(home);
           seen.push(path);
           return {
             signIn: { state: "signed-in" as const },
@@ -493,15 +562,13 @@ test("auth program sets the codex account's program, then shows the check that u
     expect(set.value).toBe(0);
     expect(seen).toEqual(["/opt/codex/bin/codex"]);
     expect(set.out).toBe(
-      "codex  chatgpt-subscription  signed-in\n  program /opt/codex/bin/codex (0.171.0), the path set for this account\n  models main (low, high)\n",
+      "codex  chatgpt-subscription  signed-in\n  program /opt/codex/bin/codex (0.171.0), the path set for Codex\n  models main (low, high)\n",
     );
     const unset = await capture(() =>
       runAuthCli(["program", "codex", "--unset"], { home, runtimes }),
     );
     expect(unset.value).toBe(0);
-    expect(
-      AccountStore.programPath(home, AccountName.parse("codex")),
-    ).toBeUndefined();
+    expect(AccountStore.programPath(home)).toBeUndefined();
     for (const args of [
       ["program", "claude", "/opt/x"],
       ["program", "codex"],
@@ -559,13 +626,11 @@ test("auth program --find reports what it asked, stores what answered, and store
       "  /usr/local/bin/codex (on the PATH): did not answer as Codex, skipped",
       "  /opt/apps/Codex/bin/codex (in an installed app): Codex 0.171.0",
       "  /opt/apps/Other.app: a layout this Neuve does not know, skipped",
-      "Stored /opt/apps/Codex/bin/codex as codex's program.",
+      "Stored /opt/apps/Codex/bin/codex as the Codex program.",
       "codex  chatgpt-subscription  signed-in",
     ]);
-    expect(AccountStore.programPath(home, AccountName.parse("codex"))).toBe(
-      app.path,
-    );
-    AccountStore.setProgramPath(home, AccountName.parse("codex"), undefined);
+    expect(AccountStore.programPath(home)).toBe(app.path);
+    AccountStore.setProgramPath(home, undefined);
     const none = await capture(() =>
       runAuthCli(["program", "codex", "--find"], {
         home,
@@ -583,9 +648,7 @@ test("auth program --find reports what it asked, stores what answered, and store
     expect(none.out).toContain("Found no Codex; nothing was stored.");
     // Off macOS no app is looked for, and the report says so.
     expect(none.out).toContain("No installed app was looked for");
-    expect(
-      AccountStore.programPath(home, AccountName.parse("codex")),
-    ).toBeUndefined();
+    expect(AccountStore.programPath(home)).toBeUndefined();
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

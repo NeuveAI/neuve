@@ -157,8 +157,8 @@ At run time, what T3 Code does for a Codex the person installed, and nothing mor
 ```
  where it is taken from            what is checked                         what the person sees otherwise
  ──────────────────────            ───────────────                         ──────────────────────────────
- a path the person set for the     the app server starts and its           "Codex is not installed", with the
- account; otherwise the name       handshake answers, giving the           install command and OpenAI's page
+ a path set for all Codex          the app server starts and its           "Codex is not installed", with the
+ accounts; otherwise the name      handshake answers, giving the           install command and OpenAI's page
  `codex`, resolved through the     version
  PATH by the operating system                                              "Found <path>, which did not answer
                                    that version is looked up in a          as Codex", with the same fix

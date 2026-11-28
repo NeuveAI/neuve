@@ -70,7 +70,7 @@ export const codexRuntimeOptions = (
   command: ReadonlyArray<string> = [],
 ): CodexRuntimeConfig => ({
   home,
-  programPath: (name) => AccountStore.programPath(home, name),
+  programPath: () => AccountStore.programPath(home),
   neuveSignIn: {
     command,
     checkSignIn: ({ name: account, credential }, rejected) => {

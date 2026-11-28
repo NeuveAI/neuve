@@ -24,10 +24,13 @@ export function terminalText(
       return `Usage limit reached for ${failure.account}.${failure.resetsAt ? ` Resets at ${accountTime(failure.resetsAt, now)}.` : ""}`;
     case "SignInRequired":
       return signInText(failure.account, failure.hint);
-    case "AccountRejected":
-      return failure.hint
-        ? signInText(failure.account, failure.hint)
-        : `Sign in again for ${failure.account}.`;
+    case "AccountRejected": {
+      const command = failure.hint && signInCommand(failure.hint);
+      const refused = `The account ${failure.account} was refused.`;
+      return command
+        ? `${refused} To sign in again, run ${command} on this machine, then send your message again.`
+        : refused;
+    }
     case "TurnFailed":
       return "This turn did not produce an answer. Try another message.";
     case "RuntimeUnavailable":
