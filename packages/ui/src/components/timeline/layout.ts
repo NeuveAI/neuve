@@ -33,7 +33,7 @@ import { ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
-import { isCommentChunk } from "../../lib/timeline";
+import { isCommentChunk, turnKey } from "../../lib/timeline";
 import type { Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
 
 // -- Layout constants --
@@ -810,7 +810,7 @@ function itemHeight(
 		if (turn.working.length) {
 			let working = content - BUBBLE_PAD_X * 2;
 			let header = turn.final ? workingHeaderHeight(turn.recap, working) : 0;
-			let expanded = !turn.final || openWorking.has(group.id);
+			let expanded = !turn.final || openWorking.has(turnKey(group, turn));
 			h += workingSectionHeight(turn.working, blocks, working, open, header, expanded, !turn.final);
 			children++;
 		}
@@ -833,8 +833,8 @@ function itemHeight(
 			h += turnSummaryHeight(
 				turn.artifacts,
 				turn.files,
-				open.has(summaryId(group.id, "artifacts")),
-				open.has(summaryId(group.id, "files")),
+				open.has(summaryId(turnKey(group, turn), "artifacts")),
+				open.has(summaryId(turnKey(group, turn), "files")),
 			);
 			children++;
 		}

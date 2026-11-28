@@ -104,6 +104,14 @@ export function isCommentChunk(kind: Chunk["kind"] | undefined): boolean {
 		|| kind === "issue" || kind === "issue-comment";
 }
 
+/**
+ * What a person opens in a turn is kept under its final reply, which stays as older steps join the
+ * turn above it. A running turn has none yet and is always open.
+ */
+export function turnKey(group: Group, turn?: AgentTurn): string {
+	return turn?.final?.uid ?? group.id;
+}
+
 /** A visual row in the scroll view. */
 type Row = {
 	uid: string;

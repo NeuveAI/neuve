@@ -1,13 +1,19 @@
 import "./fixtures/memory-secrets";
-import {expect, test} from "bun:test";
-import {mkdir, mkdtemp, rm, writeFile} from "node:fs/promises";
+import {expect, mock, spyOn, test} from "bun:test";
+import {mkdir, mkdtemp, realpath, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
 import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
 import * as catalog from "../src/catalog";
-import type {HostRequest} from "../src/protocol";
+import {projectId, type HostRequest} from "../src/protocol";
+import {Connection} from "../src/client";
+import type {Gateway} from "../src/gateway";
+import {parseHostFrame} from "../src/host-frame";
+import {startHost} from "../src/host";
+import * as github from "../src/github";
+import * as tailnet from "../src/tailnet";
 
 test("plain nonlocal native creation retains native authorization and result", async () => {
 	const root = await mkdtemp(join(tmpdir(), "dispatch-"));
@@ -41,3 +47,96 @@ test("plain nonlocal native creation retains native authorization and result", a
 		expect(calls).toHaveLength(1);
 	} finally {await rm(root, {recursive: true, force: true});}
 });
+
+// Why: A peer can keep the same gateway socket after the owner unshares the project.
+test("a peer's next history page is refused after project access is revoked", async () => {
+	const root = await mkdtemp(join(tmpdir(), "dispatch-history-"));
+	const machine = {name: "fixture", dns: "fixture.test", address: "::1", login: "owner"};
+	const person = "teammate";
+	const port = 31000;
+	const page = {events: [], before: 21};
+	const receive = mock(async (_request: Parameters<Connection["request"]>[0]) => page);
+	const open = spyOn(Connection, "open").mockImplementation(async () => {
+		const closed = Promise.withResolvers<void>();
+		const worker = {request: receive, closed: closed.promise, close: closed.resolve};
+		return new Proxy(Connection.prototype, {get: (_target, property) => Reflect.get(worker, property)});
+	});
+	const serve = spyOn(Bun, "serve").mockImplementation(new Proxy(Bun.serve, {
+		apply: () => ({hostname: "127.0.0.1", port, stop: async () => {}}),
+	}));
+	const fetchDirectory = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = new Request(input, init);
+		const url = new URL(request.url);
+		if (url.origin !== `http://[::1]:${port}` || !url.pathname.startsWith("/directory/")) {
+			throw new Error(`Unexpected fixture fetch: ${url}`);
+		}
+		const directory = await import("../src/directory-server");
+		return directory.handle(url.pathname.slice("/directory".length), request, {login: machine.login, host: machine.name}, () => {});
+	}, globalThis.fetch);
+	const mocks: {mockRestore(): void}[] = [open, serve, spyOn(globalThis, "fetch").mockImplementation(fetchDirectory),
+		spyOn(tailnet, "self").mockResolvedValue(machine),
+		spyOn(tailnet, "peers").mockResolvedValue([]),
+		spyOn(tailnet, "watch").mockReturnValue(() => {}),
+		spyOn(tailnet, "certificate").mockRejectedValue(new Error("Fixture has no TLS certificate")),
+		spyOn(github, "login").mockReturnValue(undefined),
+	];
+	const previousDirectory = process.env.ACE_DIRECTORY;
+	delete process.env.ACE_DIRECTORY;
+	let host: Awaited<ReturnType<typeof startHost>> | undefined;
+	let closePeer: (() => void | Promise<void>) | undefined;
+	try {
+		for (const name of ["home", "lanes", "project"]) await mkdir(join(root, name));
+		const project = await realpath(join(root, "project"));
+		host = await startHost({
+			config: {home: join(root, "home"), lanes: join(root, "lanes"), user: machine.login, port: 0,
+				environment: {PATH: process.env.PATH || ""}, worker: [process.execPath]},
+			models: () => [],
+		});
+		const lobby = await import("../src/lobby");
+		mocks.push(spyOn(lobby, "update").mockImplementation(() => {}),
+			spyOn(lobby, "published").mockImplementation(() => {}));
+		const handler = serve.mock.calls[0]?.[0].websocket;
+		const {message, open: connected, close} = handler ?? {};
+		if (!message || !connected || !close) throw new Error("Gateway did not register its WebSocket handler");
+		type Client = NonNullable<NonNullable<Parameters<Gateway["server"]["upgrade"]>[1]>["data"]>;
+		let id = 0;
+		const socket = (user: string, peer: boolean) => {
+			const send = mock((frame: string) => frame.length);
+			const data: Client = {user, peer, local: !peer, disconnected: new AbortController(),
+				channels: new Map(), remotes: new Map(), terminals: new Map(), pulls: new Map()};
+			const connection = {data, send, readyState: WebSocket.OPEN};
+			return {connection, async request(request: HostRequest) {
+				const requestId = ++id;
+				await Reflect.apply(message, handler, [connection, JSON.stringify({id: requestId, ...request})]);
+				return send.mock.calls.map(([frame]) => parseHostFrame(frame))
+					.find(frame => "id" in frame && frame.id === requestId && "ok" in frame);
+			}};
+		};
+		const owner = socket(machine.login, false);
+		const peer = socket(person, true);
+		await Reflect.apply(connected, handler, [peer.connection]);
+		closePeer = () => Reflect.apply(close, handler, [peer.connection, 1000, ""]);
+
+		const channel = catalog.create(project).id;
+		const share = {op: "project-share", project: projectId(machine.name, project), person, shared: true} satisfies HostRequest;
+		expect(await owner.request({op: "directory-serve", serve: true})).toMatchObject({ok: true});
+		expect(await owner.request(share)).toMatchObject({ok: true});
+		const first = {op: "history", before: 41, turns: 20} satisfies Extract<HostRequest, {op: "channel"}>["request"];
+		expect(await peer.request({op: "channel", channel, request: first})).toMatchObject({ok: true, value: page});
+
+		expect(await owner.request({...share, shared: false})).toMatchObject({ok: true});
+		expect(await peer.request({op: "channel", channel, request: {...first, before: 21}}))
+			.toMatchObject({ok: false, error: "You don't have access to this channel's project"});
+		expect(receive.mock.calls.map(([request]) => request)).toEqual([first]);
+	} finally {
+		try {
+			await closePeer?.();
+			await host?.close();
+			if (host) (await import("../src/directory-server")).remove();
+		} finally {
+			for (const spy of mocks) spy.mockRestore();
+			if (previousDirectory !== undefined) process.env.ACE_DIRECTORY = previousDirectory;
+			await rm(root, {recursive: true, force: true});
+		}
+	}
+}, 20_000);
