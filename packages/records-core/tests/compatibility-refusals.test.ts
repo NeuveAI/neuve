@@ -5,9 +5,10 @@ import {
   registerCompatibilityRefusals,
   safeRead,
 } from "@neuve/records-schema";
+import { ContractState } from "../../harness/src/pi/stages/contract-schema.ts";
 
 // The owner's refusal boundary preserves the strict result and never repairs known corruption.
-test("F31 diverging aliased union occurrences refuse with their schema location", () => {
+test("a parent refinement cannot choose branches for shared or distinct union inputs", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),
     z.strictObject({ b: z.number() }),
@@ -25,10 +26,7 @@ test("F31 diverging aliased union occurrences refuse with their schema location"
   const read = safeRead(schema, input);
   expect(read).toMatchObject({
     success: false,
-    refusals: [
-      { kind: "diverging-alias", path: "x" },
-      { kind: "diverging-alias", path: "y" },
-    ],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
   });
   if (read.success || strict.success) throw new Error("Expected refusal");
   expect(read.error.issues.slice(0, strict.error.issues.length)).toEqual(
@@ -37,13 +35,16 @@ test("F31 diverging aliased union occurrences refuse with their schema location"
   expect(() =>
     preserveUnknown(schema, input, { x: { a: 2 }, y: { b: 3 } }),
   ).toThrow();
-  expect(safeRead(schema, { x: { ...shared }, y: { ...shared } }).success).toBe(
-    true,
-  );
+  expect(
+    safeRead(schema, { x: { ...shared }, y: { ...shared } }),
+  ).toMatchObject({
+    success: false,
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
   expect(schema.safeParse({ x: { a: 1 }, y: { b: 2 } }).success).toBe(true);
 });
 
-test("diverging aliases in array and record entries refuse with redacted paths", () => {
+test("array and record refinements refuse coupled branches", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),
     z.strictObject({ b: z.number() }),
@@ -61,13 +62,200 @@ test("diverging aliases in array and record entries refuse with redacted paths",
     );
   expect(safeRead(arrays, [shared, shared])).toMatchObject({
     success: false,
-    refusals: [{ kind: "diverging-alias", path: "[]" }],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
   });
   expect(
     safeRead(records, { "secret-one": shared, "secret-two": shared }),
   ).toMatchObject({
     success: false,
-    refusals: [{ kind: "diverging-alias", path: "[entry]" }],
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
+});
+
+{
+  const inner = z.union([
+    z.strictObject({ a: z.number() }),
+    z.strictObject({ b: z.number() }),
+  ]);
+  const option = z.strictObject({ k: inner });
+  const fallback = z.strictObject({ k: z.unknown() });
+  const hasB = ({ k }: { k: unknown }) =>
+    typeof k === "object" && k !== null && "b" in k;
+  const refinedOption = z.union([option.refine(hasB), fallback]);
+  const refinedUnion = z.union([option, fallback]).refine(hasB);
+  const input = { k: { a: 1, b: 2, x: 1 }, y: 1 };
+  const cases: ReadonlyArray<readonly [string, z.ZodType, unknown, string]> = [
+    ["a refined union option", refinedOption, input, "$"],
+    ["a refinement on the union", refinedUnion, input, "$"],
+    ["a union in an array element", z.array(refinedOption), [input], "[]"],
+  ];
+  for (const [name, schema, stored, path] of cases) {
+    test(`${name} captures a coupled branch before a later option accepts`, () => {
+      const captured: unknown[] = [];
+      const stop = registerCompatibilityRefusals((shape) => {
+        captured.push(shape);
+        return true;
+      });
+      try {
+        const refusal = { kind: "coupled-branch", path };
+        expect(safeRead(schema, stored, { notice: false })).toMatchObject({
+          success: false,
+          refusals: [refusal],
+        });
+        expect(captured).toEqual([refusal]);
+      } finally {
+        stop();
+      }
+    });
+  }
+}
+
+test("intersection operands and pipe outputs capture a coupled branch at their occurrence", () => {
+  const a = z.strictObject({ a: z.number() });
+  const b = z.strictObject({ b: z.number() });
+  const choice = z.union([a, b]);
+  const captured: unknown[] = [];
+  const stop = registerCompatibilityRefusals((shape) => {
+    captured.push(shape);
+    return true;
+  });
+  try {
+    for (const coupled of [z.intersection(choice, b), choice.pipe(b)]) {
+      const schema = z.record(z.string(), coupled);
+      expect(safeRead(schema, { private: { b: 2 } }).success).toBe(true);
+      expect(
+        safeRead(schema, { private: { a: 1, b: 2, future: true } }),
+      ).toMatchObject({
+        success: false,
+        refusals: [{ kind: "coupled-branch", path: "[entry]" }],
+        error: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              message:
+                "Corrupt record: additive retry refused coupled-branch at [entry]",
+            }),
+          ]),
+        },
+      });
+    }
+    expect(captured).toEqual([
+      { kind: "coupled-branch", path: "[entry]" },
+      { kind: "coupled-branch", path: "[entry]" },
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+test("a malformed sibling remains an ordinary parse failure", () => {
+  const option = z.union([
+    z.strictObject({ a: z.number() }),
+    z.strictObject({ b: z.number() }),
+  ]);
+  const left = z.object({ choice: option });
+  const right = z.object({ malformed: z.number() });
+  const input = { choice: { a: 1, b: 2, future: true }, malformed: "wrong" };
+  const cases: ReadonlyArray<readonly [z.ZodType, unknown]> = [
+    [z.intersection(left, right), input],
+    [z.intersection(option, right), { ...input.choice, malformed: "wrong" }],
+  ];
+  for (const [schema, stored] of cases) {
+    const read = safeRead(schema, stored, { notice: false });
+    expect(read.success).toBe(false);
+    expect(read).not.toHaveProperty("refusals");
+  }
+});
+
+test("a contract outcome missing its resume point remains a validation failure", () => {
+  const outcome = {
+    status: "failed",
+    disposition: "reusable",
+    failure: { _tag: "TurnFailed", account: "a", reason: "protocol-error" },
+    retry: { kind: "protocol", continuation: "resume" },
+  };
+  const event = {
+    type: "turn.finished",
+    turnId: "t",
+    at: "2026-01-01T00:00:00Z",
+    outcome: { ...outcome, future: true },
+  };
+  const state = {
+    contextKey: "",
+    agent: "",
+    stage: "frame",
+    kind: "frame",
+    account: "a",
+    continuation: { runtime: "claude-code", key: "a" },
+    startedAt: 0,
+    system: "",
+    outputSchema: {},
+    declarations: [],
+    model: { id: "", effort: "low" },
+    native: null,
+    rounds: [],
+    events: [event],
+    calls: {},
+    toolState: null,
+    reminder: false,
+    endedMessages: [],
+  };
+  const captures: unknown[] = [];
+  const stop = registerCompatibilityRefusals((shape) => {
+    captures.push(shape);
+    return true;
+  });
+  try {
+    const strict = ContractState.safeParse(state);
+    const read = safeRead(ContractState, state, { notice: false });
+    expect(read.success).toBe(false);
+    if (strict.success || read.success)
+      throw new Error("Expected validation failure");
+    expect(read.error.issues).toEqual(strict.error.issues);
+    expect(read).not.toHaveProperty("refusals");
+    expect(captures).toEqual([]);
+
+    const repaired = safeRead(
+      ContractState,
+      { ...state, events: [{ ...event, resumePoint: "r" }] },
+      { notice: false },
+    );
+    expect(repaired).toMatchObject({
+      success: true,
+      droppedPaths: [["events", 0, "outcome", "future"]],
+    });
+    if (!repaired.success) throw repaired.error;
+    expect<unknown>(repaired.data.events).toEqual([
+      { ...event, outcome, resumePoint: "r" },
+    ]);
+    expect(captures).toEqual([]);
+  } finally {
+    stop();
+  }
+});
+
+test("an unrelated additive repair can keep a strictly accepted codec intersection", () => {
+  const leaf = z.strictObject({ used: z.number() });
+  const codec = z.codec(z.unknown(), leaf, {
+    decode: (value) => value as z.output<typeof leaf>,
+    encode: (value) => value,
+  });
+  const schema = z.object({
+    inner: z.intersection(codec, z.strictObject({ keep: z.boolean() })),
+    other: leaf,
+  });
+  expect(
+    safeRead(
+      schema,
+      {
+        inner: { used: 1, keep: true },
+        other: { used: 2, future: true },
+      },
+      { notice: false },
+    ),
+  ).toMatchObject({
+    success: true,
+    data: { inner: { used: 1, keep: true }, other: { used: 2 } },
+    droppedPaths: [["other", "future"]],
   });
 });
 

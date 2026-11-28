@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile, symlink } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import ts from "../../../node_modules/.bun/typescript@5.9.3/node_modules/typescript";
@@ -20,7 +27,7 @@ const COMPUTED_IMPORTS: Record<string, string> = {
 
 // Discover schema arguments and schema-valued registries from source, including generic readers.
 // Test-only exports expose private roots without duplicating any production schema definition.
-const readerRoots = async () => {
+const readerRoots = async (fixture: string) => {
   const files = [
     "packages/records-schema/src",
     "packages/records-core/src",
@@ -33,6 +40,7 @@ const readerRoots = async () => {
       absolute: true,
     }),
   ]);
+  files.push(fixture);
   const program = ts.createProgram(files, {
     target: ts.ScriptTarget.ESNext,
     module: ts.ModuleKind.Preserve,
@@ -655,7 +663,13 @@ const readerRoots = async () => {
     return (
       definition &&
       ts.isVariableDeclaration(definition) &&
-      definition.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+      definition
+        .getSourceFile()
+        .fileName.endsWith(
+          definition.name.getText() === "preserveUnknown"
+            ? "/preserve-unknown.ts"
+            : "/compatible-read.ts",
+        ) &&
       ["safeRead", "readData", "preserveUnknown"].includes(
         definition.name.getText(),
       )
@@ -719,7 +733,13 @@ const readerRoots = async () => {
           value &&
           (parameterReaders.has(value) ||
             (ts.isVariableDeclaration(value) &&
-              value.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+              value
+                .getSourceFile()
+                .fileName.endsWith(
+                  value.name.getText() === "preserveUnknown"
+                    ? "/preserve-unknown.ts"
+                    : "/compatible-read.ts",
+                ) &&
               ["safeRead", "readData", "preserveUnknown"].includes(
                 value.name.getText(),
               )))
@@ -779,7 +799,13 @@ const readerRoots = async () => {
         const reader =
           decl &&
           ts.isVariableDeclaration(decl) &&
-          decl.getSourceFile().fileName.endsWith("/compatible-read.ts") &&
+          decl
+            .getSourceFile()
+            .fileName.endsWith(
+              decl.name.getText() === "preserveUnknown"
+                ? "/preserve-unknown.ts"
+                : "/compatible-read.ts",
+            ) &&
           ["safeRead", "readData", "preserveUnknown"].includes(
             decl.name.getText(),
           );
@@ -839,7 +865,7 @@ const readerRoots = async () => {
             );
             build.onLoad({ filter: /\.ts$/ }, async (args) => {
               if (
-                !args.path.startsWith(root) ||
+                (!args.path.startsWith(root) && args.path !== fixture) ||
                 args.path.includes("node_modules")
               )
                 return;
@@ -872,6 +898,120 @@ const readerRoots = async () => {
   }
 };
 
+const someSchema = (
+  schema: z.core.$ZodType,
+  matches: (schema: z.core.$ZodType) => boolean,
+  seen = new Set<z.core.$ZodType>(),
+): boolean => {
+  if (seen.has(schema)) return false;
+  seen.add(schema);
+  return (
+    matches(schema) ||
+    schemaEdges(schema).some((child) => someSchema(child, matches, seen))
+  );
+};
+
+const canDropKey = (schema: z.core.$ZodType) =>
+  (schema instanceof z.ZodObject &&
+    schema.def.catchall instanceof z.ZodNever) ||
+  schema instanceof z.ZodRecord;
+
+const constrainsBranch = (source: z.core.$ZodType, other: z.core.$ZodType) => {
+  const seen = new Map<z.core.$ZodType, ReadonlyArray<z.core.$ZodType>[]>();
+  const visit = (
+    branches: ReadonlyArray<z.core.$ZodType>,
+    constraint: z.core.$ZodType,
+  ): boolean => {
+    const checked = seen.get(constraint) ?? [];
+    if (
+      checked.some(
+        (prior) =>
+          prior.length === branches.length &&
+          prior.every((branch, index) => branch === branches[index]),
+      )
+    )
+      return false;
+    checked.push(branches);
+    seen.set(constraint, checked);
+    if (
+      constraint instanceof z.ZodUnion ||
+      constraint instanceof z.ZodIntersection
+    )
+      return schemaEdges(constraint).some((side) => visit(branches, side));
+    if ("unwrap" in constraint && typeof constraint.unwrap === "function")
+      return visit(branches, constraint.unwrap());
+    if (branches.length === 1) {
+      const [schema] = branches;
+      if (schema instanceof z.ZodUnion)
+        return (
+          (someSchema(schema, canDropKey) &&
+            visit(schema.options, constraint)) ||
+          schema.options.some((branch) => visit([branch], constraint))
+        );
+      if (schema instanceof z.ZodIntersection)
+        return schemaEdges(schema).some((side) => visit([side], constraint));
+      if (schema && "unwrap" in schema && typeof schema.unwrap === "function")
+        return visit([schema.unwrap()], constraint);
+    }
+    if (
+      constraint instanceof z.ZodArray &&
+      branches.every((branch) => branch instanceof z.ZodArray)
+    )
+      return visit(
+        branches.map((branch) => branch.element),
+        constraint.element,
+      );
+    if (
+      constraint instanceof z.ZodRecord &&
+      branches.every((branch) => branch instanceof z.ZodRecord)
+    )
+      return visit(
+        branches.map((branch) => branch.valueType),
+        constraint.valueType,
+      );
+    if (
+      !(constraint instanceof z.ZodObject) ||
+      !branches.every((branch) => branch instanceof z.ZodObject)
+    )
+      return false;
+    const keys = new Set(Object.keys(constraint.shape));
+    if (constraint.def.catchall instanceof z.ZodNever && branches.length > 1)
+      for (const branch of branches)
+        for (const key of Object.keys(branch.shape)) keys.add(key);
+    return [...keys].some((key) => {
+      const fields = branches.flatMap((branch) =>
+        Object.hasOwn(branch.shape, key) ? [branch.shape[key]!] : [],
+      );
+      return (
+        fields.length > 0 &&
+        (fields.length < branches.length ||
+          (Object.hasOwn(constraint.shape, key) &&
+            visit(fields, constraint.shape[key]!)))
+      );
+    });
+  };
+  return visit([source], other);
+};
+
+const hasCoupledBranch = (root: z.core.$ZodType) =>
+  someSchema(root, (schema) => {
+    if (schema instanceof z.ZodIntersection)
+      return (
+        constrainsBranch(schema.def.left, schema.def.right) ||
+        constrainsBranch(schema.def.right, schema.def.left)
+      );
+    if (
+      schema instanceof z.ZodPipe &&
+      !(schema instanceof z.ZodCodec) &&
+      !transformingInput(schema.in)
+    )
+      return (
+        constrainsBranch(schema.in, schema.out) ||
+        constrainsBranch(schema.out, schema.in)
+      );
+    return false;
+  });
+
 const audit = (
   schema: z.core.$ZodType,
   name: string,
@@ -879,19 +1019,13 @@ const audit = (
 ) => {
   if (seen.has(schema)) return;
   seen.add(schema);
-  const descendants = (
-    value: z.core.$ZodType,
-    visited = new Set<z.core.$ZodType>(),
-  ): boolean => {
-    if (visited.has(value)) return false;
-    visited.add(value);
-    return (
-      (value instanceof z.ZodObject &&
-        (!value.def.catchall || value.def.catchall instanceof z.ZodNever)) ||
-      value instanceof z.ZodRecord ||
-      schemaEdges(value).some((child) => descendants(child, visited))
+  const descendants = (value: z.core.$ZodType) =>
+    someSchema(
+      value,
+      (nested) =>
+        canDropKey(nested) ||
+        (nested instanceof z.ZodObject && !nested.def.catchall),
     );
-  };
   if (
     schema instanceof z.ZodCodec &&
     schemaEdges(schema).some((child) => descendants(child))
@@ -968,9 +1102,66 @@ const audit = (
   for (const child of schemaEdges(schema)) audit(child, name, seen);
 };
 
+test("the registry flags operands that constrain fields that differ across branches", () => {
+  const a = z.strictObject({ a: z.number() });
+  const b = z.strictObject({ b: z.number() });
+  const choice = z.union([a, b]);
+  expect(hasCoupledBranch(z.intersection(choice, b))).toBe(true);
+  expect(hasCoupledBranch(choice.pipe(b))).toBe(true);
+  expect(
+    hasCoupledBranch(z.object({ item: choice }).pipe(z.object({ item: b }))),
+  ).toBe(true);
+  expect(hasCoupledBranch(z.intersection(z.object({ item: choice }), b))).toBe(
+    false,
+  );
+  const shared = z.union([
+    a.extend({ common: z.number() }),
+    b.extend({ common: z.number() }),
+  ]);
+  expect(
+    hasCoupledBranch(z.intersection(shared, z.object({ common: z.number() }))),
+  ).toBe(false);
+  expect(hasCoupledBranch(z.array(choice).refine(() => true))).toBe(false);
+  expect(hasCoupledBranch(z.array(choice).superRefine(() => {}))).toBe(false);
+  expect(hasCoupledBranch(choice.refine(() => true))).toBe(false);
+});
+
+const readWithPlant = async () => {
+  const folder = await mkdtemp(
+    join(await realpath(tmpdir()), "reader-registry-plant-"),
+  );
+  const fixture = join(folder, "preserve-unknown-plant.ts");
+  try {
+    await writeFile(
+      fixture,
+      `
+      import { z } from ${JSON.stringify(Bun.resolveSync("zod", import.meta.dir))};
+      import { preserveUnknown } from ${JSON.stringify(join(root, "packages/records-schema/src/preserve-unknown.ts"))};
+      const plant = z.unknown().transform((value) => value).pipe(z.strictObject({ used: z.number() }));
+      export const preserve = (input: unknown) => preserveUnknown(plant, input, { used: 1 });
+    `,
+    );
+    const discovered = await readerRoots(fixture);
+    const prefix = `${relative(root, fixture)}:`;
+    const planted = discovered.filter(({ name }) => name.startsWith(prefix));
+    expect(planted).toHaveLength(1);
+    expect(() => audit(planted[0]!.schema, planted[0]!.name)).toThrow(
+      "transforming-pipe",
+    );
+    return discovered.filter(({ name }) => !name.startsWith(prefix));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+};
+
 test("real cross-build reader roots and registries contain zero refused shapes and every root is classified", async () => {
-  const roots = await readerRoots();
-  console.info(`Reader registry: ${roots.length} roots`);
+  const roots = await readWithPlant();
+  const coupled = roots
+    .filter(({ schema }) => hasCoupledBranch(schema))
+    .map(({ name }) => name);
+  console.info(
+    `Reader registry: ${roots.length} roots, ${coupled.length} coupled-branch`,
+  );
   expect(roots.length).toBeGreaterThan(80);
   for (const file of [
     "packages/harness/src/index-snapshot.ts",
@@ -1001,4 +1192,8 @@ test("real cross-build reader roots and registries contain zero refused shapes a
     "packages/graph-client/src/snapshot.ts": 2,
   });
   for (const { name, schema } of roots) audit(schema, name);
+  if (coupled.length)
+    throw new Error(
+      `coupled-branch roots:\n${coupled.map((name) => name.split("\n")[0]).join("\n")}`,
+    );
 }, 60_000);

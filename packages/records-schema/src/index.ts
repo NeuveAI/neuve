@@ -12,7 +12,13 @@ export * from "./capture-reasons.ts";
 
 export * from "./judgement-lineage.ts";
 
-export * from "./compatible-read.ts";
+export {
+  compatibilityNotice,
+  safeRead,
+  sayOnce,
+  type ReadOptions,
+} from "./compatible-read.ts";
+export { preserveUnknown } from "./preserve-unknown.ts";
 
 export * from "./compatibility-refusals.ts";
 export * from "./reader-shapes.ts";

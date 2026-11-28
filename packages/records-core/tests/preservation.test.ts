@@ -558,7 +558,7 @@ test("a lazy cycle and its schema-aware sibling keep known fields and preserve a
   expect(stored.cycle.future).toBe(true);
 });
 
-test("union candidates retain only one branch's drops and parent refinements see repaired input", () => {
+test("an outside refinement cannot replace the branch kept by a union", () => {
   const a = z.strictObject({ a: z.number(), b: z.number().optional() });
   const b = z.strictObject({ b: z.number() });
   const union = z.union([a, b]);
@@ -573,11 +573,10 @@ test("union candidates retain only one branch's drops and parent refinements see
     { variant: { a: 1, b: 2, future: true } },
     { notice: false },
   );
-  expect(read.success && read.data).toEqual({ variant: { b: 2 } });
-  expect(read.success && read.droppedPaths).toEqual([
-    ["variant", "a"],
-    ["variant", "future"],
-  ]);
+  expect(read).toMatchObject({
+    success: false,
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
   const discriminated = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("a"), a: z.number() }),
     z.strictObject({ kind: z.literal("b"), b: z.number() }),
@@ -609,6 +608,71 @@ test("union candidates retain only one branch's drops and parent refinements see
         .success,
     ).toBe(pass);
   }
+});
+
+test("an exclusive union applies its own match rule to each candidate", () => {
+  const union = z.xor([
+    z.strictObject({ a: z.number().optional() }),
+    z.strictObject({ b: z.number().optional() }),
+  ]);
+  expect(
+    safeRead(union, { b: 2, future: true }, { notice: false }),
+  ).toMatchObject({
+    success: true,
+    data: { b: 2 },
+    droppedPaths: [["future"]],
+  });
+});
+
+test("a union applies its refinement locally before keeping a branch", () => {
+  const schema = z
+    .union([
+      z.strictObject({ a: z.number() }),
+      z.strictObject({ b: z.number() }),
+    ])
+    .refine((value) => "b" in value);
+  expect(
+    safeRead(schema, { a: 1, b: 2, future: true }, { notice: false }),
+  ).toMatchObject({
+    success: true,
+    data: { b: 2 },
+    droppedPaths: [["a"], ["future"]],
+  });
+});
+
+test("an ancestor union can refuse a choice kept by a nested union", () => {
+  const a = z.strictObject({ a: z.number() });
+  const b = z.strictObject({ b: z.number() });
+  const schema = z.xor([
+    z.strictObject({ child: z.union([a, b]) }),
+    z.strictObject({ child: a }),
+  ]);
+  expect(
+    safeRead(
+      schema,
+      { child: { a: 1, b: 2, future: true } },
+      { notice: false },
+    ),
+  ).toMatchObject({
+    success: false,
+    refusals: [{ kind: "coupled-branch", path: "$" }],
+  });
+});
+
+test("an array repairs a union occurrence without touching its siblings", () => {
+  const schema = z.array(
+    z.union([
+      z.strictObject({ a: z.number() }),
+      z.strictObject({ b: z.number() }),
+    ]),
+  );
+  const input = [{ b: 1 }, { a: 2, future: true }, { b: 3 }];
+  expect(safeRead(schema, input, { notice: false })).toMatchObject({
+    success: true,
+    data: [{ b: 1 }, { a: 2 }, { b: 3 }],
+    droppedPaths: [[1, "future"]],
+  });
+  expect(input[1]).toEqual({ a: 2, future: true });
 });
 
 test("identity pipes repair additions and transforming pipes refuse additive retry", () => {

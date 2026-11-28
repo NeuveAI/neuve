@@ -8,12 +8,34 @@ import { parseHostFrame } from "../src/host-frame";
 import { accountFixtures as coding } from "../../app/src/accounts.fixtures";
 import { accountFixtures as desk } from "../../neuve-web/packages/ui/src/fixtures/accounts.fixtures";
 
-test("the app trusts the frame's shape, so any invalid account rejects the whole frame", () => {
+test("an older app drops and reports newer account and event fields once", () => {
+  const accounts = desk.signedIn;
+  const accountFrame = JSON.stringify({
+    accounts: [{ ...accounts[0], addedByNewerHost: true }, ...accounts.slice(1)],
+  });
+  const event = { kind: "metadata", chat: 1, name: "old", summary: "", revision: 0 };
+  const eventFrame = JSON.stringify({ id: 1, event: { ...event, eventAddedByNewerHost: 1 } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(parseHostFrame(accountFrame)).toEqual({ accounts });
+      expect(parseHostFrame(eventFrame)).toEqual({ id: 1, event });
+    }
+    expect(warn.mock.calls).toEqual([
+      [expect.stringContaining("accounts.[].addedByNewerHost")],
+      [expect.stringContaining("eventAddedByNewerHost")],
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a frame that is truly malformed is still refused", () => {
   const accounts = desk.signedIn;
   expect(parseHostFrame(JSON.stringify({ accounts }))).toEqual({ accounts });
   for (const invalid of [
     { ...accounts[0], signIn: { state: "invented" } },
-    { ...accounts[0], futureField: true },
+    { ...accounts[0], kind: undefined },
     null,
   ]) {
     expect(() =>
@@ -27,6 +49,69 @@ test("the app trusts the frame's shape, so any invalid account rejects the whole
     expect(() => parseHostFrame(JSON.stringify({ accounts }))).toThrow();
   }
   expect(() => parseHostFrame('{"unrecognized":true}')).toThrow();
+});
+
+const approvalFrame = (count: number) => ({
+  id: 1,
+  event: {
+    kind: "approval-requests",
+    chat: 1,
+    requests: Array.from({ length: count }, (_, index) => ({
+      requestId: String(index),
+      callId: "call",
+      input: {},
+      asked: { kind: "unrecognised" },
+      work: "tool",
+      openedAt: index,
+      state: { kind: "closed", reason: "message", by: "fixture" },
+    })),
+  },
+});
+
+for (const count of [7, 50])
+  test(`an older app reads ${count} approval requests with newer state fields within 200 ms`, () => {
+    const frame = approvalFrame(count);
+    const key = `addedByHost${count}`;
+    const payload = JSON.stringify({
+      ...frame,
+      event: {
+        ...frame.event,
+        requests: frame.event.requests.map((request) => ({
+          ...request,
+          state: { ...request.state, [key]: true },
+        })),
+      },
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const started = performance.now();
+      const read = parseHostFrame(payload);
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(read).toEqual(frame);
+      expect(warn.mock.calls).toEqual([
+        [expect.stringContaining(`event.requests.[].state.${key}`)],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+test("one malformed field among 50 additive approval requests is refused within 200 ms", () => {
+  const frame = approvalFrame(50);
+  const payload = JSON.stringify({
+    ...frame,
+    event: {
+      ...frame.event,
+      requests: frame.event.requests.map((request, index) => ({
+        ...request,
+        openedAt: index === 49 ? "wrong" : request.openedAt,
+        state: { ...request.state, addedByHost: true },
+      })),
+    },
+  });
+  const started = performance.now();
+  expect(() => parseHostFrame(payload)).toThrow();
+  expect(performance.now() - started).toBeLessThan(200);
 });
 
 test("every coding and desk fixture stays a real snapshot as the contract moves", () => {
