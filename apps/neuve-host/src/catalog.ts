@@ -120,8 +120,7 @@ export function paths(channel: string | Pick<Listing, "id" | "lanes">) {
 		log: join(base, "worker.log"),
 		get lanes(): string {
 			const saved = typeof channel === "string" ? (existsSync(record) ? read(id).lanes : undefined) : channel.lanes;
-			const directory = saved ?? host.lanes;
-			return directory ? join(directory, id) : join(base, "lanes");
+			return join(saved ?? host.lanes, id);
 		},
 	};
 }
