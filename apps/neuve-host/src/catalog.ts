@@ -185,7 +185,7 @@ function unused(base: string, names: Set<string>, first = 2): string {
 
 export function assertBranchPrefixAvailable(branchPrefix: string, channels = records()): void {
 	if (channels.some((channel) => channel.prefix === branchPrefix)) {
-		throw new Error(`The branch prefix ${branchPrefix} is already used by another channel. Choose a different branch prefix.`);
+		throw new Error("That branch prefix is already used by another channel. Choose a different branch prefix.");
 	}
 }
 
@@ -201,7 +201,7 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 		if (!refs.success) throw new Error(refs.stderr.toString().trim() || "Could not read the project's Git branches.");
 		for (const ref of refs.stdout.toString().trimEnd().split("\n")) {
 			if (namespace && ref === branchPrefix) {
-				throw new Error(`The project already has a branch named ${branchPrefix}, so choose a different branch prefix`);
+				throw new Error("The project already has a branch with that name, so choose a different branch prefix.");
 			}
 			if (!ref.startsWith(namespace)) continue;
 			const [prefix] = ref.slice(namespace.length).split("/", 1);

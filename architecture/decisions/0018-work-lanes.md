@@ -4,7 +4,7 @@ Status: accepted, 28 November 2026. Source: [NEU-567](https://linear.app/neuve/i
 
 ## Context
 
-A work lane is a chat's own Git worktree ([12.21](../../process/decisions.md)). Chat lanes, the first implementer's lane (which holds the plan's branch, [17.56](../../process/decisions.md)), reviewers' lanes and forks were each made and found by their own rules. Codex's Git grants applied to any worktree on a namespaced branch, the cloud move looked in a `.lane/trees` folder no host path creates, agents were told to push with an external `lane push` that rebased onto a base lanes never record, and deleting a channel removed lanes with `--force`. T3 Code keeps its worktrees under one managed folder and recognises them by path alone (`apps/server/src/worktreesDirectory.ts`). OpenCode keeps them in `<data>/worktree/<project>/<name>` on `opencode/<name>` (`packages/opencode/src/worktree/index.ts`). Neither keeps a second record of what a worktree is.
+A work lane is a chat's own Git worktree ([12.21](../../process/decisions.md)). Chat lanes, the first implementer's lane (which holds the plan's branch, [17.56](../../process/decisions.md)), reviewers' lanes and forks were each made and found by their own rules: lanes started from different commits, a worktree given to a channel counted for some code and not for other code, the cloud move looked in a `.lane/trees` folder no host path creates, agents were told to push with an external `lane push` that rebased onto a base lanes never record, and deleting a channel removed lanes with `--force`. T3 Code keeps its worktrees under one managed folder and recognises them by path alone (`apps/server/src/worktreesDirectory.ts`). OpenCode keeps them in `<data>/worktree/<project>/<name>` on `opencode/<name>` (`packages/opencode/src/worktree/index.ts`). Neither keeps a second record of what a worktree is.
 
 ## Decision
 
@@ -34,6 +34,6 @@ A setting applies to channels created after it changes. No new settings system i
 
 ## Consequences
 
-- Code that asks whether a folder is a lane uses Git's worktree list and the channel's lanes folder, and nothing else.
+- Code that asks whether a folder is a lane uses Git's worktree list, the channel's lanes folder and the worktree the channel was given, and nothing else. The namespace that Codex's grants need decides how far a grant reaches, not whether a folder is a lane.
 - Instructions to agents name the lane's folder and branch and say to push with plain Git.
 - A lane with work in it is never removed by the host; the person decides.

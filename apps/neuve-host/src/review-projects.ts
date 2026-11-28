@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { config, inside } from "./host-config";
+import { lanePreferences } from "./preferences";
 import { git } from "./projects";
 export { git, list, checkout } from "./projects";
 export { project as repository } from "./github";
@@ -14,7 +15,8 @@ export function validatePath(value: string): void {
 	}
 	const actual = join(realpathSync(parent),...suffix);
 	if (config.volume && !inside(actual,config.volume)) throw new Error(`Projects must stay on the configured storage volume ${config.volume}. Choose an existing checkout there; Neuve will not move or copy this folder.`);
-	if (inside(actual,config.home) || inside(actual,config.lanes)) throw new Error("A project cannot be opened inside the host's state or lane directories.");
+	const saved = lanePreferences().lanesFolder;
+	if (inside(actual,config.home) || inside(actual,config.lanes) || (!!saved && inside(actual,saved))) throw new Error("A project cannot be opened inside the host's state or lane directories.");
 }
 export async function validateRepository(path: string): Promise<void> {
 	validatePath(path);

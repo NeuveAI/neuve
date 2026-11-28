@@ -16,6 +16,7 @@ import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
 import { nativeHandoff } from "../src/review";
+import { validatePath } from "../src/review-projects";
 import { setLanePreferences } from "../src/settings";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
@@ -91,7 +92,7 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	await setLanePreferences({ branchPrefix: "blocked" });
 	git(project, "branch", "blocked");
 	expect(() => catalog.create(project, undefined, "blocked-channel"))
-		.toThrow("The project already has a branch named blocked, so choose a different branch prefix");
+		.toThrow("The project already has a branch with that name, so choose a different branch prefix.");
 	await setLanePreferences({ lanesFolder: "", branchPrefix: "" });
 	const cleared = catalog.create(project, undefined, "cleared");
 	expect(owned(cleared, "work").path).toBe(join(lanes, cleared.id, "work"));
@@ -102,7 +103,7 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 
 test("a branch prefix cannot reuse an existing channel's branch namespace", async () => {
 	const { record, project } = await local();
-	const refusal = "The branch prefix cleanup is already used by another channel. Choose a different branch prefix.";
+	const refusal = "That branch prefix is already used by another channel. Choose a different branch prefix.";
 	catalog.claim(record.id, "renamed", true);
 	await expect(setLanePreferences({ branchPrefix: "cleanup" })).rejects.toThrow(refusal);
 	expect(lanePreferences().branchPrefix).toBe("");
@@ -197,6 +198,15 @@ test("a cloud move reports an unpushed work lane in the channel's lanes folder",
 	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "lane work");
 
 	expect(await unready(record)).toEqual([{ name, path, branch, problem: "not pushed" }]);
+});
+
+test("a project cannot be opened inside the lanes folder saved in Settings", async () => {
+	const { root } = await local();
+	const custom = join(root, "custom");
+	await mkdir(custom);
+	expect(() => validatePath(join(custom, "project"))).not.toThrow();
+	await setLanePreferences({ lanesFolder: custom });
+	expect(() => validatePath(join(custom, "project"))).toThrow("A project cannot be opened inside the host's state or lane directories.");
 });
 
 test("a cloud move counts the worktree a channel was given, wherever it lives", async () => {
