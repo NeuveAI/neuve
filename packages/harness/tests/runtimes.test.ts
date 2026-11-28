@@ -21,7 +21,6 @@ import {
   TurnLimit,
   inMemoryAccountDirectoryLayer,
   runtimeRegistryLayer,
-  signInCommand,
   type SessionPolicy,
 } from "@neuve/runtime";
 import { makeRuntime } from "@neuve/runtime-codex";
@@ -127,6 +126,7 @@ function fakeSignIn(
   directory: string,
   email: string | null = "fake@example.invalid",
   authIssuer = issuer,
+  hasRefreshToken = true,
 ) {
   writeAuth(directory, {
     version: 1,
@@ -138,7 +138,7 @@ function fakeSignIn(
     },
     session: {
       accessToken: "fake-access-secret",
-      refreshToken: "fake-refresh-secret",
+      ...(hasRefreshToken ? { refreshToken: "fake-refresh-secret" } : {}),
       idToken: "fake-id-secret",
       expiresAt: Date.now() + 3_600_000,
       refreshIssuedAt: new Date().toISOString(),
@@ -554,8 +554,20 @@ test.each([
   [
     "reports rejection when renewal is refused",
     [401],
-    400,
+    "invalid_grant",
     "credential-rejected",
+  ],
+  [
+    "reports rejection when renewal returns invalid_client",
+    [401],
+    "invalid_client",
+    "credential-rejected",
+  ],
+  [
+    "reports signed out when renewal has no refresh token",
+    [401],
+    "no-refresh-token",
+    "not-signed-in",
   ],
   ["stays signed in when renewal returns 500", [401], 500, "signed-in"],
   ["stays signed in when the catalogue returns 500", [500], null, "signed-in"],
@@ -573,7 +585,7 @@ test.each([
   ],
 ] as const)(
   "Codex's Neuve sign-in probe %s",
-  async (_scenario, statuses, refreshStatus, state) => {
+  async (_scenario, statuses, refresh, state) => {
     const home = folder();
     const directory = join(AccountStore.neuveFolder(home), "sign-in");
     AccountStore.privateDirectory(home, directory);
@@ -584,7 +596,12 @@ test.each([
       runtime: "codex",
       credential: { kind: "neuve-sign-in", folder: directory },
     });
-    fakeSignIn(directory, undefined, probeIssuer);
+    fakeSignIn(
+      directory,
+      undefined,
+      probeIssuer,
+      refresh !== "no-refresh-token",
+    );
     const fake = codex((message) =>
       message.method === "model/list" ? { data: [] } : undefined,
     );
@@ -605,18 +622,16 @@ test.each([
           init?.body instanceof URLSearchParams
         ) {
           refreshes.push(init.body.get("refresh_token"));
-          if (refreshStatus === null) throw new Error("unexpected renewal");
-          return refreshStatus === 200
+          if (refresh === null || refresh === "no-refresh-token")
+            throw new Error("unexpected renewal");
+          return refresh === 200
             ? Response.json({
                 access_token: "renewed-access",
                 refresh_token: "renewed-refresh",
               })
             : Response.json(
-                {
-                  error:
-                    refreshStatus === 400 ? "invalid_grant" : "server_error",
-                },
-                { status: refreshStatus },
+                { error: refresh === 500 ? "server_error" : refresh },
+                { status: refresh === 500 ? 500 : 400 },
               );
         }
         if (
@@ -642,17 +657,21 @@ test.each([
           Effect.provide(fake.layer),
         ),
       );
-      if (state === "credential-rejected") {
-        expect(result.signIn.state).toBe("credential-rejected");
-        if (result.signIn.state === "credential-rejected")
-          expect(signInCommand(result.signIn.hint)).toBe(
-            "neuve auth login work",
-          );
-      } else {
+      if (state === "signed-in") {
         expect(result.signIn).toEqual({
           state: "signed-in",
           credentialSource: "neuve-sign-in",
           email: "fake@example.invalid",
+        });
+      } else {
+        expect(result.signIn).toEqual({
+          state,
+          hint: {
+            kind: "command",
+            command: "neuve auth login",
+            account: "work",
+          },
+          ...(state === "credential-rejected" ? { reason: "other" } : {}),
         });
       }
       expect(result.models).toEqual([]);
@@ -662,7 +681,9 @@ test.each([
           : ["Bearer fake-access-secret", "Bearer renewed-access"],
       );
       expect(refreshes).toEqual(
-        refreshStatus === null ? [] : ["fake-refresh-secret"],
+        refresh === null || refresh === "no-refresh-token"
+          ? []
+          : ["fake-refresh-secret"],
       );
       if (statuses.length === 2)
         expect(readAuth(directory)?.session?.accessToken).toBe(

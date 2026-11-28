@@ -107,6 +107,8 @@ export const codexRuntimeOptions = (
               case "access-denied":
               case "account-mismatch":
               case "invalid-id-token":
+              case "token-endpoint":
+                if (error.code === "token-endpoint" && error.transient) break;
                 return new AccountRejected({ account, hint, reason: "other" });
             }
           }
