@@ -85,3 +85,18 @@ test("accounts of one sign-in show as one row, and a different sign-in keeps its
 	expect(two).toContain("ChatGPT · chatgpt");
 	expect(two).toContain("ChatGPT · work");
 });
+
+// Why: a ChatGPT account that OpenAI refused folded into the signed-in row, so the refusal never showed.
+test("a refused account keeps its own row with its refusal and sign-in command", async () => {
+	const chatgpt = (name: string, signIn: AccountStatus["signIn"]) =>
+		AccountStatus.parse({ name, kind: "chatgpt-subscription", signIn, limits: [], checkedAt: "2026-11-24T10:00:00Z" });
+	const text = await card([
+		chatgpt("chatgpt", { state: "signed-in" }),
+		chatgpt("codex", { state: "not-signed-in", hint: { kind: "command", command: "codex login" } }),
+		chatgpt("work", { state: "credential-rejected", hint: { kind: "command", command: "neuve auth login", account: "work" } }),
+	]);
+	expect(text).toContain("ChatGPT · chatgpt");
+	expect(text).toContain("ChatGPT · work");
+	expect(text).toContain("ChatGPT rejected this sign-in");
+	expect(text).toContain("neuve auth login work");
+});

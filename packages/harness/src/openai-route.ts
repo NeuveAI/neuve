@@ -29,6 +29,30 @@ export interface SessionOptions {
   readonly auth?: import("./openai-auth.ts").AuthOptions | undefined;
 }
 
+export const fetchModelCatalogue = (
+  token: string,
+  options: Pick<SessionOptions, "baseUrl" | "fetch">,
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const response = await options.fetch(`${options.baseUrl}/models`, {
+        redirect: "error",
+        signal,
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/json",
+        },
+      });
+      const body: unknown = await response.json().catch(() => undefined);
+      return { status: response.status, body };
+    },
+    catch: () =>
+      new RouteUnavailable({
+        message: `could not reach ${options.baseUrl}`,
+        retryable: true,
+      }),
+  });
+
 /**
  * The route check before a run (preflight): a usable token and the model in the account's catalogue
  * (`GET /v1/models`). It spends no plan usage; there is no free token count on this route, so UN9's
@@ -69,25 +93,7 @@ export const checkRoute = (
                 : "the OpenAI sign-in could not be read",
             ),
     });
-    const listed = yield* Effect.tryPromise({
-      try: async (signal) => {
-        const response = await options.fetch(`${options.baseUrl}/models`, {
-          redirect: "error",
-          signal,
-          headers: {
-            authorization: `Bearer ${token.token}`,
-            accept: "application/json",
-          },
-        });
-        const body = (await response.json().catch(() => undefined)) as unknown;
-        return { status: response.status, body };
-      },
-      catch: () =>
-        new RouteUnavailable({
-          message: `could not reach ${options.baseUrl}`,
-          retryable: true,
-        }),
-    });
+    const listed = yield* fetchModelCatalogue(token.token, options);
     if (listed.status !== 200) {
       if (listed.status === 401) rejectedToken(token.token);
       const error = errorOf(listed.body);

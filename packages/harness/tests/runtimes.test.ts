@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
   Account,
   AccountName,
+  AccountStore,
   AccountStatus,
   CapabilityUnsupported,
   DEFAULT_ACCOUNTS,
@@ -20,14 +21,16 @@ import {
   TurnLimit,
   inMemoryAccountDirectoryLayer,
   runtimeRegistryLayer,
+  signInCommand,
   type SessionPolicy,
 } from "@neuve/runtime";
+import { makeRuntime } from "@neuve/runtime-codex";
 import { Effect, Layer, type Scope } from "effect";
+import { codex } from "../../runtime-codex/tests/codex-fake.ts";
 import { authFilePath, readAuth, writeAuth } from "../src/openai-auth.ts";
 import { piStatusRuntime } from "../src/pi/status-runtime.ts";
 import { codexRuntimeOptions, harnessRuntimes } from "../src/runtimes.ts";
 import { harnessRuntimes as publicHarnessRuntimes } from "@neuve/harness/runtimes";
-import { fakeIssuer } from "./fixtures/openai-issuer.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "neuve-runtimes-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -123,15 +126,14 @@ const issuer = "https://fake-issuer.invalid";
 function fakeSignIn(
   directory: string,
   email: string | null = "fake@example.invalid",
-  identity?: { issuer: string; subject: string },
+  authIssuer = issuer,
 ) {
   writeAuth(directory, {
     version: 1,
-    issuer: identity?.issuer ?? issuer,
+    issuer: authIssuer,
     hostId: "urn:uuid:00000000-0000-0000-0000-000000000000",
     registration: {
       clientId: "fake-client",
-      subject: identity?.subject,
       ...(email === null ? {} : { email }),
     },
     session: {
@@ -545,35 +547,132 @@ test("Codex uses the named Neuve sign-in and tells the person which account to s
   });
 });
 
-test("Codex sign-in renews an unexpired token named as refused", async () => {
-  const directory = folder();
-  const local = await fakeIssuer();
-  const account = {
-    name: name("work"),
-    kind: "chatgpt-subscription",
-    runtime: "codex",
-    credential: { kind: "neuve-sign-in", folder: directory },
-  } as const;
-  try {
-    fakeSignIn(directory, undefined, {
-      issuer: local.issuer,
-      subject: local.state.subject,
+test.each([
+  ["renews after 401 and stays signed in on 200", [401, 200], 200, "signed-in"],
+  ["reports rejection after two 401s", [401, 401], 200, "credential-rejected"],
+  ["reports rejection after two 403s", [403, 403], 200, "credential-rejected"],
+  [
+    "reports rejection when renewal is refused",
+    [401],
+    400,
+    "credential-rejected",
+  ],
+  ["stays signed in when renewal returns 500", [401], 500, "signed-in"],
+  ["stays signed in when the catalogue returns 500", [500], null, "signed-in"],
+  [
+    "stays signed in when the catalogue is unreachable",
+    [null],
+    null,
+    "signed-in",
+  ],
+  [
+    "stays signed in when the renewed token gets a 500",
+    [401, 500],
+    200,
+    "signed-in",
+  ],
+] as const)(
+  "Codex's Neuve sign-in probe %s",
+  async (_scenario, statuses, refreshStatus, state) => {
+    const home = folder();
+    const directory = join(AccountStore.neuveFolder(home), "sign-in");
+    AccountStore.privateDirectory(home, directory);
+    const probeIssuer = "https://codex-probe-issuer.invalid";
+    const account = Account.parse({
+      name: "work",
+      kind: "chatgpt-subscription",
+      runtime: "codex",
+      credential: { kind: "neuve-sign-in", folder: directory },
     });
-    const signIn = codexRuntimeOptions(scratch, ["/neuve"]).neuveSignIn!;
-    const refused = await Effect.runPromise(signIn.checkSignIn(account));
-    expect(local.state.refreshes).toBe(0);
-    const renewed = await Effect.runPromise(
-      signIn.checkSignIn(account, refused),
+    fakeSignIn(directory, undefined, probeIssuer);
+    const fake = codex((message) =>
+      message.method === "model/list" ? { data: [] } : undefined,
     );
-    expect(local.state.refreshes).toBe(1);
-    expect(
-      renewed !== refused &&
-        readAuth(directory)?.session?.accessToken === renewed,
-    ).toBe(true);
-  } finally {
-    await local.stop();
-  }
-});
+    const catalogueTokens: (string | null)[] = [];
+    const refreshes: (string | null)[] = [];
+    const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+      async (input, init) => {
+        const url = String(input);
+        if (url === `${probeIssuer}/.well-known/openid-configuration`)
+          return Response.json({
+            issuer: probeIssuer,
+            authorization_endpoint: `${probeIssuer}/authorize`,
+            token_endpoint: `${probeIssuer}/token`,
+            jwks_uri: `${probeIssuer}/keys`,
+          });
+        if (
+          url === `${probeIssuer}/token` &&
+          init?.body instanceof URLSearchParams
+        ) {
+          refreshes.push(init.body.get("refresh_token"));
+          if (refreshStatus === null) throw new Error("unexpected renewal");
+          return refreshStatus === 200
+            ? Response.json({
+                access_token: "renewed-access",
+                refresh_token: "renewed-refresh",
+              })
+            : Response.json(
+                {
+                  error:
+                    refreshStatus === 400 ? "invalid_grant" : "server_error",
+                },
+                { status: refreshStatus },
+              );
+        }
+        if (
+          url === "https://api.openai.com/v1/models" &&
+          (init?.method ?? "GET") === "GET"
+        ) {
+          const status = statuses[catalogueTokens.length];
+          catalogueTokens.push(new Headers(init?.headers).get("authorization"));
+          if (status == null) throw new Error("catalogue unreachable");
+          return Response.json({ models: [] }, { status });
+        }
+        throw new Error(`unexpected request to ${url}`);
+      },
+    );
+    try {
+      const result = await Effect.runPromise(
+        makeRuntime({
+          ...codexRuntimeOptions(home, ["/neuve"]),
+          environment: { PATH: "" },
+          programPath: () => process.execPath,
+        }).pipe(
+          Effect.flatMap((runtime) => runtime.probe(account)),
+          Effect.provide(fake.layer),
+        ),
+      );
+      if (state === "credential-rejected") {
+        expect(result.signIn.state).toBe("credential-rejected");
+        if (result.signIn.state === "credential-rejected")
+          expect(signInCommand(result.signIn.hint)).toBe(
+            "neuve auth login work",
+          );
+      } else {
+        expect(result.signIn).toEqual({
+          state: "signed-in",
+          credentialSource: "neuve-sign-in",
+          email: "fake@example.invalid",
+        });
+      }
+      expect(result.models).toEqual([]);
+      expect(catalogueTokens).toEqual(
+        statuses.length === 1
+          ? ["Bearer fake-access-secret"]
+          : ["Bearer fake-access-secret", "Bearer renewed-access"],
+      );
+      expect(refreshes).toEqual(
+        refreshStatus === null ? [] : ["fake-refresh-secret"],
+      );
+      if (statuses.length === 2)
+        expect(readAuth(directory)?.session?.accessToken).toBe(
+          "renewed-access",
+        );
+    } finally {
+      fetcher.mockRestore();
+    }
+  },
+);
 
 test("continuation identifies only credential references, so aliases share sessions without carrying credential values", async () => {
   const directory = folder();

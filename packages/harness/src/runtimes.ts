@@ -41,6 +41,8 @@ import {
   status,
   TOKEN_COMMAND_VARIABLE,
 } from "./openai-auth.ts";
+import { fetchModelCatalogue } from "./openai-route.ts";
+import { OPENAI_BASE_URL } from "./provider-urls.ts";
 import type { ReadinessStatuses } from "./route-provider.ts";
 import {
   piStatusRuntime,
@@ -115,6 +117,16 @@ export const codexRuntimeOptions = (
         }),
       );
     },
+    catalogueRejects: (token) =>
+      fetchModelCatalogue(token, {
+        baseUrl: OPENAI_BASE_URL,
+        fetch: globalThis.fetch,
+      }).pipe(
+        Effect.match({
+          onFailure: () => false,
+          onSuccess: ({ status }) => status === 401 || status === 403,
+        }),
+      ),
     readEmail: ({ credential }) => {
       if (
         credential.folder === undefined &&

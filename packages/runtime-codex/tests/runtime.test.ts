@@ -159,6 +159,7 @@ test("Neuve's sign-in keeps using an old Codex home and probes without a Codex l
     neuveSignIn: {
       command: ["/path to/bun", "/path to/cli.ts"],
       checkSignIn: () => Effect.succeed("stored-token"),
+      catalogueRejects: () => Effect.succeed(false),
       signOut: () => Effect.void,
     },
   } satisfies CodexRuntimeConfig;

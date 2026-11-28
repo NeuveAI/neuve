@@ -65,6 +65,7 @@ export interface CodexRuntimeConfig {
           account: NeuveAccount,
           rejected?: string,
         ) => ReturnType<CodexSignInCheck>;
+        readonly catalogueRejects: (token: string) => Effect.Effect<boolean>;
         readonly readEmail?: (account: NeuveAccount) => string | undefined;
         readonly signOut: (
           account: NeuveAccount,
@@ -453,10 +454,12 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
           const checkedAt = new Date().toISOString();
           const launch = yield* Effect.gen(function* () {
             const signIn = yield* signInFor(codex);
-            if (signIn !== undefined) yield* signIn.checkSignIn();
+            const token =
+              signIn === undefined ? undefined : yield* signIn.checkSignIn();
             return {
               codexHome: yield* prepareCodexHome(home, codex),
               tokenCommand: signIn?.tokenCommand,
+              token,
             };
           }).pipe(Effect.result);
           if (launch._tag === "Failure")
@@ -490,14 +493,39 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
             credentialSource: "neuve-sign-in",
             ...(storedEmail === undefined ? {} : { email: storedEmail }),
           } satisfies SignInState;
+          const { token, ...processOptions } = launch.success;
           const { found, tried } = yield* find(
             codex,
             setting.success,
-            launch.success,
+            processOptions,
             (connection, candidate) =>
               Effect.gen(function* () {
                 let signIn: SignInState = neuveState;
-                if (!onNeuveSignIn) {
+                if (
+                  onNeuveSignIn &&
+                  neuveSignIn !== undefined &&
+                  token !== undefined &&
+                  (yield* neuveSignIn.catalogueRejects(token))
+                ) {
+                  const renewed = yield* neuveSignIn
+                    .checkSignIn(codex, token)
+                    .pipe(Effect.result);
+                  if (renewed._tag === "Failure") {
+                    if (renewed.failure._tag === "AccountRejected")
+                      signIn = signInFailure(renewed.failure);
+                  } else if (
+                    yield* neuveSignIn.catalogueRejects(renewed.success)
+                  )
+                    signIn = {
+                      state: "credential-rejected",
+                      hint: {
+                        kind: "command",
+                        command: "neuve auth login",
+                        account: codex.name,
+                      },
+                      reason: "other",
+                    };
+                } else if (!onNeuveSignIn) {
                   const signed = Decode.AccountAnswer.safeParse(
                     yield* connection.request("account/read", {
                       refreshToken: false,
