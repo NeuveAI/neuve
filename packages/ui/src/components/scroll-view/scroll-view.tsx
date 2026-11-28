@@ -338,7 +338,8 @@ function ScrollView(
 		prevFrame.current = frame;
 		let above = headShown.current !== head;
 		headShown.current = head;
-		let shift = arrived(above, prev, frame);
+		let held = above && prev !== frame ? anchor.current : null;
+		let shift = arrived(held, identify.current, frame.items.length);
 		if (shift) {
 			// Items that arrived above take the lower numbers, and every shown item keeps its container,
 			// so what it holds on screen, such as a selection, stays.
@@ -353,8 +354,13 @@ function ScrollView(
 		} else if (pin.current) {
 			el.scrollTop = Math.max(0, frame.total - el.clientHeight);
 		} else if (prev !== frame && prev.items.length > 0 && above) {
+			// The item in view keeps its distance from the reader by its bottom, which stays as older
+			// content joins it or arrives above it, whatever arrives below in the same frame.
+			let was = held && prev.items[held.index];
+			let now = held && frame.items[held.index + shift];
+			let moved = was && now ? now.top + now.height - was.top - was.height : frame.total - prev.total;
 			let max = Math.max(0, frame.total - el.clientHeight);
-			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + frame.total - prev.total));
+			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + moved));
 			// Older content can join the item at the top and leave the range as it was; reporting it
 			// again lets a reader still at the top ask for the page before.
 			reported.current = { start: -1, end: -1, pinned: false };
@@ -382,7 +388,9 @@ function ScrollView(
 	}, [frame, ready, head]);
 
 	// Until the layout effect renumbers the containers, items that arrived above shift the rest.
-	let shift = arrived(headShown.current !== head, prevFrame.current, frame);
+	let shift = headShown.current !== head && prevFrame.current !== frame
+		? arrived(anchor.current, itemKey, frame.items.length)
+		: 0;
 	return (
 		<div
 			ref={viewport}
@@ -396,15 +404,31 @@ function ScrollView(
 				if (!frame.items[idx]) return null;
 				let container = cache.current.get(idx - shift);
 				if (!container) return null;
-				return createPortal(children(idx, width), container, itemKey?.(idx) ?? `#${idx}`);
+				return createPortal(children(idx, width), container, slot(container));
 			})}
 		</div>
 	);
 }
 
-/** How many items arrived above everything shown between two frames. */
-function arrived(above: boolean, prev: scroll.Frame, next: scroll.Frame): number {
-	return above && prev !== next && prev.items.length ? Math.max(0, next.items.length - prev.items.length) : 0;
+/** How many items arrived above the item in view, found again by its identity. */
+function arrived(
+	held: { index: number; key: string } | null,
+	key: ((index: number) => string | undefined) | undefined,
+	count: number,
+): number {
+	if (!held || !key) return 0;
+	for (let i = held.index; i < count; i++) if (key(i) === held.key) return i - held.index;
+	return 0;
+}
+
+// Each container's own identity: an item keeps its container as items arrive around it, so keying
+// its content by the container keeps that content mounted.
+let slots = new WeakMap<HTMLDivElement, string>();
+let made = 0;
+function slot(container: HTMLDivElement): string {
+	let id = slots.get(container);
+	if (!id) slots.set(container, id = String(++made));
+	return id;
 }
 
 export { ScrollView };
