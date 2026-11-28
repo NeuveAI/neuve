@@ -300,6 +300,18 @@ test("archive keeps a lane holding a nested repository, whose files a snapshot c
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
 });
 
+test("archive keeps a lane whose staged changes differ from its files, which a snapshot can't hold", async () => {
+	const { record } = await local();
+	const lane = owned(record);
+	await writeFile(join(lane.path, "README.md"), "staged version\n");
+	git(lane.path, "add", "README.md");
+	await writeFile(join(lane.path, "README.md"), "checkout\n");
+	await archive(record.id, true);
+	expect(existsSync(lane.path)).toBe(true);
+	expect(git(lane.path, "show", ":README.md")).toBe("staged version");
+	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
 test("deleting a forked channel removes the lane the host made for the fork", async () => {
 	const { record, project } = await local();
 	const path = join(catalog.paths(record.id).lanes, "work"), branch = `${record.prefix}/work`;

@@ -246,6 +246,12 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 			if (result.status !== 0) throw new Error(`Could not save the lane's work (${(result.stderr || result.stdout).trim()})`);
 			return result.stdout.trim();
 		};
+		const listed = async (args: GitCommand) => new Set((await run(path, args)).split("\0").filter(Boolean));
+		// A snapshot holds the files on disk, so a file staged at another version would lose it; keep that lane.
+		const staged = await listed(["diff", "--cached", "--name-only", "-z"]);
+		if ([...await listed(["diff", "--name-only", "-z"])].some(name => staged.has(name))) {
+			throw new Error("The lane has staged changes that differ from its files, so it was kept");
+		}
 		await run(path, ["read-tree", "HEAD"], [], index);
 		await run(path, ["add", "-A"], [], index);
 		const tree = await run(path, ["write-tree"], [], index);
