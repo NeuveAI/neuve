@@ -1037,7 +1037,6 @@ function GroupByline({ state }: { state: GroupState }) {
 function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolbar }) {
 	let {
 		turn,
-		group,
 		blocks,
 		openGroups,
 		onToggleWorking,
