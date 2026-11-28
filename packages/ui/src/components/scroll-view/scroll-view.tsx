@@ -338,8 +338,9 @@ function ScrollView(
 		prevFrame.current = frame;
 		let above = headShown.current !== head;
 		headShown.current = head;
-		let held = above && prev !== frame ? anchor.current : null;
-		let shift = arrived(held, identify.current, frame.items.length);
+		let read = anchor.current;
+		let found = above && prev !== frame ? arrived(read, identify.current, frame.items.length) : undefined;
+		let shift = found ?? 0;
 		if (shift) {
 			// Items that arrived above take the lower numbers, and every shown item keeps its container,
 			// so what it holds on screen, such as a selection, stays.
@@ -356,8 +357,8 @@ function ScrollView(
 		} else if (prev !== frame && prev.items.length > 0 && above) {
 			// The item in view keeps its distance from the reader by its bottom, which stays as older
 			// content joins it or arrives above it, whatever arrives below in the same frame.
-			let was = held && prev.items[held.index];
-			let now = held && frame.items[held.index + shift];
+			let was = found !== undefined && read ? prev.items[read.index] : undefined;
+			let now = found !== undefined && read ? frame.items[read.index + shift] : undefined;
 			let moved = was && now ? now.top + now.height - was.top - was.height : frame.total - prev.total;
 			let max = Math.max(0, frame.total - el.clientHeight);
 			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + moved));
@@ -389,7 +390,7 @@ function ScrollView(
 
 	// Until the layout effect renumbers the containers, items that arrived above shift the rest.
 	let shift = headShown.current !== head && prevFrame.current !== frame
-		? arrived(anchor.current, itemKey, frame.items.length)
+		? arrived(anchor.current, itemKey, frame.items.length) ?? 0
 		: 0;
 	return (
 		<div
@@ -410,15 +411,14 @@ function ScrollView(
 	);
 }
 
-/** How many items arrived above the item in view, found again by its identity. */
+/** How many items arrived above the item in view, found again by its identity; none if it wasn't. */
 function arrived(
 	held: { index: number; key: string } | null,
 	key: ((index: number) => string | undefined) | undefined,
 	count: number,
-): number {
-	if (!held || !key) return 0;
+): number | undefined {
+	if (!held || !key) return;
 	for (let i = held.index; i < count; i++) if (key(i) === held.key) return i - held.index;
-	return 0;
 }
 
 // Each container's own identity: an item keeps its container as items arrive around it, so keying
