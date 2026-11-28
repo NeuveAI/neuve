@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { isDeepStrictEqual } from "node:util";
 import { captureRefusal, type RefusedShape } from "./compatibility-refusals.ts";
 import { schemaEdges, transformingInput } from "./reader-shapes.ts";
 
@@ -15,10 +14,9 @@ export const sayOnce = <A>(
   return emit(line);
 };
 
-type Path = ReadonlyArray<unknown>;
-type Drops = ReadonlyArray<Path>;
+export type Path = ReadonlyArray<unknown>;
 
-const sameStep = (left: unknown, right: unknown) =>
+export const sameStep = (left: unknown, right: unknown) =>
   left === right || (Number.isNaN(left) && Number.isNaN(right));
 
 type Step =
@@ -29,16 +27,17 @@ type Step =
   | { readonly role: "map-key" | "map-value"; readonly key: unknown }
   | { readonly role: "set"; readonly key: number };
 type Drop = { readonly steps: ReadonlyArray<Step>; readonly notice: string };
+type UnionBranch = {
+  readonly kind: "union";
+  readonly path: string;
+  readonly steps: ReadonlyArray<Step>;
+  readonly union: z.ZodUnion;
+  readonly input: unknown;
+  readonly schema: z.core.$ZodType;
+  readonly hasChoice: boolean;
+};
 type Branch =
-  | {
-      readonly kind: "union";
-      readonly path: string;
-      readonly steps: ReadonlyArray<Step>;
-      readonly union: z.ZodUnion;
-      readonly input: unknown;
-      readonly schema: z.core.$ZodType;
-      readonly value: unknown;
-    }
+  | UnionBranch
   | {
       readonly kind: "pipe";
       readonly schema: z.ZodPipe;
@@ -48,7 +47,8 @@ type Branch =
 type Copy = {
   readonly value: unknown;
   readonly drops: ReadonlyArray<Drop>;
-  readonly branches?: ReadonlyArray<Branch>;
+  readonly branches: ReadonlyArray<Branch>;
+  readonly refusals: ReadonlyArray<RefusedShape>;
 };
 type Ancestor = {
   readonly schema: z.core.$ZodType;
@@ -63,7 +63,7 @@ type Child = {
   readonly put: (value: unknown) => void;
 };
 
-const fieldPath = (path: Path) =>
+export const fieldPath = (path: Path) =>
   path
     .map((key) =>
       typeof key === "string" && /^[a-zA-Z_$][\w$]*$/.test(key)
@@ -71,6 +71,27 @@ const fieldPath = (path: Path) =>
         : `[${JSON.stringify(String(key))}]`,
     )
     .join(".");
+
+const isPlainObject = (value: unknown): value is Record<PropertyKey, unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  (Object.getPrototypeOf(value) === Object.prototype ||
+    Object.getPrototypeOf(value) === null);
+
+export const objectEntries = (
+  value: unknown,
+): Record<PropertyKey, unknown> | undefined => {
+  if (!isPlainObject(value)) return undefined;
+  const output: Record<PropertyKey, unknown> = {};
+  for (const key of Reflect.ownKeys(value))
+    Object.defineProperty(output, key, {
+      value: Reflect.get(value, key),
+      enumerable: Object.prototype.propertyIsEnumerable.call(value, key),
+      writable: true,
+      configurable: true,
+    });
+  return output;
+};
 
 const ownEntries = (object: Record<PropertyKey, unknown>) =>
   Reflect.ownKeys(object)
@@ -113,27 +134,78 @@ const unconstrained = (
   return false;
 };
 
+type OccurrenceMap<K, V> = Map<K, Map<unknown, V>>;
+type OccurrenceIndex = {
+  readonly branches: OccurrenceMap<z.core.$ZodType, Branch | null>;
+  readonly selections: OccurrenceMap<z.ZodUnion, z.core.$ZodType | undefined>;
+  readonly rejections: OccurrenceMap<z.ZodRecord, ReadonlySet<unknown>>;
+  readonly catches: OccurrenceMap<z.ZodCatch, boolean>;
+  readonly sets: Map<Set<unknown>, ReadonlyArray<unknown>>;
+};
+
+const byInput = <K, V>(occurrences: OccurrenceMap<K, V>, schema: K) => {
+  const inputs = occurrences.get(schema) ?? new Map<unknown, V>();
+  occurrences.set(schema, inputs);
+  return inputs;
+};
+
+const indexBranches = (
+  branches: ReadonlyArray<Branch> = [],
+): OccurrenceIndex => {
+  const index: OccurrenceIndex = {
+    branches: new Map(),
+    selections: new Map(),
+    rejections: new Map(),
+    catches: new Map(),
+    sets: new Map(),
+  };
+  for (const branch of branches) {
+    const schema = branch.kind === "union" ? branch.union : branch.schema;
+    const inputs = byInput(index.branches, schema);
+    const previous = inputs.get(branch.input);
+    if (previous === undefined) inputs.set(branch.input, branch);
+    else if (branch.kind === "union" && previous?.schema !== branch.schema)
+      inputs.set(branch.input, null);
+  }
+  return index;
+};
+
 const selectedBranch = (
   schema: z.ZodUnion,
   input: unknown,
-  branches: ReadonlyArray<Branch>,
+  index?: OccurrenceIndex,
 ) => {
-  const choices = new Set(
-    branches
-      .filter(
-        (branch) =>
-          branch.kind === "union" &&
-          branch.union === schema &&
-          branch.input === input,
-      )
-      .map((branch) => branch.schema),
+  const branch = index?.branches.get(schema)?.get(input);
+  if (branch !== undefined) return branch?.schema;
+  const selections = index && byInput(index.selections, schema);
+  if (selections?.has(input)) return selections.get(input);
+  const selected = schema.options.find(
+    (option) => z.core.safeParse(option, input).success,
   );
-  return choices.size > 1
-    ? undefined
-    : ([...choices][0] ??
-        schema.options.find(
-          (option) => z.core.safeParse(option, input).success,
-        ));
+  selections?.set(input, selected);
+  return selected;
+};
+
+const setItem = (
+  input: Set<unknown>,
+  position: number,
+  index?: OccurrenceIndex,
+) => {
+  const items = index?.sets.get(input) ?? [...input];
+  index?.sets.set(input, items);
+  return items[position];
+};
+
+const usesCatchFallback = (
+  schema: z.ZodCatch,
+  input: unknown,
+  index?: OccurrenceIndex,
+) => {
+  const catches = index && byInput(index.catches, schema);
+  const fallback =
+    catches?.get(input) ?? !z.core.safeParse(schema.unwrap(), input).success;
+  catches?.set(input, fallback);
+  return fallback;
 };
 
 type Ownership = "declared" | "rejected" | "neutral" | "undecidable";
@@ -151,39 +223,34 @@ const ownership = (
   schema: z.core.$ZodType,
   input: unknown,
   path: ReadonlyArray<Step>,
-  branches: ReadonlyArray<Branch>,
+  index: OccurrenceIndex,
   seen: ReadonlySet<z.core.$ZodType> = new Set(),
 ): Ownership => {
   const [step, ...rest] = path;
   if (!step || seen.has(schema)) return "undecidable";
   const visited = new Set(seen).add(schema);
   const inspect = (nested: z.core.$ZodType) =>
-    ownership(nested, input, path, branches, visited);
+    ownership(nested, input, path, index, visited);
   if (schema instanceof z.ZodIntersection)
     return combineOwnership(
       inspect(schema.def.left),
       inspect(schema.def.right),
     );
   if (schema instanceof z.ZodPipe) {
-    const output = branches.find(
-      (branch) =>
-        branch.kind === "pipe" &&
-        branch.schema === schema &&
-        branch.input === input,
-    );
+    const output = index.branches.get(schema)?.get(input);
     return combineOwnership(
       inspect(schema.in),
       ownership(
         schema.out,
-        output ? output.value : input,
+        output?.kind === "pipe" ? output.value : input,
         path,
-        branches,
+        index,
         visited,
       ),
     );
   }
   if (schema instanceof z.ZodUnion) {
-    const option = selectedBranch(schema, input, branches);
+    const option = selectedBranch(schema, input, index);
     return option ? inspect(option) : "undecidable";
   }
   if (
@@ -201,8 +268,7 @@ const ownership = (
       (input === undefined &&
         (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault)) ||
       (input === null && schema instanceof z.ZodNullable) ||
-      (schema instanceof z.ZodCatch &&
-        !z.core.safeParse(schema.unwrap(), input).success)
+      (schema instanceof z.ZodCatch && usesCatchFallback(schema, input, index))
     )
       return "neutral";
     return inspect(schema.unwrap());
@@ -225,7 +291,7 @@ const ownership = (
     }
     // Rejecting a parent does not describe any of its descendants.
     if (!nested || nested instanceof z.ZodNever) return "neutral";
-    item = objectEntries(input)?.[step.key];
+    item = isPlainObject(input) ? input[step.key] : undefined;
   } else if (
     schema instanceof z.ZodRecord &&
     (typeof step.key === "string" ||
@@ -236,12 +302,12 @@ const ownership = (
     if (!rest.length)
       return accepts
         ? "declared"
-        : recordRejects(schema, input, step.key)
+        : recordRejects(schema, input, step.key, index)
           ? "rejected"
           : "neutral";
     if (!accepts) return "neutral";
     nested = schema.valueType;
-    item = objectEntries(input)?.[step.key];
+    item = isPlainObject(input) ? input[step.key] : undefined;
   } else if (
     (schema instanceof z.ZodArray || schema instanceof z.ZodTuple) &&
     step.role === "index" &&
@@ -262,15 +328,24 @@ const ownership = (
     step.role === "set"
   ) {
     nested = schema.def.valueType;
-    item = [...input][step.key];
+    item = setItem(input, step.key, index);
   } else return "neutral";
   return nested && rest.length
-    ? ownership(nested, item, rest, branches)
+    ? ownership(nested, item, rest, index)
     : "neutral";
 };
 
-const recordRejects = (schema: z.ZodRecord, input: unknown, key: PropertyKey) =>
-  rootRejections(schema, input).has(key);
+const recordRejects = (
+  schema: z.ZodRecord,
+  input: unknown,
+  key: PropertyKey,
+  index: OccurrenceIndex,
+) => {
+  const rejections = byInput(index.rejections, schema);
+  const rejected = rejections.get(input) ?? rootRejections(schema, input);
+  rejections.set(input, rejected);
+  return rejected.has(key);
+};
 const recordKeyAccepts = (schema: z.ZodRecord, key: PropertyKey) => {
   const finite = schema.keyType._zod.values;
   if (finite && !schema.def.partial)
@@ -295,15 +370,15 @@ const recordKeyAccepts = (schema: z.ZodRecord, key: PropertyKey) => {
 const rootRejections = (
   schema: z.core.$ZodType,
   input: unknown,
-  branches: ReadonlyArray<Branch> = [],
+  index?: OccurrenceIndex,
   seen: ReadonlySet<z.core.$ZodType> = new Set(),
 ): ReadonlySet<unknown> => {
   if (seen.has(schema)) return new Set();
   const visited = new Set(seen).add(schema);
   const inspect = (nested: z.core.$ZodType, value = input) =>
-    rootRejections(nested, value, branches, visited);
+    rootRejections(nested, value, index, visited);
   if (schema instanceof z.ZodUnion) {
-    const option = selectedBranch(schema, input, branches);
+    const option = selectedBranch(schema, input, index);
     return option ? inspect(option) : new Set();
   }
   if (schema instanceof z.ZodIntersection) {
@@ -312,15 +387,10 @@ const rootRejections = (
     return new Set([...left].filter((key) => right.has(key)));
   }
   if (schema instanceof z.ZodPipe) {
-    const output = branches.find(
-      (branch) =>
-        branch.kind === "pipe" &&
-        branch.schema === schema &&
-        branch.input === input,
-    );
+    const output = index?.branches.get(schema)?.get(input);
     return new Set([
       ...inspect(schema.in),
-      ...inspect(schema.out, output ? output.value : input),
+      ...inspect(schema.out, output?.kind === "pipe" ? output.value : input),
     ]);
   }
   const parsed = z.core.safeParse(schema, input);
@@ -349,18 +419,43 @@ const rootRejections = (
   );
 };
 
-// Apply agreed deletions to the unpruned occurrence. Never merge parsed/transformed outputs.
+type PathNode = {
+  terminal: boolean;
+  children: Map<unknown, PathNode>;
+};
+
+const emptyPath = (): PathNode => ({ terminal: false, children: new Map() });
+
+const addPath = (current: PathNode, keys: Path) => {
+  for (const key of keys) {
+    const child = current.children.get(key) ?? emptyPath();
+    current.children.set(key, child);
+    current = child;
+  }
+  if (current.terminal) return false;
+  current.terminal = true;
+  return true;
+};
+
+const addDropPath = (root: PathNode, steps: ReadonlyArray<Step>) =>
+  addPath(
+    root,
+    steps.flatMap(({ role, key }) => [role, key]),
+  );
+
+// Apply agreed deletions to the original input. Merging parsed outputs can change known values.
 const prune = (
   input: unknown,
-  paths: ReadonlyArray<ReadonlyArray<Step>>,
+  paths: ReadonlyArray<PathNode>,
   ancestors: ReadonlyMap<unknown, unknown> = new Map(),
 ): unknown => {
   if (ancestors.has(input)) return ancestors.get(input);
   if (!paths.length) return input;
   const nested = (role: Step["role"], key: unknown) =>
-    paths
-      .filter((path) => path[0]?.role === role && sameStep(path[0].key, key))
-      .map((path) => path.slice(1));
+    paths.flatMap((path) => {
+      const child = path.children.get(role)?.children.get(key);
+      return child ? [child] : [];
+    });
   if (input instanceof Map) {
     const output = new Map<unknown, unknown>();
     const active = new Map(ancestors).set(input, output);
@@ -395,7 +490,7 @@ const prune = (
   for (const key of Reflect.ownKeys(object)) {
     const item = object[key];
     const selected = [...nested("field", key), ...nested("entry", key)];
-    if (selected.some((path) => !path.length)) continue;
+    if (selected.some((path) => path.terminal)) continue;
     Object.defineProperty(output, key, {
       value: prune(item, selected, active),
       enumerable: Object.prototype.propertyIsEnumerable.call(object, key),
@@ -406,27 +501,102 @@ const prune = (
   return output;
 };
 
+const unchanged = (value: unknown): Copy => ({
+  value,
+  drops: [],
+  branches: [],
+  refusals: [],
+});
+
+const isUnionChoice = (
+  branch: Branch,
+): branch is UnionBranch & { readonly hasChoice: true } =>
+  branch.kind === "union" && branch.hasChoice;
+
+const rejectsUnionChoice = (
+  issues: ReadonlyArray<z.core.$ZodIssue>,
+  branches: ReadonlyArray<Branch>,
+  depth: number,
+) => {
+  const paths = emptyPath();
+  for (const branch of branches)
+    if (isUnionChoice(branch))
+      addPath(
+        paths,
+        branch.steps.slice(depth).map((step) => step.key),
+      );
+  return issues.every((issue) => {
+    if (issue.code === "custom") return true;
+    let path = paths;
+    for (const key of issue.path) {
+      if (path.terminal) return true;
+      const child = path.children.get(key);
+      if (!child) return false;
+      path = child;
+    }
+    return path.terminal || path.children.size > 0;
+  });
+};
+
+const hasKnownFieldFailure = (schema: z.core.$ZodType, value: unknown) => {
+  const parsed = z.core.safeParse(schema, value);
+  return (
+    !parsed.success &&
+    parsed.error.issues.some(
+      (issue) =>
+        issue.code !== "unrecognized_keys" &&
+        issue.code !== "invalid_union" &&
+        issue.code !== "custom" &&
+        !(issue.code === "invalid_key" && issue.origin === "record"),
+    )
+  );
+};
+
+const rejectedByOwnCheck = (schema: z.core.$ZodType, value: unknown) => {
+  const checked = schema._zod.run({ value, issues: [] }, { async: false });
+  if (checked instanceof Promise) throw new z.core.$ZodAsyncError();
+  return (
+    checked.issues.length > 0 &&
+    checked.issues.every(
+      (issue) =>
+        issue.schema === schema &&
+        (!issue.inst ||
+          ("check" in issue.inst._zod.def &&
+            issue.inst._zod.def.check === "custom")),
+    )
+  );
+};
+
 // Each descent owns a copy. Only a back-edge to an active schema/input pair shares it.
-// Candidate generators keep each union branch's drops separate all the way to the root parse.
-function* copies(
+function copyOccurrence(
   schema: z.core.$ZodType,
   input: unknown,
   steps: ReadonlyArray<Step> = [],
   publicPath: ReadonlyArray<string> = [],
   ancestors: ReadonlyArray<Ancestor> = [],
   aliases: ReadonlyArray<z.core.$ZodType> = [],
-  inspectDrops: (
-    drops: ReadonlyArray<Drop>,
-    branches: ReadonlyArray<Branch>,
-  ) => ReadonlyArray<RefusedShape> = () => [],
-): Generator<Copy> {
+): Copy {
   const active = ancestors.find(
     (item) => item.schema === schema && item.input === input,
   );
-  if (active) {
-    yield { value: active.copy, drops: [] };
-    return;
-  }
+  if (active) return unchanged(active.copy);
+  const path = publicPath.join(".") || "$";
+  const coupled: RefusedShape = { kind: "coupled-branch", path };
+  const applyOwnCheck = (copy: Copy): Copy =>
+    schema._zod.def.checks?.some(
+      (check) => check._zod.def.check === "custom",
+    ) &&
+    copy.branches.some(isUnionChoice) &&
+    !copy.refusals.length &&
+    rejectedByOwnCheck(schema, copy.value)
+      ? { ...copy, refusals: [coupled] }
+      : copy;
+  const walk = (
+    child: z.core.$ZodType,
+    raw = input,
+    owners: ReadonlyArray<z.core.$ZodType> = [],
+  ) => copyOccurrence(child, raw, steps, publicPath, ancestors, owners);
+
   if (
     schema instanceof z.ZodOptional ||
     schema instanceof z.ZodNullable ||
@@ -437,80 +607,75 @@ function* copies(
     schema instanceof z.ZodNonOptional ||
     schema instanceof z.ZodLazy
   ) {
-    // A modifier may accept without entering its child (null, undefined or a catch fallback).
-    // Such an input must not acquire constraints from an inactive union branch.
-    if (z.core.safeParse(schema, input).success) {
-      yield { value: input, drops: [] };
-      return;
-    }
-    yield* copies(
-      schema.unwrap(),
-      input,
-      steps,
-      publicPath,
-      ancestors,
-      [...aliases, schema],
-      inspectDrops,
-    );
-    return;
+    // An accepting modifier may have short-circuited without entering its child.
+    return z.core.safeParse(schema, input).success
+      ? unchanged(input)
+      : applyOwnCheck(walk(schema.unwrap(), input, [...aliases, schema]));
   }
   if (schema instanceof z.ZodUnion) {
-    if (z.core.safeParse(schema, input).success) {
-      yield { value: input, drops: [] };
-      return;
-    }
-    for (const option of schema.options)
-      for (const copy of copies(
-        option,
-        input,
-        steps,
-        publicPath,
-        ancestors,
-        [...aliases, schema],
-        inspectDrops,
-      ))
-        yield {
-          ...copy,
+    if (z.core.safeParse(schema, input).success) return unchanged(input);
+    const refusals: RefusedShape[] = [];
+    let accepted = 0;
+    const localCandidate = (option: z.core.$ZodType) => {
+      const candidate = walk(option, input, [...aliases, schema]);
+      refusals.push(...candidate.refusals);
+      return z.core.safeParse(option, candidate.value).success
+        ? candidate
+        : undefined;
+    };
+    for (const [index, option] of schema.options.entries()) {
+      const earlierRefusalCount = refusals.length;
+      const candidate = localCandidate(option);
+      if (!candidate) continue;
+      accepted++;
+      if (z.core.safeParse(schema, candidate.value).success) {
+        const keptRefusals = refusals.filter(
+          ({ kind }, position) =>
+            position >= earlierRefusalCount || kind === "coupled-branch",
+        );
+        const hasChoice =
+          accepted > 1 || schema.options.slice(index + 1).some(localCandidate);
+        return {
+          ...candidate,
+          refusals: keptRefusals,
           branches: [
-            ...(copy.branches ?? []),
+            ...candidate.branches,
             {
               kind: "union",
-              path: publicPath.join(".") || "$",
+              path,
               steps,
               union: schema,
               input,
               schema: option,
-              value: copy.value,
+              hasChoice,
             },
           ],
         };
-    return;
+      }
+      if (candidate.branches.some(isUnionChoice)) refusals.push(coupled);
+    }
+    return { ...unchanged(input), refusals };
   }
   if (
     schema instanceof z.ZodPipe &&
     (schema instanceof z.ZodCodec || transformingInput(schema.in))
   ) {
-    // Explore both schema sides only to locate proposed drops. The root walk below
-    // refuses every such path before a candidate can authorize a retry.
-    yield { value: input, drops: [] };
-    yield* copies(
-      schema.in,
-      input,
-      steps,
-      publicPath,
-      ancestors,
-      aliases,
-      inspectDrops,
-    );
-    yield* copies(
-      schema.out,
-      input,
-      steps,
-      publicPath,
-      ancestors,
-      aliases,
-      inspectDrops,
-    );
+    if (z.core.safeParse(schema, input).success) return unchanged(input);
+    // These candidates are probes for a refusal. Their drops cannot authorize a retry.
+    const hasDrops = (child: z.core.$ZodType, raw = input) => {
+      const candidate = walk(child, raw, aliases);
+      return candidate.drops.length || candidate.refusals.length;
+    };
+    const refused = (): Copy => ({
+      ...unchanged(input),
+      refusals: [
+        {
+          kind: schema instanceof z.ZodCodec ? "codec" : "transforming-pipe",
+          path,
+        },
+      ],
+    });
+    if (hasDrops(schema.in) || hasDrops(schema.out)) return refused();
     const parsed = z.core.safeParse(schema.in, input);
     if (parsed.success) {
       const output =
@@ -520,93 +685,65 @@ function* copies(
               issues: [],
             })
           : parsed.data;
-      if (!(output instanceof Promise) && output !== input)
-        yield* copies(
-          schema.out,
-          output,
-          steps,
-          publicPath,
-          ancestors,
-          aliases,
-          inspectDrops,
-        );
+      if (
+        !(output instanceof Promise) &&
+        output !== input &&
+        hasDrops(schema.out, output)
+      )
+        return refused();
     }
-    return;
+    return unchanged(input);
   }
   if (schema instanceof z.ZodPipe || schema instanceof z.ZodIntersection) {
-    const leftSchema =
-      schema instanceof z.ZodPipe ? schema.in : schema.def.left;
-    const rightSchema =
-      schema instanceof z.ZodPipe ? schema.out : schema.def.right;
-    const combine = (left: Copy, right: Copy): Copy => {
-      const branches = [...(left.branches ?? []), ...(right.branches ?? [])];
-      inspectDrops([...left.drops, ...right.drops], branches);
-      const rejected =
-        schema instanceof z.ZodIntersection
-          ? rootRejections(schema, input, branches)
-          : undefined;
-      const drops = [...left.drops, ...right.drops].filter((drop) => {
-        const path = drop.steps.slice(steps.length);
-        return (
-          (path.length !== 1 || !rejected || rejected.has(path[0]?.key)) &&
-          ownership(schema, input, path, branches) === "rejected"
-        );
-      });
-      return {
-        value: prune(
-          input,
-          drops.map((drop) => drop.steps.slice(steps.length)),
-        ),
-        drops,
-        branches,
-      };
-    };
-    for (const left of copies(
-      leftSchema,
-      input,
-      steps,
-      publicPath,
-      ancestors,
-      [],
-      inspectDrops,
-    )) {
-      if (schema instanceof z.ZodPipe) {
-        const parsed = z.core.safeParse(leftSchema, left.value);
-        const pipeBranch: ReadonlyArray<Branch> = parsed.success
-          ? [{ kind: "pipe", schema, input, value: parsed.data }]
-          : [];
-        const candidate = {
-          ...left,
-          branches: [...(left.branches ?? []), ...pipeBranch],
-        };
-        yield combine(candidate, { value: input, drops: [] });
-        if (!parsed.success) continue;
-        for (const right of copies(
-          rightSchema,
-          parsed.data,
-          steps,
-          publicPath,
-          ancestors,
-          [],
-          inspectDrops,
-        )) {
-          if (!right.drops.length) continue;
-          yield combine(candidate, right);
-        }
-      } else {
-        for (const right of copies(
-          rightSchema,
-          input,
-          steps,
-          publicPath,
-          ancestors,
-          [],
-          inspectDrops,
-        ))
-          yield combine(left, right);
-      }
+    if (z.core.safeParse(schema, input).success) return unchanged(input);
+    const pipe = schema instanceof z.ZodPipe;
+    const leftSchema = pipe ? schema.in : schema.def.left;
+    const rightSchema = pipe ? schema.out : schema.def.right;
+    const left = walk(leftSchema);
+    const parsed = pipe ? z.core.safeParse(leftSchema, left.value) : undefined;
+    const right = !parsed
+      ? walk(rightSchema)
+      : parsed.success
+        ? walk(rightSchema, parsed.data)
+        : unchanged(input);
+    const branches = [...left.branches, ...right.branches];
+    if (pipe && parsed?.success) {
+      branches.push({ kind: "pipe", schema, input, value: parsed.data });
     }
-    return;
+    const index = indexBranches(branches);
+    const proposed = [...left.drops, ...right.drops];
+    const refusals = [...left.refusals, ...right.refusals];
+    const rejected = pipe ? undefined : rootRejections(schema, input, index);
+    const paths = emptyPath();
+    const drops = proposed.filter((drop) => {
+      const relative = drop.steps.slice(steps.length);
+      refusals.push(...refusalsAt(schema, input, relative, index, publicPath));
+      return (
+        (relative.length !== 1 ||
+          !rejected ||
+          rejected.has(relative[0]?.key)) &&
+        ownership(schema, input, relative, index) === "rejected" &&
+        addDropPath(paths, relative)
+      );
+    });
+    const value = drops.length ? prune(input, [paths]) : input;
+    const copy = { value, drops, branches, refusals };
+    if (
+      !refusals.length &&
+      branches.some(isUnionChoice) &&
+      (!pipe || parsed?.success)
+    ) {
+      const checked = z.core.safeParse(schema, value);
+      if (
+        !checked.success &&
+        rejectsUnionChoice(checked.error.issues, branches, steps.length) &&
+        (pipe ||
+          (!hasKnownFieldFailure(leftSchema, left.value) &&
+            !hasKnownFieldFailure(rightSchema, right.value)))
+      )
+        refusals.push(coupled);
+    }
+    return applyOwnCheck(copy);
   }
   let value: unknown = input;
   const drops: Drop[] = [];
@@ -619,8 +756,8 @@ function* copies(
     publicStep: string,
     put: Child["put"],
   ) => children.push({ schema: nested, input: item, step, publicStep, put });
-  if (schema instanceof z.ZodObject && objectEntries(input)) {
-    const object = objectEntries(input)!;
+  if (schema instanceof z.ZodObject && isPlainObject(input)) {
+    const object = input;
     const output: Record<PropertyKey, unknown> = {};
     value = output;
     const entries = new Map(ownEntries(object));
@@ -680,7 +817,7 @@ function* copies(
           output[index] = copy;
         });
     });
-  } else if (schema instanceof z.ZodRecord && objectEntries(input)) {
+  } else if (schema instanceof z.ZodRecord && isPlainObject(input)) {
     const output = objectEntries(input)!;
     value = output;
     const parsed = schema.safeParse(input);
@@ -776,55 +913,23 @@ function* copies(
             copy: value,
           })),
         ];
-  // Iterative backtracking keeps wide snapshots and arrays off the JavaScript call stack.
-  if (children.length === 0) {
-    finish();
-    yield { value, drops };
-    return;
+  const branches: Branch[] = [];
+  const refusals: RefusedShape[] = [];
+  for (const next of children) {
+    const candidate = copyOccurrence(
+      next.schema,
+      next.input,
+      [...steps, next.step],
+      [...publicPath, next.publicStep],
+      nestedAncestors,
+    );
+    next.put(candidate.value);
+    for (const drop of candidate.drops) drops.push(drop);
+    for (const branch of candidate.branches) branches.push(branch);
+    for (const refusal of candidate.refusals) refusals.push(refusal);
   }
-  const iterators: Array<Generator<Copy>> = [];
-  const collected: Array<ReadonlyArray<Drop>> = [drops];
-  const branches: Array<ReadonlyArray<Branch>> = [[]];
-  let index = 0;
-  try {
-    while (index >= 0) {
-      const next = children[index]!;
-      const iterator = (iterators[index] ??= copies(
-        next.schema,
-        next.input,
-        [...steps, next.step],
-        [...publicPath, next.publicStep],
-        nestedAncestors,
-        [],
-        inspectDrops,
-      ));
-      const item = iterator.next();
-      if (item.done) {
-        iterators.pop();
-        index--;
-        continue;
-      }
-      next.put(item.value.value);
-      const previous = collected[index]!;
-      collected[index + 1] = item.value.drops.length
-        ? [...previous, ...item.value.drops]
-        : previous;
-      const priorBranches = branches[index]!;
-      branches[index + 1] = item.value.branches?.length
-        ? [...priorBranches, ...item.value.branches]
-        : priorBranches;
-      if (index === children.length - 1) {
-        finish();
-        yield {
-          value,
-          drops: collected[index + 1]!,
-          branches: branches[index + 1]!,
-        };
-      } else index++;
-    }
-  } finally {
-    for (const iterator of iterators) iterator.return(undefined);
-  }
+  finish();
+  return applyOwnCheck({ value, drops, branches, refusals });
 }
 
 export const compatibilityNotice = (paths: ReadonlyArray<string>) => {
@@ -864,9 +969,10 @@ const strippedKeys = (
     );
   if (schema instanceof z.ZodIntersection) {
     const drops = [...walk(schema.def.left), ...walk(schema.def.right)];
+    const index = indexBranches();
     return drops.filter(
       (drop) =>
-        ownership(schema, input, drop.steps.slice(steps.length), []) !==
+        ownership(schema, input, drop.steps.slice(steps.length), index) !==
         "declared",
     );
   }
@@ -1071,6 +1177,7 @@ const noteDivergence = (
   branches: ReadonlyArray<Branch>,
   refusals: RefusedShape[],
 ) => {
+  const aliases = new Map<z.ZodUnion, Map<object, UnionBranch[]>>();
   for (const branch of branches) {
     if (
       branch.kind !== "union" ||
@@ -1078,23 +1185,33 @@ const noteDivergence = (
       branch.input === null
     )
       continue;
-    if (
-      branches.some(
-        (other) =>
-          other.kind === "union" &&
-          other.union === branch.union &&
-          other.input === branch.input &&
-          (other.steps.length !== branch.steps.length ||
-            other.steps.some(
-              (step, index) =>
-                step.role !== branch.steps[index]?.role ||
-                !sameStep(step.key, branch.steps[index]?.key),
-            )) &&
-          other.schema !== branch.schema,
-      )
-    )
-      refusals.push({ kind: "diverging-alias", path: branch.path });
+    const inputs =
+      aliases.get(branch.union) ?? new Map<object, UnionBranch[]>();
+    aliases.set(branch.union, inputs);
+    const occurrences = inputs.get(branch.input) ?? [];
+    inputs.set(branch.input, occurrences);
+    occurrences.push(branch);
   }
+  for (const inputs of aliases.values())
+    for (const occurrences of inputs.values()) {
+      const first = occurrences[0]!;
+      const other = occurrences.find(
+        (branch) => branch.schema !== first.schema,
+      );
+      if (!other) continue;
+      for (const branch of occurrences) {
+        const differing = branch.schema === first.schema ? other : first;
+        if (
+          differing.steps.length !== branch.steps.length ||
+          differing.steps.some(
+            (step, index) =>
+              step.role !== branch.steps[index]?.role ||
+              !sameStep(step.key, branch.steps[index]?.key),
+          )
+        )
+          refusals.push({ kind: "diverging-alias", path: branch.path });
+      }
+    }
 };
 
 // Check the copy walk's occurrence path against every schema that applies there.
@@ -1103,14 +1220,14 @@ const refusalsAt = (
   schema: z.core.$ZodType,
   input: unknown,
   path: ReadonlyArray<Step>,
-  branches: ReadonlyArray<Branch>,
+  index: OccurrenceIndex,
   publicPath: ReadonlyArray<string> = [],
   seen: ReadonlySet<z.core.$ZodType> = new Set(),
 ): ReadonlyArray<RefusedShape> => {
   if (seen.has(schema)) return [];
   const visited = new Set(seen).add(schema);
   const inspect = (child: z.core.$ZodType) =>
-    refusalsAt(child, input, path, branches, publicPath, visited);
+    refusalsAt(child, input, path, index, publicPath, visited);
   if (
     schema instanceof z.ZodPipe &&
     (schema instanceof z.ZodCodec || transformingInput(schema.in))
@@ -1126,18 +1243,7 @@ const refusalsAt = (
   if (schema instanceof z.ZodPipe)
     return [...inspect(schema.in), ...inspect(schema.out)];
   if (schema instanceof z.ZodUnion) {
-    const conflicts: RefusedShape[] = [];
-    noteDivergence(
-      branches.filter(
-        (branch) =>
-          branch.kind === "union" &&
-          branch.union === schema &&
-          branch.input === input,
-      ),
-      conflicts,
-    );
-    if (conflicts.length) return conflicts;
-    const option = selectedBranch(schema, input, branches);
+    const option = selectedBranch(schema, input, index);
     return option ? inspect(option) : [];
   }
   if (
@@ -1164,7 +1270,7 @@ const refusalsAt = (
   ) {
     const known = Object.hasOwn(schema.shape, step.key);
     child = known ? shapeField(schema, step.key) : schema.def.catchall;
-    value = objectEntries(input)?.[step.key];
+    value = isPlainObject(input) ? input[step.key] : undefined;
     name = known
       ? typeof step.key === "symbol"
         ? "[field]"
@@ -1177,7 +1283,7 @@ const refusalsAt = (
       typeof step.key === "symbol")
   ) {
     child = recordKeyAccepts(schema, step.key) ? schema.valueType : undefined;
-    value = objectEntries(input)?.[step.key];
+    value = isPlainObject(input) ? input[step.key] : undefined;
     name = "[entry]";
   } else if (
     (schema instanceof z.ZodArray || schema instanceof z.ZodTuple) &&
@@ -1205,16 +1311,16 @@ const refusalsAt = (
     step.role === "set"
   ) {
     child = schema.def.valueType;
-    value = [...input][step.key];
+    value = setItem(input, step.key, index);
     name = "[entry]";
   } else return [];
   return child
-    ? refusalsAt(child, value, rest, branches, [...publicPath, name])
+    ? refusalsAt(child, value, rest, index, [...publicPath, name])
     : [];
 };
 
 /** Strict input schemas stay strict. Only unknown keys in a successful branch may be discarded. */
-const readCompatible = <T>(
+export const readCompatible = <T>(
   schema: z.ZodType<T>,
   input: unknown,
   options: ReadOptions = {},
@@ -1224,20 +1330,8 @@ const readCompatible = <T>(
     parsed: { success: true; data: T },
     drops: ReadonlyArray<Drop>,
   ) => {
-    drops = drops.filter(
-      (drop, index) =>
-        !drops
-          .slice(0, index)
-          .some(
-            (previous) =>
-              previous.steps.length === drop.steps.length &&
-              previous.steps.every(
-                (step, at) =>
-                  step.role === drop.steps[at]?.role &&
-                  sameStep(step.key, drop.steps[at]?.key),
-              ),
-          ),
-    );
+    const paths = emptyPath();
+    drops = drops.filter((drop) => addDropPath(paths, drop.steps));
     const droppedKeys = [...new Set(drops.map((drop) => drop.notice))];
     if (droppedKeys.length && options.notice !== false)
       sayOnce("compatible-read", compatibilityNotice(droppedKeys), (line) =>
@@ -1258,34 +1352,30 @@ const readCompatible = <T>(
         ? []
         : strippedKeys(schema, input, strict.data),
     );
-  const refusals: RefusedShape[] = [];
-  const inspectDrops = (
-    drops: ReadonlyArray<Drop>,
-    branches: ReadonlyArray<Branch>,
-  ) => {
-    const conflicts = drops.flatMap((drop) =>
-      refusalsAt(schema, input, drop.steps, branches),
-    );
+  const copy = copyOccurrence(schema, input);
+  const refusals = [...copy.refusals];
+  if (copy.drops.length) {
+    const conflicts: RefusedShape[] = [];
+    noteDivergence(copy.branches, conflicts);
+    if (refusals.some((refusal) => refusal.kind !== "coupled-branch")) {
+      const index = indexBranches(copy.branches);
+      for (const drop of copy.drops)
+        conflicts.push(...refusalsAt(schema, input, drop.steps, index));
+    }
     refusals.push(...conflicts);
-    return conflicts;
-  };
-  for (const copy of copies(schema, input, [], [], [], [], inspectDrops)) {
-    if (copy.drops.length === 0) continue;
-    if (inspectDrops(copy.drops, copy.branches ?? []).length) continue;
-    const parsed = schema.safeParse(copy.value);
     if (
-      !parsed.success ||
-      copy.branches?.some(
-        (branch) =>
-          branch.kind === "union" &&
-          !z.core.safeParse(branch.schema, branch.value).success,
-      )
-    )
-      continue;
-    return result(parsed, [
-      ...copy.drops,
-      ...strippedKeys(schema, copy.value, parsed.data),
-    ]);
+      !conflicts.length &&
+      !refusals.some(({ kind }) => kind === "coupled-branch")
+    ) {
+      const parsed = schema.safeParse(copy.value);
+      if (parsed.success)
+        return result(parsed, [
+          ...copy.drops,
+          ...(parsesDirectly(schema) && keysSurvive(copy.value, parsed.data)
+            ? []
+            : strippedKeys(schema, copy.value, parsed.data)),
+        ]);
+    }
   }
   const unique = [
     ...new Map(
@@ -1325,202 +1415,4 @@ export const safeRead = <T>(
   if (!read.success) return read;
   const { occurrences: _, ...result } = read;
   return result;
-};
-
-/** Refuse a destructive update without exposing any stored values. */
-const cannotPreserve = (): never => {
-  sayOnce(
-    "compatible-read",
-    "neuve: compatibility mode; leaving this update to a newer build because it cannot preserve that build's fields",
-    (line) => process.stderr.write(`${line}\n`),
-  );
-  throw new Error(
-    "This update cannot preserve newer fields; leave it to a newer build",
-  );
-};
-
-const objectEntries = (
-  value: unknown,
-): Record<PropertyKey, unknown> | undefined => {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    (Object.getPrototypeOf(value) !== Object.prototype &&
-      Object.getPrototypeOf(value) !== null)
-  )
-    return undefined;
-  const output: Record<PropertyKey, unknown> = {};
-  for (const key of Reflect.ownKeys(value))
-    Object.defineProperty(output, key, {
-      value: Reflect.get(value, key),
-      enumerable: Object.prototype.propertyIsEnumerable.call(value, key),
-      writable: true,
-      configurable: true,
-    });
-  return output;
-};
-
-type PreservationOptions = ReadOptions & {
-  /** Stable domain keys for arrays whose entries this operation updates or reorders. */
-  readonly arrayKeys?: Readonly<Record<string, ReadonlyArray<string>>>;
-};
-
-const same = isDeepStrictEqual;
-
-/** Restore only the reported unknown paths, never stale known fields. */
-const restore = (
-  stored: unknown,
-  before: unknown,
-  next: unknown,
-  paths: Drops,
-  options: PreservationOptions,
-  location: Path = [],
-  ancestors: ReadonlyMap<unknown, unknown> = new Map(),
-): unknown => {
-  if (ancestors.has(next)) return ancestors.get(next);
-  if (paths.some((path) => path.length === 0)) return structuredClone(stored);
-  if (paths.length === 0) return next;
-  if (stored instanceof Map) {
-    if (!(before instanceof Map) || !(next instanceof Map))
-      return cannotPreserve();
-    const result = new Map(next);
-    const nestedAncestors = new Map(ancestors).set(next, result);
-    for (const [key, item] of stored) {
-      const nested = paths
-        .filter((path) => sameStep(path[0], key))
-        .map((path) => path.slice(1));
-      if (nested.length === 0) continue;
-      if (!before.has(key) || !next.has(key)) return cannotPreserve();
-      result.set(
-        key,
-        restore(
-          item,
-          before.get(key),
-          next.get(key),
-          nested,
-          options,
-          [...location, key],
-          nestedAncestors,
-        ),
-      );
-    }
-    return result;
-  }
-  // Sets have no stable entry identity after parsing or updates. Refuse before publication.
-  if (stored instanceof Set) return cannotPreserve();
-  if (Array.isArray(stored)) {
-    if (!Array.isArray(next) || !Array.isArray(before)) return cannotPreserve();
-    const result: unknown[] = [...next];
-    const nestedAncestors = new Map(ancestors).set(next, result);
-    const keys = options.arrayKeys?.[fieldPath(location)];
-    const identity = (item: unknown) => {
-      const object = objectEntries(item);
-      if (
-        object === undefined ||
-        keys === undefined ||
-        keys.some((key) => object[key] === undefined)
-      )
-        return cannotPreserve();
-      return keys.map((key) => object[key]);
-    };
-    const used = new Set<number>();
-    for (let index = 0; index < stored.length; index++) {
-      const nested = paths
-        .filter((path) => sameStep(path[0], index))
-        .map((path) => path.slice(1));
-      if (nested.length === 0) continue;
-      const matches = next.flatMap((item, at) =>
-        (
-          keys === undefined
-            ? same(before[index], item)
-            : same(identity(before[index]), identity(item))
-        )
-          ? [at]
-          : [],
-      );
-      const at =
-        keys === undefined && same(before[index], next[index])
-          ? index
-          : matches.length === 1
-            ? matches[0]
-            : undefined;
-      if (at === undefined || used.has(at)) return cannotPreserve();
-      used.add(at);
-      result[at] = restore(
-        stored[index],
-        before[index],
-        next[at],
-        nested,
-        options,
-        [...location, at],
-        nestedAncestors,
-      );
-    }
-    return result;
-  }
-  const oldObject = objectEntries(stored);
-  const beforeObject = objectEntries(before);
-  const newObject = objectEntries(next);
-  if (
-    oldObject === undefined ||
-    beforeObject === undefined ||
-    newObject === undefined
-  )
-    return cannotPreserve();
-  const keys = new Set([
-    ...Reflect.ownKeys(newObject),
-    ...paths.map((path) =>
-      typeof path[0] === "symbol" ? path[0] : String(path[0]),
-    ),
-  ]);
-  const result: Record<string, unknown> = {};
-  const nestedAncestors = new Map(ancestors).set(next, result);
-  for (const key of keys)
-    Object.defineProperty(result, key, {
-      value: restore(
-        oldObject[key],
-        beforeObject[key],
-        newObject[key],
-        paths
-          .filter((path) => sameStep(path[0], key))
-          .map((path) => path.slice(1)),
-        options,
-        [...location, key],
-        nestedAncestors,
-      ),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  return result;
-};
-
-/** Strictly validate this build's update, then put back the stored keys the read dropped. */
-export const preserveUnknown = <T>(
-  schema: z.ZodType<T>,
-  stored: unknown,
-  next: unknown,
-  options: PreservationOptions = {},
-): unknown => {
-  const read = readCompatible(schema, stored, options);
-  if (!read.success) throw read.error;
-  const known = schema.parse(next);
-  if (
-    read.occurrences.some((drop) =>
-      drop.steps.some((step) => step.role === "map-key"),
-    )
-  )
-    return cannotPreserve();
-  const merged = restore(
-    stored,
-    read.data,
-    known,
-    read.occurrences.map((drop) => drop.steps.map((step) => step.key)),
-    options,
-  );
-  // A union branch change may make an old unknown key meaningful to this build. Never let it
-  // override a known change or silently become a different kind of stored value.
-  const checked = safeRead(schema, merged, { notice: false });
-  if (!checked.success || !same(checked.data, known)) return cannotPreserve();
-  return merged;
 };

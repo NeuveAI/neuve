@@ -1,6 +1,7 @@
 /** Metadata only. Records-schema has no Effect, storage or telemetry dependency. */
 export interface RefusedShape {
-  readonly kind: "codec" | "transforming-pipe" | "diverging-alias";
+  readonly kind:
+    "codec" | "transforming-pipe" | "diverging-alias" | "coupled-branch";
   readonly path: string;
 }
 export interface CompatibilityRefusal extends RefusedShape {

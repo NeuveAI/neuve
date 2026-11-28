@@ -9,6 +9,10 @@
       "types": "./.types/src/index.d.ts",
       "default": "./src/index.ts"
     },
+    "./compatible-read": {
+      "types": "./.types/src/compatible-read.d.ts",
+      "default": "./src/compatible-read.ts"
+    },
     "./turn-recovery": {
       "types": "./.types/src/turn-recovery.d.ts",
       "default": "./src/turn-recovery.ts"
