@@ -195,8 +195,7 @@ export function parseHostEnvelope(text: string, verified: string): HostEnvelope 
 export function parseWorkerEnvelope(text: string): { id: number; trace?: string } & (WorkerRequest | import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest | import("./native-source-protocol").NativeSourceRequest) {
 	const envelope = EnvelopeSchema.parse(JSON.parse(text));
 	const { id, trace, ...body } = envelope;
-	const parsed = z.union([z.strictObject({ op: z.literal("worker") }), z.strictObject({op: z.literal("freeze")}), z.strictObject({op: z.literal("export")}),
-		RequestSchema, ExtensionRequestSchema, NativeSourceRequestSchema]).parse(body);
+	const parsed = z.union([z.strictObject({ op: z.literal("worker") }), z.strictObject({op: z.literal("freeze")}), z.strictObject({op: z.literal("export")}), RequestSchema, ExtensionRequestSchema, NativeSourceRequestSchema]).parse(body);
 	return { id, ...(trace === undefined ? {} : { trace }), ...parsed };
 }
 

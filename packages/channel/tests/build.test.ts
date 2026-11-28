@@ -529,6 +529,62 @@ async function startBuild(run: Awaited<ReturnType<typeof setup>>, reply: FauxRes
 	return { plan, build, chat, agent };
 }
 
+test("starting a reviewer after a push opens the draft before either agent's run ends", async () => {
+	let project: string;
+	let origin: string;
+	let draft: { number: number; isDraft: boolean; headRefOid: string; state: "OPEN" } | undefined;
+	const run = await setup({
+		pulls: {
+			repo: "owner/project",
+			async git(args) {
+				return { status: 0, stdout: git(project, ...args), stderr: "" };
+			},
+			async gh(args) {
+				const [, command, branch] = args;
+				if (command === "view") {
+					if (!draft) throw new Error(`no pull requests found for branch "${branch}"`);
+					return JSON.stringify(draft);
+				}
+				expect(command).toBe("create");
+				const head = args[args.indexOf("--head") + 1];
+				draft = {
+					number: 11, isDraft: args.includes("--draft"),
+					headRefOid: git(origin, "rev-parse", `refs/heads/${head}`).trim(), state: "OPEN",
+				};
+				return "https://github.test/owner/project/pull/11\n";
+			},
+		},
+	});
+	const { fixture, worktrees, runs } = run;
+	project = fixture.project;
+	origin = join(fixture.root, "scratch origin");
+	git(project, "clone", "--bare", "-q", project, origin);
+	git(project, "remote", "add", "origin", origin);
+	const { chat, agent } = await startBuild(run);
+	const { path, branch } = worktrees[0]!;
+	git(path, "commit", "--allow-empty", "-qm", "Implement export retries");
+	const head = git(path, "rev-parse", "HEAD").trim();
+	git(path, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+
+	const finish = Promise.withResolvers<void>();
+	const hold = async () => {
+		await finish.promise;
+		return fauxAssistantMessage("Finished.");
+	};
+	const priorRuns = runs.length;
+	fixture.script(tool("agent_start", { role: "reviewer" }, "start-reviewer-after-push"), hold, hold);
+	try {
+		await wake(run, "Start the reviewer.", chat);
+		expect(await agent.until("result", event => event.call === "start-reviewer-after-push"))
+			.toMatchObject({ error: false, text: "The reviewer started." });
+		expect(await until(() => draft, 5000, "a draft pull request at the reviewer hand-off"))
+			.toEqual({ number: 11, isDraft: true, headRefOid: head, state: "OPEN" });
+		expect(runs.slice(priorRuns)).toEqual([]);
+	} finally {
+		finish.resolve();
+	}
+});
+
 test("a plan's pull request follows its pushed and reviewed head through merge", async () => {
 	const repo = "owner/project";
 	type Pull = {
@@ -617,6 +673,13 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 		return git(firstLane.path, "rev-parse", "HEAD").trim();
 	}
 	const firstHead = push("Implement export retries");
+	await endImplementerRun();
+	const pull = await until(() => pulls.get(branch));
+	expect(pull).toEqual({
+		number: 11, branch, base: "trunk", title: plan.title, body: planText,
+		isDraft: true, headRefOid: firstHead, state: "OPEN",
+	});
+
 	async function startReviewer(part?: string) {
 		fixture.script(tool("agent_start", { role: "reviewer", ...(part ? { part } : {}) }, part ?? "start-for-pull"),
 			fauxAssistantMessage("Review started."), fauxAssistantMessage("Review finished."));
@@ -628,11 +691,6 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 	}
 	const reviewer = await startReviewer();
 	await startReviewer("exports");
-	const pull = await until(() => pulls.get(branch));
-	expect(pull).toEqual({
-		number: 11, branch, base: "trunk", title: plan.title, body: planText,
-		isDraft: true, headRefOid: firstHead, state: "OPEN",
-	});
 
 	let update = 0;
 	async function saveReview(chat: number, review: string, head: string, phase: "finished" | "queued" = "finished") {
@@ -693,6 +751,9 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 	await expect(fixture.request({ ...request, author: "agent@other" })).rejects.toThrow("Only a person");
 	expect(pull.state).toBe("OPEN");
 	expect(await Bun.file(join(firstLane.path, "README.md")).exists()).toBe(true);
+	await fixture.request({ op: "build-stop", author: OWNER, build: build.id });
+	await buildAt(watch, 0, "stopped");
+	expect(plans).toMatchObject({ branches: [branch], humanRequired: 2 });
 
 	const [, dirtyLane, movedLane] = worktrees;
 	git(dirtyLane!.path, "reset", "--hard", head);

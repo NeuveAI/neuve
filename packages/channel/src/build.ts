@@ -387,7 +387,7 @@ export class Builds {
 		let humanRequired = 0;
 		let waiting = false;
 		for (const { build } of Object.values(this.#document?.records ?? {})) {
-			if (build.merged || build.state.kind === "stopped") continue;
+			if (build.merged) continue;
 			if (build.branch) branches.push(build.branch);
 			humanRequired += build.review?.humanRequired ?? 0;
 			waiting ||= build.agents.some(agent => agent.state === "waiting");
@@ -873,8 +873,7 @@ export class Builds {
 		} else {
 			if (!fresh) return;
 			const { stored: { plan }, approved } = fresh;
-			const reused = Object.values(records).some(({ build }) => build.plan.id === plan.id && build.merged);
-			record = { starts: { [firstImplementer]: await firstStart(tx, chat, reused ? `${plan.id}-${hash}` : plan.id) }, build: {
+			record = { starts: { [firstImplementer]: await firstStart(tx, chat, plan.id) }, build: {
 				id, chat, approved, agents: [],
 				state: refusal ? { kind: "unavailable", reason: refusal } : { kind: "starting" },
 				plan: { id: plan.id, hash, title: plan.title, call: plan.call },
@@ -998,6 +997,7 @@ export class Builds {
 		const { id } = reserved;
 		const host = this.options.host!;
 		if (reserved.fresh) this.log("info", "build.agent.recorded", { build: id, role, part });
+		if (role === "reviewer") void this.#syncPull(id, true);
 		await this.#track(this.#runStart(id, host, key));
 		const { build, starts } = (await api.snapshot(BuildsDoc, context))!.records[id]!;
 		const { state } = starts[key]!;
