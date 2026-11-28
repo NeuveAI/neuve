@@ -122,7 +122,7 @@ export class Connection {
 	#transport!: Transport;
 	#next = 1;
 	#pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-	#watchers = new Map<number, Watch>();
+	#watchers = new Map<number, Watch | undefined>();
 	#released = false;
 	closed!: Promise<void>;
 
@@ -137,10 +137,9 @@ export class Connection {
 		connection.closed = connection.#transport.closed;
 		connection.closed.then(() => {
 			const error = CHANNEL_CLOSED;
-			// Every accepted watch ends here, so relays can drop it; its owner decides whether to watch again.
 			for (const [id, watch] of connection.#watchers) {
 				if (connection.#pending.has(id)) continue;
-				watch.closed?.(connection.#released ? "The watch was released" : error);
+				watch?.closed?.(error);
 			}
 			connection.#watchers.clear();
 			for (const { reject } of connection.#pending.values()) reject(new Error(error));
@@ -192,8 +191,9 @@ export class Connection {
 		watch?: Watch,
 		trace?: string,
 	): Promise<T> {
+		if (this.#released) return Promise.reject(new Error(CHANNEL_CLOSED));
 		const id = this.#next++;
-		if (watch) this.#watchers.set(id, watch);
+		if (watch || request.op === "watch") this.#watchers.set(id, watch);
 		this.#transport.write(JSON.stringify({ id, ...(trace ? { trace } : {}), ...request }));
 		return new Promise((resolve, reject) =>
 			this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
@@ -201,17 +201,32 @@ export class Connection {
 	}
 
 	close(): void {
+		if (this.#released) return;
 		this.#released = true;
-		this.#transport.end();
+		for (const [id, watch] of this.#watchers) {
+			this.#watchers.delete(id);
+			const pending = this.#pending.get(id);
+			if (pending) {
+				this.#pending.delete(id);
+				pending.reject(new Error(CHANNEL_CLOSED));
+			} else {
+				watch?.closed?.("The watch was released");
+			}
+		}
+		if (!this.#pending.size) this.#transport.end();
 	}
 
 	#receive(frame: Frame) {
 		if ("event" in frame) return this.#watchers.get(frame.id)?.event(frame.event);
 		const pending = this.#pending.get(frame.id);
 		this.#pending.delete(frame.id);
-		if (frame.ok) return pending?.resolve(frame.value);
-		this.#watchers.delete(frame.id);
-		pending?.reject(new Error(frame.error));
+		if (frame.ok) {
+			pending?.resolve(frame.value);
+		} else {
+			this.#watchers.delete(frame.id);
+			pending?.reject(new Error(frame.error));
+		}
+		if (pending && this.#released && !this.#pending.size) this.#transport.end();
 	}
 }
 
