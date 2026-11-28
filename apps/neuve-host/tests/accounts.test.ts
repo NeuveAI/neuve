@@ -8,12 +8,34 @@ import { parseHostFrame } from "../src/host-frame";
 import { accountFixtures as coding } from "../../app/src/accounts.fixtures";
 import { accountFixtures as desk } from "../../neuve-web/packages/ui/src/fixtures/accounts.fixtures";
 
-test("the app trusts the frame's shape, so any invalid account rejects the whole frame", () => {
+test("an older app drops and reports newer account and event fields once", () => {
+  const accounts = desk.signedIn;
+  const accountFrame = JSON.stringify({
+    accounts: [{ ...accounts[0], addedByNewerHost: true }, ...accounts.slice(1)],
+  });
+  const event = { kind: "metadata", chat: 1, name: "old", summary: "", revision: 0 };
+  const eventFrame = JSON.stringify({ id: 1, event: { ...event, eventAddedByNewerHost: 1 } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(parseHostFrame(accountFrame)).toEqual({ accounts });
+      expect(parseHostFrame(eventFrame)).toEqual({ id: 1, event });
+    }
+    expect(warn.mock.calls).toEqual([
+      [expect.stringContaining("accounts.[].addedByNewerHost")],
+      [expect.stringContaining("eventAddedByNewerHost")],
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a frame that is truly malformed is still refused", () => {
   const accounts = desk.signedIn;
   expect(parseHostFrame(JSON.stringify({ accounts }))).toEqual({ accounts });
   for (const invalid of [
     { ...accounts[0], signIn: { state: "invented" } },
-    { ...accounts[0], futureField: true },
+    { ...accounts[0], kind: undefined },
     null,
   ]) {
     expect(() =>

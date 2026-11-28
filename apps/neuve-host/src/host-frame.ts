@@ -1,4 +1,5 @@
 import { AccountStatus } from "@neuve/runtime/status";
+import { compatibilityNotice, safeRead, sayOnce } from "@neuve/records-schema/compatible-read";
 import {z} from "zod";
 import {FrameSchema} from "@ace/channel/frame";
 import {ModelRefSchema} from "@ace/channel/parse";
@@ -41,7 +42,12 @@ const HostFrameSchema = z.union([
 ]) satisfies z.ZodType<import("./extension-protocol").HostFrame>;
 
 export function parseHostFrame(text: string): import("./extension-protocol").HostFrame {
-	return HostFrameSchema.parse(JSON.parse(text));
+	const read = safeRead(HostFrameSchema, JSON.parse(text), { source: "host frame", notice: false });
+	if (!read.success) throw read.error;
+	if (read.droppedKeys.length) {
+		sayOnce(`host frame ${read.droppedKeys}`, compatibilityNotice(read.droppedKeys), console.warn);
+	}
+	return read.data;
 }
 
 true satisfies [import("./extension-protocol").HostFrame] extends [z.output<typeof HostFrameSchema>] ? true : never;
