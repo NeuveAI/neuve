@@ -78,10 +78,9 @@ async function advertised(run: (args: GitCommand, quiet?: boolean) => Promise<st
 }
 
 /**
- * Resolves a requested base in the project. Without one, a lane starts from origin's advertised
- * default branch, fetched. Fetching is best-effort: when origin can't be reached, the lane starts
- * from the default branch origin last named (origin/HEAD), and without either, or in a repository
- * without origin, from the project's HEAD.
+ * Resolves a requested base in the project. Without one, a lane starts from origin's default branch
+ * as this repository last recorded it (origin/HEAD), with no network call, or from the project's
+ * HEAD when there is none. A named remote branch is fetched first.
  */
 export async function select(
 	env: ExecutionEnv,
@@ -89,23 +88,15 @@ export async function select(
 	requested: string | undefined,
 	context: Context,
 ): Promise<Selection> {
-	// Seconds, only for a lane given no base, which falls back: a silent origin must not hold a chat's
-	// first turn. A base the agent named waits for origin as long as it takes.
-	const limits: Record<string, number> = requested ? {} : { "ls-remote": 5, fetch: 20 };
-	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet, timeout: limits[args[0]] });
-	const remotes = (await run(["remote"])).split("\n");
-	if (!requested && remotes.includes("origin")) {
-		try {
-			return await advertised(run, "origin");
-		} catch {
-			context.abortSignal?.throwIfAborted();
-			const known = (args: GitCommand) => run(args, true).then((output) => output.trim(), () => "");
-			const base = await known(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-			// A pruned branch can leave origin/HEAD naming nothing.
-			const commit = base && await known(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
-			if (commit) return { base, commit };
-		}
+	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet });
+	if (!requested) {
+		const known = (args: GitCommand) => run(args, true).then((output) => output.trim(), () => "");
+		const base = await known(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
+		// A pruned branch can leave origin/HEAD naming nothing.
+		const commit = base && await known(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
+		if (commit) return { base, commit };
 	}
+	const remotes = (await run(["remote"])).split("\n");
 	requested ||= "HEAD";
 	const ref = requested.replace(/^refs\/remotes\//, "");
 	const remote = remotes
