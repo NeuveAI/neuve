@@ -78,9 +78,8 @@ async function advertised(run: (args: GitCommand, quiet?: boolean) => Promise<st
 }
 
 /**
- * Resolves a requested base in the project. Without one, a lane starts from origin's default branch
- * as this repository last recorded it (origin/HEAD), with no network call, or from the project's
- * HEAD when there is none. A named remote branch is fetched first.
+ * Resolves a requested base in the project. Without one, a lane starts from the checkout's HEAD, as
+ * OpenCode's do. A named remote branch is fetched first.
  */
 export async function select(
 	env: ExecutionEnv,
@@ -89,13 +88,6 @@ export async function select(
 	context: Context,
 ): Promise<Selection> {
 	const run = (args: GitCommand, quiet = false) => git(env, args, context, { cwd: project, quiet });
-	if (!requested) {
-		const known = (args: GitCommand) => run(args, true).then((output) => output.trim(), () => "");
-		const base = await known(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-		// A pruned branch can leave origin/HEAD naming nothing.
-		const commit = base && await known(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
-		if (commit) return { base, commit };
-	}
 	const remotes = (await run(["remote"])).split("\n");
 	requested ||= "HEAD";
 	const ref = requested.replace(/^refs\/remotes\//, "");

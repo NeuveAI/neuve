@@ -77,7 +77,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	// An unrecorded branch with no matching worktree is not an interrupted creation we can prove.
 	const collision = await git(env, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`], context, { cwd: place.project });
 	if (collision.split("\n").includes(`refs/heads/${branch}`)) throw new Error(`Branch ${branch} already exists without a recorded worktree; it was not adopted.`);
-	// Without a source, every lane starts where the lane tool's does: origin's default branch.
+	// Without a source, every lane starts where the lane tool's does: the checkout's HEAD.
 	const { commit } = await select(env, place.project, review && `refs/heads/${review.branch}`, context);
 	await addWorktree(env, place.project, branch, path, commit, context);
 	return { path, branch, base: review?.base ?? commit };
@@ -90,7 +90,7 @@ export function lanes(place: Place): Extension {
 			defineTool({
 				...laneArguments,
 				description:
-					"Start a work lane (an isolated Git worktree and branch outside the project checkout) for a new unit of work, switch to an existing work lane, or list work lanes. A new work lane starts from origin's default branch as this repository last fetched it, or from the project's HEAD without it, unless base names a branch, tag, or commit; a remote branch such as origin/release is fetched first. The work lane's Diff compares against that base. Passing base for an existing work lane only changes what its Diff compares against; it never moves the worktree. Starting or switching makes the work lane your working directory.",
+					"Start a work lane (an isolated Git worktree and branch outside the project checkout) for a new unit of work, switch to an existing work lane, or list work lanes. A new work lane starts from the project checkout's HEAD unless base names a branch, tag, or commit; a remote branch such as origin/release is fetched first. The work lane's Diff compares against that base. Passing base for an existing work lane only changes what its Diff compares against; it never moves the worktree. Starting or switching makes the work lane your working directory.",
 				// A rerun reuses its memoized base and finds the worktree it created.
 				replay: "safe",
 				executionMode: "sequential",

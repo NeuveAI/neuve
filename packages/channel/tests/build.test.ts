@@ -200,19 +200,15 @@ test("approval starts one ownerless implementer with the marked brief and write 
 	}
 });
 
-test("a new plan starts from origin's default branch as last fetched, without contacting origin", async () => {
+test("a new plan starts from the checkout's HEAD, even when origin's default branch is elsewhere", async () => {
 	const { fixture, watch, draft, approve, worktrees } = await setup();
 	const origin = join(fixture.root, "scratch origin");
 	git(fixture.root, "clone", "--bare", "-q", fixture.project, origin);
 	const checkoutHead = git(fixture.project, "rev-parse", "HEAD").trim();
-	const known = git(fixture.project, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Origin's default branch when last fetched").trim();
+	const elsewhere = git(fixture.project, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Origin's default branch").trim();
 	git(fixture.project, "remote", "add", "origin", origin);
-	git(fixture.project, "update-ref", "refs/remotes/origin/main", known);
+	git(fixture.project, "update-ref", "refs/remotes/origin/main", elsewhere);
 	git(fixture.project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-	// Origin has moved on since; the plan must not fetch it.
-	git(fixture.lane.path, "commit", "--allow-empty", "-qm", "Advance the remote default branch");
-	git(fixture.lane.path, "push", "-q", origin, "HEAD:refs/heads/trunk");
-	git(origin, "symbolic-ref", "HEAD", "refs/heads/trunk");
 
 	const plan = await draft(planText);
 	fixture.script(fauxAssistantMessage("Started."));
@@ -220,10 +216,8 @@ test("a new plan starts from origin's default branch as last fetched, without co
 	const build = await buildAt(watch, 0, "started");
 	const [worktree] = worktrees;
 	expect(build.branch).toBe(worktree!.branch);
-	expect(worktree!.base).toBe(known);
-	expect(git(worktree!.path, "rev-parse", "HEAD").trim()).toBe(known);
-	expect(git(fixture.project, "rev-parse", "HEAD").trim()).toBe(checkoutHead);
-	expect(git(fixture.project, "for-each-ref", "refs/remotes/origin/trunk").trim()).toBe("");
+	expect(worktree!.base).toBe(checkoutHead);
+	expect(git(worktree!.path, "rev-parse", "HEAD").trim()).toBe(checkoutHead);
 });
 
 for (const retry of ["the same plan", "an identical copy"]) {
