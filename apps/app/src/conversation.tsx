@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { MENTION } from "@ace/channel/protocol";
 import {
@@ -97,6 +97,12 @@ export function Conversation(
 	// The watch retries once the host is back or the move or compute transition ends, so its error
 	// until then is not the user's to retry.
 	const failed = !offline && !transition && transcript.error;
+	// Older turns can land inside the folded turn at the top, leaving the visible range unchanged, so
+	// a load that lands while the first row is still in view asks for the next one.
+	const top = useRef(false);
+	useEffect(() => {
+		if (top.current) transcript.more();
+	}, [transcript.items]);
 	const chat = transcript.info?.chats.find((value) => value.id === id);
 	const { diff, plan: openPlan, work: openWork, builds: known } = useDetails(channel.id);
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
@@ -461,7 +467,10 @@ export function Conversation(
 										intro={transcript.older
 											? undefined
 											: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
-										onRangeChange={(range) => range.start === 0 && transcript.more()}
+										onRangeChange={(range) => {
+											top.current = range.start === 0;
+											if (top.current) transcript.more();
+										}}
 										// The Diff tab shows the channel's own chat, not an agent's beside it.
 										onFileOpen={beside ? undefined : diff}
 										onDiffFileOpen={beside ? undefined : diff}
