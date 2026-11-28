@@ -456,6 +456,17 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
         Effect.gen(function* () {
           const codex = yield* supported(account);
           const checkedAt = new Date().toISOString();
+          const onNeuveSignIn = usesNeuveSignIn(codex);
+          if (onNeuveSignIn) {
+            const stored = yield* Effect.try(() =>
+              AccountStore.readStatuses(home).find(
+                ({ name }) => name === codex.name,
+              ),
+            ).pipe(Effect.orElseSucceed(() => undefined));
+            const signIn = stored?.signIn;
+            if (signIn?.state === "credential-rejected")
+              return { signIn, limits: [], checkedAt } satisfies AccountProbe;
+          }
           const launch = yield* Effect.gen(function* () {
             const signIn = yield* signInFor(codex);
             const token =
@@ -472,7 +483,6 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
               limits: [],
               checkedAt,
             } satisfies AccountProbe;
-          const onNeuveSignIn = usesNeuveSignIn(codex);
           const setting = yield* settingOf().pipe(Effect.result);
           if (setting._tag === "Failure") {
             const unreadable: AccountProbe = {
@@ -532,20 +542,10 @@ export const makeRuntime = (config: CodexRuntimeConfig = {}) =>
                   const checkToken = (token: string) =>
                     neuveSignIn.checkCatalogue(codex, token);
                   const checked = yield* checkToken(token).pipe(
-                    Effect.catchTag("AccountRejected", (rejected) =>
-                      Effect.gen(function* () {
-                        const alreadyRefused = yield* Effect.try(() =>
-                          AccountStore.readStatuses(home).some(
-                            (status) =>
-                              status.name === codex.name &&
-                              status.signIn.state === "credential-rejected",
-                          ),
-                        ).pipe(Effect.orElseSucceed(() => false));
-                        if (alreadyRefused) return yield* rejected;
-                        return yield* neuveSignIn
-                          .checkSignIn(codex, token)
-                          .pipe(Effect.flatMap(checkToken));
-                      }),
+                    Effect.catchTag("AccountRejected", () =>
+                      neuveSignIn
+                        .checkSignIn(codex, token)
+                        .pipe(Effect.flatMap(checkToken)),
                     ),
                     Effect.result,
                   );

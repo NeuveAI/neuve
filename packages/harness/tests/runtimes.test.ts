@@ -128,6 +128,7 @@ function fakeSignIn(
   email: string | null = "fake@example.invalid",
   authIssuer = issuer,
   hasRefreshToken = true,
+  expiresAt = Date.now() + 3_600_000,
 ) {
   writeAuth(directory, {
     version: 1,
@@ -141,7 +142,7 @@ function fakeSignIn(
       accessToken: "fake-access-secret",
       ...(hasRefreshToken ? { refreshToken: "fake-refresh-secret" } : {}),
       idToken: "fake-id-secret",
-      expiresAt: Date.now() + 3_600_000,
+      expiresAt,
       refreshIssuedAt: new Date().toISOString(),
       scopes: ["chatgpt.tokens.use.direct"],
     },
@@ -550,17 +551,18 @@ test("Codex uses the named Neuve sign-in and tells the person which account to s
 
 test.each([
   [
+    "keeps a stored refusal without fetching an expired token",
+    [200],
+    200,
+    "credential-rejected",
+    "credential-rejected",
+    true,
+  ],
+  [
     "does not renew an already refused sign-in on 401",
     [401],
     null,
     "credential-rejected",
-    "credential-rejected",
-  ],
-  [
-    "accepts a new sign-in on 200 after a stored refusal",
-    [200],
-    null,
-    "signed-in",
     "credential-rejected",
   ],
   ["renews after 401 and stays signed in on 200", [401, 200], 200, "signed-in"],
@@ -618,7 +620,14 @@ test.each([
   ],
 ] as const)(
   "Codex's Neuve sign-in probe %s",
-  async (_scenario, statuses, refresh, state, storedState = undefined) => {
+  async (
+    _scenario,
+    statuses,
+    refresh,
+    state,
+    storedState = undefined,
+    expired = false,
+  ) => {
     const home = folder();
     const account = await Effect.runPromise(
       Effect.scoped(
@@ -632,6 +641,15 @@ test.each([
       throw new Error("missing sign-in folder for the test account");
     const directory = credential.folder;
     const probeIssuer = "https://codex-probe-issuer.invalid";
+    const hint = {
+      kind: "command",
+      command: "neuve auth login",
+      account: account.name,
+    } as const;
+    const alreadyRefused = storedState === "credential-rejected";
+    const storedSignIn = alreadyRefused
+      ? { state: storedState, hint, reason: "expired" }
+      : { state: storedState };
     if (storedState !== undefined) {
       const entry = AccountStore.readAccounts(home).find(
         ({ account: stored }) => stored.name === account.name,
@@ -645,7 +663,7 @@ test.each([
               name: account.name,
               kind: account.kind,
               identity: entry?.folderId,
-              signIn: { state: storedState },
+              signIn: storedSignIn,
               limits: [],
               checkedAt: new Date().toISOString(),
             },
@@ -654,15 +672,17 @@ test.each([
         { mode: 0o600 },
       );
       expect(
-        AccountStore.readStatuses(home).find(({ name }) => name === account.name)
-          ?.signIn.state,
-      ).toBe(storedState);
+        AccountStore.readStatuses(home).find(
+          ({ name }) => name === account.name,
+        )?.signIn,
+      ).toEqual(storedSignIn);
     }
     fakeSignIn(
       directory,
       undefined,
       probeIssuer,
       refresh !== "no-refresh-token",
+      expired ? Date.now() - 1 : undefined,
     );
     const hanging = statuses[0] === "hang";
     const modelRows = hanging
@@ -736,6 +756,14 @@ test.each([
             }).pipe(Effect.provide(TestClock.layer()))
           : check,
       );
+      if (alreadyRefused) {
+        expect({ signIn: result.signIn, refreshes, catalogueTokens }).toEqual({
+          signIn: storedSignIn,
+          refreshes: [],
+          catalogueTokens: [],
+        });
+        return;
+      }
       expect(refreshes).toEqual(
         refresh === null || refresh === "no-refresh-token"
           ? []
@@ -750,11 +778,7 @@ test.each([
       } else {
         expect(result.signIn).toEqual({
           state,
-          hint: {
-            kind: "command",
-            command: "neuve auth login",
-            account: "work",
-          },
+          hint,
           ...(state === "credential-rejected" ? { reason: "other" } : {}),
         });
       }

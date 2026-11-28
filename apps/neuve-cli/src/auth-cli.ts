@@ -670,6 +670,11 @@ const runAccountCommand = async (
             message: "Could not finish signing in with ChatGPT.",
           }),
       });
+      const entry = AccountStore.readAccounts(home).find(
+        ({ account: stored, state }) =>
+          state === "active" && stored.name === account.name,
+      );
+      if (entry !== undefined) yield* AccountStore.forgetStatus(home, entry);
       yield* output(accountDescription(yield* statuses.check(name.data)));
       return signedIn.planUsage ? 0 : 1;
     }),
