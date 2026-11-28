@@ -7,8 +7,10 @@ import type {ChannelInfo} from "@ace/channel";
 import {ExternalRefSchema} from "@ace/channel/external-ref";
 import {z} from "zod";
 
-export async function forkLane(record: catalog.Listing, base: string, name: string): Promise<string> {
+/** Undefined when the host has no lanes folder, so the fork has no lane, as when its source has none. */
+export async function forkLane(record: catalog.Listing, base: string, name: string): Promise<string | undefined> {
 	const directory = catalog.paths(record).lanes;
+	if (!directory) return undefined;
 	await mkdir(directory, {recursive: true});
 	const path = join(directory, name);
 	const result = await git(record.project, ["worktree", "add", "-b", `${record.prefix}/${name}`, path, base]);

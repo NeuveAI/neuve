@@ -118,9 +118,11 @@ export function paths(channel: string | Pick<Listing, "id" | "lanes">) {
 		pid: join(base, "worker.pid"),
 		lock: join(base, "worker.lock"),
 		log: join(base, "worker.log"),
-		get lanes(): string {
+		/** Undefined when neither the channel nor the host names a lanes folder: the channel has no lanes. */
+		get lanes(): string | undefined {
 			const saved = typeof channel === "string" ? (existsSync(record) ? read(id).lanes : undefined) : channel.lanes;
-			return join(saved ?? host.lanes, id);
+			const directory = saved ?? host.lanes;
+			return directory ? join(directory, id) : undefined;
 		},
 	};
 }

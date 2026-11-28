@@ -9,7 +9,7 @@ import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import * as catalog from "../src/catalog";
 import { assign } from "../src/channel-create";
 import { unready } from "../src/compute";
-import { configure, bindConfiguredCatalog } from "../src/host-config";
+import { config, configure, bindConfiguredCatalog } from "../src/host-config";
 import { archive, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
@@ -326,6 +326,22 @@ test("archive keeps a lane with a merge in progress, whose state a snapshot can'
 	expect(existsSync(lane.path)).toBe(true);
 	expect(git(lane.path, "rev-parse", "--verify", "MERGE_HEAD")).toBeTruthy();
 	expect(git(record.project, "for-each-ref", "refs/neuve/snapshots/")).toBe("");
+});
+
+test("a host without a lanes folder, as the desktop helper runs, gives a channel no lanes and still deletes it", async () => {
+	const { record, lanes } = await local();
+	const saved = config.lanes;
+	Reflect.deleteProperty(config, "lanes");
+	try {
+		const listing = catalog.read(record.id);
+		Reflect.deleteProperty(listing, "lanes");
+		catalog.write(listing);
+		expect(catalog.paths(record.id).lanes).toBeUndefined();
+		await remove(record.id);
+		expect(catalog.owns(record.id)).toBe(false);
+	} finally {
+		Object.assign(config, { lanes: saved ?? lanes });
+	}
 });
 
 test("deleting a forked channel removes the lane the host made for the fork", async () => {

@@ -161,8 +161,9 @@ export async function runWorker(setup: WorkerSetup): Promise<void> {
 export async function openChannel(options: Options, stateDirectory: string): Promise<Channel> {
 	const setup = runtimeHooks().worker;
 	const plans = resolve(stateDirectory, "plans");
-	const place = config.lanes && {
-		name: options.prefix || options.name, project: options.project, lanes: catalog.paths(options.id).lanes, env: options.env,
+	const lanes = catalog.paths(options.id).lanes;
+	const place = config.lanes && lanes && {
+		name: options.prefix || options.name, project: options.project, lanes, env: options.env,
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
 	const files = planFiles(plans);

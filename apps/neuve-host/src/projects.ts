@@ -64,8 +64,8 @@ export async function git(dir: string, args: GitCommand, config?: readonly strin
 }
 
 /** A channel's lanes in Git's worktree list: those in its lanes folder, and the worktree it was given. */
-export async function workLanes(project: string, folder: string, given?: { name: string; path: string }) {
-	const parent = await realpath(folder).catch((error: NodeJS.ErrnoException) => {
+export async function workLanes(project: string, folder: string | undefined, given?: { name: string; path: string }) {
+	const parent = folder === undefined ? undefined : await realpath(folder).catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== "ENOENT") throw error;
 	});
 	if (parent === undefined && !given) return [];
@@ -75,7 +75,7 @@ export async function workLanes(project: string, folder: string, given?: { name:
 		const [worktree, ...fields] = block.split("\0");
 		if (!worktree?.startsWith("worktree ")) return [];
 		const path = worktree.slice("worktree ".length);
-		const lane = path === given?.path ? given : dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
+		const lane = path === given?.path ? given : folder !== undefined && dirname(path) === parent ? { name: basename(path), path: join(folder, basename(path)) } : undefined;
 		if (!lane) return [];
 		return [{
 			...lane,

@@ -118,10 +118,11 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 	}
 	const root = info.chats.find((chat) => chat.id === ROOT_CONVERSATION_ID);
 	const record = catalog.fork(source, root?.model || source.model);
-	const lane = changes.lane
+	const path = changes.lane ? await forkLane(record, changes.head, changes.lane) : undefined;
+	const lane = changes.lane && path
 		? {
 			name: changes.lane,
-			path: await forkLane(record, changes.head, changes.lane),
+			path,
 			// The source's fork point, so the Diff shows its commits as well as the fork's own.
 			base: changes.base,
 		}
@@ -203,6 +204,7 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 /** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
 async function disposeLanes(record: catalog.Listing): Promise<void> {
 	const { lanes: folder } = catalog.paths(record.id);
+	if (!folder) return;
 	const retained = (path: string, error: unknown) =>
 		log("warn", "lane.retained", { channel: record.id, path, ...failure(error) });
 	const lanes = await workLanes(record.project, folder).catch(error => {
