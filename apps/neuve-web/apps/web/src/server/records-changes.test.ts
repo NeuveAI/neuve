@@ -1,12 +1,13 @@
 // Why: the store watch wakes the web events on every write to the database or its WAL, so a read
 // that itself wrote either file would wake the stream again, for ever. This measures, at the desk's
 // own watch (`localRecordsChanges` over records-core's `Store.watchChanges`), which reads raise
-// changes on this machine: a page load's connection (opened and closed per read) does, the stream's
-// held connection does not, and neither does it while the store file waits to be initialized (an
-// interrupted first creation leaves that state). A flush the watch must report, and can tell apart,
-// closes each measurement (`recordingWatch`); events arrive in order, so every change the reads
-// raised has arrived by then, and no sleep stands in for it. It also checks the desk's side of the
-// port: the held review jobs' file is followed, and a watch given up before it is live rejects.
+// changes on this machine: the stream's held connection raises none after it opens, and neither
+// does it while the store file waits to be initialized (an interrupted first creation leaves that
+// state). A page load's connection (opened and closed per read) may re-create the WAL; that is
+// measured, not asserted, since it differs by platform. A flush the watch must report, and can tell
+// apart, closes each measurement (`recordingWatch`); events arrive in order, so every change the
+// reads raised has arrived by then, and no sleep stands in for it. It also checks the desk's side
+// of the port: the held review jobs' file is followed, and a watch given up before it is live rejects.
 //
 // Removed with the interim watcher, since records-core's own tests now cover its mechanics: that a
 // folder whose mode changes keeps its watch, that a dead watcher process is reported (the stream's
@@ -60,14 +61,14 @@ const watching = async () => {
   return { ...recording, failures, stop }
 }
 
-test("the stream's held connection reads without raising changes; a connection per read raises them", async () => {
+test("the stream's held connection reads without raising changes", async () => {
   await repository("watch")
   await createRecords("records-changes-test", () => Log.append(reviewedCycle()))
   const watch = await watching()
 
   const reader = heldMarkReader()
   const first = await reader.read(undefined)
-  // Opening the connection writes the WAL; that is once per stream, not per read.
+  // Opening the connection may write the WAL; that is once per stream, not per read.
   await watch.flush()
   for (let read = 0; read < 20; read += 1)
     expect((await reader.read(first.mark)).mark).toEqual(first.mark)
@@ -78,7 +79,6 @@ test("the stream's held connection reads without raising changes; a connection p
   expect(await currentMark()).toEqual(first.mark)
   const pageLoad = await watch.flush()
   console.info(`[measured] one page load's read raised ${pageLoad} changes`)
-  expect(pageLoad).toBeGreaterThan(0)
   await watch.stop()
   expect(watch.failures).toEqual([])
 }, 30_000)

@@ -112,6 +112,8 @@ export interface ToolSpec<I = unknown> {
 export interface ToolDefinition extends ToolSpec {
   readonly inputSchema: JsonSchema;
   readonly deferred?: true;
+  /** Codex's own app, by its id in Codex's `apps` settings, that this tool's plugin stands for. */
+  readonly codexApp?: string;
 }
 /** A carried plugin's stdio server, started by the runtime's own MCP client. */
 export type McpStdioServer = {
@@ -119,6 +121,8 @@ export type McpStdioServer = {
   readonly command: string;
   readonly args?: string[];
   readonly env?: Record<string, string>;
+  /** The runtime loads the server's tools up front and calls them directly, with no limit on how long a call takes. */
+  readonly direct?: true;
 };
 export interface SessionPolicy {
   readonly systemPrompt: string;

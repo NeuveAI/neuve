@@ -207,6 +207,7 @@ export type Options = {
 	claim?(name: string, exact: boolean): Promise<string>;
 	/** Publish a projection of committed metadata to the runtime's channel catalog. */
 	onMetadata?(value: Metadata): void;
+	onPlans?(value: ReturnType<Builds["summary"]>): void;
 	/** Publish when the transcript last grew, in epoch milliseconds. */
 	onActivity?(at: number): void;
 	/** Rebuildable channel-wide projection of pi live runs, including child chats. */
@@ -459,7 +460,11 @@ export class Channel {
 		const harness = await Harness.open(options.storage, {
 			models: planModeModels(options.models, provider => approvals.receivesAttendance(provider), plugins && {
 				...plugins,
-				deferredTools: () => new Set(visible.snapshot().tools().flatMap(({ tool }) => deferredPluginTool(tool) ? [tool.name] : [])),
+				deferredTools: () => new Map<string, string | undefined>(visible.snapshot().tools().flatMap(({ tool }) => {
+					if (!deferredPluginTool(tool)) return [];
+					const codexApp = "codexApp" in tool && typeof tool.codexApp === "string" ? tool.codexApp : undefined;
+					return [[tool.name, codexApp]];
+				})),
 			}),
 			registry: visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
@@ -543,7 +548,8 @@ export class Channel {
 			const selected = new Set<ConversationId>();
 			const ended: [ConversationId, readonly SubmissionId[]][] = [];
 			const began: [ConversationId, SubmissionId][] = [];
-			let runEnded = false;
+			const reviewed: ConversationId[] = [];
+			const endedChats: ConversationId[] = [];
 			for (const change of changes) {
 				if (change.type === "entry" && CompactionEntry.is(change.value)) {
 					log("info", "chat.compacted", { chat: change.value.conversationId, reason: change.value.data.reason });
@@ -563,6 +569,7 @@ export class Channel {
 				}
 				if (change.record.kind === BuildsDoc.definition.kind) {
 					const woken = channel.#builds.observe(change.value as BuildsState | null);
+					channel.#publishPlans();
 					if (options.resume !== false && woken.length) void Promise.resolve().then(() => channel.#builds.resume(woken));
 					continue;
 				}
@@ -594,13 +601,16 @@ export class Channel {
 					if (scope.kind === "conversation") approvals.changed(harness, scope.conversationId, change.value as ApprovalRequestsState | null);
 					continue;
 				}
+				if (change.record.kind === ReviewCardsDoc.definition.kind && change.record.scope.kind === "conversation") {
+					reviewed.push(change.record.scope.conversationId);
+				}
 				if (change.record.kind !== LiveDoc.definition.kind) continue;
 				const { scope } = change.record;
 				if (scope.kind !== "conversation") continue;
 				const { run } = (change.value || {}) as LiveState;
 				const inputs = channel.#runs.get(scope.conversationId);
 				if (inputs && inputs[0] !== run?.inputs[0]) {
-					runEnded = true;
+					endedChats.push(scope.conversationId);
 					if (!run || channel.#builds.agent(scope.conversationId)) ended.push([scope.conversationId, inputs]);
 				}
 				if (run) {
@@ -617,7 +627,9 @@ export class Channel {
 				&& !(change.value as LiveState | null)?.run)) {
 				channel.#schedulePlanReconcile();
 			}
-			if (runEnded) void channel.#builds.replyToMentions();
+			if (endedChats.length) void channel.#builds.replyToMentions();
+			if (reviewed.length) void channel.#builds.refreshReviews(reviewed)
+				.catch(error => log("error", "build.review.failed", failure(error)));
 			// Ending a run settles its inputs in the same commit, in no particular change order.
 			for (const [chat, inputs] of ended) {
 				const task = channel.#ended(chat, inputs, changes);
@@ -631,6 +643,8 @@ export class Channel {
 			channel.#publishBusy();
 			if (changes.some((change) => change.type === "entry")) channel.#activity();
 		});
+		await channel.#builds.refreshReviews();
+		channel.#publishPlans();
 		if (options.relocate) {
 			await harness.commit(async (tx) => {
 				let cursor: Cursor | undefined;
@@ -861,6 +875,11 @@ export class Channel {
 				return this.#stopChat(conversation, this.#runs.has(conversation.id)
 					? { by: request.author, at: Date.now() } : undefined);
 			}
+			case "build-merge":
+				this.#author(request.author);
+				if (room.isAgent(request.author)) throw new Error("Only a person can merge a plan.");
+				await this.#mayInvoke(request.author);
+				return this.#builds.mergePull(request);
 			case "build-stop":
 				this.#author(request.author);
 				if (room.isAgent(request.author)) throw new Error("Only a person can stop the plan's agents.");
@@ -1624,6 +1643,11 @@ export class Channel {
 		return this.#harness.commit(tx => this.#modelSettings.select(tx, conversation.id, request), context);
 	}
 
+	#publishPlans() {
+		try { this.#options.onPlans?.(this.#builds.summary()); }
+		catch (error) { this.#log("error", "build.summary.failed", failure(error)); }
+	}
+
 	#canInvoke(author: string, shared: boolean): boolean {
 		// Hosts rewrite every client's author, so an agent author is another channel's agent on this
 		// host, already running as the owner's user. Sharing gates teammates, not those handoffs.
@@ -2073,6 +2097,8 @@ export class Channel {
 	async #watch(request: Extract<Request, { op: "watch" }>, send: Send) {
 		const conversation = await this.#conversation(request.chat);
 		const stream = await watchEvents(this.#harness, conversation.id, context);
+		const entries = stream.snapshot.entries;
+		const start = request.turns === undefined ? 0 : replayStart(entries, request.turns);
 		const observedChats = new Set<ConversationId>([conversation.id]);
 		type SystemNotice = ReviewNotice | BuildNotice | PlanNotice;
 		type NoticeIndex = {
@@ -2167,7 +2193,7 @@ export class Channel {
 				return [system ? { ...message, system } : message];
 			});
 		};
-		await loadNotices([conversation.id, ...sourceChats(stream.snapshot.entries)]).catch(async error => { await stopNotices(); await stream.stop(); throw error; });
+		await loadNotices([conversation.id, ...sourceChats(entries)]).catch(async error => { await stopNotices(); await stream.stop(); throw error; });
 		const tools = request.progress ? progress(conversation.id, send) : undefined;
 		const harness = this.#harness;
 		let reviews: DocumentWatch<{ cards: Record<string, ReviewCard> }> | undefined;
@@ -2281,10 +2307,12 @@ export class Channel {
 		};
 		// An edit follows its message, so replay folds the newest one in and sends no earlier text.
 		const edits = new Map<number, { text: string; at: number }>();
-		for (const entry of stream.snapshot.entries) {
+		for (const entry of entries) {
 			if (EditEntry.is(entry)) edits.set(entry.data.target, entry.data);
 		}
+		const replayedCalls = request.turns !== undefined && request.captions ? new Set<string>() : undefined;
 		const replay = (event: Event) => {
+			if (event.kind === "tool") replayedCalls?.add(event.call);
 			if (event.kind === "edited") return;
 			if (event.kind !== "message") return forward(event);
 			const edited = edits.get(event.entry);
@@ -2299,7 +2327,7 @@ export class Channel {
 		});
 		void view?.closed.then(() => stream.stop());
 		send(this.#event(conversation.id));
-		for (const entry of stream.snapshot.entries) for (const event of events(entry)) replay(event);
+		for (let i = start; i < entries.length; i++) for (const event of events(entries[i]!)) replay(event);
 		// A commit while the document was read has already sent its newer state.
 		if (actions && !listener.reacted && Object.keys(messages?.reactions || {}).length) {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
@@ -2307,9 +2335,11 @@ export class Channel {
 		if (request.captions) {
 			const captions = await this.#harness.snapshot(CaptionsDoc, conversation.id, context);
 			for (const { calls, text } of Object.values(captions?.groups || {})) {
+				if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 				send({ kind: "caption", chat: conversation.id, calls, text });
 			}
 			for (const { calls, text } of Object.values(captions?.recaps || {})) {
+				if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 				send({ kind: "recap", chat: conversation.id, calls, text });
 			}
 		}
@@ -2335,7 +2365,7 @@ export class Channel {
 				await queueChanged();
 			});
 		}
-		send({ kind: "live", chat: conversation.id });
+		send({ kind: "live", chat: conversation.id, ...(start > 0 ? { older: true } : {}) });
 		stream.start(async (batch) => {
 			const chats = new Set<ConversationId>();
 			for (const event of batch) {
@@ -2361,6 +2391,15 @@ export class Channel {
 			},
 		};
 	}
+}
+
+/** Where a replay of the newest `turns` turns starts: at that turn, or inside it at 50 entries a turn, as T3 Code bounds a long turn. */
+function replayStart(entries: readonly EntryRecord[], turns: number): number {
+	const cap = Math.max(0, entries.length - turns * 50);
+	for (let i = entries.length - 1; i >= cap; i--) {
+		if (room.human(entries[i]!) && --turns === 0) return i;
+	}
+	return cap;
 }
 
 function usage(state: Readonly<UsageState> | undefined): Usage {

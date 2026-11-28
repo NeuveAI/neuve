@@ -2,7 +2,7 @@ import { TurnRetryStatusSchema } from "@neuve/records-schema/turn-recovery";
 import { ApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import { z } from "zod";
 
-import { RefusalReasonSchema, ReviewRangeSchema, ReviewStatusSchema } from "./review-protocol";
+import { RefusalReasonSchema, ReviewRangeSchema, ReviewStateSchema, ReviewStatusSchema } from "./review-protocol";
 import type { ReviewCard } from "./review-cards";
 
 import { EffortSchema } from "./effort";
@@ -118,7 +118,7 @@ const AgentFailureSchema = z.object({
 	attempts: z.int().positive(),
 }) satisfies z.ZodType<AgentFailure>;
 
-export const BuildSchema = z.object({
+const BuildSchema = z.object({
 	id: text,
 	chat: id,
 	plan: z.object({ id: text, hash: text, title: text, call: text }),
@@ -142,6 +142,12 @@ export const BuildSchema = z.object({
 		caption: text.optional(),
 		failure: AgentFailureSchema.optional(),
 	})),
+	branch: text.optional(),
+	review: z.object({
+		chat: id, review: text, phase: z.union([ReviewStateSchema, z.literal("connection_lost")]),
+		head: text, humanRequired: z.int().nonnegative().optional(), desk: text.optional(),
+	}).optional(),
+	merged: z.object({ number: z.int().positive(), at: z.number() }).optional(),
 }) satisfies z.ZodType<Build>;
 
 const workMessage = z.object({ build: text, from: id, to: id, at: z.number(), text });
@@ -244,7 +250,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		summary: text,
 		revision: id,
 	}),
-	z.object({ kind: z.literal("live"), ...base }),
+	z.object({ kind: z.literal("live"), ...base, older: z.literal(true).optional() }),
 	z.object({ kind: z.literal("typing"), ...base, author: text }),
 	z.object({ kind: z.literal("approval-requests"), ...base, requests: z.array(ApprovalRequestSchema) }),
 	z.object({ kind: z.literal("turn-retry-status"), ...base, status: TurnRetryStatusSchema.optional() }),

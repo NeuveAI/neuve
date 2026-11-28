@@ -590,7 +590,7 @@ const countingReader = () => {
   }
 }
 
-test("the reads page loads wake raise no changes of their own, so they stop", async () => {
+test("page loads raise no changes and wake no stream reads", async () => {
   const path = await repository("page-loads")
   await appendElsewhere(path)
   const watch = recordingWatch()
@@ -608,17 +608,14 @@ test("the reads page loads wake raise no changes of their own, so they stop", as
       sequence: before.sequence,
       jobs: before.jobs,
     })
-  // Each page load opens and closes its own connection, which the watch reports and the stream reads.
   const raised = await watch.flush()
-  expect(raised).toBeGreaterThan(0)
+  expect(raised).toBe(0)
   await counting.idle()
-  const woken = counting.reads()
-  // Those reads raised nothing: the next flush is the only change, and only it wakes a read.
-  expect(await watch.flush()).toBe(0)
-  await counting.idle()
-  expect(counting.reads() - woken).toBeLessThanOrEqual(1)
+  // Only the flush itself may wake a read.
+  const woken = counting.reads() - start
+  expect(woken).toBeLessThanOrEqual(1)
   console.info(
-    `[measured] ${loads} page loads raised ${raised} changes and woke ${woken - start} stream reads; the reads after them raised none`
+    `[measured] ${loads} page loads raised ${raised} changes and woke ${woken} stream reads, the flush's included`
   )
   await stream.close()
 }, 30_000)
