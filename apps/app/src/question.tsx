@@ -9,27 +9,27 @@ import {
 	QuestionView,
 	type QuestionViewHandle,
 } from "@ace/ui";
-import type { Answer } from "@ace/channel/protocol";
+import { type Answer, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 
 import { host } from "./host";
 import type { Tool } from "./transcript";
 
 type Args = {
-	questions: {
+	questions: readonly {
 		header: string;
 		question: string;
-		options: { label: string; description: string }[];
+		options: readonly { label: string; description: string }[];
 		multiple: boolean;
 	}[];
 };
 
 const EMPTY: QuestionDraft[string] = { mode: "choices", choice: null, options: {}, custom: "" };
 
-/** The newest `question` call still waiting for its result, if the run is. */
+/** The newest call that waits on the person's answer, still without its result, if the run is. */
 export function pendingQuestion(tools: Tool[], busy: boolean): Tool | undefined {
 	if (!busy) return;
-	return tools.findLast((tool) => tool.name === "question" && !tool.result);
+	return tools.findLast((tool) => QUESTION_TOOLS.has(tool.name) && !tool.result);
 }
 
 /** Answers the agent's pending question; the first submission in the chat wins. */
@@ -44,14 +44,14 @@ export function Question({ channel, chat, call, user, mayAnswer, requester = "th
 }) {
 	const questions = useMemo<QuestionItem[]>(
 		() =>
-			(call.args as Args).questions.map((item, index) => ({
+			(call.name === PLAN_ENTER_TOOL ? PLAN_ENTER_QUESTIONS : (call.args as Args).questions).map((item, index) => ({
 				id: `q${index}`,
 				header: item.header,
 				question: item.question,
 				multiple: item.multiple,
 				options: item.options.map((option, choice) => ({ id: `o${choice}`, ...option })),
 			})),
-		[call.args],
+		[call.name, call.args],
 	);
 	const [draft, setDraft] = useState<QuestionDraft>({});
 	const [submitting, setSubmitting] = useState(false);
@@ -124,17 +124,20 @@ export function Question({ channel, chat, call, user, mayAnswer, requester = "th
 						multiple
 							? { mode: "choices", options: { ...current.options, [option]: checked } }
 							: { mode: "choices", choice: option }),
-				custom: (question) => (
-					<QuestionInput
-						label={question.header}
-						name={`question-${call.call}-${question.id}`}
-						active={entry(question.id).mode === "custom"}
-						value={entry(question.id).custom}
-						disabled={!mayAnswer || submitting}
-						onActive={() => update(question.id, () => ({ mode: "custom" }))}
-						onChange={(custom) => update(question.id, () => ({ mode: "custom", custom }))}
-					/>
-				),
+				// The switch to Plan mode takes only Yes or No; written words would have nowhere to go.
+				...(call.name === PLAN_ENTER_TOOL ? {} : {
+					custom: (question: QuestionItem) => (
+						<QuestionInput
+							label={question.header}
+							name={`question-${call.call}-${question.id}`}
+							active={entry(question.id).mode === "custom"}
+							value={entry(question.id).custom}
+							disabled={!mayAnswer || submitting}
+							onActive={() => update(question.id, () => ({ mode: "custom" }))}
+							onChange={(custom) => update(question.id, () => ({ mode: "custom", custom }))}
+						/>
+					),
+				}),
 				submit,
 			}}
 		/>
