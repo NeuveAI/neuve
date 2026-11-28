@@ -56,7 +56,8 @@ test("watch replays the requested suffix and keeps full history available to exi
 	expect(full.of("recap").map(event => event.calls)).toEqual(calls.map(call => [call]));
 });
 
-test("the replay cap keeps whole turns when possible and bounds a single long turn", async () => {
+// A longer request must always return more, or a person scrolling up past a long agent turn sees nothing load.
+test("the replay cap cuts inside a long turn, and every larger request returns more", async () => {
 	const replies = Array.from({ length: 110 }, (_, i) => `Reply ${i + 1}`);
 	const channel = await seed({ items: [message("Long turn"), ...replies.map(reply)] });
 	const recent = await channel.watch({ op: "watch", turns: 1 });
@@ -67,10 +68,14 @@ test("the replay cap keeps whole turns when possible and bounds a single long tu
 	const { submission } = await channel.request<{ submission: number }>({ op: "say", author: OWNER, text: "Next turn" });
 	await channel.request({ op: "wait", submission });
 	const expanded = await channel.watch({ op: "watch", turns: 2 });
+	const whole = await channel.watch({ op: "watch", turns: 3 });
 	await expanded.stop();
+	await whole.stop();
 	expect(expanded.of("live")).toEqual([{ kind: "live", chat: 1, older: true }]);
 	expect(expanded.of("message").map(event => event.text)).toEqual(["Next turn"]);
-	expect(expanded.of("reply")).toEqual([]);
+	expect(expanded.of("reply").map(event => event.text)).toEqual(replies.slice(11));
+	expect(whole.of("live")).toEqual([{ kind: "live", chat: 1 }]);
+	expect(whole.of("message").map(event => event.text)).toEqual(["Long turn", "Next turn"]);
 });
 
 test("a replayed message shows its latest edit even with actions disabled", async () => {

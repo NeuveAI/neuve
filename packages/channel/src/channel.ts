@@ -2274,16 +2274,13 @@ export class Channel {
 	}
 }
 
+/** Where a replay of the newest `turns` turns starts: at that turn, or inside it at 50 entries a turn, as T3 Code bounds a long turn. */
 function replayStart(entries: readonly EntryRecord[], turns: number): number {
-	// T3 Code budgets 500 entries for 10 turns.
 	const cap = Math.max(0, entries.length - turns * 50);
-	let firstTurn: number | undefined;
 	for (let i = entries.length - 1; i >= cap; i--) {
-		if (!room.human(entries[i]!)) continue;
-		firstTurn = i;
-		if (--turns === 0) return i;
+		if (room.human(entries[i]!) && --turns === 0) return i;
 	}
-	return cap > 0 ? firstTurn ?? cap : 0;
+	return cap;
 }
 
 function usage(state: Readonly<UsageState> | undefined): Usage {
