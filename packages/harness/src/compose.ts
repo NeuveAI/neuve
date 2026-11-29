@@ -23,7 +23,10 @@ import {
   type ManifestHunk,
   type RangeManifest,
 } from "./manifest.ts";
-import { assessResponsibilityAllocation } from "@neuve/review-rules";
+import {
+  assessResponsibilityAllocation,
+  pathOfSide,
+} from "@neuve/review-rules";
 import { laneOf } from "./lane-rule.ts";
 import { proximityUnits, UNIT_GAP_LINES } from "./units.ts";
 import {
@@ -183,10 +186,7 @@ const ownedRangesOf = (hunk: ManifestHunk): ConfirmedUnit["ownedRanges"] => {
     .map((range) => ({
       kind: "lines" as const,
       hunkId: hunk.hunkId,
-      path:
-        range.side === "old"
-          ? (hunk.oldPath ?? hunk.path)
-          : (hunk.newPath ?? hunk.path),
+      path: pathOfSide(hunk, range.side),
       side: range.side,
       startLine: range.startLine,
       endLine: range.startLine + range.lineCount - 1,
@@ -336,10 +336,7 @@ const sectionOwnership = (
         {
           kind: "lines" as const,
           hunkId: range.hunkId,
-          path:
-            range.side === "old"
-              ? (hunk.oldPath ?? hunk.path)
-              : (hunk.newPath ?? hunk.path),
+          path: pathOfSide(hunk, range.side),
           side: range.side,
           startLine: range.startLine,
           endLine: range.startLine + range.lineCount - 1,

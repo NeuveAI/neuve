@@ -1,3 +1,4 @@
+import { textLines } from "@neuve/review-rules/comment-anchor"
 import {
   DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
   hydratePartialDiff,
@@ -129,7 +130,7 @@ export function displayRows(
 ): Array<DisplayRow> {
   const cached = displayRowsCache.get(fileDiff)
   if (cached) return cached
-  const newText = file.newContents.split("\n")
+  const newText = textLines(file.newContents)
   if (newText.at(-1) === "") newText.pop()
   const rows: Array<DisplayRow> = []
   let oldLine = 1

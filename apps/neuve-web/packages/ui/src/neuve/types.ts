@@ -388,6 +388,8 @@ export interface DiffResponsibility {
 
 export interface DiffFile {
   path: string
+  /** A renamed file's path before the change, which its removed lines are anchored under. */
+  oldPath?: string
   responsibility?: DiffResponsibility
   /** Exact reviewed hunks; full contents must not add other changes to this scope. */
   patch?: string

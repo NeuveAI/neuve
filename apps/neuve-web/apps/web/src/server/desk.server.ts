@@ -177,19 +177,27 @@ const newestOf = (cycleId: string) =>
     return batchId === undefined ? {} : { batchId }
   })
 
-/**
- * The files whose hunks a load counts: those the batch's human-required
- * units own lines in, the units the overview and the rail list with a count.
- */
+/** The files a batch's units own lines in. */
 const listedPaths = (
   units: ReadonlyArray<Standing["packet"]["batches"][number]["units"][number]>
-) => [
-  ...new Set(
-    units
-      .filter((unit) => laneOf(unit) === "human-required")
-      .flatMap((unit) => unitReads(unit).paths)
-  ),
-]
+) => [...new Set(units.flatMap((unit) => unitReads(unit).paths))]
+
+/**
+ * Git's hunks of a batch's units' files. Without them the counts fall back to
+ * the paths each unit owns lines in; the page still opens, and the server log
+ * says why.
+ */
+const listedHunks = (
+  at: string,
+  range: ReviewRange,
+  units: Parameters<typeof listedPaths>[0]
+) =>
+  Effect.runPromise(hunksFor(at, range, listedPaths(units))).catch(
+    (error: unknown) => {
+      console.warn("the page could not read git's hunks", error)
+      return undefined
+    }
+  )
 
 /** The newest cycle's standing packet: what `/` opens. */
 const newest = Effect.flatMap(PublishedPackets.newestPacketCycle, standing)
@@ -321,7 +329,7 @@ export const replacedBatchSuccessor = (batchId: string) =>
 export const overviewOf = (
   read: OverviewRead,
   repo: string,
-  /** Git's hunks of the batch's listed units' files (`listedPaths`), when the load read them. */
+  /** Git's hunks of the batch's units' files (`listedHunks`), when the load read them. */
   hunks?: HunkHeaders
 ) => ({
   ...overviewData(
@@ -384,14 +392,7 @@ export async function overviewLoad(
       return read.successor
         ? { ...NO_BATCH, successor: read.successor }
         : NO_BATCH
-    // Without git's hunks the counts fall back to the files each unit owns
-    // lines in; the page still opens, and the server log says why.
-    const hunks = await Effect.runPromise(
-      hunksFor(at, read.found.range, listedPaths(read.batch.units))
-    ).catch((error: unknown) => {
-      console.warn("the overview could not read git's hunks", error)
-      return undefined
-    })
+    const hunks = await listedHunks(at, read.found.range, read.batch.units)
     return {
       status: "ready",
       data: overviewOf(read, await repositoryName(at), hunks),

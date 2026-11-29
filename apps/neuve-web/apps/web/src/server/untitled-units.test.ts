@@ -65,7 +65,10 @@ const unit = (
   citations: CITATIONS,
 })
 
-const suggested = (units: ReadonlyArray<ReturnType<typeof unit>>) => {
+const suggested = (
+  units: ReadonlyArray<ReturnType<typeof unit>>,
+  hunks?: PacketContext["hunks"]
+) => {
   const batch = {
     local: "b1",
     batchId: "01JZ0000000000000000000B01",
@@ -84,6 +87,7 @@ const suggested = (units: ReadonlyArray<ReturnType<typeof unit>>) => {
     },
     packet: { batches: [batch], gaps: [], undecoded: [] },
     batch,
+    hunks,
   } as unknown as PacketContext)
   return context.elsewhere.find((lane) => lane.lane === "human-suggested")
     ?.units
@@ -122,6 +126,25 @@ test("an unassessed unit is named by its files and owned spans, in order", () =>
       },
       { path: "apps/web/public/logo.png", lines: [] },
     ],
+  })
+})
+
+test("a renamed file is named once, under its new path", () => {
+  const renamed = { oldPath: "src/old.ts", newPath: "src/new.ts", hunks: [] }
+  const [row] = suggested(
+    [
+      unit("b1.u5", CODE_TITLE, {
+        assessed: false,
+        ownedRanges: [
+          lines("src/old.ts", "old", 3, 3),
+          lines("src/new.ts", "new", 4, 4),
+        ],
+      }),
+    ],
+    { "src/old.ts": renamed, "src/new.ts": renamed }
+  )!
+  expect(row.untitled).toEqual({
+    files: [{ path: "src/new.ts", lines: [{ start: 4, end: 4 }] }],
   })
 })
 

@@ -62,6 +62,7 @@ export const Prose: Story = {
   play: async ({ canvas }) => {
     await visible(canvas.getByText(prose.delivery!.explained!.after))
     await expect(canvas.getByText("Before")).toBeVisible()
+    await expect(canvas.getByText("After")).toBeVisible()
     await expect(canvas.getAllByRole("term")).toHaveLength(3)
     await expect(
       canvas.queryByRole("region", { name: "How it changes" })

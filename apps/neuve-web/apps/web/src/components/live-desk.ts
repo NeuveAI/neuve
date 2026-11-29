@@ -9,7 +9,7 @@ import type {
 } from "@workspace/ui/neuve/review-desk/atoms"
 import type { ReviewDeskData } from "@workspace/ui/neuve/types"
 
-import { markerLines } from "./marker-lines"
+import { linesAnchor, markerLines } from "./marker-lines"
 
 import {
   sendDecision,
@@ -59,12 +59,12 @@ export function useLiveDeskSinks(
           unitId: input.unitId,
           revision: input.revision,
           body: input.body,
-          anchor: {
-            path: input.anchor.filePath,
-            side: range.side === "deletions" ? "old" : "new",
-            startLine: Math.min(range.start, range.end),
-            endLine: Math.max(range.start, range.end),
-          },
+          anchor: linesAnchor(
+            data?.files.find((file) => file.path === input.anchor.filePath) ?? {
+              path: input.anchor.filePath,
+            },
+            range
+          ),
           shown: input.anchor,
         },
       })

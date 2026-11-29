@@ -369,6 +369,7 @@ export const MixedSectionVerdicts: Story = {
       atFacts[1],
       "locate in records.server.ts: 2 lines added and 1 removed."
     )
+    await expect(within(atFacts[1]!).queryByRole("listitem")).toBeNull()
     // At Guided, the unit's suggestion the harness wrote: its mark in
     // the card, and its words only on the rows, said once.
     await chooseStop(canvasElement, "guided")
@@ -536,6 +537,9 @@ export const ExplainedPerSection: Story = {
       const said = canvas.getByText(after)
       await visible(said)
       await expect(rows[i]).toContainElement(said)
+      const { before } =
+        briefedPerSectionDeskFixture.unit.sections![i]!.explained!
+      await expect(within(rows[i]!).getByText(before)).toBeVisible()
     }
     await expect(termsShown(canvasElement)).toEqual([
       "sharedWork",
