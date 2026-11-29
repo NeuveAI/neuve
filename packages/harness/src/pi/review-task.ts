@@ -27,6 +27,7 @@ import { enqueueTelemetry, type RunLog } from "../run-log.ts";
 import type { ReviewRunInput } from "./contracts.ts";
 import { definePolicyTask as defineTask } from "./failure-policy.ts";
 import type { FrontInput, FrontResult } from "./stages/front-task.ts";
+import type { IndexInput } from "./stages/index-task.ts";
 import type {
   ReadingsPlanInput,
   ReadingsPlanResult,
@@ -137,6 +138,8 @@ type Read = Awaited<
 >;
 export interface ReviewStagesPort {
   readonly front: StartChild<FrontInput, FrontResult>;
+  /** The head tree's index, which no step waits for. */
+  readonly index?: StartChild<IndexInput, null>;
   /** The range's commits' relations, which no step waits for; given only with readings on. */
   readonly relations?: StartChild<RelationsInput, RelationsResult>;
   /**
@@ -900,6 +903,7 @@ export const reviewTask = (
           );
         const created: {
           front?: TaskId<FrontResult>;
+          index?: TaskId<null>;
           relations?: TaskId<RelationsResult>;
           headGate?: TaskId<RelationsResult>;
           plan?: TaskId<ReadingsPlanResult>;
@@ -911,8 +915,19 @@ export const reviewTask = (
               { cutoffAt: task.input.cutoffAt, precompute: facts.key },
               runtime.taskId,
             );
-            // Never waited for or read: the review owns it, so its own outcome holds as
-            // `completing` until the child ends.
+            // Neither is waited for or read: the review owns them, so its own outcome holds as
+            // `completing` until they end.
+            const index =
+              stages.index === undefined
+                ? undefined
+                : await stages.index(
+                    tx,
+                    {
+                      manifest: facts.output.manifest,
+                      cutoffAt: task.input.cutoffAt,
+                    },
+                    runtime.taskId,
+                  );
             const relations =
               stages.relations === undefined
                 ? undefined
@@ -952,6 +967,7 @@ export const reviewTask = (
                     runtime.taskId,
                   );
             created.front = front;
+            if (index !== undefined) created.index = index;
             if (relations !== undefined) created.relations = relations;
             if (headGate !== undefined) created.headGate = headGate;
             if (plan !== undefined) created.plan = plan;
@@ -974,6 +990,10 @@ export const reviewTask = (
         inputs(runtime, created.front, "front", {
           precompute: `computation:${facts.key}`,
         });
+        if (created.index !== undefined)
+          inputs(runtime, created.index, "index", {
+            manifest: `computation:${facts.output.manifest}`,
+          });
         if (created.relations !== undefined)
           inputs(runtime, created.relations, "relations", {
             manifest: `computation:${facts.output.manifest}`,

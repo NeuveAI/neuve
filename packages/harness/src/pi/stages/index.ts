@@ -24,6 +24,7 @@ import {
 } from "../../pipeline.ts";
 import type { AgentStepCheckpoint } from "./agent-step.ts";
 import { frontTask } from "./front-task.ts";
+import { indexTask } from "./index-task.ts";
 import { retiredLeadsTask } from "./retired-leads-task.ts";
 import { readingsStages } from "./readings-plan-task.ts";
 import { headGateOf, relationsTask } from "./relations-task.ts";
@@ -43,6 +44,7 @@ export { stageRunner } from "./services.ts";
 export type { PublishInput } from "../review-task.ts";
 
 export interface ReviewStages extends Omit<ReviewStagesPort, "front"> {
+  readonly index: NonNullable<ReviewStagesPort["index"]>;
   readonly extension: Extension;
   readonly coverage: NonNullable<ReviewStagesPort["coverage"]>;
   readonly front: ReturnType<typeof frontTask>;
@@ -62,6 +64,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
     prepare: bound.prepare,
   });
   const front = frontTask(services, run, agentStep);
+  const index = indexTask(services);
   // Registered always, like the plan task; the review starts it only with readings on.
   const relations = relationsTask(services);
   // Registered whatever this run's configuration says, so a stored checkpoint that holds readings
@@ -85,6 +88,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
         agentStep,
         front,
         retiredLeadsTask,
+        index,
         relations,
         reading,
         briefing,
@@ -101,6 +105,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
           headGate: headGateOf(relations, ctx),
         }),
     front,
+    index: childOf(index),
     restore,
     fill: async (input, reader, context, signal) =>
       services.run(

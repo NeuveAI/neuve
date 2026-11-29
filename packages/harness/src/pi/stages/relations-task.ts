@@ -32,7 +32,8 @@ import type { StageServices } from "./services.ts";
 /**
  * The relations of the range's base and head commits (`relations-index.ts`), started as early as the
  * range is known, as work the review starts and no review step waits for. Its owner is the review
- * task: it creates this task in the commit that creates the front task, and only when the run's frozen configuration has the readings setting (`pi/stages/index.ts`).
+ * task: it creates this task in the commit that creates the front task, beside the index task,
+ * and only when the run's frozen configuration has the readings setting (`pi/stages/index.ts`).
  *
  * - **Keys.** Each side is `relationsComputation`'s one stored index per commit, engine and recipe
  *   (`relationsSpec`). This task is a subscriber like any other caller: a consumer's
@@ -41,9 +42,10 @@ import type { StageServices } from "./services.ts";
  * - **The commits.** Head is the manifest's `headOid`. The base is its `mergeBase`: the range's diff is
  *   taken against it (`diffTrees(repository, merge, headOid)` in `manifest.ts`), so a section's `old`
  *   ranges are lines of the merge base, and the slices join them to the base index.
- * - **The head index first.** This task starts the head tree's index (`indexOf`, the shared build
- * the `uses` and `defs` lookups wait on), with or without a Graph engine, and starts its reads only
- * once it has ended, ready or failed, so a cold read's engine is not started while that build runs.
+ * - **The head index first.** The index task (`index-task.ts`) builds the head tree's index. This
+ * task subscribes to that same shared build (`indexOf`) and starts its reads only once it has
+ * ended, ready or failed, so a cold read's engine is not started while that build runs. Without the
+ * index task (some tests) this call starts the build.
  * - **Nobody waits on it.** The engine runs in Graph's slot (`withGraphSlot`) at the class of a read
  *   no round waits on: this task never counts as waiting. A consumer's `relationsRound` that joins
  *   the read makes it waited on for the length of its own bounded wait (`relationsRound`'s count).
@@ -344,16 +346,13 @@ export const relationsWork = (
       });
     };
     if (!("sha256" in source.key)) {
-      // No engine: nothing to wait for and no read to start.
+      // No engine: nothing to wait for and nothing to start.
       for (const { side, commit, key } of progress.planned)
         record(side, { commit, key, outcome: "graph-unavailable", wallMs: 0 });
-      // The head index is still built for the `uses` and `defs` lookups; the gate never waits on it.
-      if (!headGate)
-        yield* Effect.exit(indexOf(ctx.repository, headTree, source));
       return;
     }
-    // The head index's shared build, ready or failed: the same run the `uses` and `defs` lookups
-    // wait on.
+    // The head index's shared build, ready or failed: the same run the index task and the `uses`
+    // and `defs` lookups wait on.
     yield* Effect.exit(indexOf(ctx.repository, headTree, source));
     const graphDirectory = relationsGraphDirectory(ctx.location);
     for (const { side, commit, key } of progress.planned) {

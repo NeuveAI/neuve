@@ -1292,13 +1292,12 @@ export const readingStep = async (
   const manifest = await readManifest(ctx, run, params.manifest, signal);
   // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
   // two kinds of run never reuse each other's answers.
-  const keyedSearch = <O, S>(step: AgentStep<O, S>): AgentStep<O, S> =>
-    ctx.config.hybridSearch === undefined
-      ? step
-      : {
-          ...step,
-          inputs: { ...step.inputs, search: ctx.config.hybridSearch.rows },
-        };
+  // Two returns, not one conditional, so the reader registry's audit follows the step's schema.
+  const keyedSearch = <O, S>(step: AgentStep<O, S>): AgentStep<O, S> => {
+    if (ctx.config.hybridSearch === undefined) return step;
+    const inputs = { ...step.inputs, search: ctx.config.hybridSearch.rows };
+    return { ...step, inputs };
+  };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,

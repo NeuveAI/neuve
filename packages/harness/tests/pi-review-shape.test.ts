@@ -198,8 +198,8 @@ test("reaching C before front uses code fallbacks and still records the inline f
   await coverage(result, true);
 }, 60_000);
 
-// The relations task builds the head tree's index, which the lookups wait on. Release it at Map,
-// since the later readings can need it. A Frame or Map that waited for it would never be sent, and
+// The review builds the head tree's index, which the lookups wait on, with or without a Graph
+// engine. Release it at Map, since the later readings can need it. A Frame or Map that waited for it would never be sent, and
 // a review that never started it would leave every first lookup cold.
 test("Frame and Map are sent while the head tree's index is held, and the review builds it", async () => {
   let releaseIndex = () => {};
@@ -247,6 +247,9 @@ test("Frame and Map are sent while the head tree's index is held, and the review
   expect(chunksEntered).toBeGreaterThan(0);
   expect(chunksDone).toBeGreaterThan(0);
   expect(result.tasks.map((t) => t.kind)).not.toContain("neuve.leads");
+  expect(
+    result.tasks.find((t) => t.kind === "neuve.index")?.state,
+  ).toMatchObject({ status: "terminal", outcome: { status: "completed" } });
   await coverage(result);
 }, 60_000);
 
