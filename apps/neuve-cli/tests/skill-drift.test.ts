@@ -9,7 +9,7 @@
 // longer name such as `neuve/bin` or `neuve-graph`) starts an invocation. Its leading lowercase words
 // are the command (`review show`), and every `--flag` after them, up to a shell separator, is a flag.
 // The command must have a usage entry in the help of `neuve --help`, `neuve <command> --help` or, for
-// the two commands whose help is their own, `neuve setup hooks|stack --help`, and each flag must
+// the command whose help is its own, `neuve setup hooks --help`, and each flag must
 // appear in that entry. A command named alone, with no flags, may instead be a family whose entries
 // are its subcommands (`neuve hybrid` for `neuve hybrid prepare`). `--help` needs only the help to
 // exist. A flag shown alone in inline code (`--stdin`) belongs to the command shown in the same
@@ -41,7 +41,7 @@ import {
 const TEMPLATE = resolve(import.meta.dir, "../skills/neuve");
 
 /** Commands whose `--help` is their own and runs nothing: `neuve <first> <second> --help`. */
-const OWN_HELP = new Set(["setup hooks", "setup stack"]);
+const OWN_HELP = new Set(["setup hooks"]);
 
 export type Invocation = Readonly<{
   file: string;
@@ -340,7 +340,7 @@ describe("the extractor", () => {
     const markdown = [
       "Run `neuve proof record <range>` with `--stdin`, or `--file <path>`.",
       "",
-      "- Unless given `--no-stack`, `neuve setup hooks` runs `neuve setup stack`.",
+      "- Unless given `--dry-run`, `neuve setup hooks` changes your files.",
       "- `--kind` is one of `test-run` or `log`.",
       "| `neuve review show` | `--json` |",
     ].join("\n");
@@ -351,7 +351,7 @@ describe("the extractor", () => {
     ).toEqual([
       ["proof record", "--stdin"],
       ["proof record", "--file"],
-      ["setup hooks", "--no-stack"],
+      ["setup hooks", "--dry-run"],
       ["orphan", "--kind"],
       ["review show", "--json"],
     ]);
@@ -385,7 +385,7 @@ describe("the link check", () => {
     ]);
     expect(
       links.map((target) =>
-        leavesSkill(TEMPLATE, "references/stack.md", target),
+        leavesSkill(TEMPLATE, "references/setup.md", target),
       ),
     ).toEqual([
       undefined,
@@ -404,7 +404,7 @@ describe("the link check", () => {
 });
 
 describe("the skill text", () => {
-  test("has its frontmatter, the version placeholder, and the twelve references it names", async () => {
+  test("has its frontmatter, the version placeholder, and the eleven references it names", async () => {
     const files = await skillFiles();
     const entry = files.find((file) => file.file === "SKILL.md")!.text;
     expect(entry).toMatch(/^---\nname: neuve\ndescription: >\n/);
@@ -424,7 +424,6 @@ describe("the skill text", () => {
       "references/review-independence.md",
       "references/review-verification.md",
       "references/setup.md",
-      "references/stack.md",
     ]);
     for (const reference of references) {
       expect(entry).toContain(`](${reference})`);
@@ -535,7 +534,6 @@ describe("every command the skill shows exists in the CLI's help", () => {
       "references/review-independence.md",
       "references/review-verification.md",
       "references/setup.md",
-      "references/stack.md",
     ])
       expect({
         file,

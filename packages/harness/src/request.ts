@@ -1,4 +1,3 @@
-import { captureOutlineSource } from "./graph-outline.ts";
 import { readData } from "@neuve/records-core";
 import { Clock, type Duration, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -53,8 +52,6 @@ import {
   routeByName,
   type RouteConfig,
 } from "./route.ts";
-import { stackToolsConfig } from "./stack/frozen-state.ts";
-import type { StackToolsConfig } from "./stack/settings.ts";
 import {
   resolveSearch,
   type LeadsChoice,
@@ -343,8 +340,6 @@ export type ReviewOptions = {
    * keyword leads, or hybrid leads read stored. Ignored when `search` is given.
    */
   readonly leads?: LeadsChoice | undefined;
-  /** The stack tools the run is frozen with; from the user's settings (`stack.tools`) when absent. */
-  readonly stack?: StackToolsConfig | undefined;
   /**
    * Responsibility sections the run is frozen with; from the user's settings
    * (`review.responsibilitySections`, on unless false) when absent.
@@ -352,8 +347,8 @@ export type ReviewOptions = {
   readonly sections?: SectionsConfig | undefined;
   /**
    * The run's lifetime; from the user's settings (`review.deadline`) when not given, and 10 minutes
-   * when those name none or it is given as undefined. Read here, as the stack settings are, so the
-   * CLI and the desk freeze the same one.
+   * when those name none or it is given as undefined. Read here so the CLI and the desk
+   * freeze the same one.
    */
   readonly deadline?: Duration.Duration | undefined;
   /** The section readings; from the user's settings (`readingsConfig`) when absent. */
@@ -367,7 +362,6 @@ export const prepareReviewConfig = (
     | "location"
     | "search"
     | "leads"
-    | "stack"
     | "sections"
     | "deadline"
     | "stub"
@@ -390,15 +384,6 @@ export const prepareReviewConfig = (
           ({ search: tools, leads }) => ({ tools, leads }),
         );
       }));
-    // The stack tools: frozen into the config only when the user's settings turn them
-    // on, so a run with them off keeps its key.
-    const stack =
-      "stack" in options
-        ? options.stack
-        : stackToolsConfig(
-            yield* Effect.sync(() => readSettings()),
-            captureOutlineSource(),
-          );
     const deadline =
       "deadline" in options
         ? options.deadline
@@ -423,7 +408,6 @@ export const prepareReviewConfig = (
         options.stub,
         options.route,
         search,
-        stack,
         deadline,
         sections,
         readings,

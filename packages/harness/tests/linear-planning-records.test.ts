@@ -90,7 +90,6 @@ test("native reopened selection is admitted before opening, fetched into Records
           range: `${base}..${head}`,
           requester: { _tag: "Unresolved" as const },
           search: {},
-          stack: undefined,
           deadline: undefined,
           scopeIntegrations: integrations,
         };

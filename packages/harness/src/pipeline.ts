@@ -95,7 +95,6 @@ import {
 } from "./receipt.ts";
 import type { RunLog } from "./run-log.ts";
 import { RECORDS, defineTool, type ToolSpec } from "./toolkit.ts";
-import { type StackRun } from "./stack/tools.ts";
 
 /** Shared Records computations and telemetry for the native review tasks. */
 
@@ -874,8 +873,6 @@ export interface RangeView {
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly commits: ReadonlyArray<CommitText>;
   readonly byPath: ReadonlyMap<string, ReadonlyArray<string>>;
-  /** The stack tools' store and the cycle's frozen stack state: only while they are on. */
-  readonly stack?: StackRun | undefined;
   /**
    * The key of the snapshot this run refreshed because an external source changed: an
    * input of Frame only then, so it and what follows rerun while other runs keep their keys.
@@ -910,7 +907,6 @@ export const lookupContext = (
   handles: new HandleRegistry(),
   ...(placement === undefined ? {} : { placement }),
   search: ctx.config.search,
-  ...(view.stack === undefined ? {} : { stack: view.stack }),
 });
 
 const fmt = (value: number | null | undefined) =>

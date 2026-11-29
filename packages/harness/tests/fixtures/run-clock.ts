@@ -247,7 +247,6 @@ const observed = await Effect.runPromise(
         deadline: undefined,
         stub: { turnLimit: 1 },
         search: {},
-        stack: undefined,
       });
       const queue = yield* JobQueue.JobQueue;
       const claimA = Option.getOrThrow(

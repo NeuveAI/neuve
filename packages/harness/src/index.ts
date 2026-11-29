@@ -23,4 +23,3 @@ export * as Scope from "./scope.ts";
 export * as SearchIndex from "./search-index.ts";
 export * as Chunker from "./chunker.ts";
 export * as StageView from "./stage-view.ts";
-export * as Stack from "./stack/index.ts";

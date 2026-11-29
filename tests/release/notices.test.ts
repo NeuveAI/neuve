@@ -292,7 +292,6 @@ test("each stored npm text is the one fetched upstream and carries its whole lic
     ["@earendil-works/chord@1.0.0", "MIT"],
     ["@earendil-works/pi-ai@1.0.0", "MIT"],
     ["@earendil-works/pi-durable@1.0.0", "MIT"],
-    ["@sigstore/verify@4.1.2", "Apache-2.0"],
     ["standardwebhooks@1.1.1", "MIT"],
   ] as const) {
     const source = JSON.parse(

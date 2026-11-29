@@ -1,6 +1,6 @@
 import { killChildrenOf, monitorParent } from "./parent-guard.ts";
 
-/** Stack fetches get five seconds to stop their detached groups after their parent receives TERM. */
+/** How long a stopped heavy child has to stop its detached groups before it is killed. */
 export const CHILD_STOP_GRACE_MS = 6_000;
 
 /** The flag that names the spawning worker to a heavy child (`guardWorkerChild`). */

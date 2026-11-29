@@ -184,22 +184,18 @@ test("doctor names capture that isn't set up, a hook calling a program that is g
   await chmod(old, 0o755);
   const { runSetupHooks } = await import("../src/capture/setup-hooks.ts");
   expect(
-    await runSetupHooks(
-      [
-        "--repo",
-        repository,
-        "--agents",
-        "claude-code",
-        "--claude-settings",
-        join(home, ".claude/settings.json"),
-        "--codex-hooks",
-        join(home, ".codex/hooks.json"),
-        "--command",
-        old,
-        "--no-stack",
-      ],
-      { stackStore: join(root, "stack") },
-    ),
+    await runSetupHooks([
+      "--repo",
+      repository,
+      "--agents",
+      "claude-code",
+      "--claude-settings",
+      join(home, ".claude/settings.json"),
+      "--codex-hooks",
+      join(home, ".codex/hooks.json"),
+      "--command",
+      old,
+    ]),
   ).toBe(0);
   expect((await doctor(isolated)).check("capture")?.status).toBe("ok");
   await rm(join(root, "old"), { recursive: true });
@@ -259,22 +255,18 @@ test("doctor reports an agent hook file it can't read in a repository with captu
   await chmod(program, 0o755);
   const { runSetupHooks } = await import("../src/capture/setup-hooks.ts");
   const setUp = () =>
-    runSetupHooks(
-      [
-        "--repo",
-        repository,
-        "--agents",
-        "claude-code",
-        "--claude-settings",
-        settings,
-        "--codex-hooks",
-        join(home, ".codex/hooks.json"),
-        "--command",
-        program,
-        "--no-stack",
-      ],
-      { stackStore: join(root, "stack") },
-    );
+    runSetupHooks([
+      "--repo",
+      repository,
+      "--agents",
+      "claude-code",
+      "--claude-settings",
+      settings,
+      "--codex-hooks",
+      join(home, ".codex/hooks.json"),
+      "--command",
+      program,
+    ]);
   expect(await setUp()).toBe(0);
   await writeFile(settings, '{"hooks":{"Stop":{}}}');
   const { check } = await doctor(isolated);
@@ -306,22 +298,18 @@ test("doctor shows a note beside an ok capture when it can't tell what a hook ru
   await chmod(program, 0o755);
   const { runSetupHooks } = await import("../src/capture/setup-hooks.ts");
   expect(
-    await runSetupHooks(
-      [
-        "--repo",
-        repository,
-        "--agents",
-        "claude-code",
-        "--claude-settings",
-        settings,
-        "--codex-hooks",
-        join(home, ".codex/hooks.json"),
-        "--command",
-        program,
-        "--no-stack",
-      ],
-      { stackStore: join(root, "stack") },
-    ),
+    await runSetupHooks([
+      "--repo",
+      repository,
+      "--agents",
+      "claude-code",
+      "--claude-settings",
+      settings,
+      "--codex-hooks",
+      join(home, ".codex/hooks.json"),
+      "--command",
+      program,
+    ]),
   ).toBe(0);
   // The same entries, each running a bare word Neuve can't look up surely.
   const text = await Bun.file(settings).text();
@@ -489,11 +477,10 @@ test("with no usable Git, doctor, review and setup say so and leave the reposito
 });
 
 // Why: a person and an agent both type --help first; these printed an error instead.
-test("setup --help, review show --help and stack list --help print their usage and exit 0", async () => {
+test("setup --help and review show --help print their usage and exit 0", async () => {
   for (const args of [
     ["setup", "--help"],
     ["review", "show", "--help"],
-    ["stack", "list", "--help"],
   ]) {
     const child = Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
       env: { ...process.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },

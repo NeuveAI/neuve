@@ -1,4 +1,3 @@
-import { PAGE_BODY_BYTES } from "./budget.ts";
 import { createHash } from "node:crypto";
 import {
   constants,
@@ -33,7 +32,6 @@ import {
   type CycleOpenedV2,
   type Range,
 } from "@neuve/records-schema";
-import { dataBlock } from "./data-block.ts";
 import { git, resolveCommit } from "./git.ts";
 import {
   commitTexts,
@@ -241,8 +239,6 @@ export const SCOPE_FETCH_BOUND_MS = 60_000;
 
 const MAX_TICKETS = 20;
 const MAX_DOCUMENT_BYTES = 262_144;
-/** A proxied tool's page shown to an agent, in bytes: the result cap less its frame. */
-const RESULT_BYTES = PAGE_BODY_BYTES;
 
 const sha256 = (text: string | Uint8Array) =>
   createHash("sha256").update(text).digest("hex");
@@ -2159,30 +2155,6 @@ export const freezeSnapshot = (
       Effect.succeed({ frozenAt, additions: [...additions] }),
     );
   });
-
-/**
- * The first page of an integration item, as untrusted data: in a block whose tag carries the
- * SHA-256 of its content (data-block.ts), so the item's text cannot close it, as `scopeBlock` and
- * `scope_section` show scope text. The rest is read by section, never cut silently.
- */
-export const scopeItemPage = (
-  source: Pick<ScopeSource, "id" | "fetchedAt">,
-  text: string,
-  sections: string,
-) => {
-  let cut = Math.min(text.length, RESULT_BYTES);
-  while (
-    cut < text.length &&
-    Buffer.byteLength(text.slice(0, cut)) > RESULT_BYTES
-  )
-    cut = Math.floor(cut * 0.9);
-  const lastLine = text.lastIndexOf("\n", cut);
-  if (cut < text.length && lastLine > 0) cut = lastLine;
-  return {
-    text: `${dataBlock("scope", { source: source.id, fetched: source.fetchedAt }, text.slice(0, cut))}${cut < text.length ? `\n[first page of ${Buffer.byteLength(text)} bytes; read the rest by section with scope_section: ${sections}]` : ""}`,
-    paged: cut < text.length,
-  };
-};
 
 export const scopeLogFields = (snapshot: ScopeSnapshot) => ({
   ...(snapshot.branchTipOid === undefined

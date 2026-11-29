@@ -2,10 +2,9 @@
 // froze anything differently from `neuve review` would start a second review of the same range
 // instead of joining the first, and the two would never share cached work. The
 // two paths differ in who passes what: the web app passes the route from the user's settings and the
-// git human, the CLI resolves both itself. This requests one range both ways, with the route and the
-// stack tools set only in the settings file (stack tools on freeze the parser's identity into the
-// key), and checks both requests froze the same configuration and run key. Each path runs in its
-// own Bun process, as the CLI and the BFF do, with the test's home. It runs no review: with no
+// git human, the CLI resolves both itself. This requests one range both ways, with the route set
+// only in the settings file, and checks both requests froze the same configuration and run key. Each
+// path runs in its own Bun process, as the CLI and the BFF do, with the test's home. It runs no review: with no
 // sign-in in that home, no worker is started.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
@@ -71,7 +70,7 @@ beforeAll(async () => {
     cliBinary: process.execPath,
     graphBinary: "/nonexistent/entire-graph",
   })
-  // Settings only in the file: the OpenAI route and the stack tools on.
+  // Settings only in the file: the OpenAI route.
   const settings = join(home, "Library", "Application Support", "Neuve")
   await mkdir(settings, { recursive: true })
   await writeFile(
@@ -79,7 +78,6 @@ beforeAll(async () => {
     JSON.stringify({
       version: 1,
       review: { route: "openai" },
-      stack: { tools: true },
     })
   )
 }, 30_000)
@@ -115,7 +113,7 @@ const requested = () =>
     Effect.runPromise
   )
 
-test("the web app and the CLI freeze the same run key for one range and settings, stack tools on", async () => {
+test("the web app and the CLI freeze the same run key for one range and settings", async () => {
   const cli = await run(
     [
       process.execPath,
@@ -155,10 +153,9 @@ console.log(JSON.stringify({ id: request.events.at(-1).id, actor: request.actor,
     stored.event.kind === "review.requested@1" ? stored.event : undefined
   )
   expect(fromWeb?.id).toBe(web.id)
-  // The route and the stack tools came from the settings file on both paths.
+  // The route came from the settings file on both paths.
   expect(fromCli?.payload.pipeline.config).toMatchObject({
     route: { provider: "openai" },
-    stack: { tools: true },
   })
   expect(fromWeb?.payload.pipeline).toEqual(fromCli!.payload.pipeline)
   expect(fromWeb?.payload.runKey).toBe(fromCli!.payload.runKey)

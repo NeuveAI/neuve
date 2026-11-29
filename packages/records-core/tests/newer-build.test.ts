@@ -262,7 +262,7 @@ test("main's worker never claims or recovers the newer build's review jobs", asy
         for (;;) {
           const job = yield* q.take([
             "review.run@2",
-            "stack.fetch",
+            "commit.prepare",
             "scope.fetch",
           ]);
           if (Option.isNone(job)) break;

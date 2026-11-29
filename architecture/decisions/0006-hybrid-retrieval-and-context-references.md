@@ -43,7 +43,7 @@ Surrounding context always anchors on a changed line, even when it describes cod
 
 ## Source chunks and responsibility sections
 
-[Decision 12.57](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) makes Graph's outline the source of chunks and code-position identifiers for every language Graph parses. Both repository and stack indexes read bounded symbol batches through `graph-client`. Provider identity and the chunk recipe invalidate older computations. Markdown keeps heading sections. When Graph is unavailable, does not parse a language, or reports a parse or partial failure, the file gets line windows with a named fallback. Non-empty input always has a chunk; a single line over 4 KiB remains an indivisible window.
+[Decision 12.57](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) makes Graph's outline the source of chunks and code-position identifiers for every language Graph parses. Repository indexes read bounded symbol batches through `graph-client`. Provider identity and the chunk recipe invalidate older computations. Markdown keeps heading sections. When Graph is unavailable, does not parse a language, or reports a parse or partial failure, the file gets line windows with a named fallback. Non-empty input always has a chunk; a single line over 4 KiB remains an indivisible window.
 
 Responsibility sections use outline ranges for imports, declarations, functions, classes and exposed test blocks. A class remains one section. Missing outlines produce one section per hunk with the reason stated. The [section ownership rule](../../process/decisions.md#area-10-harness-m3-18-october-2026), 10.109, continues to separate these sections from retrieval chunks.
 

@@ -2,10 +2,6 @@ import { posix } from "node:path";
 import { z } from "zod";
 import { estimateTokens } from "./budget.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
-import {
-  ECOSYSTEM_CAPABILITIES,
-  UNREAD_LOCKFILES,
-} from "./stack/capability.ts";
 import { proximityUnits } from "./units.ts";
 import { DoneWhenId, type Frame } from "./frame.ts";
 
@@ -241,11 +237,17 @@ export const renderMapManifest = (m: MapManifest) =>
     `Excluded: ${m.excluded.length} lockfiles, files the repository declares generated, and files GitHub Linguist's generated or vendored lists mark.`,
   ].join("\n");
 export const MAP_LOCKFILES = [
-  ...new Set([
-    ...ECOSYSTEM_CAPABILITIES.flatMap((c) => c.lockfiles),
-    ...UNREAD_LOCKFILES.map((l) => l.name),
-  ]),
-].sort();
+  "Cargo.lock",
+  "bun.lock",
+  "bun.lockb",
+  "go.sum",
+  "npm-shrinkwrap.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "poetry.lock",
+  "uv.lock",
+  "yarn.lock",
+];
 const lockfiles = new Set(MAP_LOCKFILES);
 /**
  * The suggestion that decides a file's exclusion, in precedence: a generated declaration of the

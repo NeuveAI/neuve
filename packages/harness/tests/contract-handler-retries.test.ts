@@ -698,7 +698,6 @@ const runScenario = async (
           route,
           runtimes: folderAt === "startup" ? fakeRegistry : registry,
           search: {},
-          stack: undefined,
         });
         const queue = yield* JobQueue.JobQueue;
         let job = Option.getOrThrow(yield* queue.take(["review.run@2"]));
@@ -1289,7 +1288,6 @@ test("an API-key review commits on its first claim after the live store's root t
           route: OPUS_ROUTE,
           runtimes: registry,
           search: {},
-          stack: undefined,
         });
         chmodSync(folder, 0o775);
         // Both pi defaults resolve from their declarations; their readiness reads no account file.

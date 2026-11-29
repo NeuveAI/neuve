@@ -418,7 +418,7 @@ describe("neuve CLI boundary", () => {
     const refused = await run([
       "jobs",
       "enqueue",
-      "stack.fetch",
+      "transcript.capture",
       '{"pRiVaTe":"hunter2"}',
       "--repo",
       root,
@@ -426,9 +426,9 @@ describe("neuve CLI boundary", () => {
     ]);
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stderr).toContain(
-      "Job payload takes the JSON fields for stack.fetch.",
+      "Job payload takes the JSON fields for transcript.capture.",
     );
-    expect(refused.stderr).toContain("revisions: Invalid input");
+    expect(refused.stderr).toContain("eventId: Invalid input");
     expect(refused.stderr).toMatch(/doesn't take; it takes [a-z]/);
     // A payload whose schema is a union lists the fields of the option its kind names.
     const oid = "a".repeat(40);
@@ -470,7 +470,6 @@ describe("neuve CLI boundary", () => {
         "claude-code",
         "--command",
         process.execPath,
-        "--no-stack",
         "--claude-settings",
         file,
       ]);
@@ -515,7 +514,6 @@ describe("neuve CLI boundary", () => {
         root,
         "--agents",
         "claude-code",
-        "--no-stack",
       ],
       { cwd: root, env },
     );
@@ -2989,7 +2987,6 @@ describe("neuve CLI boundary", () => {
         "codex",
         "--codex-hooks",
         hooks,
-        "--no-stack",
       ],
       { HOME: home },
     );

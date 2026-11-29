@@ -8,8 +8,6 @@ Read three more references before you start; they are the frame every Neuve revi
 - [review-independence.md](review-independence.md): how to judge without bias;
 - [review-against-scope.md](review-against-scope.md): how to judge against the scope and definition of done, and what findings become.
 
-When a changed file follows a framework's or library's conventions, read [stack.md](stack.md) too.
-
 ## How you work
 
 - **Be skeptical.** Agents can be convincingly wrong without meaning to be. A fluent handover, a confident commit message and green checks describe the work; none of them is the work.

@@ -23,8 +23,6 @@ import {
   JobCause,
   JobRow,
   RetentionPrunePayload,
-  StackFetchPayload,
-  StackIndexPayload,
   TranscriptCapturePayload,
   WorkerProbePayload,
   type JobKind,
@@ -282,8 +280,6 @@ const PAYLOAD_SCHEMAS: Partial<Record<JobKind, z.ZodType>> = {
   "transcript.capture": TranscriptCapturePayload,
   "retention.prune": RetentionPrunePayload,
   "worker.probe": WorkerProbePayload,
-  "stack.fetch": StackFetchPayload,
-  "stack.index": StackIndexPayload,
   "commit.hybrid": CommitHybridPayload,
   "commit.prepare@2": PreparationPayload,
 };

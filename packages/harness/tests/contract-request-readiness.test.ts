@@ -30,7 +30,6 @@ for (const configured of [route, OPUS_ROUTE]) {
       prepareReviewConfig({
         location: storeLocationIn("/unused"),
         search: {},
-        stack: undefined,
         route: configured,
         runtimes: registry,
       }),
@@ -54,7 +53,6 @@ test("a matching Claude route freezes with its account", async () => {
     prepareReviewConfig({
       location: storeLocationIn("/unused"),
       search: {},
-      stack: undefined,
       route,
       runtimes: fake.registry,
     }),
@@ -70,7 +68,6 @@ for (const configured of [route, OPUS_ROUTE]) {
       prepareReviewConfig({
         location: storeLocationIn("/unused"),
         search: {},
-        stack: undefined,
         route: configured,
       }),
     );

@@ -51,7 +51,6 @@ test("a review whose job fails on every attempt leaves the next request a new ge
       range: "HEAD~1..HEAD",
       requester: { _tag: "Unresolved" },
       search: {},
-      stack: undefined,
     });
   const seen = await Effect.runPromise(
     Effect.gen(function* () {

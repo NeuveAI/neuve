@@ -32,7 +32,6 @@ import {
   resolveStoreLocation,
   storeLocationIn,
 } from "@neuve/records-core";
-import { refreshOnCommit } from "./stack/handler.ts";
 import { enqueueHybrid } from "./commit-hybrid.ts";
 import { ChangeFact, changeFacts } from "./change-facts.ts";
 import { readDeclarations } from "./declarations.ts";
@@ -1038,8 +1037,6 @@ export const commitPrepareHandler =
           message: `job ${job.seq} has no commit.recorded@1 event`,
           retryable: false,
         });
-      // A commit that changes a declared lockfile refreshes its stack sources; never fails.
-      yield* refreshOnCommit(options.repository, event.payload);
       // The gate is passed before the child starts, holding nothing (see the module comment).
       yield* runPreparationChild(
         options,

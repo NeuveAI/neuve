@@ -102,7 +102,7 @@ test("setup hooks keeps foreign hooks and settings, backs files up, and is idemp
         "--command",
         "/opt/neuve/bin/neuve",
       ],
-      { programs: () => found(), stackStore: join(root, "stack") },
+      { programs: () => found() },
     );
 
   await setup();

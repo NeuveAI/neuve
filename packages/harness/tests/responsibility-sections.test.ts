@@ -117,7 +117,6 @@ const config = Effect.runSync(
     location: storeLocationIn(${JSON.stringify(join(home, "store"))}),
     // Explicit, so only the sections and the readings come from the settings file.
     search: {},
-    stack: undefined,
     deadline: undefined,
     ...("sections" in extra ? { sections: extra.sections ?? undefined } : {}),
   }),
@@ -467,7 +466,6 @@ test("with the block absent, fill reads no structure and stores exactly the batc
         undefined,
         undefined,
         undefined,
-        undefined,
         sectionsConfig(true),
       ),
     ),
@@ -646,7 +644,6 @@ test.skipIf(graph.skip)(
             undefined,
             undefined,
             undefined,
-            undefined,
             sectionsConfig(true),
           ),
           records,
@@ -780,7 +777,6 @@ test.skipIf(graph.skip)(
             undefined,
             undefined,
             undefined,
-            undefined,
             sectionsConfig(true),
           ),
           [],
@@ -822,7 +818,6 @@ test("with Graph unavailable, or the structure read failing, fill completes with
       Effect.gen(function* () {
         const inputs = yield* reviewInputs(repository, range);
         const config = defaultConfig(
-          undefined,
           undefined,
           undefined,
           undefined,

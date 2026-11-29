@@ -83,7 +83,6 @@ const args = {
   range: `${base}..${head}`,
   requester: { _tag: "Unresolved" as const },
   search: {},
-  stack: undefined,
   deadline: undefined,
   scopeIntegrations: integrations,
 };

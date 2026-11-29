@@ -5,8 +5,7 @@ export type Revision = z.infer<typeof Revision>;
 
 export const Handle = z.strictObject({
   id: z.string(),
-  /** `stack`: a region of a stack source (stack/tools.ts), read only with `stack_read`. */
-  rev: z.union([Revision, z.literal("lead-tree"), z.literal("stack")]),
+  rev: z.union([Revision, z.literal("lead-tree")]),
   path: z.string(),
   blob: z.string(),
   /** The commit the region was read at. */

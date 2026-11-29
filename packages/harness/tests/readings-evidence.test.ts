@@ -4439,7 +4439,6 @@ test("the retired lift switch is ignored: set or not, the readings block and the
         undefined,
         undefined,
         undefined,
-        undefined,
         block,
       ),
     );
@@ -4462,7 +4461,6 @@ test("the retired lift switch is ignored: set or not, the readings block and the
   }
   // A configuration frozen with the switch in its block still parses.
   const frozen = defaultConfig(
-    undefined,
     undefined,
     undefined,
     undefined,

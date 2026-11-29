@@ -52,7 +52,7 @@ The [actual provider SDK call sites](../../packages/harness/src/pi/providers/age
 
 Inspection exhaustion, cancellation, unknown history and unsafe observations refuse exact export while retaining the original source. Unsafe observation facts are appended before their sanitized copies. A killed process keeps its interruption gap even after safe continuation. The existing object and dump limits remain 512 MiB and 4 GiB; inspection has additional explicit work, nesting and validation bounds, including a 64 MiB untrusted JSON value ceiling during close. These bounds are safety limits, not proof that every source under the dump limit can finish inspection.
 
-The existing datasets on the research volume (kept privately) supply the baseline. Keep their archives and labels immutable. At the end of the port, run fresh scored candidate reviews into separate directories and compare them with that baseline using the established measures. Recomposition is not a fresh review. Reasoning-summary reading runs remain analysis-only and are never scored. Runtime migration does not also change ranking, prompts, retrieval configuration, or stack-source enablement.
+The existing datasets on the research volume (kept privately) supply the baseline. Keep their archives and labels immutable. At the end of the port, run fresh scored candidate reviews into separate directories and compare them with that baseline using the established measures. Recomposition is not a fresh review. Reasoning-summary reading runs remain analysis-only and are never scored. Runtime migration does not also change ranking, prompts or retrieval configuration.
 
 ## Coding environment and design
 

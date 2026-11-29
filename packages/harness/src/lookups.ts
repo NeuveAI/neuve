@@ -39,7 +39,6 @@ import {
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
 import { indexOf, type RetrieverScope } from "./retrievers.ts";
 import type { SearchConfig } from "./search-config.ts";
-import type { StackRun } from "./stack/tools.ts";
 import {
   heldLocalText,
   logScopeReadFailure,
@@ -85,7 +84,7 @@ export interface RevisionView {
   readonly entries: ReadonlyMap<string, TreeEntry>;
 }
 
-export const handleIdOf = (
+const handleIdOf = (
   blob: string,
   path: string,
   startLine: number,
@@ -255,11 +254,6 @@ export interface LookupContext {
     { readonly runId: string; readonly agent: string } | undefined;
   /** Records a disclosed gap (a search that could not answer) in the run log. */
   readonly onGap?: ((detail: string) => void) | undefined;
-  /**
-   * The stack tools' store and frozen stack state (stack/tools.ts): present only while the
-   * user's settings turn the stack tools on.
-   */
-  readonly stack?: StackRun | undefined;
 }
 
 /** The two revisions of a manifest's range, with their tree listings. */
@@ -331,7 +325,7 @@ export const pagesOf = (
 };
 
 /** One page of lines, with a note when there are more. */
-export const pageText = (
+const pageText = (
   lines: ReadonlyArray<string>,
   page: number,
   more: (next: number) => string,
@@ -556,11 +550,6 @@ export const readTool = (ctx: LookupContext): ToolSpec<unknown> =>
           let path: string;
           let rev: Handle["rev"];
           let commit: string;
-          if (parent?.rev === "stack")
-            return {
-              text: `${parent.id} is a region of a stack source, not of the repository. Read it with stack_read.`,
-              empty: true,
-            };
           const start = input.startLine ?? parent?.startLine ?? 1;
           const requestedEnd = input.endLine ?? parent?.endLine;
           const lineOrder = lineOrderProblem(start, requestedEnd);
@@ -1030,9 +1019,7 @@ export const readManyTool = (
                   : undefined;
               const blob =
                 parent !== undefined
-                  ? parent.rev === "stack"
-                    ? undefined
-                    : parent.blob
+                  ? parent.blob
                   : file?.type === "blob"
                     ? file.oid
                     : undefined;

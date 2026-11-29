@@ -27,10 +27,10 @@ import {
   rm,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { withFileLock } from "@neuve/records-core/file-lock";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { CodeWork, codeCheckpoint, codeOwnerAlive } from "./code-work.ts";
-import { withStoreLock } from "./stack/store.ts";
 import { createHash } from "node:crypto";
 import { Cause, Effect, Exit, Option } from "effect";
 import { z } from "zod";
@@ -1274,7 +1274,7 @@ const materializeTreeIndex = (
           } finally {
             await rm(temporary, { force: true });
           }
-          await withStoreLock(join(root, "eviction"), async () => {
+          await withFileLock(join(root, "eviction", "lock"), async () => {
             const names = await readdir(root);
             for (const name of names) {
               const temporary =

@@ -242,8 +242,6 @@ const referenceName = (
   snapshot: ScopeSnapshot | undefined,
 ) => {
   const source = reference.source;
-  if (source.origin === "stack")
-    return `${source.stack.name} ${source.stack.version}, ${source.path}`;
   if (source.origin !== "scope") return source.path;
   const held = snapshot?.sources.find((s) => s.id === source.sourceId);
   const section = held?.sections.find((s) => s.id === source.sectionId);
@@ -1777,8 +1775,7 @@ const appendBatch = (
   });
 
 /** Why Publish can't record a context reference as `context.referenced@2`. */
-export type UnpublishedReason =
-  "no-unit" | "scope" | "stack" | "revision" | "anchor";
+export type UnpublishedReason = "no-unit" | "scope" | "revision" | "anchor";
 
 /** The reason `referenceEvent` records no event for a reference, or undefined when it records one. */
 export const unpublishedReason = (
@@ -1788,7 +1785,6 @@ export const unpublishedReason = (
   if (!reference.unitIds.some((id) => unitIds.has(id))) return "no-unit";
   const source = reference.source;
   if (source.origin === "scope") return "scope";
-  if (source.origin === "stack") return "stack";
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.revision))
     return "revision";
   return reference.anchors[0] === undefined ? "anchor" : undefined;
@@ -1810,8 +1806,6 @@ const unpublishedLine = (
       return names.length === 1
         ? `A scope source cited as context, ${names[0]}, was read but isn't shown beside the code, nor its note on why it applies and what to check before deciding.`
         : `${names.length} scope sources cited as context were read but aren't shown beside the code, ${lost}: ${list}.`;
-    case "stack":
-      return `${names.length} part(s) of the libraries this change uses were read as context but aren't shown beside the code yet, ${lost}: ${list}.`;
     case "revision":
       return `${names.length} context source(s) were read at a revision that isn't a commit, so they aren't shown beside the code, ${lost}: ${list}.`;
     case "anchor":
@@ -1835,9 +1829,6 @@ export const referenceEvent = (
   if (ids.length === 0) return undefined;
   const source = reference.source;
   if (source.origin === "scope") return undefined;
-  // A stack source is no git object of the repository and nothing committed, so it is not
-  // published as a reference; how stack provenance appears in published references is open.
-  if (source.origin === "stack") return undefined;
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.revision))
     return undefined;
   const provenance = {
