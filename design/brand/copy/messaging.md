@@ -114,7 +114,7 @@ An independent Codex reviewer checked each row against `main`: three passes in r
 
 | Claim | Where it's true |
 | --- | --- |
-| In today's runs, the agents' findings arrive as requests for changes (from verified defects) and comments, and Records refuses any approval of human-required work from an actor that isn't a human | [Record 0005](../../../architecture/decisions/0005-harness-pipeline.md#trial-publication-rules), [`publish.ts`](../../../packages/harness/src/publish.ts), [`rules.ts`](../../../packages/records-core/src/rules.ts) |
+| In today's runs, the agents' findings arrive as requests for changes (from verified defects) and comments, and Records refuses any approval of human-required work from an actor that isn't a human | [Record 0005](../../../architecture/decisions/0005-harness-pipeline.md), [`publish.ts`](../../../packages/harness/src/publish.ts), [`rules.ts`](../../../packages/records-core/src/rules.ts) |
 | Four independent finders (scope fit, correctness, risky edges, tests) | [Record 0005](../../../architecture/decisions/0005-harness-pipeline.md#decision) |
 | Each finding is checked in a fresh context, against evidence that code supplies, before it's published. Unchecked findings become counts, never comments | [Record 0005](../../../architecture/decisions/0005-harness-pipeline.md#decision) |
 | No changed line is left out of a review unit, even when a run is cut off | [Record 0005](../../../architecture/decisions/0005-harness-pipeline.md#decision) |

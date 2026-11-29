@@ -1,6 +1,6 @@
 # 0014: Ace-style pi harness within Effect and Bun
 
-Status: accepted by the owner on 28 October 2026. Implementation proceeds on `codex/pi-transition`; main stays unchanged until the owner completes a full integrated run and explicitly authorizes merging. The transition's Linear scope (NEU-50) holds workstream objectives, acceptance, ownership, and dependencies.
+Status: accepted by the owner on 28 October 2026. The pi harness and the Ace app are on main; the Linear planning integration waits on the owner's Linear sign-in.
 
 ## Decision
 
@@ -105,6 +105,4 @@ These links locate the implementation. The owner counted the port's regression v
 
 The transition's canonical clone, Git common directory, implementation worktrees, large state, artifacts, caches, and temporary output live on an external LaCie volume. Its workspace launch scripts check the intended volume and refuse an unavailable location rather than creating an internal fallback. Production storage remains explicitly configurable for other users and machines. The current HFS+ volume requires Bun's `copyfile` install backend.
 
-Workstreams use separate external worktrees with disjoint ownership. Each has an implementer and an independent reviewer. The coordinator alone integrates reviewed commits into `codex/pi-transition`. This supersedes the former shared-checkout and no-worktree operating restriction for this transition. Run the required checks and converging runtime validation before handing the integrated branch to the owner. The owner's full run is a separate gate before any merge to main.
-
-This record supersedes the Effect-only execution choice in [0003](0003-effect-native-harness-runtime.md). The [six-layer ownership record](0001-layers-and-responsibilities.md) continues to govern Records, Graph, CLI, MCP, and the web app.
+The [six-layer ownership record](0001-layers-and-responsibilities.md) continues to govern Records, Graph, CLI, MCP, and the web app.

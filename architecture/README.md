@@ -2,7 +2,7 @@
 
 This folder describes the system that follows from the owner's [design decisions](../process/decisions.md), recorded on 16 October 2026. The [foundations](../foundations/) define what the product means, and the [vocabulary](../vocabulary.md) defines its terms. This folder covers how the system is built: its layers, how they communicate, where data lives, and why. Each file in [`decisions/`](decisions/) records one architectural decision and links back to the owner decisions it comes from.
 
-These records describe the target architecture. Much of the current code does not match it yet. The correction milestones close that gap.
+These records describe the target architecture.
 
 ## Layers
 
@@ -17,7 +17,7 @@ Neuve has six base layers. Each owns its own internal abstractions and talks to 
 | **MCP** | Exposing Neuve's tools to coding agents over stdio, for the lifetime of the agent's session | Long-lived ports or shared daemons |
 | **Web app** | An event-driven interface for humans: the batch overview and review desk, projected from Records, with commands relayed back to it | Business logic. The BFF only projects and relays. |
 
-External coding harnesses such as Claude Code and Codex are reached through the [runtime contract](decisions/0017-runtime-contract-and-accounts.md), each by its vendor's own interface: Claude Code through its Agent SDK, and Codex, once the [Codex runtime proposal](../process/proposals/codex-runtime.md) is built, through its app server ([decision 14.63](../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026), which replaces the earlier ACP route). They are connections, not a layer, and final review never depends on one.
+External coding harnesses such as Claude Code and Codex are reached through the [runtime contract](decisions/0017-runtime-contract-and-accounts.md), each by its vendor's own interface: Claude Code through its Agent SDK, and Codex through its app server ([decision 14.63](../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026), which replaces the earlier ACP route). They are connections, not a layer, and final review never depends on one.
 
 ## How work flows
 
@@ -38,7 +38,6 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | --- | --- |
 | [0001](decisions/0001-layers-and-responsibilities.md) | Six layers with their own abstractions. Records stores and coordinates; the harness computes. |
 | [0002](decisions/0002-event-driven-processes.md) | Event-driven. Hooks capture quickly, jobs queue, and a worker runs on demand with a launchd backstop. No always-on service. |
-| [0003](decisions/0003-effect-native-harness-runtime.md) | The incumbent Effect runtime and its validation. Superseded for agent execution by 0014. |
 | [0004](decisions/0004-persistence-and-range-immutability.md) | An append-only record log plus a content-addressed computation store. Ranges are immutable, nothing is recomputed, and full session data is kept for 30 days. |
 | [0005](decisions/0005-harness-pipeline.md) | Frame and Map set the goal and batches. Lane review checks each batch, and Verify checks defect claims before code settles and publishes batches. |
 | [0006](decisions/0006-hybrid-retrieval-and-context-references.md) | The semantic layer, then procedural enrichment, then agentic refinement, with one context-reference contract feeding the context margin. |
@@ -51,7 +50,7 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | [0013](decisions/0013-graph-search-service.md) | Graph search runs in one shared instance per machine that schedules keyed units, prepares few bases and bounds its cache; the harness is its client and never waits on Graph without a bound. |
 | [0014](decisions/0014-ace-style-pi-harness.md)                    | Ace-style tasks within Effect and Bun, with pi conversations and isolated Claude Code loops behind the runtime contract. Claude stages are enabled.                                         |
 | [0015](decisions/0015-range-snapshot-and-git-reader.md) | A review reads a range snapshot that the Git reader makes; hunk text comes from Git rather than durable records. Accepted as the reference; not built. |
-| [0016](decisions/0016-shared-work.md) | Work more than one caller can ask for runs once per idempotency key, and every other caller subscribes to its response. The only design for it; not built across processes. |
+| [0016](decisions/0016-shared-work.md) | Work more than one caller can ask for runs once per idempotency key, and every other caller subscribes to its response. The only design for it; not every caller uses it yet. |
 | [0017](decisions/0017-runtime-contract-and-accounts.md) | Named accounts and isolated runtime loops, with shared tools and stage policy. Claude stages are enabled; account removal and file-watch gaps stay explicit. |
 | [0018](decisions/0018-work-lanes.md) | Every work lane lives in its channel's lanes folder on `<prefix>/<name>`, with `neuve` as the default branch prefix, is found from Git's worktree list, is pushed with plain Git and is removed only after any uncommitted work is saved as a snapshot. A new lane given no base starts from the checkout's HEAD, and a worktree given to a channel is its lane. |
 | [0019](decisions/0019-agent-control-plane.md) | The agent control plane: one engine per machine, the budget's host with counted pools for lane builds, agents and browsers, over the stores that exist. Every heavy start asks it first and waits when the machine is full. Not built. |

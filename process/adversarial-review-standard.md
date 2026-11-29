@@ -13,11 +13,11 @@ Reviewers load the installed `neuve` skill and read its [inner-loop reviewer ref
 | [`review-against-scope`](../apps/neuve-cli/skills/neuve/references/review-against-scope.md) | Judging against the scope and definition of done, criteria rows, finding kinds, the hard rules (11.3, 11.5) |
 | [`final-reviewer`](../apps/neuve-cli/skills/neuve/references/final-reviewer.md) | Final review never blocks (11.11); lane-blind review (10.33); what the verdict becomes by lane (4.5, 4.13, 4.14); suggested reviews; later reviews (10.68) |
 
-The installed release carries these references only from the next release on; until then, read any reference the installed skill lacks from this checkout at the links above. Those references are the single authority for how to judge; they are written for anyone who installs the CLI, so they carry no decision numbers. This standard keeps only the process for Neuve's build lanes: setup, code quality, time box, what blocks, evidence to supply and the report. A change to the references reaches lanes with the next release, as the [lane loop](neuve-in-the-loop.md#which-neuve-runs) says.
+Those references are the single authority for how to judge; they are written for anyone who installs the CLI, so they carry no decision numbers. This standard keeps only the process for Neuve's build lanes: setup, code quality, time box, what blocks, evidence to supply and the report. A change to the references reaches lanes with the next release, as the [lane loop](neuve-in-the-loop.md#which-neuve-runs) says.
 
 ## Setup
 
-Lanes and who reviews them follow the [lane rules in `AGENTS.md`](../AGENTS.md#how-agents-build-neuve), from [decisions 7.1 and 7.7](decisions.md#area-7-how-agents-build-neuve-16-october-2026).
+Lanes and who reviews them follow the [lane rules in `AGENTS.md`](../AGENTS.md#how-agents-build-neuve), from [decision 7.1](decisions.md#area-7-how-agents-build-neuve-16-october-2026).
 
 The reviewer's brief shares only the task's definition of done and its scope, never the implementer's own account as a premise (7.1).
 
@@ -29,7 +29,7 @@ Code must be in good order (7.11). Check that:
 
 - each new piece of code sits in the layer and module that owns the responsibility ([architecture](../architecture/README.md)), with no new god objects;
 - abstractions are small, named for what they do, and organised by domain;
-- the implementation follows canonical sources: the official documentation of Effect, Bun, zod, ACP, MCP and the provider SDKs, and the established patterns of the codebase;
+- the implementation follows canonical sources: the official documentation of Effect, Bun, zod, MCP and the provider SDKs, and the established patterns of the codebase;
 - code made irrelevant or deprecated by the change is removed, not left beside the new code;
 - work that more than one caller can ask for follows [record 0016's shared work](../architecture/decisions/0016-shared-work.md). Never suggest duplicate runs, polling or a new lock as a simplification.
 
