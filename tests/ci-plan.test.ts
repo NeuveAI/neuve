@@ -78,8 +78,15 @@ test("the plan runs each checked package's tests and typecheck, holding Mac-only
     {
       id: "test-ace-host",
       cwd: "apps/neuve-host",
-      command: run("test"),
-      testArguments: [],
+      command: run(
+        "test",
+        "--test-name-pattern",
+        "^(?!(?:a closed channel backs up and restores with its WAL gone.*)$).*$",
+      ),
+      testArguments: [
+        "--test-name-pattern",
+        "^(?!(?:a closed channel backs up and restores with its WAL gone.*)$).*$",
+      ],
     },
     {
       id: "typecheck-ace-host",

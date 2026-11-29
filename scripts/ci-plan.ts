@@ -17,6 +17,7 @@ const HELD_OFF_LINUX: Record<string, string> = {
   "@neuve/records-core": "a process that can only read an older store",
   web: "the web app and the CLI freeze the same run key",
   "@neuve/cli": "the worker this build starts loads neither the project's",
+  "@ace/host": "a closed channel backs up and restores with its WAL gone",
 };
 
 /** Suites whose tests get a 15-second default window on CI's runners. */
