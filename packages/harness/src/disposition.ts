@@ -23,7 +23,7 @@ export const MAX_ROWS = 20;
  * The rows a unit's Guided stop is judged on: the ticket's "Done when" items, else its
  * scope, else a gathered scope. The obligations of the unit's batch that name one of its hunks, and
  * those that name no hunk, which apply to all the batch's work (so a ticket's "Done when" item that
- * Understand mapped to no hunk is never hidden by an obligation that names one); then only those on
+ * maps to no hunk is never hidden by an obligation that names one); then only those on
  * the strongest basis present, at most `MAX_ROWS`, the rest disclosed.
  */
 export const unitGuidedBasis = (
@@ -225,7 +225,7 @@ export const requirementsProof = (
   return { proof, text: `Proof: ${lines.join(" ")}` };
 };
 
-/** Link writes the existing Dispose citation envelope for Records' packet reader. */
+/** A unit's stored agent review, as Publish reads a candidate's `disposed` entries. */
 export const LinkedReview = z.strictObject({
   unit: z.string(),
   source: z.literal("agent"),

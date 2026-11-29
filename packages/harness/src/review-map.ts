@@ -31,7 +31,7 @@ export const GeneratedJudgements = z
     "Your judgement on changed files that are generated (lockfiles, build output, snapshots) or that the repository declares generated but are not. Only files you judge; generated files leave the review-lines count.",
   );
 
-/** The change map: code's composition of what Understand submitted (or its fallback). */
+/** The change map at the packet boundary, composed by code from Frame and Map (`linkChangeMap`). */
 export const ChangeMap = z.strictObject({
   source: z.enum(["agent", "fallback", "mixed"]),
   summary: z.string(),
@@ -52,7 +52,6 @@ export const ChangeMap = z.strictObject({
           hunkIds: z.array(z.string()),
         }),
       ),
-      /** The Understand partition that proposed it, and the merge that joined it. */
       from: z.array(z.string()),
     }),
   ),
@@ -82,7 +81,6 @@ export const ChangeMap = z.strictObject({
       text: z.string(),
     }),
   ),
-  /** The review lines after Understand's judgement, and the files it moved. */
   reviewLines: z.strictObject({
     before: z.int().min(0),
     after: z.int().min(0),
@@ -270,8 +268,7 @@ const decidingSuggestion = (
  * Why Map's groups never hold a changed file, or undefined when they may. In precedence: a
  * lockfile of the ecosystems Neuve knows (by its name); a file the repository declares generated;
  * a file GitHub Linguist's generated, then vendored, list marks (the `linguist` reader's
- * suggestions, which carry `standard`). The one rule Map's manifest, the finders' checks and their
- * opening apply. A mark never approves the file: it is not read by a
+ * suggestions, which carry `standard`). Map's manifest applies it. A mark never approves the file: it is not read by a
  * model and is disclosed with what fired (`buildMapManifest`'s `by`).
  */
 export const mapExclusion = (

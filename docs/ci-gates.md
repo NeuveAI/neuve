@@ -27,12 +27,12 @@ NEUVE_MODE=check bun scripts/test-budget.ts packages/harness/tests/pi/capture/ow
 (cd apps/neuve-cli && NEUVE_MODE=check bun ../../scripts/test-budget.ts tests/review-worker.test.ts --test-name-pattern "^the worker this build starts loads neither")
 ```
 
-The observed Linux run also retains these existing environment gates:
+Linux runners also skip these, by their own environment gates:
 
 - `macOS starts a real preparation child at nice 19, with no background class` requires macOS scheduling behavior.
 - `spawnEnvironment > the CLI, launched with it, prepares through paths with spaces and apostrophes and refuses another identity as JSON` needs a real disk identity from macOS DiskManagement. The other storage cases use stand-in identities when the host cannot identify a mount.
 - `the offer reads its answer from /dev/tty, as the installer gives it` requires `/usr/bin/expect`, which the Linux runner does not provide.
-- Shared-worker cases `a stopped older worker with a full backlog retains attempt one`, `drop notice survives a refused publication`, and `worker ${outcome} delivers with its own socket saturated` for `completed`, `failed` and `exhausted` require the Mac socket-backlog behavior. Those five existing platform skips are the skips in the successful Linux observer probe.
+- Shared-worker cases `a stopped older worker with a full backlog retains attempt one`, `drop notice survives a refused publication`, and `worker ${outcome} delivers with its own socket saturated` for `completed`, `failed` and `exhausted` require the Mac socket-backlog behavior.
 
 ## Release archives
 
@@ -43,10 +43,10 @@ Five macOS jobs run when a PR changes any of these release dependencies:
 - `packages/records-core/src/systemd.ts` or `launchd.ts`.
 - The `apps/neuve-graph` gitlink, root `package.json`, `bun.lock` or `.github/**`, including workflows and the shared Graph checkout action.
 
-Main pushes and `workflow_dispatch` always run release archives as a backstop. Each job has a 40-minute limit, and each suite invocation has a 30-minute budget. The previous slowest job took 24m46s and its installer suite took 1177.51 seconds, so the previous 25-minute job and 1200-second suite limits had too little margin. Graph compilation now happens before these jobs.
+Main pushes and `workflow_dispatch` always run release archives as a backstop. Each job has a 40-minute limit, and each suite invocation has a 30-minute budget. Graph is compiled before these jobs.
 
-Every distribution and systemd-installer registration belongs to exactly one runner; the other release files use Bun's file shards. The external-files matrix registers each shell and login-shell combination separately so its full 42 scenarios can be distributed too. Local `bun run test:release` still runs the whole suite. Native archive cases use the shared macOS engine, built with the release flags, and no longer depend on a deploy key. Linux-only systemd cases keep their existing platform gates on these Mac runners.
+Every distribution and systemd-installer registration belongs to exactly one runner; the other release files use Bun's file shards. The external-files matrix registers each shell and login-shell combination separately so its full 42 scenarios can be distributed too. Local `bun run test:release` runs the whole suite. Native archive cases use the shared macOS engine, built with the release flags, and need no deploy key. Linux-only systemd cases keep their existing platform gates on these Mac runners.
 
-Main's NEU-405 correction removes the hosted launchd gate. All launchd handoff and rollback cases now run on Actions. The shared fixture command reader captures failed `plutil` output before trying `ProgramArguments.0`, with shell regressions for noisy failures.
+All launchd handoff and rollback cases run on Actions.
 
-The [recorded installer durations](../tests/release/installer-case-timings.json) come from [run 44113180095](https://github.com/NeuveAI/neuve/actions/runs/44113180095) and [the rebased run](https://github.com/NeuveAI/neuve/actions/runs/44175620764). The [collector](../scripts/release/collect-case-timings.ts) refreshes them from downloaded job logs and prints each runner's measured work. The rebased run restored the launchd cases, including two rollback matrices taking over three minutes each. Three of four archive shards exhausted their suite budget and the fourth took about 24 minutes for the whole job, so CI uses five archive runners. This final fix round raises their limits as described above. A [six-runner scheduling probe](https://github.com/NeuveAI/neuve/actions/runs/44180414010) started five macOS jobs and kept the sixth queued, so five avoids a second wave at the observed concurrency limit. The case divider assigns each registration to the least loaded runner using those estimates, with ten seconds for a new case. This replaces count-based assignment, which gave shard 1 enough work to exceed its twenty-minute suite budget. All registrations still belong to exactly one runner. Harness projection partitions now occupy separate files, with updated timing estimates and eight harness runners, because all four partitions in one file exceeded the Linux suite budget. Neither change adds a coverage gate.
+The [recorded installer durations](../tests/release/installer-case-timings.json) are each case's measured time on these runners; the [collector](../scripts/release/collect-case-timings.ts) refreshes them from downloaded job logs and prints each runner's measured work. The case divider assigns each registration to the least loaded of the five runners using those estimates, with ten seconds for a new case.

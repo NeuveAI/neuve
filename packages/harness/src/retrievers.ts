@@ -208,8 +208,8 @@ export const e0CoverageOf = (scope: RetrieverScope) =>
   });
 
 /**
- * Starts the slow parts of the run's search tools in the background once the range is known, so
- * they are ready by Investigate: Graph's base snapshot (up to about a minute on the benchmark's
+ * Starts the slow parts of the run's retrievers in the background once the range is known:
+ * Graph's base snapshot (up to about a minute on the benchmark's
  * bases) and E0's vectors and model (about 12 s to load). Each step is a `harness.prewarm` span
  * in a child fiber of the caller's: it reaches the run's tracer, and it ends with the run,
  * so its span ends before the run's exporters close. It reports its failure; nothing waits on it,

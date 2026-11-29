@@ -9,7 +9,6 @@ import { z } from "zod";
  * Relatedness comes only from what a path says, plus the caller's affinity keys when given (for
  * example a Map group): files in one directory are related, and a file and its test, spec or story
  * (the same stem) are related more closely. `readingPathKeys` is the one place that rule lives.
- * Graph's relations are not available in bulk yet; this path ordering is their stand-in.
  *
  * Never part of unit identity: a group's id is a label for a reading, and a later step may
  * key a reading by it; nothing else may. Grouping never splits or merges review units.

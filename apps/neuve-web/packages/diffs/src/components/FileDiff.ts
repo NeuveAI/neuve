@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: add overlay annotations, presentation controls and skeleton rows; remove the code editor integration. See NOTICE.md.
+// Modified by Neuve AI in 2026: add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check. See NOTICE.md.
 
 import type { ElementContent, Element as HASTElement } from 'hast';
 import { toHtml } from 'hast-util-to-html';
@@ -646,11 +646,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     if (typeof this.options.hunkSeparators === 'function') {
       return true;
     }
-    return (
-      overflow === 'scroll' &&
-      (this.lineAnnotations.length > 0 ||
-        this.pre?.hasAttribute('data-has-merge-conflict') === true)
-    );
+    return overflow === 'scroll' && this.lineAnnotations.length > 0;
   }
 
   public getCodeScrollLeft(): number {

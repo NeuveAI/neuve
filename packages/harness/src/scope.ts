@@ -331,7 +331,7 @@ export const sectionsOf = (sourceId: string, text: string) => {
 /**
  * Ticket-key candidates: an uppercase prefix, a hyphen and digits, standing alone. It is the one
  * generic shape, with no per-system pattern; it also matches words like `UTF-8`, so these are
- * candidates that an integration's declared prefixes or Understand confirm, never facts.
+ * candidates that an integration's declared prefixes confirm, never facts.
  */
 export const keyCandidates = (text: string) =>
   [

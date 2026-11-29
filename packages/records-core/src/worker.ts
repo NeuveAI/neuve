@@ -262,17 +262,12 @@ export interface WorkerOptions {
   /** The version of the program this worker runs, said in its status reply. */
   readonly version?: string;
   readonly handlers?: Partial<Record<JobKind, JobHandler>>;
-  /** Exit after this long with no jobs and no open ACP session. Default 60 s. */
+  /** Exit after this long with no jobs. Default 60 s. */
   readonly idleTimeout?: Duration.Input;
   /** External machine-wide grants can keep an otherwise idle worker alive. */
   readonly beforeIdleExit?: Effect.Effect<boolean>;
   /** Longest wait between scans when nothing wakes the worker. Default 1 s. */
   readonly pollInterval?: Duration.Input;
-  /**
-   * ACP sessions this worker holds open; the worker never idles out while one is open. The
-   * default reports none.
-   */
-  readonly openSessions?: Effect.Effect<number>;
   /**
    * Work a handler left running after its job ended, such as a Graph search a review stopped
    * waiting for, which finishes and keeps its answer; the worker never idles out while any runs.
@@ -657,7 +652,7 @@ export const withStartup = <E, R>(
  * of background work. Each free slot takes its most urgent waiting job (`JobQueue.take`); only this
  * loop takes jobs and decides idleness, so the idle exit never races a slot. While a review runs,
  * code preparation keeps running; other background heavy starts wait at `HeavyWork`. After `idleTimeout` with all
- * slots free, no job queued and no open ACP session, release the socket under the write lock, scan
+ * slots free and no job queued, release the socket under the write lock, scan
  * the spool and jobs once more, and exit only if both are empty; otherwise claim again.
  *
  * A worker that finds its path taken by another socket when releasing leaves its own server open
@@ -694,7 +689,6 @@ export const run = (options: WorkerOptions) =>
     const pollInterval = Duration.toMillis(
       Duration.fromInputUnsafe(options.pollInterval ?? "1 second"),
     );
-    const openSessions = options.openSessions ?? Effect.succeed(0);
     const detachedWork = options.detachedWork ?? Effect.succeed(0);
     const paths = yield* workerPathsFor(options.location);
     const path = paths.socket;
@@ -1379,7 +1373,6 @@ export const run = (options: WorkerOptions) =>
             freeKinds.length === 0
               ? null
               : (yield* queue.outstanding(freeKinds, except)).nextRunAt;
-          const sessions = yield* openSessions;
           const now = yield* Clock.currentTimeMillis;
           const working =
             busy.interactive ||
@@ -1387,8 +1380,7 @@ export const run = (options: WorkerOptions) =>
             busy.capture ||
             (yield* FiberSet.size(handling)) > 0 ||
             (yield* detachedWork) > 0;
-          if (working || outstanding.queued > 0 || sessions > 0)
-            idleSince = now;
+          if (working || outstanding.queued > 0) idleSince = now;
           else if (now - idleSince >= idleTimeout) {
             if (options.beforeIdleExit && !(yield* options.beforeIdleExit)) {
               idleSince = now;

@@ -13,7 +13,7 @@ Some research material is kept in Neuve's private archive, the private repositor
 
 The captures and copies hold other people's personal data and writing, so they can't be republished here. The archive also keeps recorded model runs and the code they reviewed.
 
-Where a document in this repository cites one of these files, it says "kept in the private archive". The [exclusion list](../scripts/release/public-cut.exclude) names every path that stays there.
+Where a document in this repository cites one of these files, it says "kept in the private archive".
 
 The [benchmark overview](pr-bench/README.md) describes the collection and its limits.
 

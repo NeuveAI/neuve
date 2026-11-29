@@ -104,12 +104,12 @@ const citeText = (
 
 const closureText = (judgement: Dispositions.UnitJudgement) =>
   judgement.closed
-    ? `closed (${judgement.needs === "no-disposition" ? "static automation needs no disposition" : `by ${judgement.closing.length} disposition(s)`}${judgement.assessed ? "" : "; not assessed, so human-suggested and the agent's disposition applies (10.100)"}${judgement.standing !== null && judgement.closing.length > 1 ? `; ${judgement.standing.actorKind === "human" ? "a person's" : "the"} ${judgement.standing.verdict} stands` : ""})`
+    ? `closed (${judgement.needs === "no-disposition" ? "static automation needs no disposition" : `by ${judgement.closing.length} disposition(s)`}${judgement.assessed ? "" : "; not assessed, so human-suggested and the agent's disposition applies"}${judgement.standing !== null && judgement.closing.length > 1 ? `; ${judgement.standing.actorKind === "human" ? "a person's" : "the"} ${judgement.standing.verdict} stands` : ""})`
     : judgement.needs === "a-human-disposition"
-      ? `open: needs a person's disposition${judgement.context.length > 0 ? `; ${judgement.context.length} agent disposition(s) reach them as context (4.14)` : ""}`
+      ? `open: needs a person's disposition${judgement.context.length > 0 ? `; ${judgement.context.length} agent disposition(s) reach them as context` : ""}`
       : judgement.needs === "an-assessment"
         ? "open: Records holds no record of this unit"
-        : `open: needs a disposition${judgement.assessed ? "" : " (not assessed, so human-suggested, 10.100)"}`;
+        : `open: needs a disposition${judgement.assessed ? "" : " (not assessed, so human-suggested)"}`;
 
 /** Where a resolved local ID points, in a few words. */
 const resolutionText = (cited: PublishedPackets.CitedId) => {
@@ -209,7 +209,7 @@ const describeV1 = (packet: StandingPacket) => {
           `        ${one(row.does)}${row.evidence.length === 0 ? "" : ` [${row.evidence.map(one).join(", ")}]`}`,
           ...(row.disagreement === undefined
             ? []
-            : [`        SOURCES DISAGREE (11.1): ${one(row.disagreement)}`]),
+            : [`        SOURCES DISAGREE: ${one(row.disagreement)}`]),
         ]),
         ...(guided.omitted ?? []).map(
           (o) =>
@@ -283,7 +283,7 @@ const describeV1 = (packet: StandingPacket) => {
     );
     lines.push(
       "",
-      `ownership disclosures (10.21): ${ownership.length === 0 ? "none" : ownership.length}`,
+      `ownership disclosures: ${ownership.length === 0 ? "none" : ownership.length}`,
       // An ownership disclosure's detail begins its line at a unit line's depth, so a detail shaped
       // like a unit line would read as one. Every gap whose detail holds an ownership phrase is
       // listed here, Publish's ownership gaps and stage gaps from the run log among them. Safe
@@ -550,7 +550,7 @@ const guidedLines = (guided: NonNullable<ReadUnit["content"]["guided"]>) => [
     `        ${line(row.does)}${row.evidence.length === 0 ? "" : ` [${row.evidence.map(line).join(", ")}]`}`,
     ...(row.disagreement === undefined
       ? []
-      : [`        SOURCES DISAGREE (11.1): ${line(row.disagreement)}`]),
+      : [`        SOURCES DISAGREE: ${line(row.disagreement)}`]),
   ]),
   ...(guided.omitted ?? []).map(
     (o) =>
@@ -773,7 +773,7 @@ const describeV2 = (packet: ReadPacketV2) => {
     );
     lines.push(
       "",
-      `ownership disclosures (10.21): ${ownership.length === 0 ? "none" : ownership.length}`,
+      `ownership disclosures: ${ownership.length === 0 ? "none" : ownership.length}`,
       ...ownership.flatMap((gap) => block(gap.payload.detail)),
     );
   }

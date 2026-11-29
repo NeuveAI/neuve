@@ -469,7 +469,7 @@ const unusedFixture = (() => {
 })();
 
 const NO_BATCH =
-  "unit counts at 10, 20 and 40 lines (10.70): no batch was assembled in this run";
+  "unit counts at 10, 20 and 40 lines: no batch was assembled in this run";
 
 /** Every listed stage done. */
 const everyRowDone = (receipt: ReturnType<typeof buildReceipt>) =>
@@ -495,7 +495,7 @@ for (const [status, finishReason, attempts] of [
       status,
       wallMs: 50_000,
       ...(status === "interrupted"
-        ? { note: "interrupted at the run's cut-off (10.42)" }
+        ? { note: "interrupted at the run's cut-off" }
         : { key: "2".repeat(64) }),
     };
     const records: RunLogRecord[] = [

@@ -271,7 +271,6 @@
         "@earendil-works/pi-durable": "1.0.0",
         "@effect/ai-anthropic": "4.0.0",
         "@effect/platform-bun": "4.0.0",
-        "@effect/sql-sqlite-bun": "4.0.0",
         "@modelcontextprotocol/client": "2.3.1",
         "@neuve/graph-client": "workspace:*",
         "@neuve/records-core": "workspace:*",
@@ -292,6 +291,7 @@
       },
       "devDependencies": {
         "@ace/host": "workspace:*",
+        "@effect/sql-sqlite-bun": "4.0.0",
       },
     },
     "packages/records-core": {

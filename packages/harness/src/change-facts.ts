@@ -72,7 +72,7 @@ export const changeFacts = (
     range,
     "review-lines",
     reviewLines,
-    `${reviewLines} changed lines count toward the per-hunk allowance (9.27)`,
+    `${reviewLines} changed lines count toward the per-hunk allowance`,
   );
   const deletionOnly = hunks.filter(
     (hunk) => hunk.kind === "text" && hunk.added === 0 && hunk.deleted > 0,

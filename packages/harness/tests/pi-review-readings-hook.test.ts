@@ -3,9 +3,8 @@
 // manifest's key and the front task's ID), so the review creates a plan task in the commit that
 // creates the front task; that task runs the readings' `prepare` beside Frame and Map and creates
 // the reading tasks, owned by the review, in its own commit. Nothing waits for it but Link: the
-// review waits for it beside the finders, then on the readings it named, and hands their outcomes
-// to the readings' collector before Link. The finders are started by the front task when Frame
-// lands, as the stand-in below does. These tests drive the real review task and the real
+// review waits for it beside the front task, then on the readings it named, and hands their
+// outcomes to the readings' collector before Link. These tests drive the real review task and the real
 // plan task on a real pi Harness with minimal native child tasks in the stage port's shape, as
 // `pi-host.test.ts` does (the shape test's fixture builds its own port and cannot take one).
 import { expect, test } from "bun:test";
@@ -62,9 +61,7 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 const FALLBACK_REASON = "the frame is unavailable";
 
-// The front task starts the finders when Frame lands, owned by the review, and
-// returns them: this stand-in does so in its one commit, under the same start rule, reading `clock`
-// for the time, and then writes the one `review.schedule` row as the front task does. `before` runs
+// A stand-in for the front task, ending in its one commit with a Frame and a Map. `before` runs
 // as it starts; `atEnd` inside its terminal commit; `fallback` ends it without a Frame or a Map.
 const frontTask = (
   clock: (now: number) => number,
@@ -76,7 +73,6 @@ const frontTask = (
     /** It ends failed, as a front task whose step failed does. */
     readonly fails?: boolean;
     readonly ended?: () => void;
-    /** How each finder ends, by lens; a lens not named completes with its findings. */
   },
 ) =>
   defineTask<FrontInput, { phase: "run" }, FrontResult>({
@@ -288,11 +284,9 @@ type Seen = {
   /** Open review and plan transactions when `prepare` was called and when it resolved. */
   readonly open: Array<number>;
   readonly prepared: Array<Parameters<Readings["prepare"]>[0]>;
-  /** The deadline each finder was created with, in creation order (read from their inputs). */
   /** How many reading tasks existed in the front task's terminal commit. */
   readingsAtFrontEnd?: number;
   published?: PublishInput;
-  /** The finders' results Link received. */
   /** When Link started, in true time. */
   linkAt?: number;
   /** The review's status as the relations stand-in was released, after Publish's commit. */
@@ -308,8 +302,8 @@ const runReview = async (options: {
   /**
    * How `prepare` behaves past its usual few milliseconds:
    * - `throws`, `throwsSync`: rejects, or throws before returning a promise;
-   * - `slow`: succeeds only once Fill (or, after a fallback, Publish) has started, so after Frame,
-   *   the finders' start and Map;
+   * - `slow`: succeeds only once Fill (or, after a fallback, Publish) has started, so after Frame
+   *   and Map;
    * - `held`: honours its signal, and is held until it aborts;
    * - `ignores`: ignores its signal and never settles;
    * - `stops`: stops the review, then honours its signal;
@@ -324,16 +318,14 @@ const runReview = async (options: {
     | "stops"
     | "stopsBeforeCommit";
   /**
-   * The front task reads the clock as this long before the cut-off, so the start rule lets the
-   * finders start although the cut-off is near and two runs start them at the same moment relative
-   * to it; the review's phases read true time.
+   * The time the front task's clock reads, this long before the cut-off; the review's phases read
+   * true time.
    */
   readonly frontAtMsBeforeCutoff?: number;
   /** The front task waits (up to 5 s) for the plan's commit before its own. */
   readonly frontWaitsForPlan?: boolean;
   /** The front task ends without a Frame or a Map. */
   readonly frontFallback?: boolean;
-  /** How each finder ends, by lens; a lens not named completes with its findings. */
   /** The front task ends failed. */
   readonly frontFails?: boolean;
   /**
@@ -744,9 +736,8 @@ const KEYS = {
   mapKey: "map-key",
   manifestKey: "manifest-key",
 };
-// Task IDs on a fresh store without the port: the front is 7, the leads 8, the finders 9 to 12.
-// With it, the plan is 9, created in the same commit, and the finders and readings follow in the
-// order the front task's and the plan's commits land.
+// Task IDs on a fresh store: the front is 7, the leads 8 and, with the port, the plan 9, created
+// in the same commit; the readings follow.
 const PLAN = 9;
 
 const THREE: ReadonlyArray<ReadingEnd> = [
@@ -769,8 +760,7 @@ const readingsOf = (run: Run) =>
     task: t.id,
   }));
 /**
- * The review's commits up to Link's wait, without the plan's ID and with each finder named by its
- * place, not its task ID (the plan's ID shifts them).
+ * The review's commits up to Link's wait, without the plan's ID.
  */
 const upToLinkWait = (run: Run) => {
   const finders = kind(run, "test.finder").map((t) => t.id);
@@ -787,18 +777,6 @@ const before = (run: Run, first: string, then: string) => {
   expect(a).toBeGreaterThanOrEqual(0);
   expect(b).toBeGreaterThan(a);
 };
-
-// The hook costs nothing when it is off: these values are what a run without the hook commits. No
-// checkpoint names the leads task and Link goes to Publish at once (`running`). With the port
-// absent no plan task is created, so every task ID is a run's without the hook.
-
-// The readings' plan starts when its inputs exist, in Precompute's commit beside the front
-// task, so it never waits for Frame or Map; the review waits for it only before Link, beside the
-// finders, then on the readings it named, and collects them without a poll in creation order.
-
-// The readings exist before the front task ends. The front task here waits for the plan's
-// commit before its own (up to 5 s); had the plan waited for the front task, its commit would find
-// no reading.
 
 // A failed reading must never fail the review; the collector records it as not judged.
 test("a failed and a faulted reading still complete and publish the review, with the collector's records", async () => {
@@ -832,7 +810,7 @@ test("a failed and a faulted reading still complete and publish the review, with
     record("verify", "read.r2", "skipped"),
     record("verify", "read.r3"),
   ];
-  // The collector's records come after the finders' and before Link's.
+  // The collector's records come before Link's.
   expect(run.outcome).toEqual({
     status: "completed",
     result: {
@@ -850,7 +828,7 @@ test("a failed and a faulted reading still complete and publish the review, with
 
 // Replay safety, in the shape test's pattern. A review phase or the plan task replayed after
 // its commit's change ran (and the commit did not land) creates each task once, in the commit that
-// lands: one plan, one front task, four finders, three readings, collected once. Only a replayed
+// lands: one plan, one front task, three readings, collected once. Only a replayed
 // plan prepares again, with its own row and span; a replayed review phase never plans.
 for (const replay of ["precompute", "front", "fill", "link", "plan"] as const)
   test(`replaying ${replay === "plan" ? "the plan task" : `the ${replay} phase`} creates each reading once`, async () => {
@@ -882,12 +860,9 @@ for (const replay of ["precompute", "front", "fill", "link", "plan"] as const)
     ).toEqual(["completed", "completed", "completed"]);
   }, 30_000);
 
-// The finders' start rule does not gate the readings. When too little time is left for the
-// finders, the readings exist anyway, Link waits for their plan and them, and the collector runs.
-
 // An optional port must not be able to fail a review. A `prepare` that throws, as a rejected
 // promise or before it returns one, leaves the review publishing exactly what a port-absent run
-// publishes, every finder's candidate included and the line that no reading ran, with no reading
+// publishes, with the line that no reading ran, with no reading
 // and one row saying it failed.
 for (const mode of ["throws", "throwsSync"] as const)
   test(`a prepare that ${mode === "throws" ? "rejects" : "throws at once"}: the review publishes as without the port, with no reading`, async () => {
@@ -1022,15 +997,9 @@ test("when Frame falls back, no reading starts and the review publishes its fall
   expect(kind(run, "test.reading")).toEqual([]);
 }, 30_000);
 
-// A finding must reach the readings' decision exactly as it reaches Link. With one finder
-// completed (its unused Verify included), one aborted at the cut-off with no result (the review
-// fills in its entry) and one skipped, the collector gets the very list Link gets, in its order.
-// The readings are created by their plan; `collect` runs in Link's invocation after it waited on
-// them, with the same finders' list that invocation hands Link.
-
 // The relations task is started in Precompute's commit beside the leads and
 // nothing in the review waits for it. Held until Publish's commit has landed, it moves none of
-// Frame, the finders' start, Map, Link or Publish: the review's commits up to Link's wait, the
+// Frame, Map, Link or Publish: the review's commits up to Link's wait, the
 // schedule and what it publishes are a run's without it. The review owns it, so the review stays
 // `completing` after Publish and becomes terminal only once it ends.
 test("a held relations task delays nothing before Publish, and the review ends only after it", async () => {
@@ -1046,7 +1015,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
     { kind: "test.leads", id: 8 },
     { kind: "test.relations", id: 9 },
   ]);
-  // No checkpoint or wait names it: the commits are a run's without it, the finders by place.
+  // No checkpoint or wait names it: the commits are a run's without it.
   expect(upToLinkWait(run)).toEqual(upToLinkWait(absent));
   expect(states(run).map((s) => s.phase)).toEqual(
     states(absent).map((s) => s.phase),

@@ -550,10 +550,10 @@ const rule3LaneOf = (assessment: Parameters<typeof laneOf>[0]) => {
       if (assessment.validation.requirements.length > 0 && open.length === 0) {
         lane = "static-automation";
         note =
-          "low and easy, every validation requirement solid (two or more current kinds agree): static automation (10.82)";
+          "low and easy, every validation requirement solid (two or more current kinds agree): static automation";
       } else {
         lane = "agentic";
-        note = `low and easy: agentic; static automation needs every validation requirement solid, and ${open.length === 0 ? "no requirement is stated" : open.map((r) => `"${r.requirement.slice(0, 80)}" is ${r.coverage}`).join("; ")} (10.82)`;
+        note = `low and easy: agentic; static automation needs every validation requirement solid, and ${open.length === 0 ? "no requirement is stated" : open.map((r) => `"${r.requirement.slice(0, 80)}" is ${r.coverage}`).join("; ")}`;
       }
       break;
     }
@@ -579,10 +579,10 @@ const rule3LaneOf = (assessment: Parameters<typeof laneOf>[0]) => {
   if (assessment.gaps.length > 0) {
     if (quadrant === "high-hard" && citedComplexity && citedValidation) {
       note +=
-        "; its gaps cannot lower it, since cited evidence places it high and hard (10.9)";
+        "; its gaps cannot lower it, since cited evidence places it high and hard";
     } else {
       lane = "human-suggested";
-      note += `; a gap on ${[...new Set(assessment.gaps.map((gap) => gap.axis))].join(" and ")} sends it to human-suggested (4.4)`;
+      note += `; a gap on ${[...new Set(assessment.gaps.map((gap) => gap.axis))].join(" and ")} sends it to human-suggested`;
     }
   }
   const highComplexityValidationGap =
@@ -591,7 +591,7 @@ const rule3LaneOf = (assessment: Parameters<typeof laneOf>[0]) => {
     citedComplexity &&
     validationGap;
   if (highComplexityValidationGap)
-    note += "; evidence of high complexity with a validation gap (10.55)";
+    note += "; evidence of high complexity with a validation gap";
   return { quadrant, lane, note, highComplexityValidationGap };
 };
 
@@ -800,7 +800,7 @@ test("a confirmed request for changes with easy validation and high complexity i
   });
   expect([moved.quadrant, moved.lane]).toEqual(["high-hard", "human-required"]);
   expect(moved.note).toBe(
-    "high complexity, hard to validate: human-required; a confirmed defect raises its complexity and makes it hard to validate, since its fix must be validated again (14.34)",
+    "high complexity, hard to validate: human-required; a confirmed defect raises its complexity and makes it hard to validate, since its fix must be validated again",
   );
   // With gaps on both axes and nothing the reading cited: only the confirmed claims' cites are
   // cited evidence, on both axes, so it stays human-required.
@@ -862,7 +862,7 @@ test("a confirmed request for changes with low complexity is human-required, fro
     "human-required",
   ]);
   expect(review.note).toBe(
-    "high complexity, hard to validate: human-required; a confirmed defect raises its complexity and makes it hard to validate, since its fix must be validated again (14.34)",
+    "high complexity, hard to validate: human-required; a confirmed defect raises its complexity and makes it hard to validate, since its fix must be validated again",
   );
 });
 

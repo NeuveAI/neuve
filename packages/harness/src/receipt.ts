@@ -48,7 +48,7 @@ import type { RunLog, RunLogRecord } from "./run-log.ts";
  * `stage.completed@1`; the run log keeps a copy for telemetry. The day-one counts that are
  * facts of the cycle's events (merges and splits among them) are read from Records'
  * projections, never copied here. The unit counts at 10, 20 and 40 lines come from
- * Assemble's telemetry; a run that assembled no batch says they are not measured rather than
+ * the run log's `assemble.grouping` rows; a run without them says they are not measured rather than
  * reporting zeros.
  */
 
@@ -369,9 +369,9 @@ const labelOf = (value: unknown) =>
     ? (finderStatusLabel(value as FinderStatus) as string | undefined)
     : undefined;
 /**
- * Each finder's end, as the review's last `finders.ended` row has it (`pi/review-task.ts`): one
- * disclosed line, `<lens>: find <status>, Verify <status>` per finder, and whether a follow-on runs
- * it again. Absent when the run reached no Link (no finder ended there).
+ * Each finder's end, as the run log's last `finders.ended` row has it: one disclosed line,
+ * `<lens>: find <status>, Verify <status>` per finder, and whether a follow-on runs it again.
+ * Absent without that row.
  */
 export const findersEndedLine = (records: ReadonlyArray<RunLogRecord>) => {
   const row = records.filter((r) => r.type === "finders.ended").at(-1);
@@ -385,16 +385,16 @@ export const findersEndedLine = (records: ReadonlyArray<RunLogRecord>) => {
   return `Finders: ${parts.join("; ")}.`;
 };
 /**
- * The receipt's line when any finder answered at its own time limit (the review's `finders.ended`
- * row says `atLimit`, `findersAtLimit`); undefined otherwise, so the receipt is as before.
+ * The receipt's line when any finder answered at its own time limit (the last `finders.ended`
+ * row says `atLimit`); undefined otherwise.
  */
 export const findersAtLimitLine = (records: ReadonlyArray<RunLogRecord>) =>
   records.filter((r) => r.type === "finders.ended").at(-1)?.["atLimit"] === true
     ? "The finders answered at their time limit."
     : undefined;
 /**
- * The unit counts at 10, 20 and 40 lines from Assemble's telemetry: one record per candidate
- * batch, the last one when a resumed attempt wrote it again; absent when no batch was assembled.
+ * The unit counts at 10, 20 and 40 lines from the run log's `assemble.grouping` rows: one per
+ * candidate batch, the last one when a resumed attempt wrote it again; absent when no batch was assembled.
  */
 const unitCountsOf = (records: ReadonlyArray<RunLogRecord>) => {
   const byCandidate = new Map<string, RunLogRecord>();
@@ -559,7 +559,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
       ...(unitCounts === undefined
         ? {
             unitCounts:
-              "unit counts at 10, 20 and 40 lines (10.70): no batch was assembled in this run",
+              "unit counts at 10, 20 and 40 lines: no batch was assembled in this run",
           }
         : {}),
       ...(unusedNote === undefined ? {} : { unusedVerifies: unusedNote }),

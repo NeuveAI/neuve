@@ -179,7 +179,7 @@ const NOTES = [
   "Desk answers, not decide-then-reveal: the review desk does not hide the harness's call, so each answer records whether that call was visible when the person answered (harnessCallVisible). Keep them apart from the sheets' blind answers.",
   "first is a target's first answer; final, when present, is the newest correction that superseded it. Findings and digests carry their current answer, with first when it was corrected.",
   "A finding is listed under every unit its comment is attributed to; a unit answered only through its findings has first null.",
-  "A margin card's firstRubric and finalRubric are the note's rubric (10.107); a row the person left unanswered is null, never yes, and answers recorded before the rubric have every row null. harnessGrade is the harness's grade the card showed, null when it was not visible or the answer predates it.",
+  "A margin card's firstRubric and finalRubric are the note's rubric; a row the person left unanswered is null, never yes, and answers recorded before the rubric have every row null. harnessGrade is the harness's grade the card showed, null when it was not visible or the answer predates it.",
 ];
 
 /**

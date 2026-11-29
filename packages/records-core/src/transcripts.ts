@@ -875,7 +875,7 @@ const ownTranscriptWithoutStart = (
     const noStart = `session ${sessionId} recorded no transcript when it started`;
     if (harness !== "claude-code")
       return yield* refuse(
-        `${noStart}; without one, only Claude Code transcripts are accepted (8.15)`,
+        `${noStart}; without one, only Claude Code transcripts are accepted`,
       );
     if (event.actor !== agentFingerprint({ harness, sessionId }))
       return yield* refuse(
