@@ -359,15 +359,11 @@ export const latestSnapshot = (
   return { snapshot: parsed.data };
 };
 
-const captureFailure = (error: unknown) => {
-  if (typeof error !== "object" || error === null || !("reason" in error))
-    return error;
-  const tagged = error as {
-    _tag?: unknown;
-    reason: unknown;
-  };
-  return new Error(`${String(tagged._tag)}: ${String(tagged.reason)}`);
-};
+/** A capture refusal as its bare reason, which the CLI's public-wording boundary reads. */
+const captureFailure = (error: unknown) =>
+  typeof error === "object" && error !== null && "reason" in error
+    ? new Error(String(error.reason))
+    : error;
 
 /** A dataset's retention as this command files it: the caller's root keeps it; Records' 30 days are untouched. */
 const DATASET_RETENTION = {
@@ -687,7 +683,10 @@ const exportStoredCapture = async (
         root,
         retention: DATASET_RETENTION,
         redaction,
-      }).pipe(Effect.provide(Blobs.layer(location))),
+      }).pipe(
+        Effect.mapError(captureFailure),
+        Effect.provide(Blobs.layer(location)),
+      ),
       location,
     ),
   );
