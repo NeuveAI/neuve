@@ -44,9 +44,6 @@ export const CUTOFF_MARGIN = Duration.millis(FINALIZATION_MARGIN_MS);
 export const runCutoff = (lifetime: Duration.Duration) =>
   Duration.max(Duration.millis(1), Duration.subtract(lifetime, CUTOFF_MARGIN));
 
-/** When a run of the default lifetime stops starting model work: 9:10 (10.42). */
-export const RUN_CUTOFF = runCutoff(RUN_LIFETIME);
-
 /** The reminder to finish is appended at this share of the turn limit (proposal §3.4). */
 export const REMINDER_SHARE = 0.85;
 
@@ -55,9 +52,6 @@ export const MAX_CONTINUATIONS = 3;
 
 /** Retries after a schema-invalid submission or final answer, before the backstop (§3.5): 1 + 2. */
 export const MAX_INVALID_SUBMISSIONS = 2;
-
-/** Attempts per model call for rate limits, overload, 5xx and network errors (§3.5). */
-export const MODEL_CALL_ATTEMPTS = 4;
 
 /**
  * UN9's diff-size estimate: bytes divided by 3, times 1.3 for safety. Slice H1 calibrates it against

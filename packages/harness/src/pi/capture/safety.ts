@@ -32,7 +32,6 @@ import {
   CREDENTIAL_INSPECTION_POLICY,
   RETAINED_SDK_ASSEMBLY_POLICY,
   RETAINED_SDK_PIN,
-  Json,
 } from "./types.ts";
 import { tmpdir } from "node:os";
 import type { NativeSnapshot } from "./sources.ts";

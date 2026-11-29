@@ -9,7 +9,6 @@ import { SharedWorkMessage } from "@neuve/records-core/shared-work-protocol";
 import { recordBudget } from "./telemetry.ts";
 import {
   acquireGrant,
-  admitForJob,
   type BudgetAdmissionFailed,
   type OnBudgetYield,
 } from "./acquire.ts";
@@ -689,30 +688,6 @@ export function localBudget(directory = budgetDirectory()): Budget {
       };
     },
   };
-}
-
-export async function withCpuGrant<A>(
-  budget: Budget,
-  request: Omit<Request, "resource"> & { permits: number },
-  work: (permits: number, signal: AbortSignal) => Promise<A>,
-  signal?: AbortSignal,
-  onYield?: OnBudgetYield,
-): Promise<A> {
-  const grant = await admitForJob(
-    budget,
-    {
-      owner: request.owner,
-      priority: request.priority,
-      resource: { kind: "cpu", permits: request.permits },
-    },
-    signal ?? new AbortController().signal,
-    onYield,
-  );
-  try {
-    return await work(grant.permits, signal ?? new AbortController().signal);
-  } finally {
-    await grant.release();
-  }
 }
 
 type WorkerHost = Awaited<ReturnType<typeof hostBudget>>;

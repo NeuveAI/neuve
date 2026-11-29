@@ -12,7 +12,7 @@ export {
   HandleRegistryState,
 } from "./handle-schema.ts";
 import { createHash } from "node:crypto";
-import { Cause, Context, Effect, Exit, Fiber, Metric, Option } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Option } from "effect";
 import { z } from "zod";
 import {
   Blobs,
@@ -27,10 +27,8 @@ import {
   estimateTokens,
 } from "./budget.ts";
 import { WINDOW_RECIPE, splitLines } from "./chunker.ts";
-import { DeclaredKind } from "./declarations.ts";
 import { dataBlock } from "./data-block.ts";
-import { METRICS } from "./telemetry.ts";
-import { capCommitTitle, reviewMessage, git, gitMeasured } from "./git.ts";
+import { gitMeasured } from "./git.ts";
 import {
   commitTexts,
   lsTree,
@@ -39,13 +37,7 @@ import {
   type TreeEntry,
 } from "./git-objects.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
-import {
-  SearchResult,
-  type E0Config,
-  type GraphConfig,
-  type RetrieverConfig,
-} from "./retriever.ts";
-import { indexOf, retrieverFor, type RetrieverScope } from "./retrievers.ts";
+import { indexOf, type RetrieverScope } from "./retrievers.ts";
 import type { SearchConfig } from "./search-config.ts";
 import type { StackRun } from "./stack/tools.ts";
 import {
@@ -73,19 +65,16 @@ import {
 } from "./toolkit.ts";
 
 /**
- * The read-only tools of Understand and Investigate (proposal §3.1, §7.3; 10.44–10.46): reads at
- * the range's two revisions, scope sections, commits and hunks, the semantic `search` behind the
- * retriever port, and the procedural lookups `uses`, `defs`, `outline`, `symbol_at`, `tree` and
- * `same_batch`. Every one reads git objects at the range's OIDs, never the working tree (10.34),
- * returns at most one page of about 3,000 tokens with what comes next, and says what it searched
- * when it finds nothing.
+ * The readings' read-only lookups: `read`, `read_many`, `uses`, `defs` and `outline` over the
+ * range's two revisions, and `hunk` inside `read_many`. Every one reads git objects at the range's
+ * OIDs, never the working tree, returns at most one page of about 3,000 tokens (`read_many` its own
+ * larger cap) with what comes next, and says what it searched when it finds nothing.
  *
  * Results name regions by **handles**: a handle is a region of one blob (path, revision, lines),
  * named by a hash of what it points to, and registered with the lookup and arguments that first
- * produced it and the handle it was followed from. That registry is the lineage a ledger entry
- * records (10.47). `defs`, `outline` and `symbol_at` answer from declared capabilities only
- * (Graph outlines and Markdown headings); elsewhere they say so and fall back to line
- * windows, and `uses` is textual for every file (10.44): no language is selected by name.
+ * produced it and the handle it was followed from. `defs` and `outline` answer from declared
+ * capabilities only (Graph outlines and Markdown headings); elsewhere they say so and fall back to
+ * line windows, and `uses` is textual for every file: no language is selected by name.
  */
 
 export interface RevisionView {
@@ -249,7 +238,6 @@ export interface LookupContext {
   readonly base: RevisionView;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly commits: ReadonlyArray<CommitText>;
-  readonly findLog?: import("./git.ts").FindLog | undefined;
   readonly snapshot: ScopeSnapshot | undefined;
   readonly records: Context.Context<
     Blobs.BlobStore | Computations.ComputationStore
@@ -260,8 +248,6 @@ export interface LookupContext {
     string,
     { readonly partition: string; readonly batch: string }
   >;
-  /** The run's search counts: how many distinct queries returned each chunk (9.32's hub measure). */
-  readonly searchFrequency?: Map<string, Set<string>>;
   /** The run's search tools beyond BM25 (10.89), when it has them. */
   readonly search?: SearchConfig | undefined;
   /** The run and agent context a call belongs to, for gaps a replay must reproduce. */
@@ -594,7 +580,7 @@ export const readTool = (ctx: LookupContext): ToolSpec<unknown> =>
             const entry = view.entries.get(input.path);
             if (entry === undefined || entry.type !== "blob")
               return {
-                text: `${input.path} is not a file at the ${view.label} revision (${view.commit.slice(0, 12)}). tree lists paths.`,
+                text: `${input.path} is not a file at the ${view.label} revision (${view.commit.slice(0, 12)}).`,
                 empty: true,
               };
             blob = entry.oid;
@@ -714,78 +700,11 @@ export const hunkTool = (
       ),
   });
 
-/** Notes the hunks a returned page actually lists (each index line starts with its hunk ID). */
-const noteShownHunks = (
-  ctx: LookupContext,
-  body: string,
-  lookup: string,
-  args: unknown,
-) => {
-  for (const line of body.split("\n")) {
-    const id = /^(h[0-9a-f]{15})\b/.exec(line)?.[1];
-    if (id !== undefined && ctx.hunks.has(id))
-      ctx.handles.noteSeen(id, lookup, args);
-  }
-};
-
 // hunks (the range's index, paged)
 
 /** Whether a hunk changes `path`, on either side of a rename. */
 const hunkTouches = (hunk: ManifestHunk, path: string) =>
   [hunk.path, hunk.oldPath, hunk.newPath].includes(path);
-
-const HunksInput = z.strictObject({
-  path: z
-    .string()
-    .max(4096)
-    .optional()
-    .describe("Only this file, including either side of a rename."),
-  page: PageInput,
-});
-
-export const hunksTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "hunks",
-    description:
-      "Page through the range's hunk index (every changed hunk: ID, path, lines, enclosing symbol), or one file's hunks by path. read_many shows their diffs.",
-    input: HunksInput,
-    hints: READ_ONLY,
-    handle: (input: z.infer<typeof HunksInput>) =>
-      answer(
-        ctx,
-        Effect.sync(() => {
-          const lines = [...ctx.hunks.values()]
-            .filter(
-              (hunk) =>
-                input.path === undefined || hunkTouches(hunk, input.path),
-            )
-            .map((hunk) => {
-              const placed = ctx.placement?.get(hunk.hunkId);
-              return hunkLine(
-                hunk,
-                placed === undefined
-                  ? ""
-                  : ` [${placed.partition}, batch ${placed.batch}]`,
-              );
-            });
-          if (lines.length === 0)
-            return {
-              text: `No hunks${input.path === undefined ? "" : ` for path ${input.path}`}.`,
-              empty: true,
-            };
-          const page = pageText(
-            lines,
-            input.page ?? 1,
-            (next) => `ask hunks with the same filters and page ${next}`,
-          );
-          noteShownHunks(ctx, page.body, "hunks", input);
-          return {
-            text: `${dataBlock("hunk-index", {}, page.body)}${page.note === "" ? "" : `\n${page.note}`}`,
-            paged: page.paged,
-          };
-        }),
-      ),
-  });
 
 // read_many: many reads in one call
 
@@ -1319,7 +1238,7 @@ export const readManyTool = (
                   return say(
                     entry,
                     label,
-                    `No changed hunks for ${path} in this range. hunks lists the changed files.`,
+                    `No changed hunks for ${path} in this range.`,
                   );
                 const at =
                   entry.fromHunk === undefined
@@ -1461,153 +1380,6 @@ export const readManyTool = (
   });
 };
 
-// commit
-
-const CommitInput = z.strictObject({
-  oid: z
-    .string()
-    .min(7)
-    .max(64)
-    .describe("A commit of the range, at least 7 hex characters."),
-  page: PageInput,
-});
-
-export const commitTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "commit",
-    description:
-      "Show one commit of the range: its whole message and the files it changed. Paged.",
-    input: CommitInput,
-    hints: READ_ONLY,
-    handle: (input: z.infer<typeof CommitInput>) =>
-      answer(
-        ctx,
-        Effect.gen(function* () {
-          const oid = input.oid.trim().toLowerCase();
-          const commit = ctx.commits.find((entry) => entry.oid.startsWith(oid));
-          if (commit === undefined)
-            return {
-              text: `${input.oid} is not a commit of this range. The commit list names them.`,
-              empty: true,
-            };
-          const files = yield* git(ctx.repository, [
-            "show",
-            "--no-color",
-            "--name-status",
-            "--no-renames",
-            "--format=",
-            commit.oid,
-          ]);
-          const lines = [
-            `commit ${commit.oid}`,
-            ...reviewMessage(
-              `${capCommitTitle(commit.subject)}\n\n${commit.body}`,
-            ).split("\n"),
-            "",
-            "files:",
-            ...files.trim().split("\n"),
-          ];
-          const page = pageText(
-            lines,
-            input.page ?? 1,
-            (next) => `ask commit ${commit.oid.slice(0, 12)} page ${next}`,
-          );
-          return {
-            text: `${dataBlock("commit", { oid: commit.oid.slice(0, 12) }, page.body)}${page.note === "" ? "" : `\n${page.note}`}`,
-            paged: page.paged,
-          };
-        }),
-      ),
-  });
-
-// log: only immutable members of this range, without Git identity metadata.
-const LogInput = z.strictObject({
-  commit: z
-    .string()
-    .regex(/^[a-fA-F0-9]{8,64}$/)
-    .optional(),
-  paths: z.array(z.string().max(4096)).max(100).optional(),
-  format: z.enum(["oneline", "message"]).default("oneline"),
-  cursor: z.int().min(1).optional().describe("Page number, starting at 1."),
-});
-export const logTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "log",
-    description:
-      "Read this range's log, newest first, optionally for a commit or paths. Oneline gives short hash and title; message adds the full message. No author or date. Paged with cursor.",
-    input: LogInput,
-    hints: READ_ONLY,
-    handle: (input) =>
-      answer(
-        ctx,
-        Effect.sync(() => {
-          const calls = ctx.handles
-            .toJSON()
-            .seen.filter(([id]) => id.startsWith("log-call:")).length;
-          ctx.handles.noteSeen(`log-call:${calls + 1}`, "log", input);
-          let commits =
-            ctx.findLog === undefined
-              ? [...ctx.commits].reverse()
-              : [...ctx.findLog.commits];
-          const commit = input.commit?.toLowerCase();
-          if (commit !== undefined) {
-            commits = commits.filter((c) => c.oid.startsWith(commit));
-            if (commits.length !== 1)
-              return {
-                text: "That commit is not a unique commit in this range. Only commits in the range can be read.",
-                empty: true,
-              };
-          }
-          const paths = input.paths;
-          if (paths !== undefined) {
-            if (ctx.findLog?.files === undefined)
-              return {
-                text: "Commit file lists unavailable; the log cannot filter paths.",
-                empty: true,
-              };
-            commits = commits.filter((c) =>
-              paths.some(
-                (path) =>
-                  ctx.findLog?.files.get(c.oid)?.includes(path) ||
-                  ctx.findLog?.mergeFiles?.get(c.oid)?.includes(path),
-              ),
-            );
-          }
-          if (!commits.length)
-            return {
-              text: "No commits in this range match these paths.",
-              empty: true,
-            };
-          const lines = commits.flatMap((c) => [
-            `${c.oid.slice(0, 8)} ${reviewMessage(capCommitTitle(c.subject)).replace(/[\r\n\t]/g, " ")}`,
-            ...(input.format === "message"
-              ? reviewMessage(c.body).split("\n")
-              : []),
-          ]);
-          // Split very long message lines before pageText, so full messages remain reachable.
-          const bounded = lines.flatMap((text) => {
-            if (text.length === 0) return [""];
-            const chunks: string[] = [];
-            for (let offset = 0; offset < text.length;) {
-              const chunk = clipBytes(text.slice(offset), PAGE_BODY_BYTES - 1);
-              chunks.push(chunk);
-              offset += chunk.length;
-            }
-            return chunks;
-          });
-          const page = pageText(
-            bounded,
-            input.cursor ?? 1,
-            (next) => `ask log with the same filters and cursor ${next}`,
-          );
-          return {
-            text: `${dataBlock("log", {}, page.body)}${page.note ? `\n${page.note}` : ""}`,
-            paged: page.paged,
-          };
-        }),
-      ),
-  });
-
 // scope sections
 
 /** Where a scope section's text came from, so a reader can disclose a swept copy (10.79). */
@@ -1687,18 +1459,6 @@ export const sourceText = (ctx: LookupContext, source: ScopeSource) =>
         } satisfies SectionText);
   });
 
-/** The section and its source, by the section's ID. */
-export const findSection = (
-  snapshot: ScopeSnapshot | undefined,
-  id: string,
-) => {
-  for (const source of snapshot?.sources ?? []) {
-    const section = source.sections.find((entry) => entry.id === id.trim());
-    if (section !== undefined) return { source, section };
-  }
-  return undefined;
-};
-
 /** A section's body: its lines of the source text, checked against the snapshot's hash. */
 export const sectionBody = (
   ctx: LookupContext,
@@ -1724,89 +1484,6 @@ export const sectionBody = (
     } satisfies SectionText;
   });
 
-const SectionInput = z.strictObject({
-  id: z.string().min(1).max(40).describe("A scope section ID, such as S2.3."),
-  page: PageInput,
-});
-
-export const scopeSectionTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "scope_section",
-    description:
-      "Read one section of the cycle's scope sources (ticket, plan, repository document or commit text) by its ID, paged. Says when a source's copy is no longer available.",
-    input: SectionInput,
-    hints: READ_ONLY,
-    handle: (input: z.infer<typeof SectionInput>) =>
-      answer(
-        ctx,
-        Effect.gen(function* () {
-          const found = findSection(ctx.snapshot, input.id);
-          if (found === undefined)
-            return {
-              text: `No scope section ${input.id}${ctx.snapshot === undefined ? ": this run has no scope snapshot" : ""}. The scope listing names the sections.`,
-              empty: true,
-            };
-          const { source, section } = found;
-          ctx.handles.noteSeen(section.id, "scope_section", input);
-          const read = yield* sectionBody(ctx, source, section);
-          const header = `${section.id} "${section.title}" of ${source.id} (${source.kind}, ${source.stratum}, fetched ${source.fetchedAt})`;
-          if (read.text === undefined)
-            return {
-              text: `${header}\nNot available: ${read.disclosure ?? "no text"}.`,
-              empty: true,
-            };
-          const page = pageText(
-            read.text.split("\n"),
-            input.page ?? 1,
-            (next) => `ask scope_section ${section.id} page ${next}`,
-          );
-          return {
-            text: `${header}${read.disclosure === undefined ? "" : `\nNote: ${read.disclosure}.`}\n${dataBlock("scope", { section: section.id, source: source.id }, page.body)}${page.note === "" ? "" : `\n${page.note}`}`,
-            paged: page.paged,
-          };
-        }),
-      ),
-  });
-
-// search, graph_search, semantic_search
-
-const SearchInput = z.strictObject({
-  query: z
-    .string()
-    .min(1)
-    .max(2_000)
-    .describe("What you are looking for, in words or code; identifiers help."),
-  kinds: z
-    .array(DeclaredKind)
-    .max(3)
-    .optional()
-    .describe(
-      "Declared kinds to put first (test, doc, generated). Only reorders: undeclared results still come after them.",
-    ),
-  k: z
-    .int()
-    .min(1)
-    .max(10)
-    .optional()
-    .describe("Results, 1 to 10 (default 6)."),
-  page: z
-    .int()
-    .min(1)
-    .max(10)
-    .optional()
-    .describe("Page of the same results, from 1, when they do not fit one."),
-});
-type SearchInput = z.infer<typeof SearchInput>;
-
-const StoredSearch = z.strictObject({
-  results: z.array(SearchResult),
-  chunks: z.int().min(0),
-  excluded: z.record(z.string(), z.int()),
-  millis: z.int().min(0),
-  /** What the retriever could not search (absent for BM25, which always searches everything). */
-  gaps: z.array(z.string()).optional(),
-});
-
 /**
  * A search that could not answer in one attempt of a run: the reason, kept for its replay, and
  * whether the search was still running when the agent stopped waiting (Graph, 0013).
@@ -1815,89 +1492,6 @@ const SearchGap = z.strictObject({
   reason: z.string(),
   pending: z.literal(true).optional(),
 });
-
-const excerptOf = (text: string | null, start: number, end: number) =>
-  text === null
-    ? []
-    : splitLines(text)
-        .slice(start - 1, end)
-        .map((line) => line.replace(/\n$/, ""))
-        .filter((line) => line.trim() !== "")
-        .slice(0, 3)
-        .map(
-          (line) =>
-            `    | ${line.length > 160 ? `${line.slice(0, 160)}…` : line}`,
-        );
-
-/** How a result names its retriever. */
-const viaOf = (result: SearchResult) => `via ${result.retrieval.retriever}`;
-
-/** One search result as a handle line with its metadata (10.45), registered in the context. */
-export const describeResult = (
-  ctx: LookupContext,
-  result: SearchResult,
-  lookup: string,
-  args: unknown,
-  frequency: number | undefined,
-  register = true,
-) =>
-  Effect.gen(function* () {
-    const atBase =
-      ctx.base.entries.get(result.identity.path)?.oid ===
-      result.identity.blobOid;
-    const describe = {
-      rev: atBase ? "base" : "lead-tree",
-      path: result.identity.path,
-      blob: result.identity.blobOid,
-      commit: atBase ? ctx.base.commit : result.identity.tree,
-      startLine: result.identity.startLine,
-      endLine: result.identity.endLine,
-      lookup,
-      args: JSON.parse(JSON.stringify(args ?? null)),
-      parent: null,
-      retrieval: {
-        retriever: result.retrieval.retriever,
-        querySha256: result.retrieval.querySha256,
-        rank: result.retrieval.rank,
-        score: result.retrieval.score,
-      },
-    } as const;
-    // Sizing a page describes results without registering them; only shown ones become handles.
-    const handle = register
-      ? ctx.handles.register(describe)
-      : {
-          id: handleIdOf(
-            describe.blob,
-            describe.path,
-            describe.startLine,
-            describe.endLine,
-          ),
-        };
-    const text = yield* blobTextOf(ctx.repository, result.identity.blobOid);
-    const name =
-      result.enclosing.name === null
-        ? result.enclosing.headingPath.at(-1)
-        : result.enclosing.name;
-    const kind =
-      result.kind === "undeclared" ? "undeclared" : result.kind.join(",");
-    const lines = [
-      `${result.retrieval.rank}. ${handle.id} ${result.identity.path}:${result.identity.startLine}-${result.identity.endLine}${atBase ? " @base" : " (read in another tree; the file differs at base)"} · ${result.enclosing.kind}${name === undefined || name === null ? "" : ` ${name}`} · ${kind} · ${result.language}, ${capabilityNote(result.capability)} · ${viaOf(result)}, score ${result.retrieval.score.toFixed(2)} · ${result.retrieval.tokens} tokens${frequency === undefined ? "" : ` · returned for ${frequency} quer${frequency === 1 ? "y" : "ies"} this run`}`,
-      `    identifiers (${result.identifiers.from}): ${result.identifiers.specific.join(", ") || "none specific"}${result.callables.length === 0 ? "" : ` · callables: ${result.callables.slice(0, 8).join(", ")}`}`,
-      ...excerptOf(text, result.identity.startLine, result.identity.endLine),
-    ];
-    return lines;
-  });
-
-/** What one search tool searches with, and how its answers name it. */
-export interface SearchToolSpec {
-  readonly name: string;
-  readonly description: string;
-  readonly config: RetrieverConfig;
-  /** What its first line calls the retriever and its population: "BM25 over 1,200 chunks". */
-  readonly population: (chunks: number) => string;
-  /** What an empty answer suggests instead. */
-  readonly otherwise: string;
-}
 
 // Bounded waits on a tree's shared index
 
@@ -1974,44 +1568,9 @@ const within = <A, E, R>(effect: Effect.Effect<A, E, R>, waitMs: number) =>
 const indexWithin = (ctx: LookupContext, tree: string, waitMs: number) =>
   within(sharedTreeIndex(ctx.repository, tree, ctx.source), waitMs);
 
-/** A lookup that needs a tree's index while its one shared build is still running. */
-export class IndexPending extends Error {
-  readonly _tag = "IndexPending";
-}
-
-/** Whether a failure is `IndexPending`, as its caller or a waiter on the same computation sees it. */
-const indexPending = (error: unknown) =>
-  (error as { _tag?: unknown })._tag === "IndexPending" ||
-  ((error as { _tag?: unknown })._tag === "SharedAttemptFailed" &&
-    (error as { tag?: unknown }).tag === "IndexPending");
-
 /** What the gap of a lookup that needed an index still being built says, and what to do. */
 const indexPendingReason = (view: RevisionView) =>
   `the index for ${view.label} ${view.commit.slice(0, 12)} is still being built; try again later in this step or use uses`;
-
-/** A revision's index within `INDEX_GAP_WAIT_MS`, or `IndexPending` while its build runs on. */
-const indexOrPending = (ctx: LookupContext, view: RevisionView) =>
-  Effect.flatMap(indexWithin(ctx, view.tree, INDEX_GAP_WAIT_MS), (built) =>
-    Option.isSome(built)
-      ? Effect.succeed(built.value)
-      : Effect.fail(new IndexPending(indexPendingReason(view))),
-  );
-
-/**
- * A retriever over the base within `INDEX_GAP_WAIT_MS`, or `IndexPending` while the base's index
- * build runs on. Only BM25, Graph and frozen candidates: building one gets the index and does
- * nothing else that waits, so the bound is on that one get. E0 also reads its vectors (about 12 s
- * to load), which this bound would cut, so E0 gets its index first (`indexOrPending`) and builds
- * its retriever over that index, with no second get.
- */
-const retrieverOrPending = (ctx: LookupContext, config: RetrieverConfig) =>
-  Effect.flatMap(
-    within(retrieverFor(scopeOf(ctx), config), INDEX_GAP_WAIT_MS),
-    (built) =>
-      Option.isSome(built)
-        ? Effect.succeed(built.value)
-        : Effect.fail(new IndexPending(indexPendingReason(ctx.base))),
-  );
 
 /**
  * A disclosed gap kept for one call in one attempt of a run (its run, agent and turn), so the same
@@ -2050,299 +1609,6 @@ export const scopeOf = (ctx: LookupContext): RetrieverScope => ({
   },
   graphDeadlineMs: ctx.search?.graphDeadlineMs,
 });
-
-/**
- * A ranked search behind the retriever port, as one tool. One computation per query, retriever and
- * index, shared by every partition that asks it and read again by a replay (10.50). A retriever
- * other than BM25 can fail (Graph past its deadline, E0 with no encoder), and any retriever finds
- * the base's index still being built past `INDEX_GAP_WAIT_MS`: the tool then answers with a
- * disclosed gap, not an empty result, records it in the run log, and keeps that answer for the
- * same call in this attempt, so a replay reproduces what the model saw while a later turn, or a
- * later run, asks the retriever again.
- */
-/**
- * One agent `graph_search` call in the fallback rate (0013): counted as a call, and as a fallback
- * with its reason when the agent went on without Graph's answer.
- */
-const graphCallCounted = (
-  fallback:
-    "deadline" | "index-building" | "unavailable" | "failed" | undefined,
-) =>
-  Effect.gen(function* () {
-    const caller = { "harness.graph.caller": "tool" };
-    yield* Metric.update(Metric.withAttributes(METRICS.graphCalls, caller), 1);
-    if (fallback !== undefined)
-      yield* Metric.update(
-        Metric.withAttributes(METRICS.graphFallback, {
-          ...caller,
-          "harness.graph.fallback_reason": fallback,
-        }),
-        1,
-      );
-  });
-
-export const rankedSearchTool = (
-  ctx: LookupContext,
-  spec: SearchToolSpec,
-): ToolSpec<unknown> =>
-  defineTool({
-    name: spec.name,
-    description: spec.description,
-    input: SearchInput,
-    hints: READ_ONLY,
-    handle: (input: SearchInput) =>
-      answer(
-        ctx,
-        Effect.gen(function* () {
-          const k = input.k ?? 6;
-          const config = spec.config;
-          const querySha = createHash("sha256")
-            .update(
-              canonicalJson({
-                query: input.query,
-                kinds: input.kinds ?? [],
-                k,
-              } as never),
-            )
-            .digest("hex");
-          // BM25 keeps only the gap of an index still being built; its other failures fail the call.
-          const gapSpec = gapSpecOf(
-            ctx,
-            "harness.search-gap",
-            { tree: `git-tree:${ctx.base.tree}`, query: querySha },
-            { retriever: config },
-          );
-          const gapAnswer = (reason: string, pending = false): ToolOutcome => ({
-            text: pending
-              ? `${spec.name} has not answered "${input.query.slice(0, 120)}" yet: ${reason}. This is a gap, not an empty result. ${spec.otherwise}`
-              : `${spec.name} could not answer "${input.query.slice(0, 120)}": ${reason}. This is a gap, not an empty result: nothing was searched. ${spec.otherwise}`,
-            error: "SearchUnavailable",
-          });
-          if (gapSpec !== undefined) {
-            const held = yield* storedOutput(gapSpec, SearchGap);
-            if (held._tag === "Some")
-              return gapAnswer(held.value.reason, held.value.pending === true);
-          }
-          // One computation per query and index, shared by every partition that asks it (10.50).
-          // A retriever whose answers depend on more than its config (E0's vector coverage) is
-          // built first, so that is in the key: an answer that left chunks unsearched is not
-          // reused once the store has their vectors. Only whole answers are stored this way; a
-          // failure is a gap kept for this run, agent and turn alone (above).
-          // Every retriever searches the base's index: while its build runs past the bound, the
-          // answer is a gap that says so, and the build carries on for a later turn. The index is
-          // got once under the bound (`retrieverOrPending`); E0 gets it once under the bound and
-          // builds its retriever, vectors and all, over that index.
-          const outcome = yield* Effect.gen(function* () {
-            const early =
-              config.id === "e0"
-                ? yield* retrieverFor(
-                    scopeOf(ctx),
-                    config,
-                    yield* indexOrPending(ctx, ctx.base),
-                  )
-                : undefined;
-            const keyed = early?.retriever.description.keyed;
-            return yield* jsonComputation(
-              {
-                op: "harness.search",
-                opVersion: 1,
-                inputs: {
-                  tree: `git-tree:${ctx.base.tree}`,
-                  query: querySha,
-                },
-                config: {
-                  retriever: config,
-                  index: indexRecipe(ctx.source),
-                  ...(keyed === undefined ? {} : { keyed }),
-                } as never,
-              },
-              StoredSearch,
-              Effect.gen(function* () {
-                const built = early ?? (yield* retrieverOrPending(ctx, config));
-                const answered = yield* built.retriever.search({
-                  text: input.query,
-                  sha256: querySha,
-                  limit: k,
-                  kinds: input.kinds,
-                });
-                return {
-                  results: [...answered.results],
-                  chunks: answered.coverage.chunks,
-                  excluded: { ...answered.coverage.excluded },
-                  millis: answered.millis,
-                  ...(answered.gaps === undefined || answered.gaps.length === 0
-                    ? {}
-                    : { gaps: [...answered.gaps] }),
-                };
-              }),
-            );
-          }).pipe(
-            Effect.map((stored) => ({
-              stored,
-              failed: undefined,
-              tag: undefined,
-              building: false,
-            })),
-            Effect.catch((error) =>
-              config.id === "bm25" && !indexPending(error)
-                ? Effect.fail(error)
-                : Effect.succeed({
-                    stored: undefined,
-                    failed: String(
-                      (error as { message?: unknown }).message ?? error,
-                    ).slice(0, 300),
-                    tag: (error as { _tag?: unknown })._tag,
-                    building: indexPending(error),
-                  }),
-            ),
-          );
-          if (outcome.building)
-            yield* Effect.annotateCurrentSpan({
-              "harness.lookup.fallback_reason": "index-building",
-            });
-          if (config.id === "graph")
-            yield* graphCallCounted(
-              outcome.stored === undefined
-                ? outcome.building
-                  ? "index-building"
-                  : outcome.tag === "GraphPending"
-                    ? "deadline"
-                    : outcome.tag === "GraphUnavailable"
-                      ? "unavailable"
-                      : "failed"
-                : undefined,
-            );
-          if (outcome.stored === undefined) {
-            const reason = outcome.failed ?? "the retriever failed";
-            const pending = outcome.tag === "GraphPending" || outcome.building;
-            ctx.onGap?.(`${spec.name}: ${reason}`);
-            if (gapSpec !== undefined)
-              yield* jsonComputation(
-                gapSpec,
-                SearchGap,
-                Effect.succeed(
-                  pending ? { reason, pending: true } : { reason },
-                ),
-              );
-            return gapAnswer(reason, pending);
-          }
-          const stored = outcome.stored;
-          const { results, chunks, excluded } = stored.value;
-          const gaps = stored.value.gaps ?? [];
-          if (results.length === 0)
-            return {
-              text: `Nothing matched "${input.query.slice(0, 120)}" in ${spec.population(chunks)} at the base revision (left out by safety bounds: ${JSON.stringify(excluded)})${gaps.length === 0 ? "" : `; not searched: ${gaps.join("; ")}`}. An empty result is not proof that nothing exists: ${spec.otherwise}`,
-              empty: true,
-            };
-          for (const result of results) {
-            const seen = ctx.searchFrequency;
-            if (seen === undefined) continue;
-            const set = seen.get(result.identity.chunkId) ?? new Set<string>();
-            set.add(querySha);
-            seen.set(result.identity.chunkId, set);
-          }
-          const frequency = (result: SearchResult) =>
-            ctx.searchFrequency?.get(result.identity.chunkId)?.size;
-          // Pages break between results, never inside one, so nothing is cut.
-          const sized: Array<{ result: SearchResult; bytes: number }> = [];
-          for (const result of results) {
-            // Sized without the run's counts, so the pages are the same in a replay.
-            const block = yield* describeResult(
-              ctx,
-              { ...result },
-              spec.name,
-              input,
-              undefined,
-              false,
-            );
-            sized.push({
-              result,
-              bytes: Buffer.byteLength(block.join("\n")) + 1,
-            });
-          }
-          const gapLine =
-            gaps.length === 0 ? "" : `Not searched: ${gaps.join("; ")}.`;
-          const pages: Array<Array<SearchResult>> = [[]];
-          let used = Buffer.byteLength(gapLine);
-          for (const { result, bytes } of sized) {
-            if (pages.at(-1)!.length > 0 && used + bytes > PAGE_BODY_BYTES) {
-              pages.push([]);
-              used = Buffer.byteLength(gapLine);
-            }
-            pages.at(-1)!.push(result);
-            used += bytes;
-          }
-          const index = Math.min(input.page ?? 1, pages.length) - 1;
-          const lines: Array<string> = [
-            `${results.length} result(s) at base ${ctx.base.commit.slice(0, 12)} ${config.id === "bm25" ? `over ${chunks} chunks` : `from ${spec.population(chunks)}`}${stored.status === "computed" ? "" : " (this query was already answered in this run)"}${pages.length > 1 ? `; page ${index + 1} of ${pages.length}` : ""}:`,
-            ...(gapLine === "" ? [] : [gapLine]),
-          ];
-          for (const result of pages[index] ?? [])
-            lines.push(
-              ...(yield* describeResult(
-                ctx,
-                result,
-                spec.name,
-                input,
-                frequency(result),
-              )),
-            );
-          if (index + 1 < pages.length)
-            lines.push(
-              `[more: ${spec.name} the same query with page ${index + 2}]`,
-            );
-          return {
-            text: dataBlock("results", {}, lines.join("\n")),
-            paged: pages.length > 1,
-          };
-        }),
-      ),
-  });
-
-/**
- * BM25 for `search`, whatever the leads come from: the frozen candidate's fallback, or BM25, as the
- * manifest's settings hold it (`searchRetriever`, manifest.ts).
- */
-const lexicalConfig = (ctx: LookupContext): RetrieverConfig =>
-  ctx.manifest.settings.search;
-
-export const searchTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  rankedSearchTool(ctx, {
-    name: "search",
-    description:
-      "Semantic leads: search the code and documents at the base revision (BM25 over the shared chunks). Each result is a handle with its enclosing symbol, specific identifiers, callables and a short excerpt, which say where to look next; it is a ranked selection, never an inventory.",
-    config: lexicalConfig(ctx),
-    population: (chunks) => `the base revision's ${chunks} chunks`,
-    otherwise: "try identifiers with uses, or defs.",
-  });
-
-/** Graph's semantic query as a tool (10.89): never a structural lookup (10.10). */
-export const graphSearchTool = (
-  ctx: LookupContext,
-  config: GraphConfig,
-): ToolSpec<unknown> =>
-  rankedSearchTool(ctx, {
-    name: "graph_search",
-    description:
-      "Graph's semantic query over the base revision: a natural-language or code question answered by Neuve Graph's own ranking of symbols and regions, which can find code by meaning and by the symbols around it when the words differ. Slower than search. When Graph has not answered within the review's wait, the answer says it is still working; Graph keeps going, and the same question asked again in a later turn returns its answer once ready. Same result format and handles as search.",
-    config,
-    population: (files) => `Graph's index of ${files} files`,
-    otherwise: "try search or semantic_search, or graph_search again later.",
-  });
-
-/** E0 as a tool (10.89): embedding search over the shared chunks. */
-export const semanticSearchTool = (
-  ctx: LookupContext,
-  config: E0Config,
-  coverage: { readonly withVectors: number; readonly chunks: number },
-): ToolSpec<unknown> =>
-  rankedSearchTool(ctx, {
-    name: "semantic_search",
-    description: `Embedding search (E0, EmbeddingGemma 2) over the chunks of the base revision that have stored vectors (${coverage.withVectors} of ${coverage.chunks}): finds code and documents by meaning when they do not share your words. The others are not searched; search covers them. Same result format and handles as search.`,
-    config,
-    population: (chunks) => `E0 over ${chunks} chunks`,
-    otherwise: "try search with identifiers, or uses.",
-  });
 
 // uses
 
@@ -2892,105 +2158,6 @@ export const outlineTool = (ctx: LookupContext): ToolSpec<unknown> =>
           );
           return {
             text: page.body + (page.note === "" ? "" : `\n${page.note}`),
-            paged: page.paged,
-          };
-        }),
-      ),
-  });
-
-const SymbolAtInput = z.strictObject({
-  path: z.string().min(1).max(4_096),
-  rev: RevInput,
-  line: z.int().min(1),
-});
-
-export const symbolAtTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "symbol_at",
-    description:
-      "The symbol or section enclosing one line of a file, as a handle, where a declared capability parses the file; otherwise the line window around it.",
-    input: SymbolAtInput,
-    hints: READ_ONLY,
-    handle: (input: z.infer<typeof SymbolAtInput>) =>
-      answer(
-        ctx,
-        Effect.gen(function* () {
-          const view = viewOf(ctx, input.rev ?? "head");
-          const found = yield* fileChunks(ctx, view.label, input.path);
-          if (found === undefined)
-            return {
-              text: `${input.path} is not a file at ${view.label}. tree lists paths.`,
-              empty: true,
-            };
-          const enclosing = enclosingAt(found.chunks, input.line);
-          if (enclosing === undefined)
-            return {
-              text: `No line ${input.line} in ${input.path} at ${view.label}.`,
-              empty: true,
-            };
-          const handle = ctx.handles.register({
-            rev: view.label,
-            path: input.path,
-            blob: found.entry.oid,
-            commit: view.commit,
-            startLine: enclosing.chunk.startLine,
-            endLine: enclosing.chunk.endLine,
-            lookup: "symbol_at",
-            args: JSON.parse(JSON.stringify(input)),
-            parent: null,
-            retrieval: null,
-          });
-          return {
-            text: `${handle.id} ${input.path}:${enclosing.chunk.startLine}-${enclosing.chunk.endLine} ${enclosing.chunk.kind}${enclosing.name === null ? "" : ` ${enclosing.name}`} (${capabilityNote(found.chunks?.capability ?? WINDOW_RECIPE, found.chunks?.fallback)})`,
-          };
-        }),
-      ),
-  });
-
-// tree
-
-const TreeInput = z.strictObject({
-  prefix: z
-    .string()
-    .max(4_096)
-    .default("")
-    .describe("A directory or path prefix; empty for the root."),
-  rev: RevInput,
-  page: PageInput,
-});
-
-export const treeTool = (ctx: LookupContext): ToolSpec<unknown> =>
-  defineTool({
-    name: "tree",
-    description:
-      "List the files under a path at a revision, with their sizes. Paged.",
-    input: TreeInput,
-    hints: READ_ONLY,
-    handle: (input: z.infer<typeof TreeInput>) =>
-      answer(
-        ctx,
-        Effect.sync(() => {
-          const view = viewOf(ctx, input.rev ?? "head");
-          const prefix = input.prefix.replace(/^\.?\//, "");
-          const lines = [...view.entries.values()]
-            .filter((entry) => entry.path.startsWith(prefix))
-            .map(
-              (entry) =>
-                `${entry.path}${entry.type === "blob" ? ` ${entry.size ?? "?"} B` : ` (${entry.type})`}`,
-            )
-            .sort();
-          if (lines.length === 0)
-            return {
-              text: `Nothing under "${prefix}" at ${view.label} ${view.commit.slice(0, 12)}.`,
-              empty: true,
-            };
-          const page = pageText(
-            lines,
-            input.page ?? 1,
-            (next) => `ask tree page ${next}`,
-          );
-          return {
-            text: `${lines.length} path(s) under "${prefix}" at ${view.label}:\n${page.body}${page.note === "" ? "" : `\n${page.note}`}`,
             paged: page.paged,
           };
         }),

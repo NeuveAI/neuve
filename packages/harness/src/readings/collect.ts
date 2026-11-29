@@ -1546,8 +1546,6 @@ export const readingsPort = (
         readonly reach: Omit<SectionReach, "key"> | null;
       }
     >();
-    /** The sections shown whole: none while the hold stands (below), so no gap is lifted. */
-    const shownWhole = new Set<string>();
     /**
      * Each read section whose relations gap has other words than today's (`relationsGapCause`):
      * its group's readings waited on the head gate, which ended before the head's relations were
@@ -2020,7 +2018,6 @@ export const readingsPort = (
       // manifest, so they agree; a Map stored by another build of that rule could still differ, and
       // `decideSections` keeps that case undecided and a run gap.
       excluded: map.excluded.map(({ path, reason }) => ({ path, reason })),
-      relations: shownWhole,
       relationsGaps,
       // Only `settle`'s ending call on the last allowed run; `collect` never gives it.
       ...(input.last === true ? { capReached: true } : {}),
@@ -2070,7 +2067,6 @@ export const readingsPort = (
       carried,
       collected,
       commentFates,
-      decidedAll,
       endedBy,
       entries,
       figures,
@@ -2111,7 +2107,6 @@ export const readingsPort = (
       carried,
       collected,
       commentFates,
-      decidedAll,
       endedBy,
       entries,
       figures,

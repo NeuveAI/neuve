@@ -873,9 +873,7 @@ export interface RangeView {
   readonly base: RevisionView;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly commits: ReadonlyArray<CommitText>;
-  readonly findLog?: import("./git.ts").FindLog | undefined;
   readonly byPath: ReadonlyMap<string, ReadonlyArray<string>>;
-  readonly searchFrequency: Map<string, Set<string>>;
   /** The stack tools' store and the cycle's frozen stack state: only while they are on (11.15). */
   readonly stack?: StackRun | undefined;
   /**
@@ -907,22 +905,13 @@ export const lookupContext = (
   base: view.base,
   hunks: view.hunks,
   commits: view.commits,
-  findLog: view.findLog,
   snapshot: view.snapshot,
   records: ctx.records,
   handles: new HandleRegistry(),
   ...(placement === undefined ? {} : { placement }),
-  searchFrequency: view.searchFrequency,
   search: ctx.config.search,
   ...(view.stack === undefined ? {} : { stack: view.stack }),
 });
-
-export const sectionIds = (snapshot: ScopeSnapshot | undefined) =>
-  new Set(
-    (snapshot?.sources ?? []).flatMap((source) =>
-      source.sections.map((section) => section.id),
-    ),
-  );
 
 const fmt = (value: number | null | undefined) =>
   value === null || value === undefined ? "-" : value.toLocaleString("en");

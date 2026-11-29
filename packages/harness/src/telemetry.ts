@@ -217,8 +217,8 @@ export const METRICS = {
   }),
   /**
    * A caller that stopped waiting on Graph and went on without it (architecture record 0013), by
-   * `harness.graph.caller` (`leads`: a hunk got the keyword search's leads; `tool`: an agent's
-   * `graph_search` answered with a gap) and `harness.graph.fallback_reason` (`deadline`: not ready
+   * `harness.graph.caller` (`leads`: a hunk got the keyword search's leads) and
+   * `harness.graph.fallback_reason` (`deadline`: not ready
    * within the review's wait; `index-building`: the base's index was still being built;
    * `unavailable`: Graph could not run; `failed`: it failed). Over the calls made, the fallback rate.
    */

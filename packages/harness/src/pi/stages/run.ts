@@ -322,7 +322,6 @@ export const stageRun = (
             byPath: yield* commitsByPath(manifest, (args) =>
               git(ctx.repository, args),
             ),
-            searchFrequency: new Map<string, Set<string>>(),
           };
         }),
         signal,

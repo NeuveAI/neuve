@@ -1,14 +1,4 @@
-import { z } from "zod";
-
-import { JudgementLineage } from "@neuve/records-schema";
 export { JudgementLineage as CarriedFrom } from "@neuve/records-schema";
-/** Hashes only leave the read boundary. No tool response text is duplicated in the trace. */
-export const VerifyingRead = z.strictObject({
-  tool: z.string(),
-  args: z.json(),
-  result: z.string().regex(/^[0-9a-f]{64}$/),
-});
-export type VerifyingRead = z.infer<typeof VerifyingRead>;
 
 /** A restarted task contributes once; scheduling a shadow does not count as checking it. */
 export const judgementCounts = (

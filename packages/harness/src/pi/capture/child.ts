@@ -3,7 +3,7 @@ import { monitorParent } from "../../parent-guard.ts";
 import { PrivateInspectionError } from "./private-inspection.ts";
 import { setPriority } from "node:os";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 import { Blobs, Store, type StoreLocation } from "@neuve/records-core";
 import { inspectRawCapture, DUMP_MEDIA_TYPE } from "./export.ts";
 import { publicCloseReason } from "./close-diagnostic.ts";

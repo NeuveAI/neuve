@@ -1502,4 +1502,3 @@ export const reviewTask = (
 export const reviewExtension = (
   task: ReturnType<typeof reviewTask>,
 ): Extension => defineExtension({ name: REVIEW_TASK, tasks: [task] });
-export type ReviewTask = ReturnType<typeof reviewTask>;

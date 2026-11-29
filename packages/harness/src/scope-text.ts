@@ -88,15 +88,11 @@ export const commitsByPath = (
   );
 
 /**
- * The scope listing and the section bodies that fit Understand's 40,000 tokens, strongest stratum
- * first. Sections past the bound are listed and read with `scope_section`.
+ * Frame's scope listing and the section bodies that fit `bound` tokens: tickets and pull requests
+ * first, then plans, documents and AGENTS.md; commit messages are listed without their sections.
+ * Sections past the bound are listed as not included.
  */
-export const scopeBlock = (
-  ctx: LookupContext,
-  bound: number,
-  only?: ReadonlySet<string>,
-  mode?: "frame",
-) =>
+export const scopeBlock = (ctx: LookupContext, bound: number) =>
   Effect.gen(function* () {
     const snapshot = ctx.snapshot;
     if (snapshot === undefined)
@@ -106,12 +102,6 @@ export const scopeBlock = (
     ];
     const bodies: Array<string> = [];
     let tokens = 0;
-    const order = [
-      "plan-or-ticket-at-base",
-      "plan-inside-range",
-      "commit-or-pr-text",
-      "nothing",
-    ];
     const rank = (source: (typeof snapshot.sources)[number]) =>
       source.kind === "ticket" || source.kind === "pull-request"
         ? 0
@@ -122,21 +112,16 @@ export const scopeBlock = (
             : source.ref.path?.endsWith("AGENTS.md")
               ? 4
               : 3;
-    const sources = [...snapshot.sources].sort((a, b) =>
-      mode === "frame"
-        ? rank(a) - rank(b)
-        : order.indexOf(a.stratum) - order.indexOf(b.stratum),
-    );
+    const sources = [...snapshot.sources].sort((a, b) => rank(a) - rank(b));
     for (const source of sources) {
       listing.push(
         `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt} · ${source.title}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
       );
-      for (const section of mode === "frame" && source.kind === "commit-text"
+      for (const section of source.kind === "commit-text"
         ? []
         : source.sections) {
-        const wanted = only === undefined || only.has(section.id);
         let inlined = false;
-        if (wanted && source.status === "fetched") {
+        if (source.status === "fetched") {
           const cost = estimateTokens(section.bytes);
           if (tokens + cost <= bound) {
             const read = yield* sectionBody(ctx, source, section);
@@ -150,15 +135,13 @@ export const scopeBlock = (
               listing.push(`  ${section.id} not available: ${read.disclosure}`);
           }
         }
-        if (only === undefined || only.has(section.id))
-          ctx.handles.noteSeen(
-            section.id,
-            inlined ? "task:scope" : "task:scope-listing",
-          );
-        if (only === undefined || only.has(section.id))
-          listing.push(
-            `  ${section.id} "${section.title}" ${section.bytes} B${inlined ? " (below)" : mode === "frame" ? " (not included)" : " (scope_section)"}`,
-          );
+        ctx.handles.noteSeen(
+          section.id,
+          inlined ? "task:scope" : "task:scope-listing",
+        );
+        listing.push(
+          `  ${section.id} "${section.title}" ${section.bytes} B${inlined ? " (below)" : " (not included)"}`,
+        );
       }
     }
     for (const named of snapshot.named)

@@ -10,7 +10,6 @@ import { fileRawCapture, scanRawCapture, RawCapturePruned } from "./raw.ts";
 import { joinedScan, withProgressWatchdog } from "./watchdog.ts";
 import { inspectionBudgetRefusal } from "./inspection-refusal.ts";
 import {
-  ARTIFACT_TEXT_POLICY,
   artifactRepresentation,
   encodeArtifactText,
 } from "./representation.ts";

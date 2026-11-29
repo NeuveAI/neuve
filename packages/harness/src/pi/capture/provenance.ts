@@ -19,7 +19,6 @@ import {
   credentialRefusal,
   credentialSources,
   credentialAdministrationHash,
-  administrativeFrame,
 } from "./safety.ts";
 import {
   inspectionFailure,

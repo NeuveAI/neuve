@@ -6,9 +6,9 @@
 import { expect, test } from "bun:test";
 import { changeFacts } from "../src/change-facts.ts";
 import type { Suggestion } from "../src/declarations.ts";
-import { decideSection, OUTCOMES } from "../src/readings/decide.ts";
+import { decideSection } from "../src/readings/decide.ts";
 import { buildMapManifest, mapExclusion } from "../src/review-map.ts";
-import { inputFor } from "./fixtures/readings.ts";
+import { inputFor, OUTCOMES } from "./fixtures/readings.ts";
 import { hunk, manifest } from "./fixtures/map-manifest.ts";
 
 const REPOSITORY: Suggestion = {

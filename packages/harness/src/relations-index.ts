@@ -74,7 +74,6 @@ export const IMPORT_TARGET_KINDS = [
   "unresolved",
   "not-classified",
 ] as const;
-export type ImportTargetKind = (typeof IMPORT_TARGET_KINDS)[number];
 /** The families whose edges are kept, by their index in the stored edges' `family`. */
 export const CALL_FAMILIES = ["CALLS", "CONSTRUCTS", "ASYNC_CALLS"] as const;
 export type CallFamily = (typeof CALL_FAMILIES)[number];

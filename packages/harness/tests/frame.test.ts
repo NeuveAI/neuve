@@ -200,7 +200,7 @@ test("Frame lists omitted scope without naming an unavailable tool", async () =>
     Effect.gen(function* () {
       const ctx = yield* store.ctx();
       const lookup = lookupContext(ctx, { ...view(), snapshot });
-      return yield* scopeBlock(lookup, 0, undefined, "frame");
+      return yield* scopeBlock(lookup, 0);
     }),
   );
   expect(text).toContain("not included");
