@@ -2,7 +2,7 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import type { Context } from "@earendil-works/chord";
-import { type Admission, type ChannelExtension, install, observe, price } from "./extensions";
+import { type ChannelExtension, install, observe, price } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
@@ -220,7 +220,7 @@ export type Options = {
 	onSaid?(said: Said): void;
 	log: Log;
 	extension?: Omit<ChannelExtension, "attach"> & {
-		attach?(harness: Harness, admission: Admission & ApprovalAdmission): void | Promise<void>;
+		attach?(harness: Harness, admission: ApprovalAdmission): void | Promise<void>;
 	};
 	/** Host-owned document producers join before native storage closes. */
 	feed?(harness: Harness, submitInput: Channel["submitInput"]): Promise<{ close(): Promise<void>; pending(): boolean }>;
@@ -672,8 +672,6 @@ export class Channel {
 		}
 		// Opening resumes work a crash interrupted; a killed channel left only terminal tasks behind.
 		await options.extension?.attach?.(harness, {
-			invoke: async (author) => { channel.#author(author); await channel.#mayInvoke(author); },
-			serialize: (chat, work) => channel.#admitted(chat, work),
 			onStop: stop => approvals.registerStop(stop),
 			onApprovalAnswer: send => approvals.registerAnswer(send),
 			requestAttendance: owns => approvals.registerRuntimeModels(owns),

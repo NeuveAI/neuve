@@ -1,4 +1,4 @@
-import type { Planning, PlanningConnections } from "@ace/channel/planning";
+import type { Planning } from "@ace/channel/planning";
 import { linearPlanningSource } from "@ace/host/linear-plugin";
 import { createPlanning, type PlanningCall } from "@ace/host/planning";
 import {
@@ -8,18 +8,6 @@ import {
 } from "@neuve/harness/linear-planning";
 
 const unavailable = "No Linear read operations are configured on this host.";
-
-export async function planningConnections(
-  source = linearPlanningSource(),
-): Promise<PlanningConnections> {
-  return (await source.available())
-    ? {
-        connections: [{ id: source.id, label: source.label }],
-        status: "configured",
-        message: null,
-      }
-    : { connections: [], status: "unavailable", message: unavailable };
-}
 
 export function workspaceLinearPlanning(options: {
   captureMcp?(call: LinearMcpCall): void;

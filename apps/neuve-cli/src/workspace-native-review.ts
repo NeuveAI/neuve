@@ -283,10 +283,9 @@ export function nativeReviewCallbacks(
           await validate(Option.isNone(exists));
           const values = {
             requestId: prepared.requestId,
-            branch:
-              h.source || h.externalSources.length
-                ? undefined
-                : (h.sourceBranch ?? h.branch),
+            branch: h.externalSources.length
+              ? undefined
+              : (h.sourceBranch ?? h.branch),
             branchCheckout: h.cwd,
             frozenConfig: PipelineConfig.parse(prepared.config),
             origin: h.origin,
@@ -295,15 +294,6 @@ export function nativeReviewCallbacks(
               _tag: "Agent" as const,
               ...Identity.aceChatIdentity(h.channel, h.chat),
             },
-            ...(h.source
-              ? {
-                  scopeSource: {
-                    server: h.source.connection,
-                    item: h.source.key,
-                    workspace: h.source.workspace,
-                  },
-                }
-              : {}),
           };
           if (Option.isSome(exists)) {
             const recovered = await execute(

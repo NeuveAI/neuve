@@ -299,9 +299,8 @@ export const CycleScopeSource = z.strictObject({
   item: z.string().min(1).max(256),
   workspace: z.string().min(1).max(256).nullable(),
 });
-export type CycleScopeSource = z.infer<typeof CycleScopeSource>;
 
-/** The explicit planning selection, admitted before the cycle opens in the same transaction. */
+/** The scope source a cycle was opened with, appended before the opening in the same transaction. Stores hold it; scope retrieval reads it. */
 export const CycleScopeSelected = event(
   "cycle.scope-selected@1",
   CycleScopeSource,

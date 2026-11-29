@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { serveOAuthFixture } from "./fixtures/oauth-http";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Fixture, OWNER } from "../../../packages/channel/tests/helpers";
 import { config } from "../src/config";
@@ -13,7 +14,7 @@ import { PluginManifest } from "../src/plugin-manifest";
 import { PluginOAuth } from "../src/plugin-oauth";
 import { saveSession } from "../src/plugin-oauth-store";
 import { savePlugins } from "../src/preferences";
-import { planningConnections, workspaceLinearPlanning } from "../../neuve-cli/src/workspace-linear";
+import { workspaceLinearPlanning } from "../../neuve-cli/src/workspace-linear";
 
 // A Plan-mode message must read through the workspace's real adapter and plugin bearer, with writes excluded.
 test.each(["OAuth", "API key"])("Plan mode reads a Linear issue through the plugin using %s", async (credential) => {
@@ -66,9 +67,7 @@ test.each(["OAuth", "API key"])("Plan mode reads a Linear issue through the plug
   let chat: Awaited<ReturnType<typeof Fixture.create>> | undefined;
   try {
     savePlugins({ linear: true });
-    expect(await planningConnections(source)).toEqual({
-      connections: [], status: "unavailable", message: "No Linear read operations are configured on this host.",
-    });
+    expect(await source.available()).toBe(false);
     await store(keyName, apiKey);
     if (credential === "OAuth") await saveSession(server, {
       kind: "signed-in",
@@ -76,9 +75,7 @@ test.each(["OAuth", "API key"])("Plan mode reads a Linear issue through the plug
       discovery: { authorizationServerUrl: endpoint.url.origin },
       tokens: { access_token: access, token_type: "Bearer" },
     });
-    expect(await planningConnections(source)).toEqual({
-      connections: [{ id: "linear", label: "Linear" }], status: "configured", message: null,
-    });
+    expect(await source.available()).toBe(true);
     chat = await Fixture.create({ planning: read });
     chat.script(
       fauxAssistantMessage(fauxToolCall("planning_issue", { connection: "linear", issue: "PLAN-42" }, { id: "read-scope" }), { stopReason: "toolUse" }),
@@ -94,7 +91,10 @@ test.each(["OAuth", "API key"])("Plan mode reads a Linear issue through the plug
     expect(calls).toEqual([{ name: "get_issue", arguments: { id: "PLAN-42" } }]);
     expect((await client.connection("linear")).tools.map(tool => tool.name)).toEqual(["list_issues", "get_issue"]);
     savePlugins({ linear: false });
-    expect((await planningConnections(source)).status).toBe("unavailable");
+    expect(await source.available()).toBe(false);
+    expect(await read({ op: "issue", connection: "linear", issue: "PLAN-42" }, BACKGROUND_CONTEXT)).toEqual({
+      kind: "failure", reason: "unavailable", message: "No Linear read operations are configured on this host.",
+    });
   } finally {
     await chat?.dispose();
     await client.close();

@@ -178,7 +178,6 @@ test("review, compute and archive never run a nested repository's settings", asy
 	const review = () => nativeHandoff(record.id, { kind: "lane" }, {
 		chat: ROOT_CONVERSATION_ID,
 		lane: { name, path: lane.path, base: lane.base },
-		planning: { selection: null, review: null },
 		items: [],
 	});
 	const refused = await review().catch((error: Error) => error.message);
@@ -240,7 +239,7 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
 	git(path, "push", "-u", "origin", branch);
 	expect(await unready(given)).toEqual([]);
-	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, planning: { selection: null, review: null }, items: [] });
+	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, items: [] });
 	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
 	const other = join(root, "other");
 	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");

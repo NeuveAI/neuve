@@ -19,11 +19,7 @@ import {
   publicCloseReason,
   renderCloseDiagnostic,
 } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
-import type {
-  CycleScopeSource,
-  ExternalReviewSource,
-  ReviewOrigin,
-} from "@neuve/records-schema";
+import type { ExternalReviewSource, ReviewOrigin } from "@neuve/records-schema";
 import {
   existsSync,
   realpathSync,
@@ -942,7 +938,6 @@ export type RangeReviewOptions = {
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
   readonly frozenConfig?: Config.PipelineConfig | undefined;
-  readonly scopeSource?: CycleScopeSource | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
   readonly route?: string | undefined;
@@ -1015,7 +1010,6 @@ export const requestRangeReview = async (
             ...(values.frozenConfig
               ? { frozenConfig: values.frozenConfig }
               : {}),
-            ...(values.scopeSource ? { scopeSource: values.scopeSource } : {}),
             ...(values.origin ? { origin: values.origin } : {}),
             ...(values.externalSources
               ? { externalSources: values.externalSources }

@@ -220,7 +220,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 	try {
 		const models = await setup.models(worker, options.models);
 		const additional = await setup.extensions?.(worker);
-		const operations = channelOperations({log: options.log,
+		const operations = channelOperations({
 			...(setup.review ? {review: await setup.review(worker)} : {}),
 			...(setup.planning ? {planning: await setup.planning(worker)} : {}),
 		});
@@ -229,7 +229,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			...operations.extension,
 			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {
-				await operations.extension.attach?.(harness, admission);
+				await operations.extension.attach?.(harness);
 				await additional?.attach?.(harness, admission);
 			},
 			...(setup.tool ? {tool: (tool: ToolRegistration) => setup.tool!(worker, tool)} : {}),

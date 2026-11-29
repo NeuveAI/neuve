@@ -1,7 +1,6 @@
 import {existsSync, statSync} from "node:fs";
 import { join } from "node:path";
 import type { ModelOption } from "@ace/channel";
-import type { PlanningConnections } from "@ace/channel/planning";
 import type { NativeReviewCallbacks, ReviewHistoryQuery, ReviewReceipt } from "./extension-protocol";
 import type { Review } from "./review";
 import { config, configure } from "./host-config";
@@ -14,7 +13,6 @@ export type HostOptions = NativeReviewCallbacks & {
 	models(): ModelOption[];
 	review?: Review;
 	reviewLink?(project: string, reference: string): Promise<string>;
-	planningConnections?(): PlanningConnections | Promise<PlanningConnections>;
 	reviewHistory?(query: ReviewHistoryQuery): Promise<ReviewReceipt[]>;
 	loopback?: boolean;
 };

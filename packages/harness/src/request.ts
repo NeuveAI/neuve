@@ -3,7 +3,6 @@ import { readData } from "@neuve/records-core";
 import { Clock, type Duration, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
-  CycleScopeSource,
   ExternalReviewSourceSchema,
   ReviewOriginSchema,
   GitOid,
@@ -42,7 +41,6 @@ import {
 } from "./config.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
-import { readIntegrations, type Integrations } from "./integrations.ts";
 import { z } from "zod";
 import { git, resolveCommit } from "./git.ts";
 import type { RetrieverConfig } from "./retriever.ts";
@@ -319,10 +317,8 @@ export type ReviewOptions = {
   readonly branchCheckout?: string | undefined;
   readonly branch?: string | undefined;
   readonly range: string;
-  readonly scopeSource?: CycleScopeSource | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
-  readonly scopeIntegrations?: Integrations | undefined;
   /** Who asks; the caller resolves it. */
   readonly requester: Requester;
   readonly stub?: StubSettings | undefined;
@@ -536,8 +532,9 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
     return undefined;
   });
 
-const reviewRequestIntent = (origin?: ReviewOrigin, scope?: CycleScopeSource) =>
-  `neuve-review-intent:${sha256Hex(canonicalJson({ origin: origin ?? null, scope: scope ?? null }))}`;
+/** Review requests are recorded with this hash as their correlation ID and matched by it, so the hashed shape, `scope` included, must not change. */
+const reviewRequestIntent = (origin?: ReviewOrigin) =>
+  `neuve-review-intent:${sha256Hex(canonicalJson({ origin: origin ?? null, scope: null }))}`;
 
 export const commandLineReviewIntent = reviewRequestIntent();
 export const commandLineReviewRole = "command-line-review";
@@ -594,17 +591,10 @@ export const requestReview = (options: ReviewOptions) =>
           ),
         )
       : undefined;
-    const selected =
-      options.scopeSource === undefined
-        ? undefined
-        : CycleScopeSource.parse(options.scopeSource);
-    if (
-      options.branch !== undefined &&
-      (selected !== undefined || contextIdentity !== undefined)
-    )
+    if (options.branch !== undefined && contextIdentity !== undefined)
       return yield* Effect.fail(
         new Error(
-          "A review with its own ticket or sources opens its own cycle, so omit --branch.",
+          "A review with its own sources opens its own cycle, so omit --branch.",
         ),
       );
     const { base, head } = parseRange(options.range);
@@ -634,7 +624,7 @@ export const requestReview = (options: ReviewOptions) =>
       options.requestId === undefined
         ? mintUlid()
         : Ulid.parse(options.requestId);
-    const intent = reviewRequestIntent(origin, selected);
+    const intent = reviewRequestIntent(origin);
     const sql = yield* SqlClient;
     const store = yield* Computations.ComputationStore;
     const blobs = yield* Blobs.BlobStore;
@@ -643,9 +633,7 @@ export const requestReview = (options: ReviewOptions) =>
         ? Option.none()
         : yield* Log.get(requestId);
     const branchSelection =
-      Option.isNone(recorded) &&
-      selected === undefined &&
-      contextIdentity === undefined
+      Option.isNone(recorded) && contextIdentity === undefined
         ? yield* Effect.gen(function* () {
             const tips = yield* localBranches(
               options.repository,
@@ -760,26 +748,6 @@ export const requestReview = (options: ReviewOptions) =>
             ...(association ? { association } : {}),
           } satisfies ReviewRequest;
         }
-        if (selected) {
-          const integrations = options.scopeIntegrations || readIntegrations();
-          const server =
-            integrations.status === "configured"
-              ? integrations.file.servers[selected.server]
-              : undefined;
-          if (!server?.fetch || !server.tools.includes(server.fetch.tool))
-            throw new Error(
-              "The selected scope has no configured read-only fetch operation",
-            );
-          if (
-            server.fetch.keyPrefixes &&
-            !server.fetch.keyPrefixes.some((prefix) =>
-              selected.item.startsWith(`${prefix}-`),
-            )
-          )
-            throw new Error(
-              "The selected issue does not belong to this configured scope source",
-            );
-        }
         const cycle = yield* selectReviewCycle(range, branchSelection);
         const cycleId = cycle?.cycleId ?? mintUlid();
         const joined = cycle?.bound === true;
@@ -819,24 +787,6 @@ export const requestReview = (options: ReviewOptions) =>
         // starts the next generation instead of joining the ended job.
         const ended = yield* JobQueue.endedWithPrefix(prefix);
         const generation = complete?.generation ?? ended;
-        const selections =
-          selected && joined
-            ? yield* Log.history({
-                kind: "cycle.scope-selected@1",
-                cycleId,
-                limit: 2,
-              })
-            : [];
-        if (selected && joined) {
-          const existing = selections[0]?.event;
-          if (
-            existing?.kind !== "cycle.scope-selected@1" ||
-            canonicalJson(existing.payload) !== canonicalJson(selected)
-          )
-            throw new Error(
-              "This range already belongs to a cycle with different scope. Its selected scope cannot be replaced.",
-            );
-        }
         const occurredAt = new Date(
           yield* Clock.currentTimeMillis,
         ).toISOString();
@@ -889,16 +839,6 @@ export const requestReview = (options: ReviewOptions) =>
             })),
           });
         }
-        if (!joined && selected)
-          events.push({
-            id: mintUlid(),
-            kind: "cycle.scope-selected@1",
-            idempotencyKey: `cycle.scope-selected:${cycleId}`,
-            actor,
-            occurredAt,
-            attribution: { cycleId, range },
-            payload: selected,
-          });
         // Bind a read-opened cycle with a second opening event so older readers can see its head.
         if (!joined)
           events.push({

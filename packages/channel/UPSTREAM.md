@@ -2,7 +2,7 @@
 
 This package comes from `packages/channel/` in [Ace fe662779](https://github.com/githubnext/ace/tree/fe66277931d2c46f12dcc250b63e1b4428a4e9ee). It keeps Ace's package name, `@ace/channel`, and its original source paths. [NOTICE](NOTICE) keeps Ace's MIT license.
 
-Chat requests, Ace's and Neuve's plan, build and approval requests alike, are declared in `protocol.ts` and validated by `parse.ts`, our own. Neuve's review-origin and Linear planning requests are declared in `operations-protocol.ts` and handled by `operations.ts`.
+Chat requests, Ace's and Neuve's plan, build and approval requests alike, are declared in `protocol.ts` and validated by `parse.ts`, our own. Neuve's review-origin and review-association requests are declared in `operations-protocol.ts` and handled by `operations.ts`.
 
 ## Changed upstream files
 

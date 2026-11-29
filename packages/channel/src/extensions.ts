@@ -6,8 +6,8 @@ import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
 
+/** Runs `work` alone among the chat's admissions. */
 export type Admission = {
-	invoke(author: string): Promise<void>;
 	serialize<T>(chat: number | undefined, work: () => Promise<T>): Promise<T>;
 };
 
@@ -15,7 +15,7 @@ export type Admission = {
 export type ChannelExtension = {
 	extensions: readonly Extension[];
 	environment?(cwd: string): boolean;
-	attach?(harness: Harness, admission: Admission): void | Promise<void>;
+	attach?(harness: Harness): void | Promise<void>;
 	tool?(tool: ToolRegistration): ToolRegistration;
 	onConversation?(id: ConversationId): void;
 	priced?(model: ModelRef): boolean;
@@ -25,7 +25,7 @@ export type ChannelExtension = {
 
 export function install(
 	registry: Registry,
-	extension: ChannelExtension | undefined,
+	extension: Omit<ChannelExtension, "attach"> | undefined,
 	planning: IsPlanning,
 	confinedReads: boolean,
 	log: Log,
@@ -61,7 +61,7 @@ export function install(
 	return guarded;
 }
 
-export async function observe(harness: Harness, extension?: ChannelExtension): Promise<() => void> {
+export async function observe(harness: Harness, extension?: Omit<ChannelExtension, "attach">): Promise<() => void> {
 	const stop = harness.subscribeCommits(({ changes }) => {
 		for (const change of changes) if (change.type === "conversation") extension?.onConversation?.(change.value.id);
 	});

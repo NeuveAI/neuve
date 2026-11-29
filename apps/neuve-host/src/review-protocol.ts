@@ -9,7 +9,6 @@ import {
 	ReviewOriginSchema,
 	Ulid,
 } from "@neuve/records-schema";
-import { PlanningStateSchema, SourcePinSchema } from "@ace/channel/planning-protocol";
 
 export const ReviewTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -35,7 +34,6 @@ export const ReviewSnapshotSchema = z.strictObject({
 			base: z.string().min(1),
 		})
 		.nullable(),
-	planning: PlanningStateSchema,
 	items: z.array(ExternalRefSchema.transform((value) => githubRef(value))).max(16),
 });
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
@@ -53,7 +51,6 @@ export const NativeHandoffSchema = z.strictObject({
 	against: z.string().optional(),
 	origin: ReviewOriginSchema,
 	externalSources: z.array(ExternalReviewSourceSchema).max(16),
-	source: SourcePinSchema.optional(),
 });
 export type NativeHandoff = z.infer<typeof NativeHandoffSchema>;
 
