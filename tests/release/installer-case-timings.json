@@ -154,6 +154,7 @@
   "force converts an old source copy and preserves its unused oxc folder": 7063,
   "installs offline, runs setup, and reinstalls without moving the CLI": 20535,
   "keeps current-shell PATH cleanup when upgrading an install without a record": 14924,
+  "known limit: late macOS bootout, recoverable": 30397,
   "keeps the first claimed agent across two-prefix races": 55869,
   "keeps the startup-file backup after refused rollback: dash/edited": 1277,
   "keeps the startup-file backup after refused rollback: dash/linked-parent": 1219,
