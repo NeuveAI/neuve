@@ -849,9 +849,11 @@ const FINDING_KINDS_V2: ReadonlyArray<string> = [
 /**
  * A comment as `comment.carried@1` holds it (comment version 2's payload), with its anchor moved
  * onto the new unit's lines: the section it sits in is unchanged, so its span's text is the same,
- * and the anchor moves by the distance between the two spans' first lines. An anchor in no
- * unchanged section, or on a section with no span on either side, is dropped (`unplaced`). A
- * finding of a kind version 2 does not know (impact) carries as its text only.
+ * and the anchor moves by the distance between the two spans' first lines. Its path is the one
+ * the section's owned lines have on the anchor's side: a renamed file's removed lines keep the
+ * old path. An anchor in no unchanged section, or on a section with no span on either side, is
+ * dropped (`unplaced`). A finding of a kind version 2 does not know (impact) carries as its text
+ * only.
  */
 const carriedComment = (
   comment: RecordEvent,
@@ -874,28 +876,34 @@ const carriedComment = (
       }
     | undefined;
   let moved: Record<string, unknown> | undefined;
-  if (anchor !== undefined && anchor.side !== undefined)
+  if (anchor !== undefined && anchor.side !== undefined) {
+    const ownedPath = (ranges: ReadonlyArray<OwnedRange>) =>
+      ranges.find((range) => range.side === anchor.side)?.path;
     for (const section of earlierUnit?.sections ?? []) {
-      const now = newSections.get(section.key)?.identity.where;
+      const now = newSections.get(section.key);
+      const where = now?.identity.where;
+      const path = now && ownedPath(now.ownedRanges);
       if (
         !sectionKeys.has(section.key) ||
         section.where === null ||
-        now == null ||
-        section.path !== anchor.path ||
+        where == null ||
+        path === undefined ||
+        ownedPath(section.ranges) !== anchor.path ||
         (section.side ?? "new") !== anchor.side ||
         anchor.startLine < section.where.startLine ||
         anchor.endLine > section.where.endLine
       )
         continue;
-      const offset = now.startLine - section.where.startLine;
+      const offset = where.startLine - section.where.startLine;
       moved = {
-        path: anchor.path,
+        path,
         side: anchor.side,
         startLine: anchor.startLine + offset,
         endLine: anchor.endLine + offset,
       };
       break;
     }
+  }
   return {
     unplaced: anchor !== undefined && moved === undefined,
     payload: {

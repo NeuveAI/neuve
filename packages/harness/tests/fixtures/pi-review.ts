@@ -107,6 +107,10 @@ export const runReview = async (options: {
   readonly head: Record<string, string | null>;
   readonly message: string;
   readonly answer: Answer;
+  /** The review cycle; a new one when not given. */
+  readonly cycleId?: string;
+  /** A range an earlier run of `directory` committed, reviewed again with nothing committed. */
+  readonly range?: { readonly baseOid: string; readonly headOid: string };
   readonly cutoffAfterMs?: number;
   /** Changes the run's configuration once the range is committed and the store is open. */
   readonly configure?: (input: {
@@ -159,8 +163,10 @@ export const runReview = async (options: {
     git("commit", "-q", "-m", message);
     return git("rev-parse", "HEAD");
   };
-  const baseOid = commit("base", options.base);
-  const headOid = commit(options.message, options.head);
+  const { baseOid, headOid } = options.range ?? {
+    baseOid: commit("base", options.base),
+    headOid: commit(options.message, options.head),
+  };
 
   const location = storeLocationIn(join(options.directory, "store"));
   const scope = await Effect.runPromise(Scope.make());
@@ -236,7 +242,7 @@ export const runReview = async (options: {
     runId,
     runKey: "f".repeat(64),
     range: { baseRef: "main", baseOid, headOid },
-    cycleId: mintUlid(),
+    cycleId: options.cycleId ?? mintUlid(),
     config,
     log: {
       ...log,
