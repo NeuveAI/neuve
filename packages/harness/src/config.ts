@@ -23,7 +23,6 @@ import {
   stageCapabilitiesMissing,
   type AnyRouteConfig,
 } from "./route.ts";
-import { SearchConfig } from "./search-config.ts";
 import { HybridSearch } from "./readings/found.ts";
 import { BLOB_STRUCTURE_RECIPE, SECTIONS_RECIPE } from "./sections.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
@@ -126,11 +125,8 @@ export const PipelineConfig = z.strictObject({
    * Optional so older frozen requests still parse; those runs use the defaults.
    */
   precompute: ManifestSettings.optional(),
-  /**
-   * The Graph and E0 identities frozen when the settings name `search.graph` or `search.e0`. No
-   * step reads them; they stay in the run key so a completed run is found again.
-   */
-  search: SearchConfig.optional(),
+  /** No request freezes it; a stored one may hold it, and its run keys with it. */
+  search: z.unknown().optional(),
   /** Hybrid search, only in a run asked for with it (`--hybrid-search`); absent, it is off. */
   hybridSearch: HybridSearch.optional(),
   /** No request freezes it; a stored one may hold it, and its run keys with it. */
@@ -218,7 +214,6 @@ const turnLimits = { frame: 1, map: 1, verify: 1 } satisfies Record<
 export const defaultConfig = (
   stub?: StubSettings,
   route: RouteConfig = OPUS_ROUTE,
-  search?: SearchConfig,
   /**
    * The run's lifetime (`review.deadline`); the 10-minute default when absent. It is in the budgets,
    * so in the run key: a run with more time can produce what a shorter one could not. Agent stages
@@ -253,7 +248,6 @@ export const defaultConfig = (
     },
     ...(Object.keys(activeStub).length === 0 ? {} : { stub: activeStub }),
     precompute: defaultManifestSettings(route.window),
-    ...(search === undefined ? {} : { search }),
     ...(sections === undefined ? {} : { sections }),
     readings: {
       mode: "probe",

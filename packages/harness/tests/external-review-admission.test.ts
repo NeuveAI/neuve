@@ -82,7 +82,6 @@ const args = {
   location,
   range: `${base}..${head}`,
   requester: { _tag: "Unresolved" as const },
-  search: {},
   deadline: undefined,
 };
 const program = () =>

@@ -1,4 +1,4 @@
-// Why: settings, environment, and both binary layouts must select the same engine for Graph and hybrid.
+// Why: settings, environment, and both binary layouts must select the engine hybrid search runs.
 import { afterAll, expect, test } from "bun:test";
 import {
   accessSync,
@@ -33,7 +33,6 @@ const configured = (explicit?: string) =>
     Settings.parse({
       version: 1,
       search: {
-        graph: explicit === undefined ? {} : { executable: explicit },
         hybrid: {
           device: "cpu",
           python: "/bin/sh",
@@ -53,7 +52,7 @@ for (const scenario of [
   "installed",
   "workspace",
 ] as const)
-  test(`Graph and hybrid discovery prefer ${scenario}`, () => {
+  test(`Hybrid search's Graph discovery prefers ${scenario}`, () => {
     const directory = join(root, scenario);
     const cli = file(join(directory, "apps/neuve-cli/dist/neuve"));
     const linked = join(directory, "neuve-link");
@@ -78,7 +77,6 @@ for (const scenario of [
       explicit ??
       override ??
       (scenario === "workspace" ? workspace : installed);
-    expect(runtime.graph?.executable).toBe(expected);
     expect(runtime.hybrid?.graph.executable).toBe(expected);
     expect(runtime.problem).toBeUndefined();
   });
@@ -123,10 +121,9 @@ for (const scenario of [
       (scenario === "missing" || scenario === "non-executable") &&
       runnable(source)
     ) {
-      expect(runtime.graph?.executable).toBe(source);
+      expect(runtime.hybrid?.graph.executable).toBe(source);
       return;
     }
-    expect(runtime.graph).toBeUndefined();
     expect(runtime.hybrid).toBeUndefined();
     const problem = runtime.problem;
     expect(problem).toContain(

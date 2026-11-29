@@ -49,7 +49,6 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 const retriever = hybridConfigFor(
   {
-    prepare: true,
     device: "cpu",
     e0: {} as E0Runtime,
     graph: {} as GraphRuntime,

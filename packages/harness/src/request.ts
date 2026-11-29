@@ -52,12 +52,10 @@ import {
   type RouteConfig,
 } from "./route.ts";
 import {
-  resolveSearch,
   graphConfigFor,
   hybridConfigFor,
   requireHybrid,
   searchRuntimeFrom,
-  type SearchConfig,
 } from "./search-config.ts";
 import {
   readSettings,
@@ -313,11 +311,6 @@ export type ReviewOptions = {
   /** The route the run is frozen with; the Anthropic route when absent. */
   readonly route?: RouteConfig | undefined;
   /**
-   * The Graph and E0 identities the run is frozen with; from the user's settings (`search`) when
-   * absent.
-   */
-  readonly search?: { readonly tools?: SearchConfig | undefined } | undefined;
-  /**
    * Show the readings and claim checks excerpts from the range's prepared hybrid search results
    * (`neuve review --hybrid-search`). Off unless set. Not read with a `frozenConfig`.
    */
@@ -341,25 +334,11 @@ export type ReviewOptions = {
 export const prepareReviewConfig = (
   options: Pick<
     ReviewOptions,
-    | "location"
-    | "search"
-    | "sections"
-    | "deadline"
-    | "stub"
-    | "route"
-    | "runtimes"
+    "sections" | "deadline" | "stub" | "route" | "runtimes"
   > &
     Partial<Pick<ReviewOptions, "readings">>,
 ) =>
   Effect.gen(function* () {
-    const search =
-      options.search === undefined
-        ? yield* Effect.suspend(() =>
-            resolveSearch(
-              searchRuntimeFrom(readSettings(), options.location.directory),
-            ),
-          )
-        : options.search.tools;
     const deadline =
       "deadline" in options
         ? options.deadline
@@ -380,14 +359,7 @@ export const prepareReviewConfig = (
         ? options.readings
         : readingsConfig(yield* Effect.sync(() => readSettings()));
     const config = PipelineConfig.parse(
-      defaultConfig(
-        options.stub,
-        options.route,
-        search,
-        deadline,
-        sections,
-        readings,
-      ),
+      defaultConfig(options.stub, options.route, deadline, sections, readings),
     );
     if (options.runtimes !== undefined)
       yield* routeOwnsLoop(config.route, options.runtimes);

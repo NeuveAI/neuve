@@ -33,7 +33,6 @@ import {
   mintUlid,
   resolveStoreLocation,
   sha256Hex,
-  type StoreLocation,
 } from "@neuve/records-core";
 import { PipelineConfig } from "@neuve/harness/config";
 import {
@@ -175,10 +174,8 @@ export function nativeReviewCallbacks(
     readonly project: string;
     readonly job: number;
   }) => Promise<unknown> = keepWorkerFor,
-  prepareConfig: (
-    location: StoreLocation,
-  ) => Effect.Effect<PipelineConfig, unknown> = (location) =>
-    prepareReviewConfig({ location, route: settingsRoute() }),
+  prepareConfig: () => Effect.Effect<PipelineConfig, unknown> = () =>
+    prepareReviewConfig({ route: settingsRoute() }),
 ): Required<NativeReviewCallbacks> {
   const admissions = new Map<string, Promise<NativeReviewResult>>();
   const serialize = async (
@@ -215,9 +212,7 @@ export function nativeReviewCallbacks(
       let status = "ok";
       try {
         const config = await Effect.runPromise(
-          prepareConfig(location).pipe(
-            Effect.withTracer(RunLog.runLogTracer(log)),
-          ),
+          prepareConfig().pipe(Effect.withTracer(RunLog.runLogTracer(log))),
         );
         const externalContext = handoff.externalSources.length
           ? sha256Hex(

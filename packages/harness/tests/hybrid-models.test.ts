@@ -100,7 +100,6 @@ test.skipIf(!live)(
       .update(readFileSync(rerankerWorker))
       .digest("hex");
     const runtime = {
-      prepare: true,
       device,
       e0,
       graph: {} as GraphRuntime,

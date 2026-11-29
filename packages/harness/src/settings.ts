@@ -114,18 +114,17 @@ export const Settings = z.strictObject({
     })
     .optional(),
   /**
-   * What hybrid search needs on this machine (`hybrid`), and two retrievers' identities a request
-   * still freezes (`graph`, `e0`). Nothing here turns search on for a review: only
-   * `neuve review --hybrid-search` does. The paths are never part of a computation key; the
-   * identities they resolve to are.
+   * What hybrid search needs on this machine (`hybrid`). Nothing here turns search on for a
+   * review: only `neuve review --hybrid-search` does. The paths are never part of a computation
+   * key; the identities they resolve to are.
    */
   search: z
     .strictObject({
-      /** Graph: the Neuve Graph engine; the installed one beside the CLI when unnamed. */
+      /** Ignored: still parsed so a settings file that holds it is not refused. */
       graph: z
         .strictObject({ executable: z.string().min(1).optional() })
         .optional(),
-      /** E0: frozen into the request when its paths are absolute; nothing reads it. */
+      /** Ignored: still parsed so a settings file that holds it is not refused. */
       e0: z
         .strictObject({
           python: z.string().min(1),
@@ -136,8 +135,7 @@ export const Settings = z.strictObject({
         .optional(),
       /**
        * Hybrid search: fused Graph, BM25 and E0 results, reranked, computed on this machine ahead
-       * of a review. Self-contained, needing neither `e0` nor `graph`: the Python that runs both models, E0's snapshot,
-       * the reranker's, and Graph's engine (the installed one beside the CLI when unnamed).
+       * of a review: the Python that runs both models, E0's snapshot, the reranker's, and Graph's engine (the installed one beside the CLI when unnamed).
        * `prepare` turns the commit-time model work on; it is off unless set, and on only in
        * measured slots.
        */
@@ -188,6 +186,10 @@ export const Settings = z.strictObject({
     .optional(),
 });
 export type Settings = z.infer<typeof Settings>;
+
+/** Whether the settings turn hybrid search's commit-time preparation on (`search.hybrid.prepare`). */
+export const hybridPrepare = (settings: Option.Option<Settings>) =>
+  Option.getOrUndefined(settings)?.search?.hybrid?.prepare === true;
 
 /** The review route the user's settings name, if any. */
 export const reviewRoute = (settings: Option.Option<Settings>) =>

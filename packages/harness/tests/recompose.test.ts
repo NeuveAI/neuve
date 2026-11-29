@@ -77,7 +77,6 @@ test("recompose refuses an unknown run, a run that did not complete, and a store
         repository,
         range: "HEAD~1..HEAD",
         requester: { _tag: "Unresolved" },
-        search: {},
         deadline: undefined,
       });
       const runId = request.events.at(-1)!.id;

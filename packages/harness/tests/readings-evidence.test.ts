@@ -4433,14 +4433,7 @@ test("the retired lift switch is ignored: set or not, the readings block and the
   const keyWith = (block: ReturnType<typeof readingsConfig> | undefined) =>
     runKeyFor(
       range,
-      defaultConfig(
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        block,
-      ),
+      defaultConfig(undefined, undefined, undefined, undefined, block),
     );
   const absent = readingsConfig(settingsOf({}));
   expect(absent).toEqual({
@@ -4460,14 +4453,10 @@ test("the retired lift switch is ignored: set or not, the readings block and the
     expect(keyWith(set)).toBe(keyWith(absent));
   }
   // A configuration frozen with the switch in its block still parses.
-  const frozen = defaultConfig(
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { ...absent!, callsLiftGap: true },
-  );
+  const frozen = defaultConfig(undefined, undefined, undefined, undefined, {
+    ...absent!,
+    callsLiftGap: true,
+  });
   expect(PipelineConfig.parse(frozen).readings?.callsLiftGap).toBe(true);
   // The retired `sectionReadings: "off"` changes nothing: the same block is frozen, and the
   // default configuration keys the same.

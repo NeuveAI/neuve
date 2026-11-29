@@ -188,7 +188,7 @@ const setup = async (name: string, content?: (value: number) => string) => {
   );
   const review = async (head = headOid, ordinary = false, base = baseOid) => {
     const config = ordinary
-      ? await run(prepareReviewConfig({ location, route: settingsRoute() }))
+      ? await run(prepareReviewConfig({ route: settingsRoute() }))
       : defaultConfig();
     const log: RunLogRecord[] = [];
     const started = performance.now();

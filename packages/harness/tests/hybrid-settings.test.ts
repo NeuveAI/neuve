@@ -3,17 +3,14 @@
 // that does not ask, and preparation stays off unless the settings turn it on, so no model work
 // runs at commit time by accident.
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Option } from "effect";
-import {
-  requireHybrid,
-  resolveSearch,
-  searchRuntimeFrom,
-} from "../src/search-config.ts";
-import { Settings } from "../src/settings.ts";
+import { PipelineConfig, defaultConfig, runKeyFor } from "../src/config.ts";
+import { requireHybrid, searchRuntimeFrom } from "../src/search-config.ts";
+import { Settings, settingsPath } from "../src/settings.ts";
 
 /** The real reranker worker: the one file whose SHA-256 this build accepts. */
 const RERANKER = fileURLToPath(
@@ -91,13 +88,52 @@ test("hybrid search is refused with what is missing", async () => {
   ).toContain("not the one this build expects");
 });
 
-// Why: `search.hybrid` alone must add nothing to an ordinary request, so its run key stays the one
-// it had.
-test("setting hybrid up adds nothing to an ordinary request", async () => {
-  const runtime = searchRuntimeFrom(settings({ hybrid }), "/store");
-  expect(runtime.problem).toBeUndefined();
-  expect(runtime.hybrid?.device).toBe("cpu");
-  expect(await Effect.runPromise(resolveSearch(runtime))).toBeUndefined();
+// Why: with search off, a review's request (and a commit's, which prepares the same settings)
+// must do no search work and add nothing to the run key. The settings name an engine that fails
+// when run, so a request that asked it anything would fail.
+test("search settings with preparation off add nothing to an ordinary request", () => {
+  const prepared = (search: unknown) => {
+    const home = mkdtempSync(join(folder, "home-"));
+    mkdirSync(dirname(settingsPath(home)), { recursive: true });
+    writeFileSync(settingsPath(home), JSON.stringify({ version: 1, search }));
+    const script = join(home, "prepare.ts");
+    writeFileSync(
+      script,
+      `import { Effect } from ${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))};
+import { prepareReviewConfig } from ${JSON.stringify(join(import.meta.dir, "../src/request.ts"))};
+process.stdout.write(JSON.stringify(await Effect.runPromise(prepareReviewConfig({ deadline: undefined }))));
+`,
+    );
+    const run = Bun.spawnSync([process.execPath, script], {
+      env: { ...process.env, HOME: home },
+      stderr: "pipe",
+    });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    return JSON.parse(run.stdout.toString());
+  };
+  const failing = { executable: "/usr/bin/false" };
+  expect(
+    prepared({
+      graph: failing,
+      e0: { python: "/p", snapshot: "/s", vectorStore: "/v" },
+      hybrid: { ...hybrid, prepare: false, graph: failing },
+    }),
+  ).toEqual(prepared({}));
+});
+
+// Why: a stored request that holds a search block parses with it and its run keys with it, so its
+// completed run is still found.
+test("a stored request's search block still parses and keys its run", () => {
+  const stored = { ...defaultConfig(), search: { graph: null, e0: null } };
+  const range = {
+    baseRef: "main",
+    baseOid: "a".repeat(40),
+    headOid: "b".repeat(40),
+  };
+  expect(PipelineConfig.parse(stored).search).toEqual(stored.search);
+  expect(runKeyFor(range, PipelineConfig.parse(stored))).not.toBe(
+    runKeyFor(range, PipelineConfig.parse(defaultConfig())),
+  );
 });
 
 test("hybrid preparation is off unless the settings turn it on", () => {

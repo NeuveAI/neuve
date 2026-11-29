@@ -206,7 +206,7 @@
   "missing executable uninstall checks owner: sh/other": 3438,
   "missing executable uninstall checks owner: sh/unreadable-timer": 2831,
   "names NEUVE_VERSION when its value is invalid": 2706,
-  "native release resolves search.graph without an executable setting": 12038,
+  "native release resolves hybrid search's engine without an executable setting": 12038,
   "normalizes trailing HOME and ZDOTDIR slashes and skips invalid startup paths": 16943,
   "only a v-tag push can publish, and only publish has write permissions": 15,
   "preflights agent repair and restores an existing customized plist after failed bootstrap": 61945,

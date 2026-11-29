@@ -10,7 +10,6 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { Effect, Option } from "effect";
-import { z } from "zod";
 import { observeGraphProvider } from "@neuve/graph-client";
 import {
   BASE_REVISION,
@@ -23,28 +22,18 @@ import type { GraphRuntime } from "./graph-search.ts";
 import { BENCH_R_IDENTITY } from "./hybrid.ts";
 import {
   DEFAULT_RETRIEVER,
-  E0Config,
-  GraphConfig,
+  type E0Config,
+  type GraphConfig,
   type HybridConfig,
 } from "./retriever.ts";
 import type { Settings } from "./settings.ts";
 
-/**
- * What hybrid search needs on this machine, from the user's settings (`search.hybrid`), and the
- * identities a request freezes from `search.graph` and `search.e0`, which no review step reads.
- */
+/** What hybrid search needs on this machine, from the user's settings (`search.hybrid`). */
 
 /** How long a relations round waits on Graph at a time; the read keeps running past it. */
 export const GRAPH_DEADLINE_MS = 20_000;
 /** Graph's pool depth, as the benchmark's G-fork arm and H3's Graph input. */
 export const GRAPH_TOP_K = 50;
-
-export const SearchConfig = z.strictObject({
-  graph: GraphConfig.nullable(),
-  e0: E0Config.nullable(),
-  graphDeadlineMs: z.int().min(1_000).max(600_000),
-});
-export type SearchConfig = z.infer<typeof SearchConfig>;
 
 /** E0 as the benchmark encoded it (arms.dev.json `models.E0`). */
 export const E0_RETRIEVER: E0Config = {
@@ -70,8 +59,6 @@ export const E0_RETRIEVER: E0Config = {
 
 /** What hybrid leads need here (settings `search.hybrid`), apart from the agents' search tools. */
 export interface HybridRuntime {
-  /** Commit-time model work is on; off unless the settings say so. */
-  readonly prepare: boolean;
   readonly device: "cpu" | "mps";
   /** E0's encoder: chunk vectors on `device`, query vectors on the CPU. */
   readonly e0: E0Runtime;
@@ -91,8 +78,6 @@ export interface HybridRuntime {
 }
 
 export interface SearchRuntime {
-  readonly graph?: GraphRuntime | undefined;
-  readonly e0?: E0Runtime | undefined;
   readonly hybrid?: HybridRuntime | undefined;
   /** Why hybrid search has no runtime here. */
   readonly problem?: string | undefined;
@@ -188,32 +173,6 @@ export const searchRuntimeFrom = (
 ): SearchRuntime => {
   const search = Option.getOrUndefined(settings)?.search;
   let problem: string | undefined;
-  let graph: GraphRuntime | undefined;
-  if (search?.graph !== undefined) {
-    try {
-      const path =
-        search.graph.executable ?? discoverSearchGraphBinary(discovery);
-      if (isAbsolute(path) && executable(path))
-        graph = {
-          executable: path,
-          workDirectory: join(storeDirectory, "graph"),
-        };
-    } catch {
-      // No Graph engine: no Graph identity to freeze or cache to declare.
-    }
-  }
-  let e0: E0Runtime | undefined;
-  if (search?.e0 !== undefined) {
-    const worker = search.e0.worker ?? semanticWorker();
-    const paths = [
-      search.e0.python,
-      search.e0.snapshot,
-      search.e0.vectorStore,
-      worker ?? "",
-    ];
-    if (worker !== undefined && paths.every(isAbsolute))
-      e0 = { ...search.e0, worker };
-  }
   let hybrid: HybridRuntime | undefined;
   if (search?.hybrid !== undefined) {
     const setup = search.hybrid;
@@ -245,7 +204,6 @@ export const searchRuntimeFrom = (
       else
         try {
           hybrid = {
-            prepare: setup.prepare === true,
             device: setup.device,
             models: setup.models ?? 1,
             limits: {
@@ -272,7 +230,7 @@ export const searchRuntimeFrom = (
         }
     }
   }
-  return { graph, e0, hybrid, problem };
+  return { hybrid, problem };
 };
 
 /** The Graph engine's identity, as its provider reports it through graph-client. */
@@ -351,21 +309,3 @@ export const hybridConfigFor = (
     depth: 50,
   },
 });
-
-/**
- * The Graph and E0 identities a request freezes when the settings name them. No review step reads
- * them; they stay in the run key so a completed run is found again.
- */
-export const resolveSearch = (runtime: SearchRuntime) =>
-  Effect.gen(function* () {
-    const graph =
-      runtime.graph === undefined ? null : yield* graphConfigFor(runtime.graph);
-    const e0 = runtime.e0 === undefined ? null : E0_RETRIEVER;
-    return graph === null && e0 === null
-      ? undefined
-      : ({
-          graph,
-          e0,
-          graphDeadlineMs: GRAPH_DEADLINE_MS,
-        } satisfies SearchConfig);
-  });

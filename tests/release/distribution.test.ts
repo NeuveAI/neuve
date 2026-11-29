@@ -2721,8 +2721,8 @@ esac
       expect(reported.stdout.trim()).toBe(`neuve ${releaseVersion}`);
     }, 180_000);
 
-    // A release must find its own engine through harness settings under an isolated HOME.
-    test("native release resolves search.graph without an executable setting", async () => {
+    // A release must find its own engine and workers for hybrid search under an isolated HOME.
+    test("native release resolves hybrid search's engine without an executable setting", async () => {
       await using context = await fresh();
       success(await install(context));
       const repository = await setupRepository(context);
@@ -2756,7 +2756,17 @@ esac
       await mkdir(dirname(settings), { recursive: true });
       await writeFile(
         settings,
-        JSON.stringify({ version: 1, search: { graph: {} } }),
+        JSON.stringify({
+          version: 1,
+          search: {
+            hybrid: {
+              device: "cpu",
+              python: "/bin/sh",
+              e0: { snapshot: context.directory },
+              reranker: { snapshot: context.directory },
+            },
+          },
+        }),
       );
       const engine = join(context.prefix, "lib/neuve/entire-graph");
       const args = [
@@ -2770,8 +2780,8 @@ esac
       ];
       const result = await run(args, context.env);
       expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("hybrid search is not set up");
-      // Breaking only the bundled executable must fail provider discovery before the hybrid refusal.
+      expect(result.stderr).toContain("hybrid search has no prepared results");
+      // Breaking only the bundled executable must fail provider discovery before that refusal.
       const marker = join(context.directory, "engine-called");
       const quotedMarker = "'" + marker.replaceAll("'", "'\\''") + "'";
       await writeFile(engine, `#!/bin/sh\n: >${quotedMarker}\nexit 42\n`, {

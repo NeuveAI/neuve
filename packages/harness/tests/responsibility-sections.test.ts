@@ -109,14 +109,11 @@ const prepared = (
   writeFileSync(
     script,
     `import { Effect } from ${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))};
-import { storeLocationIn } from ${JSON.stringify(Bun.resolveSync("@neuve/records-core", import.meta.dir))};
 import { prepareReviewConfig } from ${JSON.stringify(join(import.meta.dir, "../src/request.ts"))};
 const extra = ${JSON.stringify("sections" in extra ? { sections: extra.sections ?? null } : {})};
 const config = Effect.runSync(
   prepareReviewConfig({
-    location: storeLocationIn(${JSON.stringify(join(home, "store"))}),
     // Explicit, so only the sections and the readings come from the settings file.
-    search: {},
     deadline: undefined,
     ...("sections" in extra ? { sections: extra.sections ?? undefined } : {}),
   }),
@@ -461,13 +458,7 @@ test("with the block absent, fill reads no structure and stores exactly the batc
   expect(
     await keyIn(
       "off-on",
-      defaultConfig(
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        sectionsConfig(true),
-      ),
+      defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
     ),
   ).not.toBe(value.key);
 }, 120_000);
@@ -639,13 +630,7 @@ test.skipIf(graph.skip)(
         const on = yield* contextOf(
           location,
           repository,
-          defaultConfig(
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            sectionsConfig(true),
-          ),
+          defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
           records,
           range,
         );
@@ -772,13 +757,7 @@ test.skipIf(graph.skip)(
         const on = yield* contextOf(
           location,
           repository,
-          defaultConfig(
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            sectionsConfig(true),
-          ),
+          defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
           [],
           range,
         );
@@ -818,7 +797,6 @@ test("with Graph unavailable, or the structure read failing, fill completes with
       Effect.gen(function* () {
         const inputs = yield* reviewInputs(repository, range);
         const config = defaultConfig(
-          undefined,
           undefined,
           undefined,
           undefined,
