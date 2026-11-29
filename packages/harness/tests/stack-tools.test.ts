@@ -77,9 +77,9 @@ import {
 
 /**
  * Why: the stack tools change what a review reads, so the boundaries that keep that change
- * contained are tested here. The guard: with `stack.tools` off (the default) a review's tool lists,
- * prompts and computation keys are exactly those of a review without stack tools, pinned as
- * hashes, so turning them on stays its own measured step.
+ * contained are tested here. The guard: stack tools are off unless the settings say `stack.tools`
+ * true, a review with them off carries no stack block, and turning them on, or changing their Graph
+ * source, changes the run key, so turning them on stays its own measured step.
  * The freeze: a cycle reads the stack state of its first run, so reruns reuse their stored results.
  * Third-party wrapping: fetched text could try to instruct an agent, and a stack region must
  * never pass for a repository region or a published git reference. The index: a search sums the
@@ -686,7 +686,7 @@ describe("id-tagged blocks", () => {
     ].join("\n");
     const blocks = [
       dataBlock("diff", {}, planted),
-      // Proof records: the proofs tool, Dispose's task and Assemble's proof index all use fence.
+      // Proof records: the proofs tool uses fence (`proof-tools.ts`).
       fence("proofs", planted),
       fence("artefact", planted),
       scopeItemPage(

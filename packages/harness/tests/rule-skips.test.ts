@@ -164,8 +164,10 @@ for (const rule of [
   "deletion-only",
 ] as const) {
   test(`a holding ${rule} judgement decides nothing`, () => {
-    // Why: the reading is kept for this rule (a source-text scanner, prose acted on literally, or
-    // not in the list).
+    // Why: the rule is not in `DECIDING_RULE_NAMES`, so its section keeps its reading:
+    // `comment-only` because a tool that scans source text reads comments too, `markdown-prose`
+    // because prose is acted on literally, and `deletion-only` because it is not among the kinds of
+    // section code may decide.
     expect(ruleDecisionsOf([judgement(rule)]).size).toBe(0);
   });
 }

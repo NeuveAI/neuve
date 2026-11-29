@@ -10,10 +10,10 @@ import {
 import { gitMeasured } from "./git.ts";
 
 /**
- * Lineage for the new publisher (records design, section 2): the earlier units a packet holds, and
- * how a new unit relates to them, section by section ("the same review" is `Lineage.earlierReview`
- * in records-core, asked with `gitIsAncestor`). Comparing is a pure function of two unit sets, so it replays identically; which packets
- * are compared is fixed in the review's first publication plan.
+ * Lineage for `publishSettled`: the earlier units a packet holds, and how a new unit relates to
+ * them, section by section ("the same review" is `Lineage.earlierReview` in records-core, asked
+ * with `gitIsAncestor`). Comparing is a pure function of two unit sets, so it replays identically;
+ * which packets are compared is fixed in the review's first publication plan.
  */
 
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;

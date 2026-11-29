@@ -13,7 +13,7 @@ import { readingOrder } from "./reading.ts";
  * What a reading group is shown of who calls its changed code: for
  * each changed symbol of a section on the head side, at most one caller row from a file that is not
  * a test file and one test row from a test file, each with its path, its line when Graph gave one,
- * that line's text at the head commit, and what that line shows (`shows`, the graph lane's
+ * that line's text at the head commit, and what that line shows (`shows`, the relation slices'
  * `SliceSite`). Only supported callers (the relations slice's `callers.shown`) are ever used; a name
  * match the slice did not keep is never a row, a symbol's own recursive call is never its caller,
  * and a symbol with `evidence: "none"` gets no row at all: no row is never said to mean no callers or
@@ -56,11 +56,11 @@ import { readingOrder } from "./reading.ts";
  * caller row past the group's cap), `partial` (some rows shown), `no-evidence` (read, nothing
  * supported to show).
  *
- * The lift is the readings' behaviour, not a switch: with the readings on it applies; with them off (`review.sectionReadings: "off"`) no decision is made.
+ * The lift is the readings' behaviour, not a switch: every reading group's decision applies it.
  *
  * A section is `shown` only when the plan knows its span lost no symbol (`symbolRemoved` false,
- * from the sections lane's `symbols-removed` fact). A span that lost a symbol keeps its gap whatever
- * it is shown, as does one where that is not known: a removed symbol's callers are on the base side,
+ * from the `symbols-removed` section fact). A span that lost a symbol keeps its gap whatever it is
+ * shown, as does one where that is not known: a removed symbol's callers are on the base side,
  * which this consumer does not read. This holds however the diff groups the removed rows, so a
  * method removed inside a class section keeps the gap even when the diff merges it into another
  * method's replacement block.
@@ -165,9 +165,9 @@ export const HeadGateEnd = z.strictObject({
 export type HeadGateEnd = z.infer<typeof HeadGateEnd>;
 
 /**
- * What a row's line shows, as the graph lane's `SliceSite.shows` says: closed. Its own list, so this
- * module takes only types from the relations modules; the check below fails to compile when the two
- * lists differ.
+ * What a row's line shows, as the relation slices' `SliceSite.shows` says: closed. Its own list,
+ * so this module takes only types from the relations modules; the check below fails to compile
+ * when the two lists differ.
  */
 export const RowShows = z.enum(["call", "reference", "caller"]);
 export type RowShows = z.infer<typeof RowShows>;
@@ -262,9 +262,9 @@ export type SectionEvidence = z.infer<typeof SectionEvidence>;
 
 /**
  * A section's blast radius as the head side of its relations slice gives it, recorded and never
- * read by the lane rule: it sets no threshold until its parts are measured. Counts only, over the symbols the section needs evidence
- * for (`needing`, every one, not only the `SYMBOLS_PER_SECTION` a reading is shown), each from one
- * field of the slice's `SliceSymbol`:
+ * read by the lane rule, which sets no threshold on it. Counts only, over the symbols the section
+ * needs evidence for (`needing`, every one, not only the `SYMBOLS_PER_SECTION` a reading is shown),
+ * each from one field of the slice's `SliceSymbol`:
  * - `symbols`: how many such symbols;
  * - `callers`: the sum of `callers.total` (every supported caller, test files among them);
  * - `trusted`: the sum of `callers.trusted` (those not matched by name only);
@@ -316,8 +316,8 @@ export const GroupEvidence = z
     reach: z.array(SectionReach).optional(),
     /**
      * How the head gate the readings waited on had ended when the group decided. Absent
-     * when they waited on none (readings given no gate, a decision from before), so a person reads
-     * the gap as before.
+     * when they waited on none (readings given no gate, or a decision stored without it), and then
+     * no gap names a gate's end as its cause.
      */
     gate: HeadGateEnd.optional(),
   })
@@ -346,13 +346,12 @@ export const notRead = (
 
 /**
  * Why a section keeps code's relations gap, as the person reads it (`readings/decide.ts`): the
- * callers were `unavailable` (code's default words), or the head's relations were not stored when the
- * group decided because the head gate ended first at its cut-off with the head's read running
+ * callers were `unavailable` (code's default words), or the head's relations were not stored when
+ * the group decided because the head gate ended first at its cut-off with the head's read running
  * (`computing`) or not yet started (`not-started`), or the review's packet was `published` or the
- * review `stopped` first. When the head's relations were read, the section's own
- * evidence state names it: no caller shows how it is used (`no-evidence`), callers for part of it
- * (`partial`), too many functions to show their callers (`over-cap`), or shown whole and held
- * (`held`).
+ * review `stopped` first. When the head's relations were read, the section's own evidence state
+ * names it: no caller shows how it is used (`no-evidence`), callers for part of it (`partial`), too
+ * many functions to show their callers (`over-cap`), or shown whole and held (`held`).
  */
 export type RelationsGapCause =
   | "unavailable"

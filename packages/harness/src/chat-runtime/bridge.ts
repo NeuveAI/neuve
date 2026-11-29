@@ -863,7 +863,8 @@ export class ChatRuntimeBridge {
       }
       if (!this.bind(live, gen)) return;
       // A runtime that resumes only between turns: a clean continuation resumes in place and gets
-      // the inputs unchanged; anything else gets the hand-over of what its session does not hold.
+      // the inputs as a turn's message (`given`); anything else gets the hand-over of what its
+      // session does not hold.
       const message =
         !route.capabilities.resumeInTurn && !inPlace
           ? handOver(gen.messages, target ? checkpointIndex : -1)

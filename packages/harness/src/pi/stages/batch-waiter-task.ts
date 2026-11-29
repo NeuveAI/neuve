@@ -511,7 +511,7 @@ export const FOLLOW_ON_CAP = 8;
 
 /**
  * The publish phase's part of the review's stage port, given only when the run's frozen
- * configuration has the readings and the readers' port gives `batches` and `settle`: the waiter's
+ * configuration has the readings and the readings' port gives `batches` and `settle`: the waiter's
  * starter, `publishSettled` and the follow-on ask. The waiter task is returned either way, for the
  * stages extension to register, so a review that created waiters always resumes them.
  */

@@ -50,10 +50,10 @@ import { step } from "./telemetry.ts";
  */
 
 /**
- * Change it whenever the same engine output would give another index. The recipe is in the
- * computation's key and the stored `format`, so an index stored under an earlier recipe is not
- * found and the next round computes it again; an earlier payload read under this key would be
- * refused by `format` too.
+ * The relations index's recipe: change it whenever the same engine output would give another
+ * index. The recipe is in the computation's key and the stored `format`, so an index stored under
+ * an earlier recipe is not found and is computed again; an earlier payload read under this key
+ * would be refused by `format` too.
  */
 export const RELATIONS_RECIPE = "neuve-graph-relations-v5";
 /**
@@ -97,10 +97,11 @@ const MATCHED = new Set(["name_only", "type_inferred"]);
  * Name-only matches the support rule does not keep although the caller's file is the target's: a
  * call matched by name alone to a method (`kind` `method`) declared in the caller's own file, in
  * these languages. Graph gives this match for a receiver call whose type it does not know, by the
- * method names of the caller's own file, and it is usually wrong (a DOM element's method, a `super`
- * call, a `Headers` or WebSocket method of the same name). Go's same-file name-only method matches
- * stay; a language is listed only once its matches have been checked. A match not kept is counted
- * in the target's dropped count, as every other one the rule does not keep.
+ * method names of the caller's own file. Checked by hand on this repository, it was right 2 times
+ * in 10 (wrong: a DOM element's method, a `super` call, a `Headers` or WebSocket method of the same
+ * name). Go's same-file name-only method matches were right 3 times in 3, so they stay; no other
+ * language was checked, so no other is listed. A match not kept is counted in the target's dropped
+ * count, as every other one the rule does not keep.
  */
 export const NAME_ONLY_SAME_FILE_METHODS_NOT_KEPT = {
   kind: "method",
@@ -968,7 +969,7 @@ export const relationsGapOf = <E>(cause: Cause.Cause<E>): RelationsGap => {
 /**
  * How many indexes this process keeps: two, what one review needs. A review reads its head and its
  * merge base and nothing else (the review's relations task, `relationsRound` for the sections'
- * rules, the readers' `storedRelations`), and the worker runs one review at a time; commit
+ * rules, the readings' `storedRelations`), and the worker runs one review at a time; commit
  * preparation reads its commit and merge base in a process of its own. Measured at this
  * repository's 420-commit head (7.9 MB stored): a held index is about 12 MB of heap, and once
  * sliced it keeps its view, about 29 MB more, so two cost about 82 MB. An index evicted is only

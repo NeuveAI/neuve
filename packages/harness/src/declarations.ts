@@ -1804,7 +1804,7 @@ const PYTEST_COLLECTS = [
   "--rootdir",
 ];
 
-/** The pinned list, from each page named. */
+/** The test runners' commands, pinned from each runner's documentation page named here. */
 export const RUNNER_COMMANDS: ReadonlyArray<RunnerCommand> = [
   {
     runner: "Node's test runner",

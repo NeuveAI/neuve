@@ -126,7 +126,7 @@ export interface DeskSection {
 
 export const deskSections = (unit: Unit): ReadonlyArray<DeskSection> => {
   // A new-shape unit's in line order (`readSections`); an old-shape unit's
-  // in the order Assemble wrote them.
+  // in their stored order.
   const read = readSections(unit)
   if (read.length > 0)
     return read.map((section) => ({
@@ -813,9 +813,8 @@ const hunkMarker = (
 }
 
 /**
- * A joined unit's briefing by change, for the merged briefing: Assemble
- * writes a lead, then one paragraph
- * per section that opens with the section's title and ": ". Matched against
+ * A joined unit's briefing by change, for the merged briefing: a lead, then
+ * one paragraph per section that opens with the section's title and ": ". Matched against
  * the packet's own section titles, in their order; a briefing of any other
  * shape stays whole.
  */
@@ -853,7 +852,7 @@ export const briefingBySection = (
 /**
  * A joined unit's briefing by change: the lead, and each section's claim with
  * its own content where the packet keeps it (the claim is its
- * Briefed, else its Facts, as Assemble writes the unit's). Older packets fall
+ * Briefed, else its Facts, as the unit's briefing has it). Older packets fall
  * back to the split by title, and any other shape stays whole.
  */
 export const joinedBriefing = (
@@ -972,7 +971,7 @@ const phraseWords = (text: string) =>
 /**
  * Explained as the reader sees it: the harness's prose as plain text, a
  * link read as its phrase and no local ID shown. Before and After stay
- * plain (the readers' rule); a phrase there that lands on something on
+ * plain (the readings' rule); a phrase there that lands on something on
  * this desk is kept in `links`, for the change's "↳" line.
  */
 const explainedText = (
@@ -2035,8 +2034,8 @@ const evidenceOf = (
   })
 
 /**
- * A Guided row's proof state and the agent's reading, as the readers lane
- * writes them on the row (records keeps the row a loose object). Only
+ * A Guided row's proof state and the agent's reading, as the harness's
+ * readings write them on the row (records keeps the row a loose object). Only
  * "missing" is a proof state the desk shows. A reading needs words; its
  * text loses its local IDs and its cites resolve as `evidence` does, as
  * their own list. An older row has neither, and gives nothing.
@@ -3105,7 +3104,7 @@ const citedRow = (
 /**
  * A requirement as the assessment event holds it: Publish spaces out
  * control characters, cuts it to 300 characters and trims it (`clipText`),
- * while the Guided rows keep the requirement as Assemble wrote it.
+ * while the Guided rows keep the requirement as stored.
  */
 const asRecorded = (text: string) => {
   let out = ""
@@ -3128,7 +3127,7 @@ type GuidedRowRequirements = {
 /**
  * Which guided row each checkpoint rests on, by its number. Records
  * stores the link: each Guided row lists the requirements whose basis it is
- * (Dispose's `guidedBasis`), and a requirement with no row as its basis is
+ * (the harness's `guidedBasis`), and a requirement with no row as its basis is
  * implied by the change and is listed under none. A checkpoint sits under
  * the row that lists its requirement; one no row lists has no row. Where
  * two rows list the same words, the row its citations point at decides,
@@ -3721,7 +3720,7 @@ export const sectionReviewsOf = (
  * for the rest: a line led by the title of a section that has its own note
  * says that note again and is left out, so a reason is never shown twice.
  * So is a line whose reason is a section's own note word for word, whatever
- * leads it: the readers sometimes lead it with a place ("neuve-graph at
+ * leads it: the readings sometimes lead it with a place ("neuve-graph at
  * line 1: …") rather than the section's title.
  *
  * - A section's own note goes to its row when it is one of `rows` (the
@@ -3753,7 +3752,7 @@ export const undecidedNotesOf = (
   const whole: Array<string> = []
   const bySection = new Map<string, Array<string>>()
   const sayings = sectionSayings(unit)
-  // The readers write `guided.notes` beside the sections' own notes: a line
+  // The readings write `guided.notes` beside the sections' own notes: a line
   // led by the title of a section that has its own says that note again, as
   // does a line whose reason is one of those notes, whatever leads it.
   const ownTitles: Array<string> = []

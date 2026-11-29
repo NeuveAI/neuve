@@ -931,8 +931,10 @@ test("what the fence scan does not account for is not evaluated: front matter, a
   ).toEqual([["not-evaluated", "not-text"]]);
 });
 
-// Each case below is a kind CommonMark (markdown-it's `commonmark` preset) reads as a fenced block,
-// written out by hand, so a code block a person runs is never passed as prose.
+// Each case below is a layout, written out by hand, where a scan of column-0 fences and CommonMark
+// (markdown-it's `commonmark` preset) could disagree about which rows are fenced code: the rule
+// refuses the side or finds the real fence rather than hold, so a code block a person runs is never
+// passed as prose.
 test("a fence in a list item closed by a dedented fence refuses the side (fence-in-container): the scan reads only column-0 fences", () => {
   const before = "# T\n\n- item\n\n  ```\n  code\n```\nreal one\n```\n";
   expect(
@@ -993,7 +995,7 @@ test("a carriage return not followed by a line feed refuses the side (bare-carri
   expect(
     markdownOf("cr-words.md", words, words.replace("words one", "words two")),
   ).toEqual([["not-evaluated", "bare-carriage-return"]]);
-  // A CRLF file is read as before.
+  // A CRLF file has no bare carriage return: the rule holds.
   const crlf = "# T\r\n\r\nwords one\r\n";
   expect(
     markdownOf("crlf.md", crlf, crlf.replace("words one", "words two")),
@@ -1502,7 +1504,7 @@ test("stored: the same for linguist-vendored: =unset and =unspecified are not ev
     hunks,
   );
   expect(generatedByPathIn(words.rules)).toEqual({
-    // Printed unspecified, and the root's token is `=unset`: read as before.
+    // Printed unspecified, and the root's token is `=unset`: it holds.
     "vendor/a.ts": ["holds", null],
     "vendor/b.ts": AMBIGUOUS,
     "lib/c.ts": AMBIGUOUS,
@@ -1849,7 +1851,9 @@ test("stored: paths go to check-attr as arguments as stdin carried them (a leadi
   }
 }, 120_000);
 
-// Stored: what must not reach the read.
+// Stored rules and .gitattributes: an attributes file the read cannot see fails it, a decomposed
+// path is answered as it was asked, patterns match with case as GitHub matches them, and the scan
+// reads the commit's true objects.
 
 test("stored: a partial clone's missing .gitattributes blob fails the read without fetching or caching an answer", async () => {
   // Why: missing attributes must be reported without fetching or treating their absence as a declaration.
@@ -1913,7 +1917,7 @@ test("stored: a .gitattributes blob the isolated read cannot see fails the call 
 }, 120_000);
 
 test("stored: a decomposed path is answered as it was asked, beside its composed neighbour: both not-held (repository-declares-not-vendored), and a set attribute on a decomposed name holds by declaration", async () => {
-  // Why: `git init` writes `precomposeunicode = true` on this Mac; a decomposed argument would be
+  // Why: `git init` writes `precomposeunicode = true` on macOS; a decomposed argument would be
   // composed, its answer would come back under another path, and the rule would read no answer.
   const repo = scratchRepository("decomposed");
   const decomposed = "vendor/é.ts";
@@ -1957,7 +1961,7 @@ test("stored: a decomposed path is answered as it was asked, beside its composed
 }, 120_000);
 
 test("stored: patterns match with case, as GitHub matches them: PLAIN.TS does not mark plain.ts, plain.ts does (holds, by declaration)", async () => {
-  // Why: `git init` writes `ignorecase = true` on this Mac; the commit's declaration is read as
+  // Why: `git init` writes `ignorecase = true` on macOS; the commit's declaration is read as
   // GitHub reads it.
   const repo = scratchRepository("case");
   const hunks = repo.hunksOf([["plain.ts", TEXT_BEFORE, TEXT_AFTER]]);

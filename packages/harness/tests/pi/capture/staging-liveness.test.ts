@@ -1,4 +1,5 @@
-// A review wait may outlive an age cutoff; only the owning attempt's liveness decides cleanup.
+// A job attempt's staging is never removed for its age: a review wait may last any time, so only
+// the owning attempt's liveness decides its cleanup.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdtempSync,

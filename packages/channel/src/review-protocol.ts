@@ -139,7 +139,10 @@ export class ReviewRefusalError extends Error {
 	}
 }
 
-/** Compatibility for the existing host's thrown errors until it returns typed refusals. */
+/**
+ * A typed refusal from what the host threw or returned: a `ReviewRefusalError` or a typed refusal
+ * keeps its reason, and any other error is mapped by its message.
+ */
 export function reviewRefusal(
 	cause: unknown,
 	target?: ReviewTarget,

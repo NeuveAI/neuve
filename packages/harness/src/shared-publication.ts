@@ -118,7 +118,7 @@ type Met = WeakSet<object>;
 /**
  * False when `value` is an object this fit check met before. `serialize` writes an object reachable
  * from two places once and then points back to it, while the parse gives each place its own copy:
- * such a value is parsed, so its bytes and its size are those of the copy, as before.
+ * such a value is parsed, so its bytes and its size are those of the copy.
  */
 const firstMeeting = (value: unknown, met: Met) => {
   if (typeof value !== "object" || value === null) return true;
@@ -195,7 +195,7 @@ const same = (a: unknown, b: unknown, met: Met): boolean => {
  * that copy. Plain objects, arrays, maps and sets the schema declares without checks are walked
  * here, so only leaves are parsed; anything else, a refined container included, is parsed and
  * compared with its copy, so every refinement runs. Any doubt answers false, and the caller then
- * parses as before.
+ * parses the value.
  */
 export const fitsExactly = (schema: z.ZodType, value: unknown): boolean =>
   fits(schema, value, new WeakSet());

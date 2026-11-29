@@ -232,9 +232,8 @@ test("resume: a step taken up again in a fresh process gives the same list as on
 });
 
 // Guards that nothing else changes: a step whose composition ignores the list (the fixture's own)
-// stores the same output, summary and stage record as a step without it, with no list in any of
-// them or in the run log.
-test("a composition that ignores the list stores and records exactly what it did before", async () => {
+// stores its output, summary and stage record with no list in any of them or in the run log.
+test("a composition that ignores the list stores and records no list", async () => {
   const run = await world("submissions-unchanged");
   run.script.push(submitting(null, "submit-1"), submitting(5, "submit-2"));
   const opened = await run.open();
@@ -263,7 +262,7 @@ test("a composition that ignores the list stores and records exactly what it did
       status: "submitted",
       output: { answer: 5 },
     });
-    // The summary's fields with no list, in the same order.
+    // The summary's fields, with no list among them, in this order.
     expect(Object.keys(stored?.["summary"] ?? {})).toEqual([
       "agent",
       "stage",
@@ -502,8 +501,8 @@ test("a resumed final phase with a check that reads tool state lists the refusal
   }
 });
 
-// Guards an older stored conversation: an answer stored without a label (as an older build stored
-// it) still reads, the step goes on, and that call has no entry in the list.
+// Guards a stored conversation whose answer has no label: it still reads, the step goes on, and
+// that call has no entry in the list.
 test("an answer stored without a label reads, and that call has no entry", async () => {
   const { run, seen } = await recorded("submissions-older-doc");
   let release: () => void = () => {};
@@ -522,7 +521,7 @@ test("an answer stored without a label reads, and that call has no entry", async
   const id = await run.start(first);
   await first.harness.resume();
   await closing;
-  // What an older build stored for the call: its text and whether it ended the round only.
+  // A stored answer without a label: its text and whether it ended the round only.
   const conversationId = await agentConversation(first.harness);
   const stored = await first.harness.commit(async (tx) => {
     const doc = await tx.doc(AgentContextDoc, conversationId);

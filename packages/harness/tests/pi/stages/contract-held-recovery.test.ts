@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-// Provider holds saved by older builds must be reclassified before a reopened run can spend usage.
+// Provider holds saved by builds that did not record whether the runtime retries internally must be
+// reclassified before a reopened run can spend usage.
 import { expect, spyOn, test } from "bun:test";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { z } from "zod";

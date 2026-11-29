@@ -21,14 +21,14 @@ import { clipText } from "./publish.ts";
 import { sectionKeySetHash } from "./section-identity.ts";
 
 /**
- * What the new publisher (`publish-sections.ts`) is handed: one plain value per settled batch,
+ * What `publishSettled` (`publish-sections.ts`) is handed: one plain value per settled batch,
  * checked at the door by these schemas, and the pure checks and cleaning that decide what of it is
  * written. Nothing here reads Records.
  */
 
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, "Expected 64 hex");
 
-/** A section's identity as the sections lane's `sectionIdentities` gives it, whole. */
+/** A section's identity as `sectionIdentities` gives it, whole. */
 export const SettledIdentity = z.strictObject({
   key: Sha256Hex,
   parts: z.looseObject({
@@ -45,21 +45,25 @@ export const SettledIdentity = z.strictObject({
 
 export const SettledSection = z.strictObject({
   identity: SettledIdentity,
-  /** The sections lane's label, one line. */
+  /**
+   * The section's title, one line: the briefing part's behaviour title where it wrote one, else
+   * the section's label (`sectionLabel`).
+   */
   title: z.string(),
   /** At least one, each with its path and side; `whole-nontext` for a binary or mode-only change. */
   ownedRanges: z.array(OwnedRange).min(1),
   /**
    * The hunk ID of each owned range, in `ownedRanges`' order and one per range (`h` and 15 hex), so
-   * a hunk resolves to its own lines. Absent keeps the blob as before. The checks hold it to that;
-   * the schema takes any strings so a bad one refuses only its batch.
+   * a hunk resolves to its own lines. Absent, the section keeps the default resolve rule and its
+   * blob holds no such field. The checks hold it to that; the schema takes any strings so a bad one
+   * refuses only its batch.
    */
   rangeHunks: z.array(z.string()).optional(),
   /** The judgement entry exactly as the lane rule read it; `entry.key` equals `identity.key`. */
   entry: AssessedSection,
   /**
-   * The section's own Facts, Briefed and Explained. Briefed and Explained are the readers' briefing
-   * step's when it ran for the section, and null when it did not.
+   * The section's own Facts, Briefed and Explained. Briefed and Explained are the readings'
+   * briefing step's when it ran for the section, and null when it did not.
    */
   content: SectionContent.optional(),
 });
@@ -67,9 +71,9 @@ export type SettledSection = z.infer<typeof SettledSection>;
 
 export const SettledComment = z.strictObject({
   /**
-   * The caller's own ID, derived from the comment's content (a claim key, a stable hash or a
-   * finder's ID): printable ASCII without spaces, at most 128 characters, unique in its unit. The
-   * checks hold it to that; the schema takes any string so a bad one refuses only its batch.
+   * The caller's own ID, derived from the comment's content (a claim key or a stable hash):
+   * printable ASCII without spaces, at most 128 characters, unique in its unit. The checks hold it
+   * to that; the schema takes any string so a bad one refuses only its batch.
    */
   id: z.string(),
   /** The section key it is about; null for the whole unit. */
@@ -113,7 +117,7 @@ export const SettledUnit = z.strictObject({
   message: z.string().optional(),
   /** Proof record IDs an approval rests on. */
   proof: z.array(z.string()),
-  /** Every comment on the unit, from readings and finders alike, in rank order. */
+  /** Every comment on the unit, in rank order. */
   comments: z.array(SettledComment),
   /** The Guided stop's content, when there is one. */
   guided: z.unknown().optional(),

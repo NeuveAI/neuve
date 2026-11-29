@@ -2,10 +2,10 @@
 // records-core refuses a line comment on it, alone or in a request for changes, when the command
 // runs with no blob store ("the lines unit ... owns could not be read"). The desk records a
 // person's comments through its own write path (`recordLineComment`, `recordDecision`, over
-// `writeRecords`), so this proves on a real temporary store, seeded with the records lane's
-// fixtures, that the path gives the commands the blob store: a line comment and a line-anchored
-// request for changes on a new-shape unit are recorded with their lines, and an old-shape unit's
-// line comments are recorded too.
+// `writeRecords`), so this proves on a real temporary store, seeded with records-core's
+// review fixtures, that the path gives the commands the blob store: a line comment and a
+// line-anchored request for changes on a new-shape unit are recorded with their lines, and an
+// old-shape unit's line comments are recorded inside its lines and refused outside them.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -113,7 +113,7 @@ test("a request for changes anchored to lines of a new-shape unit is recorded, w
   })
 }, 30_000)
 
-test("an old-shape unit's line comments are decided as before: inside its lines recorded, outside refused", async () => {
+test("an old-shape unit's line comments are recorded inside its lines and refused outside them", async () => {
   // Unit two owns src/b.ts, new side, lines 5 to 30.
   const unitId = old.units[1]
   const inside = {

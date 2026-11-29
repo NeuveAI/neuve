@@ -295,8 +295,8 @@ test("500 claims begun in one tick against a live host all connect", async () =>
 });
 
 // Reason: a host pause must not turn into duplicated work. On a Unix socket `connect` fires
-// once the kernel queues a connection, so releasing there let a paused host's accept queue
-// overflow (372 floors of 500 at a 40 ms pause); a slot now lasts until the host answers.
+// once the kernel queues a connection, so releasing there lets a paused host's accept queue
+// overflow (372 floors of 500 at a 40 ms pause); a slot lasts until the host answers.
 test("500 claims begun while the host's event loop is blocked for 40 ms all connect", async () => {
   const host = await childHost();
   const transport = sharedWorkSocket({ directory: host.directory });

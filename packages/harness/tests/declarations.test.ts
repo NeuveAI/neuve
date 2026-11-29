@@ -806,8 +806,8 @@ test("both forms and a repeated root give one suggestion per path", async () => 
   ]);
 });
 
-// The reader does not walk Bun's rule over the whole repository because the root's own bunfig.toml
-// has a [test] table: fixtures named like tests under a folder no script names stay undeclared.
+// A [test] table in the root's own bunfig.toml does not make the reader walk Bun's rule over the
+// whole repository: fixtures named like tests under a folder no script names stay undeclared.
 test("a test-named file no script's roots cover stays undeclared", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({
@@ -1211,8 +1211,8 @@ const pinnedPresent =
     `${PINNED}^{commit}`,
   ]).exitCode === 0;
 
-// This repository's counts at a pinned commit on main show both forms work on real scripts and that
-// its fixtures named like tests stay undeclared.
+// This repository's counts at a pinned commit show both forms work on real scripts and that its
+// fixtures named like tests stay undeclared. Where the commit is absent, the test skips.
 test.skipIf(!pinnedPresent)(
   "this repository at a pinned commit declares its test roots and not its fixtures",
   async () => {

@@ -182,7 +182,7 @@ describe("detached public CLI build", () => {
       BUN_INSTALL: join(home, ".bun"),
       // A private cache, seeded with copies of the packages the lockfile names from the machine's
       // cache (NEUVE_TEST_BUN_CACHE names another), so the install never adds to the machine's
-      // cache and doesn't download what this Mac already fetched.
+      // cache and doesn't download what the machine already fetched.
       BUN_INSTALL_CACHE_DIR: await seededCache(source, home),
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",

@@ -21,7 +21,7 @@ import { z } from "zod";
  * least half full both before and after the addition: from there the two packings are the same.
  */
 
-/** The bounds of one reading, at their defaults. */
+/** The bounds of one reading, each with its default; no setting changes them. */
 export const ReadingBoundsSchema = z.strictObject({
   maxFiles: z.number().int().positive().default(16),
   maxCharacters: z.number().int().positive().default(48_000),

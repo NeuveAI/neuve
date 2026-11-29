@@ -1,4 +1,4 @@
-// Why: the archive is what a friend runs, built natively on this Mac. These cases build it once
+// Why: the archive is what a friend runs, built natively on the host. These cases build it once
 // with the real CLI build and check what it must hold (the CLI stamped with the version, the engine,
 // the workers, release.json with the commit and Graph revision, the review desk and the neuve skill
 // at that same version, and the notices with every license they name and every package compiled in), then install it into a

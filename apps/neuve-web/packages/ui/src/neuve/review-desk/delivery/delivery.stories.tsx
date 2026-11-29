@@ -683,7 +683,7 @@ export const GuidedScopeCheckpointsDark: Story = {
   globals: { theme: "dark" },
 }
 
-/** Every checkpoint met: every item keeps its usual look; the foot counts them. */
+/** Every checkpoint met: items keep their usual look; the foot counts them. */
 export const GuidedScopeAllMet: Story = {
   args: { data: scopeAllMetDeskFixture, initialDeliveryStop: "guided" },
   play: async ({ canvasElement }) => {

@@ -132,8 +132,8 @@ test("a saved command start masks the same input as its finish", async () => {
   expect(JSON.stringify({ run, sessions })).not.toContain(secret);
 });
 
-// Why: pi must keep reading tool state that an older build's validators stored.
-test("tool state an older build stored still parses through docs", () => {
+// Why: pi must keep reading tool state that build 60599135's validators stored.
+test("tool state build 60599135 stored still parses through docs", () => {
   // A finding's group is set by code at dedupe, not submitted, so the compatible read drops
   // only that key from the stored findings and keeps everything else.
   const { findings, ...rest } = storedToolState;

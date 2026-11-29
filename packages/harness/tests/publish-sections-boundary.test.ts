@@ -1,4 +1,4 @@
-// Each at the publisher's boundary: a call that adds no batch after a packet finishes its
+// These test the publisher at its boundary: a call that adds no batch after a packet finishes its
 // publication (or writes nothing) and never hangs the sequence; a person's newest decision is the
 // one that carries; a section no agent decided never sits where an agent can close it; and no cut
 // or clip happens without a word.

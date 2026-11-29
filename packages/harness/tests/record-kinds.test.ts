@@ -1,10 +1,10 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
 // Why: building the whole tree's search index only to read one path's declared kinds is slow on a
-// large tree, so record_evidence reads the kinds for that path alone, and a turn's parallel defs,
-// outline and symbol_at calls share one index build. Neither shows except as time, so this pins
-// what they must keep: the kinds a record stores are the ones the tree index's declarations give (a
-// declared test file and an undeclared file), and concurrent index requests for one tree get one
-// build, not one each.
+// large tree, so a path's kinds are read from the declarations for that path alone, and concurrent
+// index requests for one tree, such as a turn's parallel `uses` and `defs` calls, share one
+// build (`sharedTreeIndex`). Neither shows except as time, so this pins what they must keep: the
+// kinds read for a path are the ones the tree index's declarations give (a declared test file and
+// an undeclared file), and concurrent index requests for one tree get one build, not one each.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

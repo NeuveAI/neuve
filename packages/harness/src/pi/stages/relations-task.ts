@@ -75,9 +75,10 @@ import type { StageServices } from "./services.ts";
  *   read, an unreadable manifest) never fails or delays the review: the task completes with `failed`,
  *   with what was stored for the side that worked. Each side's end is written to the run log
  *   (`range.relations`) with its commit, key, outcome, wall time and records, never source text.
- * - **No task.** A review stored without this task, one with readings off, and one whose
- *   Precompute gave no manifest have none, and the task stores nothing for a side that failed: a
- *   consumer treats "no task, no stored output" as the normal missing case and reads its own gap.
+ * - **No task.** A review stored without this task, one whose frozen configuration has no readings,
+ *   and one whose Precompute gave no manifest have none, and the task stores nothing for a side
+ *   that failed: a consumer treats "no task, no stored output" as the normal missing case and reads
+ *   its own gap.
  *
  * **The head gate** is a second task of this kind, created in the same commit
  * (`headGateOf`), that the readings wait on (`on: [gate]`, `allSettled`) so they decide with the head
@@ -230,9 +231,9 @@ const describe = (failure: unknown) =>
 /**
  * Behind the review's own steps in the same CPU budget, as the leads task runs its leads
  * (`leads-task.ts`, `behindTheReview`): nobody waits for these reads. Only the reads: the head
- * index's wait keeps the rank the leads task builds it at. The rank is the request's, taken
- * when the engine asks for its grant, so a round that joins the read makes it waited on in Graph's
- * slot but leaves its CPU rank as it is.
+ * index's wait keeps the review's own rank, the stage runner's, also when no leads task runs. The
+ * rank is the request's, taken when the engine asks for its grant, so a round that joins the read
+ * makes it waited on in Graph's slot but leaves its CPU rank as it is.
  */
 const BEHIND_THE_REVIEW: Priority = {
   class: "interactive",
@@ -352,7 +353,8 @@ export const relationsWork = (
         record(side, { commit, key, outcome: "graph-unavailable", wallMs: 0 });
       return;
     }
-    // The head index's shared build, ready or failed: its outcome is the leads task's.
+    // The head index's shared build, ready or failed: the same run the leads task and the `uses`
+    // and `defs` lookups wait on.
     yield* Effect.exit(indexOf(ctx.repository, headTree, source));
     const graphDirectory = relationsGraphDirectory(ctx.location);
     for (const { side, commit, key } of progress.planned) {
@@ -408,9 +410,7 @@ export const relationsWork = (
             );
           });
       // The gate counts as always waited on, so its read takes the waited-on class in Graph's slot
-      // while it subscribes. Wrong only for a review where no reading waits on the gate. The proper
-      // version, a waiter document the readers set as they commit `waiting` (about 10 lines in
-      // `relations-index.ts`, 25 here, 1 for the readers), is a Linear follow-up.
+      // while it subscribes. Wrong only for a review where no reading waits on the gate.
       const exit = yield* Effect.exit(
         headGate
           ? Effect.acquireUseRelease(
@@ -514,7 +514,7 @@ export const relationsTask = (
             );
           } catch (error) {
             if (runtime.signal.aborted) throw error;
-            // Without the mark the task runs as it did before it: to its end or its cut-off.
+            // Without the mark the task runs to its end or its cut-off.
           }
           const headGate = task.input.headGate === true;
           await services.run(

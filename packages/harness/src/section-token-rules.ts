@@ -252,7 +252,7 @@ export const directivesFlaggedOf = (tokens: AvailableTokens) =>
 /**
  * Whether a line's leading whitespace must be byte-identical in this record's file: everywhere but
  * where the engine declares the language free-form (`indentationSignificant` exactly `false`).
- * `true` declares indentation syntax (Python); `null`, or a record without the field, says
+ * `true` declares indentation syntax (Python, for one); `null`, or a record without the field, says
  * nothing either way, so the file is treated as if it were.
  */
 export const indentationSignificantOf = (tokens: AvailableTokens) =>

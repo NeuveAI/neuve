@@ -184,7 +184,8 @@ test("an absent or empty map freezes the route unchanged; a set map changes the 
   );
 });
 
-// Reason: the readers lane resolves its steps' effort with these; the key and the wire must not disagree.
+// Reason: the readings resolve their steps' effort with these; the key and the wire must not
+// disagree.
 test("a step's effort is its own, else its kind's, else the route's, and only it is substituted", () => {
   const route = routeByName("openai", "low", undefined, {
     "lane-review": "high",

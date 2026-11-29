@@ -1212,7 +1212,7 @@ test("a digest task owning two shared batches starts each digest once its own ba
 // A version-1 briefing task's digest children are agent steps, which this build reads as briefing
 // tasks, so this build never resumes a stored version-1 task. It is held, never run, and a stop
 // ends it orphaned, which the collector reads as failed.
-test("a briefing task stored by an older build is never resumed: held as migration_failed, a stop ends it orphaned and its sections read as failed", async () => {
+test("a stored version-1 briefing task is never resumed: held as migration_failed, a stop ends it orphaned and its sections read as failed", async () => {
   const w = await world("older-version");
   const older = await w.open({ older: true });
   const ids = await w.create(older.briefing);

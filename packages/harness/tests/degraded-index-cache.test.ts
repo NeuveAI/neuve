@@ -1,6 +1,6 @@
-// Why: a tree index with retryable Graph fallbacks kept nowhere would be rebuilt, Graph re-read for
-// every blob, by every finder call. It must be built once per review, still disclose its fallbacks,
-// never outlive the process's review, and be retried when the next review starts.
+// Why: if a tree index with retryable Graph fallbacks were kept nowhere, every lookup would rebuild
+// it and read Graph again for every blob. It must be built once per review, still disclose its
+// fallbacks, never outlive the process's review, and be retried when the next review starts.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -103,7 +103,7 @@ const snapshotFile = (revision: string, source: OutlineSource) =>
       .digest("hex")}.index`,
   );
 
-// A review's repeated finder calls build the same degraded tree once.
+// A review's repeated lookups build the same degraded tree once.
 test("a degraded index is built once in a process and served from the cache after", async () => {
   const head = tree("once.ts", "export const once = 1;\n");
   const source = unavailable("absent-once");

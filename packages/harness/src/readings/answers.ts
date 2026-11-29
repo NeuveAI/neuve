@@ -38,13 +38,14 @@ import type { CodeFactor, CodeFacts } from "./code-facts.ts";
  * Indices into `factors`, `requirements` and `comments` tables, and class numbers, are 0-based
  * positions; section and file indices are the numbers the reading lists.
  *
- * Scope and tests (`ReadingsConfig.scopeAndTests`, off unless set). Assess answers in the tested
- * form (`AssessTestedAnswer`): a requirement also names the shown test rows that exercise it
- * (`testedBy`, held to `testRow`), beside `testable` and `untested`. Lane review answers in the
- * scoped form (`LaneReviewScopedAnswer`): `notAsked` lists the sections it is unsure of because the
- * goal and its done-when conditions do not ask for their change. Neither moves anything code
- * decides: `testedBy` is context and a count, and a section in `notAsked` is decided by its verdict,
- * `unsure`, as every unsure section is. Off, both readings answer in their base forms.
+ * Scope and tests (`ReadingsConfig.scopeAndTests`), which every new request sets. Assess
+ * answers in the tested form (`AssessTestedAnswer`): a requirement also names the shown test rows
+ * that exercise it (`testedBy`, held to `testRow`), beside `testable` and `untested`. Lane review
+ * answers in the scoped form (`LaneReviewScopedAnswer`): `notAsked` lists the sections it is unsure
+ * of because the goal and its done-when conditions do not ask for their change. Neither moves
+ * anything code decides: `testedBy` is context and a count, and a section in `notAsked` is decided
+ * by its verdict, `unsure`, as every unsure section is. Without it (an older frozen configuration),
+ * both readings answer in their base forms.
  *
  * Wire form. Both schemas sit inside the provider's strict structured-output subset as written: no
  * tuple anywhere (lists of integers and small objects with short keys), and no optional field (a
@@ -113,11 +114,11 @@ export const LONG_LIST_CEILING = 256;
 export const ASSESS_ANSWER_VERSION = 6;
 export const LANE_REVIEW_ANSWER_VERSION = 6;
 /**
- * The answer forms with scope and tests on (`AssessTestedAnswer`, `LaneReviewScopedAnswer`): each
- * base form's version plus one, keyed only on that setting's steps. The base forms' next versions
- * skip these numbers, so a version never names two forms.
- * Assess 7: version 6, with `testedBy` beside each requirement's `testable` and `untested`.
- * Lane review 8: version 6, with `notAsked`, and claims carry evidence anchors for Verify.
+ * The answer forms of scope and tests (`AssessTestedAnswer`, `LaneReviewScopedAnswer`), in the key
+ * of the two readings' steps only when scope and tests is set. Each takes a number no form has
+ * used, and the base forms' next versions skip these numbers, so a version never names two forms.
+ * Assess 7 is Assess 6 with `testedBy` beside each requirement's `testable` and `untested`. Lane
+ * review 8 is Lane review 6 with `notAsked`, and its claims carry evidence anchors for Verify.
  */
 export const ASSESS_TESTED_ANSWER_VERSION = 7;
 export const LANE_REVIEW_SCOPED_ANSWER_VERSION = 8;
@@ -153,7 +154,7 @@ export type Effect = z.infer<typeof Effect>;
 const AssessEffect = z.enum(["narrowed", "disabled", "changed"]);
 /**
  * The effects a stored Assess answer may hold: answers of version 5 and before could also give
- * `added`, and a stored one still reads, as it did then. No new answer holds it.
+ * `added`, and a stored one that holds it parses. No new answer holds it.
  */
 const StoredAssessEffect = z.enum(["narrowed", "disabled", "changed", "added"]);
 type StoredAssessEffect = z.infer<typeof StoredAssessEffect>;
@@ -205,7 +206,7 @@ const Requirement = z.strictObject({
  * it (changed rows of a section in a file declared test), or none. `testedBy` is context and a count
  * only: no code reads it to set a gap, a level, a lane, a proof state or a decision (a recognised
  * test is a hint, never evidence), and `untested` keeps its meaning, so everything code decides
- * from a requirement is what it is with the setting off.
+ * from a requirement is what it is in the base form.
  */
 const TestedRequirement = z.strictObject({
   t: text(ANSWER_BOUNDS.requirementText),
@@ -290,7 +291,7 @@ const requirementsOf = (answer: {
  * An Assess answer as stored: a new one of either form, or one of an older version, whose impact
  * entries may give `added`. Only what reads a stored answer takes it (`AssessStored`,
  * `assessExpand`). One object, whose requirements carry `testedBy` only where the tested form gave
- * it, so an answer stored before scope and tests reads exactly as it did.
+ * it, so a stored answer of the base form parses unchanged.
  */
 export const StoredAssessAnswer = z.strictObject({
   ...assessAnswerOf(StoredAssessEffect).shape,
@@ -401,8 +402,8 @@ const notAskedOf = (
   (answer as { readonly notAsked?: ReadonlyArray<number> }).notAsked;
 /**
  * A Lane review answer as stored: either form, as one object whose `notAsked` is present only on
- * the scoped form (a stored reader takes one object, never a union of two that overlap). Every
- * answer stored before scope and tests reads exactly as it did.
+ * the scoped form (a stored reader takes one object, never a union of two that overlap), so a
+ * stored answer of the base form parses unchanged.
  */
 export const StoredLaneReviewAnswer = z.strictObject({
   ...LaneReviewAnswer.shape,
@@ -423,7 +424,7 @@ export const StoredLaneReviewAnswer = z.strictObject({
 /**
  * An answer whose rows were written before they gave a reading (a stored one of an older version),
  * read as one whose every row gave an empty reading; anything else as it is. Repair and the checks
- * both read through it, so a stored answer reads as it did, with no reading to show.
+ * both read through it, so such a stored answer parses, with no reading to show.
  */
 const withReadings = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -1412,7 +1413,7 @@ const anchorsOf = (
  * not in the result: it is never given a judgement.
  *
  * It reads a stored answer (`StoredAssessAnswer`), so an older version's `added` impact entry
- * expands as it did then; a new answer never holds one, as the step stores only what passed
+ * expands too; a new answer never holds one, as the step stores only what passed
  * `AssessAnswer`.
  */
 export const assessExpand = (

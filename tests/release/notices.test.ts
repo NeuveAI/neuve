@@ -929,7 +929,7 @@ test("Bun's MPL-2.0 crates are each named with a version, a commit and an MPL-2.
 
 /**
  * Runs a copy of the refresh tool over a copy of the stored manifest, against a local server for
- * raw files and a `git` that can't reach anything, so no case leaves this Mac.
+ * raw files and a `git` that can't reach anything, so no case leaves the machine.
  */
 const refresh = async (only: string, licenseMd?: string) => {
   const folder = await scratchDirectory("neuve-refresh-");

@@ -832,9 +832,9 @@ const subscribe = async (files: Parameters<typeof readOutlines>[0]) => {
   return { settled };
 };
 
-// A read kept running by another subscriber after the build was interrupted asks for permits after
-// Graph's preparation, when no group may be unfinished. An interrupted group keeps counting, so its
-// late read takes its share and no more, never every Graph worker.
+// A read kept running by another subscriber after the build was interrupted asks for permits only
+// after Graph's preparation, when every group may already have ended. An interrupted group keeps
+// counting, so its late read takes its share of the grant and no more.
 for (const groups of [["ts"], ["md", "ts"]] as const)
   for (const permits of [1, 2, 3, 4, 5])
     test(`under an inherited grant of ${permits} a read that asks for permits after its build of ${groups.length} group(s) was interrupted is given its share`, async () => {
@@ -851,8 +851,9 @@ for (const groups of [["ts"], ["md", "ts"]] as const)
             inheritedGrant(permits),
           ),
         );
-        // Two groups prepare at once. A one-permit grant runs them one at a time, so there the first
-        // group reads and ends as usual, and the second is the one interrupted while preparing.
+        // Two groups prepare at once. A one-permit grant runs them one at a time, so there the
+        // first group reads and ends uninterrupted, and the second is the one interrupted while
+        // preparing.
         const late =
           groups.length === 2 && permits === 1
             ? [2]

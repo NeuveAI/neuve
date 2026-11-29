@@ -254,8 +254,8 @@ export type RouteEffort = AnyRouteConfig["effort"];
  * route's own. The effort is part of the frozen route, so the run key and every agent stage's key
  * (`computationRoute`) differ between efforts and runs at two efforts never share a stage. Reasoning
  * summaries apply to the OpenAI route only, whose reasoning is otherwise stored encrypted. The
- * per-kind efforts are set only when they name at least one kind, so a route without them is
- * frozen exactly as before.
+ * per-kind efforts are set only when they name at least one kind, so a route without them freezes
+ * no such field.
  */
 export const routeByName = (
   name: RouteName | undefined,

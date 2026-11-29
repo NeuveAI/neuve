@@ -70,9 +70,9 @@ import { METRICS, secondsBetween, recordLate, spanClock } from "./telemetry.ts";
  * Graph reads a private clone of the repository (`git clone --shared --no-checkout` under the
  * store's `graph/` folder: objects through alternates, no files checked out), because the engine
  * indexes the commit at HEAD and preparing moves that clone's HEAD, never the repository's. It runs
- * under these bounds: one Graph process at a time (a query or a preparation), `git grep` and the
- * engine at two threads each, one preparation at a time per clone, and every query aborted at its
- * deadline.
+ * under these bounds: one Graph call at a time in this process (a query or a preparation), or two
+ * while the shared Graph service answers, `git grep` and the engine at two threads each, one
+ * preparation at a time per clone, and every query aborted at its deadline.
  */
 
 export const GRAPH_LIMITS = { maxContextBytes: 8 * 1024 * 1024 } as const;

@@ -688,7 +688,7 @@ const states = (run: Run) =>
     .map((commit) => ({ phase: commit.phase, state: commit.state }));
 /** The same with the plan's ID taken out of each checkpoint. */
 /**
- * What a port-absent run publishes, with the one line a review with the readings on adds when no
+ * What a port-absent run publishes, with the one line a review with a readings port adds when no
  * reading ran (no drop is silent).
  */
 const withNoReadings = (absent: Run) => ({

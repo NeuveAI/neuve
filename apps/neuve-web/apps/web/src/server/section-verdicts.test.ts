@@ -1,12 +1,12 @@
 // Why: a file's changes in one lane of a batch are one unit, so one
-// human-required unit can hold changes an agent decided beside one it could not. The readers lane
-// writes each decided change's verdict and its "Checked: …" words, and each undecided change's note,
-// keyed to the change, in one of two places: the unit's `guided.sectionReviews` and
+// human-required unit can hold changes an agent decided beside one it could not. The harness's
+// readings write each decided change's verdict and its "Checked: …" words, and each undecided
+// change's note, keyed to the change, in one of two places: the unit's `guided.sectionReviews` and
 // `guided.sectionNotes`, or the section's own `review` in the sections blob. Only the projection
 // joins those to the desk's rows, so it must read either place (the keyed lists first, each field
 // on its own), and read the title-led `guided.notes` for the rest, leaving out a line led by the
 // title of a section that has its own note, or saying that note word for word under another lead
-// (the readers write both, and a reason must never show twice, nor be lost). It must also
+// (the readings write both, and a reason must never show twice, nor be lost). It must also
 // give a row a suggestion only on human-required work of several changes, only for a change an agent
 // decided, and only when the review gave it words: an older review without them shows none.
 // The words are plain: a link reads as its phrase and a bare local ID is read out, so no phrase or
@@ -74,7 +74,7 @@ const section = (
   ...(review ? { review } : {}),
 })
 
-/** A unit's Guided content as the readers lane writes it. */
+/** A unit's Guided content as the harness's readings write it. */
 type Guided = {
   sectionReviews?: Array<{ section: string; verdict: string; message: string }>
   sectionNotes?: Array<{ section: string; note: string }>
@@ -204,7 +204,7 @@ const deskOf = (
 const rowsOf = (desk: ReturnType<typeof deskOf>) =>
   Object.fromEntries((desk.unit.sections ?? []).map((row) => [row.id, row]))
 
-/** The readers' words, with a phrase link and a local ID left in: the cleaner's guard. */
+/** The readings' words, with a phrase link and a local ID left in: the cleaner's guard. */
 const LOCATE_WORDS =
   "Checked: [a folder with no repository now throws](h1a2b3c4d@7-8) StoreNotFound, and its callers are not changed (h1a2b3c4d)."
 /** The same words as the desk reads them: the link that lands nowhere here reads as its words. */
@@ -377,9 +377,9 @@ describe("each section's own verdict, words and note", () => {
   })
 
   test("a single-change unit no agent decided shows its reason once, though guided.notes leads it with a place", () => {
-    // The owner's graph unit: the readers wrote the section's note and the
-    // same reason in guided.notes, led by "neuve-graph at line 1" rather
-    // than the section's title.
+    // A graph unit: the readings wrote the section's note and the same
+    // reason in guided.notes, led by "neuve-graph at line 1" rather than
+    // the section's title.
     const desk = deskOf(
       unit(
         {
@@ -404,7 +404,7 @@ describe("each section's own verdict, words and note", () => {
       expect(row).not.toHaveProperty("undecidedNotes")
   })
 
-  test("a review written before sections had words of their own shows as before", () => {
+  test("a review written before sections had words of their own gives no row a suggestion and keeps its note", () => {
     const desk = deskOf(
       unit(
         { notes: [`${IMPORTS}: ${IMPORTS_NOTE}`] },

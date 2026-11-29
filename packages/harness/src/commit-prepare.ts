@@ -83,9 +83,9 @@ import {
  *    base's vectors, a frozen candidate's on the range. Reviews subscribe to keys this child
  *    holds. This child is inside one background CPU grant, so it skips any key another caller
  *    holds and leaves the work to that caller.
- * 3. With the section readings on, the Graph relations of the commit and of its merge base with
- *    the default branch (`commitRelations`), the same stored computation a review's relations
- *    task reads, so a first review of the commit finds them stored. Never for a range preparation.
+ * 3. The Graph relations of the commit and of its merge base with the default branch
+ *    (`commitRelations`), the same stored computation a review's relations task reads, so a first
+ *    review of the commit finds them stored. Never for a range preparation.
  *
  * Bursts coalesce by tree and blob: every computation is keyed by tree or blob OIDs, so commits of a
  * rebase that share trees, blobs or hunks compute each once, and the queue takes the newest head
@@ -300,7 +300,7 @@ export type CommitRelationsRead = Readonly<
   | { skipped: string }
 >;
 
-/** What the step did: nothing with readings off, else the commit's read and its merge base's. */
+/** What the step did: nothing when it failed (`readings: false`), else both reads. */
 export type CommitRelations =
   | Readonly<{ readings: false }>
   | Readonly<{
@@ -395,10 +395,9 @@ const defaultMergeBase = (repository: string, commit: string) =>
   });
 
 /**
- * Step 3, only while the user's settings turn the section readings on (`readingsConfig`, the rule
- * a review's request freezes them by): the relations of the recorded commit and of its merge base
- * with the default branch, so a review of either finds them stored. Each read is
- * `relationsComputation`, the same computation and key as a review's (`relationsSpec`): a review
+ * Step 3: the relations of the recorded commit and of its merge base with the default branch, so
+ * a review of either finds them stored. Each read is `relationsComputation`, the same computation
+ * and key as a review's (`relationsSpec`): a review
  * that asks while it runs joins it, one that asks later reads it stored, and one already reading it
  * holds it (this child is inside a grant, so it does not wait: the key is left to that caller).
  *
@@ -436,7 +435,7 @@ export const commitRelations = (
     ),
   );
 
-/** The step's reads, once the readings are known to be on (`commitRelations`). */
+/** The step's reads (`commitRelations`). */
 const relationsStep = (
   input: Readonly<{
     repository: string;
@@ -685,7 +684,7 @@ export const prepareCommit = (
           : `parent index ${fromTree.slice(0, 12)} ${index === undefined ? "not needed" : `${index.cached ? "in memory" : `built in ${index.buildMs} ms`}, ${index.chunks} chunks`}; ${config === undefined ? "no leads" : `${config.id} leads`} ${leads.computed} searched, ${leads.reused} reused${leads.failed > 0 ? `, ${leads.failed} failed` : ""}${leads.deferred > 0 ? `, ${leads.deferred} left for the review` : ""}${queried.length > wanted.length ? `, ${queried.length - wanted.length} hunk(s) past the ${MAX_LEAD_HUNKS}-hunk bound left for the review` : ""}`) +
         `; ${(yield* Clock.currentTimeMillis) - started} ms`,
     );
-    // Step 3, after what the job is for: the relations, only with readings on (`commitRelations`).
+    // Step 3, after what the job is for: the relations (`commitRelations`).
     // Not reached when the hunks are held, on purpose: their holder is a review, with its relations task.
     if (options.storeDirectory !== undefined)
       yield* commitRelations({

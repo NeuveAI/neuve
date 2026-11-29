@@ -7,7 +7,7 @@
 // holds its work now (and nothing else), a unit's page must carry a row per section with the mark on
 // each one no agent decided, and a missing sections blob or judgements body must reach the page as a
 // limitation in a reader's words, never as a thrown read. These run the loads' Records reads on a
-// real temporary store seeded with the records lane's fixtures; git is replaced by hand-built
+// real temporary store seeded with records-core's review fixtures; git is replaced by hand-built
 // sources, since the fixtures' commits are not in any repository.
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"

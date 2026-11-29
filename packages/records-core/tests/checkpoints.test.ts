@@ -365,9 +365,9 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
   );
 });
 
-// Why: the units stage stores each record's currency as `describeCurrency`'s words and Assemble reads
-// them back. Reworded text would read as unchecked (Out of date) everywhere, silently; this pins that
-// every currency survives the trip.
+// Why: the harness stores each record's currency as `describeCurrency`'s words and reads them back
+// with `currencyFromDescription`. Reworded text would read as unchecked (Out of date) everywhere,
+// silently; this pins that every currency survives the trip.
 test("every currency's words read back as the same status and reason", () => {
   const currencies: ReadonlyArray<Proofs.Currency> = [
     { status: "current" },

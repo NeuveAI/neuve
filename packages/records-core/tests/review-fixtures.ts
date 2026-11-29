@@ -86,7 +86,7 @@ export const receipt = (runKey: string, stages: number) => ({
 /**
  * One cycle whose log holds version 1 and version 2 events side by side, plus every kind added with
  * them: a unit recorded at version 1 and recorded again at version 2 after the agent merged it; a
- * version 2 unit assessed high complexity with a validation gap, in human-suggested; a
+ * version 2 unit assessed high complexity with a validation gap, on the human-suggested lane; a
  * human-required unit; v1 and v2 context references and comments, including a forged-evidence
  * defect and a test-bloat warning; dispositions at both versions, one resting on its defect
  * comment; delivery content, gaps, stage and run telemetry, and the packet. Minted in causal order.

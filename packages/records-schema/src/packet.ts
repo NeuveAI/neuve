@@ -1067,7 +1067,7 @@ const OpenName = UndecidedCause;
 export const MAX_ENTRY_RULES = 16;
 
 /**
- * A code rule's judgement a section's entry rests on, exactly as the sections lane returns it:
+ * A code rule's judgement a section's entry rests on, exactly as the harness returns it:
  * the rule's name and its own version, what it read (`inputs`, any JSON, so it can be run again)
  * and what it gave (`result`, any JSON: `holds`, `not-held` or `not-evaluated` today), and its
  * code-written `reason` and `statement`, printed only through a cleaner. Unknown keys are kept.
@@ -1158,8 +1158,8 @@ export const AssessedSection = z.looseObject({
   verdict: z.enum(["approve", "request-changes"]).nullable().optional(),
   restsOn: LocalIds.optional(),
   /**
-   * What the lane rule's floors read for the section (`{ facts, options }` as the readers lane
-   * stores it), so the lanes eval can run the floors again. Any JSON value, kept as stored.
+   * What the lane rule's floors read for the section (`{ facts, options }` as the readings store
+   * it), kept so the floors can be run again on a stored entry. Any JSON value, kept as stored.
    */
   floorInputs: z.unknown().optional(),
   /**
@@ -1169,12 +1169,12 @@ export const AssessedSection = z.looseObject({
    */
   origin: z.looseObject({ assess: OpenName, review: OpenName }).optional(),
   /**
-   * The code rules the judgement rests on, each as the sections lane returns it. At most
+   * The code rules the judgement rests on, each as the harness returns it. At most
    * `MAX_ENTRY_RULES`, since each one is printed and counted wherever the entry is read.
    */
   rules: z.array(EntryRule).max(MAX_ENTRY_RULES).optional(),
   /**
-   * The section's judgement is its pattern's: `key` is the sections lane's hash of the pattern,
+   * The section's judgement is its pattern's: `key` is the harness's hash of the pattern,
    * `representative` the section whose judgement this is (itself on the representative), `reading`
    * the computation that judged the representative, and `members`, on the representative, how many
    * sections share it, itself included. A member's entry holds the copied judgement whole, so it

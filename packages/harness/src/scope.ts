@@ -214,7 +214,7 @@ type RangeScope = z.infer<typeof RangeScope>;
 
 export const SCOPE_RECIPE = "neuve-scope-v1";
 
-/** The one scope source no cycle has: Neuve reads no code host yet. */
+/** The one scope source no cycle has: Neuve reads no code host. */
 export const NO_PR_TEXT =
   "The pull request's description wasn't read: Neuve doesn't read code hosts yet.";
 
@@ -1765,8 +1765,8 @@ export const snapshotSpec = (
 ): Computations.ComputationSpec => ({
   op: SCOPE_SNAPSHOT_OP,
   // Version 2 reads the cycle's explicit scope selection and has fields version 1 lacks. A build
-  // that fetches version 1 does so for every cycle it sees, so the two never share a stored
-  // snapshot.
+  // that fetches version 1 takes `scope.fetch` jobs, and this build takes only `scope.fetch@2`;
+  // the version is part of the snapshot's key, so the two never share a stored snapshot.
   opVersion: 2,
   // The one input is the cycle: the snapshot belongs to it alone (see the module comment).
   inputs: { cycle: `cycle:${cycleId}` },

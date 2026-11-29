@@ -293,7 +293,10 @@ export const planSpec = (input: {
   readonly bounds: ReadingsConfig["bounds"];
   /** The outline source the stored structures are read with. */
   readonly source: OutlineSource["key"];
-  /** Effort by risk: the groups are packed per class, so the plan keys apart; absent, it does not. */
+  /**
+   * Effort by risk: the groups are packed per class, so the plan keys apart; absent, the groups
+   * are not packed by class and the key holds no effort.
+   */
   readonly effort?: "by-risk" | undefined;
   /**
    * Rule skips (`ReadingsConfig.ruleSkips`): the key of the rules computation the plan's decided
@@ -1049,7 +1052,10 @@ const StoredSettled = z.looseObject({
   ),
 });
 
-/** What the publisher is to be handed for a run: its settled batches, the review's totals and the run's gaps. */
+/**
+ * What the publisher is handed for a run: its settled batches, the review's totals and the run's
+ * gaps.
+ */
 export interface SettledForRun {
   readonly batches: ReadonlyArray<SettledBatch>;
   readonly totals: { readonly batches: number; readonly sections: number };
@@ -1537,8 +1543,9 @@ export const readingsPort = (
     >();
     /**
      * Each read section whose relations gap has other words than "not available"
-     * (`relationsGapCause`): its group's readings waited on the head gate, which ended before the
-     * head's relations were stored. Every other section's gap reads "not available".
+     * (`relationsGapCause`): the head's relations were read and the section's own state names the
+     * cause, or its group's readings waited on the head gate, which ended before the head's
+     * relations were stored. Every other section's gap reads "not available".
      */
     const relationsGaps = new Map<string, RelationsGapCause>();
     /** Each group's decision by how its head gate had ended; `none` where it waited on none. */
@@ -1605,9 +1612,9 @@ export const readingsPort = (
           callerRows.every(rowLifts);
         // The hold: such a section is recorded as `partial`, so code's relations gap stays and the
         // lift never lowers a lane; its gap says the callers were read (`held`). The readings still
-        // see the caller rows: the evidence and the reading's text are unchanged. Lowering a lane
-        // on the lift lost a planted defect to an agent's approval, so it stays off until the
-        // readings' quality is measured again. No switch and no setting.
+        // see the caller rows: the evidence and the reading's text are unchanged. A lift that
+        // lowered a lane could hand a defect to an agent's approval, so the lift lowers none. No
+        // switch and no setting.
         const relations =
           entry.relations === "shown" ? "partial" : entry.relations;
         // The words its gap says: the state the lift would show (held), else the state recorded.
@@ -2109,8 +2116,9 @@ export const readingsPort = (
       units,
       verifyKeys,
     } = await judge(input, plan, planKey, signal, dropped);
-    // The whole result, stored: the settled batches are what the publisher is handed. Comment bodies are model text, so the stored decision is read
-    // only as a step's stored answer is, never written to a row.
+    // The whole result, stored: the settled batches are what `publishSettled` is handed. Comment
+    // bodies are model text, so the stored decision is read only as a step's stored answer is,
+    // never written to a row.
     const decision = asStored({
       plan: planKey,
       sections: entries.map((entry) => ({
@@ -2451,7 +2459,7 @@ export const readingsPort = (
       // group was shown of its callers and tests: closed labels and counts.
       evidence: outcomes,
       // Every reading group by how the head gate its readings waited on had ended (`none`: none),
-      // when any waited on one; a review with no gate writes none.
+      // when any waited on one; a review with no gate writes no `gates` field.
       ...(HeadGateStatus.options.some((status) => gates[status] > 0)
         ? { gates }
         : {}),

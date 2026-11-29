@@ -11,8 +11,8 @@ import {
 } from "../../../channel/src/questions.ts";
 
 // A question answer is a person's act. The attach-time abort must not settle a live `question` tool
-// in a gated Claude chat as "Tool question was aborted" once the person committed an answer, or
-// Claude would read an error instead of the answer.
+// in a gated Claude chat as "Tool question was aborted": a pending question stays answerable, and
+// an answer the person commits, before a crash or after attach, is what Claude reads.
 const QUESTION = {
   callId: "question-call",
   toolName: "question",

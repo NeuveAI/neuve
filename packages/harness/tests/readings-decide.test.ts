@@ -1,10 +1,10 @@
 // One section's decision is pure code over recorded values. Every row of the outcome table gives
 // its lane, undecided cause and disposition: no outcome may be undefined, and a failure of any kind
-// ends with a person, never with an approval. `recordedLane` over a stored entry returns the
-// entry's lane, including where code added a gap and where the section is undecided with and
-// without an assessment: the lanes eval recomputes stored lanes and refuses a run that differs. A
-// reading not judged or refused never produces an approval on any lane, and a refused section is
-// not settled.
+// ends with a person, never with an approval. `recordedLane` over a stored entry and the section's
+// added lines returns the entry's lane, including where code added a gap and where the section is
+// undecided with and without an assessment, so a stored lane can be recomputed from what was
+// stored. A reading not judged or refused never produces an approval on any lane, and a refused
+// section is not settled.
 import { expect, test } from "bun:test";
 import { applyLane } from "../src/disposition.ts";
 import { floorsOf, recordedLane, type Move } from "../src/lane-rule.ts";
@@ -84,7 +84,7 @@ test("recordedLane over a stored entry gives the entry's lane", () => {
     inputFor({ lane: "agentic", review: "unsure" }),
     // Undecided without one.
     inputFor({ assess: "failed" }),
-    // An excluded file: no assessment, not undecided, the generated batch's lane for such a file.
+    // An excluded file: no assessment, not undecided, the lane for such a file (human-suggested).
     inputFor({ excluded: "lockfile" }),
   ];
   const applied: Array<string> = [];

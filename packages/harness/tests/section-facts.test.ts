@@ -292,8 +292,9 @@ test.skipIf(graphPrerequisite.skip)(
   "a kind only Linguist's lists give is worded as Linguist's mark, not the repository's declaration, and keys apart from it (fact: declared kind)",
   () => {
     graphPrerequisite.require();
-    // Why: Linguist's list marks are the standard's, not the repository's; the stored facts are
-    // keyed by kind, so a key that did not tell the two apart would reuse the wrong statement.
+    // Why: marks from GitHub Linguist's lists are the standard's, not the repository's; the stored
+    // facts are keyed by kind, so a key that did not tell the two apart would reuse the wrong
+    // statement.
     const repository = {
       kind: "generated" as const,
       by: "gitattributes: linguist-generated=true",

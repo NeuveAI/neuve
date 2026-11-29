@@ -153,7 +153,7 @@ const readOutlineBatch = async (
       files,
       signal,
       execute,
-      // Absent, not false, without the option: the input is what it was before tokens existed.
+      // Absent, not false, without the option, so the input holds no `tokens` field.
       ...(tokens ? { tokens: true } : {}),
     });
   } catch (error) {

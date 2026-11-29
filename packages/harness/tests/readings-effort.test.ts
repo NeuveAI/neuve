@@ -1,7 +1,8 @@
-// Every reading step sets its own effort on its spec, and the plan can be packed by risk class.
-// Turning neither on must not move a stored reading's key (else every stored reading is read again)
-// nor the plan's bytes, and when the split is asked for it must give groups of one class each, with
-// the efforts the rule names.
+// Assess and the Lane review set their own effort on their spec, a claim check runs at its stage's
+// unless effort by risk sets it, and the plan can be packed by risk class. Turning neither on must
+// not move a stored reading's key (else every stored reading is read again) nor the plan's bytes,
+// and when the split is asked for it must give groups of one class each, with the efforts the rule
+// names.
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import { Computations } from "@neuve/records-core";
@@ -42,7 +43,8 @@ import {
 import { mixedRange, riskRange } from "./fixtures/readings.ts";
 
 // The stage key covers the context ceiling.
-// These pins key the parent commit's step inputs for the mixed range's first group.
+// These pins key the step inputs of the mixed range's first group as an earlier commit keyed them
+// (reading recipe v3); `PARENT_TABLE` below pins a later commit's keys (recipe v8).
 const PARENT_KEYS = {
   opus: {
     assess: "5371c8a75fea47eb0c4e1f59dded934ecf3d3ad4f7955e5dc36196c8196fae2c",
@@ -59,8 +61,9 @@ const PARENT_KEYS = {
 };
 
 /**
- * The sha256 of the parent commit's plans' JSON for these fixtures, computed the same way. With the
- * plan's recipe set back and the section fields added since left out, the bytes are these.
+ * The sha256 of an earlier commit's plans' JSON for these fixtures (reading recipe v3), computed
+ * the same way. With the plan's recipe set back and the section fields added since left out, the
+ * bytes are these.
  */
 const PARENT_PLANS = {
   risk: "4905bd2c29331b47e3270938d31bed4d9162e23ece8010b6d1af1cfa8b172cfd",
@@ -71,12 +74,13 @@ const PARENT_PLANS = {
 
 const sha = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
-/** A plan's bytes with the parent's recipe and without the section fields added since. */
+/** A plan's bytes in the form `PARENT_PLANS` pins: the v3 recipe and none of the fields below. */
 const before6 = (plan: ReadingPlan) =>
   sha({
     ...plan,
     recipe: "neuve-reading-v3",
-    // Without `symbolRemoved`, `removedAttributed` and `removedHeads` the bytes are the parent's.
+    // Without `symbolRemoved`, `removedAttributed` and `removedHeads`, the bytes are in the form
+    // `PARENT_PLANS` pins.
     sections: plan.sections.map(
       ({
         symbolRemoved: _s,
@@ -206,9 +210,9 @@ const fullKeyOf = (
   ).key;
 
 /**
- * The key without what the step is offered (`offered`): every parent key below predates that input,
- * which moves every Assess, Lane review and claim-check key and nothing else, so the comparisons
- * with the parents are made with it set back.
+ * The key without what the step is offered (`offered`): no key that `PARENT_KEYS` or
+ * `PARENT_TABLE` pins has that input, which moves every Assess, Lane review and claim-check key and
+ * nothing else, so the comparisons with those pins are made with it set back.
  */
 const keyOf = (
   config: PipelineConfig,
@@ -220,9 +224,10 @@ const keyOf = (
 };
 
 /**
- * The Lane review's inputs as the parent keyed them: its prompt version eight lower, its answer
- * version 4 and its turn limit 3. Each done-when row giving its reading, two tool turns and the
- * caller page moved those and nothing else of these keys, and no Assess or claim-check key.
+ * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version eight
+ * lower, its answer version 4 and its turn limit 3. A reading for each done-when row, two tool
+ * turns and the caller page moved those and no other input of these keys, and no Assess or
+ * claim-check key.
  */
 const beforeRowReading = <
   S extends { readonly opVersion: number; readonly spec: object },
@@ -243,15 +248,16 @@ const beforeRowReading = <
       ]
     : [step, inputs];
 
-/** The step's inputs without the stored form's version: the parent commit's inputs. */
+/** The step's inputs without the stored form's version, which no key `PARENT_KEYS` pins has. */
 const parentInputs = (inputs: Record<string, unknown>) => {
   const { stored: _stored, ...rest } = inputs;
   return rest;
 };
 
-// Turning nothing on must not cold-rebuild every stored reading. Against the parent, Assess and
-// Lane review differ in the stored form's version, their recipe and their prompt versions; the
-// claim check shown no evidence keeps its key.
+// Turning nothing on must not cold-rebuild every stored reading. Against `PARENT_KEYS`, Assess and
+// Lane review differ in the stored form's version, their recipe and their prompt versions, and
+// the Lane review also in its answer version and turn limit; with what each step is offered set
+// back, the claim check shown no evidence keeps its key.
 test("with default effort settings, the claim check reuses its key and the changed reading inputs move their keys", () => {
   for (const [name, route] of [
     ["opus", OPUS_ROUTE],
@@ -282,14 +288,15 @@ test("with default effort settings, the claim check reuses its key and the chang
     for (const kind of ["assess", "laneReview"] as const) {
       const step = steps[kind];
       expect(step.inputs["stored"]).toBe(READING_STORED_VERSION);
-      // With the recipe and the prompt version set back (and the stored form's version left out, as
-      // above), every other step input, the task text's hash included, is the parent's.
+      // With the recipe and the prompt version set back, the stored form's version left out (as
+      // above) and the Lane review's further inputs set back (`beforeRowReading`), every other
+      // step input, the task text's hash included, is as `PARENT_KEYS` keys it.
       expect(step.inputs["recipe"]).toBe("neuve-reading-v10");
       expect(
         keyOf(
           config,
-          // The prompt version seven lower, and the Lane review's further inputs as the parent
-          // keyed them (`beforeRowReading`).
+          // The prompt version seven lower, and the Lane review's further inputs as `PARENT_KEYS`
+          // keys them (`beforeRowReading`).
           ...beforeRowReading(
             kind,
             { ...step, opVersion: step.opVersion - 7 },
@@ -462,9 +469,10 @@ test("without effort by risk, a reading runs at its kind's entry, else at the lo
 
 /**
  * The first group's Assess, Lane review and claim-check keys for every route the tables name, by
- * risk and plain, in the order the parent commit's were computed. With `before9`, Assess and Lane
- * review are keyed with the parent's reading recipe (v8), prompt versions (each two lower) and
- * stored version (2); the claim check, shown no evidence, keys the same either way.
+ * risk and plain, in the order of the table `PARENT_TABLE` pins. With `before9`, Assess and Lane
+ * review are keyed with the reading recipe (v8), prompt versions (each two lower) and stored
+ * version (2) that `PARENT_TABLE` pins, and the Lane review also with its further inputs as
+ * `beforeRowReading` sets them; the claim check, shown no evidence, keys the same either way.
  */
 const keyTable = (before9 = false) => {
   const keyed = (
@@ -478,7 +486,7 @@ const keyTable = (before9 = false) => {
     before9
       ? keyOf(
           config,
-          // The Lane review's further inputs as the parent keyed them (`beforeRowReading`).
+          // The Lane review's further inputs as `PARENT_TABLE` keys them (`beforeRowReading`).
           ...beforeRowReading(
             kind,
             { ...step, opVersion: step.opVersion - 2 },
@@ -520,8 +528,9 @@ const keyTable = (before9 = false) => {
   return out;
 };
 
-// The parent commit's effort table with the current stage key, and the entries changed by the
-// medium default. The table pin is the sha256 of its JSON.
+// `PARENT_TABLE`: a later commit's effort table than `PARENT_KEYS` (reading recipe v8) with the
+// current stage key; `PARENT_MOVED`: the entries changed by the medium default. The table pin is
+// the sha256 of its JSON.
 const PARENT_TABLE =
   "8b8fb9ba8880e1c923595277975050832a6f69f480a8f207596d168ca83cda91";
 const PARENT_MOVED = {
@@ -548,8 +557,9 @@ const PARENT_MOVED = {
 // Stored answers at high are never served for a medium reading, or the reverse; and only the
 // readings whose effort moved key apart.
 test("on a high route, the medium default moves only the keys of readings whose effort changes", () => {
-  // The parent predates rows saying what their line shows, which moves every Assess and Lane
-  // review key and no claim check's: the comparisons with the parent are made with that set back.
+  // `PARENT_TABLE` predates rows saying what their line shows and the Lane review's further inputs
+  // (`beforeRowReading`), which move every Assess and Lane review key and no claim check's: the
+  // comparisons with it are made with those set back (`keyTable(true)`).
   const now = keyTable();
   const table = keyTable(true);
   for (const [at, keys] of Object.entries(now)) {
@@ -591,8 +601,8 @@ const riskPlan = (split: boolean): ReadingPlan =>
   });
 
 // The split exists only when asked for.
-test("off, the plan is the parent commit's byte for byte; on, a file's flagged and top-quarter sections are packed apart from its plain ones, each group of one class, at the rule's efforts", () => {
-  // Off: the bytes of the parent commit's plans.
+test("off, the plan is the one PARENT_PLANS pins byte for byte; on, a file's flagged and top-quarter sections are packed apart from its plain ones, each group of one class, at the rule's efforts", () => {
+  // Off: the bytes `PARENT_PLANS` pins.
   expect(before6(riskPlan(false))).toBe(PARENT_PLANS.risk);
   expect(
     before6(
@@ -680,7 +690,7 @@ test("off, the plan is the parent commit's byte for byte; on, a file's flagged a
       ["assess", "medium", undefined],
       ["lane-review", "medium", "high"],
     ]);
-  // The split plan keys apart; off, the plan key is the parent's.
+  // The split plan keys apart; off, the plan spec carries no `effort` input.
   const spec = (effort?: "by-risk") =>
     Computations.computationKey(
       planSpec({

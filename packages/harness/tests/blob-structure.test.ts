@@ -187,8 +187,8 @@ test.skipIf(graph.skip)(
   60_000,
 );
 
-// Pinned values, as a store written without structures holds them. A change to either sends every
-// blob cold.
+// The chunk key spec and the stored chunk bytes, pinned as a store written without structures
+// holds them. A change to either sends every blob cold.
 const CHUNK_SPEC_AT_A96FC634 = (
   blobOid: string,
   path: string,
@@ -618,7 +618,7 @@ test.skipIf(graph.skip)(
 // Graph also refuses a batch holding a file and a path under it: a range that turns a file into a
 // folder would put both in one read, and every file in it would fall back as if Graph were
 // unavailable.
-test("outline batches never hold a path twice, or a path and one under it, and batch as usual otherwise", () => {
+test("outline batches never hold a path twice, or a path and one under it, and otherwise keep paths in one batch, in input order", () => {
   const paths = (batches: ReadonlyArray<ReadonlyArray<string>>) =>
     batches.map((batch) => [...batch]);
   expect(

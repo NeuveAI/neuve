@@ -2041,10 +2041,11 @@ function dockStops(dock: HTMLElement) {
 /**
  * Tabs from `start` through every control in the dock to its last, then
  * back, and fails if the desk scrolled. The desk's scroll padding reserves
- * the dock's height so landings clear it. If that padding also covered the
- * dock's own buttons, focusing one (Tab from a composer to its Cancel) would
- * scroll the desk to uncover it. With focus back out of the dock the padding
- * returns, so landings still clear the dock.
+ * the dock's height so landings clear it, and drops while focus is in the
+ * dock. Padding that covered the dock's own buttons would make focusing one
+ * (Tab from a composer to its Cancel) scroll the desk to uncover it. With
+ * focus back out of the dock the padding returns, so landings still clear
+ * the dock.
  */
 async function expectTabbingHoldsTheDesk(
   canvasElement: HTMLElement,

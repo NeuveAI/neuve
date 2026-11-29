@@ -1,5 +1,5 @@
-// Why: responsibility sections are one switch, `review.responsibilitySections`, on by default; with
-// the readings off (`review.sectionReadings: "off"`) it is off unless set true. Off, a review has
+// Why: responsibility sections are one switch, `review.responsibilitySections`, on unless it is
+// false; the retired `review.sectionReadings` changes nothing. Off, a review has
 // exactly the configuration, run key, stage keys and published units of a review without sections;
 // on, a run never shares a key with one without, and the fill cuts units at the file's own
 // functions while each changed line keeps exactly the owner the review rules give it; and a Graph

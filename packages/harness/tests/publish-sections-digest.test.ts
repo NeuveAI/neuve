@@ -61,7 +61,7 @@ const briefed = (batch: SettledBatch, units: ReadonlyArray<number>) => ({
   },
 });
 
-// The readers' settler writes these fields; the input must take them, and an input without them
+// The readings write these fields; the input must take them, and an input without them
 // must read with them absent.
 test("a digest with its source and obligations decodes, and one without them reads with them absent", () => {
   const { a } = threeBatches();
@@ -212,8 +212,10 @@ test("the digest holds its source, its obligations by unit handle, and verdict w
   expect(read.undecoded).toEqual([]);
 });
 
-// A batch handed in without the digest fields publishes its pinned bytes, whatever its uncertainty
-// and limitations say, so no review in flight publishes differently.
+// A batch handed in without the digest fields publishes the pinned manifest and packet, whatever
+// its uncertainty and limitations say, so no review in flight publishes differently. The pin is
+// what build e0ebb64d wrote, with the code-built unit titles changed: they do not name the lane,
+// and src/a.ts has two units here.
 test("a batch without the digest fields publishes its pinned packet", async () => {
   const { a, b, c } = threeBatches();
   const withNotes = {

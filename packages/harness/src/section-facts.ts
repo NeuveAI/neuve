@@ -212,7 +212,7 @@ const ownedRows = (section: Section, hunk: ManifestHunk) => {
 
 /**
  * The symbols of two spans matched by kind, container, name and occurrence in Graph's order.
- * Exported for the readers' evidence check; a change to this rule changes `SECTION_FACTS_RECIPE`.
+ * Exported for the readings' evidence check; a change to this rule changes `SECTION_FACTS_RECIPE`.
  */
 export const matchSymbols = (
   base: ReadonlyArray<StoredSymbol>,

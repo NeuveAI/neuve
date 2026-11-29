@@ -35,9 +35,9 @@ export const conversationId = (runId: string, agent: string) => {
 /**
  * How long an attempt may go with no sign of life outside an open reasoning item, waiting for the
  * response headers or the next stream event, before it is aborted as stalled and retried. A stalled
- * call can get its headers and `response.created` and then send nothing until the run's cut-off.
- * The longest healthy wait for headers seen is 44.8 s and the longest silence mid-stream 29.9 s,
- * so 120 s leaves over twice either before a stall is called.
+ * call can get its headers and `response.created` and then send nothing; without this limit it
+ * would wait until the run's cut-off. The longest healthy wait for headers seen is 44.8 s and the
+ * longest silence mid-stream 29.9 s, so 120 s leaves over twice either before a stall is called.
  */
 export const STREAM_STALL_MS = 120_000;
 

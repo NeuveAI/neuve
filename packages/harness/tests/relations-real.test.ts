@@ -665,7 +665,8 @@ test.skipIf(graphPrerequisite.skip)(
 
 // Why: `from . import *` makes `.` a specifier with a relation of its own, which `..sub` joins and
 // `..` rides on, so one relation carries two relative modules. Each specifier answers its own
-// target; refusing the relation would leave that side of the round a gap.
+// target. A reader that refused such a relation would refuse the whole commit and leave that side
+// of the round a gap.
 test.skipIf(graphPrerequisite.skip)(
   "on the real engine, Python relative modules sharing one relation are read on both sides of a round, and each answers its own target",
   async () => {

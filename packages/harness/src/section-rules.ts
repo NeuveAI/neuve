@@ -100,7 +100,7 @@ import { repositoryOwner } from "./budget/owner.ts";
  * inputs. A judgement states what was read; it never says a reading can be skipped, and it is never
  * an approval. Which holding judgements decide a section, so that it gets no model reading, is said
  * in one place, `ruleDecisionsOf`; what the plan does with a decided section is the
- * readers' rule, not this module's. Nothing here goes into a prompt.
+ * readings' rule, not this module's. Nothing here goes into a prompt.
  *
  * A judgement is emitted only where its rule applies to the section; no judgement means the rule
  * does not apply. Where a rule cannot be sure, the result is `not-held` or `not-evaluated` with a
@@ -1391,7 +1391,8 @@ export {
 /**
  * Each deciding rule's stated limit, when it has one. The rules not in `DECIDING_RULE_NAMES` keep
  * their sections' reading: `comment-only` (a tool that scans source text, comments included, is not
- * seen), `markdown-prose` (prose is acted on literally) and `deletion-only` (not a deciding rule).
+ * seen), `markdown-prose` (prose is acted on literally) and `deletion-only` (a deletion is not one
+ * of the kinds of section the design lets code decide).
  */
 const LIMITS: Readonly<Record<DecidingRuleName, string | null>> = {
   generated: null,
@@ -1486,7 +1487,10 @@ const SectionRulesOutput = z.strictObject({
   families: z.array(StoredSectionFamily).optional(),
 });
 
-/** What `storedSectionRules` reads beyond the rules that need no Graph. Neither: as before. */
+/**
+ * What `storedSectionRules` reads beyond the rules that need no Graph. Given neither option, it
+ * reads only what those rules need.
+ */
 export interface SectionRulesOptions {
   /**
    * Read Graph's syntax leaves of both sides of every changed text file (`blobTokens`) when the

@@ -157,9 +157,10 @@ export const PipelineConfig = z.strictObject({
       /** Effort by risk (`review.sectionReadingsEffort`): present only when the settings set it. */
       effort: z.literal("by-risk").optional(),
       /**
-       * Scope and tests (`review.sectionReadingsScopeAndTests`): present only when the settings set
-       * it, beside the readings' own recipe for it (`READING_RECIPE_SCOPE_AND_TESTS`). Lane review is
-       * asked whether a change was asked for, and Assess which shown tests exercise a requirement.
+       * Scope and tests: every new request freezes it (`readingsConfig`, `defaultConfig`), beside
+       * the readings' own recipe for it (`READING_RECIPE_SCOPE_AND_TESTS`); only an older frozen
+       * configuration lacks it. Lane review is asked whether a change was asked for, and Assess
+       * which shown tests exercise a requirement.
        */
       scopeAndTests: z.literal(true).optional(),
       /**

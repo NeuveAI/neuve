@@ -109,7 +109,8 @@ for (const signedOut of [false, true]) {
   });
 }
 
-// That rule is limited to ownsLoop; pi's surviving generation must still complete through its original Models path.
+// Stopping re-dispatch on reopen applies only to a route that ownsLoop; pi's surviving generation
+// must still complete through its original Models path.
 test("worker reopen keeps pi-account re-dispatch unchanged", async () => {
   const storage = new CapturedStorage();
   const source = await fixture({ storage });

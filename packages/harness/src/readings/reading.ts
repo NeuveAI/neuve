@@ -56,7 +56,7 @@ import type { PlanSection, ReadingPlan } from "./plan.ts";
  * repository or recorder text can neither start a line of its own nor leave its block.
  */
 
-/** A change fact about one section, as the sections lane gives them: rendered when given. */
+/** A change fact about one section, as `section-facts.ts` gives them: rendered when given. */
 export interface ChangeFactInput {
   readonly id: string;
   /** The section's identity key. */
@@ -85,9 +85,9 @@ interface CommonSources {
   /**
    * Scope and tests (`ReadingsConfig.scopeAndTests`): an Assess reading's legend says what a shown
    * test proves; a Lane review reading marks each file no done-when row covers and lists the
-   * change's files read separately (`OTHER_FILES`). Absent or false: the reading is byte for byte
-   * the one with the setting off. Only the two readings' own steps pass it; a claim check never
-   * does.
+   * change's files read separately (`OTHER_FILES`). Absent or false: the base reading, byte for
+   * byte. Every new request sets it, so a reading is built without it only under an older frozen
+   * configuration or for a claim check: only the two readings' own steps pass it.
    */
   readonly scopeAndTests?: boolean | undefined;
 }

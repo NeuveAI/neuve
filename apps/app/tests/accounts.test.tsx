@@ -86,7 +86,7 @@ test("accounts of one sign-in show as one row, and a different sign-in keeps its
 
 // Why: a ChatGPT account that OpenAI refused must not fold into the signed-in row, where its refusal
 // never shows. An account that needs you to sign in again keeps its own row.
-test("an added account that needs signing in again keeps its own row; built-ins fold as before", async () => {
+test("an added account that needs signing in again keeps its own row; built-ins fold into one", async () => {
 	const chatgpt = (name: string, signIn: AccountStatus["signIn"], builtIn = false) =>
 		AccountStatus.parse({ name, kind: "chatgpt-subscription", signIn, limits: [], checkedAt: "2026-11-24T10:00:00Z", ...(builtIn ? { builtIn } : {}) });
 	const builtIns = [

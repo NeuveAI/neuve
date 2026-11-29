@@ -13,8 +13,7 @@ import {
 import { lsTree } from "../src/git-objects.ts";
 import { headTestFilesOf } from "./fixtures/head-test-files.ts";
 
-// A commit of this repository, as the sections lane's own count pins it
-// (`declarations-undecided.test.ts`).
+// A commit of this repository, as `declarations-undecided.test.ts` pins it.
 const PINNED = "0af3643b1317fd76c7b796d91d2ac0e07da3b5b2";
 const enclosing = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
   cwd: import.meta.dir,
@@ -31,9 +30,9 @@ const pinnedPresent =
     `${PINNED}^{commit}`,
   ]).exitCode === 0;
 
-// On this repository's own head tree the decision's read counts its harness tests as tests and
-// gives the sections lane's counts (710 tests, 22 undecided, none not-test among the 732 test-named
-// files); a manifests-only read declares 127.
+// On this repository's own head tree the decision's read counts its harness tests as tests: 710
+// tests, 22 undecided and none not-test among the 732 test-named files. A manifests-only read
+// declares 127.
 test.skipIf(!pinnedPresent)(
   "testFilesOf on this repository's head tree counts its harness tests as tests",
   async () => {

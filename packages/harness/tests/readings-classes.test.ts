@@ -83,7 +83,7 @@ const decisionOf = (
   });
 
 // The encoding changes no decision.
-test("equivalence: the class form expands to exactly what the row form expands to, and decides the same", () => {
+test("equivalence: the class form expands to exactly the stored row-form expansion, and decides the same", () => {
   const classForm = {
     ...SHARED_TABLES,
     classes: toClasses(ROW_FORM_ASSESS.sections),

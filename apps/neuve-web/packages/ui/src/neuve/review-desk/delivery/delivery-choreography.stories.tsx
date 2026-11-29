@@ -2,7 +2,8 @@
  * ANIMATION STORYBOARD — Delivery dial glyph bars (jig only)
  *
  * Four bars after the desk's title (DialTitle.dc.html), filled up to the
- * stop. Story-local.
+ * stop. The jig starts from the chain the desk's dial uses
+ * (`SHARE.chainThreshold`).
  *
  *    0ms   the first bar that changes starts on SPRING.snappy: its fill
  *          grows from the base (scaleY) and fades in (opacity)

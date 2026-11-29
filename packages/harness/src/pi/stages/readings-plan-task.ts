@@ -249,7 +249,7 @@ export const readingsPlanTask = (
 };
 
 /**
- * The readings' part of the review's stage port, from the readers' port when the run's
+ * The readings' part of the review's stage port, from the readings' own port when the run's
  * configuration has one: the port and the plan's starter together, or neither. The plan task is
  * returned either way, for the stages extension to register.
  */

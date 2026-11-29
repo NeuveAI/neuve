@@ -1767,8 +1767,9 @@ test("trusted callers that sort past the cap by path are shown first and counted
 });
 
 // Graph's name-only match of a TypeScript receiver call to a method of the caller's own file is
-// usually wrong, while name-only matches of other shapes along an import are mostly right; the
-// support rule drops exactly that shape, counts it, and keeps every other.
+// usually wrong (right 2 times in 10 when checked by hand), while name-only matches of other shapes
+// along an import are mostly right; the support rule drops exactly that shape, counts it, and keeps
+// every other.
 test("a TypeScript name-only match to a method of the caller's own file is dropped and counted; every other shape is kept", async () => {
   const index = await build({
     files: [

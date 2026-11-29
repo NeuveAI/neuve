@@ -91,9 +91,9 @@ export const TIMING = {
   // delivery-choreography.ts) reads deliveryChildStagger (its step is half
   // of it, 27.5ms: the canvas's --ph-step fallback) and deliveryExit; the
   // morph is EASE.standard over TIMING.card, blocks fade over TIMING.hint, and
-  // SHARE holds its proportions. Only the canvas reads the "canvas only"
-  // delays: the Delivery, DeliverySettings and DialTitle boards, through
-  // tokens.css.
+  // SHARE holds its proportions. No app code reads the delays marked
+  // "canvas only"; the Delivery, DeliverySettings and DialTitle design boards
+  // read them through the canvas's tokens.css.
   deliveryLayer: 60, // canvas only: Explained layer opened
   deliveryGuided: 120, // canvas only: done-criteria card opened
   deliveryChildren: 100, // canvas only: children in an opening layer

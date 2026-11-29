@@ -121,12 +121,12 @@ test("a lapsed credential holds the run, the same claim wakes nothing, and the n
   });
 }, 120_000);
 
-// The readings are on by default, so the held-credential policy must hold with them and the
-// publish phase running: the hold, the repeated claim that wakes nothing and the resume, then each
-// batch published by its waiter before the ending call. No settings file: the default. The bound is
-// the held case's: the readings add their calls (about forty requests in all), and the held case's
-// headroom covers them.
-test("with the readings on by default, a lapsed credential holds, resumes and publishes per batch", async () => {
+// The readings always run, so the held-credential policy must hold with them and the publish phase
+// running: the hold, the repeated claim that wakes nothing and the resume, then each batch
+// published by its waiter before the ending call. Unlike the case above, this home has no settings
+// file. The bound is the held case's: the readings add their calls (about forty requests in all),
+// measured near ten seconds on a loaded machine, so the held case's headroom covers them.
+test("with no settings file, a lapsed credential holds, resumes and publishes per batch", async () => {
   const directory = join(root, "readings-default");
   mkdirSync(join(directory, "home"), { recursive: true });
   const {

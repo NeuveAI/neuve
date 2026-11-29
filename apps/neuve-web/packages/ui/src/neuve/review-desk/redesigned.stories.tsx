@@ -53,7 +53,7 @@ import {
 /**
  * The review desk on a redesigned review, built like the owner's batch
  * "Share low-risk reads": units named by code, Facts by code, and the depth
- * content the readers lane restores. Every story's data is in
+ * content the harness's readings write. Every story's data is in
  * `fixtures/redesigned-desk.fixtures.ts`; the workspace default is Briefed.
  */
 const meta = {
@@ -328,7 +328,7 @@ const stateLeads = async (row: HTMLElement, claim: string) =>
  * openStore's says "Suggested · approve". Each row's state leads it, at
  * Briefed and at Facts. The header has no line of its own, since agents
  * decided some changes. At Guided, the unit's suggestion (the worst
- * verdict, written by the readers lane) is in the card and the dock; the
+ * verdict, written by the harness) is in the card and the dock; the
  * card keeps its mark but not the words the rows already say.
  */
 export const MixedSectionVerdicts: Story = {
@@ -369,7 +369,7 @@ export const MixedSectionVerdicts: Story = {
       atFacts[1],
       "locate in records.server.ts: 2 lines added and 1 removed."
     )
-    // At Guided, the unit's suggestion the readers lane wrote: its mark in
+    // At Guided, the unit's suggestion the harness wrote: its mark in
     // the card, and its words only on the rows, said once.
     await chooseStop(canvasElement, "guided")
     const card = await canvas.findByRole("region", { name: "Suggested review" })

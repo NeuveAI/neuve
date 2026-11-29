@@ -119,7 +119,8 @@ test("300 streaming calls add one journal summary and leave the queue available"
     rmSync(folder, { recursive: true, force: true });
   }
   // The time follows the disk: the journal holds its file open, while the 8,600 run-log rows above
-  // open theirs per row.
+  // open theirs per row. The limit is about five times the 62 s this test took in a loaded pool
+  // when every journal line opened its file (0.9 ms an append).
 }, 300_000);
 
 test("a refused journal append emits one counted error and preserves the capture failure", async () => {

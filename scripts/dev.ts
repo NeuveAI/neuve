@@ -13,8 +13,9 @@
  *    and command and is never stopped; the command refuses to start.
  *
  * The web BFF runs under Vite. There is no Records server: Records is a
- * library, and this command starts no worker for queued jobs. The installed `~/.local` copies are never used. Each service runs in its own process group, and
- * Ctrl-C, SIGTERM or SIGHUP stops every group it started.
+ * library, and this command starts no worker for queued jobs. The installed
+ * `~/.local` copies are never used. Each service runs in its own process
+ * group, and Ctrl-C, SIGTERM or SIGHUP stops every group it started.
  */
 import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";

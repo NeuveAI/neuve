@@ -5,8 +5,8 @@ import { frame } from "./find-fixture.ts";
 // work to a person, so the rule that removes the gap is the one place where missing evidence could
 // silently become "fine". These hold that rule, the rows a reading shows (only supported callers,
 // from the head commit, capped), that both readings of a group are shown one stored decision made
-// once and never waited for, the step keys, and that this consumer finds what the graph lane's own
-// computation stored.
+// once and never waited for, the step keys, and that this consumer finds what the relations task's
+// own computation stored.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -140,7 +140,7 @@ import {
 } from "./fixtures/readings.ts";
 import { testRuntimes } from "./pi/stages/fixture.ts";
 
-// A range of four files, and a relations index built by hand through the graph lane's builder.
+// A range of four files, and a relations index built by hand through `RelationsIndexBuilder`.
 
 const A_BEFORE = `import { log } from "./log";
 export function f(x: number) {
@@ -340,7 +340,7 @@ const CALLS: ReadonlyArray<Call> = [
   ]),
 ];
 
-/** The head commit's index, through the graph lane's builder (its support rule included). */
+/** The head commit's index, through `RelationsIndexBuilder` (its support rule included). */
 const indexOf = async (
   over: {
     readonly symbols?: ReadonlyArray<Sym>;
@@ -963,7 +963,6 @@ test("a decision shows a section whose caller rows all lift, an undecided caller
   ).toBe(false);
 });
 
-// What a row shows must be what the reading says it shows, and a test row is read as context only.
 // A caller's line is repository text: a line break inside it must not start a line of the reading.
 test("a caller row's text cannot break its line: each line break in it reads as the mark, and nothing it holds starts a line", async () => {
   const forged = (path: string, line: number) =>
@@ -990,6 +989,7 @@ test("a caller row's text cannot break its line: each line break in it reads as 
   ).toEqual([]);
 });
 
+// What a row shows must be what the reading says it shows, and a test row is read as context only.
 test("the reading says per row what its line shows: called here, used here, called from a function with its first line or with none; a test row is context, and the legend says so", async () => {
   // f: g's call shown as a call; h: g's site marked a name handed over; mm's call to f marked as
   // only its caller; and a file-level test caller of f with no line.
@@ -1748,8 +1748,8 @@ test("with the section facts not computable the plan holds no symbolRemoved, and
   expect(decidedX(unknown, plain.map, evidence)).toBe(true);
 });
 
-// The plan's field takes each of its three values from the sections lane's fact values, never a
-// default.
+// The plan's field takes each of its three values from the section facts' values
+// (`symbols-removed`), never a default.
 test("the plan says a span lost a symbol as true, false or null, from the facts' values", async () => {
   const range = mixedRange();
   const mixed = planReadings({
@@ -1835,7 +1835,8 @@ const boxCase = (
   );
 
 // A removed line merged by the diff into the next symbol's replacement block belonged to the symbol
-// before; its evidence is required, or a person's work moves on the next symbol's callers alone.
+// before; its evidence is required, or the section would be shown whole on the next symbol's
+// callers alone.
 test("a chained line removed from one member, merged into the next member's replacement, needs the first member's rows", async () => {
   const before =
     "export class Box {\n  open = () => this.a()\n    .then(guard)\n  close = () => this.b(1)\n}\n";
@@ -1988,7 +1989,7 @@ test("a removed row the span holds but no symbol takes in is not attributed; a s
 
 // A stored decision never says `shown` on a caller row that does not lift, nor from a decision that
 // read nothing, and a test row is not read for it either way. A decision stored under an older
-// recipe is refused.
+// recipe is refused, and so is its shape under the current recipe.
 test("the stored form refuses a shown section whose caller row is unconfirmed, only its caller, from an undecided file or absent, and one from a decision that read nothing; a name handed over lifts; a test row of any kind beside a lifting caller row is accepted, but never one marked undecided; a decision of an older recipe is refused", () => {
   const row = {
     kind: "caller" as const,
@@ -2107,7 +2108,7 @@ test("the stored form refuses a shown section with no rows, and every other stat
 });
 
 // Attribution adds nothing where the removed rows are the changed symbol's own, and takes in no
-// neighbour, as a rule over "the lines either side of every merged block" would.
+// neighbour, which a rule over "the lines either side of every merged block" would.
 test("an ordinary replacement and a replaced signature line require their own symbol only, not a neighbour", async () => {
   const graph5 = boxGraph(5, [["open", 2, 4]]);
   const ordinary = await boxCase(
@@ -2472,8 +2473,9 @@ test("a planted name-only match: shown as unconfirmed context, the section parti
   );
 });
 
-// The requirement is met only by a resolved caller row; a test row is never evidence, so its match
-// counts neither for nor against the lift.
+// The requirement is met only by a confirmed caller row, resolved or matched by the receiver's
+// type, never by name alone; a test row is never evidence, so its match counts neither for nor
+// against the lift.
 test("a resolved caller shows the section whatever its test row's match; a name-matched caller keeps it; both resolved is shown", async () => {
   const testByName = await trustCase([fCaller(1, false), fTest(true)]);
   expect(testByName.evidence.sections[0]!.rows.map((r) => r.confirmed)).toEqual(
@@ -2526,8 +2528,9 @@ const olderBuild = (
     }),
   );
 
-// A receiver-type row lifting the gap widens when work may leave a person, so exactly that
-// widening, and nothing more, holds; only the caller row is read for it.
+// A receiver-type caller row lifts the gap as a resolved one does, and no other match does; only
+// the caller row is read for it. Under the hold, a lifted section still keeps the hold's gap and
+// stays with a person.
 test("a receiver-type caller row shows the section; a name-only caller row does not, and a test row's match counts for nothing; a row that does not say how it was matched is not shown and lifts nothing", async () => {
   expect(lifts({ matched: "resolved" })).toBe(true);
   expect(lifts({ matched: "receiver-type" })).toBe(true);
@@ -2802,7 +2805,8 @@ const sameFileCase = (resolution: string) =>
     { ...TRUST_FILES, "x.ts": F_AND_H.after },
   );
 
-// A later narrowing of the same-file receiver-type match must change this test on purpose.
+// The same-file receiver-type match was right in all 60 cases checked by hand, so this test pins
+// it: a narrowing of it must change this test on purpose.
 test("a same-file receiver-type caller with a trusted test shows the section", async () => {
   const typed = await sameFileCase("type_inferred");
   const callers = typed.slices
@@ -2956,8 +2960,9 @@ test("at most five call sites are tried per symbol and kind: a readable sixth is
   ).toEqual(["p1.ts", "p2.ts", "p3.ts", "p4.ts", "p5.ts", "tests/t.test.ts"]);
 });
 
-// Test files usually sort after source files, so every shown caller is told test or not by its
-// path, while the call sites read stay five per kind.
+// Test files usually sort after source files, so telling only the first callers apart would show
+// widely used code no test row. Every shown caller is told test or not by its path, while the call
+// sites read stay five per kind.
 test("a symbol with thirty source callers and one test caller that sorts last gets its test row; the call sites tried stay five per kind", async () => {
   const wide = await xCase(
     F_ONLY.before,
@@ -3191,12 +3196,12 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
     ).toBe(parent);
 });
 
-// The decision in a real store, from relations the graph lane's own computation stored.
+// The decision in a real store, from relations `relationsComputation` stored.
 
 const ENGINE = "NEUVE_GRAPH_OUTLINE_EXECUTABLE";
 const engineBefore = process.env[ENGINE];
 /**
- * The real engine, as the graph lane's real-engine tests find it (`NEUVE_GRAPH_OUTLINE_EXECUTABLE`,
+ * The real engine, as the relations real-engine tests find it (`NEUVE_GRAPH_OUTLINE_EXECUTABLE`,
  * else the built `apps/neuve-graph/entire-graph`), taken before any test points the variable at a
  * fixture engine; and whether it can read a commit, as those tests require.
  */
@@ -3535,9 +3540,10 @@ const reviewWorld = async (
   /** The stored relations outputs' blob hashes, as `storeRelations` stores them. */
   const relationHashes = new Set<string>();
   const blobs = Context.get(built, Blobs.BlobStore);
-  // ONE blob service object for every decision of this world, as production has one: the graph
-  // lane's shared load shares by that object, so a wrapper per call would hide what it shares.
-  // A read counts when it runs, not when its effect is built: the graph lane's lookup builds the
+  // ONE blob service object for every decision of this world, as production has one: the shared
+  // load of a stored relations index (`loadRelationsIndex`) is scoped by that object (`loadScope`),
+  // so a wrapper per call would hide what it shares.
+  // A read counts when it runs, not when its effect is built: the relations lookup builds the
   // read for every caller (`relations-index.ts`, `storedRelationsIndex`) and only the shared load
   // that runs it reads.
   const countingBlobs: typeof blobs = {
@@ -3706,7 +3712,7 @@ const reviewWorld = async (
     group: evidencePlan.groups[0]!.id,
     manifestKey,
   };
-  /** The graph lane's own computation of one commit's relations, as the relations task runs it. */
+  /** `relationsComputation` of one commit's relations, as the relations task runs it. */
   const relationsOf = (commit: string) =>
     provided(
       relationsComputation(
@@ -3792,7 +3798,7 @@ test("with nothing stored, a read in flight or a failed read, a group decides at
   expect(world.computed).not.toContain("harness.graph-relations");
   expect(nothing.ms).toBeLessThan(EVIDENCE_BOUND_MS);
 
-  // A failed read (the relations task's, here the graph lane's computation) stores nothing: the
+  // A failed read (the relations task's, here `relationsComputation`) stores nothing: the
   // group shows nothing, and asks for no read of its own.
   world.engine.mode("fail");
   await world.relationsOf(world.commits.headOid).then(
@@ -3828,7 +3834,7 @@ test("with nothing stored, a read in flight or a failed read, a group decides at
 
 // Reason: two readings judged on different evidence must not be combined as one judgement, and a
 // consumer that asks with another base or folder silently never finds the stored answer.
-test("a group decides once per run: the other reading, a replay and a resume get the same decision though the relations were stored in between; a new run finds the graph lane's stored reads by the head and the merge base", async () => {
+test("a group decides once per run: the other reading, a replay and a resume get the same decision though the relations were stored in between; a new run finds the stored relations reads by the head and the merge base", async () => {
   const world = await reviewWorld();
   const first = world.runOf();
   const before = await decide(world, first);
@@ -3853,10 +3859,10 @@ test("a group decides once per run: the other reading, a replay and a resume get
   expect(resumed.evidence).toEqual(before.evidence);
 
   // Another review (a new cycle) decides from what is stored now: f's caller, from the head commit,
-  // and both stored reads by the graph lane's own key. The fixture engine declares no call lines,
-  // so every row shows only its caller (`caller`): the caller's line is its function's first line,
-  // and the test file's call outside every function has no line, so it is shown by its path alone.
-  // The section is not shown.
+  // and both stored reads by their own key (`relationsSpec`). The fixture engine declares no call
+  // lines, so every row shows only its caller (`caller`): the caller's line is its function's first
+  // line, and the test file's call outside every function has no line, so it is shown by its path
+  // alone. The section is not shown.
   const later = await decide(world);
   expect(later.key).not.toBe(before.key);
   expect(later.evidence.relations).toEqual({
@@ -4060,7 +4066,7 @@ test("an error inside a decision stores nothing shown as failed, never throws, a
   expect(key).toMatch(/^[0-9a-f]{64}$/);
   world.gate.mode = "pass";
   const evidence = await readEvidence(at.ctx, at.run, key!);
-  // The store's failure reaches the decision through the graph lane's lookup, which never fails: it
+  // The store's failure reaches the decision through the relations lookup, which never fails: it
   // says `failed`, and every section of the group is listed as not read.
   expect(evidence).toEqual({
     recipe: EVIDENCE_RECIPE,
@@ -4079,7 +4085,10 @@ test("an error inside a decision stores nothing shown as failed, never throws, a
   );
 }, 60_000);
 
-/** The graph lane's calls the decisions made, and the store's relations reads, since `from`. */
+/**
+ * The relations calls the decisions made (`evidenceWork`), and the store's relations reads, since
+ * `from`.
+ */
 const workSince = (
   from: typeof evidenceWork,
 ): Record<keyof typeof evidenceWork, number> => ({
@@ -4104,7 +4113,7 @@ const callerTexts = (names: ReadonlyArray<string>) => ({
 });
 
 /**
- * A head index by the graph lane's builder: f in a.ts and one function per name in `<name>.ts`
+ * A head index by `RelationsIndexBuilder`: f in a.ts and one function per name in `<name>.ts`
  * (lines 1 to 3); `g` in b.ts calls f and each of `called` from line 2 on, and the test file calls
  * them on the same lines; `uncalled` has no caller.
  */
@@ -4181,9 +4190,9 @@ const decideFor = async (
   return readEvidence(at.ctx, at.run, key!);
 };
 
-// The graph lane's lookup keeps every outcome a decision counts apart, and never starts a read or
-// waits for one.
-test("the stored lookup's outcomes map onto the decision's: nothing stored and no engine are not-stored, an index that does not decode is failed, a read the graph lane's computation stored is read; nothing is started and nothing waits", async () => {
+// The stored relations lookup (`storedRelations`) keeps every outcome a decision counts apart, and
+// never starts a read or waits for one.
+test("the stored lookup's outcomes map onto the decision's: nothing stored and no engine are not-stored, an index that does not decode is failed, a read the relations task's computation stored is read; nothing is started and nothing waits", async () => {
   const world = await reviewWorld();
   const notRead = [{ key: world.section, relations: "not-read", rows: [] }];
   const nothing = await decide(world);
@@ -4206,7 +4215,7 @@ test("the stored lookup's outcomes map onto the decision's: nothing stored and n
     relations: { head: null, base: null },
     sections: notRead,
   });
-  // The merge base stored by the graph lane's computation, the head not: not stored, the base
+  // The merge base stored by `relationsComputation`, the head not: not stored, the base
   // recorded.
   await world.relationsOf(world.commits.mergeBase);
   const baseOnly = await decide(world);
@@ -4228,7 +4237,7 @@ test("the stored lookup's outcomes map onto the decision's: nothing stored and n
   for (const decided of [nothing, none, baseOnly, broken])
     expect(decided.ms).toBeLessThan(EVIDENCE_BOUND_MS);
 
-  // The head's read, stored by the graph lane's own computation, is found and read.
+  // The head's read, stored by `relationsComputation`, is found and read.
   const stored = await reviewWorld();
   await stored.relationsOf(stored.commits.headOid);
   const found = await decide(stored);
@@ -4249,8 +4258,8 @@ test("the stored lookup's outcomes map onto the decision's: nothing stored and n
   expect(stored.engine.spawns()).toEqual([stored.commits.headOid]);
 }, 60_000);
 
-// The head tree's package manifests are read once per run, not once per group decision, and not at
-// all for a group with no caller to classify.
+// The head tree's package manifests are read once per run in a process, not once per group
+// decision, and not at all for a group with no caller to classify.
 test("the head's declarations are read once per run in a process: two groups' decisions read the manifests once, a group with no caller to classify reads none, and a resumed run in a new process reads once again", async () => {
   const world = await reviewWorld({
     more: ["c", "d", "e"],
@@ -4344,7 +4353,7 @@ test("group decisions started at the same moment make one lookup and one caller-
   });
   // The stored relations outputs, read through the world's one blob service object as production
   // reads them through the run's: the head's and the base's, each read and decoded once for all the
-  // decisions (the graph lane's shared load). Each lookup still reads the computation's row
+  // decisions (one shared load). Each lookup still reads the computation's row
   // (`keys`, two per decision), which is not the output.
   const relationReads = {
     outputs: world.reads.outputs - reads.outputs,
@@ -4462,14 +4471,16 @@ test("the retired lift switch is ignored: set or not, the readings block and the
     { ...absent!, callsLiftGap: true },
   );
   expect(PipelineConfig.parse(frozen).readings?.callsLiftGap).toBe(true);
-  // With the readings off it freezes nothing, and the run keeps the key it had.
+  // The retired `sectionReadings: "off"` changes nothing: the same block is frozen, and the
+  // default configuration keys the same.
   expect(
     readingsConfig(
       settingsOf({ sectionReadings: "off", sectionReadingsCallsLiftGap: true }),
     ),
   ).toEqual(absent);
   expect(keyWith(undefined)).toBe(keyWith(absent));
-  // Beside scope and tests, only scope and tests is frozen.
+  // With the retired scope-and-tests setting named too, the block holds scope and tests and no
+  // `callsLiftGap`.
   const scoped = readingsConfig(
     settingsOf({
       sectionReadings: "probe",
@@ -4493,8 +4504,8 @@ const REAL_TESTS = {
     'import { f } from "../a";\ntest("f", () => {\n  expect(f(1)).toBe(3);\n});\n',
 };
 
-/** One review world read by the real engine, its head's relations stored by the graph lane's own
- * computation, and one group decision made as production makes it (no override). */
+/** One review world read by the real engine, its head's relations stored by
+ * `relationsComputation`, and one group decision made as production makes it (no override). */
 const realDecision = async (test: string) => {
   const world = await reviewWorld({ texts: { b: REAL_B, test }, real: true });
   await world.relationsOf(world.commits.headOid);
@@ -4931,7 +4942,7 @@ const gatedWorld = async (
   /**
    * Creates the gate, the reads and the front task, and the group's two readings given them (the
    * early form: the front task in place of the Frame and Map keys), in one commit, as the plan does.
-   * `gated: false` gives the readings no gate, as a review with readings off or an older build.
+   * `gated: false` gives the readings no gate, as for a run from an older build.
    */
   const create = async (
     reading: ReturnType<typeof readingTask>,
@@ -5216,10 +5227,11 @@ test("each end of the head gate wakes the group's two readings, which decide onc
   });
 }, 180_000);
 
-// Reason: readings off, older reviews and tests must stay as they are. With no gate a reading never
-// enters the wait, and its decision is the one a reading made before the gate, byte for byte; a
-// gate that already ended (the usual local case, its head stored first) waits for nothing either.
-test("with no head gate a reading does not wait and decides as before, byte for byte; a gate that already ended waits for nothing and is recorded", async () => {
+// Reason: runs from older builds, and tests that give no gate, must stay as they are. With no gate
+// a reading never enters the wait, and its decision is the one `groupEvidence` makes directly, byte
+// for byte; a gate that already ended (the usual local case, its head stored first) waits for
+// nothing either.
+test("with no head gate a reading does not wait and decides as a direct decision does, byte for byte; a gate that already ended waits for nothing and is recorded", async () => {
   const world = await reviewWorld();
   await world.relationsOf(world.commits.headOid);
   /** Counts the times the `relations` phase runs. */
@@ -5247,7 +5259,7 @@ test("with no head gate a reading does not wait and decides as before, byte for 
   const ungated = await gatedWorld(world, plain);
   const { reading } = await ungated.open(plain, counting(none));
   const ids = await ungated.create(reading, { gated: false });
-  // The Lane review still waits on the front task alone, as before.
+  // With no gate, the Lane review waits on the front task alone.
   const review = await ungated.until(ids.readings["lane-review"], "waiting");
   expect(review?.status === "waiting" && review.on).toEqual([ids.front]);
   expect(review?.checkpoint).toEqual({ phase: "front" });
@@ -5263,8 +5275,8 @@ test("with no head gate a reading does not wait and decides as before, byte for 
   const plainKey = await keyOf(ungated, ids.readings.assess);
   await ungated.close();
   expect(none.n).toBe(0);
-  // The decision as a reading made it before the gate: the same bytes as one made directly, with no
-  // gate in its key or its stored form.
+  // The decision is the same bytes as one made directly, with no gate in its key or its stored
+  // form.
   const direct = world.runOf();
   const directKey = await groupEvidence(direct.ctx, direct.run, world.input);
   const plainEvidence = await readEvidence(plain.ctx, plain.run, plainKey);

@@ -33,7 +33,7 @@ export interface AgentSpec<O> {
   /**
    * The effort this step runs at when it is not the one its stage gets from the route
    * (`stepEffortOf`): its key and its requests follow it. Frame, Map and Verify set none;
-   * their kind is their `stage`. The readers' steps run under stage `verify`. Assess
+   * their kind is their `stage`. The readings' steps run under stage `verify`. Assess
    * and Lane review always set it (`readingStepEffort` in `readings/effort.ts`): their
    * `review.stepEffort` entry when there is one, else the lower of the route's effort and medium. A
    * claim check sets none and runs at its stage's effort. With effort by risk on, all three set

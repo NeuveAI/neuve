@@ -243,7 +243,8 @@ test("migration 3 maps migration 1's job rows to the queue's five states", async
   const events = ["1", "2", "3", "4"].map((digit) =>
     CommitRecorded.parse(commitEvent(digit.repeat(40))),
   );
-  // A store at migration 1 only, with one queued and one succeeded job.
+  // A store at migration 1 only, with four jobs: two queued (one not before a later time), one
+  // succeeded and one failed.
   await runFs(
     Effect.gen(function* () {
       yield* SqliteMigrator.run({

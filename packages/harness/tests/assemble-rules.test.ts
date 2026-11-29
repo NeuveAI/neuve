@@ -1,11 +1,11 @@
 import { Checkpoints, Proofs } from "@neuve/records-core";
-// Why: these are Assemble's hard rules, where a mistake is silent downstream. A unit placed in a
-// lane where an agent's approval closes it while cited evidence says a person must decide, static
-// automation without every requirement solid, a requirement shown solid on one kind of proof or on
-// stale proof, a group's cited work thrown away because one sibling's citation failed, ownership
-// that the review rules did not give, or a changed line owned by two units or none after a re-split
-// or an adjustment would each pass as a reviewed packet; nothing later fails. The advice that is
-// returned once is a loop rule no other test reaches.
+// Why: these are the composition's hard rules (`compose.ts`, `link.ts`), where a mistake is silent
+// downstream. A unit placed in a lane where an agent's approval closes it while cited evidence says
+// a person must decide, static automation without every requirement solid, a requirement shown
+// solid on one kind of proof or on stale proof, a group's cited work thrown away because one
+// sibling's citation failed, ownership that the review rules did not give, or a changed line owned
+// by two units or none after a re-split or an adjustment would each pass as a reviewed packet;
+// nothing later fails. The advice that is returned once is a loop rule no other test reaches.
 import { expect, test } from "bun:test";
 import { laneOf, type ProofEntry } from "../src/compose.ts";
 import { codeFilledBatch } from "../src/link.ts";
@@ -237,7 +237,7 @@ test("each requirement's proof state follows the shared rule, and a pinned sourc
 
 // Why: an anchor placed on a line the unit doesn't own, or a requirement that reaches no
 // owned line shown on some other line, puts the checkpoint where it isn't met; the desk only
-// displays what Assemble anchors, so nothing later corrects it.
+// displays the anchors the composition places, so nothing later corrects it.
 
 // Code fill is unassessed even when a hunk's ownership is non-text or empty.
 test("code fill preserves proximity, old-side and non-text ownership with no model credit", () => {

@@ -111,8 +111,8 @@ describe("local CLI installation", () => {
   });
 
   // Why: a compiled CLI cannot carry the semantic client's Python workers, so without these
-  // copies an installed CLI could not run E0 or hybrid leads; and, like the CLI and the engine, a
-  // worker Neuve did not install must never be overwritten.
+  // copies an installed CLI could not run the encoder (E0) or hybrid leads; and, like the CLI and
+  // the engine, a worker Neuve did not install must never be overwritten.
   test("installs the semantic workers beside the CLI, recorded by SHA-256, and only its own", async () => {
     const directory = await temporaryDirectory("neuve-cli-semantic-");
     const cli = join(directory, "neuve");
@@ -1055,7 +1055,8 @@ describe("install guard strictness", () => {
     await expect(attempt(join(root, "scratch-check"))).rejects.toThrow(
       "in check mode (",
     );
-    // Outside it, the guards' verdict doesn't hold: the prefix writes into the shared copy.
+    // Outside it, the guards' verdict is stale: since they ran, the prefix writes into the shared
+    // copy.
     const markers = ["NODE_ENV", "NEUVE_MODE", "CI"] as const;
     const saved = markers.map((name) => [name, process.env[name]] as const);
     for (const name of markers) delete process.env[name];

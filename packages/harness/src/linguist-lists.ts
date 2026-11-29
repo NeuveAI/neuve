@@ -459,7 +459,7 @@ export class AttributesUnreadable extends Data.TaggedError(
 
 /**
  * What the file system's habits would make `git init` write into the isolated directory's
- * configuration, turned off on every command there: on this Mac a fresh `init` writes
+ * configuration, turned off on every command there: on macOS a fresh `init` writes
  * `ignorecase = true` (patterns would match without regard to case, which GitHub does not) and
  * `precomposeunicode = true` (a decomposed path argument would be composed, and its answer would
  * come back under another path). It also writes `filemode = true` and `bare = true`, which do not

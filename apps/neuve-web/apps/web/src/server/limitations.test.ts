@@ -159,7 +159,7 @@ const limitationsOf = (
   return data.contextualBriefing?.limitations ?? []
 }
 
-test("the guard sees the lines the BFF used to write", () => {
+test("the guard finds the internal IDs in a lane gap's and an unreadable review's words", () => {
   expect(
     internalIdsIn("Records holds no lane for b1.u3, so it is in no lane here")
   ).not.toEqual([])

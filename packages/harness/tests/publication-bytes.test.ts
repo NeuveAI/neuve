@@ -795,10 +795,10 @@ test("an object inside a value the parse hands back as it is takes the parse whe
 });
 
 // A map reached through a schema that is parsed rather than walked (a refined, lazy or union map)
-// is compared key by key on identity, so an object key the parse hands back as it is could hide an
-// object a walked field also reaches, and the fit check would say it fits with fewer bytes than the
-// parse. Such a key must take the parse; a key the
-// parse copies still fits when its copy is equal.
+// is compared key by key with its parsed copy. An object key the parse hands back as it is could
+// hide an object a walked field also reaches, and a check on identity alone would say it fits with
+// fewer bytes than the parse. Such a key must take the parse; a key the parse copies still fits
+// when its copy is equal.
 test("a map key the parse hands back as it is takes the parse when it reaches a shared object", async () => {
   const O = z.strictObject({ x: z.number() });
   const withValue = (value: z.ZodType) =>

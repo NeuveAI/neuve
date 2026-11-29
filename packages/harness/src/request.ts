@@ -347,7 +347,7 @@ export type ReviewOptions = {
   readonly stack?: StackToolsConfig | undefined;
   /**
    * Responsibility sections the run is frozen with; from the user's settings
-   * (`review.responsibilitySections`, on unless false or the readings' off switch) when absent.
+   * (`review.responsibilitySections`, on unless false) when absent.
    */
   readonly sections?: SectionsConfig | undefined;
   /**
@@ -356,7 +356,7 @@ export type ReviewOptions = {
    * CLI and the desk freeze the same one.
    */
   readonly deadline?: Duration.Duration | undefined;
-  /** The section readings; from the user's settings (`review.sectionReadings`) when absent. */
+  /** The section readings; from the user's settings (`readingsConfig`) when absent. */
   readonly readings?: ReadingsConfig | undefined;
 };
 
@@ -413,7 +413,7 @@ export const prepareReviewConfig = (
               yield* Effect.sync(() => readSettings()),
             ),
           );
-    // The section readings: frozen unless the user's settings turn them off.
+    // The section readings: the options' block, else the one the user's settings give.
     const readings =
       "readings" in options
         ? options.readings

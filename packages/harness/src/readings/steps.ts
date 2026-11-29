@@ -344,7 +344,7 @@ const composeWith =
  * runs on the base ones.
  */
 export const assessStep = (p: {
-  /** The scheduler's reading stage; `"verify"` until it exists. */
+  /** The scheduler stage the step runs under (`"verify"` for the readings). */
   readonly stage: AgentStage;
   readonly reading: Reading<"assess">;
   /** Scope and tests (`ReadingsConfig.scopeAndTests`): absent or false, the base step. */
@@ -413,7 +413,7 @@ export const assessStep = (p: {
 
 /** The Lane review step of one reading group. */
 export const laneReviewStep = (p: {
-  /** The scheduler's reading stage; `"verify"` until it exists. */
+  /** The scheduler stage the step runs under (`"verify"` for the readings). */
   readonly stage: AgentStage;
   readonly reading: Reading<"lane-review">;
   readonly goal: LaneReviewGoal;

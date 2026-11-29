@@ -131,9 +131,9 @@ test("a receipt past the payload cap goes by reference and reads back whole; a s
   expect(smallRead!.receipt).toEqual(small);
 });
 
-// Why: a run over a large range can disclose hundreds of gaps. Lists past an inline cap go to the
-// blob even when the payload would fit, and the blob reads back whole, so the run can still be
-// shown.
+// Why: a run over a large range can disclose hundreds of gaps, past the receipt's inline cap of
+// 256. Lists past an inline cap go to the blob even when the payload would fit, and the blob reads
+// back whole, so the run can still be shown.
 test("lists past the event's inline caps go by reference and read back whole", async () => {
   const runId = mintUlid();
   const receipt = {

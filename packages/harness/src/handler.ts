@@ -1214,9 +1214,9 @@ export const dropActiveJob = (
 /**
  * A dropped review whose Publish had begun: the batches this run appended (since its first start,
  * under its run key in its cycle) while no `packet.published@1` of this run exists, and the
- * batches the new publisher (`publish-sections.ts`) appended for this run that no packet of its
+ * batches `publishSettled` (`publish-sections.ts`) appended for this run that no packet of its
  * sequence names. Each is named in one gap for the dropped run, so a partial packet is never
- * silent; none, nothing. A new-publisher chain that cannot be read never fails the drop: the
+ * silent; none, nothing. A `publishSettled` chain that cannot be read never fails the drop: the
  * job is already dropped and its run folder gone, so the gap is still written, with the batches
  * this run appended, and its run-log cause says the chain could not be read.
  */
@@ -1233,7 +1233,7 @@ const interruptedPublish = (location: StoreLocation, job: JobQueue.Job) =>
     const sql = yield* SqlClient;
     const [packet] = yield* sql<{ id: string }>`SELECT id FROM events
       WHERE idempotency_key = ${`${namespace}packet:${runId}`}`;
-    // The new publisher keys packets by their content, not the run: it names the batches this run
+    // `publishSettled` keys packets by their content, not the run: it names the batches this run
     // appended that no packet of the sequence holds. Any failure or defect reading its chain
     // (damaged bytes, a missing blob, a corrupt record, a store error) leaves it unknown, never
     // the drop failed; only an interruption passes through.
@@ -1408,8 +1408,9 @@ export const admitReview =
 
 /**
  * The handlers the harness adds to a worker. Both review kinds are always registered:
- * `review.run@2` this build enqueues, and `review.run` older builds enqueued. Whether this worker
- * can run a given review job is decided per job by `admitReview`, from the route its request froze.
+ * `review.run@2` this build enqueues, and `review.run`, which builds from before compatibility
+ * mode enqueue. Whether this worker can run a given review job is decided per job by
+ * `admitReview`, from the route its request froze.
  */
 export const workerHandlers = (
   options: HandlerOptions,
@@ -1419,7 +1420,8 @@ export const workerHandlers = (
     "review.run": handler,
     "review.run@2": handler,
     "scope.fetch@2": scopeFetchHandler(options),
-    // Complete queued `judgement.prepare@1` jobs without starting a review.
+    // Complete `judgement.prepare@1` jobs left queued in older stores without starting a review;
+    // nothing in this build requests one.
     "judgement.prepare@1": () => Effect.void,
   };
 };

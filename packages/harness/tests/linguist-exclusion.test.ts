@@ -1,7 +1,7 @@
 // Why: a file Linguist's lists mark (the `linguist` reader's suggestions, which carry `standard`)
 // skips the model readings, so Map must exclude it with the right reason and the
 // `by` that decided it, below a lockfile name and a repository declaration; the decision must carry
-// that `by` into the entry it writes, with an excluded file's lane; and the change facts
+// that `by` into the entry it writes, with the human-suggested lane; and the change facts
 // must not say the repository declared what only Linguist marked.
 import { expect, test } from "bun:test";
 import { changeFacts } from "../src/change-facts.ts";
@@ -93,7 +93,7 @@ test("buildMapManifest: the two Linguist reasons with the `by` of the suggestion
   expect(m.entries.map((entry) => entry.path)).toEqual(["src/a.ts"]);
 });
 
-test("decide: an excluded file of either Linguist reason is settled with no reading and an excluded file's lane; `by` is carried into the entry when given, and left out when not", () => {
+test("decide: an excluded file of either Linguist reason is settled with no reading and the human-suggested lane; `by` is carried into the entry when given, and left out when not", () => {
   for (const reason of ["linguist-generated", "linguist-vendored"] as const) {
     expect(OUTCOMES.some((row) => row.excluded === reason)).toBe(true);
     const withBy = decideSection(

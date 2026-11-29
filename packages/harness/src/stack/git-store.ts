@@ -383,8 +383,8 @@ export const runWatched = (
 
 /**
  * Fetches one commit's tree, depth 1, without blobs over the filter, into a fresh quarantine
- * repository, under the watchdog (steps 1 and 2). The URL must be HTTPS to an allowed host, or
- * the protocol rules refuse it again inside git. Then the repository is made safe to keep (step 3):
+ * repository, under the watchdog. The URL must be HTTPS to an allowed host, or
+ * the protocol rules refuse it again inside git. Then the repository is made safe to keep:
  * the `remote.<url>` section the filtered fetch wrote is removed, so the real URL does not stay, and
  * the promisor remote becomes a `file:` URL that does not exist, which `protocol.allow=never` also
  * refuses, so a lazy fetch, should one start despite `GIT_NO_LAZY_FETCH=1`, fails locally.
@@ -466,7 +466,7 @@ export const fetchUpstreamTree = async (
       message: `the fetched tree takes ${size} bytes, over its ${options.capBytes}-byte cap`,
       reason: "over-cap",
     });
-  // Step 3: keep the filtered pack valid to git, with nothing that could reach the network.
+  // Keep the filtered pack valid to git, with nothing that could reach the network.
   const { stdout } = await runGit(
     git,
     gitDir,

@@ -4,7 +4,7 @@ import { oneBatchPlanMap } from "./fixtures/readings.ts";
 // request lane review made with its tools, and drops it. The plan shows a removing section the
 // lines of its declaration that name what the removed lines named, from the commit's trees, under
 // fixed bounds; every step of the group renders the same stored rows. Each test names the result it
-// pins and why.
+// pins.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -179,8 +179,6 @@ const pairedLines = (text: string) =>
   text.match(/^paired [on]\d+\t.*$/gm) ?? [];
 
 const SET_UP = 'paired n8\t  target.addEventListener("keydown", onKey);';
-
-// The set-up line, from the head tree, with its true line number.
 
 // The claim check needs the set-up line to confirm a removed release.
 test("a section that removes a release line gets the set-up line of the same declaration, from the head tree, with its head line number", () => {
@@ -453,7 +451,7 @@ const keyOf = (step: AgentStep<unknown, unknown>) =>
 const BASE_RUN_KEY =
   "eb644e039b6bd267141e4fac4fd924486e3867fc70fdc0a37ce2a046631c5419";
 
-test("sections that remove nothing keep their text and key, groups without a removing section are byte for byte the parent's, and with readings absent nothing moves", () => {
+test("sections that remove nothing keep their text and key, groups without a removing section are byte for byte the unpaired plan's, and with no texts given pairing changes nothing", () => {
   const range = watchRange();
   const { hunks, planned, plan } = plansOf(range, range.texts, {
     maxFiles: 1,
@@ -463,7 +461,7 @@ test("sections that remove nothing keep their text and key, groups without a rem
     ["src/watch.ts"],
   ]);
   // The plan moves only where a section has rows: every other section's entry, the groups, their
-  // sizes and ranks are the parent's.
+  // sizes and ranks are the unpaired plan's.
   expect({ ...plan, sections: [] }).toEqual({ ...planned, sections: [] });
   for (const [at, section] of plan.sections.entries())
     if (section.paired === undefined)
@@ -509,7 +507,8 @@ test("sections that remove nothing keep their text and key, groups without a rem
       expect(claim(plan)).toBe(claim(planned));
     }
   }
-  // The group with no removing section: Assess and Lane review texts and keys are the parent's.
+  // The group with no removing section: Assess and Lane review texts and keys are the unpaired
+  // plan's.
   const lib = plan.groups[0]!.id;
   const steps = (of: ReadingPlan) => ({
     assess: erased(

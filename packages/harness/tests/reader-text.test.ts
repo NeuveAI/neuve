@@ -10,8 +10,8 @@ import {
 } from "./fixtures/link.ts";
 // A reader can't act on a milestone code, a decision number or a handle in published prose, and no
 // other check catches one: the text reads fine to whoever wrote it. This guard runs a realistic
-// Assemble and Publish (a unit that owns nothing, one never assessed, one whose review was cut off,
-// a missing digest, a scope source Records can't hold, a candidate batch that never assembled),
+// fill, link and publish (a unit that owns nothing, one never assessed, one whose review was cut
+// off, a missing digest, a scope source Records can't hold, a candidate batch that never formed),
 // reads the packet back as the desk does, and fails on any internal ID in the published prose.
 // Citations are left out: a link's target, a cite list and inline code may carry IDs by design.
 import { expect, test } from "bun:test";
@@ -236,7 +236,7 @@ test("code fill publishes plain reader prose", async () => {
   expect(offenders(texts)).toEqual([]);
 });
 
-// Why: cut-off disclosures must identify each live stage and finder.
+// Why: cut-off disclosures must name each stage, and a Find stage's record by its finder's lens.
 import { stepName, cutOffDisclosure } from "../src/reader-text.ts";
 test("reader text names the fixed review stages and finders", () => {
   expect(

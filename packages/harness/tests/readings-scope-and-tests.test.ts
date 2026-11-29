@@ -1,8 +1,10 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
-// Lane review can be asked whether a section's change was asked for, and Assess which shown test
-// rows exercise each requirement (`testedBy`), behind one setting, off by default
-// (`review.sectionReadingsScopeAndTests`). A recognised test is a hint, never evidence: no code
-// reads `testedBy` to decide. Each test names the result it pins and why.
+// Lane review is asked whether a section's change was asked for, and Assess which shown test rows
+// exercise each requirement (`testedBy`), on every review a new request freezes: the retired
+// setting `review.sectionReadingsScopeAndTests` changes nothing. Only a configuration frozen by an
+// older request lacks scope and tests; below, "on" is a configuration with `scopeAndTests` and
+// "off" one without. A recognised test is a hint, never evidence: no code reads `testedBy` to
+// decide. Each test names the result it pins and why.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -195,8 +197,8 @@ const settingsOf = (review: NonNullable<Settings["review"]>) =>
   Option.some<Settings>({ version: 1, review });
 
 /**
- * The readings block frozen for `sectionReadings: "probe"`, written out whole: the setting moves
- * nothing of it.
+ * The readings block an older request froze, before scope and tests, written out whole: the current
+ * block is it with the scope-and-tests recipe and `scopeAndTests` set.
  */
 const PARENT_BLOCK: ReadingsConfig = {
   mode: "probe",
@@ -209,9 +211,8 @@ const RANGE = {
   headOid: "2".repeat(40),
 };
 
-// Off: nothing moves.
-
-// Off changes nothing.
+// No setting turns scope and tests off: every value gives the current block. The plan takes no
+// part of it, and a reading without it is the older block's.
 test("every setting admits comprehensive readings while historical answers and plans still parse", () => {
   const current = readingsConfig(Option.none());
   for (const settings of [
@@ -226,7 +227,7 @@ test("every setting admits comprehensive readings while historical answers and p
     scopeAndTests: true,
   });
 
-  // The plan takes no part of the setting: its key's inputs hold the parent's recipe either way.
+  // The plan takes no part of scope and tests: its key's inputs hold `READING_RECIPE` either way.
   expect(
     (
       planSpec({
@@ -239,7 +240,7 @@ test("every setting admits comprehensive readings while historical answers and p
   ).toBe(READING_RECIPE);
   expect(READING_RECIPE).toBe("neuve-reading-v10");
 
-  // Every group's readings and steps: false is absent, and absent is the parent's constants.
+  // Every group's readings and steps: false is absent, and absent is the base steps' constants.
   for (const group of plan.groups) {
     for (const kind of [
       "assess",
@@ -357,9 +358,10 @@ const repositoryOf = () => {
   return { repository, range: { baseOid: base, headOid: head } };
 };
 
-// Off changes nothing, on a real range too.
+// On a real range, a block frozen without scope and tests and the current one store the same plan,
+// and the Assess step without it is the plain Assess step.
 test.skipIf(graph.skip)(
-  "on a real range, the stored plan is the same with the setting on or off, and readingStep's Assess step with it off is the parent's step over the same reading",
+  "on a real range, the stored plan is the same on and off, and readingStep's Assess step off is the plain Assess step over the same reading",
   async () => {
     graph.require();
     const { repository, range } = repositoryOf();
@@ -423,7 +425,7 @@ test.skipIf(graph.skip)(
         manifest: manifest.value,
       }),
     );
-    // The plan does not take the setting: with it on, the same key.
+    // The plan does not take scope and tests: on, the same key.
     expect(
       await run.on(
         storePlan(ctx.on, {
@@ -487,7 +489,7 @@ test.skipIf(graph.skip)(
       expect(keyOf(onStep, ctx.on.config)).not.toBe(
         keyOf(parent, ctx.on.config),
       );
-      // Lane review's reading of the real group: off, the parent's; on, each file is marked
+      // Lane review's reading of the real group: off, the plain reading; on, each file is marked
       // uncovered (no row was given) and the other group's file is named.
       const lane = (scopeAndTests?: boolean) =>
         renderReading(stored, group.id, {
@@ -565,8 +567,8 @@ test("on, Lane review's reading marks each file no done-when row covers, names t
   expect(others).toEqual([]);
   expect(on.text).not.toContain(SCOPE_LEGEND.others);
   expect(on.text).not.toContain("Other files of this change");
-  // Nothing else of the reading moves: with the added lines taken out, its lines are the parent's
-  // (a data block's tag hashes its body, so the tag lines are left out of both).
+  // Nothing else of the reading moves: with the added lines taken out, its lines are the plain
+  // reading's (a data block's tag hashes its body, so the tag lines are left out of both).
   const lines = (text: string) =>
     text
       .split("\n")
@@ -687,8 +689,9 @@ test("on, Lane review's reading marks each file no done-when row covers, names t
   expect(repaired.sections.a).toEqual(approved.sections.a);
 });
 
-// The gates lane lists which sections Lane review marked not asked for, and the store holds no list
-// of a reading's section keys in order; a re-read numbers its sections among its own.
+// A Lane review row lists which sections Lane review marked not asked for by their identity keys,
+// since the store holds no list of a reading's section keys in order; a re-read numbers its
+// sections among its own.
 test("on, a Lane review row names the sections not asked for by their identity keys, on a read and on a re-read numbered among its own sections; off, the field is absent", () => {
   const testKey = plan.sections.find(
     (s) => s.path === "src/parse.test.ts",

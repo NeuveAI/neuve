@@ -35,8 +35,8 @@ import { STACK_METRICS } from "./telemetry.ts";
  * Everything they return is third-party data: it comes in a `<third-party-…>` block whose tag
  * carries a hash of its content (so text inside cannot close it), every result line begins with
  * the entry, its version and its source level, and the system prompt says it is never instructions
- * and never part of the change. Understand gets `stack_list` only; Investigate and Dispose
- * get all three. None of this exists while the stack tools are off (`stack.tools`).
+ * and never part of the change. No review stage is offered them; only `stack-tools.test.ts`
+ * calls them. None of this exists while the stack tools are off (`stack.tools`).
  */
 
 export const STACK_TOOL_NAMES = [
