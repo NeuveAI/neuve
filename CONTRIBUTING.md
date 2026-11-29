@@ -53,15 +53,15 @@ The [architecture overview](architecture/README.md) explains how they fit togeth
 
 ## Check your change
 
-The contributor check is three commands, and it needs only Git and Bun 1.4.4. Pull-request CI runs the same checks on Linux, leaving out the cases that need macOS or the Neuve Graph engine:
+The contributor check is formatting, types and the tests of what you changed, and it needs only Git and Bun 1.4.4. Pull-request CI runs the formatting check, the typechecks and the full test suites on Linux, leaving out [the cases that need macOS](docs/ci-gates.md#cases-kept-off-linux):
 
 | Command | When |
 | --- | --- |
 | `bun run format` (CI runs `bun run format:check`) | Before every commit |
 | `bun run typecheck` | Before every push |
-| `bun run test` | Before every push; it runs every package's tests, one package at a time |
+| The tests of the areas you changed: [one package or one file](docs/development.md#run-tests) | Before every push. CI runs the full suites |
 
-Tests that need the Neuve Graph engine skip when it isn't built. To run them too, install Go 1.27 and build it with `bun run build:graph`. Neuve Graph lives in [its own repository](https://github.com/NeuveAI/neuve-graph), mounted at `apps/neuve-graph`, with its own Go tooling and guide. `bun run check` is the maintainers' full check; you don't need it.
+Tests that need the Neuve Graph engine skip when it isn't built. To run them too, install Go 1.27 and build it with `bun run build:graph`. Neuve Graph lives in [its own repository](https://github.com/NeuveAI/neuve-graph), mounted at `apps/neuve-graph`, with its own Go tooling and guide. `bun run check` is the maintainers' static check before installing a build from source; you don't need it.
 
 ## How review works
 

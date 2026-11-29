@@ -22,7 +22,8 @@ Linux runners cannot show the rest of these either. Only Apple's SQLite, which B
 
 ```sh
 NEUVE_MODE=check bun scripts/test-budget.ts tests/pi-storage.test.ts tests/preparation-macos.test.ts tests/ace-compiler-boundary.test.ts
-NEUVE_MODE=check bun scripts/test-budget.ts packages/harness/tests/pi/capture/own-connection.test.ts packages/harness/tests/run-folder-close.test.ts packages/harness/tests/pi/capture/closed-source.test.ts packages/harness/tests/pi/capture/lifecycle.test.ts packages/harness/tests/pi/capture/recorded-inventory.test.ts packages/harness/tests/pi/providers/native-worker-capture.test.ts packages/channel/tests/paused-administration.test.ts apps/neuve-host/tests/native-source-lifecycle.test.ts apps/neuve-cli/tests/sidecarless-wal-readers.test.ts
+NEUVE_MODE=check bun scripts/test-budget.ts packages/harness/tests/pi/capture/own-connection.test.ts packages/harness/tests/run-folder-close.test.ts packages/harness/tests/pi/capture/closed-source.test.ts packages/harness/tests/pi/capture/lifecycle.test.ts packages/harness/tests/pi/capture/recorded-inventory.test.ts packages/harness/tests/pi/providers/native-worker-capture.test.ts packages/channel/tests/paused-administration.test.ts apps/neuve-cli/tests/sidecarless-wal-readers.test.ts
+(cd apps/neuve-host && NEUVE_MODE=check bun ../../scripts/test-budget.ts --isolate tests/native-source-lifecycle.test.ts)
 (cd packages/records-core && NEUVE_MODE=check bun ../../scripts/test-budget.ts tests/gate.test.ts tests/retention.test.ts)
 (cd apps/neuve-web/apps/web && NEUVE_MODE=check bun ../../../../scripts/test-budget.ts src/server/review-request.test.ts)
 (cd apps/neuve-cli && NEUVE_MODE=check bun ../../scripts/test-budget.ts tests/review-worker.test.ts --test-name-pattern "^the worker this build starts loads neither")

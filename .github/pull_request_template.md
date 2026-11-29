@@ -9,7 +9,7 @@
 ### Checklist
 
 - [ ] One change, with no unrelated clean-ups
-- [ ] Ran `bun run format`; `bun run typecheck` and `bun run test` pass locally
+- [ ] Ran `bun run format`; `bun run typecheck` and the tests of the areas this changes pass locally
 - [ ] New tests, if any, say why they exist and cover errors and bad input
 - [ ] Terms come from the [product vocabulary](https://github.com/NeuveAI/neuve/blob/main/vocabulary.md); no new product terms
 - [ ] No agent attribution trailers in the commits

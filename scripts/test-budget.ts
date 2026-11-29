@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   runTestProcess,
-  singleFileArgs,
   testLaunchOptions,
   watchLauncher,
   writeAll,
@@ -20,20 +19,10 @@ import {
 const writeStdout = (text: string) => writeAll(1, Buffer.from(text));
 
 const launch = async () => {
-  // Loaded only by the launcher itself, never by the preload in every test process.
-  const { launchRecorder, RERUN_FILE_ENV } = await import("./test-report.ts");
   let options: ReturnType<typeof testLaunchOptions>;
   let timeoutMs: number | undefined;
   try {
     options = testLaunchOptions(Bun.argv.slice(2));
-    // A rerun after the pool: the same flags, one file, no shards.
-    const rerunFile = process.env[RERUN_FILE_ENV];
-    if (rerunFile)
-      options = {
-        args: singleFileArgs(options.args, rerunFile),
-        shards: 1,
-        timings: undefined,
-      };
     const configured = process.env.NEUVE_TEST_SUITE_TIMEOUT_MS;
     timeoutMs = configured === undefined ? undefined : Number(configured);
     if (
@@ -59,17 +48,8 @@ const launch = async () => {
     // Keep runtime flags such as --no-env-file for the test process.
     const command = [process.execPath, ...process.execArgv, "test", ...args];
     const timeout = timeoutMs === undefined ? {} : { timeoutMs };
-    const recorder = launchRecorder(options.args);
-    const run = (
-      shard: string | null,
-      shardCommand: string[],
-      input: Parameters<typeof runTestProcess>[1],
-    ) =>
-      recorder
-        ? recorder.run(shard, shardCommand, input)
-        : runTestProcess(shardCommand, input);
     if (options.shards === 1)
-      return await run(null, command, { directory, ...timeout });
+      return await runTestProcess(command, { directory, ...timeout });
 
     let printingFailed = false;
     const print = (text: string) => {
@@ -92,7 +72,7 @@ const launch = async () => {
         const started = performance.now();
         let code: number;
         try {
-          code = await run(shard, [...command, `--shard=${shard}`], {
+          code = await runTestProcess([...command, `--shard=${shard}`], {
             directory: budget,
             outputFile,
             ...timeout,
@@ -170,7 +150,7 @@ if (import.meta.main) {
 } else {
   if (process.env.NEUVE_TEST_PROCESS !== "1")
     throw new Error(
-      `Direct bun test requires the isolated launcher: run \`bun run test\`, or bun ${import.meta.path} <test arguments>`,
+      `Direct bun test requires the isolated launcher: run bun ${import.meta.path} <test files or folders>`,
     );
   watchLauncher();
   if (!process.env.NEUVE_BUDGET_DIRECTORY) {

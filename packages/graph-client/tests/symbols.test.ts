@@ -467,7 +467,7 @@ test.skipIf(!process.env.NEUVE_GRAPH_OUTLINE_EXECUTABLE)(
       await child.exited;
     }
   },
-  // Two real reads of 513 files and a child process; the full check runs under load.
+  // Two real reads of 513 files and a child process; CI runs it under load.
   60_000,
 );
 

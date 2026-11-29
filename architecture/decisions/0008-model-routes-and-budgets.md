@@ -1,6 +1,6 @@
 # 0008: Model routes and budgets
 
-Status: accepted on 16 October 2026, amended on 10 November 2026 for the local runtime contract and accounts. The [model and budget decisions](../../process/decisions.md#area-10-harness-m3-18-october-2026) set route accounting and limits. The [local runtime decision 12.59](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) adds isolated Claude subscription accounts. The [runtime and accounts proposal](../../process/proposals/claude-subscription-route.md#2-one-runtime-contract-and-an-account-registry) defines the account boundary. The [runtime contract record](0017-runtime-contract-and-accounts.md) states how review stages run on each kind of account.
+Status: accepted on 16 October 2026, amended on 10 November 2026 for the local runtime contract and accounts. The [model and budget decisions](../../process/decisions.md#area-10-harness-m3-18-october-2026) set route accounting and limits. The [local runtime decision 12.59](../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026) adds isolated Claude subscription accounts. The [runtime contract record](0017-runtime-contract-and-accounts.md) defines the account boundary and states how review stages run on each kind of account.
 
 ## Decision
 

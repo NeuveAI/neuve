@@ -31,7 +31,7 @@ import {
 
 // Each test runs 30 to 115 git processes one after another (fixture, read
 // qualification, then a fenced read per tree and blob), so its time is spawn
-// latency. Alone the heaviest takes about 1.3 s; under `bun run check`, with
+// latency. Alone the heaviest takes about 1.3 s; with
 // every package's suites and typechecks running at once on a 12-core machine,
 // it measured 5.8 to 8.0 s, past Bun's 5 s default. 20 s keeps 2.5x headroom.
 setDefaultTimeout(20_000);

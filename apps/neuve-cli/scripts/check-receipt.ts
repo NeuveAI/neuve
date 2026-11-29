@@ -7,8 +7,9 @@ import {
 } from "../src/install-source.ts";
 
 /**
- * The receipt `bun run check` leaves for `bun run install:cli`. `start` runs before the
- * phases and notes the commit when the tree is clean; `finish` runs only after every phase passed,
+ * The receipt `bun run check` leaves for `bun run install:cli`, covering its static checks only:
+ * tests run in CI. `start` runs before the phases and notes the commit when the tree is clean;
+ * `finish` runs only after every phase passed,
  * and writes the receipt when the tree is still clean at that same commit. It never fails the check.
  * `NEUVE_CHECK_RECEIPTS` names another folder to write to, for tests; an install to the shared copy
  * reads only the repository's own.
@@ -55,7 +56,7 @@ const main = async () => {
     at: new Date().toISOString(),
   });
   await say(
-    `every phase passed on ${state.head.slice(0, 10)}; receipt ${path}`,
+    `static checks passed on ${state.head.slice(0, 10)} (tests run in CI); receipt ${path}`,
   );
 };
 

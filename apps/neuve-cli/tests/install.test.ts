@@ -401,7 +401,7 @@ describe("install modes", () => {
 
     await rm(join(repo.receipts, `${repo.second}.json`));
     expect(await blocked(ancestor)).toBe(
-      `check receipt: no passing \`bun run check\` recorded for ${repo.second.slice(0, 10)}`,
+      `check receipt: no passing \`bun run check\` (static checks; tests run in CI) recorded for ${repo.second.slice(0, 10)}`,
     );
 
     repo.git("checkout", "-q", "-b", "claude/lane");
