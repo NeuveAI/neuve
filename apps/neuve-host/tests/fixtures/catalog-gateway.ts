@@ -34,7 +34,9 @@ const home = process.env.ACE_HOME;
 const root = process.env.TMPDIR;
 if (!home || !root) throw new Error("Catalog gateway fixture requires ACE_HOME and TMPDIR");
 const lanes = join(root, "lanes");
+const project = join(root, "project");
 mkdirSync(lanes);
+mkdirSync(project);
 const host = await startHost({ loopback: true, config: { home, lanes, user: "owner", port: 0, environment: {}, worker: [process.execPath] }, models: () => [] });
 const directory = join(home, "channels");
 const mode = statSync(directory).mode & 0o777;
@@ -54,7 +56,7 @@ try {
 		const models = await client.request({ op: "models" });
 		chmodSync(directory, mode);
 		const modeRestored = (statSync(directory).mode & 0o777) === mode;
-		const record = catalog.create(root);
+		const record = catalog.create(project);
 		catalog.write({ ...record, active: 123 });
 		const delivered = waitFor(client, () => client.channels.some(channel => channel.id === record.id && channel.active === 123));
 		notify(record.id);
@@ -65,7 +67,7 @@ try {
 	} else if (process.argv.at(-1) === "skipped") {
 		// A throwing frame logger rejects the chain; the next catalog callback is skipped entirely.
 		await client.request({ op: "archive-inactive", project: join(root, "unused") });
-		const record = catalog.create(root);
+		const record = catalog.create(project);
 		runningRecord = record;
 		const initial = waitFor(client, () => client.channels.some(channel => channel.id === record.id && channel.state === "dormant"));
 		notify(record.id);
@@ -108,7 +110,7 @@ try {
 		// Join the startup frame queue before writing the record used by the failure scenario.
 		await client.request({ op: "archive-inactive", project: join(root, "unused") });
 		// Traversal still permits stat, but enumeration in the queued listing must fail.
-		const queuedRecord = catalog.create(root);
+		const queuedRecord = catalog.create(project);
 		catalog.write({ ...queuedRecord, active: 123 });
 		const frameFailed = Promise.withResolvers<void>();
 		let frameFailures = 0;

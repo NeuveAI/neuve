@@ -84,11 +84,11 @@ test("a closed channel backs up and restores with its WAL gone", async () => {
 test("a closed channel that reopens during its backup never mixes two committed states", async () => {
 	const root = await mkdtemp(join(tmpdir(), "native-source-race-"));
 	try {
-		for (const name of ["home", "lanes"]) await mkdir(join(root, name));
+		for (const name of ["home", "lanes", "project"]) await mkdir(join(root, name));
 		configure({home: join(root, "home"), lanes: join(root, "lanes"), user: "owner", port: 0, environment: {PATH: process.env.PATH || ""}, worker: [process.execPath]});
 		await bindConfiguredCatalog(); openLog("native-source-race");
 		configureRuntime({nativeSources: undefined});
-		const source = catalog.draft(root, undefined, "race");
+		const source = catalog.draft(join(root, "project"), undefined, "race");
 		const storage = catalog.paths(source.id).storage;
 		mkdirSync(catalog.paths(source.id).base, {recursive: true});
 		// The filler separates the two tables far enough that the writer lands between reading them.
@@ -121,11 +121,11 @@ test("private checkpoint IPC is refused by browser ingress", () => {
 test("uncertain native close retains the creation lease", async () => {
 	const root = await mkdtemp(join(tmpdir(), "native-source-close-"));
 	try {
-		for (const name of ["home", "lanes"]) await mkdir(join(root, name));
+		for (const name of ["home", "lanes", "project"]) await mkdir(join(root, name));
 		configure({home: join(root, "home"), lanes: join(root, "lanes"), user: "owner", port: 0, environment: {}, worker: [process.execPath]}); await bindConfiguredCatalog();
 		let released = false;
 		configureRuntime({nativeSources: {prepare: async () => ({close: async () => {released = true;}})}});
-		const record = catalog.draft(root, undefined, "unclosed");
+		const record = catalog.draft(join(root, "project"), undefined, "unclosed");
 		const release = await prepareNativeSource(record, {kind: "seed", file: "/fixture/seed.json", sha256: "b".repeat(64)});
 		const storage = await nativeSourceStorage(record.id, async () => ({close: async () => {throw new Error("uncertain close");}}));
 		await expect(storage.close()).rejects.toThrow("uncertain close");

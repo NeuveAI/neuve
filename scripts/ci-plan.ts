@@ -26,9 +26,6 @@ const LONG_TIMEOUT = new Set([
   "@neuve/records-core",
 ]);
 
-/** Packages whose tests CI does not run; they run on a Mac (docs/ci-gates.md, Cases kept off Linux). */
-const UNTESTED = new Set(["@ace/host"]);
-
 const checked = (name: string) =>
   (name.startsWith("@neuve/") ||
     name.startsWith("@ace/") ||
@@ -76,7 +73,7 @@ export const ciPlan = async (root: string): Promise<Part[]> => {
     const id = (kind: string) =>
       `${kind}-${pkg.name.replace("@", "").replace("/", "-")}`;
     const cwd = posix.dirname(path);
-    if (pkg.scripts?.test && !UNTESTED.has(pkg.name)) {
+    if (pkg.scripts?.test) {
       const heldOff = HELD_OFF_LINUX[pkg.name];
       const testArguments = [
         ...(LONG_TIMEOUT.has(pkg.name) ? ["--timeout", "15000"] : []),

@@ -17,23 +17,17 @@ const signedIn = [
     checkedAt: "2026-11-10T10:00:00Z",
   },
 ];
+const unchecked = {
+  signIn: { state: "unknown", reason: "not-checked" },
+  limits: [],
+  checkedAt: "1970-01-01T00:00:00.000Z",
+};
 const expected = [
-  {
-    name: "anthropic",
-    kind: "anthropic-api-key",
-    signIn: { state: "unknown", reason: "not-checked" },
-    limits: [],
-    checkedAt: "1970-01-01T00:00:00.000Z",
-  },
-  {
-    name: "chatgpt",
-    kind: "chatgpt-subscription",
-    signIn: { state: "unknown", reason: "not-checked" },
-    limits: [],
-    checkedAt: "1970-01-01T00:00:00.000Z",
-  },
+  { name: "anthropic", kind: "anthropic-api-key", ...unchecked },
+  { name: "chatgpt", kind: "chatgpt-subscription", ...unchecked },
   ...signedIn,
-];
+  { name: "codex", kind: "chatgpt-subscription", ...unchecked },
+].map((account) => ({ ...account, builtIn: true }));
 
 async function status(home: string) {
   await mkdir(join(AccountStore.neuveFolder(home), "accounts", "records"), {

@@ -6,7 +6,7 @@
 	"scripts": {
 		"types": "tsgo --noEmit",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"test": "NEUVE_TEST_SUITE_TIMEOUT_MS=300000 bun ../../scripts/test-budget.ts --timeout 60000 ./tests"
+		"test": "bun ../../scripts/test-budget.ts --isolate --timeout 60000 ./tests"
 	},
 	"dependencies": {
 		"@ace/channel": "workspace:*",
