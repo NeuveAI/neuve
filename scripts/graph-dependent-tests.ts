@@ -3,7 +3,7 @@ export const GRAPH_DEPENDENT_TESTS = [
     cwd: "packages/harness",
     file: "tests/graph-fallback.test.ts",
     names: [
-      "past the review's wait, Graph's leads and answers fall back, disclosed and counted, while Graph finishes and keeps them",
+      "past the review's wait, Graph's leads fall back, disclosed and counted, while Graph finishes and keeps them",
     ],
   },
   {

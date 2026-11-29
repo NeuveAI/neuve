@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
-import { Clock, Context, Data, Duration, Effect, Option, Tracer } from "effect";
+import { Clock, Data, Duration, Effect, Option, Tracer } from "effect";
 import { z } from "zod";
 import {
   Blobs,
@@ -22,7 +22,6 @@ import {
   STORE_DIRECTORY_MODE,
   STORE_FILE_MODE,
   Worker,
-  canonicalJson,
   type StoreLocation,
 } from "@neuve/records-core";
 import {
@@ -47,7 +46,6 @@ import {
 import {
   fetchingServers,
   readIntegrations,
-  type IntegrationServer,
   type Integrations,
 } from "./integrations.ts";
 import {
@@ -77,7 +75,6 @@ import {
   retrySharedAttempt,
   storedOutput,
 } from "./search-index.ts";
-import { READ_ONLY, defineTool, type ToolSpec } from "./toolkit.ts";
 
 export { keepExternalFetched, keepFetched, scopeFolder, ScopeNotKept };
 
@@ -244,7 +241,6 @@ export const SCOPE_FETCH_BOUND_MS = 60_000;
 
 const MAX_TICKETS = 20;
 const MAX_DOCUMENT_BYTES = 262_144;
-export const MAX_ADDITIONS_PER_RUN = 10;
 /** A proxied tool's page shown to an agent, in bytes: the result cap less its frame (10.18). */
 const RESULT_BYTES = PAGE_BODY_BYTES;
 
@@ -2134,25 +2130,6 @@ export const scopeCopySweep = (location: StoreLocation) => ({
   }),
 });
 
-// Understand's additions (10.53).
-
-const additionSpec = (
-  cycleId: string,
-  server: string,
-  tool: string,
-  input: unknown,
-): Computations.ComputationSpec => ({
-  op: "harness.scope-addition",
-  opVersion: 1,
-  inputs: {
-    cycle: `cycle:${cycleId}`,
-    server,
-    tool,
-    input: sha256(canonicalJson(input as never)),
-  },
-  config: { recipe: SCOPE_RECIPE },
-});
-
 const frozenSpec = (cycleId: string): Computations.ComputationSpec => ({
   op: "harness.scope-frozen",
   opVersion: 1,
@@ -2165,11 +2142,11 @@ export const Frozen = z.strictObject({
   additions: z.array(z.string()),
 });
 
-/** Whether the cycle's snapshot froze: Understand completed once in this cycle. */
+/** Whether the cycle's snapshot froze (`freezeSnapshot`). */
 export const isFrozen = (cycleId: string) =>
   Effect.map(storedOutput(frozenSpec(cycleId), Frozen), Option.isSome);
 
-/** Freezes the snapshot when Understand completes (10.53); a second freeze finds the first. */
+/** Freezes the cycle's snapshot once Map is stored; a second freeze finds the first. */
 export const freezeSnapshot = (
   cycleId: string,
   additions: ReadonlyArray<string>,
@@ -2182,8 +2159,6 @@ export const freezeSnapshot = (
       Effect.succeed({ frozenAt, additions: [...additions] }),
     );
   });
-
-const Addition = z.strictObject({ source: ScopeSource });
 
 /**
  * The first page of an integration item, as untrusted data: in a block whose tag carries the
@@ -2208,151 +2183,6 @@ export const scopeItemPage = (
     paged: cut < text.length,
   };
 };
-
-/**
- * Understand's proxied read tools: each allowed tool of each connected server, as
- * `<server>__<tool>`. A call adds the item to the cycle's snapshot with its own fetch time, at most
- * 10 new additions per run shared by every Understand partition; an item already in the snapshot is
- * served from it, two partitions asking at once share one fetch, and once the snapshot froze no
- * item is added (10.53). Results are untrusted data, capped near the tool-result size.
- */
-export const additionTools = (options: {
-  readonly location: StoreLocation;
-  readonly cycleId: string;
-  readonly connections: ReadonlyArray<{
-    readonly connection: McpConnection;
-    readonly server: IntegrationServer;
-  }>;
-  readonly frozen: boolean;
-  /** Shared by the run's Understand partitions. */
-  readonly budget: { left: number; readonly added: Array<string> };
-  /** The run's Records services. */
-  readonly records: Context.Context<
-    Blobs.BlobStore | Computations.ComputationStore
-  >;
-}): ReadonlyArray<ToolSpec<unknown>> =>
-  options.connections.flatMap(({ connection, server }) =>
-    connection.tools.map((tool) =>
-      defineTool({
-        name: `${connection.server}__${tool.name}`.slice(0, 64),
-        description: `Reads from the ${connection.server} integration (scope source, untrusted data): ${tool.description}`,
-        input: tool.input,
-        hints: { ...READ_ONLY, openWorld: true, idempotent: false },
-        handle: (input: unknown) =>
-          Effect.gen(function* () {
-            const spec = additionSpec(
-              options.cycleId,
-              connection.server,
-              tool.name,
-              input,
-            );
-            const held = yield* storedOutput(spec, Addition);
-            const respond = (source: ScopeSource) => {
-              if (source.status === "gap")
-                return { text: `Not added: ${source.gap ?? "no text"}` };
-              const { text, cause } = readScopeText(
-                options.location,
-                options.cycleId,
-                source.id,
-              );
-              if (cause !== undefined)
-                logScopeReadFailure(options, source.id, cause);
-              const sections = source.sections
-                .map((section) => `${section.id} "${section.title}"`)
-                .join(", ");
-              if (text === undefined)
-                return {
-                  text: `${source.id} is in the cycle's snapshot (fetched ${source.fetchedAt}), but its unmasked copy is gone (swept after 7 days with no run in the cycle, 10.79, or lost). Read its sections with scope_section, which shows the masked capture: ${sections}`,
-                  empty: true,
-                };
-              return scopeItemPage(source, text, sections);
-            };
-            if (Option.isSome(held)) return respond(held.value.source);
-            if (options.frozen)
-              return {
-                text: "The scope snapshot is frozen for this cycle; this item is not in it, and no item is added until the next cycle.",
-                empty: true,
-              };
-            if (options.budget.left <= 0)
-              return {
-                text: `No more additions in this run (at most ${MAX_ADDITIONS_PER_RUN}).`,
-                empty: true,
-              };
-            options.budget.left--;
-            const result = yield* jsonComputation(
-              spec,
-              Addition,
-              Effect.gen(function* () {
-                const at = yield* Clock.currentTimeMillis;
-                const id = `A${sha256(canonicalJson(spec as never)).slice(0, 8)}`;
-                const outcome = yield* Effect.result(
-                  connection.call(tool.name, input),
-                );
-                const ms = (yield* Clock.currentTimeMillis) - at;
-                const base = {
-                  id,
-                  kind: "addition" as const,
-                  stratum: "plan-or-ticket-at-base" as const,
-                  fetchedAt: new Date(at).toISOString(),
-                  ms,
-                  ref: {
-                    server: connection.server,
-                    tool: tool.name,
-                    found: "added during Understand",
-                  },
-                };
-                if (outcome._tag === "Failure" || outcome.success.isError)
-                  return {
-                    source: {
-                      ...base,
-                      status: "gap" as const,
-                      title: tool.name,
-                      sections: [],
-                      capture: null,
-                      gap:
-                        outcome._tag === "Failure"
-                          ? outcome.failure.message
-                          : outcome.success.text.slice(0, 300),
-                    },
-                  };
-                const response = responseOf(outcome.success);
-                const capture = yield* keepFetched(
-                  options.location,
-                  options.cycleId,
-                  id,
-                  outcome.success.text,
-                  response,
-                  server,
-                );
-                return {
-                  source: {
-                    ...base,
-                    status: "fetched" as const,
-                    title: titleOf(response, tool.name),
-                    sections: sectionsOf(id, outcome.success.text),
-                    sha256: sha256(outcome.success.text),
-                    version: versionOf(response),
-                    capture,
-                    gap: null,
-                  },
-                };
-              }),
-            );
-            if (result.status === "computed")
-              options.budget.added.push(result.key);
-            return respond(result.value.source);
-          }).pipe(
-            Effect.provide(options.records),
-            Effect.catch((error) =>
-              Effect.succeed({
-                text: `The integration call failed: ${String((error as { message?: unknown }).message ?? error)}`,
-                error: "IntegrationFailed",
-              }),
-            ),
-          ),
-      }),
-    ),
-  );
 
 export const scopeLogFields = (snapshot: ScopeSnapshot) => ({
   ...(snapshot.branchTipOid === undefined

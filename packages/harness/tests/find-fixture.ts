@@ -132,5 +132,4 @@ export const view = (hunks = [hunk]): RangeView => ({
   hunks: new Map(hunks.map((h) => [h.hunkId, h])),
   commits: [],
   byPath: new Map(),
-  searchFrequency: new Map(),
 });

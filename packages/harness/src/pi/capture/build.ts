@@ -29,7 +29,6 @@ import {
   credentialSources,
   visitCredentialSources,
   credentialBackupCertified,
-  credentialSourceText,
   administrativeFrame,
   inspectCredentialSource,
   closeInspectionBudget,

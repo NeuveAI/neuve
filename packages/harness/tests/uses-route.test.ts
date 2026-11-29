@@ -162,7 +162,6 @@ test("uses through the index answers as a whole-tree git grep does, and its span
           Blobs.BlobStore | Computations.ComputationStore
         >(),
         handles: new L.HandleRegistry(),
-        searchFrequency: new Map(),
       };
       const tool = L.usesTool(ctx);
       const uses = (params: Record<string, unknown>) =>
@@ -279,7 +278,6 @@ test("a lookup the index cannot answer exactly scans the tree and says why", asy
           Blobs.BlobStore | Computations.ComputationStore
         >(),
         handles: new L.HandleRegistry(),
-        searchFrequency: new Map(),
       };
       const tool = L.usesTool(ctx);
       const outcome = yield* tool.handle(

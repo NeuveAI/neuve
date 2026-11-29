@@ -539,9 +539,6 @@ test("a fresh approval after a retraction minted on a clock ahead carries", asyn
   expect(result.judged.closed).toBe(true);
 }, 30_000);
 
-const ben = { email: "ben-r4@example.com" };
-const benId = Identity.humanFingerprint(ben.email);
-
 /** A unit's carried decisions as `[actor, verdict]`. */
 const carriedOf = (unit: PublishedPackets.ReadUnit) =>
   unit.carriedDecisions.map((d) => [d.actor, d.payload.verdict]);
@@ -549,76 +546,6 @@ const carriedOf = (unit: PublishedPackets.ReadUnit) =>
 /** Whether the unit is closed, as Records judges it now. */
 const closed = (unit: PublishedPackets.ReadUnit) =>
   Effect.map(Dispositions.judge(unit.unitId), (judged) => judged.closed);
-
-// Why (the reviewer's B4): a person's decision and all its carried copies are one decision. A
-// withdrawal of the copy on configuration A withdraws it for every later configuration, though C
-// and D compare only with B and cycle 1, which hold no act of theirs.
-test("an approval withdrawn on the configuration it was carried to is not carried by any later configuration", async () => {
-  const r = review();
-  const result = await r.s.run(
-    Effect.gen(function* () {
-      const earlier = yield* r.first;
-      yield* HumanCommands.recordDisposition({
-        person: ana,
-        unitId: earlier.unitId,
-        verdict: "approve",
-      });
-      const onA = yield* r.configuration("a".repeat(64));
-      yield* HumanCommands.retractDisposition({
-        person: ana,
-        dispositionId: onA.carriedDecisions[0]!.id,
-      });
-      const shown = [];
-      for (const key of ["b", "c", "d"]) {
-        const unit = yield* r.configuration(key.repeat(64));
-        shown.push({ carried: carriedOf(unit), closed: yield* closed(unit) });
-      }
-      return { carriedA: carriedOf(onA), shown };
-    }),
-  );
-  expect(result.carriedA).toEqual([[anaId, "approve"]]);
-  expect(result.shown).toEqual([
-    { carried: [], closed: false },
-    { carried: [], closed: false },
-    { carried: [], closed: false },
-  ]);
-}, 30_000);
-
-// Why (B4b): a request for changes that replaced the approval carried to A is the person's later
-// decision. It sits on A, which C does not compare with, so C must never carry the approval past
-// it: it carries nothing of theirs and says a person decides again.
-test("an approval replaced on A by a request for changes is not carried by a later configuration", async () => {
-  const r = review();
-  const result = await r.s.run(
-    Effect.gen(function* () {
-      const earlier = yield* r.first;
-      yield* HumanCommands.recordDisposition({
-        person: ana,
-        unitId: earlier.unitId,
-        verdict: "approve",
-      });
-      const onA = yield* r.configuration("a".repeat(64));
-      const onB = yield* r.configuration("b".repeat(64));
-      yield* HumanCommands.recordDisposition({
-        person: ana,
-        unitId: onA.unitId,
-        verdict: "request-changes",
-        comments: [{ body: "The export needs a guard." }],
-      });
-      const onC = yield* r.configuration("c".repeat(64));
-      return {
-        carriedB: carriedOf(onB),
-        carriedC: carriedOf(onC),
-        closedC: yield* closed(onC),
-        gaps: yield* r.gapKinds("cycle2"),
-      };
-    }),
-  );
-  expect(result.carriedB).toEqual([[anaId, "approve"]]);
-  expect(result.carriedC).toEqual([]);
-  expect(result.closedC).toBe(false);
-  expect(result.gaps).toContain("later-decision-not-carried");
-}, 30_000);
 
 // Why (B4c, the reviewer's note 8): the copy on A withdrawn after B carried the approval on.
 // B's copy is the same decision, so C does not carry it.

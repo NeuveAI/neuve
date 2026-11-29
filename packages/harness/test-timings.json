@@ -26,7 +26,6 @@
     "tests/degraded-index-cache.test.ts": 3705,
     "tests/dispose-publish.test.ts": 1083,
     "tests/external-review-admission.test.ts": 584,
-    "tests/find.test.ts": 102,
     "tests/frame.test.ts": 118,
     "tests/freshness.test.ts": 665,
     "tests/front-keys.test.ts": 73,
@@ -55,7 +54,6 @@
     "tests/index-budget.test.ts": 21864,
     "tests/index-publications.test.ts": 4160,
     "tests/index-snapshot-compatibility.test.ts": 395,
-    "tests/initial-context.test.ts": 4567,
     "tests/lane-rule.test.ts": 1435,
     "tests/large-review-integration.test.ts": 5772,
     "tests/lead-reuse.test.ts": 5344,
@@ -90,7 +88,6 @@
     "tests/pi-stage-agent.test.ts": 2893,
     "tests/pi-step-effort.test.ts": 37,
     "tests/pi/capture/all-sdk-call-inspection.test.ts": 2004,
-    "tests/pi/capture/archive-store-policy.test.ts": 14786,
     "tests/pi/capture/authority-close-budget.test.ts": 7,
     "tests/pi/capture/auxiliary.test.ts": 15294,
     "tests/pi/capture/background-scan.test.ts": 10437,
@@ -178,7 +175,6 @@
     "tests/pi/providers/wire.test.ts": 661,
     "tests/pi/review-task-upgrade.test.ts": 1,
     "tests/pi/stages/behavior-parity.test.ts": 428,
-    "tests/pi/stages/finder-task.test.ts": 13357,
     "tests/pi/stages/provider-parity.test.ts": 3905,
     "tests/pi/stages/read-many-loop.test.ts": 4009,
     "tests/precompute-ahead.test.ts": 17494,
@@ -242,9 +238,7 @@
     "tests/run-folder-authority-sweep.test.ts": 1916,
     "tests/run-folder-close.test.ts": 10322,
     "tests/run-folder-sweep.test.ts": 691,
-    "tests/scope-additions.test.ts": 179,
     "tests/scope-integration.test.ts": 412,
-    "tests/search-tools.test.ts": 8347,
     "tests/section-facts.test.ts": 9696,
     "tests/section-identity.test.ts": 9,
     "tests/section-rules.test.ts": 4008,
@@ -276,7 +270,8 @@
     "tests/tree-index-failure.test.ts": 221,
     "tests/uses-route.test.ts": 4385,
     "tests/vector-store.test.ts": 59,
-    "tests/warm-publication.test.ts": 587
+    "tests/warm-publication.test.ts": 587,
+    "tests/frozen-leads.test.ts": 8347
   },
   "version": 1
 }

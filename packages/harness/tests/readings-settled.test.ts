@@ -328,10 +328,6 @@ const expectPublishable = (batch: SettledBatch) => {
 // Reason: this value is another lane's input; a wrong field is silent until a review is published.
 test("a settled batch of a mixed range passes every check the publisher makes and every field rule of the contract", () => {
   const all = group("m1", [...KEPT]);
-  // The kept finding is a risk about tests: helper is already hard to validate, so its move changes
-  // no cell (14.28) and the lanes below are the read sections' own. (A kept defect would make helper
-  // request changes, which under lane rule 5 moves both axes and puts it with count in one
-  // human-required unit: the kept-finding test covers that, 14.34.)
   const { out } = build({
     groups: [all],
   });

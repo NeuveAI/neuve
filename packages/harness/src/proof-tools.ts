@@ -231,9 +231,3 @@ export const proofTool = (options: ProofToolsOptions): ToolSpec<unknown> =>
         Effect.catch((error) => Effect.succeed(failed(error))),
       ),
   });
-
-/** Both readers, for a stage's toolkit. */
-export const proofReaders = (options: ProofToolsOptions) => [
-  proofsTool(options),
-  proofTool(options),
-];

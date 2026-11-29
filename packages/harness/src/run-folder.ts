@@ -8,11 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { PrivateInspection } from "./pi/capture/private-inspection.ts";
-import {
-  credentialGuards,
-  openManagedCredentialInspection,
-  privateInspectionDirectory,
-} from "./pi/capture/safety.ts";
+import { privateInspectionDirectory } from "./pi/capture/safety.ts";
 import {
   BACKGROUND_CONTEXT,
   withAbortSignal,
@@ -306,8 +302,6 @@ export const exportOnClose =
         input.mode,
       );
     });
-
-export type ExportOnClose = ReturnType<typeof exportOnClose>;
 
 /**
  * Captures a closed run's pi state into a restricted raw capture (record 0004): pi's database,

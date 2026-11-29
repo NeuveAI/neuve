@@ -11,7 +11,6 @@ import {
   sdkInvocationTracker,
 } from "../capture/retained-context.ts";
 import { rememberEphemeralCredentials } from "../capture/safety.ts";
-import { randomUUID } from "node:crypto";
 import {
   eventEvidence,
   refusalEvidence,

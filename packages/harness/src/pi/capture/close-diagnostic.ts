@@ -1,10 +1,7 @@
 import { UsageCounter } from "./inspection-protocol.ts";
 import { z } from "zod";
-import {
-  CloseInventory,
-  MAX_CLOSE_MS,
-  NO_PROGRESS_REASON,
-} from "./watchdog.ts";
+import { CloseInventory, MAX_CLOSE_MS } from "./watchdog.ts";
+import { PublicRefusal } from "@neuve/records-schema";
 
 const Count = z.int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const Counter = z.enum([
@@ -25,7 +22,6 @@ export {
   CloseReasons,
   PublicRefusal,
 } from "@neuve/records-schema";
-import { PublicRefusal } from "@neuve/records-schema";
 export const InspectionProgress = z.strictObject({
   sources: Count,
   workers: Count.min(1).max(4),

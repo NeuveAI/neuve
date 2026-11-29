@@ -326,9 +326,6 @@ export const maskJsonText = (
   };
 };
 
-export const isJsonMediaType = (mediaType: string) =>
-  /^application\/(?:[\w.-]+\+)?json(?:;.*)?$/i.test(mediaType.trim());
-
 export type MaskedArtifact =
   | { readonly _tag: "Masked"; readonly bytes: Uint8Array }
   | { readonly _tag: "Unmaskable"; readonly bytes: Uint8Array }

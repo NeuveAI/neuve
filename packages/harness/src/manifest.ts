@@ -100,14 +100,13 @@ const Allowance = {
 
 /**
  * What the review's front path reads with the range manifest, beside the range and the recipes:
- * the allowance's terms and the BM25 parameters the agents' `search` tool ranks with.
+ * the allowance's terms and the BM25 parameters keyed with it.
  */
 export const FrontSettings = z.strictObject({
   ...Allowance,
   /**
-   * The `search` tool's BM25 (lookups.ts): the leads retriever's own when it is BM25, a frozen
-   * candidate's fallback, else the default. It is the one part of the leads setting an agent
-   * reads, so it is keyed here, through the manifest, and nothing else of it is.
+   * BM25's parameters: the leads retriever's own when it is BM25, a frozen candidate's fallback,
+   * else the default. Keyed here, through the manifest, and nothing else of the leads setting is.
    */
   search: Bm25Config,
 });
@@ -131,7 +130,7 @@ export const ManifestSettings = z.strictObject({
 });
 export type ManifestSettings = z.infer<typeof ManifestSettings>;
 
-/** The BM25 the `search` tool ranks with for a leads retriever. */
+/** The BM25 parameters a leads retriever keys the manifest with (`FrontSettings.search`). */
 export const searchRetriever = (leads: RetrieverConfig): Bm25Config =>
   leads.id === "bm25"
     ? leads
@@ -192,20 +191,6 @@ export const ManifestHunk = z.strictObject({
   }),
 });
 export type ManifestHunk = z.infer<typeof ManifestHunk>;
-
-/**
- * The side a hunk is anchored on: a text hunk's changed side (old for a hunk that only deletes), and
- * for a hunk with no text lines (a binary or empty file, a mode change) the side its unit owns the
- * whole file on, new unless the file is deleted. Never the old side of an added file.
- */
-export const hunkSide = (hunk: ManifestHunk): "old" | "new" =>
-  hunk.kind === "text"
-    ? hunk.added === 0
-      ? "old"
-      : "new"
-    : hunk.status === "deleted"
-      ? "old"
-      : "new";
 
 export const RangeManifest = z.strictObject({
   range: z.strictObject({

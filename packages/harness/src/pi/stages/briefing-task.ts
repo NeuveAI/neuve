@@ -1,7 +1,6 @@
 import { copyJson, type Context } from "@earendil-works/chord";
 import {
   type Task,
-  type TaskId,
   type TaskOutcome,
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
@@ -887,8 +886,5 @@ export const briefingTask = (
 };
 
 export type BriefingTask = ReturnType<typeof briefingTask>;
-
-/** A briefing task's ID, as `create` holds it. */
-export type BriefingTaskId = TaskId<BriefingTaskResult>;
 
 export { BriefingStored };

@@ -1,23 +1,12 @@
 import { withFileLock } from "@neuve/records-core/file-lock";
 import { randomUUID } from "node:crypto";
 import { safeRead } from "@neuve/records-schema";
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  rmSync,
-} from "node:fs";
+import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Duration, Effect } from "effect";
 import { z } from "zod";
 import type { SourcePin } from "@neuve/records-schema";
-import {
-  STORE_DIRECTORY_MODE,
-  STORE_FILE_MODE,
-  canonicalJson,
-  type StoreLocation,
-} from "@neuve/records-core";
+import { STORE_FILE_MODE, type StoreLocation } from "@neuve/records-core";
 import { fetchingServers, type Integrations } from "./integrations.ts";
 import { McpClients } from "./mcp-client.ts";
 import {
@@ -629,12 +618,6 @@ export const pinsOf = (
       },
     ];
   });
-
-/** The checks' outcome as one fingerprint, for the code stage that sets proof states. */
-export const checksFingerprint = (pins: ReadonlyArray<SourcePin>) =>
-  canonicalJson(
-    pins.map((pin) => [pin.source, pin.sha256, pin.status]) as never,
-  );
 
 /**
  * What moved since the sources were read, in the reader's words (the plain-text rule): a ticket that

@@ -6,7 +6,7 @@
 // collector decides every planned section by the deciding code, forms units from settled sections
 // only, and writes run-log rows that carry no model text.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -80,13 +80,6 @@ import {
 import { renderReading } from "../src/readings/reading.ts";
 import { EVIDENCE_RECIPE } from "../src/readings/evidence.ts";
 import {
-  decisionsIn,
-  finderSections,
-  replayDecision,
-  replayRun,
-  runLogsOf,
-} from "../src/readings/replay-hold.ts";
-import {
   AssessStored,
   LaneReviewStored,
   assessStep,
@@ -106,14 +99,6 @@ const RANGE = {
   baseOid: "1".repeat(40),
   headOid: "2".repeat(40),
 };
-
-/**
- * The run key of `defaultConfig()` over `RANGE` on this branch's base, before the probe existed
- * (computed there): a run without the setting must keep it.
- */
-const BASE_RUN_KEY =
-  // Re-pinned (round 25): the pipeline version moved from 11 to 12.
-  "eb644e039b6bd267141e4fac4fd924486e3867fc70fdc0a37ce2a046631c5419";
 
 /** Where every world stores the Frame its readings are collected with: one key for all. */
 const FRAME_SPEC: Computations.ComputationSpec = {
@@ -1112,7 +1097,7 @@ test("collect decides every planned section as the deciding code does, forms uni
   for (const entry of sections)
     for (const text of strings(entry["entry"]))
       expect(text).toMatch(
-        /^(|low|high|easy|hard|missing|shallow|solid|agentic|human-suggested|human-required|static-automation|complexity|ease-of-validation|model|relations-unavailable|structure-unavailable|lockfile|declared-generated|failed|not-reached|too-large|unreadable|refused|unsure|unconfirmed|disagreed|removal|kept-finding|confirmed-request-changes|toward-human|[a-z-]+\.\d+|f\.[0-9a-f]{64}|[0-9a-f]{64}|[^\s]+:(new|old):\d+-\d+|[0-9A-HJKMNP-TV-Z]{26})$/,
+        /^(|low|high|easy|hard|missing|shallow|solid|agentic|human-suggested|human-required|static-automation|complexity|ease-of-validation|model|relations-unavailable|structure-unavailable|lockfile|declared-generated|failed|not-reached|too-large|unreadable|refused|unsure|unconfirmed|disagreed|removal|confirmed-request-changes|toward-human|[a-z-]+\.\d+|f\.[0-9a-f]{64}|[0-9a-f]{64}|[^\s]+:(new|old):\d+-\d+|[0-9A-HJKMNP-TV-Z]{26})$/,
       );
 
   // Reason (round 2g): "time to the first settled batch" is computed from these. A settled batch
@@ -2168,99 +2153,6 @@ const liftShaped = async (name: string) => {
   await harness.close(context);
   return { run, plan, A, keys, manifestKey, evidenceKey, sources };
 };
-
-test("the hold's replay reads a stored review and gives each section's published lane, the same lane recomputed, and the lane with the relations gap held where its evidence was shown", async () => {
-  const { run, keys, manifestKey } = await liftShaped("replay-hold");
-  // The run log as the review writes it, under the store's run logs.
-  const logs = join(run.ctx.location.directory, "run-logs");
-  mkdirSync(logs, { recursive: true });
-  writeFileSync(
-    join(logs, `${run.ctx.runId}.jsonl`),
-    [
-      { type: "run.started", runId: run.ctx.runId, runKey: run.ctx.runKey },
-      ...run.rows,
-    ]
-      .map((row) => JSON.stringify(row))
-      .join("\n") + "\n",
-  );
-  const [selected] = runLogsOf(logs, { run: run.ctx.runId });
-  expect(runLogsOf(logs, { cycle: run.ctx.runKey })).toEqual([selected!]);
-  const replayed = replayRun({
-    database: run.ctx.location.database,
-    directory: run.ctx.location.directory,
-    runLog: selected!.path,
-    manifestKey,
-  })!;
-  const decision = run.rows.find((row) => row.type === "readings.decision")!;
-  expect(replayed.decision).toBe(String(decision["key"]));
-  const sectionRows = run.rows.filter(
-    (row) =>
-      row.type === "reading.section" && row["decision"] === decision["key"],
-  );
-  // One replayed section per stored one; the recomputed lane is the published one everywhere.
-  expect(replayed.sections.map((s) => s.key).sort()).toEqual(
-    sectionRows.map((row) => String(row["section"])).sort(),
-  );
-  for (const section of replayed.sections) {
-    const row = sectionRows.find((r) => r["section"] === section.key)!;
-    const published =
-      (row["lane"] as { applied: string } | null)?.applied ?? null;
-    expect([section.key, section.published]).toEqual([section.key, published]);
-    // The product is lane rule 5: its columns recompute the published lane from the stored moves,
-    // which a rule 5 decision holds, the verdict's among them (14.34).
-    if (section.published !== null)
-      expect([
-        section.key,
-        section.confirmedLift,
-        section.confirmedHold,
-      ]).toEqual([section.key, published, published]);
-    // Rule 4's columns differ only where a confirmed request for changes moved the section.
-    if (section.verdictMoves.length === 0)
-      expect([section.key, section.matrixLift, section.matrixHold]).toEqual([
-        section.key,
-        section.confirmedLift,
-        section.confirmedHold,
-      ]);
-    expect(section.movesFrom).toBe("stored");
-    expect(section.verdictMovesFrom).toBe("stored");
-  }
-  expect(replayed.notes).toEqual([]);
-  // The product holds the gap now (round 22): no row says `shown`, so the section the evidence shows
-  // whole is published with a person, and the hold changes nothing anywhere.
-  const lifted = replayed.sections.find((s) => s.key === keys[0])!;
-  expect(lifted).toMatchObject({
-    shown: false,
-    published: "human-suggested",
-    lift: "human-suggested",
-    hold: "human-suggested",
-    matrixLift: "human-suggested",
-    matrixHold: "human-suggested",
-    keptFinding: false,
-  });
-  for (const section of replayed.sections) {
-    expect(section.shown).toBe(false);
-    expect([section.key, section.hold]).toEqual([section.key, section.lift]);
-  }
-  // With no run log (a copied database), the shown sections derived from the entries give the same.
-  expect(decisionsIn(run.ctx.location.database).map((d) => d.key)).toEqual([
-    replayed.decision,
-  ]);
-  expect(
-    replayDecision({
-      database: run.ctx.location.database,
-      directory: run.ctx.location.directory,
-      decisionKey: replayed.decision,
-      manifestKey,
-    }),
-  ).toEqual(replayed.sections);
-  // A decision stored before the finding floor names its kept findings by their comments.
-  expect([
-    ...finderSections([
-      { units: [], comments: [[{ source: "finder", section: "s1" }]] },
-      { comments: [{ source: "lane-review", section: "s2" }] },
-    ]),
-  ]).toEqual(["s1"]);
-}, 60_000);
 
 // Reason (round 22, the hold): gates' decisive check lost plant 203 to the lift, which took a low,
 // easy, approved section with a trusted caller row and no kept finding to an agent. Held, it stays

@@ -1083,8 +1083,7 @@ export interface DecidedSection {
 
 /**
  * The lines a section adds, as the lane rule's public-surface raise reads them: its owned new-side
- * ranges, at its first hunk's new path, through `addedLines` over its own hunks. One function, so a
- * replay of the lane (`readings/replay-hold.ts`) reads the same lines the decision read.
+ * ranges, at its first hunk's new path, through `addedLines` over its own hunks.
  */
 export const sectionAdded = (
   section: Pick<PlannedSection, "hunkIds" | "path" | "owned">,
@@ -1122,11 +1121,6 @@ export const decideSections = (input: {
     readonly path: string;
     readonly reason: ExcludedReason;
   }>;
-  /**
-   * The read sections, by identity key, whose relation evidence both readings were shown whole
-   * (`readings/evidence.ts`, `shown`). Every other section keeps code's relations gap.
-   */
-  readonly relations?: ReadonlySet<string> | undefined;
   /**
    * Why a read section keeps code's relations gap, by identity key, where the words differ from
    * today's (`relationsGapCause`): the head's callers were still being computed when it was read,
@@ -1170,11 +1164,6 @@ export const decideSections = (input: {
         path: section.path,
         declared: section.declared,
         boundaries: section.boundaries,
-        // Only a read section whose evidence both readings were shown whole; never an unread one.
-        relations:
-          excluded === undefined &&
-          section.cause === undefined &&
-          input.relations?.has(section.key) === true,
         ...(input.relationsGaps?.has(section.key) === true
           ? { relationsGap: input.relationsGaps.get(section.key) }
           : {}),
@@ -1185,7 +1174,6 @@ export const decideSections = (input: {
           removesPublicName: false,
           effects: [],
         },
-        moves: [],
         facts: {
           kind: section.kind,
           declared: section.declared,

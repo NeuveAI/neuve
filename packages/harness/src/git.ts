@@ -556,37 +556,7 @@ export interface ChangedFile {
   readonly deleted: number | null;
 }
 
-/** The files a range changes, from `git diff --numstat` between the two OIDs. */
-export const changedFiles = (repository: string, base: string, head: string) =>
-  Effect.map(
-    git(repository, ["diff", "--numstat", "-z", "--no-renames", base, head]),
-    (out): ReadonlyArray<ChangedFile> =>
-      out
-        .split("\0")
-        .filter((entry) => entry !== "")
-        .map((entry) => {
-          const [added = "-", deleted = "-", ...rest] = entry.split("\t");
-          return {
-            path: rest.join("\t"),
-            added: added === "-" ? null : Number(added),
-            deleted: deleted === "-" ? null : Number(deleted),
-          };
-        }),
-  );
-
-/** One file's diff between the OIDs. */
-export const fileDiff = (
-  repository: string,
-  base: string,
-  head: string,
-  path: string,
-) => git(repository, ["diff", "--no-renames", base, head, "--", path]);
-
-/** A file's text at a revision, read from the blob. */
-export const showBlob = (repository: string, revision: string, path: string) =>
-  git(repository, ["show", `${revision}:${path}`]);
-
-export interface FindLog {
+export interface RangeLog {
   readonly commits: ReadonlyArray<import("./git-objects.ts").CommitText>;
   readonly files: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly mergeFiles?: ReadonlyMap<string, ReadonlyArray<string>>;
@@ -611,10 +581,10 @@ export const rangeCommitFiles = (
       "--format=%x00%H%x00%P%x00%s%x00%B%x00",
       `${base}..${head}`,
     ]),
-    (out): FindLog => {
+    (out): RangeLog => {
       const files = new Map<string, ReadonlyArray<string>>();
       const mergeFiles = new Map<string, ReadonlyArray<string>>();
-      const commits: Array<FindLog["commits"][number]> = [];
+      const commits: Array<RangeLog["commits"][number]> = [];
       const fields = out.split("\0");
       let oid: string | undefined;
       let paths: string[] = [];
@@ -643,26 +613,3 @@ export const rangeCommitFiles = (
       return { commits, files, mergeFiles };
     },
   );
-
-// Bound titles before any pattern scans repository-controlled text; preserve code points.
-export const capCommitTitle = (title: string) =>
-  [...title.slice(0, 400)].slice(0, 200).join("");
-
-// Decision 12.49: identity trailers and email-bearing lines do not reach Find.
-export const reviewMessage = (message: string) => {
-  const lines = message.split(/\r?\n/);
-  const kept = lines.filter(
-    (line) =>
-      !/^\s*[\w-]+-by\s*:/i.test(line) &&
-      // Only try at the start of a local-part run, so a failed run is scanned once.
-      !/(?<![\p{L}\p{N}.+_-])[\p{L}\p{N}.+_-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}-])/u.test(
-        line,
-      ),
-  );
-  return [
-    ...kept,
-    ...(kept.length < lines.length
-      ? ["[Identity trailers and email-bearing lines omitted.]"]
-      : []),
-  ].join("\n");
-};

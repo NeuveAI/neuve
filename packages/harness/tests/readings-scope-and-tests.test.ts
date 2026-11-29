@@ -910,10 +910,10 @@ test("on, Assess's testedBy citing a shown test row is accepted, one citing any 
   for (const [at, judged] of withTests.entries()) {
     const other = withoutTests[at]!;
     for (const review of ["approve", "unsure"] as const)
-      for (const relations of [true, false]) {
+      for (const declared of ["test", null] as const) {
         const decide = (judgement: typeof judged.judgement) =>
           decideSection({
-            ...inputFor({ review, relations }),
+            ...inputFor({ review, declared }),
             assess: { judged: true, judgement },
           });
         const a = decide(judged.judgement);

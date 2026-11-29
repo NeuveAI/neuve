@@ -6,17 +6,6 @@ import { createHash } from "node:crypto";
  * catalogue probe also reads the pure error-body parser here.
  */
 
-/** Raw usage as the Responses API reports it, read by route.ts for telemetry and cost. */
-export interface RawOpenAiUsage {
-  readonly input_tokens?: number;
-  readonly input_tokens_details?: {
-    readonly cached_tokens?: number;
-    readonly cache_write_tokens?: number;
-  };
-  readonly output_tokens?: number;
-  readonly output_tokens_details?: { readonly reasoning_tokens?: number };
-}
-
 /** The single namespace the harness's function tools are grouped in. */
 export const TOOL_NAMESPACE = "neuve";
 
