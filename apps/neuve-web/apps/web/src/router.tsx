@@ -37,9 +37,8 @@ import { routeTree } from "./routeTree.gen"
 
 /** Depth of a page: overview 0, a review unit 1, a commit's lineage 2. */
 function depth(pathname: string): number {
-  const path = pathname.replace(/^\/mock(?=\/|$)/, "") || "/"
-  if (path.startsWith("/changes/")) return 2
-  if (path.startsWith("/review/")) return 1
+  if (pathname.startsWith("/changes/")) return 2
+  if (pathname.startsWith("/review/")) return 1
   return 0
 }
 

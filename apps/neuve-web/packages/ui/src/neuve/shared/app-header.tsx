@@ -32,7 +32,7 @@ import type {
 
 /**
  * Live status of the records feed, provided by the host (the app's live
- * routes). Absent in mock pages and stories that don't set it: no indicator.
+ * routes). Absent in stories that don't set it: no indicator.
  *
  *   connecting    first snapshot not confirmed yet: nothing shown
  *   live          the event stream is open ("● Live")

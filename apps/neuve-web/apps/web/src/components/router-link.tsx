@@ -1,19 +1,11 @@
 import { Link } from "@tanstack/react-router"
 
-import { useNeuveMode } from "@workspace/ui/neuve/shared/nav-link"
 import type { NeuveLinkProps } from "@workspace/ui/neuve/shared/nav-link"
 
-/**
- * Adapts UI-package destinations onto typed TanStack Router links, inside
- * the current mode: pages under `/mock` link to `/mock` pages, real pages to
- * real pages.
- */
+/** Adapts UI-package destinations onto typed TanStack Router links. */
 export function RouterLink({ destination, ...props }: NeuveLinkProps) {
-  const mock = useNeuveMode() === "mock"
   switch (destination.to) {
     case "reviews":
-      // The mock pages have no Reviews page: their home is the mock batch.
-      if (mock) return <Link to="/mock" hash={destination.section} {...props} />
       return (
         <Link
           to="/"
@@ -36,7 +28,7 @@ export function RouterLink({ destination, ...props }: NeuveLinkProps) {
         />
       )
     case "overview":
-      if (!mock && destination.batchId)
+      if (destination.batchId)
         return (
           <Link
             to="/batch/$batchId"
@@ -45,32 +37,22 @@ export function RouterLink({ destination, ...props }: NeuveLinkProps) {
             {...props}
           />
         )
-      return (
-        <Link to={mock ? "/mock" : "/"} hash={destination.section} {...props} />
-      )
+      return <Link to="/" hash={destination.section} {...props} />
     case "changes":
-      if (!mock)
-        return (
-          <Link
-            to="/changes/$commit"
-            params={{ commit: destination.commit }}
-            search={{ fromRevisionId: destination.fromRevisionId }}
-            {...props}
-          />
-        )
       return (
         <Link
-          to="/mock/changes/$commit"
+          to="/changes/$commit"
           params={{ commit: destination.commit }}
+          search={{ fromRevisionId: destination.fromRevisionId }}
           {...props}
         />
       )
     case "settings":
-      return <Link to={mock ? "/mock/settings" : "/settings"} {...props} />
+      return <Link to="/settings" {...props} />
     case "unit":
       return (
         <Link
-          to={mock ? "/mock/review/$unitId" : "/review/$unitId"}
+          to="/review/$unitId"
           params={{ unitId: destination.unitId }}
           {...props}
         />

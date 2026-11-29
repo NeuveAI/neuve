@@ -5,7 +5,7 @@
  * TypeScript unit whose ticket (SHR-212) has a scope but no "Done when"
  * (the Scope card on Verdicts.dc.html, round 4.2).
  *
- * The units join the mock batch in review-batch.fixtures.ts, which assembles
+ * The units join the sample batch in review-batch.fixtures.ts, which assembles
  * its desk (this module imports nothing from there, so the two never form an
  * import cycle). The payload's language is data the provider declared; no
  * component derives it from the file path.

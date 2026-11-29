@@ -88,7 +88,7 @@ test("the review app's API, server functions and other pages are never saved or 
     "/_serverFn/abc",
     `${base}/settings`,
     `${base}/workspace`,
-    `${base}/mock/review/revoke-cuts-off-open-sessions`,
+    `${base}/other/review/revoke-cuts-off-open-sessions`,
     `${base}/`,
     `${base}/batch`,
     `${base}/batch/`,

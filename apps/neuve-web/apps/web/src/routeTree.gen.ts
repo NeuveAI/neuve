@@ -10,29 +10,19 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as MockRouteRouteImport } from './routes/mock/route'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as BatchBatchIdRouteImport } from './routes/batch/$batchId'
 import { Route as ChangesCommitRouteImport } from './routes/changes/$commit'
-import { Route as MockIndexRouteImport } from './routes/mock/index'
-import { Route as MockSettingsRouteImport } from './routes/mock/settings'
 import { Route as ReviewUnitIdRouteImport } from './routes/review/$unitId'
 import { Route as CyclesCycleIndexRouteImport } from './routes/cycles/$cycle/index'
 import { Route as CyclesCycleDeskRouteImport } from './routes/cycles/$cycle/desk'
-import { Route as MockChangesCommitRouteImport } from './routes/mock/changes/$commit'
-import { Route as MockReviewUnitIdRouteImport } from './routes/mock/review/$unitId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const MockRouteRoute = MockRouteRouteImport.update({
-  id: '/mock',
-  path: '/mock',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -65,16 +55,6 @@ const ChangesCommitRoute = ChangesCommitRouteImport.update({
   path: '/changes/$commit',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MockIndexRoute = MockIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => MockRouteRoute,
-} as any)
-const MockSettingsRoute = MockSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => MockRouteRoute,
-} as any)
 const ReviewUnitIdRoute = ReviewUnitIdRouteImport.update({
   id: '/review/$unitId',
   path: '/review/$unitId',
@@ -90,32 +70,17 @@ const CyclesCycleDeskRoute = CyclesCycleDeskRouteImport.update({
   path: '/cycles/$cycle/desk',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MockChangesCommitRoute = MockChangesCommitRouteImport.update({
-  id: '/changes/$commit',
-  path: '/changes/$commit',
-  getParentRoute: () => MockRouteRoute,
-} as any)
-const MockReviewUnitIdRoute = MockReviewUnitIdRouteImport.update({
-  id: '/review/$unitId',
-  path: '/review/$unitId',
-  getParentRoute: () => MockRouteRoute,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/mock': typeof MockRouteRouteWithChildren
   '/settings': typeof SettingsRoute
   '/workspace': typeof WorkspaceRoute
   '/api/events': typeof ApiEventsRoute
   '/api/health': typeof ApiHealthRoute
   '/batch/$batchId': typeof BatchBatchIdRoute
   '/changes/$commit': typeof ChangesCommitRoute
-  '/mock/settings': typeof MockSettingsRoute
   '/review/$unitId': typeof ReviewUnitIdRoute
-  '/mock/': typeof MockIndexRoute
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
-  '/mock/changes/$commit': typeof MockChangesCommitRoute
-  '/mock/review/$unitId': typeof MockReviewUnitIdRoute
   '/cycles/$cycle/': typeof CyclesCycleIndexRoute
 }
 export interface FileRoutesByTo {
@@ -126,49 +91,35 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/batch/$batchId': typeof BatchBatchIdRoute
   '/changes/$commit': typeof ChangesCommitRoute
-  '/mock/settings': typeof MockSettingsRoute
   '/review/$unitId': typeof ReviewUnitIdRoute
-  '/mock': typeof MockIndexRoute
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
-  '/mock/changes/$commit': typeof MockChangesCommitRoute
-  '/mock/review/$unitId': typeof MockReviewUnitIdRoute
   '/cycles/$cycle': typeof CyclesCycleIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/mock': typeof MockRouteRouteWithChildren
   '/settings': typeof SettingsRoute
   '/workspace': typeof WorkspaceRoute
   '/api/events': typeof ApiEventsRoute
   '/api/health': typeof ApiHealthRoute
   '/batch/$batchId': typeof BatchBatchIdRoute
   '/changes/$commit': typeof ChangesCommitRoute
-  '/mock/settings': typeof MockSettingsRoute
   '/review/$unitId': typeof ReviewUnitIdRoute
-  '/mock/': typeof MockIndexRoute
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
-  '/mock/changes/$commit': typeof MockChangesCommitRoute
-  '/mock/review/$unitId': typeof MockReviewUnitIdRoute
   '/cycles/$cycle/': typeof CyclesCycleIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/mock'
     | '/settings'
     | '/workspace'
     | '/api/events'
     | '/api/health'
     | '/batch/$batchId'
     | '/changes/$commit'
-    | '/mock/settings'
     | '/review/$unitId'
-    | '/mock/'
     | '/cycles/$cycle/desk'
-    | '/mock/changes/$commit'
-    | '/mock/review/$unitId'
     | '/cycles/$cycle/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -179,35 +130,25 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/batch/$batchId'
     | '/changes/$commit'
-    | '/mock/settings'
     | '/review/$unitId'
-    | '/mock'
     | '/cycles/$cycle/desk'
-    | '/mock/changes/$commit'
-    | '/mock/review/$unitId'
     | '/cycles/$cycle'
   id:
     | '__root__'
     | '/'
-    | '/mock'
     | '/settings'
     | '/workspace'
     | '/api/events'
     | '/api/health'
     | '/batch/$batchId'
     | '/changes/$commit'
-    | '/mock/settings'
     | '/review/$unitId'
-    | '/mock/'
     | '/cycles/$cycle/desk'
-    | '/mock/changes/$commit'
-    | '/mock/review/$unitId'
     | '/cycles/$cycle/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  MockRouteRoute: typeof MockRouteRouteWithChildren
   SettingsRoute: typeof SettingsRoute
   WorkspaceRoute: typeof WorkspaceRoute
   ApiEventsRoute: typeof ApiEventsRoute
@@ -226,13 +167,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/mock': {
-      id: '/mock'
-      path: '/mock'
-      fullPath: '/mock'
-      preLoaderRoute: typeof MockRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -277,20 +211,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChangesCommitRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/mock/': {
-      id: '/mock/'
-      path: '/'
-      fullPath: '/mock/'
-      preLoaderRoute: typeof MockIndexRouteImport
-      parentRoute: typeof MockRouteRoute
-    }
-    '/mock/settings': {
-      id: '/mock/settings'
-      path: '/settings'
-      fullPath: '/mock/settings'
-      preLoaderRoute: typeof MockSettingsRouteImport
-      parentRoute: typeof MockRouteRoute
-    }
     '/review/$unitId': {
       id: '/review/$unitId'
       path: '/review/$unitId'
@@ -312,44 +232,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CyclesCycleDeskRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/mock/changes/$commit': {
-      id: '/mock/changes/$commit'
-      path: '/changes/$commit'
-      fullPath: '/mock/changes/$commit'
-      preLoaderRoute: typeof MockChangesCommitRouteImport
-      parentRoute: typeof MockRouteRoute
-    }
-    '/mock/review/$unitId': {
-      id: '/mock/review/$unitId'
-      path: '/review/$unitId'
-      fullPath: '/mock/review/$unitId'
-      preLoaderRoute: typeof MockReviewUnitIdRouteImport
-      parentRoute: typeof MockRouteRoute
-    }
   }
 }
 
-interface MockRouteRouteChildren {
-  MockSettingsRoute: typeof MockSettingsRoute
-  MockIndexRoute: typeof MockIndexRoute
-  MockChangesCommitRoute: typeof MockChangesCommitRoute
-  MockReviewUnitIdRoute: typeof MockReviewUnitIdRoute
-}
-
-const MockRouteRouteChildren: MockRouteRouteChildren = {
-  MockSettingsRoute: MockSettingsRoute,
-  MockIndexRoute: MockIndexRoute,
-  MockChangesCommitRoute: MockChangesCommitRoute,
-  MockReviewUnitIdRoute: MockReviewUnitIdRoute,
-}
-
-const MockRouteRouteWithChildren = MockRouteRoute._addFileChildren(
-  MockRouteRouteChildren,
-)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  MockRouteRoute: MockRouteRouteWithChildren,
   SettingsRoute: SettingsRoute,
   WorkspaceRoute: WorkspaceRoute,
   ApiEventsRoute: ApiEventsRoute,

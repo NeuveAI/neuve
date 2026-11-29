@@ -11,8 +11,8 @@ import type {
  * through it: one before the unit's first run (that stretch opens upward),
  * two a single unchanged line apart, one removal-only, three after its last
  * run. Built from a retained patch, as live data is. A module of its own so
- * both the owned-ranges fixtures and the /mock desk (review-batch) can build
- * it for their unit without importing each other.
+ * both the owned-ranges fixtures and the review-batch desk can build it for
+ * their unit without importing each other.
  */
 
 /** One of the six other units, in the order the changes below name them. */

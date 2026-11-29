@@ -994,7 +994,7 @@ export interface ReviewDeskData {
   /**
    * The reader's feedback on this unit (vocabulary: Feedback): what
    * each control answers on and the reader's current answer there. Absent
-   * where Records can't take feedback (the `/mock` pages).
+   * where Records can't take feedback.
    */
   feedback?: DeskFeedback
   /**
@@ -1385,8 +1385,8 @@ export interface BatchOverviewData {
 }
 
 /*
- * What a page's loader returns. The real routes and the `/mock` routes
- * return the same shapes, so the screens never depend on the source.
+ * What a page's loader returns. Routes and stories pass the same shapes, so
+ * the screens never depend on the source.
  */
 
 export type BatchOverviewLoad =

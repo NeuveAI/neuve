@@ -31,9 +31,8 @@ test("error detail: named errors keep their name", () => {
   expect(errorDetail({ message: "x" })).toBeUndefined()
 })
 
-test("desk path: unit ids from live and mock desks", () => {
+test("desk path: unit ids from desk paths", () => {
   expect(deskUnitFromPath("/review/abc-1")).toBe("abc-1")
-  expect(deskUnitFromPath("/mock/review/abc-1")).toBe("abc-1")
   expect(deskUnitFromPath("/review/a%20b")).toBe("a b")
   expect(deskUnitFromPath("/review/%E0%A4%A")).toBeNull()
   expect(deskUnitFromPath("/")).toBeNull()

@@ -26,7 +26,6 @@ import {
   startPreviewFixture,
   startRefusedFixture,
 } from "@workspace/ui/fixtures/review-start.fixtures"
-import { NeuveModeProvider } from "@workspace/ui/neuve/shared/nav-link"
 import {
   NoBatchEmpty,
   NoDecisionEmpty,
@@ -350,20 +349,6 @@ export const DeskNoDecision: Story = {
   },
 }
 
-/** (a) under `/mock`: the same action stays in the mock pages. */
-export const DeskNoDecisionMockMode: Story = {
-  render: () => (
-    <NeuveModeProvider mode="mock">
-      <NoDecisionEmpty batch={deskBatchContextFixture} />
-    </NeuveModeProvider>
-  ),
-  play: async ({ canvas }) => {
-    await expect(
-      canvas.getByRole("link", { name: /Open other review lanes/ })
-    ).toHaveAttribute("href", "/mock#lanes")
-  },
-}
-
 /** (b) The unit isn't in this revision → batch overview. */
 export const DeskUnknownUnit: Story = {
   render: () => (
@@ -454,9 +439,8 @@ export const OverviewEmptyFailed: Story = {
 }
 
 /**
- * Mock flow (as `/mock?state=empty` wires it): the handler takes ~800ms,
- * then the app navigates to the sample batch. The play presses the button,
- * sees "Starting…", and waits for the handler to finish.
+ * A handler that takes ~800ms: the play presses the button, sees "Starting…",
+ * and waits for the handler to finish.
  */
 export const OverviewEmptyMockFlow: Story = {
   render: () => (

@@ -3,7 +3,7 @@ import { useSetAtom } from "jotai"
 import { cn } from "@workspace/ui/lib/utils"
 import {
   useFeedbackSetting,
-  useFeedbackSettingAtom,
+  feedbackSettingAtom,
 } from "@workspace/ui/neuve/review-desk/feedback/atoms"
 
 /**
@@ -13,7 +13,7 @@ import {
  */
 export function FeedbackSection() {
   const { enabled } = useFeedbackSetting()
-  const setSetting = useSetAtom(useFeedbackSettingAtom())
+  const setSetting = useSetAtom(feedbackSettingAtom)
   return (
     <section
       id="feedback"

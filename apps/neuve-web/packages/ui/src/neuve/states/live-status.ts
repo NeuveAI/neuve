@@ -45,7 +45,7 @@ export const sameMark = (left: LiveMark | null, right: LiveMark | null) =>
   left.sequence === right.sequence &&
   left.jobs === right.jobs
 
-/** The stream's status; null where nothing listens (mock pages, stories). */
+/** The stream's status; null where nothing listens (stories). */
 export const liveStatusAtom = atom<LiveStatus | null>(null)
 
 /** The newest mark the stream sent. */

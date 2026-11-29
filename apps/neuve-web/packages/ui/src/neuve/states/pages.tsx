@@ -26,8 +26,7 @@ import type {
 
 /*
  * Route pages: a loader result in, the screen or its empty state out. The
- * app's routes render these; a BFF loader can replace the fixture loaders
- * without touching them.
+ * app's routes and the stories render these.
  */
 
 export function BatchOverviewPage({

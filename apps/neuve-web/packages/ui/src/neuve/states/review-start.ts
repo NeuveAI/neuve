@@ -2,7 +2,7 @@
  * "Start a review" on the empty batch overview: what the host
  * loads before the reader presses it, and the running state it shows while
  * the requested review works. The BFF fills these from git and Records; the
- * mock pages and stories pass fixtures.
+ * stories pass fixtures.
  */
 
 /**

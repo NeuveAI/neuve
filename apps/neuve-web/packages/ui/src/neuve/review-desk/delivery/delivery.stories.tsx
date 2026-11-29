@@ -141,7 +141,7 @@ const lateSettingsAtom = atomWithStorage(
 )
 
 export const SettingResolvesAfterMount: Story = {
-  // Like the /mock setting: storage says Go is Guided, read on mount.
+  // Storage says Go is Guided, read on mount.
   loaders: [
     () => {
       try {
