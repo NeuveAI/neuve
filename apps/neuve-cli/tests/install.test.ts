@@ -176,7 +176,7 @@ describe("local CLI installation", () => {
     expect(await Bun.file(layout.graph).exists()).toBe(false);
   });
 
-  // Why (8.19): during the pi transition the installed copy may be a newer build whose stores need
+  // Why: the installed copy may be a newer build whose stores need
   // it; main's install must never replace it with an older one, and offers no override.
   test("never replaces a copy that records a newer Records schema or writer", async () => {
     const directory = await temporaryDirectory("neuve-cli-downgrade-");
@@ -240,7 +240,7 @@ describe("local CLI installation", () => {
   });
 });
 
-// Why: checking and installing are separate modes (12.24), and only an install that passes every
+// Why: checking and installing are separate modes, and only an install that passes every
 // guard may replace the shared copy that every hook and terminal runs. So each guard needs proof at
 // the script's boundary: check mode fails loudly instead of skipping, the dry run writes nothing,
 // a lane, a dirty tree, a copy git cannot place before HEAD, or a commit without a passing check
@@ -406,14 +406,13 @@ describe("install modes", () => {
 
     repo.git("checkout", "-q", "-b", "claude/lane");
     expect(await blocked(ancestor)).toBe(
-      "branch: claude/lane is not an integration branch (main, codex/pi-transition)",
+      "branch: claude/lane is not an integration branch (main)",
     );
-    repo.git("checkout", "-q", "-b", "codex/pi-transition");
-    const transition = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "-q", "main");
     await writeReceipt(repo.receipts, {
       version: 1,
-      commit: transition,
-      branch: "codex/pi-transition",
+      commit: repo.second,
+      branch: "main",
       at: "2026-11-01T10:00:00.000Z",
     });
     expect(await blocked(ancestor)).toBeUndefined();
@@ -444,7 +443,7 @@ describe("install modes", () => {
   });
 
   // Why: the dry run must refuse what the install would refuse; a file Neuve didn't install in
-  // the skill's share used to pass every guard and fail only the real install.
+  // the skill's share must fail the guards, not only the real install.
   test("the plan refuses a skill share holding a file Neuve didn't install", async () => {
     const prefix = join(
       await temporaryDirectory("neuve-cli-skills-"),

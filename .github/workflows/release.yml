@@ -201,8 +201,7 @@ jobs:
           pattern: neuve-*
           merge-multiple: true
           path: release-out
-      # The installer ships stamped with the release's version, as bun run release stamps it, so it
-      # installs its own release by default and release --from accepts the folder.
+      # The installer ships stamped with the release's version, so it installs its own release by default.
       - run: bun --no-env-file scripts/release/stamp.ts release-out
       - run: bun --no-env-file scripts/release/checksums.ts release-out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

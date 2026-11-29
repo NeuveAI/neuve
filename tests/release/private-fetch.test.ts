@@ -37,7 +37,7 @@ import {
   type Scratch,
   type TinyRelease,
 } from "./release-fixture.ts";
-import { stampInstaller } from "../../scripts/release/release.ts";
+import { stampInstaller } from "../../scripts/release/stamp.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
 
 const TOKEN = "ghp_fakeTokenForTheReleaseTests0123456789";
@@ -227,7 +227,7 @@ const expectNoToken = async (
   for (const request of seen) expect(request.url).not.toContain(token);
 };
 
-// The token route reads GitHub's answers with plutil, which only macOS has (NEU-375).
+// The token route reads GitHub's answers with plutil, which only macOS has.
 describe.skipIf(process.platform !== "darwin")("the token route", () => {
   // A user's ~/.curlrc can turn on verbose output or a trace file, which would hold the request
   // headers, the token among them. The installer's curl must not read it.

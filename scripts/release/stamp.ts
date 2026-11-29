@@ -1,9 +1,18 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
-import { stampInstaller } from "./release.ts";
 
 const root = resolve(import.meta.dir, "../..");
+
+/** The installer as a release ships it: it names its own release, so its help can give the tag. */
+export const stampInstaller = (script: string, version: string) => {
+  const line = "\nshipped_version=\n";
+  if (script.split(line).length !== 2)
+    throw new Error(
+      "scripts/install.sh has no single empty shipped_version= line to fill in.",
+    );
+  return script.replace(line, `\nshipped_version=${version}\n`);
+};
 
 /** The version inside one release archive, read from its `lib/neuve/release.json`. */
 const archiveVersion = async (archive: string, name: string) => {
@@ -22,8 +31,7 @@ const archiveVersion = async (archive: string, name: string) => {
 
 /**
  * Writes `<folder>/install.sh`: `scripts/install.sh` stamped with the version every release archive
- * in `<folder>` holds, as `bun run release` stamps it. A stamped installer installs its own release
- * by default, and `release --from` accepts only a folder whose installer names that version.
+ * in `<folder>` holds. A stamped installer installs its own release by default.
  */
 export const stampFolder = async (folder: string) => {
   const archives = (await readdir(folder))

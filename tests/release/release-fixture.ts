@@ -1,7 +1,7 @@
 // Shared by the release tests: tiny releases whose `neuve` is a shell script (so the installer's
 // transaction runs in milliseconds), scratch homes and prefixes, a recorder for every file a run
-// leaves behind, and a scratch checkout with a stub gh for the release command. Native archives are
-// covered by archive.test.ts.
+// leaves behind, and stub commands to put first on PATH. Native archives are covered by
+// archive.test.ts.
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -28,7 +28,7 @@ export const installer = join(root, "scripts/install.sh");
 export const TARGET = `${process.platform}-${process.arch}`;
 export const ASSET = `neuve-${TARGET}.tar.gz`;
 
-export const hash = async (path: string) =>
+const hash = async (path: string) =>
   createHash("sha256")
     .update(await readFile(path))
     .digest("hex");
@@ -351,115 +351,6 @@ export const stubs = async (scripts: Record<string, string>) => {
   for (const [name, body] of Object.entries(scripts))
     await writeFile(join(directory, name), body, { mode: 0o755 });
   return directory;
-};
-
-/** Every call the stub gh recorded: its working directory and each argument as it was given. */
-export const ghInvocations = async (
-  ghLog: string,
-): Promise<Array<{ cwd: string; args: Array<string> }>> => {
-  if (!(await Bun.file(ghLog).exists())) return [];
-  return (await readFile(ghLog, "utf8"))
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [cwd = "", ...args] = line.split("\x1f");
-      return { cwd, args };
-    });
-};
-
-/** git in a scratch repository, with no global or system configuration. */
-export const git = (cwd: string, ...args: Array<string>) => {
-  const result = Bun.spawnSync(["git", ...args], {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (result.exitCode !== 0)
-    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
-  return result.stdout.toString().trim();
-};
-
-export interface Checkout {
-  readonly root: string;
-  readonly head: string;
-  readonly graph: string;
-  readonly ghLog: string;
-  readonly env: Record<string, string>;
-}
-
-/** A checkout on origin/main with a Graph pointer, a check receipt, and a stub gh. */
-export const releaseCheckout = async (): Promise<Checkout> => {
-  const root = await scratchDirectory("neuve-release-checkout-");
-  const graphRoot = join(root, "apps/neuve-graph");
-  await mkdir(graphRoot, { recursive: true });
-  for (const cwd of [root, graphRoot]) {
-    git(cwd, "init", "--quiet", "-b", "main");
-    git(cwd, "config", "user.name", "Release test");
-    git(cwd, "config", "user.email", "release@example.test");
-  }
-  await writeFile(join(graphRoot, "go.mod"), "module example.test/graph\n");
-  git(graphRoot, "add", ".");
-  git(graphRoot, "commit", "--quiet", "-m", "graph");
-  const graph = git(graphRoot, "rev-parse", "HEAD");
-  await mkdir(join(root, "scripts"));
-  await writeFile(join(root, "scripts/install.sh"), await readFile(installer));
-  await writeFile(join(root, ".gitignore"), "/dist/\n");
-  git(root, "add", "scripts", ".gitignore");
-  git(
-    root,
-    "update-index",
-    "--add",
-    "--cacheinfo",
-    `160000,${graph},apps/neuve-graph`,
-  );
-  git(root, "commit", "--quiet", "-m", "release source");
-  const head = git(root, "rev-parse", "HEAD");
-  git(root, "update-ref", "refs/remotes/origin/main", head);
-  await mkdir(join(root, ".git/neuve-check"));
-  await writeFile(
-    join(root, ".git/neuve-check", `${head}.json`),
-    JSON.stringify({
-      version: 1,
-      commit: head,
-      branch: "main",
-      at: "2026-11-13T12:00:00.000Z",
-    }),
-  );
-  // Its own folder: two checkouts made in the same second share their commit ids.
-  const ghLog = join(await scratchDirectory("neuve-gh-log-"), "gh.log");
-  const shim = await stubs({
-    gh: [
-      "#!/bin/sh",
-      // One line per call: its working directory, then each argument after a unit separator.
-      `{ printf '%s' "$(pwd -P)"; for a in "$@"; do printf '\\037%s' "$a"; done; printf '\\n'; } >>"${ghLog}"`,
-      'case "$1 $2" in',
-      '  "release list") printf "%s" "${STUB_TAGS:-}"; exit 0 ;;',
-      '  "release create") echo "https://github.com/NeuveAI/neuve/releases/tag/$3"; exit 0 ;;',
-      "esac",
-      'if [ "$1" = api ]; then',
-      '  if [ "${STUB_TAG_EXISTS:-0}" = 1 ]; then echo 0123abcd; exit 0; fi',
-      '  echo "gh: Not Found (HTTP 404)" >&2; exit 1',
-      "fi",
-      "exit 1",
-      "",
-    ].join("\n"),
-  });
-  return {
-    root,
-    head,
-    graph,
-    ghLog,
-    env: {
-      ...(process.env as Record<string, string>),
-      PATH: `${shim}:${process.env.PATH}`,
-      STUB_TAGS: "v0.0.9\nv0.1.0-preview.1\nnot-a-version\n",
-    },
-  };
 };
 
 // A failed plutil extraction may print to stdout. Capture each candidate separately so its

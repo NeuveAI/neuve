@@ -3,7 +3,7 @@
 # heavy jobs are skipped, and portable still reports success so the required check is met.
 # Graph is public; each native platform builds it once and shares it with every test shard.
 # Release archive tests use five macOS runners for release dependencies, main pushes or manual runs.
-# Mac storage/WAL lifetime and installed-copy checks remain local.
+# Mac storage and WAL lifetime tests remain local (docs/ci-gates.md, Cases kept off Linux).
 name: Portable checks
 on:
   workflow_dispatch:
@@ -144,9 +144,8 @@ jobs:
           chmod +x apps/neuve-graph/entire-graph
           apps/neuve-graph/entire-graph version
       - name: Prepare isolated check directories
-        # The same folders run_modal.py gives the plan. They stay outside the runner's own home
-        # (/home/runner, which holds $RUNNER_TEMP), because tests that refuse to run in a real home
-        # treat every folder under it as one.
+        # These folders stay outside the runner's own home (/home/runner, which holds $RUNNER_TEMP), because
+        # tests that refuse to run in a real home treat every folder under it as one.
         run: |
           mkdir -p /tmp/check-home /tmp/check-tmp /tmp/check-cache
           echo "HOME=/tmp/check-home" >> "$GITHUB_ENV"
@@ -173,16 +172,15 @@ jobs:
           bun --no-env-file scripts/build-ace-types.ts
           cd apps/neuve-web/packages/diffs
           bun --no-env-file node_modules/typescript/bin/tsc -p tsconfig.build.json
-      - name: Run the check:remote Linux plan
+      - name: Run the CI plan
         # Each heavy suite uses file shards on separate Linux runners, so one shard can use both
         # CPUs without starving another shard's scan children. The packages group owns all other
         # tests, typechecks and formatting. Every selected part runs even after a failure.
         run: |
           bun --no-env-file --eval '
-            import { remotePlan } from "./scripts/check-remote.ts";
-            const revision = Bun.spawnSync(["git", "rev-parse", "HEAD"]).stdout.toString().trim();
+            import { ciPlan } from "./scripts/ci-plan.ts";
             const failed = [];
-            const plan = await remotePlan(process.cwd(), revision, { graph: true });
+            const plan = await ciPlan(process.cwd());
             const group = process.env.NEUVE_CI_GROUP;
             const heavy = /^test-neuve-(cli|harness)$/;
             const parts = group === "packages"
@@ -292,7 +290,7 @@ jobs:
       - run: bun --no-env-file install --frozen-lockfile
       - name: Run release archive tests
         # Bun shards by file. The two large installer files divide their cases separately;
-        # together these five jobs register every case once. All hosted launchd cases run after NEU-405.
+        # together these five jobs register every case once.
         env:
           RELEASE_SHARD: ${{ matrix.shard }}
         run: |

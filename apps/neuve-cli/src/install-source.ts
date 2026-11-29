@@ -5,17 +5,13 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 /**
- * The branches a checkout may install the shared copy from (12.24): `main`, and during the
- * transition the branch the coordinator integrates reviewed work into (12.4). A lane's branch, or
- * any other, never replaces it; a lane installs a private copy under its own prefix.
+ * The branches a checkout may install the shared copy from. A lane's branch, or any other, never
+ * replaces it; a lane installs a private copy under its own prefix.
  */
-export const INTEGRATION_BRANCHES: ReadonlyArray<string> = [
-  "main",
-  "codex/pi-transition",
-];
+export const INTEGRATION_BRANCHES: ReadonlyArray<string> = ["main"];
 
 /**
- * Whether this process runs in check mode (12.24): `bun run check`, its typecheck and tests mark
+ * Whether this process runs in check mode: `bun run check`, its typecheck and tests mark
  * themselves with `NEUVE_MODE=check`, `bun test` sets `NODE_ENV=test`, and CI sets `CI`. Check mode
  * never writes the shared installed copy; an install aimed at it fails.
  */
@@ -173,7 +169,7 @@ const samePlace = (a: Place, b: Place) =>
       fold(a.real) === fold(b.real);
 
 /**
- * Whether an install under `prefix` would write the shared copy (12.24), decided per destination:
+ * Whether an install under `prefix` would write the shared copy, decided per destination:
  * every folder it writes into (`layoutFolders`) is placed on disk and compared with every folder of
  * every shared layout, so a scratch prefix whose `bin` or `lib` links into the shared copy is the
  * shared copy, and so is any other spelling of it. When the account's home cannot be read, no

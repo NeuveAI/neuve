@@ -4,13 +4,13 @@ import { Cause, Effect, Exit } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { RecordEvent } from "@neuve/records-schema";
 import {
+  Identity,
   Spool,
   Starter,
   resolveStoreLocation,
   type StoreLocation,
 } from "@neuve/records-core/capture";
 import {
-  AGENT_HARNESSES,
   AGENT_HOOK_EVENTS,
   HookPayload,
   captureAgentHook,
@@ -79,7 +79,7 @@ export const runHook = async (
     let payload: HookPayload | undefined;
     if (harness !== "git") {
       if (
-        !includes(AGENT_HARNESSES, harness) ||
+        !includes(Identity.AGENT_HARNESSES, harness) ||
         !includes(AGENT_HOOK_EVENTS, event)
       )
         return 0;

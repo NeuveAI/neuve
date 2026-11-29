@@ -11,7 +11,6 @@ import {
 } from "@neuve/records-core/capture";
 import { captureEvent, defined, registration } from "./events.ts";
 
-export const AGENT_HARNESSES = Identity.AGENT_HARNESSES;
 export type AgentHarness = Identity.AgentHarness;
 
 export const AGENT_HOOK_EVENTS = [

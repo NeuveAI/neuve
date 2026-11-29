@@ -1,8 +1,7 @@
 // Why: Apple's SQLite, which Bun loads on macOS, refuses a read-only open of a WAL file with no WAL,
 // and Bun's node:sqlite removes the WAL at close, while Linux reads the file as whole and writes the
 // sidecars beside it. A reader that only runs on Linux can't show this. So every read path meets a
-// real sidecar-less file here, in check:remote's macOS parts, with and without forced collection.
-// Each must read it without writing beside it and say so, or refuse and say why.
+// real sidecar-less file here, run on a Mac (docs/ci-gates.md, Cases kept off Linux). Each must read it without writing beside it and say so, or refuse and say why.
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";

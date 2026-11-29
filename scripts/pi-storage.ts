@@ -251,7 +251,7 @@ const parseProfile = (value: unknown): StorageProfile => {
 
 type Output = Readonly<{ stdout: string; stderr: string; exitCode: number }>;
 
-/** Without these, which a Git hook inherits, `git -C` reads another repository. As in `prepare-review-cut.ts`. */
+/** Without these, which a Git hook inherits, `git -C` reads another repository. */
 const childEnvironment = () => {
   const environment: Record<string, string | undefined> = {
     ...process.env,

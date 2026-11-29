@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { graphTestArguments } from "./graph-dependent-tests.ts";
 
 const graphPath = "apps/neuve-graph";
 const initialize =
@@ -74,28 +73,9 @@ export const buildCheckedGraph = async (cwd: string) => {
 
 if (import.meta.main) {
   try {
-    const args = Bun.argv.slice(2);
-    if (args.length > 1 || (args.length === 1 && args[0] !== "--test"))
-      throw new Error("Usage: bun scripts/check-graph.ts [--test]");
-    const cwd = resolve(import.meta.dirname, "..");
-    await buildCheckedGraph(cwd);
-    if (args[0] === "--test") {
-      const tests = Bun.spawn(
-        [
-          process.execPath,
-          "--no-env-file",
-          "scripts/test-budget.ts",
-          ...graphTestArguments(),
-        ],
-        {
-          cwd,
-          env: { ...process.env, NEUVE_MODE: "check" },
-          stdout: "inherit",
-          stderr: "inherit",
-        },
-      );
-      process.exitCode = await tests.exited;
-    }
+    if (Bun.argv.length > 2)
+      throw new Error("Usage: bun scripts/check-graph.ts");
+    await buildCheckedGraph(resolve(import.meta.dirname, ".."));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
