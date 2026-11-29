@@ -12,7 +12,6 @@ import * as github from "./review-github";
 import * as projects from "./projects";
 import { validateRepository } from "./review-projects";
 import { project as repository } from "./github";
-import type { PlanningState } from "@ace/channel/planning";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
@@ -84,15 +83,12 @@ export async function handoff(
 		);
 	}
 	if (changes.base === changes.head) throw new ReviewRefusalError("nothing_to_review", `Lane ${changes.lane} has no commits to review`);
-	const planning = await connection.request<PlanningState>({ op: "planning-state", chat: id });
-	if (planning.selection && planning.selection.lane !== changes.lane) throw new ReviewRefusalError("scope_mismatch", "The selected Linear scope belongs to another lane");
 	const known = await connection.request<unknown[]>({ op: "review-origin", chat: id });
 	const refs = references([...known.map(githubRef),...items]);
 	const sources = await Promise.all(refs.map(item => github.body(item).then(value => ExternalReviewSourceSchema.parse(value))));
 	return {
 		origin: { kind: "channel", host: hostname(), channel, chat: id, lane: changes.lane, items: refs },
 		externalSources: sources,
-		...(planning.selection ? { source: planning.selection.source } : {}),
 		channel,
 		chat: id,
 		project: catalog.read(channel).project,
@@ -243,12 +239,6 @@ export async function nativeHandoff(
 	const base = baseRead.stdout.trim();
 	if (base === head)
 		throw new ReviewRefusalError("nothing_to_review", "The selected range has no commits to review");
-	if (
-		lane &&
-		snapshot.planning.selection &&
-		snapshot.planning.selection.lane !== lane.name
-	)
-		throw new ReviewRefusalError("scope_mismatch", "The selected Linear scope belongs to another lane");
 	const externalSources = await Promise.all(
 		origin.items.map((item) =>
 			github
@@ -269,9 +259,6 @@ export async function nativeHandoff(
 		head,
 		origin: { ...origin, ...(lane ? { lane: lane.name } : {}), display: { project: projectName, ...(branch ? { branch } : {}), base: against } },
 		externalSources,
-		...(lane && snapshot.planning.selection
-			? { source: snapshot.planning.selection.source }
-			: {}),
 	};
 }
 /** A lane is one Git lists for the channel: in its lanes folder, or the worktree it was given. */

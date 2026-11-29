@@ -1,6 +1,6 @@
 # 0014: Ace-style pi harness within Effect and Bun
 
-Status: accepted by the owner on 28 October 2026. The pi harness and the Ace app are on main; the Linear planning integration waits on the owner's Linear sign-in.
+Status: accepted by the owner on 28 October 2026. The pi harness and the Ace app are on main.
 
 ## Decision
 
@@ -62,11 +62,11 @@ The [workspace launcher](../../apps/neuve-cli/src/workspace-cli.ts) builds the o
 
 Project review web apps start lazily on separate loopback origins. Coding startup never waits for Records or the review root. A receipt selects the exact immutable Records cycle, and its validated return link identifies the runtime coding origin and original channel or external item. An unavailable review app leaves the coding home available. The retained `/workspace` route in Neuve redirects to its launcher-owned coding URL; it no longer renders a replacement coding shell.
 
-Plan, Browse, and Browser Preview panels remain absent during the port. Linear-backed planning waited on the integrated port passing regression validation, which the owner counted as passed on 23 November 2026 ([decisions record](../../process/decisions.md#area-17-the-owners-rulings-on-returning-23-november-2026)): "Counts as passed". It waits only on the owner's Linear sign-in. Linear remains the sole workstream scope source; existing scope-reading behavior continues during migration.
+Plan, Browse, and Browser Preview panels remain absent during the port. Linear-backed planning waited on the integrated port passing regression validation, which the owner counted as passed on 23 November 2026 ([decisions record](../../process/decisions.md#area-17-the-owners-rulings-on-returning-23-november-2026)): "Counts as passed". Linear remains the sole workstream scope source; existing scope-reading behavior continues during migration.
 
 ## Optional Linear scope
 
-The Linear planning workstream (NEU-59) holds its scope, acceptance, and implementation status. This boundary adds source selection to the existing coding workspace. It does not add Plan, Browse, or Browser Preview panels or change the independent review path when planning is absent.
+The Linear planning workstream (NEU-59) holds its scope, acceptance, and implementation status. This boundary gives coding agents read-only Linear planning tools in the existing coding workspace. It does not add Plan, Browse, or Browser Preview panels or change the independent review path when planning is absent.
 
 The [trusted integration schema](../../packages/harness/src/integrations.ts) reads `integrations.json` beside the user's Neuve settings, outside the repository. On macOS this is `~/Library/Application Support/Neuve/integrations.json`. It never reads repository `.mcp.json`. The version remains `1`; `servers` maps a connection ID to its transport, permitted variables, read-only tool allowlist, identifier fields, and optional `fetch` and `planning` mappings.
 
@@ -86,7 +86,7 @@ Every mapped operation must appear in `tools`. The trusted owner verifies the re
 
 Neuve owns the mapping and normalized planning results. The user-run external OAuth bridge owns its consent, refresh, revocation, and token store. Neuve stores no bridge token. Background planning reads never initiate interactive consent. Reconnection remains an explicit operator action, separate from Neuve's ChatGPT subscription sign-in and provider credential owner.
 
-The [Linear integration status](../../docs/development.md#linear-planning-integration) records that real-account setup and the Ace planning entry wait only on the owner's Linear sign-in. Selection passes the chosen integration and issue to source-selected Records admission. The [existing cycle snapshot](../../packages/harness/src/scope.ts) keeps source attribution, fetch time, excerpt identity, and freshness behavior. Later issue edits do not replace that cycle's excerpt; changed requirements belong to the existing freshness and next-cycle rules. Records remains the authority for review facts and dispositions. Linear remains the only workstream scope authority, without a standing local ticket mirror.
+Coding agents read an issue through these tools; a review takes its scope from scope discovery when its cycle starts. The [existing cycle snapshot](../../packages/harness/src/scope.ts) keeps source attribution, fetch time, excerpt identity, and freshness behavior. Later issue edits do not replace that cycle's excerpt; changed requirements belong to the existing freshness and next-cycle rules. Records remains the authority for review facts and dispositions. Linear remains the only workstream scope authority, without a standing local ticket mirror.
 
 ## Implementation entrypoints
 

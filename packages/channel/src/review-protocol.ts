@@ -3,7 +3,6 @@ import { z } from "zod";
 import { ExternalRefSchema } from "./external-ref";
 const GitOid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const Ulid = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
-import { PlanningStateSchema } from "./planning-protocol";
 
 export const ReviewTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -29,7 +28,6 @@ export const ReviewSnapshotSchema = z.strictObject({
 			base: z.string().min(1),
 		})
 		.nullable(),
-	planning: PlanningStateSchema,
 	items: z.array(ExternalRefSchema).max(16),
 });
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
@@ -55,7 +53,6 @@ export const RefusalReasonSchema = z.enum([
 	"nothing_to_review",
 	"no_comparison_base",
 	"no_lane",
-	"scope_mismatch",
 	"pull_request_changed",
 	"pull_request_unavailable",
 	"source_moved",
@@ -83,10 +80,6 @@ export const reviewRefusals = {
 		fix: "Name the comparison base",
 	},
 	no_lane: { title: "No lane", fix: "Ask for a branch review instead" },
-	scope_mismatch: {
-		title: "Scope belongs to another lane",
-		fix: "Select this lane's scope",
-	},
 	pull_request_changed: {
 		title: "Pull request changed",
 		fix: "Refresh the pull request and ask again",
@@ -171,7 +164,6 @@ export function reviewRefusal(
 		[/pull request.*merge base/i, "pull_request_unavailable"],
 		[/detached|comparison (base|commit)|merge base/i, "no_comparison_base"],
 		[/no lane|requires its bound lane/i, "no_lane"],
-		[/scope belongs to another lane/i, "scope_mismatch"],
 		[/pull request changed/i, "pull_request_changed"],
 		[
 			/does not match this pull request|pull request.*(unavailable|missing|project)|acquire the pull request commit/i,
@@ -181,7 +173,7 @@ export function reviewRefusal(
 		[/at most 16|more than 16/i, "too_many_references"],
 		[/does not hold this review request|review.*not found/i, "not_found"],
 		[
-			/provenance|does not belong|do not belong|belongs to (another|a different)|does not match|records|run identity|external review context|different (scope|external context)/i,
+			/provenance|does not belong|do not belong|belongs to (another|a different)|does not match|records|run identity|external review context|different external context/i,
 			"records_mismatch",
 		],
 		[

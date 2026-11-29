@@ -14,7 +14,6 @@ import {
 } from "./workspace-chat-runtime.ts";
 import { configureRuntime } from "@ace/host/runtime-hooks";
 import { GIT_LOCAL, workspaceSettingsEnvironment } from "@ace/host/host-config";
-import { planningConnections } from "./workspace-linear.ts";
 import { startHost, type Host } from "@ace/host/host";
 import {
   configureReviewRoutes,
@@ -517,7 +516,6 @@ async function workspace(args: readonly string[]): Promise<number> {
         ),
         ...chatModels.current(),
       ],
-      planningConnections,
       ...{
         async reviewHistory(query: ReviewHistoryQuery) {
           const reviews = await reviewHistory(query);
@@ -580,15 +578,6 @@ async function workspace(args: readonly string[]): Promise<number> {
             branchCheckout: handoff.cwd,
             ...(origin === undefined ? {} : { origin }),
             ...(externalSources === undefined ? {} : { externalSources }),
-            ...(handoff.source
-              ? {
-                  scopeSource: {
-                    server: handoff.source.connection,
-                    item: handoff.source.key,
-                    workspace: handoff.source.workspace,
-                  },
-                }
-              : {}),
           },
         );
         return {

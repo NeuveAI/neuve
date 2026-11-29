@@ -135,7 +135,6 @@ z.strictObject({ op: z.literal("release"), channel })
 export const NativeOperations = new Set<unknown>(NativeHostRequestSchema.options.map((option) => option.shape.op.value));
 
 const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
-z.strictObject({ op: z.literal("planning-connections") }),
 z.strictObject({ op: z.literal("review-link"), channel, chat }),
 reviewHistoryRequest,
 z.strictObject({ op: z.literal("review-pull"), project: z.string(), repo: z.string(), number: z.int().positive(), expectedHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional() }),

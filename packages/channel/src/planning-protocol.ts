@@ -77,20 +77,14 @@ export const PlanningResultSchema = z.discriminatedUnion("kind", [
 	PlanningFailureSchema,
 ]);
 export type PlanningResult = z.infer<typeof PlanningResultSchema>;
-export const PlanningConnectionsSchema = z.strictObject({
-	connections: z.array(z.strictObject({ id: identity, label: z.string().min(1).max(256) })),
-	status: z.enum(["configured", "unavailable"]),
-	message: z.string().max(300).nullable(),
-});
-export type PlanningConnections = z.infer<typeof PlanningConnectionsSchema>;
 export const ReviewAssociationSchema = z.strictObject({
 	reference: identity,
 	base: z.string().regex(/^[a-f0-9]{40,64}$/),
 	head: z.string().regex(/^[a-f0-9]{40,64}$/),
 });
 export type ReviewAssociation = z.infer<typeof ReviewAssociationSchema>;
-export const PlanningStateSchema = z.strictObject({
-	selection: z.strictObject({ source: SourcePinSchema, lane: identity }).nullable(),
+/** A chat's planning state. Parsing ignores other keys; `planning-state` replies with the stored document as it is. */
+export const PlanningStateSchema = z.object({
 	review: ReviewAssociationSchema.nullable(),
 });
 export type PlanningState = z.infer<typeof PlanningStateSchema>;

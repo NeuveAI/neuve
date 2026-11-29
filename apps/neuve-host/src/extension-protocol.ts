@@ -1,7 +1,6 @@
 import type { ReviewLookup, ReviewStatus, ReviewOutcome, ReviewRefusal } from "@ace/channel/review-protocol";
 import type { ReviewTarget, ReviewSnapshot, NativeHandoff, PreparedReview, ReviewSubmission, NativeReviewResult, ReviewStatusQuery, ReviewFeedQuery, ReviewFeedSnapshot, ReviewRequestsReply } from "./review-protocol";
 import type { ReviewOrigin, GitHubExternalRef, ExternalReviewSource } from "@neuve/records-schema";
-import type { SourcePin } from "@ace/channel/planning-protocol";
 export type { ReviewOrigin, GitHubExternalRef, ExternalReviewSource } from "@neuve/records-schema";
 export * from "./protocol";
 export type LaneAssignment = { name: string; path: string; base?: string | undefined };
@@ -13,7 +12,6 @@ export type LaneAssignment = { name: string; path: string; base?: string | undef
 export type LaneReviewHandoff = {
 	origin?: ReviewOrigin;
 	externalSources?: ExternalReviewSource[];
-	source?: SourcePin | undefined;
 	channel: string;
 	chat: number;
 	project: string;
@@ -52,7 +50,6 @@ export type NativeReviewCallbacks = {
 };
 
 export type ExtensionRequest =
-	| { op: "planning-connections" }
 	| { op: "review-link"; channel: string; chat?: number }
 	| { op: "reviews"; channel: string; chat?: number; project?: never; item?: never }
 	| { op: "reviews"; project: string; item: GitHubExternalRef; channel?: never; chat?: never }

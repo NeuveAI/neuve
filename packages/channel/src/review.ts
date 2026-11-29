@@ -27,7 +27,6 @@ import {
 	type PreparedReview,
 	type ReviewAdmission,
 } from "./review-protocol";
-import { PlanningDoc, emptyPlanningState } from "./planning";
 import { BuildsDoc } from "./build";
 import { LanesDoc } from "./lanes";
 import { ReviewContextDoc } from "./review-context";
@@ -177,27 +176,14 @@ export function review(adapter?: Review): Extension {
 							lane: match?.[1].base
 								? { name: match[0], path: match[1].path, base: match[1].base }
 								: null,
-							planning:
-								(await tx.doc(PlanningDoc)).chats[String(api.conversationId)] ||
-								emptyPlanningState(),
 							items,
 						});
 					}, context);
-					if (target.kind === "lane") {
-						if (!snapshot.lane)
-							throw new ReviewRefusalError(
-								"no_lane",
-								"This chat has no work lane to review",
-							);
-						if (
-							snapshot.planning.selection &&
-							snapshot.planning.selection.lane !== snapshot.lane.name
-						)
-							throw new ReviewRefusalError(
-								"scope_mismatch",
-								"The selected Linear scope belongs to another work lane",
-							);
-					}
+					if (target.kind === "lane" && !snapshot.lane)
+						throw new ReviewRefusalError(
+							"no_lane",
+							"This chat has no work lane to review",
+						);
 					prepared = PreparedReviewSchema.parse(
 						await adapter.prepare(target, snapshot, context),
 					);

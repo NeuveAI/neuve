@@ -84,7 +84,6 @@ const args = {
   requester: { _tag: "Unresolved" as const },
   search: {},
   deadline: undefined,
-  scopeIntegrations: integrations,
 };
 const program = () =>
   Effect.gen(function* () {
@@ -193,7 +192,7 @@ test("real provider body pins once; repeated admission and channel recovery reus
       ),
     ),
   ).rejects.toThrow(
-    "A review with its own ticket or sources opens its own cycle, so omit --branch.",
+    "A review with its own sources opens its own cycle, so omit --branch.",
   );
   const result = await run(program());
   expect(result.first.openedCycle).toBe(true);

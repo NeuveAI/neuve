@@ -1487,7 +1487,7 @@ const fetchSources = (ctx: Omit<SnapshotContext, "range">, input: ScopeInput) =>
       selected?.kind === "cycle.scope-selected@1"
         ? selected.payload
         : undefined;
-    if (explicit) named.set(explicit.item, "explicit planning selection");
+    if (explicit) named.set(explicit.item, "selected when the cycle opened");
     const namedStatus = new Map<string, string>();
 
     // 1. Tickets through the configured integrations.

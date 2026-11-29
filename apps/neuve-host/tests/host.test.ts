@@ -17,7 +17,6 @@ import { assign } from "../src/channel-create";
 import type { GitHubExternalRef } from "@neuve/records-schema";
 import type { PlanningState } from "@ace/channel/planning";
 import { Database } from "bun:sqlite";
-import type { PlanningConnections } from "@ace/channel/planning";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -109,7 +108,7 @@ async function host(
 	at: Place,
 	review?: (handoff: ReviewHandoff) => Promise<{ reference: string; url: string }>,
 	inherited: Record<string, string> = {},
-    options: Pick<HostOptions, "reviewLink" | "planningConnections" | "reviewHistory" | "reviewPrepare" | "reviewSubmit" | "reviewStatus" | "reviewLookup" | "reviewOutcome" | "reviewFeed"> = {},
+    options: Pick<HostOptions, "reviewLink" | "reviewHistory" | "reviewPrepare" | "reviewSubmit" | "reviewStatus" | "reviewLookup" | "reviewOutcome" | "reviewFeed"> = {},
 ) {
 	// `env` hands the worker the inherited variables itself, as a root entry started from a hook would.
 	const pairs = Object.entries(inherited).map(([name, value]) => `${name}=${value}`);
@@ -647,16 +646,14 @@ describe("terminal", () => {
 });
 
 describe("review handoff", () => {
-    test("planning discovery and persisted review links use current host state and refuse client association writes", async () => {
+    test("persisted review links use current host state and refuse client association writes", async () => {
         const at = await setup();
         let admissions = 0;
         let currentUrl = "http://127.0.0.1:3100/";
         const started = await host(at, async () => { admissions++; return { reference: "records-cycle", url: currentUrl }; }, {}, {
             reviewLink: async () => currentUrl,
-            planningConnections: () => ({ connections: [{ id: "linear", label: "linear" }], status: "configured", message: null }),
         });
         const client = await connect(started);
-        expect(await client.request<PlanningConnections>({ op: "planning-connections" })).toEqual({ connections: [{ id: "linear", label: "linear" }], status: "configured", message: null });
         const record = await createLane(client, { op: "create", project: at.project });
         expect(await client.request<{reference: string; url: string} | null>({ op: "review-link", channel: record.id })).toBeNull();
         const lane = join(at.lanes, record.id, "work");
@@ -665,7 +662,7 @@ describe("review handoff", () => {
         currentUrl = "http://127.0.0.1:3200/";
         expect(await client.request<{reference: string; url: string} | null>({ op: "review-link", channel: record.id })).toEqual({ reference: "records-cycle", url: currentUrl });
         expect(admissions).toBe(1);
-        await expect(client.channel(record.id, { op: "planning-reviewed", chat: ROOT_CONVERSATION_ID, source: null, review: { reference: "fake", base: "a".repeat(40), head: "b".repeat(40) } })).rejects.toThrow("Only the host");
+        await expect(client.channel(record.id, { op: "planning-reviewed", chat: ROOT_CONVERSATION_ID, review: { reference: "fake", base: "a".repeat(40), head: "b".repeat(40) } })).rejects.toThrow("Only the host");
     });
 
 	test("without Records connected, review is refused rather than reported", async () => {
@@ -948,7 +945,7 @@ describe("native coding application continuity", () => {
 		const info = await client.channel<ChannelInfo>(source.id,{ op: "info" });
 		const sourceChat = info.chats.find(chat => chat.parent === undefined)!;
 		const native = await Connection.open(source.id);
-		try { await native.request({ op: "planning-reviewed", chat: sourceChat.id, source: null, review: { reference: "existing-records-cycle", base: await git(at.project,"rev-parse","HEAD"), head: await git(at.project,"rev-parse","HEAD") } }); }
+		try { await native.request({ op: "planning-reviewed", chat: sourceChat.id, review: { reference: "existing-records-cycle", base: await git(at.project,"rev-parse","HEAD"), head: await git(at.project,"rev-parse","HEAD") } }); }
 		finally { native.close(); }
 		expect((await client.channel<PlanningState>(source.id,{op:"planning-state"})).review?.reference).toBe("existing-records-cycle");
 		const fork = await client.request<ChannelRecord>({ op: "fork", channel: source.id });
@@ -957,7 +954,7 @@ describe("native coding application continuity", () => {
 		expect(forkInfo.id === source.id).toBe(false);
 		expect(forkChat.cwd === sourceChat.cwd).toBe(false);
 		expect(await client.channel<GitHubExternalRef[]>(fork.id,{ op: "review-origin" })).toEqual([item]);
-		expect(await client.channel<PlanningState>(fork.id,{ op: "planning-state" })).toEqual({ selection: null, review: null });
+		expect(await client.channel<PlanningState>(fork.id,{ op: "planning-state" })).toEqual({ review: null });
 		await expect(client.channel(fork.id,{ op: "review-origin-set", items: [] })).rejects.toThrow("Only the host");
 		const events = await watch(client,fork.id);
 		await until(() => events.some(event => event.kind === "live"),"fork replay");
@@ -1037,7 +1034,7 @@ test("a linked-worktree channel admits its pinned review even when display looku
 	const client = await connect(started);
 	// CLI creation stores the linked checkout itself, rather than the normalized dashboard project.
 	const record = await catalog.create(linked, undefined, "linked");
-	const snapshot = { chat: ROOT_CONVERSATION_ID, lane: null, planning: { selection: null, review: null }, items: [] };
+	const snapshot = { chat: ROOT_CONVERSATION_ID, lane: null, items: [] };
 	const admissions = [];
 	for (const name of ["project checkout", "linked feature"]) {
 		if (name === "linked feature") await writeFile(join(at.home, "projects.json"), "{}");
@@ -1185,7 +1182,7 @@ test("expected lane and pull acquisition refusals remain info outcomes through t
 	await git(at.project, "commit", "-qam", "feature");
 	const head = await git(at.project, "rev-parse", "HEAD");
 	await git(at.project, "remote", "add", "origin", "https://github.com/githubnext/ace.git");
-	const request = { op: "review-prepare" as const, channel: record.id, target: { kind: "project-branch" as const }, snapshot: { chat: ROOT_CONVERSATION_ID, lane: null, planning: { selection: null, review: null }, items: [] } };
+	const request = { op: "review-prepare" as const, channel: record.id, target: { kind: "project-branch" as const }, snapshot: { chat: ROOT_CONVERSATION_ID, lane: null, items: [] } };
 	source = { ...source, baseRepo: "another/repository", headRepo: "another/fork", headOid: head };
 	await expect(client.request(request)).rejects.toThrow("does not match this pull request");
 	source = { ...source, baseRepo: "githubnext/ace", headRepo: "" };
@@ -1313,7 +1310,6 @@ test("native tool uses authenticated gateway while active, defaults to project b
 	const snapshot = {
 		chat: 0,
 		lane: { name: "work", path: lane, base: head },
-		planning: { selection: null, review: null },
 		items: [],
 	};
 	await expect(
