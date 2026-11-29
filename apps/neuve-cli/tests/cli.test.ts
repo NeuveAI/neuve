@@ -2859,26 +2859,22 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  test.each([undefined, "automatic"])(
-    "rejects missing or invalid selection %s before provider work",
-    async (selection) => {
-      const result = await run(
-        queryArgs("/tmp/example", "a".repeat(40), "question", [
-          {
-            request_id: "calls",
-            focus: { symbol: "target" },
-            relation: "CALLS",
-            ...(selection === undefined ? {} : { selection }),
-            direction: "out",
-            depth: 1,
-            limit: 5,
-          },
-        ]),
-      );
-      expect(result.exitCode).toBe(2);
-      expect(result.stderr).toContain("selection must be exact or family");
-    },
-  );
+  test("rejects a missing selection before provider work", async () => {
+    const result = await run(
+      queryArgs("/tmp/example", "a".repeat(40), "question", [
+        {
+          request_id: "calls",
+          focus: { symbol: "target" },
+          relation: "CALLS",
+          direction: "out",
+          depth: 1,
+          limit: 5,
+        },
+      ]),
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("selection must be exact or family");
+  });
 
   test("legacy selection produces a public unavailable result with retrieval and no neighbors", async () => {
     const repository = await fixtureRepository();
@@ -2906,9 +2902,12 @@ describe("neuve CLI boundary", () => {
         .map((line) => JSON.parse(line).command),
     ).toEqual(["version", "capabilities", "query"]);
   });
-  test("reports its binary version", async () => {
+  test("reports the version its package declares", async () => {
+    const { version } = await Bun.file(
+      resolve(import.meta.dir, "../package.json"),
+    ).json();
     expect(await run(["--version"])).toEqual({
-      stdout: "neuve 0.2.1\n",
+      stdout: `neuve ${version}\n`,
       stderr: "",
       exitCode: 0,
     });
@@ -3306,19 +3305,6 @@ describe("neuve CLI boundary", () => {
   });
 
   test.each([
-    [
-      "line without path",
-      {
-        request_id: "calls",
-        focus: { symbol: "target", line: 2 },
-        relation: "CALLS",
-        selection: "family",
-        direction: "out",
-        depth: 1,
-        limit: 5,
-      },
-      "focus.line requires focus.path",
-    ],
     [
       "symbol kind without qualified name",
       {

@@ -53,11 +53,6 @@ import { writeNotices } from "./notices.ts";
 
 const root = resolve(import.meta.dir, "../..");
 
-/** The Mac target `bun run release` builds on this Mac; Linux archives come from CI runners. */
-export const RELEASE_TARGET = "darwin-arm64";
-export const archiveName = (target = RELEASE_TARGET) =>
-  `neuve-${target}.tar.gz`;
-
 const run = async (
   command: ReadonlyArray<string>,
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
@@ -121,7 +116,7 @@ export const buildArchive = async (
     repository?: string;
   }>,
 ) => {
-  const target = input.target ?? RELEASE_TARGET;
+  const target = input.target ?? "darwin-arm64";
   if (!(RELEASE_TARGETS as ReadonlyArray<string>).includes(target))
     throw new Error(
       `Releases are built for ${RELEASE_TARGETS.join(", ")}, not ${target}.`,
@@ -280,7 +275,7 @@ export const buildArchive = async (
       `${JSON.stringify(manifest, null, 2)}\n`,
     );
 
-    const archive = join(output, archiveName(target));
+    const archive = join(output, `neuve-${target}.tar.gz`);
     // No extended attributes or AppleDouble files: the archive carries only its files' bytes and modes.
     await run(["tar", "--no-xattrs", "-czf", archive, "-C", temporary, name], {
       env: { ...process.env, COPYFILE_DISABLE: "1" },

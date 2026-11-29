@@ -1,9 +1,6 @@
-// Why: the release workflow ships install.sh stamped with the release's version, as bun run release
-// does, so the installer installs its own release by default and release --from accepts the folder.
 import { afterAll, expect, test } from "bun:test";
 import { copyFile, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { stampInstaller } from "../../scripts/release/release.ts";
 import { stampFolder } from "../../scripts/release/stamp.ts";
 import {
   ASSET,
@@ -14,7 +11,7 @@ import {
 
 afterAll(removeAllScratch, 60_000);
 
-test("stamps install.sh with the version the folder's archives hold", async () => {
+test("stamps install.sh with the version the folder's archives hold, and its help names that tag", async () => {
   const release = await tinyRelease("0.4.0");
   const folder = await scratchDirectory("neuve-stamp-");
   await copyFile(release.archive, join(folder, ASSET));
@@ -24,8 +21,15 @@ test("stamps install.sh with the version the folder's archives hold", async () =
     "utf8",
   );
   const stamped = await readFile(join(folder, "install.sh"), "utf8");
-  expect(stamped).toBe(stampInstaller(script, "0.4.0"));
-  expect(stamped).toContain("\nshipped_version=0.4.0\n");
+  expect(stamped).toBe(
+    script.replace("\nshipped_version=\n", "\nshipped_version=0.4.0\n"),
+  );
+  const help = Bun.spawnSync(["sh", join(folder, "install.sh"), "--help"], {
+    stdout: "pipe",
+  }).stdout.toString();
+  expect(help).toContain(
+    "gh release download v0.4.0 --repo NeuveAI/neuve --pattern install.sh",
+  );
 });
 
 test("refuses a folder with no release archive, and writes nothing", async () => {

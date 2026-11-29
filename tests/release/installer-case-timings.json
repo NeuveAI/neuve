@@ -1,6 +1,5 @@
 {
   "a truncated installer piped through sh writes nothing": 38,
-  "built archive has no oxc files or parser manifest key": 692,
   "cleans signals during creation: dash/ABRT/staging": 2622,
   "cleans signals during creation: dash/ALRM/staging": 4050,
   "cleans signals during creation: dash/BUS/staging": 2906,

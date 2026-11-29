@@ -29,7 +29,7 @@ import {
   stubs,
   tinyRelease,
 } from "./release-fixture.ts";
-import { stampInstaller } from "../../scripts/release/release.ts";
+import { stampInstaller } from "../../scripts/release/stamp.ts";
 
 afterEach(removeAllScratch, 60_000);
 
