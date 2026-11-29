@@ -1,7 +1,7 @@
 import { Data, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { assertCompatible } from "./store.ts";
-import { KNOWN_JOB_KINDS } from "./codec.ts";
+import { KNOWN_JOB_KINDS, RETIRED_JOB_KINDS } from "./codec.ts";
 import { isReviewRun, REVIEW_RUN_KINDS } from "./jobs.ts";
 
 /**
@@ -36,14 +36,10 @@ export const openReviewJobs = (limit: number) =>
       ORDER BY job_seq DESC LIMIT ${limit}`;
   }).pipe(Effect.withSpan("records.progress.open-review-jobs"));
 
-/**
- * The job kinds that are never a review run: such a job says nothing about a cycle's run. A store
- * may still hold `stack.fetch` and `stack.index` rows, which no worker claims.
- */
+/** The job kinds that are never a review run: such a job says nothing about a cycle's run. */
 const KNOWN_OTHER_JOB_KINDS = [
   ...KNOWN_JOB_KINDS.filter((kind) => !isReviewRun(kind)),
-  "stack.fetch",
-  "stack.index",
+  ...RETIRED_JOB_KINDS,
 ];
 
 /**

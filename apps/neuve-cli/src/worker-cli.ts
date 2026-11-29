@@ -108,7 +108,9 @@ export const JOBS_HELP = `Usage:
   neuve jobs inspect <id> [--json] [--repo <path>]
               Show one job with its payload, timestamps and last error cause.
   neuve jobs drop <id> [--json] [--repo <path>]
-              End a waiting or delayed job as failed with cause Dropped. Active jobs are refused.
+              End a waiting or delayed job as failed with cause Dropped. An active job's worker
+              is asked to abort it; for a kind this build no longer runs, run neuve worker stop
+              first.
   neuve jobs enqueue <kind> [payload-json] [--key <dedupe-key>] [--no-start] [--json] [--repo <path>]
               Enqueue a job and start the worker. A second enqueue with the same key returns the
               existing job. Kinds: ${JobKind.options.join(", ")}.
@@ -157,13 +159,29 @@ const timing = (job: JobQueue.Job, now: number) => {
   }
 };
 
+const retiredNote = (job: JobQueue.RetiredJob) => {
+  const gone = "This build no longer runs this kind.";
+  const drop = `neuve jobs drop ${job.seq}`;
+  switch (job.state) {
+    case "completed":
+    case "failed":
+      return gone;
+    case "active":
+      return `${gone} Run neuve worker stop, then ${drop}.`;
+    case "waiting":
+    case "delayed":
+      return `${gone} Drop it with ${drop}.`;
+  }
+};
+
 const formatJobs = (
   jobs: ReadonlyArray<JobQueue.Job>,
   notes: ReadonlyMap<number, string> = new Map(),
+  retired: ReadonlyArray<JobQueue.RetiredJob> = [],
 ) => {
-  if (jobs.length === 0) return "No jobs.";
+  if (jobs.length === 0 && retired.length === 0) return "No jobs.";
   const now = Date.now();
-  const rows = jobs.map((job) => [
+  const known = jobs.map((job) => [
     String(job.seq),
     job.kind,
     JOB_POLICIES[job.kind].slot,
@@ -177,6 +195,21 @@ const formatJobs = (
       : `${job.lastError.tag}: ${job.lastError.message}`,
     notes.get(job.seq) ?? "",
   ]);
+  const rows = [
+    ...known,
+    ...retired.map((job) => [
+      String(job.seq),
+      job.kind,
+      "-",
+      "-",
+      job.state,
+      "-",
+      "-",
+      "-",
+      "",
+      retiredNote(job),
+    ]),
+  ].sort((a, b) => Number(a[0]) - Number(b[0]));
   const header = [
     "ID",
     "KIND",
@@ -342,7 +375,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         .min(1)
         .max(10_000)
         .parse(values.limit ?? 100);
-      const { jobs, notes } = await execute(
+      const { jobs, notes, retired } = await execute(
         withQueue(
           repository,
           "read",
@@ -350,23 +383,30 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
             const jobs = yield* JobQueue.JobQueue.use((queue) =>
               queue.list({ states, limit }),
             );
-            return { jobs, notes: yield* reviewNotes(repository, jobs) };
+            return {
+              jobs,
+              notes: yield* reviewNotes(repository, jobs),
+              retired: (yield* JobQueue.retiredJobs(states)).slice(0, limit),
+            };
           }),
         ),
       );
       await write(
         json
           ? JSON.stringify(
-              jobs.map((job) => ({
-                ...job,
-                slot: JOB_POLICIES[job.kind].slot,
-                priority: JOB_POLICIES[job.kind].priority,
-                ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
-              })),
+              [
+                ...jobs.map((job) => ({
+                  ...job,
+                  slot: JOB_POLICIES[job.kind].slot,
+                  priority: JOB_POLICIES[job.kind].priority,
+                  ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
+                })),
+                ...retired.map((job) => ({ ...job, note: retiredNote(job) })),
+              ].sort((a, b) => a.seq - b.seq),
               null,
               2,
             )
-          : formatJobs(jobs, notes),
+          : formatJobs(jobs, notes, retired),
       );
       return 0;
     }
@@ -383,10 +423,22 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         const newer = await execute(
           withQueue(repository, "read", JobQueue.newerJob({ seq })),
         );
+        const retired = (
+          await execute(
+            withQueue(
+              repository,
+              "read",
+              JobQueue.retiredJobs(JobState.options),
+            ),
+          )
+        ).find((row) => row.seq === seq);
         return refuse({
-          refused: Option.isSome(newer)
-            ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the build that queued it.`
-            : "That job ID has no job in this store.",
+          refused:
+            retired !== undefined
+              ? `The job is ${retired.kind} (${retired.state}). ${retiredNote(retired)}`
+              : Option.isSome(newer)
+                ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the build that queued it.`
+                : "That job ID has no job in this store.",
         });
       }
       await write(
@@ -414,6 +466,15 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         ),
       );
       if (isRefused(dropped)) {
+        const retired = (
+          await execute(
+            withQueue(repository, "read", JobQueue.retiredJobs(["active"])),
+          )
+        ).find((row) => row.seq === seq);
+        if (retired !== undefined)
+          return refuse({
+            refused: `The job is ${retired.kind} (active). ${retiredNote(retired)}`,
+          });
         // An active job: the worker aborts its attempt, which ends dropped (never retried).
         const active = await executeQueue(
           withQueue(
@@ -462,14 +523,18 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         return 0;
       }
       // A dropped review abandons its run: its run folder goes.
-      const abandoned = isReviewRun(dropped.kind)
-        ? await execute(
-            Effect.gen(function* () {
-              const location = yield* resolveStoreLocation(repository);
-              return yield* HarnessHandler.abandonDroppedRun(location, dropped);
-            }).pipe(Effect.provide(BunFileSystem.layer)),
-          )
-        : undefined;
+      const abandoned =
+        "dedupeKey" in dropped && isReviewRun(dropped.kind)
+          ? await execute(
+              Effect.gen(function* () {
+                const location = yield* resolveStoreLocation(repository);
+                return yield* HarnessHandler.abandonDroppedRun(
+                  location,
+                  dropped,
+                );
+              }).pipe(Effect.provide(BunFileSystem.layer)),
+            )
+          : undefined;
       await write(
         json
           ? JSON.stringify(

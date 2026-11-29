@@ -2,7 +2,12 @@ import { safeRead } from "@neuve/records-schema";
 import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { dirname } from "node:path";
 import { storeLocationIn } from "./location.ts";
-import { jobChanged, reachStoreWorker } from "./worker-socket.ts";
+import {
+  hasLegacyWorkerClaim,
+  holderGone,
+  jobChanged,
+  reachStoreWorker,
+} from "./worker-socket.ts";
 import { captureMarkState } from "./capture-marks.ts";
 import {
   Clock,
@@ -29,7 +34,12 @@ import {
   type JobState,
 } from "@neuve/records-schema";
 import { canonicalJson } from "./canonical.ts";
-import { KNOWN_JOB_KINDS, isKnownJobKind } from "./codec.ts";
+import {
+  KNOWN_JOB_KINDS,
+  RETIRED_JOB_KINDS,
+  isKnownJobKind,
+  isRetiredJobKind,
+} from "./codec.ts";
 import {
   CorruptRecord,
   MigrationRequired,
@@ -56,6 +66,13 @@ export interface Job {
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
   readonly lastError: JobCause | null;
+}
+
+/** A job of a retired kind, as far as this build reads it. */
+export interface RetiredJob {
+  readonly seq: number;
+  readonly kind: string;
+  readonly state: JobState;
 }
 
 export interface EnqueueRequest {
@@ -219,10 +236,17 @@ export class JobQueue extends Context.Service<
     readonly inspect: (
       seq: number,
     ) => Effect.Effect<Option.Option<Job>, QueueError>;
-    /** Ends a waiting or delayed job as failed with cause `Dropped`; an active job is refused. */
+    /**
+     * Ends a waiting or delayed job as failed with cause `Dropped`; an active job is refused. A
+     * retired kind's job also ends while active once no worker holds the store, since a running
+     * older worker owns its attempt. A newer build's job is refused.
+     */
     readonly drop: (
       seq: number,
-    ) => Effect.Effect<Job, QueueError | JobNotFound | JobStateConflict>;
+    ) => Effect.Effect<
+      Job | RetiredJob,
+      QueueError | JobNotFound | JobStateConflict | JobHeldByNewerBuild
+    >;
     /** Explicitly return a failed scan to waiting after its cause has been fixed. */
     readonly retryFailedScan: (
       seq: number,
@@ -435,6 +459,15 @@ export const newerJob = (
     return Option.fromNullishOr(row);
   });
 
+/** The jobs of retired kinds in these states, by sequence; `drop` ends one. */
+export const retiredJobs = (states: ReadonlyArray<JobState>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    return yield* sql<RetiredJob>`SELECT job_seq AS seq, kind, state FROM jobs
+      WHERE ${sql.in("kind", RETIRED_JOB_KINDS)} AND ${sql.in("state", states)}
+      ORDER BY job_seq`;
+  });
+
 /** The worker schedules its one notice drain; other writers poke its socket after committing. */
 export const LocalJobPublication = Context.Reference<
   Effect.Effect<void> | undefined
@@ -479,7 +512,7 @@ export const layer = Layer.effect(
       file: string;
     }>`SELECT file FROM pragma_database_list WHERE name = 'main'`;
     const location = storeLocationIn(dirname(dirname(main?.file ?? "")));
-    const publish = (job: Job) =>
+    const publish = (job: Pick<Job, "seq" | "state">) =>
       Effect.gen(function* () {
         if (job.state !== "completed" && job.state !== "failed") return;
         const local = yield* LocalJobPublication;
@@ -855,13 +888,45 @@ export const layer = Layer.effect(
     const inspect = (seq: number) =>
       Effect.andThen(assertCompatible, read(seq));
 
+    /** Whether no worker holds the store; false when that cannot be told. */
+    const unheld = Effect.gen(function* () {
+      const { reach } = yield* reachStoreWorker(location, "status");
+      const legacy = yield* hasLegacyWorkerClaim(location);
+      return yield* holderGone(location, reach, legacy);
+    }).pipe(Effect.orElseSucceed(() => false));
+
     const drop = (seq: number) =>
       Effect.gen(function* () {
         const at = yield* nowIso;
+        // Asked before the write lock, which a live worker may be waiting on before it answers.
+        const [stored] = yield* sql<{
+          kind: string;
+        }>`SELECT kind FROM jobs WHERE job_seq = ${seq}`;
+        const ownerless =
+          stored !== undefined &&
+          isRetiredJobKind(stored.kind) &&
+          (yield* unheld);
         return yield* write(
           Effect.gen(function* () {
-            const job = yield* readExisting(seq);
-            if (job.state !== "waiting" && job.state !== "delayed")
+            const known = yield* read(seq);
+            const [row] = yield* sql<
+              RetiredJob & { attempts: number }
+            >`SELECT job_seq AS seq, kind, state, attempts FROM jobs WHERE job_seq = ${seq}`;
+            if (row === undefined) return yield* new JobNotFound({ seq });
+            const retired = isRetiredJobKind(row.kind);
+            if (Option.isNone(known) && !retired)
+              return yield* new JobHeldByNewerBuild({
+                seq,
+                kind: row.kind,
+                state: row.state,
+                message: `job ${seq} is ${row.kind}, a kind this build does not know; leave it to a newer build`,
+              });
+            const job = Option.getOrElse(known, () => row);
+            if (
+              job.state !== "waiting" &&
+              job.state !== "delayed" &&
+              !(ownerless && job.state === "active")
+            )
               return yield* new JobStateConflict({
                 seq,
                 state: job.state,
@@ -883,7 +948,9 @@ export const layer = Layer.effect(
             );
             yield* sql`UPDATE jobs SET state = 'failed', run_at = NULL, finished_at = ${at},
               last_error = ${lastError} WHERE job_seq = ${seq}`;
-            return yield* readExisting(seq);
+            return retired
+              ? { seq, kind: job.kind, state: "failed" as const }
+              : yield* readExisting(seq);
           }),
         );
       });

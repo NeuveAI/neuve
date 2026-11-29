@@ -62,6 +62,17 @@ export const isKnownEventKind = (kind: string) => knownEventKinds.has(kind);
 export const isKnownJobKind = (kind: string) => knownJobKinds.has(kind);
 
 /**
+ * Job kinds a store may still hold that this build no longer runs. Unlike a newer build's kinds,
+ * a person may drop them.
+ */
+export const RETIRED_JOB_KINDS: ReadonlyArray<string> = [
+  "stack.fetch",
+  "stack.index",
+];
+export const isRetiredJobKind = (kind: string) =>
+  RETIRED_JOB_KINDS.includes(kind);
+
+/**
  * SQL for an event row a newer build wrote, which readers leave out: its `kind` column names
  * a kind this build does not know, and its envelope names the same kind. A row whose column and
  * envelope disagree, or whose envelope is not JSON, is not matched, so it is read and fails as
