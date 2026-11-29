@@ -25,6 +25,7 @@ These follow the owner's words of 28 November 2026 ([17.100](process/decisions.m
 - **Research before building.** Before planning or writing code, read the literature and the resources at hand: how others solve the same problem, first principles, design patterns and data design patterns. Name what you took and from where. Maintainers read the reference sources named in [15.6 and 17.31 of the decisions record](process/decisions.md#how-lanes-run).
 - **Build the least possible.** Use the primitives that already exist (Git, Records, the channel's event log) and add nothing they already do. Building and maintaining code is product first at its core.
 - **A thin layer, built well.** What you add sits thinly over those primitives and follows good design practice. Every change says what it replaces or consolidates: a good change adds few lines, a great one removes more than it adds.
+- **Comments are API docs.** A comment says what a function or another important abstraction is for and what it promises, or states a constraint the code cannot show. No comment tells the story of work done: no ticket ids, decision numbers, review rounds or dates ([17.103](process/decisions.md#build-the-least-as-a-thin-layer)). Git keeps the story.
 
 ## How agents build Neuve
 
