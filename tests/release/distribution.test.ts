@@ -2765,13 +2765,12 @@ esac
         "HEAD~1..HEAD",
         "--repo",
         repository,
-        "--leads",
-        "hybrid",
+        "--hybrid-search",
         "--detach",
       ];
       const result = await run(args, context.env);
       expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("hybrid leads are not set up");
+      expect(result.stderr).toContain("hybrid search is not set up");
       // Breaking only the bundled executable must fail provider discovery before the hybrid refusal.
       const marker = join(context.directory, "engine-called");
       const quotedMarker = "'" + marker.replaceAll("'", "'\\''") + "'";

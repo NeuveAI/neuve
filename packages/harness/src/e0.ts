@@ -1,17 +1,12 @@
-import { repositoryOwner } from "./budget/owner.ts";
-import type { BudgetAdmissionFailed } from "./budget/acquire.ts";
-import { cpuWork } from "./budget/cpu.ts";
 import { createHash } from "node:crypto";
-import { Effect, Exit } from "effect";
-import { Computations, Worker } from "@neuve/records-core";
+import { Effect } from "effect";
+import { Computations } from "@neuve/records-core";
 import {
   SemanticClient,
   type BatchResult,
   type SemanticSpawn,
 } from "@neuve/semantic-client";
 import type { E0Config } from "./retriever.ts";
-import { SharedWork } from "@neuve/records-core/shared-work";
-import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
 
 /**
  * E0: untuned EmbeddingGemma 2, a member of hybrid search. Chunk vectors are stored under the
