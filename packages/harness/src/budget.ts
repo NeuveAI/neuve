@@ -54,8 +54,8 @@ export const MAX_CONTINUATIONS = 3;
 export const MAX_INVALID_SUBMISSIONS = 2;
 
 /**
- * The diff-size estimate: bytes divided by 3, times 1.3 for safety. The run log's `estimate`
- * records set it beside the provider's free token counts.
+ * The token estimate for a text of this many bytes: bytes divided by 3, times 1.3 for safety. The
+ * run log's `estimate` records set it beside the provider's free token counts.
  */
 export const estimateTokens = (bytes: number) => Math.ceil((bytes / 3) * 1.3);
 

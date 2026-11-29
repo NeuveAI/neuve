@@ -6,10 +6,11 @@ import type { ThreadAuthor } from "./thread"
  * Inline review comment — the durable record.
  *
  * A reviewer writes it on one line (or a range of lines) of one hunk in one
- * revision of a review unit. It is persisted through a
- * `ReviewCommentRepository` and mapped into the unit's contextual markers with
- * source kind `review comment` (see ./markers.ts), so the context margin shows
- * it and later cycles can carry it forward.
+ * revision of a review unit. A `ReviewCommentRepository` holds it, and it is
+ * mapped into the unit's contextual markers with source kind `review comment`
+ * (see ./markers.ts), so the context margin shows it and later cycles can
+ * carry it forward. On the live desk Records keeps it: the BFF's commands
+ * write it, and the desk's memory repository holds what the route loads.
  *
  * Vocabulary note: "revision" here is the commit the comment was written
  * against (the field the Review desk data already calls `revision`).

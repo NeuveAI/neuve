@@ -1,4 +1,4 @@
-// The readers lane hands the publisher entries judged by a code rule, entries that carry another
+// The readings hand the publisher entries judged by a code rule, entries that carry another
 // section's judgement as members of its pattern, and import-only changes kept as context of their
 // file's unit. The publisher decides nothing: it refuses whole, with a gap in a reader's words, a
 // batch whose entries contradict themselves or their representative, keeps a context change's lower

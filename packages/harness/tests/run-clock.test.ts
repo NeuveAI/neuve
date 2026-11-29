@@ -73,9 +73,9 @@ const scenario = async (name: "before-work" | "during-open" | "after-work") => {
 
 // Why: a claim stopped before its open (here, waiting for its budget, an interruptible point)
 // admits no review task and must leave no clock, so the next claim gets the run's full time: the
-// cut-off is computed from the second claim's start. A stored clock would leave every later claim
-// past its cut-off with nothing done. Its receipt's `startedAt` is that start, and its queue wait
-// counts the time the job sat released.
+// cut-off is computed from the second claim's start. That claim's receipt's `startedAt` is that
+// start, and its queue wait counts the time the job sat released. A stored clock would leave every
+// later claim past its cut-off with nothing done.
 test("a claim stopped before doing work leaves no clock; the next claim gets the full time", async () => {
   const observed = await scenario("before-work");
   expect(observed.firstExit).toBe("stopped");

@@ -79,7 +79,7 @@ export {
 } from "./publish-sections-input.ts";
 
 /**
- * The new publisher: it publishes settled batches of a new-shape review as one chain of cumulative
+ * `publishSettled` publishes settled batches of a new-shape review as one chain of cumulative
  * `packet.published@2` per cycle and run key (a sequence). It sits beside `publishPacket`; a run
  * publishes through one of the two, never both.
  *
@@ -123,7 +123,10 @@ export type PublicationStop = "plan" | "batches" | "manifest" | "packet";
 
 const PLAN_OP = "harness.publication";
 const WRITE_OP = "harness.publication-write";
-/** The plan's version: its packet key holds the packet it follows, and a packet names the held refusals. */
+/**
+ * The plan's version: its packet key holds the packet it follows, and a packet names the held
+ * refusals.
+ */
 const PLAN_VERSION = 2;
 const MANIFEST_VERSION = 8;
 
@@ -1584,8 +1587,8 @@ const writePublication = (
             ),
           );
         }
-        // The unit's lead, as the readers' briefing wrote it: a unit's Briefed stop, whose links
-        // resolve as every stop's do. Absent writes none, so the unit's records stay as before.
+        // The unit's lead, as the readings' briefing wrote it: a unit's Briefed stop, whose links
+        // resolve as every stop's do. Absent, no Briefed stop is written for the unit.
         if (unit.briefed !== undefined) {
           const briefed = { text: unit.briefed };
           const briefedKey = yield* deliveryContent(
@@ -1797,10 +1800,10 @@ const writePublication = (
                 units.map(({ key }) => unitHandle(key)),
               ),
             );
-      // A digest that names its source (the readers' briefing step) is counted over all its prose
+      // A digest that names its source (the readings' briefing step) is counted over all its prose
       // and carries its obligations, each unit by its published handle, in the units' order. One
-      // that names none is the earlier input, written as before, so a plan stored before the
-      // fields were added writes the same bytes.
+      // that names none is written without those fields, so a stored plan that lacks them writes
+      // the same bytes.
       const callerUnitOrder = new Map(
         callerUnitKey.map((key) => [
           key,

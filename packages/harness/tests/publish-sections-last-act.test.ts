@@ -537,7 +537,7 @@ const expectAgreement = (
 
 // An approval on A, then on cycle 1, then A's withdrawn. The last act is the
 // withdrawal: nothing carries, and no unit names the person.
-test("approved on A, then on cycle 1, then A's copy withdrawn: the readers agree, and nothing carries after the withdrawal", async () => {
+test("approved on A, then on cycle 1, then the approval on A withdrawn: the readers agree, and nothing carries after the withdrawal", async () => {
   const r = review();
   const seen = await r.s.run(
     Effect.gen(function* () {

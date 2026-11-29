@@ -252,7 +252,7 @@ test("a request for changes with a comment on the whole new unit is recorded wit
   expect(request.commentIds).toHaveLength(1);
 });
 
-test("an old-shape unit's line comment is decided as before, with no blob store", async () => {
+test("an old-shape unit's line comment is recorded inside its owned lines and refused outside them, with no blob store", async () => {
   const w = workflowEvents();
   const unitId = mintUlid();
   const unit = envelope(

@@ -1,5 +1,5 @@
 // Why: the token rules tell a reader what Graph's leaves, import bindings and relation slices show
-// about a section, and the readers lane decides from them what a reading may skip. A `holds` whose
+// about a section, and the section rules decide from them what a reading may skip. A `holds` whose
 // claim is false would let a section go unread for a wrong reason, so each test names the result or
 // reason it pins, and the cases where the rule must not hold are as many as those where it does.
 // Tokens records are built here from small texts, as Graph's would be (one row per leaf, lines
@@ -423,9 +423,9 @@ const engineFlags =
   };
 
 /**
- * The graph lane's layout reference (`fixtures/layout-cases.jsonl`, column `changesWithGaps`),
- * every case the test's record builder can express. `holds` names the rule that
- * must hold where the case is no change.
+ * The layout reference (`fixtures/layout-cases.jsonl`, column `changesWithGaps`), every case the
+ * test's record builder can express. `holds` names the rule that must hold where the case is no
+ * change.
  */
 const LAYOUT_CASES: ReadonlyArray<{
   readonly name: string;

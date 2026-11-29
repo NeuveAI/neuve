@@ -4,7 +4,7 @@ import { registerCompatibilityRefusals, safeRead } from "@neuve/records-schema";
 import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { ContractState } from "../../harness/src/pi/stages/contract-schema.ts";
 
-// The owner's refusal boundary preserves the strict result and never repairs known corruption.
+// The refusal boundary preserves the strict result and never repairs known corruption.
 test("a parent refinement cannot choose branches for shared or distinct union inputs", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),

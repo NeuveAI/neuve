@@ -60,7 +60,7 @@ const oldLines = (startLine: number, endLine = startLine): Range => ({
   endLine,
 });
 
-/** A section as the sections lane gives it, with the side, span and owned ranges a test names. */
+/** A section as the readings settle it, with the side, span and owned ranges a test names. */
 const part = (
   title: string,
   options: {

@@ -1,7 +1,8 @@
 // Why: a running review must be stoppable even while its in-flight call cannot be interrupted.
-// These pin, with a worker process whose handler ignores interruption for 6 s (a provider call with
-// no cancel), that dropping an active review ends it dropped at once with its run folder gone, and
-// that stopping a worker with an active job exits promptly and the job resumes at the next start.
+// These pin, with a worker process whose handler cannot be interrupted (as a provider call with no
+// cancel), that dropping an active review ends it dropped within 5 s, once its 2 s call ends, with
+// its run folder gone, and that stopping a worker whose job is stuck for 6 s exits within 3 s and
+// the job resumes at the next start.
 // Workers run as their own processes, as in use. Binding the worker's Unix socket needs a host that
 // allows it; the Claude sandbox does not, so there the tests are skipped.
 import { afterAll, expect, test } from "bun:test";

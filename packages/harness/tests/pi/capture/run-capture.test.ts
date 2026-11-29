@@ -937,7 +937,7 @@ const Desk = defineExtension({
 
 // Masking reaches only content: a declared identifier equal to part of a structural token
 // (`scored`, `ended`, `sessions/`, `artifacts/`, `captured`) must not leave a capture no reader
-// accepts, which removal would then delete the run folder behind; and a raw function-call
+// accepts, since removal would then delete the run folder behind it; and a raw function-call
 // `arguments` string with an escaped newline before an email keeps its escape and still parses.
 test("declared identifiers matching the dump's own tokens mask only content, and the capture stays readable before its folder goes", async () => {
   const RUN = "01RUNCAPTURE0000000000000F";

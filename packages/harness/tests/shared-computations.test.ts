@@ -763,7 +763,8 @@ for (const failed of [false, true])
     }
   }, 60_000);
 
-// Why: a stopped worker retains one pending follower connection past any handshake deadline.
+// Why: while its worker is stopped, a follower keeps its one connection and subscription and
+// does not reconnect.
 test("a review follower keeps one subscription while its worker is stopped", async () => {
   const s = await setup(false);
   const peers: ReturnType<typeof createConnection>[] = [];
@@ -809,7 +810,8 @@ test("a review follower keeps one subscription while its worker is stopped", asy
     void followed.catch(() => {});
     await subscribing.promise;
     const connected = connections;
-    // A bounded observation longer than a handshake deadline; counts prove there is no reconnect.
+    // A 4.5-second observation while the worker is stopped; the counts prove the follower does not
+    // reconnect.
     await new Promise((resolve) => setTimeout(resolve, 4_500));
     expect(attempts).toBe(1);
     expect(connections).toBe(connected);

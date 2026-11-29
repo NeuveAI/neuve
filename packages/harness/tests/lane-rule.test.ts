@@ -1,15 +1,15 @@
-// The public-surface candidate raises a unit to a person when it adds something people outside it
-// come to rely on. It reads only the lines the unit itself adds, from the hunks' own text, and
-// fires on an exported name, a flag, an environment variable or an option, but not on tests, Go's
-// internal packages, unexported Go names, or a method on an unexported type. It may only raise a
-// lane, never lower one, so the owner's desk guard cannot break through it. Its sibling counts an
-// export only where it crosses a package's public entry, read at the range's head with the same
-// function the composition would use, so nothing after the reviewed revision is read. Rule 3's code
-// risk floors come after it: a floor never lowers a lane, for every lane and floor, since a floor
-// that lowered would send work away from a person; and with the removal floor off, rule 3 equals
-// rule 2 on the same inputs. Rule 4 reads kept findings as moves on the matrix; with no moves it is
-// rule 3. Rule 5 adds the moves a confirmed request for changes gives, on both axes; with no such
-// move it is rule 4.
+// The public-surface raise sends a unit to a person when it adds something people outside it come
+// to rely on. It reads only the lines the unit itself adds, from the hunks' own text, and fires on
+// an exported name, a flag, an environment variable or an option, but not on tests, Go's internal
+// packages, unexported Go names, or a method on an unexported type. It may only raise a lane, never
+// lower one, so the owner's desk guard cannot break through it. Its sibling candidate,
+// `public-surface-entry`, counts an export only where it crosses a package's public entry, read at
+// the range's head with the same function the composition would use, so nothing after the reviewed
+// revision is read. Rule 3's code risk floors come after it: a floor never lowers a lane, for every
+// lane and floor, since a floor that lowered would send work away from a person; and with the
+// removal floor off, rule 3 equals rule 2 on the same inputs. Rule 4 reads kept findings as moves
+// on the matrix; with no moves it is rule 3. Rule 5 adds the moves a confirmed request for changes
+// gives, on both axes; with no such move it is rule 4.
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -739,8 +739,8 @@ test("a move's cites count as cited evidence, so its gap cannot lower a cited hi
     movement: [move("ease-of-validation", ["tests.1"])],
   });
   expect(mixed.lane).toBe("human-required");
-  // Evidence of high complexity with a validation gap: high by a cited move, sent to
-  // human-suggested.
+  // High complexity by a cited move, with a validation gap, sets `highComplexityValidationGap` and
+  // sends the unit to human-suggested.
   const flagged = laneOf({ ...uncited, movement: [move("complexity")] });
   expect([flagged.lane, flagged.highComplexityValidationGap]).toEqual([
     "human-suggested",
@@ -866,8 +866,8 @@ test("a confirmed request for changes with low complexity is human-required, fro
   );
 });
 
-// The moves are stored on the section's assessment, so the lanes eval and the replay recompute the
-// lane from the entry alone: recordedLane reads them, and refuses one it cannot.
+// The moves are stored on the section's assessment, so the lane can be recomputed from the stored
+// entry and the section's added lines: recordedLane reads the moves, and refuses one it cannot.
 test("recordedLane reads a stored confirmed request's moves, and refuses one it cannot read", () => {
   const assess = {
     complexity: {

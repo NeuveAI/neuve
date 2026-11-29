@@ -1,11 +1,12 @@
 // Why: setup must never cost a project its own files, and must work wherever the install sits.
 // - It never deletes a project's own `neuve/` files, tracked or not, and such a folder never stops
-//   it (a raw schema error stopped it before). An old folder goes only as a whole, when every
-//   entry is setup's own and Git says it tracks none of them: a look-alike index, one file of the
-//   project's beside setup's, or a Git that can't answer leaves the entire folder.
+//   it. An old folder goes only as a whole, when every entry is setup's own and Git says it
+//   tracks none of them: a look-alike index, one file of the project's beside setup's, or a Git
+//   that can't answer leaves the entire folder.
 // - It records the CLI and engine by path, so an engine or a temporary folder on another volume
-//   than the repository still indexes: links inside `.git` to another volume made the Graph
-//   engine refuse the repository, and a temporary view on another volume did too.
+//   than the repository still indexes: the Graph engine refuses a repository whose Git directory
+//   holds a link to another volume, and a temporary view whose Git metadata leaves the
+//   repository's volume.
 // Each runs the real setup from source; its first index needs the built Graph engine. The file
 // imports only what older builds of setup also have, so it runs against them too.
 import { afterAll, expect, test } from "bun:test";

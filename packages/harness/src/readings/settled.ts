@@ -81,7 +81,7 @@ import {
 } from "./units.ts";
 
 /**
- * What the readings hand the batch publisher (`publishSettled`): one `SettledBatch` per settled Map
+ * What the readings hand `publishSettled`: one `SettledBatch` per settled Map
  * group, in the Map's order, built by code from the plan, the decisions, the readings' judgements
  * and their confirmed incoming claims. Nothing here publishes or calls a model. Comment bodies are
  * the one place model text is carried, and they go only into this value (and the stored decision
@@ -89,7 +89,7 @@ import {
  *
  * The checks the publisher makes before it writes a batch are made here first: a batch that fails
  * one is not handed over (it is returned as unsettled with the problems, in code's words), since a
- * failure is a defect of this lane, never something to publish.
+ * failure is a defect of this code, never something to publish.
  */
 
 /** A section's own Facts, Briefed and Explained (`SectionContent` in the records' packet module). */
@@ -102,7 +102,7 @@ export interface SectionContent {
   readonly explained: unknown;
 }
 
-/** The judgement entry the lane rule read (`AssessedSection`): the readers' stored entry. */
+/** The judgement entry the lane rule read (`AssessedSection`): the readings' stored entry. */
 export type AssessedSection = SectionEntry;
 
 /** Why a comment is withheld from its batch, alone: it breaks one of its own rules. */
@@ -168,7 +168,10 @@ export interface SettledSection {
     } | null;
     readonly renamedFrom: string | null;
   };
-  /** The sections lane's label, one line. */
+  /**
+   * The section's title, one line: the briefing part's behaviour title where it wrote one, else
+   * the section's label (`sectionLabel`).
+   */
   readonly title: string;
   /** At least one, each with its path and side; whole-nontext for a binary or mode-only change. */
   readonly ownedRanges: ReadonlyArray<OwnedRange>;
@@ -178,7 +181,7 @@ export interface SettledSection {
   readonly content?: SectionContent;
   /**
    * Each owned range's hunk ID, parallel to `ownedRanges` (`rangeHunksFor`), so a hunk
-   * resolves to its own lines; absent where one could not be given whole (records' check
+   * resolves to its own lines; absent where one could not be given whole (`publishSettled`'s check
    * `range-hunks`), and the section keeps the default resolve rule.
    */
   readonly rangeHunks?: ReadonlyArray<string>;
@@ -2397,7 +2400,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           where: section.identity.where,
           renamedFrom: section.identity.renamedFrom,
         },
-        // The part's behaviour title where it wrote one; else the sections lane's label.
+        // The part's behaviour title where it wrote one; else the section's label.
         title:
           input.briefings?.sections.get(section.key)?.title ?? section.title,
         ownedRanges: ranges,

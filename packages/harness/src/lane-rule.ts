@@ -16,8 +16,7 @@ export type Axis = "complexity" | "ease-of-validation";
  * cites. On two levels one step is the top level, so a move makes complexity high or validation
  * hard, and never lowers either. The one signal is a request for changes resting on
  * Verify-confirmed claims (`confirmed-request-changes`, cited by those claims' IDs,
- * `confirmedMoveOf`), on both axes. The blast radius is recorded and moves nothing until it is
- * measured.
+ * `confirmedMoveOf`), on both axes. The blast radius is recorded and moves nothing.
  */
 export interface Move {
   readonly signal: MoveSignal;
@@ -624,7 +623,7 @@ export const LANE_RULE_VERSION = 5;
  * The public-surface raise: a unit an agent or
  * automation would take that adds a public name, flag, environment variable or option goes to a
  * person, suggested. It never lowers a lane. The composition applies it to each section after
- * `laneOf`, and the lanes evals with the same function, so what was measured is what runs.
+ * `laneOf`, and a stored lane can be recomputed with this same function.
  */
 export const withPublicSurface = (
   lane: AssembledUnit["assessment"]["lane"],
@@ -666,7 +665,7 @@ export interface FloorFacts {
   >;
 }
 
-/** Which floors are on. Each is off until the lanes eval measures it. */
+/** Which floors are on. The review turns none on (`readings/settled.ts`). */
 export interface FloorOptions {
   readonly removal?: boolean | undefined;
 }

@@ -236,7 +236,7 @@ interface LayoutCase {
   readonly head: string;
   readonly changesWithGaps: boolean | null;
 }
-/** The graph lane's layout reference cases. */
+/** The layout reference cases, read from `fixtures/layout-cases.jsonl`. */
 const LAYOUT_CASES: ReadonlyArray<LayoutCase> = readFileSync(
   join(import.meta.dir, "fixtures/layout-cases.jsonl"),
   "utf8",
@@ -702,7 +702,7 @@ test("the nearest manifest is told from the tree's paths: the importer's own fol
 // The outline read without the option.
 
 test.skipIf(graph.skip)(
-  "the outline read without the option is as before: its key is the old key and its observation has no tokens",
+  "the outline read without the option keeps the key stored outlines were read under, and its observation has no tokens",
   async () => {
     // Why: every stored outline publication and structure was keyed and read without tokens; a
     // read without the option must find them and give the same observation.
@@ -745,7 +745,7 @@ test.skipIf(graph.skip)(
 );
 
 test.skipIf(graph.skip || !olderEngine)(
-  "an engine without tokens reads the outline without the option as before; with the option it is unsupported, stably",
+  "an engine without tokens reads the outline without the option; with the option it is unsupported, stably",
   async () => {
     // Why: that engine refuses the option before it runs, so reading with it unchanged shows the
     // option is not passed without it; refusing again on a second read shows the outcome is kept
@@ -1010,7 +1010,7 @@ test.skipIf(graph.skip)(
         },
       },
     });
-    // The rules that need no tokens are as before.
+    // The rules that need no tokens judge as they do in a run that reads no tokens.
     const plain = await storedRules("retryable");
     const without = (rules: ReadonlyArray<SectionRuleJudgement>) =>
       rules.filter(

@@ -986,7 +986,7 @@ export const defaultHookFile = (harness: AgentHarness, home = homedir()) =>
  * and working, as far as Neuve can tell; `why` is then a note), `update` (Neuve's own, and setup
  * hooks would change it: it doesn't work, or is incomplete or malformed), `missing` (Neuve's part
  * isn't there) or `unreadable` (a file Neuve shares with the person that it can't parse or won't
- * touch; `why` is the sentence setup hooks stops with). There is no "needs removing" yet.
+ * touch; `why` is the sentence setup hooks stops with). There is no "needs removing".
  */
 export interface CapturePart {
   readonly path: string;

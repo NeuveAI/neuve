@@ -1,6 +1,6 @@
-// The publisher takes one plain value, `SettledBatch`, built here and nowhere else. It is another
-// lane's input, so a wrong field is silent until a review is published; these hold its shape, the
-// checks the publisher makes, where findings land and how evidence is cited.
+// The publisher takes one plain value, `SettledBatch`, built here and nowhere else, so a wrong
+// field is silent until a review is published; these hold its shape, the checks the publisher
+// makes, where findings land and how evidence is cited.
 import { expect, test } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Computations, PublishedPackets, sha256Hex } from "@neuve/records-core";
@@ -1154,9 +1154,8 @@ test("a file whose sections were read in two reading groups gives the units it g
 });
 
 // A change to a test file whose Lane review requested changes on three defect claims Verify
-// confirmed is human-required: the section, its unit and the batch's count of units needing a
-// person all say so. Kept finder defects about tests on the same section move validation, and the
-// request they make is human-required too. An approval beside a kept pattern note gives no move.
+// confirmed is human-required at either complexity: both axes move, and the section, its unit and
+// the batch's count of units needing a person all say so.
 test("a test file's request for changes on three confirmed Lane review defects is human-required, its unit too, at either complexity", () => {
   const groups = [group("m1", [...KEPT])];
   const owned = drop.owned.find((range) => range.side === "old")!;
@@ -1843,8 +1842,8 @@ test("a section's message is its own checked line, plain, at most 300 characters
   expect(abbreviated).not.toMatch(/\b(?:e\.g|i\.e)\.$/);
 });
 
-// Another lane reads these fields: the loose Guided stop keeps `sectionReviews` and `sectionNotes`
-// through to the packet Records reads.
+// The loose Guided stop keeps `sectionReviews` and `sectionNotes` through to the packet Records
+// reads.
 test("through the real publisher: a mixed unit's section reviews and section notes reach Records' read", async () => {
   const { out } = build({
     groups: [linked],
@@ -2256,8 +2255,7 @@ test("a row's reading is plain, at most 300 characters, and has at most 8 cites"
   expect(d1.reading!.cites).toEqual(d1.evidence);
 });
 
-// Another lane reads these fields: the loose row keeps `proofState` and `reading` through to the
-// packet Records reads.
+// The loose row keeps `proofState` and `reading` through to the packet Records reads.
 test("through the real publisher: a Missing row's proof state and reading reach Records' read", async () => {
   const { out } = build({
     groups: [linked],
@@ -2642,9 +2640,9 @@ test("same-batch references: a confirmed caller row into another unit's owned li
   ).toEqual(helper.owned.map((r) => r.hunkId));
 });
 
-// Records refuses a batch whose `rangeHunks` are not one hunk ID per range (check `range-hunks`),
-// and one ID may never name ranges in two files: such a section gives none and keeps the default
-// resolve rule, never refusing its batch.
+// The publisher refuses a batch whose `rangeHunks` are not one hunk ID per range (check
+// `range-hunks`), and one ID may never name ranges in two files: such a section gives none and
+// keeps the default resolve rule, never refusing its batch.
 test("range hunks: one per owned range when each is a hunk ID in one file, else none", () => {
   const { helper, hunks } = briefingFixture;
   const ranges = ownedRangesOf(helper, hunks);
@@ -2775,8 +2773,9 @@ const rowOf = (
     },
   ] as unknown as ReadonlyArray<GroupEvidence>;
 
-// A `caller` row's line is the calling function's declaration, not where it calls, so it never says
-// "This line calls"; a `reference` row's line hands the name over, and says so.
+// A row whose `shows` is `caller` gives the calling function's declaration as its line, not where
+// it calls, so it never says "This line calls"; a row whose `shows` is `reference` gives the line
+// that hands the name over, and says so.
 test("same-batch references: a caller-declaration row writes none; a reference row writes both, as a reference", () => {
   const { count, helper, HEAD, MAP_GROUP } = briefingFixture;
   const line = helper.owned.find((r) => r.side === "new")!.startLine;

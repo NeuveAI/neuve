@@ -201,7 +201,7 @@ type Expect = {
   request?: number;
 };
 type Row = {
-  /** The row of the invariant's table this proves. */
+  /** A label for the case; no test reads it. */
   row: string;
   name: string;
   accounts?: ReturnType<typeof account>[];
@@ -881,7 +881,7 @@ const setup = async (
 };
 
 for (const row of rows)
-  test(`table row ${row.row}: ${row.name}`, async () => {
+  test(row.name, async () => {
     const { run, release, held, end } = await setup(row, runtimeWith(false));
     try {
       const expected = await row.steps(run, release, held);
@@ -920,10 +920,10 @@ for (const row of rows)
     }
   });
 
-// Reason: row 6. After the process dies while a call is held, pi asks for the next reply with no
-// user message; the bridge starts no turn, ends the request with the typed failure, pi does not
-// retry it, and no handler is left waiting.
-test("table row 6: a process that dies while a call is held starts no turn", async () => {
+// After the process dies while a call is held, pi asks for the next reply with no user message; the
+// bridge starts no turn, ends the request with the typed failure, pi does not retry it, and no
+// handler is left waiting.
+test("a process that dies while a call is held starts no turn", async () => {
   const gate = Promise.withResolvers<void>();
   let held = 0;
   const run = await fixture({
@@ -966,9 +966,9 @@ test("table row 6: a process that dies while a call is held starts no turn", asy
   }
 });
 
-// Reason: row 7. The no-turn rule twice in a row: after the first, the person's message opens a
-// fork that dies while a call is held again, and the bridge again starts no turn.
-test("table row 7: a process that dies while a call is held, twice, starts no turn either time", async () => {
+// The no-turn rule twice in a row: after the first, the person's message opens a fork that dies
+// while a call is held again, and the bridge again starts no turn.
+test("a process that dies while a call is held, twice, starts no turn either time", async () => {
   const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let held = 0;
   const run = await fixture({
@@ -1011,9 +1011,9 @@ test("table row 7: a process that dies while a call is held, twice, starts no tu
   }
 });
 
-// Reason: row 12. A forked session that overflows does so again on every new message: each fails
-// with the typed failure the person sees, without a retry loop, and a new chat works.
-test("table row 12: repeated context overflow fails typed each time, and a new chat works", async () => {
+// A forked session that overflows does so again on every new message: each fails with the typed
+// failure the person sees, without a retry loop, and a new chat works.
+test("repeated context overflow fails typed each time, and a new chat works", async () => {
   const run = await fixture({ fake: runtimeWith(false) });
   const overflow = failure(run, "context-overflow");
   try {
@@ -1051,10 +1051,10 @@ test("table row 12: repeated context overflow fails typed each time, and a new c
   }
 });
 
-// Reason: rows 16, 19 and 21. A plain account change, with a long final direct reply and a
-// compaction summary in the transcript, reaches such a runtime exactly as it reaches Claude Code:
-// neither addition applies, since no turn was interrupted.
-test("table rows 16, 19, 21: a plain account change sends what a Claude account receives", async () => {
+// A plain account change, with a long final direct reply and a compaction summary in the
+// transcript, reaches such a runtime exactly as it reaches Claude Code: neither addition applies,
+// since no turn was interrupted.
+test("a plain account change sends what a Claude account receives", async () => {
   const sentTo = async (resumeInTurn: boolean) => {
     const run = await fixture({ fake: runtimeWith(resumeInTurn) });
     try {

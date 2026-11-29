@@ -701,8 +701,9 @@ const hunkTouches = (hunk: ManifestHunk, path: string) =>
   [hunk.path, hunk.oldPath, hunk.newPath].includes(path);
 
 /**
- * The most entries one `read_many` call takes: a reading turn makes 4–16 lookups, so twenty
- * holds the largest turn with room; past that the result's cap, not the count, is what stops it.
+ * The most entries one `read_many` call takes: reading turns were measured making 4 to 16
+ * lookups, so twenty holds the largest turn with room; past that the result's cap, not the count,
+ * is what stops it.
  */
 export const READ_MANY_ENTRIES = 20;
 

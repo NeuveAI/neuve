@@ -17,9 +17,10 @@ import {
 /**
  * Checkpoints (vocabulary: Checkpoint): each validation requirement as the
  * reviewer sees it, with its proof state. The state is set here, by code, from the proof records it
- * rests on and their currency for its unit, never by an agent; the harness's Assemble sets the
- * state it assesses lanes on with `proofState`, and the read model sets the state a reader sees with
- * the same rule when a packet is read, so currency is decided at each read and never stored.
+ * rests on and their currency for its unit, never by an agent; the harness sets the state it
+ * assesses lanes on with `proofState` (`coverageOf` in its proof-state.ts), and the read model sets
+ * the state a reader sees with the same rule when a packet is read, so currency is decided at each
+ * read and never stored.
  */
 
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
@@ -28,7 +29,10 @@ type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
 export type StateReason =
   | {
       readonly state: "missing";
-      /** Whether the requirement names any proof record at all (an untied ticket item names none). */
+      /**
+       * Whether the requirement names any proof record at all (a ticket item that no validation
+       * requirement covers names none).
+       */
       readonly named: boolean;
     }
   | {

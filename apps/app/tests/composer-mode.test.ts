@@ -55,10 +55,10 @@ test("a chat this browser hasn't remembered opens in its stored mode, and a choi
 	expect(useChatMode("c3", 1, "plan")[0]).toBe("chat");
 });
 
-// Why: in a fresh browser the composer's mount, before the chat's details arrive, moves the mode
-// to "chat" and back to "ace" from its empty draft. Were that remembered, the planning chat would
-// open in the agent's mode, and its next send would take it out of plan mode. These calls are the
-// ones the running app makes.
+// Why: in a fresh browser the composer's mount, before the chat's details arrive, reports the mode
+// as "chat" and then as "ace" from its empty draft. Were either applied or remembered, the planning
+// chat would open in the agent's mode, and its next send would take it out of plan mode. These
+// calls are the ones the running app makes.
 test("nothing but a menu choice is remembered, and nothing moves the mode before the stored one is known", () => {
 	const [, change] = useChatMode("c5", 1, undefined);
 	change("chat");

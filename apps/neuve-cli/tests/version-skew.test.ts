@@ -4,7 +4,8 @@
 // the versions and the fix and leaves a marker; `neuve jobs` prints it; a hook still spools, logs one
 // line and holds off a worker that would refuse, then retries; and `records migrate` from a checkout
 // warns and marks the store when it leaves the installed copy below the store's minimum writer, the
-// one refusal there is, and never installs. Scratch repositories and a scratch HOME only.
+// only case in which a worker refuses, and never installs. Scratch repositories and a scratch HOME
+// only.
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import {

@@ -12,7 +12,7 @@
  *          no press compress.
  *  change  the thumb springs (SPRING.snappy); the ticks follow at once,
  *          filling left to right or emptying right to left (`barDelay`
- *          apart; 0 by default)
+ *          apart; 0 by default, and the desk passes `BAR_CHAIN`)
  *
  * Beside (floating, the shadcn Popover):
  *  open    the dial grows from the glyph: scale SCALE.collapse → 1 around

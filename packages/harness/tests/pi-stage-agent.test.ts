@@ -669,7 +669,8 @@ test("one retry also bounds invalid final-generation answers", async () => {
   }
 });
 
-// Without it, pi continues tool calls inside its generation without returning to the step.
+// Without a deadline check between tool turns, pi would continue tool calls inside its generation
+// without returning to the step.
 test("a deadline reached between tool turns enters the final generation with timeout", async () => {
   const run = await world("step-deadline", 11);
   run.script.push(() =>

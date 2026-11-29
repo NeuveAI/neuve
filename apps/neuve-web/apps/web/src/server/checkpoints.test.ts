@@ -305,7 +305,7 @@ test("the row that lists the requirement decides, whatever the citations point a
   expect(
     placed(
       attach([
-        // A basis Dispose kept as no row, then a row cited: Publish writes [b2.o9, b1.o1].
+        // A basis kept as no row, then a row cited: Publish writes [b2.o9, b1.o1].
         checkpoint({
           number: 1,
           requirement: "Viewers see why access ended.",

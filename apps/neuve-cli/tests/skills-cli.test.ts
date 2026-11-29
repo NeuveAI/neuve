@@ -1014,8 +1014,9 @@ test("an offer that stopped on an error is not remembered, so setup asks next ti
 
 // Why: the installer points the offer's input at /dev/tty, so it can ask when it was piped in from
 // curl. Bun's stdin stream watches its descriptor with kqueue, which macOS refuses for /dev/tty
-// (EINVAL), so a stdin read there fails and installs nothing. expect(1) plays the person at a
-// real terminal; macOS ships it, and the case is skipped where it is missing.
+// (EINVAL), so the offer reads its answer a byte at a time with readSync (`readLine` in
+// terminal.ts) instead of through that stream. expect(1) plays the person at a real terminal;
+// macOS ships it, and the case is skipped where it is missing.
 test.skipIf(!existsSync("/usr/bin/expect"))(
   "the offer reads its answer from /dev/tty, as the installer gives it",
   async () => {

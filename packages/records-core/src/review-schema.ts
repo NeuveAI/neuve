@@ -2,11 +2,11 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 7: projections for the event versions after version 1. Columns those versions
- * add to units, comments, dispositions and context references, and one row per delivery content,
- * packet, disclosed gap, stage and run. Every column a version 1 event cannot set stays null (or 0
- * for counts), so old and new events project side by side. The projector version rises with this
- * migration, and migrate rebuilds every projection from the log.
+ * Migration 7: projections for the review events. Columns that version 2 adds to units, comments,
+ * dispositions and context references, and one row per delivery content, packet, disclosed gap,
+ * stage and run. Every column a version 1 event cannot set stays null (or 0 for counts), so old
+ * and new events project side by side. The projector version rises with this migration, and
+ * migrate rebuilds every projection from the log.
  */
 const statements = [
   // Unit grouping and the assessment's axes and validation gap.

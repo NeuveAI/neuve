@@ -1159,7 +1159,8 @@ test("bounds: over-long text is clipped and counted, an over-cap list is kept wh
   expect(withheld!.judgement.unsure[0]!.length).toBe(200);
 });
 
-// Each cap and bound is counted (`over-cap`, `clipped-text`), never a turn, nothing dropped; and an
+// An answer one past any cap or bound is counted (`over-cap`, `clipped-text`) and costs no turn:
+// every entry and every resolving cite is kept, and a text past its bound is clipped to it. An
 // answer exactly at every cap and bound is counted for nothing.
 test("Assess: at each cap and bound nothing is counted; one past it is counted, costs no turn and drops nothing", () => {
   const B = ANSWER_BOUNDS;
@@ -1343,11 +1344,11 @@ test("Assess: at each cap and bound nothing is counted; one past it is counted, 
   }
 });
 
-// The `added` effect is not on the model's list, without breaking what is stored. A new answer that
-// gives it is not the schema: the strict submit tool's constrained sampling cannot write it, and on
-// a route without that it costs the one send-back any value off the list costs, never a decision. A
-// stored answer of the older version that holds one still reads, and expands as it did.
-test("Assess: an `added` impact entry is not the schema for a new answer; a stored older answer holding one still reads, as it did", () => {
+// The `added` effect is not on the model's list. A new answer that gives it is not the schema: the
+// strict submit tool's constrained sampling cannot write it, and on a route without that it costs
+// the one send-back any value off the list costs, never a decision. A stored answer of the older
+// version that holds one still reads, and its entry expands.
+test("Assess: an `added` impact entry is not the schema for a new answer; a stored older answer holding one still reads, and its entry expands", () => {
   const added = {
     ...assess([cls([0]), cls([1])]),
     impact: [
@@ -1666,9 +1667,9 @@ test("Lane review: a row's reading is kept and clipped, and a met code refuses k
   expect(kept.reading.startsWith(MET_READING)).toBe(false);
 });
 
-// Answers stored before readings still read, as they did, with no reading; and the Missing state
-// reads how many proof records the reading listed for the file.
-test("Lane review: an answer stored before readings reads as it did, and each judgement counts its file's proof records", () => {
+// A stored answer whose rows carry no reading text still reads, each row with an empty reading;
+// and the Missing state reads how many proof records the reading listed for the file.
+test("Lane review: a stored answer whose rows carry no reading text reads with empty readings, and each judgement counts its file's proof records", () => {
   const old = review(
     V({ a: [0, 1] }),
     [],
@@ -1695,8 +1696,8 @@ test("Lane review: an answer stored before readings reads as it did, and each ju
   expect(laneReviewExpand(old, elsewhere)[0]!.judgement.fileProofs).toBe(0);
 });
 
-// Main stored scoped answers before cross-batch claims were part of the answer.
-test("Lane review expands a stored scoped answer from main", () => {
+// A stored scoped answer with no `crossBatchClaims` still expands.
+test("Lane review expands a stored scoped answer that has no cross-batch claims", () => {
   const old = {
     ...review(V({ u: [0], a: [1] }), [{ kind: "risk" }]),
     notAsked: [0],

@@ -1452,7 +1452,7 @@ const manifestLines = (
  * sequence left open in one line can never reach the next. It stops stored text (a model's, a
  * provider's, a tool's or a repository's) from driving the terminal anywhere in the output. It does
  * not stop a line break in stored text from starting a line: only the packet section prevents that
- * (`PacketView`); the receipt, run log, stage, manifest, scope and capture sections do not yet.
+ * (`PacketView`); the receipt, run log, stage, manifest, scope and capture sections do not.
  * `--json` is not guarded: JSON escapes every control character itself.
  */
 export const terminalGuard = (lines: ReadonlyArray<string>) =>

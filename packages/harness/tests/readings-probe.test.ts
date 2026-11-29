@@ -1,9 +1,7 @@
-// The section readings run inside every review unless the user's settings turn them off
-// (`review.sectionReadings: "off"`), and they only record what they produced. These hold three
-// boundaries: with the off switch nothing about a review changes (configuration, run key, stage
-// keys, no port); the readers' reading tasks are created at once, in the review's commit, each
-// once; and the collector decides every planned section by the deciding code, forms units from
-// settled sections only, and writes run-log rows that carry no model text.
+// The section readings run inside every review, and they only record what they produced. These
+// hold two boundaries: the reading tasks are created at once, in the review's commit, each once;
+// and the collector decides every planned section by the deciding code, forms units from settled
+// sections only, and writes run-log rows that carry no model text.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -915,7 +913,7 @@ test("collect decides every planned section as the deciding code does, forms uni
       reading: "assess",
     });
   // Too large to read and unreadable: settled, undecided, human-required with that cause. Excluded:
-  // settled with no reading, in the generated batch's lane for such a file.
+  // settled with no reading, human-suggested.
   for (const unread of plan.unread)
     expect(row(unread.key)).toMatchObject(
       unread.cause === "excluded"
@@ -946,10 +944,10 @@ test("collect decides every planned section as the deciding code does, forms uni
       ),
   );
 
-  // Another lane scores runs from these rows. Each settled section's row carries its entry reduced
-  // to what the lane rule reads, and the trail on the row is that rule run again on it; an excluded
-  // file carries the map's reason. No text of any kind: the requirement's words and the lean's
-  // reason are empty strings, read only into a note no row has.
+  // Each settled section's row carries its entry reduced to what the lane rule reads, so a stored
+  // lane can be recomputed from the row, and the trail on the row is that rule run again on it; an
+  // excluded file carries the map's reason. No text of any kind: the requirement's words and the
+  // lean's reason are empty strings, read only into a note no row has.
   const trail = (value: ReturnType<typeof recordedLane>) => ({
     judged: value.judged,
     surfaced: value.surfaced,
@@ -1012,7 +1010,7 @@ test("collect decides every planned section as the deciding code does, forms uni
     },
     lane: { floors: [] },
   });
-  // Another lane scores "the lane by the model's levels alone" from these rows, so each gap names
+  // So that the lane by the model's levels alone can be recomputed from these rows, each gap names
   // whether code wrote it, as a closed label: code's own kind, else `model`, never the reading's
   // words. Leaving code's gaps out of a row's entry and running the rule again gives the lane the
   // section has without them: the first section keeps human-suggested, by the reading's own gap;
@@ -1175,9 +1173,8 @@ test("collect decides every planned section as the deciding code does, forms uni
         : null,
     );
   // Section 1 removes a declaration: code writes its `removed` impact entry from the plan's facts,
-  // so the floor rule reads it; the removal floor is off, so no lane moves. It also carries the
-  // finder's kept risk about code, a move on complexity the row's entry carries whole; its
-  // relations gap already holds it at human-suggested, and no floor reads it.
+  // so the floor rule reads it; the removal floor is off, so no lane moves, and the entry records
+  // no move.
   expect(row(keys[0]!)["floorInputs"]).toEqual({
     facts: {
       removesDeclaration: false,
@@ -1323,8 +1320,8 @@ test("collect decides every planned section as the deciding code does, forms uni
     for (const key of unit["sections"] as Array<string>)
       expect(settledRows).toContain(key);
 
-  // No model text in any row the readings wrote, including a batch's readiness and failed checks,
-  // the decision's batch and finding counts, and a finder's claim.
+  // No model text in any row the readings wrote, including a batch's readiness and failed checks
+  // and the decision's batch and finding counts.
   const written = JSON.stringify(
     run.rows.filter((r) => r.type.startsWith("reading")),
   );
@@ -1346,7 +1343,7 @@ test("collect decides every planned section as the deciding code does, forms uni
     batches: { total: 3, ready: 2 },
   });
   // The comment bodies are carried only in the stored decision, for the publisher: the Lane
-  // review's comment and the finder's, on the first section's unit.
+  // review's comment, on the first section's unit.
   const forPublisher = await settledOf(run.services, decided["key"] as string);
   expect(forPublisher.totals).toEqual({
     batches: 3,
@@ -1742,10 +1739,11 @@ test("the rows name each section's relation evidence in all four states, each ca
 
 // A person reads why the callers are missing. When the group's readings waited on the head gate and
 // it ended at its cut-off before the head's relations were stored, the gap says they were still
-// being computed (or not started); a failed gate, one that had the head, a decision that read the
-// head and a review with no gate read as `unavailable`. The kind stays `relations-unavailable`, so
-// whatever counts gaps by kind counts the same.
-test("the relations gap a person reads names how the head gate ended: still being computed, not started, published or stopped; a failed gate, no gate and a read decision read as before, under the same kind", async () => {
+// being computed (or not started); a review published or stopped first says that. A failed gate,
+// one that had the head and a review with no gate read as unavailable, and a decision that read
+// the head says the section's own state. The kind stays `relations-unavailable`, so whatever counts
+// gaps by kind counts the same.
+test("the relations gap a person reads names how the head gate ended: still being computed, not started, published or stopped; a failed gate and no gate read as unavailable, and a read decision says the section's own state, under the same kind", async () => {
   const gapsOf = async (
     name: string,
     outcome: "read" | "not-stored",

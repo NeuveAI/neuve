@@ -2,9 +2,9 @@
  * Which checkpoint pins the margin shows (`shownAnchors`), tested because
  * the rule alone decides it and a story can only sample real packets. A
  * range Records merged across a section's edge must pin every section it
- * covers: here an additions range 10–20 runs over sections 10–14 and 15–20, and the
- * checkpoint must show once in each, at its first changed line there, with
- * its card and hint on that pin alone.
+ * covers: here an additions range 10–20 runs over sections 10–14 and 15–20,
+ * and the checkpoint must show once in each, at its first changed line
+ * there, with its card and hint on that pin alone.
  */
 import { describe, expect, test } from "bun:test"
 

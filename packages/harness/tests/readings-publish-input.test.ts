@@ -1,10 +1,10 @@
-// Every review publishes through the records lane's `publishSettled`, batch by batch, from what the
-// readings' port hands it (`batches`, `settle`). A batch the publisher's checks refuse is not
-// published, and the publisher writes exactly what it is handed; so these build each batch of a
-// real review (a real Git repository, its manifest and plan by the real engine) and hold it to the
-// publisher's own checks and to its true values, hold a missing judgement out of every published
-// decision, hold the units and dispositions to the code rule (a test is never evidence), and hold
-// `collect`, the probe's path, to what it gives.
+// Every review publishes through `publishSettled`, batch by batch, from what the readings' port
+// hands it (`batches`, `settle`). A batch the publisher's checks refuse is not published, and the
+// publisher writes exactly what it is handed; so these build each batch of a real review (a real
+// Git repository, its manifest and plan by the real engine) and hold it to the publisher's own
+// checks and to its true values, hold a missing judgement out of every published decision, hold
+// the units and dispositions to the code rule (a test is never evidence), and hold `collect`, the
+// probe's path, unchanged by `batches` and `settle`.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1239,9 +1239,9 @@ test.skipIf(graph.skip)(
 
 // A removed declaration whose replacement is elsewhere in the range (a function moved to another
 // file, a component whose callers render something else) is no loss. On a real range planting both
-// shapes beside a dead-code deletion, nothing published claims an absence, and every removal is
-// still said, on its facts line and in code's removal comment, which is what the batch card and
-// digest lead with.
+// shapes beside a dead-code deletion, nothing published claims an absence (no text says it adds
+// nothing "in its place"), and every removal is still said, on its facts line and in code's removal
+// comment, which is what the batch card and digest lead with.
 test.skipIf(graph.skip)(
   "a moved function and a replaced component claim no absence, and every removed declaration, a dead one too, still shows its removal",
   async () => {

@@ -172,7 +172,7 @@ export const PlanSection = z.strictObject({
   characters: z.int().min(0),
   /**
    * Whether its span lost a symbol: a symbol of the base span with no match in the head span, by the
-   * sections lane's `symbols-removed` fact (`section-facts.ts`), read from the fact's value
+   * `symbols-removed` section fact (`section-facts.ts`), read from the fact's value
    * (`symbolRemovedOf`). Null when that is not known; never a default.
    */
   symbolRemoved: z.boolean().nullable(),
@@ -364,7 +364,7 @@ const hunkOrder = (a: ManifestHunk, b: ManifestHunk) =>
   byCodeUnits(a.hunkId, b.hunkId);
 
 /**
- * Whether a section's span lost a symbol, from the sections lane's facts' own values
+ * Whether a section's span lost a symbol, from the section facts' own values
  * (`section-facts.ts` writes `symbols-removed` for every section it gives facts for):
  * - `true`: `symbols-removed` names at least one symbol (a base-span symbol with no match in the
  *   head span, by kind, container, name and occurrence);

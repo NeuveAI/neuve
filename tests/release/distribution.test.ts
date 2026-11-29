@@ -2246,7 +2246,8 @@ esac
             );
             try {
               // A native install verifies and stages the archive before reaching this pause.
-              // Under the full release suite that can take longer than 15 seconds.
+              // Under the full release suite that can take longer than 15 seconds, so the wait
+              // allows 45.
               await waitForFile(paused, 45_000);
               success(await install({ ...first, env }, [], shell));
               const plist = join(
@@ -5342,7 +5343,7 @@ esac
         "error-but-absent",
       ])
         test.skipIf(process.platform !== "darwin")(
-          `F41 refuses unsafe or still-loaded macOS uninstall: ${shell}/${kind}`,
+          `refuses unsafe or still-loaded macOS uninstall: ${shell}/${kind}`,
           async () => {
             await using context = await fresh();
             const wrappers = join(context.directory, "wrappers"),
@@ -5444,7 +5445,7 @@ esac
           "owned-loaded-foreign",
         ])
           test.skipIf(process.platform !== "darwin")(
-            `F45 confirms macOS unload: ${shell}/${rollback ? "rollback" : "uninstall"}/${kind}`,
+            `confirms macOS unload: ${shell}/${rollback ? "rollback" : "uninstall"}/${kind}`,
             async () => {
               await using c = await fresh();
               const wrappers = join(c.directory, "wrappers"),

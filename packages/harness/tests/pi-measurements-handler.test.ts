@@ -19,7 +19,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 test("held, repeated and resumed handler claims count only their own calls and estimates", async () => {
   mkdirSync(join(root, "home"));
-  // The measurement boundaries, not the section readings (on by default): the readings are off.
+  // The settings name the retired `review.sectionReadings: "off"`, which turns nothing off.
   const settings = settingsPath(join(root, "home"));
   mkdirSync(dirname(settings), { recursive: true });
   writeFileSync(

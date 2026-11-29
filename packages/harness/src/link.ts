@@ -308,7 +308,8 @@ export const fill = (
       repository: ctx.repository,
       headOid: ctx.range.headOid,
     });
-    // Only with responsibility sections on: off, nothing is read and the inputs are unchanged.
+    // Only with responsibility sections on; without them nothing is read and the inputs hold no
+    // structures.
     const structures =
       ctx.config.sections === undefined
         ? undefined

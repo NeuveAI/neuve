@@ -161,7 +161,7 @@ describe("span attributes", () => {
       "gen_ai.request.model": "claude-opus-5-5",
     });
   });
-  // Why: span events carry the attempt's stream, and Effect also turns every log line
+  // Why: the harness records its own named span events, and Effect also turns every log line
   // into an event on the current span, whose name is the message and whose attributes may hold an
   // error's text. Only the harness's named events may pass, with metadata attributes, bounded.
   test("keeps the harness's named events with metadata, drops log events, and bounds them", async () => {

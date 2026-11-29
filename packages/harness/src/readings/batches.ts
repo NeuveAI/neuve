@@ -146,7 +146,7 @@ export const droppedPlanGap = (why: PlanDrop, settled = true) => ({
 });
 
 /**
- * The publisher's value for a readers' batch: the batch without `withheld` (the comments left out,
+ * The publisher's value for a readings' batch: the batch without `withheld` (the comments left out,
  * which its `comments-withheld` gap already discloses, and which the publisher's schema does not
  * take), checked by the publisher's own schema and checks. Undefined fields are left out, as the
  * stored decision holds them, so the same batch is the same value on every call.

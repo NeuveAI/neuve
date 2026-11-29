@@ -15,7 +15,7 @@ import {
 } from "./publish-sections-fixtures.ts";
 
 /**
- * A Guided row's reading (`reading: { text, cites }`, as the readers' settler stores it) cites from
+ * A Guided row's reading (`reading: { text, cites }`, as the readings store it) cites from
  * every section of its file, while the row's evidence comes from the worst-status answers, so a
  * reading can cite a hunk its evidence does not. Records reads the reading's cites and the links in
  * its text into the unit's citations, as it reads the evidence.

@@ -359,7 +359,7 @@ test("Records' closure decides what waits: an agent's disposition closes human-s
   expect(across.nextUnitId).toBe(review.unitIds[2])
 })
 
-/** A new-shape review from the records lane's fixture, stored with its content. */
+/** A new-shape review from records-core's review fixture, stored with its content. */
 const seedNewShape = async (options: Parameters<typeof newShapeReview>[0]) => {
   const location = freshLocation()
   const fixture = newShapeReview(options)

@@ -17,7 +17,7 @@ import { ReviewDeliverySection } from "@workspace/ui/neuve/settings/review-deliv
 import { FeedbackSection } from "@workspace/ui/neuve/settings/feedback-section"
 
 export interface SettingsScreenProps {
-  /** The workspace's languages (provider data, or a sample). */
+  /** The workspace's languages; both routes pass the sample list. */
   languages: ReadonlyArray<DeliveryLanguageInfo>
   /** The list is sample data, not languages the workspace reported. */
   sampleLanguages: boolean

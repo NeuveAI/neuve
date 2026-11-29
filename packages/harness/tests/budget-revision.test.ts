@@ -369,7 +369,8 @@ test("floor is transient, disclosed, and lowers only background children", async
 });
 
 import * as os from "node:os";
-// Why: on macOS a real grant must not take a background class.
+// Why: on macOS a real grant runs its own child at normal priority; only a preparation or
+// speculation child runs under nice -n 19.
 test("a real grant on macOS lowers only a background child's CPU priority", async () => {
   const platform = spyOn(os, "platform").mockReturnValue("darwin");
   const budget = new Scheduler(4, 4, 4);

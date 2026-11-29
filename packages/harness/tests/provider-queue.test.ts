@@ -25,7 +25,8 @@ const readingsComplete = (run: Outcome) => {
   expect(readings.every((c) => c.ended !== undefined)).toBe(true);
 };
 
-// No starvation in either direction.
+// Neither band starves the other: turns never wait behind readings, and readings keep their share
+// and all finish.
 test("300 readings beside four finders at 8 slots: turns never wait behind readings, readings keep their share and all finish", async () => {
   const run = await simulate({
     slots: 8,
@@ -259,7 +260,8 @@ const queueReadings = (
     run.ask(`${owner} reading ${n}`, reading(owner, count - n));
 };
 
-// The readings ask at 3 s; without this the chain waits most of a reading.
+// Readings may ask before Frame and Map do; without the reserve an owner keeps before its first
+// turn, Frame and Map would wait most of a reading.
 test("readings that ask first leave the reserve free, and Frame and Map asking after them are granted at once", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");

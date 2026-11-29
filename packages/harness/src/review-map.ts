@@ -305,7 +305,7 @@ export const buildMapManifest = (
   )) {
     const reason = mapExclusion(path, hunks);
     if (reason !== undefined) {
-      // A lockfile names the repository's own declaration where it has one, as before; a
+      // A lockfile names the repository's own declaration where it has one; a
       // Linguist mark never stands in for the lockfile name.
       const deciding = decidingSuggestion(hunks);
       const declaration =

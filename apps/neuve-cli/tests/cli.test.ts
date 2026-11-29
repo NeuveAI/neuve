@@ -1247,7 +1247,9 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  // Only Linux can check the opened file through its /proc descriptor; macOS has no such check.
+  // On Linux, checked scope opens the file through its parent folder's descriptor (/proc/self/fd)
+  // and reads the descriptor it opened, so a rename after the open does not change what is read.
+  // This case pins that Linux path; macOS opens the path itself with O_NOFOLLOW_ANY.
   test.skipIf(process.platform !== "linux")(
     "Linux checked scope reads the opened file after a rename",
     async () => {

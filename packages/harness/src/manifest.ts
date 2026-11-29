@@ -78,15 +78,18 @@ export const ManifestProgress = Context.Reference<
 /**
  * The range manifest, computed once per range at the review request and stored under its base,
  * head and merge-base OIDs: the range diff's hunks against the merge base, each with its owned
- * ranges and sides from the shared review rules, its allowance (a share of the route's window with
- * a floor, over the review lines), its declared kinds as suggestions and its Q1 query; and the
- * change facts as citable facts. It is what the review's front path reads,
- * keyed by exactly that: no retriever. Each hunk's top leads, and what the base index searched, are
- * the range's leads (`RangeLeads` below), a computation of their own keyed by this manifest and the
- * retriever, which no review step waits for.
+ * ranges and sides from the shared review rules, its allowance (the route's window times the
+ * allowance share, divided across the range by changed lines, with a floor), its declared kinds as
+ * suggestions and its Q1 query; and the change facts as citable facts. It is what the review's
+ * front path reads, keyed by exactly that: no retriever. Each hunk's top leads, and what the base
+ * index searched, are the range's leads (`RangeLeads` below), a computation of their own keyed by
+ * this manifest and the retriever, which no review step waits for.
  */
 
-/** The allowance share: the working share of the route's window each hunk's allowance takes. */
+/**
+ * The allowance share: the part of the route's window that the counted hunks divide between them,
+ * in proportion to each one's changed lines.
+ */
 export const ALLOWANCE_SHARE = 0.5;
 /** The allowance floor: every hunk gets at least this many tokens. */
 export const ALLOWANCE_FLOOR = 4_000;
@@ -214,8 +217,9 @@ export const RangeManifest = z.strictObject({
 export type RangeManifest = z.infer<typeof RangeManifest>;
 
 /**
- * The range manifest's computation. Version 2 holds no leads, no index and no retriever setting:
- * they moved to the range's leads (`rangeLeadsSpec`), which nothing on the review's path reads.
+ * The range manifest's computation. From version 2 it holds no leads, no index and no retriever
+ * setting: those are the range's leads (`rangeLeadsSpec`), which nothing on the review's path
+ * reads.
  * Version 3 uses canonical Git diff settings, so local configuration cannot change hunks.
  */
 export const manifestSpec = (

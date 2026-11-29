@@ -78,7 +78,7 @@ const deepBlock = (text: string) =>
 /**
  * The old printer's one-line field (a title, name, path, kind, verdict or lane word, requirement
  * text, ID or hash), cleaned, with each line break or tab made one space, so a stored string never
- * begins a line. Text without them prints unchanged.
+ * begins a line. Text with no line break, tab or character `clean` removes prints unchanged.
  */
 const one = (text: string) => clean(text).replace(/[\t\n\u2028\u2029]/g, " ");
 /** A one-line field in double quotes, its own quotes and backslashes escaped. */
@@ -796,9 +796,9 @@ const isV2 = (packet: StandingPacket | ReadPacket): packet is ReadPacketV2 =>
 
 /**
  * The packet as `neuve review show` prints it, of either shape: a `packet.published@1` (read by
- * `readRun` or the version 1 readers) as it always has been but for its quoted unit titles and
- * labelled focus, a `packet.published@2` by
- * its units' sections, every stored string in it cleaned (`line`, `block`).
+ * `readRun` or the version 1 readers) in the old printer's form with quoted unit titles and a
+ * labelled focus, a `packet.published@2` by its units' sections, every stored string in it cleaned
+ * (`line`, `block`).
  */
 export const describePacket = (packet: StandingPacket | ReadPacket) =>
   isV2(packet) ? describeV2(packet) : describeV1(packet);

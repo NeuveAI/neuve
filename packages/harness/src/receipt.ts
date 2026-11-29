@@ -45,14 +45,15 @@ import type { RunLog, RunLogRecord } from "./run-log.ts";
  * variable and organisation; tokens and cost by stage; turns per agent against the ruled limits;
  * whether the final generation ran; actual against expected time; the timeout outcome;
  * queue wait, retries and wall time. Records holds it as `run.completed@1` and each stage as
- * `stage.completed@1`; the run log keeps a copy for telemetry. The day-one counts that are
- * facts of the cycle's events (merges and splits among them) are read from Records'
- * projections, never copied here. The unit counts at 10, 20 and 40 lines come from
- * the run log's `assemble.grouping` rows; a run without them says they are not measured rather than
+ * `stage.completed@1`; the run log keeps a copy for telemetry. The counts that are facts of the
+ * cycle's events (the signs on test and proof findings, units of high complexity with a gap on
+ * ease of validation in human-suggested, and merges and splits) are read from Records' projections
+ * (`review-stats.ts`), never copied here. The unit counts at 10, 20 and 40 lines come from the run
+ * log's `assemble.grouping` rows; a run without them says they are not measured rather than
  * reporting zeros.
  */
 
-/** Existing code-stage expectations; the new agent stages await calibration. */
+/** The expected time of each code stage; the agent stages have none. */
 export const EXPECTED_MS: Readonly<Partial<Record<Stage, number>>> = {
   precompute: 15_000,
   publish: 15_000,
@@ -301,7 +302,7 @@ export const stageTelemetry = (
  * The Verifies the review's stages do not list: each started when its finding was recorded, for a
  * claim its finder's final list does not hold. Its own `stage` row, when it wrote
  * one, is in the run log and its calls are in the totals, but it is no stage of the review, so
- * readers of `stages` (the timeout, what was published, the evaluation's execution) never see it.
+ * readers of `stages` (the timeout, what was published) never see it.
  * The receipt says once, in counts only, how much of the totals is theirs; absent when every Verify
  * was used.
  */
@@ -346,7 +347,10 @@ const unusedVerifyNote = (
 const text = (value: unknown, fallback: string) =>
   typeof value === "string" && value !== "" ? value.slice(0, 2_000) : fallback;
 
-/** The run's one disclosure that history is not consulted yet, once per run, never per unit. */
+/**
+ * The run's one disclosure that the change's history is not consulted, once per run, never per
+ * unit.
+ */
 export const HISTORY_DISCLOSURE =
   "The change's history (earlier commits, reviews and bugs) wasn't consulted: Neuve doesn't read it yet, so it moves no unit's lane.";
 /** How the receipt names a finder's step's end (`FinderStatus`); undefined for no known status. */
@@ -369,7 +373,8 @@ const labelOf = (value: unknown) =>
     ? (finderStatusLabel(value as FinderStatus) as string | undefined)
     : undefined;
 /**
- * Each finder's end, as the run log's last `finders.ended` row has it: one disclosed line,
+ * Each finder's end, as the run log's last `finders.ended` row has it (only run logs of the
+ * retired whole-range Find stage hold one): one disclosed line,
  * `<lens>: find <status>, Verify <status>` per finder, and whether a follow-on runs it again.
  * Absent without that row.
  */
@@ -385,8 +390,8 @@ export const findersEndedLine = (records: ReadonlyArray<RunLogRecord>) => {
   return `Finders: ${parts.join("; ")}.`;
 };
 /**
- * The receipt's line when any finder answered at its own time limit (the last `finders.ended`
- * row says `atLimit`); undefined otherwise.
+ * The receipt's line when any finder of the retired Find stage answered at its own time limit (the
+ * last `finders.ended` row says `atLimit`); undefined otherwise.
  */
 export const findersAtLimitLine = (records: ReadonlyArray<RunLogRecord>) =>
   records.filter((r) => r.type === "finders.ended").at(-1)?.["atLimit"] === true
@@ -795,7 +800,10 @@ export const receiptFromEvent = <E, R>(
 
 const fmtUsd = (usd: number) => `$${usd.toFixed(4)}`;
 /** The cost, or that it is unknown when the route has no price table (the ChatGPT plan). */
-/** An unpriced cost names the plan by the route's account kind; a receipt without one is ChatGPT's, as before. */
+/**
+ * An unpriced cost names the plan by the route's account kind; a receipt without one names
+ * ChatGPT's.
+ */
 const fmtCost = (usd: number | null, kind?: string | undefined) =>
   usd !== null
     ? fmtUsd(usd)

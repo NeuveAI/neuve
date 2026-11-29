@@ -241,7 +241,8 @@ for (const leaving of [0, 1]) {
   });
 }
 
-// It also requires the remaining subscriber to receive the actual successful run, including all output after its peer leaves.
+// A subscriber that stays must receive the actual successful run, including all output after the
+// others leave.
 test("a subscriber without a signal receives the one answer after both cancellable subscribers leave", async () => {
   const run = await fixture();
   try {

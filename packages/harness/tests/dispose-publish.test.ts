@@ -104,15 +104,8 @@ test.each(["computed", "interrupted"] as const)(
   },
 );
 
-// Why: a later generation may add findings to a pending unit without duplicating its coverage.
-
-// Why: Records can reject a batch transaction; publication must disclose the failure and retain only stored IDs.
-
-// Why: four finders can keep five findings each on the same unit, and no submission cap may
-// discard verified findings at the packet boundary.
-
-// Why: requests for changes need a defect comment with resolvable evidence, even if a
-// stored finding loses its hunk reference. This also exercises the published disclosure.
+// The review this helper writes for a unit: a verified defect with resolvable evidence asks for
+// changes, and one without any is disclosed and supports no disposition.
 
 const linkedReview = (
   inputs: BatchInputs,

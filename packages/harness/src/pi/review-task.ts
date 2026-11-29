@@ -334,7 +334,7 @@ type Publishing = {
    */
   readonly final?: boolean;
   /**
-   * The readings' plan task ended cut at its cut-off, with no plan: the readers' stand-in plan's
+   * The readings' plan task ended cut at its cut-off, with no plan: the readings' stand-in plan's
    * sections are then not reached, never failed. Fixed when the batches were made: every call's.
    */
   readonly planCut?: true;
@@ -1120,7 +1120,7 @@ export const reviewTask = (
             plan?.status ??
             (planned?.status === "aborted" ? "stopped" : "failed");
           // A plan that failed, or was cut at its cut-off, goes on from the plan that stands in for
-          // it, where the readers can make its batches. Failed, its sections settle as the
+          // it, where the readings can make its batches. Failed, its sections settle as the
           // person's. Cut off, they are not reached, as a reading cut off is: every batch waits, the
           // ending call asks for the follow-on, which plans again, and a run with no successor
           // settles them as human-required, cause `not-reached`. A stopped plan stops no run on its

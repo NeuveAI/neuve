@@ -81,7 +81,8 @@ test("arrival order changes no unit, batch or event ID, and units and sections n
   );
 });
 
-// Two units of one file are different units, and no file is cut at 1,024 ranges.
+// Two units of one file are different units, and a large file keeps every range, past the 1,024
+// the old packet's unit record holds.
 test("two units of one file have their own IDs and titles, and a large file keeps every range", async () => {
   const { a, b, c } = threeBatches();
   const { read } = await publishIn([a, b, c]);

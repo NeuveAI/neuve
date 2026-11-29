@@ -8,7 +8,8 @@ import type { ReviewVerdict } from "@workspace/ui/neuve/shared/review-mark"
  * a review unit groups hunks, a contextual marker is a retrieved fragment
  * attributed to one hunk line, a read-only neighbor supplies context without
  * receiving the unit's disposition, and a review lane is a responsibility
- * category. These are presentation shapes, not a backend contract.
+ * category. The web app's BFF builds these shapes from Records and the
+ * screens render them. Records' own schemas are in `@neuve/records-schema`.
  */
 
 import type { ReviewCommentRecord } from "./review-comments/record"
@@ -77,10 +78,10 @@ export interface Checkpoint {
  *
  * - `retrieved`: semantic context retrieved and attributed to a hunk line
  *   (the vocabulary.md meaning of a contextual marker).
- * - `review comment`: a proposed term, not in vocabulary.md. A human inline
- *   review comment recorded on a hunk line and carried into the unit's
- *   markers so later cycles see it. It stays traceable to its comment record
- *   and the revision it was written against.
+ * - `review comment`: a review comment (vocabulary.md) recorded on a hunk
+ *   line and carried into the unit's markers so later cycles see it.
+ *   vocabulary.md lists that carrying as a proposal. The marker stays
+ *   traceable to its comment record and the revision it was written against.
  */
 export type MarkerSourceKind = "retrieved" | "review comment"
 
@@ -502,7 +503,9 @@ export interface BriefingSection {
  * generated. The mark never approves the unit and it never waits on a person.
  */
 export interface UnitExclusion {
-  /** Records' reason, an open set, such as "lockfile" or "declared-generated". */
+  /**
+   * Records' reason, an open set, such as "lockfile" or "declared-generated".
+   */
   reason: string
 }
 

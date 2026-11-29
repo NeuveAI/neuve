@@ -254,7 +254,7 @@ const responseHook = (
     );
 };
 
-/** The row of a step with no effort of its own: the same fields in the same order, effort included. */
+/** The fields of a step's `model.call` row, in order, effort included. */
 const ROW_FIELDS = [
   "type",
   "stage",
@@ -277,7 +277,7 @@ const ROW_FIELDS = [
 ];
 
 // The receipt's per-call rows are evidence of what each call was made at, which is the
-// binding's effort even when the step's spec now says another.
+// binding's effort even when the step's spec says another.
 test("the model.call row names the effort its conversation's binding carries", async () => {
   const { harness, routes, conversation } = await open(
     new MemoryStorage(),
@@ -315,17 +315,17 @@ test("the model.call row names the effort its conversation's binding carries", a
   };
   const effortOf = (records: ReadonlyArray<RunLogRecord>) =>
     records.map((record) => record["effort"]);
-  // Bound at high; the spec now says low.
+  // Bound at high; the spec says low.
   expect(effortOf(await rows({ effort: "high" }, { effort: "low" }))).toEqual([
     "high",
   ]);
-  // Bound at the route's; the spec now says high.
+  // Bound at the route's; the spec says high.
   expect(effortOf(await rows({}, { effort: "high" }))).toEqual(["medium"]);
   // No binding: the route's.
   expect(effortOf(await rows(undefined, { effort: "high" }))).toEqual([
     "medium",
   ]);
-  // Nothing set: the row is that default, field for field.
+  // Nothing set: the row has the route's effort and exactly the fields of `ROW_FIELDS`, in order.
   const plain = await rows({}, {});
   expect(effortOf(plain)).toEqual(["medium"]);
   expect(Object.keys(plain[0]!)).toEqual(ROW_FIELDS);

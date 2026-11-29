@@ -735,7 +735,8 @@ const gates = async (count: number) => {
 };
 
 // Both sides are stored once, head first, the base being the merge base the diff's old side is; the
-// result and rows carry keys and outcomes only.
+// result and rows carry keys and outcomes only; a round afterwards finds both stored and starts no
+// engine.
 test("the task stores the head's then the base's relations, and a round afterwards reads both stored", async () => {
   const s = await setup();
   const outcome = await s.ended(await s.start());
@@ -856,9 +857,9 @@ const heldChunks = (end: "computes" | "fails") => {
   return { wrap, seen, release };
 };
 
-// The finders wait for the head tree's index, so a cold read's engine does not start while that
-// build runs; the build's end, ready or failed, lets the reads start, head first, or a failed index
-// would cost the review its relations.
+// The lookups wait for the head tree's index, so a cold read's engine does not start while that
+// build runs. The build's end, ready or failed, lets the reads start, head first, so a failed index
+// does not cost the review its relations.
 for (const end of ["computes", "fails"] as const)
   test(`with the head index held no read starts; when it ${end === "computes" ? "is ready" : "fails"}, the reads start, head first`, async () => {
     const chunks = heldChunks(end);
@@ -925,9 +926,9 @@ test("at the cut-off the task ends as cutoff, each side not read named, and star
   expect(s.spawns()).toEqual([]);
 }, 120_000);
 
-// The task was the read's only subscriber, so its shared run has none left and is stopped. Its
-// engine is gated and would hold Graph's slot until released; the slot frees without that, and
-// nothing is stored.
+// When the task is stopped during its read, it was the read's only subscriber, so its shared run
+// has none left and is stopped too. Its engine is gated and would hold Graph's slot until released;
+// the slot frees without that, and nothing is stored.
 test("a stop during a read the task alone subscribed to withdraws it", async () => {
   const s = await setup();
   s.mode("gated");
@@ -975,9 +976,9 @@ test("a round joins the task's read, and the task's stop leaves the read running
 
 // Once the review's packet is published no consumer of the review reads either side, so the review
 // does not hold as `completing` for a read nobody in it needs. Published while the base's read
-// runs, the task stops that read without the gated engine being released; the task was the read's
-// only subscriber, so the read is withdrawn and nothing is stored for the base, while the head it
-// already stored stays stored.
+// runs, the task stops that read and the review is terminal at once, without the gated engine being
+// released; the task was the read's only subscriber, so the read is withdrawn and nothing is
+// stored for the base, while the head it already stored stays stored.
 test("a review published while the base's read runs is terminal at once, and the read is withdrawn", async () => {
   const s = await setup();
   s.mode("gated");
@@ -1093,7 +1094,9 @@ test("a review published after both sides ended changes nothing", async () => {
   expect(s.spawns()).toEqual([s.head, s.base]);
 }, 120_000);
 
-// Before the packet, the cut-off ends the task as `cutoff`, each side named with no wall time.
+// A task a review owns watches the review's published-packet mark the way it watches the cut-off,
+// and that watch leaves the cut-off as it is: before the packet, the cut-off ends the task as
+// `cutoff`, each side named with no wall time.
 test("a task a review owns ends at the cut-off as cutoff, each side named with no wall time", async () => {
   const chunks = heldChunks("computes");
   const s = await setup({ chunks: chunks.wrap });
@@ -1147,7 +1150,7 @@ test("a stopped review still stops the task it owns, which withdraws its read", 
   expect(s.spawns()).toEqual([s.head]);
 }, 120_000);
 
-// The task starts no engine of its own for that commit.
+// The task joins a read a round started, and starts no engine of its own for that commit.
 test("the task joins a round's read of the head", async () => {
   const s = await setup();
   // The head index first, as the leads task builds it: a gated engine holds its CPU grant, and the
@@ -1267,10 +1270,11 @@ for (const kind of ["gate", "reads"] as const)
     expect(s.spawns()).toEqual(kind === "gate" ? [s.head] : [s.head, s.base]);
   }, 120_000);
 
-// Modelled on `searchOnce` (graph-search.ts): the search queues in the slot as waited on while a
-// caller waits for it, the caller stops at its own deadline with a pending answer while the search
-// stays queued as background work, and runs once the read ends. A search whose caller is still
-// waiting when the read ends goes before it, and before the base read.
+// What a lookup's Graph search gets while the task's cold read holds Graph's one slot, modelled on
+// `searchOnce` (graph-search.ts): the search queues in the slot as waited on while its caller
+// waits, the caller stops at its own deadline with a pending answer while the search stays queued
+// as background work, and the search runs once the read ends. A search whose caller is still
+// waiting when the read ends goes before it, and both go before the base read.
 test("a search meeting the task's read in Graph's slot waits for the read; past its deadline it is pending and runs after", async () => {
   const s = await setup();
   s.mode("gated");
@@ -1415,11 +1419,11 @@ for (const joined of [false, true])
     if (round !== undefined) expect((await round).outcomes.head).toBe("shared");
   }, 120_000);
 
-// Only the reads rank behind the review. The finders' `uses` and `defs` wait for the head index's
+// Only the reads rank behind the review. The `uses` and `defs` lookups wait for the head index's
 // build, so it keeps the review's rank even when this task is its first caller, as it is with no
-// leads task. With nothing built before, every CPU request before the first read's (the head
-// index's build) is at the stage runner's rank, and the clone's and the two reads' are at the
-// lowered one.
+// leads task. With nothing built before, every CPU request before the first read's other than the
+// clone's (the head index's build) is at the stage runner's rank, and the clone's and the two
+// reads' are at the lowered one.
 test("with no leads task, the head index this task starts is built at the review's rank, and only the clone and the reads rank behind it", async () => {
   const budget = new Scheduler(1, 1, undefined, undefined, () => 0);
   /** Every CPU request, in the order made, by owner and rank. */
@@ -1649,7 +1653,7 @@ test("at its bound the gate ends and wakes its waiter, while the reads keep the 
   expect(Option.isSome(await s.stored(s.head))).toBe(true);
   // One engine run of the head for both subscribers.
   expect(s.spawns()).toEqual([s.head, s.base]);
-  // The gate's rows say they are the gate's; the reads' rows are as before.
+  // The gate's rows say they are the gate's; no read's row is marked `headGate`.
   expect(rows(s).filter((r) => r["headGate"] === true)).toEqual([
     expect.objectContaining({ side: "head", outcome: "cutoff" }),
   ]);
@@ -1773,7 +1777,8 @@ test("a review published while a round shares the head's read with the gate and 
   expect(s.spawns()).toEqual([s.head]);
 }, 120_000);
 
-// A waiter on the gate wakes too.
+// A stopped review stops the gate and the reads, which end stopped, withdraws their read, and wakes
+// a waiter on the gate.
 test("a stopped review stops the gate and the reads, and withdraws their read", async () => {
   const s = await setup({ gateBoundMs: 600_000 });
   s.mode("gated");
@@ -2001,8 +2006,9 @@ test("the head gate at its bound continues nothing: a read it alone subscribed t
   expect(s.spawns()).toEqual([s.head]);
 }, 120_000);
 
-// The task is registered whatever the run's configuration, so a stored checkpoint that names one
-// resumes.
+// The stages give the relations starter and head gate whenever the configuration has readings, as
+// every one a new request freezes does; the task is registered whatever the configuration, so a
+// stored checkpoint that names it resumes.
 test("the stages always provide the relations starter and head gate", async () => {
   const s = await setup();
   const stages = reviewStages({ ...s.services, registry: createRegistry() });

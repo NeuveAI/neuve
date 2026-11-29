@@ -90,7 +90,7 @@ export const Settings = z.strictObject({
       /** Retired. Read old settings files and always run section readings. */
       sectionReadings: z.enum(["probe", "off"]).optional(),
       /**
-       * `"by-risk"`, with the readings on: code decides from the plan which sections'
+       * `"by-risk"`: code decides from the plan which sections'
        * readings run at high effort, packs the reading groups by that class, and sets each reading
        * step's effort from it (`readings/effort.ts`). Absent: Assess and Lane review run at the
        * effort a `review.stepEffort` entry names for them, else at the lower of the route's effort
@@ -100,18 +100,18 @@ export const Settings = z.strictObject({
       /** Retired. Scope and tests are part of every Lane review. */
       sectionReadingsScopeAndTests: z.boolean().optional(),
       /**
-       * Ignored: the call-line lift is the readings' behaviour, not a switch, so it
-       * applies whenever the readings are on (`readings/evidence.ts`). Still parsed so a settings
-       * file that names it is not refused.
+       * Ignored: the call-line lift is the readings' behaviour, not a switch, so every reading
+       * group's decision applies it (`readings/evidence.ts`). Still parsed so a settings file that
+       * names it is not refused.
        */
       sectionReadingsCallsLiftGap: z.boolean().optional(),
       /**
        * `true`, beside the section readings: a section a code rule decides (`ruleDecisionsOf` in
        * `section-rules.ts`) gets no model reading; the plan lists it unread with
-       * cause `rule-decided` and the rule's decision. Read only when the readings are on, whatever
-       * their mode. Absent or false: the plan, the readings and every key are unchanged.
-       * NOT FOR USE YET: until the readings' settled entry for a rule-decided section exists, such a
-       * section is treated downstream as unreadable (no text to read), not as the rule decided it.
+       * cause `rule-decided` and the rule's decision. Absent or false: the plan, the readings and
+       * every key are unchanged. Not for use: the settled readings have no entry for a rule-decided
+       * section, so it is decided downstream as unreadable (no text to read), not as the rule
+       * decided it (`readings/settled.ts`).
        */
       sectionReadingsRuleSkips: z.boolean().optional(),
       deadline: z

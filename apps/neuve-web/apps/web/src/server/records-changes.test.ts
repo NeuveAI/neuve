@@ -8,7 +8,9 @@
 // apart, closes each measurement (`recordingWatch`); events arrive in order, so every change the
 // reads raised has arrived by then, and no sleep stands in for it. It also checks the desk's side
 // of the port: the held review jobs' file is followed, and a watch given up before it is live rejects.
-// The watch's own mechanics are records-core's to test.
+// The watch's own mechanics are records-core's to test: that a mode change of the store folder
+// keeps the watch, that a killed watcher process settles failed (the stream's side of it is in
+// live-events.test.ts), and that a missing Git common directory fails the watch's start.
 import { afterAll, expect, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"

@@ -227,11 +227,13 @@ const maskString = (text: string, declared: ReadonlyArray<string>): string =>
   );
 
 /**
- * Masking over parsed JSON: `maskText` runs on each string value, never on the serialized
- * text, where an email after an escape (`\nann@x.dev`) would take the escape's letter with it and
- * leave an unreadable record. A credential key keeps its name and loses its value. Provider
- * reasoning, opaque or readable, is left exactly as it is. Keys, numbers, booleans and null are
- * kept; an array's items are read under the key that holds it.
+ * Masking over parsed JSON: `maskText` runs on string values, never on the serialized text, where
+ * an email after an escape (`\nann@x.dev`) would take the escape's letter with it and leave an
+ * unreadable record. A record's protocol keys (`isProtocolKey`) keep their values. In a schema,
+ * only `description`, `title` and the content under `default`, `examples` and `example`
+ * (`SCHEMA_CONTENT`) are masked. A credential key keeps its name and loses its value.
+ * Provider reasoning, opaque or readable, is left exactly as it is. Keys, numbers, booleans and
+ * null are kept; an array's items are read under the key that holds it.
  */
 const walk = (
   value: Json,

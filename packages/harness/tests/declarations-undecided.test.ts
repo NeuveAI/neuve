@@ -503,9 +503,8 @@ test("a test-named file outside the package is undecided at every place", async 
   }
 }, 60_000);
 
-// The case the scope exists for: a nested package's `cd .. && bun test` runs Bun from the directory
-// above, so a test-named file outside the package reads undecided, while a file a followed script
-// declares stays a test.
+// A nested package's `cd .. && bun test` runs Bun from the directory above, so a test-named file
+// outside the package reads undecided, while a file a followed script declares stays a test.
 test("cd .. in a nested package leaves files outside it undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./lib" }),
@@ -580,7 +579,7 @@ test("the nearest package's first place names a file's undecided", async () => {
   });
   const declarations = await read(repository);
   const root = `package-scripts-bun-test: package.json script "a" uses --cwd, which the reader does not follow`;
-  // After `cd x`, `bun test` reaches the root package (the closing rule).
+  // After `cd x`, `bun test` reaches the root package.
   const closed = `script-paths: package.json script "b" runs bun with a word the reader cannot resolve to a path, where it does not follow the script, so any file in the package may be one it runs`;
   const own = `package-scripts-bun-test: packages/p/package.json script "test" passes Bun's test runner a word the shell would change, which the reader does not follow`;
   expect([...declarations.undecided]).toEqual([
@@ -1757,8 +1756,8 @@ test("a word that names nothing adds nothing", async () => {
   });
 });
 
-// Each shape names a path a script runs where the reader stops, and Bun 1.4.4 ran the file in rows
-// 1, 3, 4, 5, 8 and 9; every one reads undecided, including a path outside the package
+// Each shape has a script that names a path where the reader stops, and Bun 1.4.4 ran the file in
+// rows 1, 3, 4, 5, 8 and 9; every named path reads undecided, including a path outside the package
 // (`../../shared/…`) beside an opaque word or after another runner's `--config`.
 test("the ten neighbours of a lost named root are undecided", async () => {
   const repository = await repositoryWith(
@@ -2067,7 +2066,7 @@ test("Bun's --cwd moves the paths a command names", async () => {
 });
 
 // A manifest the reader cannot read may hold scripts that run any file of its package, so every
-// path of that package reads undecided, as an opaque word's do; a path outside it is left to the
+// path of that package reads undecided, as with an opaque word; a path outside it is left to the
 // other rules (a known limit).
 test("a manifest the reader cannot read reaches its own package", async () => {
   const declarations = await read(
@@ -2131,7 +2130,7 @@ test("the current directory follows a revisited directory", async () => {
   }
 });
 
-// A pinned commit of this repository.
+// A pinned commit of this repository; where it is absent, the test below skips.
 const PINNED = "0af3643b1317fd76c7b796d91d2ac0e07da3b5b2";
 const enclosing = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
   cwd: import.meta.dir,
@@ -2198,7 +2197,7 @@ test.skipIf(!pinnedPresent)(
         .filter((path) => path.startsWith("tests/release/"))
         .every((path) => testStatusOf(declarations, path) === "test"),
     ).toBe(true);
-    // The full tree as both tree and paths, without the marker, as the readers lane reads it.
+    // The full tree as both tree and paths, without the marker.
     const full = await Effect.runPromise(
       readDeclarations({
         repository,

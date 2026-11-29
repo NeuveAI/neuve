@@ -217,7 +217,7 @@ test("the standing packet of a new-shape cycle reads whole: every range, joined 
     },
   });
   expect("content" in large.sections[1]!).toBe(false);
-  // What the floors read is returned unchanged, so the lanes eval can run them again.
+  // What the floors read is returned unchanged, so the floors can be run again on it.
   expect(large.sections[0]?.floorInputs).toEqual({
     facts: {
       removesDeclaration: false,

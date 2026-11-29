@@ -1,9 +1,10 @@
-// When the section readings' plan is dropped (it failed admission, failed or was cut), every batch
-// publishes from a plan that stands in for it, every section the person's with the builder's note,
-// and one run gap that says how the plan ended; "nothing to read" and the off switch say nothing.
-// These drive the real review task, the real plan task with the real readings port and the real
-// batch waiters, and publish through the real `publishSettled` on a real Records store, with
-// stand-in front, finder, fill, link and old-packet stages.
+// When the section readings' plan is dropped, a plan stands in for it and one run gap says how the
+// plan ended; "nothing to read" and a run with no readings port say nothing. A plan that failed
+// admission or failed publishes every batch, each section the person's with the builder's note. A
+// cut plan is not reached: with a successor its batches wait for the follow-on, and with none every
+// section is human-required, not reached. These drive the real review task, the real plan task
+// with the real readings port and the real batch waiters, and publish through the real
+// `publishSettled` on a real Records store, with stand-in front, fill, link and old-packet stages.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -190,7 +191,7 @@ const worldOf = async (name: string, change: "code" | "empty") => {
 /**
  * One real review on a real Records store. `admission: "refused"`: every CPU grant the readings ask
  * for is refused, so the readings' plan fails admission. `change: "empty"`: the range changes no
- * file (nothing to read). `readings: false`: the off switch, so the run has no readings port.
+ * file (nothing to read). `readings: false`: the run has no readings port.
  */
 const runReview = async (
   name: string,
@@ -198,14 +199,10 @@ const runReview = async (
     readonly admission?: "refused";
     readonly change?: "code" | "empty";
     readonly readings?: boolean;
-    /** How each finder's Find ended: by submit (the default) or at the finders' time limit. */
-
     /** The stored Map holds none of the changed hunks, so no batch can be formed. */
     readonly emptyMap?: boolean;
     /** The run has the readings port but no publish phase (`settledStages` gives none). */
     readonly publisher?: boolean;
-    /** The finders' Find records' status: computed (the default), or reused from a stored answer. */
-
     /** The run's cut-off from now; by default ten minutes. Under 75 s, the plan is cut at once. */
     readonly cutoffAfterMs?: number;
     /** False: no follow-on run is left under the cap, so this run has no successor. */
@@ -245,7 +242,8 @@ const runReview = async (
     reconciliationId: mintUlid(),
     records,
   };
-  // The manifest and the Map as the review's earlier stages store them, with grants as usual.
+  // The manifest and the Map as the review's earlier stages store them, through a stage runner
+  // whose grants are not refused.
   const plain = stageRunner(ctx, clients);
   const manifest = await plain(
     frontManifest(
@@ -555,10 +553,10 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// No false alarms. A range with nothing to read, and the off switch, publish the old packet: no
-// section-readings gap, no per-batch packet.
+// No false alarms. A range with nothing to read, and a run with no readings port, publish the old
+// packet: no section-readings gap, no per-batch packet.
 test.skipIf(graph.skip)(
-  "nothing to read, and the readings off, publish as before with no section-readings gap",
+  "nothing to read, and a run with no readings port, publish the old packet with no section-readings gap",
   async () => {
     graph.require();
     for (const [name, options] of [

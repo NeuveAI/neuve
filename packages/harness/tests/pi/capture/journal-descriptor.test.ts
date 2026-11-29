@@ -160,7 +160,8 @@ test("every ending in the process lets the file go: close, a refused event, a re
   expect(lastEvent(certified)).toBe("journal.close");
 
   // The last write of a certification fails at the limit part-way through its rows. It fails the
-  // session, so the session is never marked whole.
+  // session and lets its file go, so no descriptor stays open and the session is never marked
+  // whole.
   const cut = join(directory, "cut");
   const cutting = openCaptureJournal(cut, "R", {
     limits: { ...DEFAULT_LIMITS, journalBytes: 1_024 },

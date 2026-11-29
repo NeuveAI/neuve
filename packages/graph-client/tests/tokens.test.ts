@@ -156,7 +156,7 @@ const PLAIN_ARGV = [
 
 // Why: the option is the only way tokens reach a caller, and without it a stored outline
 // observation and its key must not move: same command, same fields, nothing added.
-test("tokens add the flag and a tokens value per file; without them the command and the observation are as before", async () => {
+test("tokens add the flag and a tokens value per file; without them the command and the observation gain nothing", async () => {
   const { input, argv } = await engine();
   const plain = await readGraphSymbols(input);
   const withTokens = await readGraphSymbols({ ...input, tokens: true });
@@ -1590,9 +1590,9 @@ test.skipIf(!process.env.NEUVE_GRAPH_OUTLINE_EXECUTABLE)(
 );
 
 // Why: the consumer's "layout only" rule must be decidable through these accessors alone. This
-// applies it once, here and nowhere in the library: leaves equal as before, every gap between
-// compared leaves of one kind on both sides, a gap that is not plain on either side byte-identical,
-// and the gaps around each directive comment byte-identical.
+// applies it once, here and nowhere in the library: leaves equal in base and head, every gap
+// between compared leaves of one kind on both sides, a gap that is not plain on either side
+// byte-identical, and the gaps around each directive comment byte-identical.
 test.skipIf(!process.env.NEUVE_GRAPH_OUTLINE_EXECUTABLE)(
   "the real engine's leaves and gaps decide layout-only pairs through the accessors alone",
   async () => {

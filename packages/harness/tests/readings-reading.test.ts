@@ -740,7 +740,8 @@ test("size: the realistic fixture's reading is under half the per-section size o
   // A reading that gave each section its own block measured 5,433 characters on this fixture, 1,095
   // of them the legend, for 8 sections: 542 characters per section past the legend.
   const BEFORE = (5_433 - 1_095) / 8;
-  // The bound: half of that.
+  // The bound: half of that, for the target of cutting a section's input from about 600 tokens to
+  // about 300.
   const BOUND = BEFORE / 2;
   const text = realisticReading.text;
   const legend = text.split("\n\n")[0]!;

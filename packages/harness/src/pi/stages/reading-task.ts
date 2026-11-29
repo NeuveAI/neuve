@@ -619,8 +619,8 @@ export const EVIDENCE_BOUND_MS = 30_000;
  * and a follow-on's readings meet the same text and reuse every completed answer, even when a
  * relations read that failed in one run succeeds in the next. A group decided once never takes up
  * relations stored later (its gaps still say why); another review (a new cycle or run key) decides
- * again from what is stored by then. The lift is no switch, so the key never says
- * whether it is on.
+ * again from what is stored by then. The lift is no switch, so the key never says whether it is
+ * on; a change to the lift changes `EVIDENCE_RECIPE`.
  */
 export const evidenceSpec = (input: {
   readonly cycleId: string;
@@ -649,7 +649,7 @@ export const evidenceSpec = (input: {
 const BASE_NOT_READ: RelationsGap = { gap: "over-bound", tag: null };
 
 /**
- * The graph lane's calls a decision makes, counted in this process, for tests: the stored lookup
+ * The relations calls a decision makes, counted in this process, for tests: the stored lookup
  * (`storedRelations`), the passes that name callers (`relationCallerPaths`), the slicing passes
  * (`relationSlices`), and the reads of the head commit's declarations (`readDeclarations`, which
  * read every package manifest and `bunfig.toml`). A decision makes them only through the wrappers
@@ -804,15 +804,15 @@ const planSlices = (
 
 /**
  * One group's evidence from what is stored now: the head commit's and the merge base's relations
- * reads, looked up once by the graph lane's stored-only lookup (`storedRelations`, with this run's
+ * reads, looked up once by the stored-only lookup (`storedRelations`, with this run's
  * engine) and never started or waited for here (the review's relations task starts them). Nothing
  * stored for the head leaves every section of the group not read.
  *
  * Per decision, on the index objects that one lookup returned, and never on a copy: one pass that
  * names the group's callers (`relationCallerPaths`), to tell whether the group has any caller to
  * classify. A group with one takes the plan's slices, cut once per run (`planSlices`); a group with
- * none cuts its own sections only, with no declarations read. This lane keeps no index of its own:
- * sharing a load and a decode between decisions is the graph lane's.
+ * none cuts its own sections only, with no declarations read. This module keeps no index of its
+ * own: sharing a load and a decode between decisions is `storedRelations`'s (`relations-index.ts`).
  */
 const decideEvidence = async (
   ctx: Ctx,
@@ -1163,8 +1163,8 @@ const proofsFor = async (
 
 /**
  * The done-when rows each file of the range may be judged on: a Map group's done-when links, with
- * each row's id and text from the Frame. Requirements are not judged: nothing of an Assess answer
- * ever reaches a Lane review.
+ * each row's id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
+ * answer ever reaches it.
  */
 const rowsOf = (frame: Frame, map: ReviewMap) => {
   const rows = new Map<string, Array<RowBasis>>();
@@ -2291,8 +2291,9 @@ export const readingTask = (
             : end.state === "failed"
               ? [...keys]
               : [];
-        // An Assess task looks at the front task once more before the re-read, as before its read;
-        // a Lane review has its keys already, from its input or from the read (`at.keys`).
+        // An Assess task looks at the front task again before the re-read, as it does before its
+        // first read; a Lane review has its keys already, from its input or from the read
+        // (`at.keys`).
         const unframed =
           unanswered.length > 0 &&
           task.input.kind === "assess" &&

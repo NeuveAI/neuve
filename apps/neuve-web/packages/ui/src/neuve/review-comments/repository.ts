@@ -13,9 +13,9 @@ import type {
  *
  * The interface is a set of jotai atoms so components read and write records
  * the same way regardless of the backing store. The implementations here are
- * local (browser storage, or memory for stories and tests). A BFF-backed
- * implementation can provide the same atoms on top of server state (for
- * example jotai-tanstack-query) without touching the Review desk.
+ * local: browser storage, or memory. The live desk uses a memory one that it
+ * fills from the records the route loads; the BFF's commands write each
+ * comment to Records.
  */
 export interface ReviewCommentRepository {
   /** Every record this store knows about, oldest first. */

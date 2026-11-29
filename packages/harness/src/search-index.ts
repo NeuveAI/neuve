@@ -282,7 +282,7 @@ export const storedOutput = <T>(
  * Each immutable key's stored output bytes and their hash, read once for a batch, preserving the
  * caller's order and duplicate keys; undefined where never computed (or its bytes are gone).
  * An output of a recomputable kind evicted between the row read and the blob read is a miss too;
- * a missing or corrupt blob of any other kind fails the batch as before.
+ * a missing or corrupt blob of any other kind fails the batch.
  */
 export const storedBytes = (
   specs: ReadonlyArray<Computations.ComputationSpec>,
@@ -944,7 +944,7 @@ export const forgetDegradedIndexes = (): void => {
  * between reviews.
  *
  * What stays: an index a caller already holds lives until that caller lets go; a build already
- * running is joined as before, gives its callers its result and caches it when it ends; no shared
+ * running is joined, gives its callers its result and caches it when it ends; no shared
  * work, publication, snapshot or key is touched. The cache is emptied in one step, so no caller
  * meets a half-dropped entry. It is synchronous and cannot throw.
  */

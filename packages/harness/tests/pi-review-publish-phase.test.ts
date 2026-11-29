@@ -1,9 +1,9 @@
-// With the readings on, a review publishes each batch as soon as it is settled, through records'
-// `publishSettled`, by one waiter task per batch chained in batch order, and ends with one `ending:
-// true` call after every waiter ended; a batch not reached by the cut-off is never published
-// partially, and the run asks once for its follow-on run. These tests drive the real review task,
-// plan task and waiter task on a real pi Harness with scripted readings and checks. Every
-// publication uses the real `publishSettled` and Records store.
+// A review publishes each batch as soon as it is settled, through records' `publishSettled`, by one
+// waiter task per batch chained in batch order, and ends with one `ending: true` call after every
+// waiter ended; a batch not reached by the cut-off is never published partially, and the run asks
+// once for its follow-on run. These tests drive the real review task, plan task and waiter task on
+// a real pi Harness with scripted readings and checks. Every publication uses the real
+// `publishSettled` and Records store.
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
@@ -204,8 +204,8 @@ type Store = ReturnType<typeof scratch>;
 
 /**
  * One review run on `store` (its pi storage given or fresh). `readings`: each batch's reading end,
- * by batch name; absent, the run has no readings (the off switch). `probe`: the readings port has no
- * `batches` or `settle`, as on a branch without the builder. `publisher`: the publish phase's port is
+ * by batch name; absent, the run has no readings port. `probe`: the readings port is given without
+ * its `batches` and `settle` calls. `publisher`: the publish phase's port is
  * given (`settledStages`). `crashAtCall`: the run stops (the harness closes) as that publication
  * starts, before it does anything; `stopAtCall`: the review is stopped then. With `joined`,
  * the review's collector waits (up to 5 s) until
@@ -1559,10 +1559,9 @@ test("a failed read of the follow-on cap counts as a successor that may exist: t
   expect(last.payload.counts.pending).toEqual({ batches: 1, sections: 1 });
 });
 
-// With the readings on and the plan dropped, a review never quietly publishes the old packet. A
-// first run and a follow-on alike publish per batch from the batches the readers give for the
-// dropped plan (no reading waits, every section the person's), and the run's gap says the plan
-// failed.
+// With the plan dropped, a review never quietly publishes the old packet. A first run and a
+// follow-on alike publish per batch from the batches the readings give for the dropped plan (no
+// reading waits, every section the person's), and the run's gap says the plan failed.
 test("a dropped plan: a first run and a follow-on each publish per batch, never the old packet, with the gap that says the plan failed", async () => {
   for (const generation of [0, 1]) {
     const store = scratch({ cycleId: CYCLE });

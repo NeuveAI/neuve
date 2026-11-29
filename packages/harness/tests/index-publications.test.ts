@@ -120,7 +120,8 @@ for (const oversized of [false, true])
             ),
           );
         if (oversized) {
-          // The builder keeps its index; no `PublicationTooLarge` failure.
+          // The builder keeps its index instead of failing with `PublicationTooLarge`; the recorded
+          // publication still fails with it for other processes.
           const kept = value(await run(tree, source("engine-a")));
           expect(kept.cached).toBe(false);
           expect(kept.index.tree).toBe(tree);

@@ -5,7 +5,8 @@ import { oneBatchPlanMap } from "./fixtures/readings.ts";
 // again under new keys. With it on, a decided section is still accounted for: unread with its
 // decision, in no group, and every owned row still in exactly one section, so nothing a rule
 // decides goes silent. The pins below were computed by running the base's own `planReadings`,
-// `planSpec` and `readingsConfig` on the same inputs.
+// `planSpec` and `readingsConfig` on the same inputs, from the base's sources unpacked with
+// `git archive` into a scratch folder; compute them again on a new base.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -211,7 +212,8 @@ test("without the setting the readings block is the base's; with it the block ca
   const on = block({ sectionReadingsRuleSkips: true });
   expect(on).toEqual({ ...AT_BASE.config, ruleSkips: true });
   expect(PipelineConfig.shape.readings.parse(on)).toEqual(on);
-  // The setting turns no readings on: with the readings' off switch it freezes no block.
+  // The retired `sectionReadings: "off"` turns nothing off: the block is the current one with the
+  // skip.
   expect(
     readingsConfig(
       Option.some(
@@ -225,7 +227,7 @@ test("without the setting the readings block is the base's; with it the block ca
 });
 
 test("rule skips ride on whatever block a readings mode builds, never on a mode check", () => {
-  // Why: the readers lane adds a publishing mode; it must carry the skip without an edit here.
+  // Why: a readings mode other than `probe` must carry the skip without an edit here.
   const other = {
     mode: "publish",
     bounds: BOUNDS,

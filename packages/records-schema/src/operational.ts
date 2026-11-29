@@ -29,9 +29,9 @@ export const SpoolLine = z.strictObject({
  * `commit.hybrid` computes a prepared commit's hybrid leads: chunk vectors for its
  * changed code and each hunk's fused, reranked candidates. `commit.prepare` enqueues it after a
  * commit is prepared, and only while the user's settings turn hybrid preparation on.
- * `review.run@2` is the same review run under a kind that older builds do not take: builds claim
- * jobs by kind, and an older build would run this build's reviews with its own pipeline or fail
- * them. This build runs both.
+ * `review.run@2` is the same review run under a kind that builds from before compatibility mode
+ * do not take: those builds claim jobs by kind, and would run this build's reviews with their own
+ * pipeline or fail them. This build runs both.
  */
 export const JobKind = z.enum([
   "capture.scan",

@@ -108,7 +108,10 @@ export interface ReviewStats {
   readonly batchCosts: ReadonlyArray<BatchCost>;
   readonly runs: ReadonlyArray<RunSummary>;
   readonly findings: ReadonlyArray<FindingCount>;
-  /** The signs on findings about tests or proof (forged, bloat, untested, stale), each apart. */
+  /**
+   * The signs on findings about tests or proof (forged evidence, test bloat, untested, stale
+   * proof), each counted apart.
+   */
   readonly signals: {
     readonly forged: number;
     readonly testBloat: number;
@@ -116,7 +119,7 @@ export interface ReviewStats {
     readonly staleProof: number;
   };
   /**
-   * Units assessed high complexity with a gap on ease of validation, in human-suggested.
+   * Units assessed high complexity with a gap on ease of validation, on the human-suggested lane.
    * For a unit assessed at version 4, its sections that are so, read from its judgements.
    */
   readonly highComplexityValidationGapHumanSuggested: number;
@@ -143,7 +146,7 @@ export interface ReviewStats {
   readonly undecided?: Readonly<Record<string, number>>;
   /**
    * The counted units' version 4 sections by what produced their judgement, read from the entries
-   * the stats already place for the high-complexity validation-gap count and coverage: by the
+   * the stats already place for `highComplexityValidationGapHumanSuggested` and coverage: by the
    * stored `origin.assess` and `origin.review` words, by the name of each code rule an entry rests
    * on (a section counts once per rule it names), and the sections that carry another section's
    * judgement as members of its pattern. An entry that names no origin is counted in neither origin
@@ -158,8 +161,8 @@ export interface ReviewStats {
   /**
    * What these counts could not read or place, so they leave it out: version 2 packets' manifests
    * (their cycle then counts no gaps) and version 4 assessments' judgements (their sections count
-   * in neither the high-complexity validation-gap count nor coverage), as when no blob store is at
-   * hand. Absent when everything read and every judgement was placed on a section of its unit.
+   * in neither `highComplexityValidationGapHumanSuggested` nor coverage), as when no blob store is
+   * at hand. Absent when everything read and every judgement was placed on a section of its unit.
    */
   readonly unread?: {
     readonly manifests: number;
@@ -325,7 +328,7 @@ const sectionKeysOf = (recordedEventId: string | null) =>
   });
 
 /**
- * The counted units' version 4 judgements, for the high-complexity validation-gap count and
+ * The counted units' version 4 judgements, for `highComplexityValidationGapHumanSuggested` and
  * coverage: sections assessed high complexity with a gap on ease of validation whose applied lane
  * is human-suggested, and their requirements' coverage. Only entries placed on a section of the
  * unit's blob count, as the packet read builds checkpoints only from those; every entry left out is
@@ -419,10 +422,10 @@ const RUNS_LISTED = 20;
 
 /**
  * Every metric over the whole store, or over one cycle's projections when `cycleId` is given. With
- * `units`, the unit-level metrics (lanes, dispositions, findings, the high-complexity
- * validation-gap count, grouping, coverage) count only those units: the harness passes its packet
- * of record's units, so units a superseded packet recorded stay in the log without being counted
- * twice.
+ * `units`, the unit-level metrics (lanes, dispositions, findings,
+ * `highComplexityValidationGapHumanSuggested`, grouping, coverage) count only those units: the
+ * harness passes its packet of record's units, so units a superseded packet recorded stay in the
+ * log without being counted twice.
  */
 export const reviewStats = (
   filter: {

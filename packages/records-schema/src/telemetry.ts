@@ -191,7 +191,7 @@ export const RunReceipt = z.strictObject({
   disclosures: z.array(note).max(32),
   /** Absent until Assemble groups units; never reported as zeros. */
   unitCounts: UnitCounts.optional(),
-  /** What the receipt cannot measure yet and why, instead of zeros. */
+  /** What the receipt cannot measure and why, instead of zeros. */
   notMeasured: z.record(z.string().min(1).max(64), note),
   stubSettings: z.json().optional(),
   /**

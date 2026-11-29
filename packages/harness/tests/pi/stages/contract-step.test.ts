@@ -521,7 +521,7 @@ test("owner abort closes an in-flight session and releases a message-barrier wai
   }
 });
 
-// Refusal retries must remain final turns and retain the final turn's prompt and allowance.
+// A refusal retry stays a final turn: it gets the refusal prompt and keeps the turn allowance.
 test("a refused final output gets the existing refusal prompt, then can succeed", async () => {
   const w = await setup(
     "final-retry",

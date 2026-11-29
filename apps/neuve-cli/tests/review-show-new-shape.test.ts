@@ -1,8 +1,8 @@
 // Why: readers are built against the JSON `neuve review show --run <id> --json` prints for a
 // new-shape review, so every name they read must be there with its type on a unit, a section and
-// the packet. For the current shape the JSON may gain only
-// `packet.kind`: the rest is version 1's reader's packet, byte for byte. And the recorded line says
-// how many publications a run of the new shape made, while one packet reads as it always has.
+// the packet. For an old-shape review (`packet.published@1`) the JSON may gain only `packet.kind`:
+// the rest is version 1's reader's packet, byte for byte. And the recorded line says how many
+// publications a run of the new shape made, while an old-shape packet's line names no publications.
 // Scratch repository, scratch HOME and store, no model credentials, so no worker starts.
 import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";

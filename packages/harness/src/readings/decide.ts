@@ -452,7 +452,7 @@ const undecidedOf = (
  * when any claim on the section is confirmed, resting on those claims; else an approval when Lane
  * review approved and no claim is unconfirmed; else none. A decided section's request for changes
  * also moves both axes, to high complexity and hard validation (`confirmedMoveOf`), so it is
- * human-required; an undecided one gets no such move, so its entry is unchanged.
+ * human-required; an undecided one gets no such move, so its entry holds no verdict move.
  */
 export const decideSection = (input: DecideInput): DecideOutput => {
   if (input.excluded !== undefined) {

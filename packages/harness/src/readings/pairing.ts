@@ -19,7 +19,7 @@ import type { ManifestHunk } from "../manifest.ts";
  *   it drops. A name is an identifier outside string literals and comments (`namesOf`), not a
  *   keyword or literal constant of a common language (`NOT_NAMES`), and not made of `_` and `$`
  *   alone.
- * - Where its pairs are. The section's own declaration: its span as the sections lane cut it
+ * - Where its pairs are. The section's own declaration: its span as the units stage cut it
  *   (`PlanSection.span`), on its side. A removal inside a declaration that still exists is a
  *   section on the head side, so its rows come from the head blob, numbered there; a declaration
  *   that is gone is a section on the base side, so they come from the base blob. Only code is

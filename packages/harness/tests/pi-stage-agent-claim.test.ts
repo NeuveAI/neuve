@@ -414,8 +414,8 @@ test("a single caller's resume sends the same requests with the claim gate as wi
   const second = await run.open();
   await second.harness.resume();
   const outcome = await outcomeOf(second, id);
-  // The requests of this same case run with no claim and no gate: probe 1, the request the close
-  // cut, its resend, then the final generation.
+  // The requests this same case sends with no claim and no gate, fixed in BEFORE_THE_GATE: probe 1,
+  // the request the close cut, its resend, then the final generation.
   expect(digest(run.sent)).toEqual(BEFORE_THE_GATE);
   expect(outcome).toMatchObject({
     status: "completed",

@@ -20,15 +20,15 @@ import {
 
 /**
  * The retriever port: the shape of the benchmark's one retriever interface (a query in, ranked
- * regions out, with the arm's description and timing), without its path-derived `kind`, plus result
- * metadata on every result. BM25 is the default. The other retrievers are E0 (`e0.ts`), Graph's
- * semantic query (`graph-search.ts`; never a structural tool), a frozen candidate's leads file
- * (`frozen.ts`), which the end-to-end check serves under the candidate's own name instead of
- * BM25's, and hybrid leads (`hybrid.ts`): the three fused and reranked, computed at commit time and
- * only read by a review. Every computation that uses a retriever puts its `RetrieverConfig` in its
- * key, so swapping it never reuses old leads, and each config names the identities its results
- * depend on (model revision and weights, vector backend, engine build, the leads file's hash),
- * never a path on this machine. `retrievers.ts` builds one.
+ * regions out, with the arm's description and timing), without its path-derived `kind`, plus the
+ * metadata `SearchResult` carries on every result. BM25 is the default. The other retrievers are
+ * E0 (`e0.ts`), Graph's semantic query (`graph-search.ts`; never a structural tool), a frozen
+ * candidate's leads file (`frozen.ts`), which the end-to-end check serves under the candidate's own
+ * name instead of BM25's, and hybrid leads (`hybrid.ts`): BM25, E0 and Graph fused and reranked,
+ * computed at commit time and only read by a review. Every computation that uses a retriever puts
+ * its `RetrieverConfig` in its key, so swapping it never reuses old leads, and each config names
+ * the identities its results depend on (model revision and weights, vector backend, engine build,
+ * the leads file's hash), never a local path. `retrievers.ts` builds one.
  */
 
 export const Bm25Config = z.strictObject({

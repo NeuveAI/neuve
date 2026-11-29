@@ -294,7 +294,7 @@ describe.each(THEMES)("%s theme", (theme, t) => {
     expect(failing).toEqual([])
   })
 
-  test("the delivery glyphs' hollow ticks reach 3.05:1 on their open fills (round 7)", () => {
+  test("the delivery glyphs' hollow ticks reach 3.05:1 on their open fills", () => {
     // Open, the title glyph is raised-2 with ink-2 tick outlines; the dock
     // glyph is dock-line with dock-muted outlines. Their hover fills too.
     const failing = [
@@ -329,7 +329,8 @@ describe.each(THEMES)("%s theme", (theme, t) => {
 
 /*
  * Ink and marks on the desk's chrome. Each pair reads the colour class the
- * component draws from its source, so stepping one back to a quieter token (faint) fails here:
+ * component draws from its source, so stepping one back to a quieter token
+ * (faint) fails here:
  *
  * - text at ≥ 4.55:1 (1.4.3): a margin pin's cited file, a read-only pin's
  *   label, the read-only neighbour's note, the rail's Files directories, a

@@ -52,11 +52,11 @@ import type { RunLog } from "./run-log.ts";
 /**
  * Publish: appends the packet to Records from the
  * stored outputs, so later information never rewrites it. Per confirmed batch, one append
- * transaction: the batch, its units (`unit.recorded@2`, owned ranges without the hunk IDs Assemble
- * kept), context references, assessments, the delivery content (digest, Facts, Briefed, Explained,
- * Guided, each a computation the event references), then the findings as comments and last the
- * dispositions that rest on them (comments before
- * dispositions, which the append rule checks). Then the run's gaps, the promotion of every cited
+ * transaction: the batch, its units (`unit.recorded@2`, owned ranges without the hunk IDs the
+ * assembled units keep), context references, assessments, the delivery content (digest, Facts,
+ * Briefed, Explained, Guided, each a computation the event references), then the findings as
+ * comments and last the dispositions that rest on them (comments before dispositions, which the
+ * append rule checks). Then the run's gaps, the promotion of every cited
  * proof artefact to durable, and last the manifest (a durable content-addressed blob) named by one
  * `packet.published@1`. IDs are ULIDs at the run's start time derived from the run and each event's
  * key, so a replayed Publish appends nothing new and payloads that cite another event's ID match. A
@@ -105,7 +105,7 @@ export interface PublishInputs {
     readonly scope: string | null;
   };
   readonly strongestStratum: string;
-  /** Why nothing was assembled, when Assemble never started. */
+  /** Why nothing was assembled: the review reached Publish from Precompute or Front, before Map. */
   readonly reason?: string | undefined;
   /**
    * What moved since the cycle's external sources were read, in the reader's words, from
@@ -271,8 +271,8 @@ const referenceName = (
 };
 
 /**
- * A unit's owned ranges as its `unit.recorded@2` holds them, in order, each beside Assemble's range
- * it came from: a checkpoint's anchors are indices into this list.
+ * A unit's owned ranges as its `unit.recorded@2` holds them, in order, each beside the assembled
+ * unit's range it came from: a checkpoint's anchors are indices into this list.
  */
 const recordedRanges = (unit: AssembledUnit) =>
   unit.ownedRanges
@@ -355,8 +355,9 @@ const guidedContent = (options: {
         judged?.does ??
         "No verified finding establishes this condition's outcome for this unit.",
       evidence: judged?.evidence ?? [],
-      // Assemble rated every requirement of the row solid, yet the review found it not met
-      // or saw no evidence: the sources disagree, and the stop says so rather than showing it silently.
+      // The unit's coverage rates every requirement of the row solid, yet the review found it not
+      // met or saw no evidence: the sources disagree, and the stop says so rather than showing it
+      // silently.
       ...(solid && judged !== undefined && judged.status !== "met"
         ? {
             disagreement: `The assessment rated this row's proof solid, but the review found it ${judged.status === "not-met" ? "not met" : "without evidence"}`,
@@ -523,7 +524,10 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         .map(([key, id]) => ({ key, id }))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     };
-    /** The Dispose computation a recorded Guided stop was written from, as its content's inputs name it. */
+    /**
+     * The stored Dispose computation an older run's Guided stop was written from, as its content's
+     * inputs name it.
+     */
     const disposeOf = (eventId: string) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient;
@@ -842,7 +846,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         const units = assembled.units.filter(
           (unit) => unit.batchId === batch.id && unitIds.has(unit.id),
         );
-        // Units: owned ranges as Records holds them, without Assemble's hunk IDs.
+        // Units: owned ranges as Records holds them, without the assembled units' hunk IDs.
         for (const unit of units) {
           const ownedRanges = recordedRanges(unit).map((kept) => kept.parsed);
           const built = event(
@@ -990,8 +994,9 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
               ),
               unitIds: [unitIds.get(unit.id)!],
             });
-          // Within the event's caps, the first gap on each axis is kept, so the count of gaps
-          // on ease of validation never depends on how many complexity gaps came first.
+          // Within the event's caps, the first gap on each axis is kept, so the count of units with
+          // high complexity and a gap on ease of validation never depends on how many complexity
+          // gaps came first.
           const firstOf = (axis: string) =>
             a.gaps.findIndex((g) => g.axis === axis);
           const keep = new Set(
@@ -1936,5 +1941,5 @@ export const publishNote = (summary: PublishSummary) =>
       .join(", ") || "none"
   }${summary.manifest === null ? "" : `; manifest blob ${summary.manifest.slice(0, 12)}`}`;
 
-/** Helpers the new publisher (`publish-sections.ts`) reuses unchanged. */
+/** Helpers `publishSettled` (`publish-sections.ts`) reuses unchanged. */
 export { content as deliveryContent, eventHash, keyedIds };

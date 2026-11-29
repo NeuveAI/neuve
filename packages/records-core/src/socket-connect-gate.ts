@@ -45,7 +45,7 @@ import { resolve } from "node:path";
  */
 
 /** The size of the default pool, for callers that name none. macOS queues 128
- * pending connections per socket (`kern.ipc.somaxconn`). Measured on this Mac:
+ * pending connections per socket (`kern.ipc.somaxconn`). Measured on macOS:
  * of 1,000 attempts opened in one tick, 128 connected and 872 failed; with at
  * most 32 outstanding at a time, 3,000 of 3,000 connected in about 240 ms. With
  * the host's event loop blocked for 40 ms as 500 claims began, releasing on
