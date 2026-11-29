@@ -11,7 +11,7 @@ import { z } from "zod";
 export const INTEGRATION_BRANCHES: ReadonlyArray<string> = ["main"];
 
 /**
- * Whether this process runs in check mode: `bun run check`, its typecheck and tests mark
+ * Whether this process runs in check mode: `bun run check` and `bun run typecheck` mark
  * themselves with `NEUVE_MODE=check`, `bun test` sets `NODE_ENV=test`, and CI sets `CI`. Check mode
  * never writes the shared installed copy; an install aimed at it fails.
  */
@@ -257,7 +257,8 @@ export const placeCommit = async (
 };
 
 /**
- * What `bun run check` leaves when every phase passed on a clean tree: one file per commit under
+ * What `bun run check` leaves when every static check passed on a clean tree. It records no test
+ * run: tests run in CI. One file per commit under
  * `<git common directory>/neuve-check/`, shared by the repository's worktrees and never inside
  * `.git/neuve`. An install to the shared copy reads it for the exact commit it builds.
  */
@@ -284,7 +285,7 @@ export const readReceipt = async (
   try {
     text = await readFile(receiptPath(directory, commit), "utf8");
   } catch {
-    return `no passing \`bun run check\` recorded for ${commit.slice(0, 10)}`;
+    return `no passing \`bun run check\` (static checks; tests run in CI) recorded for ${commit.slice(0, 10)}`;
   }
   try {
     const parsed = CheckReceipt.safeParse(JSON.parse(text));

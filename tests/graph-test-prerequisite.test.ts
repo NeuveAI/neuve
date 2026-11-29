@@ -1,4 +1,4 @@
-// Why: a check that runs without the Graph engine must fail, so `bun run check` can't pass by
+// Why: a check that runs without the Graph engine must fail, so CI can't pass by
 // skipping Graph's cases.
 import { afterEach, expect, test } from "bun:test";
 import { graphTestPrerequisite } from "../scripts/graph-test-prerequisite.ts";
