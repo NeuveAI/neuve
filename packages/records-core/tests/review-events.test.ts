@@ -1,7 +1,6 @@
-// Why: the version 2 events sit beside version 1 in one log, and a rebuild must never lose an
-// event. These check that both versions decode and project side by side, that a rebuild reproduces
-// what the append transaction projected whatever the append order, and the boundaries the new
-// versions add: the payload cap, the citation rule for requests for changes, and the schema
+// Why: a rebuild must never lose an event. These check that a review's events decode and project,
+// that a rebuild reproduces what the append transaction projected whatever the append order, and the
+// boundaries the event versions set: the payload cap, the citation rule for requests for changes, and the schema
 // refinements that keep a record self-consistent.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
@@ -40,7 +39,7 @@ const rows = (table: string) =>
     );
   });
 
-test("version 1 and version 2 events decode and project side by side, and rebuild loses none", async () => {
+test("a review's events decode and project, and rebuild loses none", async () => {
   const fixture = reviewEvents();
   const location = freshLocation();
   await runOn(location, Log.append(fixture.all));
@@ -75,13 +74,13 @@ test("version 1 and version 2 events decode and project side by side, and rebuil
 
   const [u1, u2, u3] = fixture.units;
   const unit = (id: string) => read.units.find((row) => row["unitId"] === id);
-  // The newer version 2 recording of u1 wins over its version 1 recording.
+  // The newer recording of u1 wins over its older one.
   expect(unit(u1)).toMatchObject({
     title: "Unit one, merged",
     ownedRangeCount: 2,
     groupingAdjustment: "merge",
     lane: "agentic",
-    quadrant: null,
+    quadrant: "low-easy",
   });
   expect(unit(u2)).toMatchObject({
     lane: "human-suggested",
@@ -93,7 +92,7 @@ test("version 1 and version 2 events decode and project side by side, and rebuil
     read.dispositions.map((row) => [row["unitId"], row["restsOnCount"]]),
   ).toEqual(
     expect.arrayContaining([
-      [u1, null],
+      [u1, 0],
       [u2, 1],
       [u3, 0],
     ]),
@@ -128,19 +127,14 @@ test("version 1 and version 2 events decode and project side by side, and rebuil
   const approvals = read.stats.agentDispositions.find(
     (row: ReviewStats.AgentDispositionCount) => row.verdict === "approve",
   );
-  // A version 1 approval cannot name proof, so it is counted apart, not as without proof.
-  expect(approvals).toMatchObject({
-    lane: "agentic",
-    withoutProof: 0,
-    version1: 1,
-  });
+  expect(approvals).toMatchObject({ lane: "agentic", withoutProof: 1 });
 });
 
-test("version 1 and version 2 recordings of a unit project the same rows in either order", async () => {
+test("two recordings of a unit project the same rows in either order", async () => {
   const fixture = reviewEvents();
-  const [, , unitV1, unitV2] = fixture.structure;
+  const [, , older, newer] = fixture.structure;
   const rest = fixture.all.filter(
-    (event) => event !== unitV1 && event !== unitV2,
+    (event) => event !== older && event !== newer,
   );
   const checksum = Effect.map(Admin.rebuild, (report) => ({
     verified: report.afterCombined === report.beforeCombined,
@@ -150,9 +144,9 @@ test("version 1 and version 2 recordings of a unit project the same rows in eith
   const forward = freshLocation();
   await runOn(forward, Log.append(fixture.all));
   const reversed = freshLocation();
-  // The newer version 2 recording first, then the older version 1 one, each in its own transaction.
-  await runOn(reversed, Log.append([unitV2]));
-  await runOn(reversed, Log.append([unitV1]));
+  // The newer recording first, then the older one, each in its own transaction.
+  await runOn(reversed, Log.append([newer]));
+  await runOn(reversed, Log.append([older]));
   await runOn(reversed, Log.append(rest));
 
   const one = await runOn(forward, checksum);
@@ -218,7 +212,7 @@ test("the new versions refuse inconsistent records and payloads over the cap", a
   await runOn(location, Log.append(fixture.all));
   const [, u2] = fixture.units;
   const assessment = fixture.structure.find(
-    (event) => event.kind === "assessment.recorded@2",
+    (event) => event.idempotencyKey === `assessment:${u2}`,
   )!;
   const tags = await Promise.all(
     [
@@ -282,73 +276,6 @@ test("the new versions refuse inconsistent records and payloads over the cap", a
   ]);
 });
 
-test("the largest assessment the schema accepts fits the payload cap", async () => {
-  const fixture = reviewEvents();
-  const location = freshLocation();
-  await runOn(location, Log.append(fixture.all));
-  // Every count and length at its bound, text in a 3-byte character (the most a character can take
-  // once control characters are refused), and every citation at its longest.
-  const text = (length: number) => "語".repeat(length);
-  const cites = Array.from({ length: 6 }, () => ({
-    ref: `computation:${"c".repeat(64)}`,
-    entry: "e".repeat(128),
-  }));
-  const assessment = fixture.structure.find(
-    (event) => event.kind === "assessment.recorded@2",
-  )!;
-  const largest = {
-    ...assessment,
-    id: mintUlid(),
-    idempotencyKey: "assessment:largest",
-    payload: {
-      lane: "human-required",
-      quadrant: "high-hard",
-      complexity: {
-        level: "high",
-        factors: Array.from({ length: 8 }, () => ({
-          factor: `f${"x".repeat(63)}`,
-          finding: text(300),
-          cites,
-        })),
-      },
-      easeOfValidation: {
-        level: "hard",
-        requirements: Array.from({ length: 8 }, () => ({
-          requirement: text(300),
-          cites,
-          coverage: "shallow",
-          proof: Array.from({ length: 8 }, () => mintUlid()),
-        })),
-      },
-      movement: Array.from({ length: 6 }, () => ({
-        signal: "blast-radius",
-        finding: text(300),
-        axis: "ease-of-validation",
-        direction: "away-from-human",
-        cites,
-      })),
-      lean: { lane: "human-suggested", reason: text(300) },
-      gaps: Array.from({ length: 6 }, () => ({
-        axis: "ease-of-validation",
-        kind: `g${"x".repeat(63)}`,
-        detail: text(300),
-      })),
-      rationale: text(1_000),
-    },
-  };
-  const bytes = new TextEncoder().encode(canonicalJson(largest.payload)).length;
-  expect(bytes).toBeLessThanOrEqual(PAYLOAD_MAX_BYTES);
-  expect(await appendOutcome(location, [largest])).toBe("appended");
-  // One more character in any field is refused by the schema, never by the cap.
-  const over = {
-    ...largest,
-    id: mintUlid(),
-    idempotencyKey: "assessment:over",
-    payload: { ...largest.payload, rationale: text(1_001) },
-  };
-  expect(await appendOutcome(location, [over])).toBe("InvalidEvent");
-});
-
 // Why: version 3 adds each checkpoint's kinds, agreement, anchors and sources to the same
 // 64 KB payload, with 96 bytes to spare at every bound; a bound loosened later would make Publish's
 // largest assessment unrecordable, and only measuring it shows that.
@@ -362,7 +289,7 @@ test("the largest version 3 assessment the schema accepts fits the payload cap",
     entry: "e".repeat(128),
   }));
   const assessment = fixture.structure.find(
-    (event) => event.kind === "assessment.recorded@2",
+    (event) => event.kind === "assessment.recorded@3",
   )!;
   const largest = {
     ...assessment,

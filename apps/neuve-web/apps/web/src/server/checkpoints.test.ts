@@ -3,11 +3,8 @@
 // note at the read, and its anchors when the batch was created; this checks the boundary: the
 // state, note and number pass through as Records gives them; Records' lines become the diff's
 // lines on the side they change, one marker per line, so each line's pin, tint and card are its
-// own; a checkpoint anchored to the unit as a whole gets one marker with no line; only a packet
-// assessed before anchors existed (anchors null) has its lines placed here from its citations
-// (every range of a hunk split between units, the old side only when nothing new is owned,
-// overlapping lines merged); and the overview's unmet rule is Records' (Missing, Out of date,
-// Conflicting). Guided puts each checkpoint under the scope item its requirement rests on,
+// own; a checkpoint anchored to the unit as a whole gets one marker with no line; and the
+// overview's unmet rule is Records' (Missing, Out of date, Conflicting). Guided puts each checkpoint under the scope item its requirement rests on,
 // so a checkpoint that lands under the wrong item, or vanishes into the foot, misleads the reader
 // about what the item lacks. Records stores that link: each Guided row lists the requirements whose
 // basis it is. A checkpoint sits under the row that lists its requirement, with its state, note,
@@ -25,14 +22,12 @@ import {
 } from "./projection"
 
 type Unit = Parameters<typeof checkpointsOf>[0]
-type Found = Parameters<typeof checkpointsOf>[1]
-// A version 1 checkpoint: these packets were assessed before sections.
+// A unit-level checkpoint, as `assessment.recorded@3` units hold it.
 type Checkpoint = Checkpoints.Checkpoint
 
 const PATH = "src/reader.ts"
 const UNIT = "01JZ0000000000000000000U01"
 const AT_40 = "01JZ0000000000000000000R02"
-const MANIFEST = `computation:${"a".repeat(64)}`
 
 const reference = (id: string, line: number) => ({
   id,
@@ -98,21 +93,6 @@ const unit = (checkpoints: ReadonlyArray<Checkpoint>) =>
     proofCurrency: {},
   }) as unknown as Unit
 
-const hunk = (
-  ...ranges: Array<[side: "old" | "new", start: number, end: number]>
-) => ({
-  kind: "hunk" as const,
-  path: PATH,
-  ranges: ranges.map(([side, startLine, endLine]) => ({
-    side,
-    startLine,
-    endLine,
-  })),
-})
-
-const found = (entries: Record<string, unknown> = {}) =>
-  new Map(Object.entries(entries)) as unknown as Found
-
 const lines = (
   start: number,
   end: number,
@@ -128,8 +108,7 @@ test("state, note and number pass through as Records gives them", () => {
         proof: "conflicting",
         note: "Its records disagree: a test run and logs.",
       }),
-    ]),
-    found()
+    ])
   )
   expect(conflicting!.marker.tone).toBe("checkpoint")
   expect(conflicting!.marker.key).toBe(`checkpoint:${UNIT}:2`)
@@ -151,8 +130,7 @@ test("Records' lines are the diff's, one marker per line", () => {
           { path: PATH, side: "old", startLine: 30, endLine: 31 },
         ],
       }),
-    ]),
-    found()
+    ])
   )
   expect(marks.map((mark) => mark.anchor)).toEqual([
     lines(10, 12),
@@ -167,43 +145,11 @@ test("Records' lines are the diff's, one marker per line", () => {
 test("a checkpoint anchored to the unit as a whole has one marker and no line", () => {
   // An untied ticket item: Records anchors it to no line.
   const marks = checkpointsOf(
-    unit([checkpoint({ anchors: [], cites: [{ ref: `event:${AT_40}` }] })]),
-    found()
+    unit([checkpoint({ anchors: [], cites: [{ ref: `event:${AT_40}` }] })])
   )
   expect(marks).toHaveLength(1)
   expect(marks[0]!.anchor).toBeUndefined()
   expect(marks[0]!.marker.meta).toBe("This unit as a whole")
-})
-
-test("a packet assessed before anchors existed has its lines placed from its citations", () => {
-  const before = (cites: Checkpoint["cites"], entries = {}) =>
-    checkpointsOf(
-      unit([checkpoint({ anchors: null, cites })]),
-      found(entries)
-    ).map((mark) => mark.anchor)
-  // A hunk split between units: this unit's part, though another unit's is listed first.
-  expect(
-    before([{ ref: MANIFEST, entry: "h1" }], {
-      h1: hunk(["new", 30, 39], ["new", 40, 50]),
-    })
-  ).toEqual([lines(40, 50)])
-  // A removal anchors on the old side; a modification on its new side.
-  expect(
-    before([{ ref: MANIFEST, entry: "h2" }], { h2: hunk(["old", 29, 31]) })
-  ).toEqual([lines(30, 31, "deletions")])
-  expect(
-    before([{ ref: MANIFEST, entry: "h3" }], {
-      h3: hunk(["old", 30, 31], ["new", 10, 11]),
-    })
-  ).toEqual([lines(10, 11)])
-  // A hunk and a reference on the same lines count the checkpoint once.
-  expect(
-    before([{ ref: MANIFEST, entry: "h4" }, { ref: `event:${AT_40}` }], {
-      h4: hunk(["new", 40, 50]),
-    })
-  ).toEqual([lines(40, 50)])
-  // Nothing resolves: the unit as a whole.
-  expect(before([{ ref: MANIFEST, entry: "b1.o2" }])).toEqual([undefined])
 })
 
 test("unmet is Records' rule: Missing, Out of date or Conflicting", () => {
@@ -214,6 +160,7 @@ test("unmet is Records' rule: Missing, Out of date or Conflicting", () => {
   expect(isUnmetCheckpoint({ proof: "proven" })).toBe(false)
 })
 
+const MANIFEST = `computation:${"a".repeat(64)}`
 const CHANGE_MAP = `computation:${"c".repeat(64)}`
 const cite = (entry: string) => ({
   ref: entry.startsWith("h") ? MANIFEST : CHANGE_MAP,
@@ -231,7 +178,7 @@ const ROWS: Rows = [
 ]
 
 const attach = (checkpoints: ReadonlyArray<Checkpoint>, rows = ROWS) =>
-  guidedCheckpoints(unit(checkpoints), rows, found(), undefined)
+  guidedCheckpoints(unit(checkpoints), rows, undefined)
 
 const placed = (result: ReturnType<typeof attach>) => ({
   byRow: Object.fromEntries(
@@ -258,7 +205,6 @@ test("Guided puts a checkpoint under the row that lists its requirement, with it
       checkpoint({ number: 2, proof: "proven", note: "Proven.", anchors: [] }),
     ]),
     ROWS,
-    found(),
     {
       mergeBase: "1".repeat(40),
       head: "2".repeat(40),
@@ -271,7 +217,7 @@ test("Guided puts a checkpoint under the row that lists its requirement, with it
         },
       },
       blobs: {},
-    } as unknown as Parameters<typeof guidedCheckpoints>[3]
+    } as unknown as Parameters<typeof guidedCheckpoints>[2]
   )
   expect([...byRow.keys()]).toEqual(["b1.o2"])
   expect(byRow.get("b1.o2")).toEqual([

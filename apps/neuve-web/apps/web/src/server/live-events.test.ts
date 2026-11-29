@@ -789,10 +789,13 @@ const publication = (
         grouping: { gapLines: 20 },
       }
     ),
-    event("assessment.recorded@1", `assessment:${unitId}`, on, {
+    event("assessment.recorded@3", `assessment:${unitId}`, on, {
       lane: "human-suggested",
-      complexity: "low",
-      easeOfValidation: "easy",
+      quadrant: "low-easy",
+      complexity: { level: "low", factors: [] },
+      easeOfValidation: { level: "easy", requirements: [] },
+      movement: [],
+      gaps: [],
       rationale: "As the test asks.",
     }),
     ...(from
@@ -829,9 +832,11 @@ const publication = (
       }
     ),
     ...unit,
-    event("disposition.recorded@1", `disposition:${unitId}`, on, {
+    event("disposition.recorded@2", `disposition:${unitId}`, on, {
       verdict: "request-changes",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     }),
   ]
   const manifest = canonicalJson({
@@ -873,9 +878,11 @@ const publication = (
   })
   // A later decision in the review, after its packet.
   const decided = () =>
-    event("disposition.recorded@1", `later:${mintUlid()}`, on, {
+    event("disposition.recorded@2", `later:${mintUlid()}`, on, {
       verdict: "approve",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     })
   return { cycleId, unitId, batch, manifest, packet, decided }
 }

@@ -50,19 +50,28 @@ export const reviewedCycle = (cycleId: string = mintUlid()) => {
       { title: "Batch", focus: "Focus" }
     ),
     event(
-      "unit.recorded@1",
+      "unit.recorded@2",
       `unit:${unitId}`,
       { cycleId, batchId, unitIds: [unitId] },
       {
         title: "Unit",
-        ownedRanges: [{ path: "src/a.ts", startLine: 1, endLine: 9 }],
+        ownedRanges: [
+          {
+            kind: "lines",
+            path: "src/a.ts",
+            side: "new",
+            startLine: 1,
+            endLine: 9,
+          },
+        ],
+        grouping: { gapLines: 20 },
       }
     ),
     event(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       `disposition:${unitId}`,
       { cycleId, unitIds: [unitId] },
-      { verdict: "approve", reviewedHeadOid: headOid }
+      { verdict: "approve", reviewedHeadOid: headOid, restsOn: [], proof: [] }
     ),
   ]
 }

@@ -639,7 +639,7 @@ test("review show prints a hostile old-shape store with no control byte and no f
       `Unit two\u001b[2J\u001b]0;owned\u0007\u202e\n${forgeries("FORGEDTITL")}`;
     payload(old.structure.find((e) => e.kind === "batch.recorded@1")).title =
       `Batch\u001b[31m\n${forgeries("FORGEDBATC")}`;
-    const assessment = payload(unitOf(old, "assessment.recorded@2")) as {
+    const assessment = payload(unitOf(old, "assessment.recorded@3")) as {
       rationale: string;
       easeOfValidation: { requirements: Array<{ requirement: string }> };
     };

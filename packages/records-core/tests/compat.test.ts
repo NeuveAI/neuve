@@ -23,6 +23,7 @@ import {
   cycleEvents,
   freshLocation,
   removeTemporaryDirectories,
+  backToSchema20,
   runExisting,
   runFs,
   runOn,
@@ -219,11 +220,10 @@ test("main's gate accepts every store this build migrates or creates while the c
 
   const migrated = freshLocation();
   await runOn(migrated, Log.append([commitEvent("2".repeat(40))]));
+  await backToSchema20(migrated);
   await runExisting(
     migrated,
     Effect.gen(function* () {
-      yield* exec("DROP TABLE projection_review_origins");
-      yield* exec("DELETE FROM records_migrations WHERE migration_id >= 15");
       yield* exec("DELETE FROM records_meta WHERE key = 'projections_version'");
       yield* exec(
         "UPDATE records_meta SET value = 9 WHERE key = 'projector_version'",

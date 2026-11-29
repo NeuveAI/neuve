@@ -352,7 +352,10 @@ export interface StoreStats {
   readonly store: ComputationStats;
 }
 
-/** Entity-key counts per projection table, from the log; a projection with more rows is a state copy. */
+/**
+ * Entity-key counts per projection table, from the log; a projection with more rows is a state copy.
+ * The `@1` kinds are counted beside the decoded ones because a store may hold rows projected from them.
+ */
 const ENTITY_COUNTS: Readonly<Record<string, string>> = {
   projection_actors: `SELECT count(DISTINCT actor_id) AS n FROM events WHERE kind = 'actor.registered@1'`,
   projection_cycles: `SELECT count(*) AS n FROM events WHERE kind = 'cycle.opened@1'`,

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect } from "effect";
 import type { FileSystem } from "effect/FileSystem";
-import type { SqlClient } from "effect/sql/SqlClient";
+import { SqlClient } from "effect/sql/SqlClient";
 import {
   Store,
   mintUlid,
@@ -38,6 +38,18 @@ export const runExisting = <A, E>(
   program: Effect.Effect<A, E, SqlClient>,
 ) =>
   runFs(program.pipe(Effect.provide(Store.layer(location, { create: false }))));
+
+/** Takes a store back to schema 20, so that opening it migrates it again. */
+export const backToSchema20 = (location: StoreLocation) =>
+  runExisting(
+    location,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`DROP TRIGGER raw_capture_parts_guard`;
+      yield* sql`DROP TABLE raw_capture_parts`;
+      yield* sql`DELETE FROM records_migrations WHERE migration_id > 20`;
+    }),
+  );
 
 /** Runs `program` against the store at `location`, initializing it the way a first writer does. */
 export const runOn = <A, E>(
@@ -86,34 +98,47 @@ export const cycleEvents = (units: number) => {
       ),
       ...unitIds.map((unitId, index) =>
         event(
-          "unit.recorded@1",
+          "unit.recorded@2",
           `unit:${unitId}`,
           { cycleId, batchId, unitIds: [unitId] },
           {
             title: `Unit ${index}`,
             ownedRanges: [
-              { path: `src/${index}.ts`, startLine: 1, endLine: 9 },
+              {
+                kind: "lines",
+                side: "new",
+                path: `src/${index}.ts`,
+                startLine: 1,
+                endLine: 9,
+              },
             ],
+            grouping: { gapLines: 20 },
           },
         ),
       ),
       event(
-        "context.referenced@1",
+        "context.referenced@2",
         `context:${cycleId}`,
         { cycleId, unitIds },
         {
           markerKind: "same-batch",
           source: { kind: "range", locator: "b..a" },
           summary: "Shared context",
+          anchor: { path: "src/a.ts", side: "new", startLine: 1, endLine: 1 },
+          stance: "background",
+          origin: "committed",
+          provenance: { kind: "url", url: "https://example.test/context" },
         },
       ),
       event(
-        "disposition.recorded@1",
+        "disposition.recorded@2",
         `disposition:${unitIds[0]}`,
         { cycleId, unitIds: [unitIds[0]] },
         {
           verdict: "approve",
           reviewedHeadOid: headOid,
+          restsOn: [],
+          proof: [],
         },
       ),
     ],
@@ -216,36 +241,51 @@ export const workflowEvents = () => {
       { title: "Batch", focus: "Focus" },
     ),
     unit: envelope(
-      "unit.recorded@1",
+      "unit.recorded@2",
       `unit:${unitId}`,
       agent,
       { cycleId, batchId, unitIds: [unitId] },
       {
         title: "Unit",
-        ownedRanges: [{ path: "src/a.ts", startLine: 1, endLine: 2 }],
+        ownedRanges: [
+          {
+            kind: "lines",
+            side: "new",
+            path: "src/a.ts",
+            startLine: 1,
+            endLine: 2,
+          },
+        ],
+        grouping: { gapLines: 20 },
       },
     ),
     agentic: envelope(
-      "assessment.recorded@1",
+      "assessment.recorded@3",
       `assessment:${unitId}:1`,
       agent,
       unit,
       {
         lane: "agentic",
-        complexity: "low",
-        easeOfValidation: "easy",
+        quadrant: "low-easy",
+        complexity: { level: "low", factors: [] },
+        easeOfValidation: { level: "easy", requirements: [] },
+        movement: [],
+        gaps: [],
         rationale: "First pass",
       },
     ),
     humanRequired: envelope(
-      "assessment.recorded@1",
+      "assessment.recorded@3",
       `assessment:${unitId}:2`,
       agent,
       unit,
       {
         lane: "human-required",
-        complexity: "high",
-        easeOfValidation: "hard",
+        quadrant: "high-hard",
+        complexity: { level: "high", factors: [] },
+        easeOfValidation: { level: "hard", requirements: [] },
+        movement: [],
+        gaps: [],
         rationale: "Second pass",
       },
     ),
@@ -260,34 +300,40 @@ export const workflowEvents = () => {
     );
   const turns = { older: turn(1, "model-old"), newer: turn(2, "model-new") };
   const humanApproval = envelope(
-    "disposition.recorded@1",
+    "disposition.recorded@2",
     `disposition:h1`,
     human,
     unit,
     {
       verdict: "approve",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     },
   );
   const humanChange = envelope(
-    "disposition.recorded@1",
+    "disposition.recorded@2",
     `disposition:h2`,
     human,
     unit,
     {
       verdict: "request-changes",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     },
     { supersedes: humanApproval.id },
   );
   const agentChange = envelope(
-    "disposition.recorded@1",
+    "disposition.recorded@2",
     `disposition:a1`,
     agent,
     unit,
     {
       verdict: "request-changes",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     },
   );
   const agentRetraction = envelope(

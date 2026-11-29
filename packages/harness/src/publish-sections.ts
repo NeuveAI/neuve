@@ -672,11 +672,8 @@ const batchLineage = (
 };
 
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
-type Decision = Of<
-  "disposition.recorded@1" | "disposition.recorded@2" | "disposition.carried@1"
->;
+type Decision = Of<"disposition.recorded@2" | "disposition.carried@1">;
 const isDecision = (event: RecordEvent): event is Decision =>
-  event.kind === "disposition.recorded@1" ||
   event.kind === "disposition.recorded@2" ||
   event.kind === "disposition.carried@1";
 
@@ -799,10 +796,7 @@ const decisionsToCarry = (
           disposition: event.id,
           actor: event.actor,
           verdict: event.payload.verdict,
-          comments:
-            event.kind === "disposition.recorded@1"
-              ? []
-              : sortedKeys(event.payload.restsOn),
+          comments: sortedKeys(event.payload.restsOn),
         });
       }
     }
@@ -1052,10 +1046,7 @@ const carryDecisions = (input: {
             reviewedHeadOid: input.head,
             ...(note === undefined ? {} : { note }),
             restsOn: sortedKeys(restsOn).slice(0, RESTS_ON_MAX),
-            proof:
-              decision.kind === "disposition.recorded@1"
-                ? []
-                : decision.payload.proof,
+            proof: decision.payload.proof,
             lineage: "carried",
             from: from(item.disposition),
           },

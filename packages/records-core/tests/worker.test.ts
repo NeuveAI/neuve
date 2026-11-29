@@ -182,24 +182,21 @@ test.skipIf(!canBind)(
   60_000,
 );
 
-// Why: even an unbound socket file in the store makes Neuve Graph refuse the repository, so a
-// starting worker that holds the lifetime lock removes a stale one there, as it does a stale one in
-// its own socket directory; a live one is never removed.
+// Why: a dead worker leaves its socket file behind; a starting worker that holds the lifetime lock
+// must remove it, or it could never bind there again.
 test.skipIf(!canBind)(
-  "a starting worker removes stale sockets outside and inside the store",
+  "a starting worker removes a stale socket",
   async () => {
     const location = freshLocation();
     await runOn(location, Effect.void);
     const paths = await Effect.runPromise(Worker.workerPathsFor(location));
-    for (const path of [paths.socket, paths.legacy!]) {
-      const binder = Bun.spawn([
-        "bun",
-        "-e",
-        `require("node:net").createServer().listen(${JSON.stringify(path)}, () => process.exit(0))`,
-      ]);
-      expect(await binder.exited).toBe(0);
-      expect(existsSync(path)).toBe(true);
-    }
+    const binder = Bun.spawn([
+      "bun",
+      "-e",
+      `require("node:net").createServer().listen(${JSON.stringify(paths.socket)}, () => process.exit(0))`,
+    ]);
+    expect(await binder.exited).toBe(0);
+    expect(existsSync(paths.socket)).toBe(true);
     const child = Bun.spawn(
       ["bun", fixture, dirname(location.directory), "100"],
       { stdout: "pipe", stderr: "pipe" },
@@ -212,56 +209,6 @@ test.skipIf(!canBind)(
     expect(stdout).toContain(` claimed ${paths.socket}`);
     expect(stdout).toContain("exit idle");
     expect(existsSync(paths.socket)).toBe(false);
-    expect(existsSync(paths.legacy!)).toBe(false);
-  },
-  60_000,
-);
-
-// Why: a worker of an older build binds the store's legacy socket and holds the lifetime lock every
-// build takes. A worker of this build must not start beside it, must say why and how to stop it, and
-// must leave its live socket alone.
-test.skipIf(!canBind)(
-  "a new worker refuses while an older build's worker is live on the legacy socket",
-  async () => {
-    const location = freshLocation();
-    await runOn(location, Effect.void);
-    const paths = await Effect.runPromise(Worker.workerPathsFor(location));
-    const older = Bun.spawn(
-      [
-        "bun",
-        "-e",
-        `const db = new (require("bun:sqlite").Database)(${JSON.stringify(paths.lock)}, { create: true });
-db.exec("PRAGMA busy_timeout=0"); db.exec("BEGIN IMMEDIATE");
-require("node:net").createServer((s) => s.on("data", () => s.write("ok\\n")))
-  .listen(${JSON.stringify(paths.legacy)}, () => console.log("ready"));`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    try {
-      const reader = older.stdout.getReader();
-      expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-        "ready",
-      );
-      reader.releaseLock();
-      const child = Bun.spawn(
-        ["bun", fixture, dirname(location.directory), "100"],
-        { stdout: "pipe", stderr: "pipe" },
-      );
-      const [stdout, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        child.exited,
-      ]);
-      expect(code).toBe(0);
-      expect(stdout).toContain(
-        `a worker of an older Neuve build is running on ${paths.legacy}, inside the repository. Stop it with neuve worker stop`,
-      );
-      expect(stdout).toContain("exit another-worker");
-      expect(existsSync(paths.legacy!)).toBe(true);
-      expect(existsSync(paths.socket)).toBe(false);
-    } finally {
-      older.kill("SIGKILL");
-      await older.exited;
-    }
   },
   60_000,
 );

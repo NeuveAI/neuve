@@ -73,13 +73,6 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
           optionalForIntegrity: true,
         },
       ];
-    case "judgement.preparation.requested@1":
-      return [
-        {
-          kind: "judgement.prepare@1",
-          dedupeKey: `judgement.prepare:${event.payload.runKey}`,
-        },
-      ];
     case "cycle.opened@1":
     case "cycle.opened@2":
       return [

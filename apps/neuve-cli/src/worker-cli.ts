@@ -1170,7 +1170,6 @@ export const runWorkerCli = async (
     }
     case "stop": {
       const location = await execute(selectedLocation());
-      // A worker of an older build is stopped on its legacy socket in the store.
       const found = await execute(Worker.reachStoreWorker(location));
       const deadline = AbortSignal.timeout(10_000);
       let reach: Worker.Reach = found.reach;

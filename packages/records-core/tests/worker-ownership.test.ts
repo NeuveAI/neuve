@@ -17,7 +17,6 @@ import { storeLocationIn } from "../src/location.ts";
 import {
   holderGone,
   privateSocketDirectory,
-  reachStoreWorker,
   workerPathsFor,
 } from "../src/worker-socket.ts";
 
@@ -53,7 +52,6 @@ test("the socket lives outside the store, one per store, and fits for a deep pat
     const one = await paths(first);
     expect(await paths(join(root, "alias", ".git"))).toEqual({
       ...one,
-      legacy: join(root, "alias", ".git", "neuve", "worker.sock"),
       lock: `${join(root, "alias", ".git", "neuve", "worker.sock")}.sqlite`,
     });
     expect((await paths(second)).socket).not.toBe(one.socket);
@@ -61,14 +59,12 @@ test("the socket lives outside the store, one per store, and fits for a deep pat
     expect(one.socket).toMatch(
       new RegExp(`^/tmp/neuve-${uid}/[0-9a-f]{32}\\.sock$`),
     );
-    expect(one.legacy).toBe(join(first, "neuve", "worker.sock"));
     // The lifetime lock stays where every earlier build takes it.
-    expect(one.lock).toBe(`${one.legacy}.sqlite`);
+    expect(one.lock).toBe(`${join(first, "neuve", "worker.sock")}.sqlite`);
 
     const deep = join(root, "d".repeat(200), ".git");
     const far = await paths(deep);
     expect(Buffer.byteLength(far.socket)).toBeLessThanOrEqual(103);
-    expect(far.legacy).toBeUndefined();
     expect(far.lock).toBe(`${far.socket}.sqlite`);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -117,48 +113,6 @@ test("the socket directory must be a private directory of this user", () => {
       if (getuid !== undefined) process.getuid = getuid;
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// Why: a worker of an older build listens on the store's legacy socket; every reader must still find
-// it there, and must find the current socket first.
-test("discovery reaches a worker on the legacy socket when none answers outside the store", async () => {
-  const root = mkdtempSync(join(tmpdir(), "worker-find-"));
-  const location = storeLocationIn(root);
-  const listeners: Array<{ stop: (force?: boolean) => void }> = [];
-  const listen = (path: string, reply: string) => {
-    const listener = Bun.listen({
-      unix: path,
-      socket: { data: (socket) => void socket.write(`${reply}\n`) },
-    });
-    listeners.push(listener);
-    return listener;
-  };
-  try {
-    mkdirSync(location.directory, { recursive: true });
-    const paths = await Effect.runPromise(workerPathsFor(location));
-    const reach = () =>
-      Effect.runPromise(reachStoreWorker(location, "status", "500 millis"));
-    expect(await reach()).toEqual({
-      socket: paths.socket,
-      reach: { _tag: "Absent" },
-    });
-    const legacy = paths.legacy!;
-    listen(legacy, "older");
-    expect(await reach()).toEqual({
-      socket: legacy,
-      reach: { _tag: "Answered", reply: "older" },
-    });
-    listen(paths.socket, "current");
-    expect(await reach()).toEqual({
-      socket: paths.socket,
-      reach: { _tag: "Answered", reply: "current" },
-    });
-  } finally {
-    for (const listener of listeners) listener.stop(true);
-    const paths = await Effect.runPromise(workerPathsFor(location));
-    rmSync(paths.socket, { force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });

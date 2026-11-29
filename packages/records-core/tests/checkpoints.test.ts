@@ -244,12 +244,9 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
     sources: [],
     ...extra,
   });
-  const assessment = (
-    kind: "assessment.recorded@2" | "assessment.recorded@3",
-    requirements: ReadonlyArray<unknown>,
-  ) =>
+  const assessment = (requirements: ReadonlyArray<unknown>) =>
     ({
-      kind,
+      kind: "assessment.recorded@3",
       payload: { easeOfValidation: { level: "easy", requirements } },
     }) as unknown as Of<"assessment.recorded@3">;
   const pin = (
@@ -284,7 +281,7 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
           pins: [pin("S1", "unchecked"), pin("S2", "current")],
           check: checker,
         });
-      const v3 = assessment("assessment.recorded@3", [
+      const v3 = assessment([
         requirement([testRun, screenshot], { anchors: [0, 1, 2] }),
         requirement([testRun, screenshot, amended]),
         requirement([], { anchors: [] }),
@@ -298,25 +295,11 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
         // b.ts changed in C, after both records' commit B.
         owningB: yield* read(v3, ["b.ts"], check),
         noRepository: yield* read(v3, ["a.ts"], undefined),
-        v2: yield* read(
-          assessment("assessment.recorded@2", [
-            {
-              ...requirement([testRun, screenshot]),
-              coverage: "solid",
-              kinds: undefined,
-              agree: undefined,
-              anchors: undefined,
-              sources: undefined,
-            },
-          ]),
-          ["a.ts"],
-          check,
-        ),
         ids: { testRun, screenshot, amended },
       };
     }).pipe(Effect.provide(Blobs.layer(location))),
   );
-  const { owningA, owningB, noRepository, v2, ids } = result;
+  const { owningA, owningB, noRepository, ids } = result;
   expect(owningA.checkpoints.map((c) => c.proof)).toEqual([
     "proven",
     "out-of-date",
@@ -352,9 +335,6 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
   expect(noRepository.proofCurrency[ids.testRun]).toEqual({
     status: "unchecked",
   });
-  // Before anchors were recorded: none to show, and the assessed coverage stands in for kinds.
-  expect(v2.checkpoints[0]!.anchors).toBeNull();
-  expect(v2.checkpoints[0]!.proof).toBe("proven");
   // The plain-text rule: no record IDs, hashes or decision numbers in what the reader sees.
   for (const checkpoint of [...owningA.checkpoints, ...owningB.checkpoints])
     expect(checkpoint.note).not.toMatch(

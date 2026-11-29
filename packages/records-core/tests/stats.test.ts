@@ -4,7 +4,17 @@
 // the check. So a store at the current migration, with a row in every projection, must pass it.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { Admin, Blobs, HumanCommands, Log, mintUlid } from "../src/index.ts";
+import { SqlClient } from "effect/sql/SqlClient";
+import {
+  Admin,
+  Blobs,
+  Feedback,
+  HumanCommands,
+  Identity,
+  Log,
+  canonicalJson,
+  mintUlid,
+} from "../src/index.ts";
 import { reviewEvents } from "./review-fixtures.ts";
 import {
   actor,
@@ -113,4 +123,90 @@ test("stats finds no state copy and no undeclared table on a store at the curren
   expect(rows("projection_review_origins")).toBe(1);
   expect(result.stateCopies).toEqual([]);
   expect(result.undeclaredTables).toEqual([]);
+});
+
+// Why: a store may hold events in versions this build does not decode, with the rows an earlier
+// build projected from them. Reading feedback must leave them out rather than call the store
+// corrupt, and their rows are not state copies.
+test("rows of undecoded event versions neither break the feedback read nor count as state copies", async () => {
+  const location = freshLocation();
+  const fixture = reviewEvents();
+  const owner = { email: "owner@example.com" };
+  const ownerId = Identity.humanFingerprint(owner.email);
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      yield* Log.append(fixture.all);
+      yield* HumanCommands.recordFeedback({
+        person: owner,
+        answer: {
+          on: "finding",
+          target: fixture.comments.defect.id,
+          harnessCallVisible: true,
+          judged: "valid",
+        },
+      });
+      const sql = yield* SqlClient;
+      const stored = (kind: string) =>
+        Effect.gen(function* () {
+          const id = mintUlid();
+          const at = "2026-10-19T10:00:00.000Z";
+          yield* sql`INSERT INTO events ${sql.insert({
+            id,
+            kind,
+            idempotency_key: `undecoded:${id}`,
+            fingerprint: "0".repeat(64),
+            actor_id: ownerId,
+            occurred_at: at,
+            recorded_at: at,
+            envelope: canonicalJson({ id, kind }),
+          })}`;
+          return id;
+        });
+      const cycle_id = fixture.cycleId;
+      const unit_id = fixture.units[0]!;
+      yield* sql`INSERT INTO projection_feedback ${sql.insert({
+        event_id: yield* stored("feedback.recorded@1"),
+        cycle_id,
+        actor_id: ownerId,
+        target_kind: "finding",
+        target_event_id: fixture.comments.plain.id,
+        harness_call_visible: 1,
+      })}`;
+      yield* sql`INSERT INTO projection_comments ${sql.insert({
+        event_id: yield* stored("comment.recorded@1"),
+        cycle_id,
+        actor_id: ownerId,
+        unit_count: 1,
+      })}`;
+      yield* sql`INSERT INTO projection_context_references ${sql.insert({
+        event_id: yield* stored("context.referenced@1"),
+        cycle_id,
+        marker_kind: "doc",
+        source_kind: "doc",
+        unit_count: 1,
+      })}`;
+      yield* sql`INSERT INTO projection_dispositions ${sql.insert({
+        event_id: yield* stored("disposition.recorded@1"),
+        unit_id,
+        cycle_id,
+        actor_id: ownerId,
+        verdict: "approve",
+        reviewed_head_oid: headOid,
+      })}`;
+      return {
+        answers: yield* Feedback.answers({ actorId: ownerId }),
+        sheet: yield* Feedback.sheetAnswers({
+          actorId: ownerId,
+          readAt: "2026-10-19T11:00:00.000Z",
+        }),
+        stats: yield* Admin.stats(location),
+      };
+    }).pipe(Effect.provide(Blobs.layer(location))),
+  );
+  expect(result.answers.map((answer) => answer.target)).toEqual([
+    fixture.comments.defect.id,
+  ]);
+  expect(result.sheet.findings).toBe(1);
+  expect(result.stats.stateCopies).toEqual([]);
 });

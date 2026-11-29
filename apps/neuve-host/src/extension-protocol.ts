@@ -65,5 +65,3 @@ export type ExtensionRequest =
 export type HostRequest = Exclude<import("./protocol").HostRequest, {op: "channel" | "create"}> | ExtensionRequest | {op: "create"; project: string; name?: string; model?: import("@ace/channel/protocol").ModelRef; cloud?: true; items?: GitHubExternalRef[]; lane?: LaneAssignment} | {op: "channel"; channel: string; request: import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest};
 export type HostEnvelope = {id: number; trace?: string} & HostRequest;
 
-/** Legacy Neuve hosts published hello as a push; original Ace answers the hello request. */
-export type HostFrame = import("./protocol").HostFrame | {hello: import("./protocol").Hello};

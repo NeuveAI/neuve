@@ -64,13 +64,9 @@ export const checkWorkflowRules = (event: RecordEvent) =>
         });
       return;
     }
-    if (
-      event.kind === "feedback.recorded@1" ||
-      event.kind === "feedback.recorded@2"
-    )
+    if (event.kind === "feedback.recorded@2")
       return yield* checkFeedbackRules(event);
     if (
-      event.kind !== "disposition.recorded@1" &&
       event.kind !== "disposition.recorded@2" &&
       event.kind !== "disposition.carried@1" &&
       event.kind !== "disposition.retracted@1"
@@ -83,8 +79,7 @@ export const checkWorkflowRules = (event: RecordEvent) =>
       new WorkflowRuleViolation({ eventId: event.id, rule, message });
 
     if (
-      (event.kind === "disposition.recorded@1" ||
-        event.kind === "disposition.recorded@2" ||
+      (event.kind === "disposition.recorded@2" ||
         event.kind === "disposition.carried@1") &&
       event.payload.verdict === "approve"
     ) {
@@ -180,10 +175,7 @@ export const currentFeedback = (actorId: string, targetEventId: string) =>
  * and target: a second answer must supersede the first, so first and final stay one chain.
  */
 const checkFeedbackRules = (
-  event: Extract<
-    RecordEvent,
-    { kind: "feedback.recorded@1" | "feedback.recorded@2" }
-  >,
+  event: Extract<RecordEvent, { kind: "feedback.recorded@2" }>,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

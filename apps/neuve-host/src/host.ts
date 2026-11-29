@@ -6,7 +6,6 @@ import type { Review } from "./review";
 import { config, configure } from "./host-config";
 import { acquireHome } from "./ownership";
 import { configureRuntime } from "./runtime-hooks";
-import { migrateLegacyChannels } from "./legacy-channels";
 
 export type HostOptions = NativeReviewCallbacks & {
 	config: unknown;
@@ -46,7 +45,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
 	try {
 		const channels = join(config.home, "channels");
 		if (existsSync(channels) && !statSync(channels).isDirectory()) throw new Error("The channel catalog must be a directory");
-		migrateLegacyChannels(config.home);
 		const catalog = await import("./catalog");
 		config.channelScope = options.loopback || !catalog.tailnet ? "local" : "tailnet";
 		process.env.NEUVE_HOST_CONFIG = JSON.stringify(config);

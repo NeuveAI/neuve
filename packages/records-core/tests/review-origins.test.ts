@@ -132,7 +132,7 @@ test("origins preserve many-to-many history through retries, rebuilds and reopen
   expect(
     await runExisting(
       location,
-      Log.history({ kind: "disposition.recorded@1", limit: 20 }),
+      Log.history({ kind: "disposition.recorded@2", limit: 20 }),
     ),
   ).toEqual([]);
   expect(
@@ -143,52 +143,4 @@ test("origins preserve many-to-many history through retries, rebuilds and reopen
       )
     ).length,
   ).toBe(3);
-});
-
-test("migration preserves an existing event log and runs only once", async () => {
-  const location = freshLocation();
-  const cycleId = mintUlid();
-  const opened = RecordEvent.parse(
-    envelope(
-      "cycle.opened@1",
-      `cycle:${cycleId}`,
-      actor,
-      { cycleId, range },
-      {},
-    ),
-  );
-  await runOn(location, Log.append([opened]));
-  await runExisting(
-    location,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient;
-      yield* sql`DROP TABLE projection_review_origins`;
-      yield* sql`DELETE FROM records_migrations WHERE migration_id >= 15`;
-      yield* sql`UPDATE records_meta SET value = 9 WHERE key = 'projector_version'`;
-      yield* sql`UPDATE records_meta SET value = 13 WHERE key = 'min_writer_version'`;
-      yield* sql`DELETE FROM records_meta WHERE key = 'projections_version'`;
-    }),
-  );
-  expect(await runExisting(location, Store.migrate)).toEqual({
-    applied: [
-      "15_review_origins",
-      "16_project_review_origins",
-      "17_capture_lookup_indexes",
-      "18_computation_operation_index",
-      "19_worker_lock_and_job_notices",
-      "20_evictable_outputs",
-      "21_raw_capture_parts",
-    ],
-    rebuilt: true,
-  });
-  expect(await runExisting(location, Store.migrate)).toEqual({
-    applied: [],
-    rebuilt: false,
-  });
-  expect(
-    (await runExisting(location, Log.history({ limit: 10 })))[0]?.event,
-  ).toEqual(opened);
-  expect(
-    await runExisting(location, ReviewOrigins.list({ channel: "channel-one" })),
-  ).toEqual([]);
 });

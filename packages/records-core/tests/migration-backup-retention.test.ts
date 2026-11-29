@@ -15,6 +15,7 @@ import {
 } from "../src/index.ts";
 import {
   freshLocation,
+  backToSchema20,
   removeTemporaryDirectories,
   runExisting,
   runOn,
@@ -50,15 +51,12 @@ for (const shape of ["tombstone", "file", "inline"] as const)
         Effect.provide(Layer.merge(Blobs.layer(location), TestClock.layer())),
       ),
     );
-    // The same schema-14 state used by the compatibility tests forces the real migration backup.
+    // An older schema forces the real migration backup.
+    await backToSchema20(location);
     await runExisting(
       location,
       Effect.gen(function* () {
         const sql = yield* SqlClient;
-        yield* sql.unsafe("DROP TABLE projection_review_origins");
-        yield* sql.unsafe(
-          "DELETE FROM records_migrations WHERE migration_id >= 15",
-        );
         yield* sql.unsafe(
           "DELETE FROM records_meta WHERE key = 'projections_version'",
         );

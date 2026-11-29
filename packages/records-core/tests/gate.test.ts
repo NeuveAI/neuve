@@ -34,6 +34,7 @@ import {
   runExisting,
   runOn,
   removeTemporaryDirectories,
+  backToSchema20,
 } from "./support.ts";
 
 afterAll(removeTemporaryDirectories);
@@ -70,18 +71,18 @@ const backupsOf = (location: StoreLocation) => {
   }
 };
 
-/** The store as main's build (schema 14, projector 9, writer 13) leaves it. */
-const asMainLeftIt = (location: StoreLocation) =>
-  runExisting(
+/** The store as an older build (schema 20, projector 9, writer 13) leaves it. */
+const asOlderBuildLeftIt = async (location: StoreLocation) => {
+  await backToSchema20(location);
+  await runExisting(
     location,
     Effect.gen(function* () {
-      yield* exec("DROP TABLE projection_review_origins");
-      yield* exec("DELETE FROM records_migrations WHERE migration_id >= 15");
       yield* exec("DELETE FROM records_meta WHERE key = 'projections_version'");
       yield* setMeta("projector_version", 9);
       yield* setMeta("min_writer_version", 13);
     }),
   );
+};
 
 const declared = [
   { key: "min_writer_version", value: MIN_WRITER_VERSION },
@@ -159,10 +160,42 @@ test("a store a newer build left ahead opens in compatibility mode and keeps its
   }
 });
 
-test("main's store migrates on open after a backup, and keeps the versions main's gate accepts", async () => {
+// Why: no migration reaches a schema below 20, so a build that opened one would migrate it into a
+// store it cannot read. Every entry must refuse it, and leave it and its backups as they were.
+test("a store below schema 20 is refused on read, write and migrate, and left unchanged", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  await asMainLeftIt(location);
+  await runExisting(
+    location,
+    exec("DELETE FROM records_migrations WHERE migration_id >= 20"),
+  );
+  const before = await runExisting(location, meta);
+
+  const refusals = [
+    await runExisting(location, Effect.flip(Store.prepareForRead)),
+    await runExisting(location, Effect.flip(Store.prepareForWrite)),
+    await runExisting(location, Effect.flip(Store.migrate)),
+    await runExisting(
+      location,
+      Effect.flip(Log.append([commitEvent("2".repeat(40))])),
+    ),
+  ];
+  for (const refusal of refusals)
+    expect(refusal).toMatchObject({
+      _tag: "StoreTooOld",
+      schemaVersion: 19,
+      oldestSchemaVersion: 20,
+    });
+  expect(await runExisting(location, meta)).toEqual(before);
+  expect(await runExisting(location, schemaVersion)).toBe(19);
+  expect(await runExisting(location, eventCount)).toBe(1);
+  expect(backupsOf(location)).toEqual([]);
+});
+
+test("an older store migrates on open after a backup, and keeps the versions an older gate accepts", async () => {
+  const location = freshLocation();
+  await runOn(location, Log.append([commitEvent("1".repeat(40))]));
+  await asOlderBuildLeftIt(location);
 
   // An operation that skips opening the store is refused until it is migrated.
   expect(
@@ -189,7 +222,7 @@ test("main's store migrates on open after a backup, and keeps the versions main'
   // One copy, owner-only, holding the store as it was before the migration.
   const copies = backupsOf(location);
   expect(copies).toHaveLength(1);
-  expect(copies[0]).toMatch(/^records-.*-schema14-projector9\.sqlite$/);
+  expect(copies[0]).toMatch(/^records-.*-schema20-projector9\.sqlite$/);
   const directory = Store.backupDirectory(location.database);
   const copy = join(directory, copies[0]!);
   expect(statSync(directory).mode & 0o777).toBe(0o700);
@@ -200,7 +233,7 @@ test("main's store migrates on open after a backup, and keeps the versions main'
       backup
         .query("SELECT max(migration_id) AS v FROM records_migrations")
         .get(),
-    ).toEqual({ v: 14 });
+    ).toEqual({ v: 20 });
     expect(backup.query("SELECT count(*) AS n FROM events").get()).toEqual({
       n: 1,
     });
@@ -220,7 +253,7 @@ test("main's store migrates on open after a backup, and keeps the versions main'
 test("a store closed with no WAL still takes its copy before migrating", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  await asMainLeftIt(location);
+  await asOlderBuildLeftIt(location);
   const settling = new DatabaseSync(location.database);
   settling.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   settling.close();
@@ -281,7 +314,7 @@ test("only the newest backups are kept", async () => {
 test("a process that can only read an older store is told it needs migrating, not SQLite's error", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  await asMainLeftIt(location);
+  await asOlderBuildLeftIt(location);
   // Immutable to its owner too, as another owner's store or a read-only mount is.
   Bun.spawnSync(["chflags", "uchg", location.database]);
   try {
@@ -291,18 +324,18 @@ test("a process that can only read an older store is told it needs migrating, no
     );
     expect(failure._tag).toBe("MigrationRequired");
     expect(failure).toMatchObject({
-      stored: { schemaVersion: 14, projectorVersion: 9 },
+      stored: { schemaVersion: 20, projectorVersion: 9 },
     });
   } finally {
     Bun.spawnSync(["chflags", "nouchg", location.database]);
   }
-  expect(await runExisting(location, schemaVersion)).toBe(14);
+  expect(await runExisting(location, schemaVersion)).toBe(20);
 });
 
 test("a failed backup leaves the store as it was and is reported", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  await asMainLeftIt(location);
+  await asOlderBuildLeftIt(location);
   const before = await runExisting(location, meta);
   // A file where the backup folder belongs.
   writeFileSync(Store.backupDirectory(location.database), "not a folder");
@@ -311,13 +344,13 @@ test("a failed backup leaves the store as it was and is reported", async () => {
     "BackupFailed",
   );
   expect(await runExisting(location, meta)).toEqual(before);
-  expect(await runExisting(location, schemaVersion)).toBe(14);
+  expect(await runExisting(location, schemaVersion)).toBe(20);
 });
 
 test("several processes opening an old store together: one migrates and backs up, the others wait", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  await asMainLeftIt(location);
+  await asOlderBuildLeftIt(location);
   const fixture = join(import.meta.dir, "fixtures/open-store.ts");
   const children = Array.from({ length: 4 }, () =>
     Bun.spawn([process.execPath, fixture, dirname(location.directory)], {
@@ -339,7 +372,7 @@ test("several processes opening an old store together: one migrates and backs up
   }
   const said = results.filter((result) =>
     result.stderr.includes(
-      `migrated the Records store from schema 14, minimum writer 13, baseline projector 9, projections by projector 9 to schema ${SCHEMA_VERSION}, minimum writer 13, baseline projector 9, projections by projector ${PROJECTOR_VERSION} (rebuilt)`,
+      `migrated the Records store from schema 20, minimum writer 13, baseline projector 9, projections by projector 9 to schema ${SCHEMA_VERSION}, minimum writer 13, baseline projector 9, projections by projector ${PROJECTOR_VERSION} (rebuilt)`,
     ),
   );
   expect(said).toHaveLength(1);

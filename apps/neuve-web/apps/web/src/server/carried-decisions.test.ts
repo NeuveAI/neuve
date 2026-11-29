@@ -884,3 +884,37 @@ test("every rail card carries the disposition the meter counts, whichever unit i
     ).toEqual(desk.humanDecidedUnitIds ?? [])
   }
 })
+
+test("a comment on lines of a binary file shows on the unit, since its diff draws no lines", () => {
+  const onLogo = {
+    kind: "comment.recorded@2",
+    id: "c-logo",
+    actor: OTHER,
+    occurredAt: "2026-11-01T09:00:00.000Z",
+    payload: {
+      body: "The logo lost its alpha channel.",
+      anchor: { path: "logo.png", side: "new", startLine: 1, endLine: 1 },
+    },
+  }
+  const admins = unit("u-logo", "The logo changes", "human-required", {
+    comments: [onLogo],
+  })
+  const logo = {
+    path: "logo.png",
+    oldPath: "logo.png",
+    newPath: "logo.png",
+    binary: true,
+    oldContents: "",
+    newContents: "",
+    hunks: [],
+  }
+  const desk = deskData(
+    contextOf([admins]),
+    admins as unknown as PacketContext["batch"]["units"][number],
+    "human-required",
+    { ...SOURCES, files: { "logo.png": logo } },
+    human()
+  )
+  expect(desk.commentRecords).toEqual([])
+  expect(desk.unit.comments?.map((comment) => comment.id)).toEqual(["c-logo"])
+})

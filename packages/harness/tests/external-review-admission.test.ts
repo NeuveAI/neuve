@@ -134,7 +134,7 @@ const program = () =>
       limit: 10,
     });
     const events = yield* Log.history({
-      kind: "disposition.recorded@1",
+      kind: "disposition.recorded@2",
       limit: 10,
     });
     const queue = yield* JobQueue.JobQueue;

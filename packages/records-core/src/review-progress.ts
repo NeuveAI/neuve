@@ -206,15 +206,12 @@ export const REVIEW_EVENT_KINDS = [
   "run.completed@1",
   "packet.published@1",
   "packet.published@2",
-  "disposition.recorded@1",
   "disposition.recorded@2",
   "disposition.carried@1",
   "disposition.retracted@1",
-  "comment.recorded@1",
   "comment.recorded@2",
   "comment.carried@1",
   "comment.recorded@3",
-  "feedback.recorded@1",
   "feedback.recorded@2",
 ] as const;
 

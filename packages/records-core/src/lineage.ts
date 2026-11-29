@@ -465,10 +465,7 @@ const reading = Effect.gen(function* () {
           result = null;
           break;
         }
-        if (
-          event.kind === "disposition.recorded@1" ||
-          event.kind === "disposition.recorded@2"
-        ) {
+        if (event.kind === "disposition.recorded@2") {
           result = { id: at, seq };
           behind.set(at, { seq, recorded: result });
           break;
@@ -531,7 +528,7 @@ const reading = Effect.gen(function* () {
             json_extract(e.envelope, '$.attribution.cycleId') AS cycle_id
           FROM events e
           WHERE e.actor_id = ${actorId}
-            AND e.kind IN ('disposition.recorded@1', 'disposition.recorded@2', 'disposition.retracted@1')
+            AND e.kind IN ('disposition.recorded@2', 'disposition.retracted@1')
             AND e.seq < ${acts.below}
           ORDER BY e.seq DESC LIMIT ${ACTS_PAGE}`;
         for (const row of rows)
@@ -657,7 +654,7 @@ const reading = Effect.gen(function* () {
             json_extract(e.envelope, '$.attribution.cycleId') AS cycle_id
           FROM event_units u CROSS JOIN events e ON e.seq = u.event_seq
           WHERE ${sql.in("u.unit_id", page)}
-            AND e.kind IN ('disposition.recorded@1', 'disposition.recorded@2', 'disposition.retracted@1')`;
+            AND e.kind IN ('disposition.recorded@2', 'disposition.retracted@1')`;
         for (const row of rows) {
           if (seen.has(row.id) || row.unitId === null || row.cycleId === null)
             continue;
@@ -683,7 +680,7 @@ const reading = Effect.gen(function* () {
       return byActor;
     });
   // What the store shows a unit holds, from its newest recording: a version 3 unit's section keys,
-  // from its sections blob; an older-shape unit's files (`unit.recorded@1`/`@2` carry their owned
+  // from its sections blob; an older-shape unit's files (`unit.recorded@2` carries its owned
   // ranges in the event, so no blob is read); otherwise nothing known (no recording, or a version
   // 3 unit whose blob is missing, pruned or undecodable: store damage). Read once per unit per
   // call, and only for units a walk reaches. The read drives from the unit index (`CROSS JOIN`
@@ -701,7 +698,7 @@ const reading = Effect.gen(function* () {
         }>`SELECT u.unit_id, e.id, json_extract(e.envelope, '$.attribution.unitIds[0]') AS first
           FROM event_units u CROSS JOIN events e ON e.seq = u.event_seq
           WHERE ${sql.in("u.unit_id", page)}
-            AND e.kind IN ('unit.recorded@1', 'unit.recorded@2', 'unit.recorded@3')`;
+            AND e.kind IN ('unit.recorded@2', 'unit.recorded@3')`;
         const newest = new Map<string, string>();
         for (const row of rows)
           if (

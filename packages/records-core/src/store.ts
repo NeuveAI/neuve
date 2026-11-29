@@ -16,6 +16,7 @@ import {
   StoreMissing,
   StoreNewer,
   StoreNotInitialized,
+  StoreTooOld,
   StoreWithoutLog,
   WriterTooOld,
 } from "./errors.ts";
@@ -29,6 +30,7 @@ import { rebuildProjections } from "./rebuild.ts";
 import {
   MIGRATIONS_TABLE,
   MIN_WRITER_VERSION,
+  OLDEST_SCHEMA_VERSION,
   PROJECTOR_BASELINE,
   PROJECTOR_VERSION,
   SCHEMA_VERSION,
@@ -44,6 +46,7 @@ export type StoreError =
   | MigrationRequired
   | StoreNewer
   | StoreNotInitialized
+  | StoreTooOld
   | StoreWithoutLog
   | WriterTooOld;
 
@@ -211,10 +214,17 @@ export const readState = Effect.gen(function* () {
     AND name IN ('records_meta', ${MIGRATIONS_TABLE})`;
   const has = (name: string) => tables.some((table) => table.name === name);
   if (!has(MIGRATIONS_TABLE)) return { _tag: "Fresh" } as StoreState;
-  if (!has("records_meta")) return { _tag: "Incomplete" } as StoreState;
   const [schema] = yield* sql<{
     version: number | null;
   }>`SELECT max(migration_id) AS version FROM ${sql(MIGRATIONS_TABLE)}`;
+  // A migrations table with no row is an unfinished initialization, which migrating completes.
+  const stored = schema?.version ?? 0;
+  if (stored > 0 && stored < OLDEST_SCHEMA_VERSION)
+    return yield* new StoreTooOld({
+      schemaVersion: stored,
+      oldestSchemaVersion: OLDEST_SCHEMA_VERSION,
+    });
+  if (!has("records_meta")) return { _tag: "Incomplete" } as StoreState;
   const meta = yield* sql<{
     key: string;
     value: number;
@@ -226,7 +236,7 @@ export const readState = Effect.gen(function* () {
     return { _tag: "Incomplete" } as StoreState;
   }
   const parsed = StoreVersions.safeParse({
-    schemaVersion: schema?.version ?? 0,
+    schemaVersion: stored,
     minWriterVersion,
     projectorVersion,
   });
@@ -288,7 +298,7 @@ const needsUpgrade = (state: Ready) => {
 };
 
 /**
- * The version gate that every read and write runs. Only a store whose minimum writer is
+ * The version gate that every read and write runs. A store whose minimum writer is
  * above this build refuses it: that floor rises only with a migration that declares older writers
  * would corrupt the store. A store a newer build left ahead is used in compatibility mode. A store
  * whose schema is older than this build fails until it is migrated, which opening it with
@@ -602,7 +612,8 @@ const prepare = (create: boolean) =>
 /**
  * Prepares a store for writing: a database Records has never initialized is created at this
  * build's versions; an older one is migrated after a backup copy; a newer one is used in
- * compatibility mode. Only a store whose minimum writer is above this build refuses it.
+ * compatibility mode. Only a store below `OLDEST_SCHEMA_VERSION`, or one whose minimum writer is
+ * above this build, refuses it.
  */
 export const prepareForWrite = prepare(true);
 

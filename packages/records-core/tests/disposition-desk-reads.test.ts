@@ -37,7 +37,7 @@ afterAll(removeTemporaryDirectories);
 const liveBeforeNarrowing = (alias: string) =>
   `NOT EXISTS (SELECT 1 FROM projection_supersessions s JOIN events e ON e.id = s.by_event_id
     WHERE s.target_id = ${alias}.event_id AND e.actor_id = ${alias}.actor_id
-    AND e.kind IN ('disposition.recorded@1', 'disposition.recorded@2', 'disposition.retracted@1'))
+    AND e.kind IN ('disposition.recorded@2', 'disposition.retracted@1'))
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'disposition.carried@1' AND e.actor_id = ${alias}.actor_id
       AND json_extract(e.envelope, '$.causation.supersedes') = ${alias}.event_id)`;
 
@@ -116,14 +116,21 @@ const busyStore = () => {
       ),
       ...unitIds.map((unitId, index) =>
         event(
-          "unit.recorded@1",
+          "unit.recorded@2",
           agents[0]!,
           { cycleId, batchId, unitIds: [unitId] },
           {
             title: `Unit ${index}`,
             ownedRanges: [
-              { path: `src/${index}.ts`, startLine: 1, endLine: 9 },
+              {
+                kind: "lines",
+                side: "new",
+                path: `src/${index}.ts`,
+                startLine: 1,
+                endLine: 9,
+              },
             ],
+            grouping: { gapLines: 20 },
           },
         ),
       ),
@@ -203,9 +210,11 @@ const busyStore = () => {
         supersedes: earlier.at(-1),
       });
     } else if (roll < 0.45) {
-      next = event("disposition.recorded@1", actor, attribution, {
+      next = event("disposition.recorded@2", actor, attribution, {
         verdict,
         reviewedHeadOid: headOid,
+        restsOn: [],
+        proof: [],
       });
     } else {
       next = event("disposition.recorded@2", actor, attribution, body);
@@ -289,13 +298,16 @@ const busyStore = () => {
     if (random() < 0.8)
       events.push(
         event(
-          "assessment.recorded@1",
+          "assessment.recorded@3",
           agents[0]!,
           { cycleId: unit.cycleId, unitIds: [unit.unitId] },
           {
             lane: pick(lanes),
-            complexity: "low",
-            easeOfValidation: "easy",
+            quadrant: "low-easy",
+            complexity: { level: "low", factors: [] },
+            easeOfValidation: { level: "easy", requirements: [] },
+            movement: [],
+            gaps: [],
             rationale: "Read",
           },
         ),
@@ -749,17 +761,29 @@ test("an agent's retracted approval leaves currentMany no row, and the unit reop
           { title: "Batch", focus: "Focus" },
         ),
         event(
-          "unit.recorded@1",
+          "unit.recorded@2",
           { cycleId, batchId, unitIds: [unitId] },
           {
             title: "Unit",
-            ownedRanges: [{ path: "src/a.ts", startLine: 1, endLine: 9 }],
+            ownedRanges: [
+              {
+                kind: "lines",
+                side: "new",
+                path: "src/a.ts",
+                startLine: 1,
+                endLine: 9,
+              },
+            ],
+            grouping: { gapLines: 20 },
           },
         ),
-        event("assessment.recorded@1", on, {
+        event("assessment.recorded@3", on, {
           lane: "agentic",
-          complexity: "low",
-          easeOfValidation: "easy",
+          quadrant: "low-easy",
+          complexity: { level: "low", factors: [] },
+          easeOfValidation: { level: "easy", requirements: [] },
+          movement: [],
+          gaps: [],
           rationale: "Read",
         }),
         approval,

@@ -3,9 +3,9 @@ import { SqlClient } from "effect/sql/SqlClient";
 import {
   FEEDBACK_TARGET_KINDS,
   FeedbackAnswerV2,
-  type OwnedRange,
   type RecordEvent,
 } from "@neuve/records-schema";
+import { anchorWithinOwned } from "@neuve/review-rules";
 import { BlobStore } from "./blobs.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { dispositionRows } from "./carried-relations.ts";
@@ -14,7 +14,7 @@ import { humanFingerprint, normalizeEmail } from "./identity.ts";
 import { mintUlid } from "./ids.ts";
 import { append, get } from "./log.ts";
 import { currentFeedback } from "./rules.ts";
-import { unitRanges } from "./unit-ranges.ts";
+import { isUnitEvent, unitRanges } from "./unit-ranges.ts";
 
 /**
  * A person's review work on a published packet: record a disposition, retract it, and record a
@@ -96,7 +96,7 @@ const registration = (person: Person) =>
     };
   });
 
-/** The recorded unit a command acts on: its cycle, the cycle's head and its owned ranges. */
+/** The recorded unit a command acts on: its cycle, the cycle's head and its recording. */
 const recordedUnit = (unitId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -120,22 +120,10 @@ const recordedUnit = (unitId: string) =>
         reason: "unknown-unit",
         message: `Records holds no review unit ${unitId} in a review cycle`,
       });
-    const event = recorded.value.event;
-    const ranges: ReadonlyArray<HeldRange> =
-      event.kind === "unit.recorded@2"
-        ? event.payload.ownedRanges
-        : event.kind === "unit.recorded@1"
-          ? event.payload.ownedRanges.map((range) => ({
-              kind: "lines" as const,
-              side: undefined,
-              ...range,
-            }))
-          : [];
     return {
       cycleId: row.cycleId,
       headOid: row.headOid,
-      ranges,
-      event,
+      event: recorded.value.event,
     };
   });
 
@@ -145,16 +133,10 @@ const recordedUnit = (unitId: string) =>
  * caller gave none, or the blob cannot be read, the comment is refused rather than anchored to
  * lines nobody could check; a comment on the whole unit needs neither.
  */
-const anchorRanges = (
-  unitId: string,
-  unit: {
-    readonly ranges: ReadonlyArray<HeldRange>;
-    readonly event: RecordEvent;
-  },
-) =>
+const anchorRanges = (unitId: string, event: RecordEvent) =>
   Effect.gen(function* () {
-    const event = unit.event;
-    if (event.kind !== "unit.recorded@3") return unit.ranges;
+    if (!isUnitEvent(event)) return [];
+    if (event.kind === "unit.recorded@2") return event.payload.ownedRanges;
     const blobs = yield* Effect.serviceOption(BlobStore);
     const read = Option.isNone(blobs)
       ? undefined
@@ -167,29 +149,6 @@ const anchorRanges = (
       message: `The lines unit ${unitId} owns could not be read (${read === undefined ? "no blob store was given" : read.issue}), so a comment can't be anchored to lines of it; comment on the whole unit instead`,
     });
   });
-
-/** A comment anchors only to lines the unit owns (vocabulary: Review comment, Owned range). */
-/** An owned range; a version 1 unit's ranges carry no side, and match either. */
-type HeldRange =
-  | OwnedRange
-  | {
-      readonly kind: "lines";
-      readonly side: undefined;
-      readonly path: string;
-      readonly startLine: number;
-      readonly endLine: number;
-    };
-
-const ownsAnchor = (ranges: ReadonlyArray<HeldRange>, anchor: Anchor) =>
-  anchor.endLine >= anchor.startLine &&
-  ranges.some(
-    (range) =>
-      range.path === anchor.path &&
-      (range.side === undefined || range.side === anchor.side) &&
-      (range.kind === "whole-nontext" ||
-        (anchor.startLine >= range.startLine &&
-          anchor.endLine <= range.endLine)),
-  );
 
 const outsideOwned = (anchor: Anchor, unitId: string) =>
   `${anchor.path} ${anchor.side} ${anchor.startLine}-${anchor.endLine} is not a line unit ${unitId} owns`;
@@ -273,9 +232,14 @@ export const recordDisposition = (input: {
       });
     // Read the unit's lines only when a comment names lines: an approval needs no blob store.
     const anchored = comments.some((comment) => comment.anchor !== undefined);
-    const ranges = anchored ? yield* anchorRanges(input.unitId, unit) : [];
+    const ranges = anchored
+      ? yield* anchorRanges(input.unitId, unit.event)
+      : [];
     for (const comment of comments)
-      if (comment.anchor !== undefined && !ownsAnchor(ranges, comment.anchor))
+      if (
+        comment.anchor !== undefined &&
+        !anchorWithinOwned(ranges, comment.anchor)
+      )
         return yield* new HumanCommandRefused({
           reason: "anchor-outside-owned-lines",
           message: outsideOwned(comment.anchor, input.unitId),
@@ -334,8 +298,7 @@ export const retractDisposition = (input: {
     const target = Option.getOrUndefined(held)?.event;
     if (
       target === undefined ||
-      (target.kind !== "disposition.recorded@1" &&
-        target.kind !== "disposition.recorded@2" &&
+      (target.kind !== "disposition.recorded@2" &&
         target.kind !== "disposition.carried@1")
     )
       return yield* new HumanCommandRefused({
@@ -397,7 +360,7 @@ export const recordComment = (input: {
     const anchor = input.comment.anchor;
     if (
       anchor !== undefined &&
-      !ownsAnchor(yield* anchorRanges(input.unitId, unit), anchor)
+      !anchorWithinOwned(yield* anchorRanges(input.unitId, unit.event), anchor)
     )
       return yield* new HumanCommandRefused({
         reason: "anchor-outside-owned-lines",

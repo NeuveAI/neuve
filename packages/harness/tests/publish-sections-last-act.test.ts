@@ -1057,14 +1057,23 @@ test("a connected unit whose sections cannot be read keeps its acts", async () =
         },
         {
           id: mintUlid(),
-          kind: "unit.recorded@1",
+          kind: "unit.recorded@2",
           idempotencyKey: `test:unit:${older}`,
           actor: opener,
           occurredAt: at,
           attribution: { cycleId, batchId, unitIds: [older] },
           payload: {
             title: "Older shape",
-            ownedRanges: [{ path: "src/a.ts", startLine: 31, endLine: 33 }],
+            ownedRanges: [
+              {
+                kind: "lines",
+                side: "new",
+                path: "src/a.ts",
+                startLine: 31,
+                endLine: 33,
+              },
+            ],
+            grouping: { gapLines: 20 },
           },
         },
         {

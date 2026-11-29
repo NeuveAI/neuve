@@ -555,36 +555,6 @@ for (const failed of [false, true])
     }
   }, 60_000);
 
-// Why: a worker built before lifetime locks must retain ownership while its listener accepts.
-test("a reachable old worker without a lifetime lock refuses takeover", async () => {
-  const s = await setup(false);
-  try {
-    const job = await enqueue(s);
-    const old = s.spawn(
-      {},
-      s.repository,
-      {},
-      "shared-legacy-worker-process.ts",
-    );
-    await old.wait("ready");
-    const path = join(s.location.directory, "worker.sock");
-    expect(existsSync(`${path}.sqlite`)).toBe(false);
-    const contender = s.spawn({}, s.repository, {}, "shared-job-process.ts");
-    expect(
-      (await Promise.race([contender.wait("exit"), contender.wait("run")]))
-        .event,
-    ).toBe("exit");
-    const stored = await inspectJob(s, job.job.seq);
-    if (stored._tag === "Some") expect(stored.value.state).toBe("waiting");
-    else throw new Error("missing job");
-    expect(await Effect.runPromise(Worker.reachWorker(path, "status"))).toEqual(
-      { _tag: "Answered", reply: "legacy" },
-    );
-  } finally {
-    await s.close();
-  }
-}, 60_000);
-
 // Why: macOS refuses connections to a full live backlog; only kernel lock release permits takeover.
 test.skipIf(process.platform !== "darwin")(
   "a stopped worker with a refused full backlog retains its active job",

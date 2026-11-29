@@ -11,11 +11,7 @@ import { assertCompatible } from "./store.ts";
  * answers the way it read the sheet. Feedback is recorded by `HumanCommands.recordFeedback`.
  */
 
-/** Both versions: a version 1 answer reads as version 2 with the reference rubric blank. */
-type Recorded = Extract<
-  RecordEvent,
-  { kind: "feedback.recorded@1" | "feedback.recorded@2" }
->;
+type Recorded = Extract<RecordEvent, { kind: "feedback.recorded@2" }>;
 
 /** One answer as recorded: its event, when the person gave it, and what they answered. */
 export interface Answer {
@@ -61,6 +57,7 @@ export const answers = (filter: {
         WHERE s.target_id = f.event_id) AS superseded
       FROM projection_feedback f JOIN events e ON e.id = f.event_id
       WHERE f.actor_id = ${filter.actorId}
+        AND e.kind = 'feedback.recorded@2'
         AND (${filter.cycleId ?? null} IS NULL OR f.cycle_id = ${filter.cycleId ?? null})
         AND (${filter.unitId ?? null} IS NULL OR e.seq IN
           (SELECT event_seq FROM event_units WHERE unit_id = ${filter.unitId ?? null}))
@@ -71,11 +68,8 @@ export const answers = (filter: {
     >();
     for (const row of rows) {
       const event = yield* decodeEnvelope(row.envelope, `event ${row.eventId}`);
-      if (
-        event.kind !== "feedback.recorded@1" &&
-        event.kind !== "feedback.recorded@2"
-      )
-        continue;
+      // Narrows the type: the query selects only this kind.
+      if (event.kind !== "feedback.recorded@2") continue;
       const answer: Answer = {
         eventId: event.id,
         at: event.occurredAt,

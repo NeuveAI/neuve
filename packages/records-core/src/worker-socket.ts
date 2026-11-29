@@ -76,15 +76,12 @@ export const watchRecordsDatabase = (database: string, changed: () => void) =>
  *   Git's own fsmonitor, so a socket in the store would fail every engine query while a worker runs.
  *   The name depends on nothing in the environment (not `TMPDIR`, not `HOME`) and on no spelling of
  *   the repository path, so every process of the user finds the same socket.
- * - `legacy`: `<store>/worker.sock`, where builds before this one bound when that path fits a Unix
- *   socket. Discovery still reaches a worker of such a build there; a stale file there is removed.
- * - `lock`: the lifetime lock, at the same file every build has used (the legacy socket path, or the
- *   hashed one when that is too long, plus `.sqlite`), so a worker of any build holds off every other.
- *   It is a regular file, which the engine's walk accepts.
+ * - `lock`: the lifetime lock, at the same file every build has used (`<store>/worker.sock`, or
+ *   `socket` when that path is too long for a Unix socket, plus `.sqlite`), so a worker of any build
+ *   holds off every other. It is a regular file, which the engine's walk accepts.
  */
 export interface WorkerPaths {
   readonly socket: string;
-  readonly legacy: string | undefined;
   readonly lock: string;
 }
 
@@ -130,11 +127,7 @@ const workerPathsSync = (
   );
   const beside = join(location.directory, "worker.sock");
   const fits = Buffer.byteLength(beside) <= SOCKET_PATH_MAX;
-  return {
-    socket,
-    legacy: fits ? beside : undefined,
-    lock: `${fits ? beside : socket}.sqlite`,
-  };
+  return { socket, lock: `${fits ? beside : socket}.sqlite` };
 };
 
 /**
@@ -185,7 +178,7 @@ export type Reach =
   | { readonly _tag: "Answered"; readonly reply: string }
   | { readonly _tag: "Unanswered" }
   | { readonly _tag: "Refused"; readonly code: string }
-  | { readonly _tag: "Absent"; readonly afterReply?: true };
+  | { readonly _tag: "Absent" };
 
 /** A worker answered or accepted the connection. */
 export const isLive = (reach: Reach) =>
@@ -243,7 +236,7 @@ export const reachWorker = (
           : Option.some(reply);
       return Option.isNone(final) ||
         (final.value === notRunning && !command?.startsWith("drop "))
-        ? ({ _tag: "Absent", afterReply: true } satisfies Reach)
+        ? ({ _tag: "Absent" } satisfies Reach)
         : ({ _tag: "Answered", reply: final.value } satisfies Reach);
     }).pipe(Effect.scoped);
     const result = yield* Effect.result(exchange);
@@ -260,52 +253,16 @@ export interface WorkerReach {
   readonly reach: Reach;
 }
 
-const contactedWorker = (reach: Reach) =>
-  isLive(reach) || (reach._tag === "Absent" && reach.afterReply === true);
-
-/**
- * Reaches the current socket first. A retirement reply ends discovery without resending the command.
- * When neither is live, the answer is the one that leaves the most doubt: a refusal
- * that does not show its listener gone (`canReplaceListener`) wins, else the current socket's.
- */
+/** Reaches the store's worker on its socket. */
 export const reachStoreWorker = (
   location: StoreLocation,
   command?: SocketCommand,
   timeout: Duration.Input = "1 second",
 ): Effect.Effect<WorkerReach, WorkerSocketUnavailable> =>
   Effect.gen(function* () {
-    const paths = yield* workerPathsFor(location);
-    const current = yield* reachWorker(paths.socket, command, timeout);
-    if (contactedWorker(current) || paths.legacy === undefined)
-      return { socket: paths.socket, reach: current };
-    const legacy = yield* reachWorker(paths.legacy, command, timeout);
-    if (
-      contactedWorker(legacy) ||
-      (canReplaceListener(current) && !canReplaceListener(legacy))
-    )
-      return { socket: paths.legacy, reach: legacy };
-    return { socket: paths.socket, reach: current };
+    const socket = yield* socketPathFor(location);
+    return { socket, reach: yield* reachWorker(socket, command, timeout) };
   });
-
-/**
- * Removes a legacy socket file no worker answers on. The caller holds the lifetime lock and saw the
- * connection refused, so no worker of any build owns it; only a socket is removed, never another file.
- */
-export const removeStaleLegacySocket = (path: string) =>
-  Effect.try({
-    try: () => {
-      try {
-        if (lstatSync(path).isSocket()) unlinkSync(path);
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-      }
-    },
-    catch: unavailable,
-  });
-
-/** An older build's worker answers on the store's legacy socket. */
-export const olderBuildWorkerMessage = (legacy: string) =>
-  `a worker of an older Neuve build is running on ${legacy}, inside the repository. Stop it with neuve worker stop (this build reaches it there), then start the worker again`;
 
 /** A line longer than this is not a command; the connection is dropped. */
 const MAX_LINE = 1_024;
@@ -630,7 +587,6 @@ export const requireCurrentWorkerClaim = (location: StoreLocation) =>
 export const recoverWorker = (location: StoreLocation) =>
   Effect.gen(function* () {
     const paths = yield* workerPathsFor(location);
-    const sockets = [paths.socket, ...(paths.legacy ? [paths.legacy] : [])];
     return yield* Effect.try({
       try: () => {
         if (!existsSync(location.database))
@@ -648,29 +604,17 @@ export const recoverWorker = (location: StoreLocation) =>
           db.exec(
             "PRAGMA busy_timeout=0; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE",
           );
-          const row = z
-            .object({ socket: z.string() })
-            .nullable()
-            .parse(
-              db.query("SELECT socket FROM worker_state WHERE id=1").get(),
-            );
-          // An older build recorded the legacy socket; either is this store's.
-          if (row && !sockets.includes(row.socket))
-            throw new Error(
-              "The recorded worker socket differs from this store's socket; recovery refused.",
-            );
           db.exec("DELETE FROM worker_state WHERE id=1");
-          for (const socket of sockets)
-            try {
-              unlinkSync(socket);
-            } catch (cause) {
-              if (!(
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              ))
-                throw cause;
-            }
+          try {
+            unlinkSync(paths.socket);
+          } catch (cause) {
+            if (!(
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            ))
+              throw cause;
+          }
           db.exec("COMMIT");
           return {
             recovered: true,
@@ -758,10 +702,7 @@ export const subscribeJob = async (
   seq: number,
   signal?: AbortSignal,
 ): Promise<JobSubscription> => {
-  // A worker of an older build is followed on its legacy socket.
-  const { socket: path } = await Effect.runPromise(
-    reachStoreWorker(location, undefined, "500 millis"),
-  );
+  const path = await Effect.runPromise(socketPathFor(location));
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const socket = createConnection(path);

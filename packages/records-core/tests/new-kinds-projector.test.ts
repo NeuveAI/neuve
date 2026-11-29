@@ -113,7 +113,7 @@ test("a store of older reviews opens at projector 11 with the same projection ro
       "Unit one, merged",
       2,
       "agentic",
-      [null, null, null],
+      ["low-easy", "low", 0],
       [20, "merge"],
       [1, 1],
     ),
@@ -249,10 +249,10 @@ test("the new kinds fill the units table, the newest recording wins across versi
         },
       ]);
       const afterOlder = (yield* unitRow(large))[0];
-      // A newer version 2 assessment wins over version 4 and fills the axis columns again.
+      // A newer version 3 assessment wins over version 4 and fills the axis columns again.
       yield* Log.append([
         envelope(
-          "assessment.recorded@2",
+          "assessment.recorded@3",
           `assessment:${large}:newer`,
           agent,
           { cycleId: fixture.cycleId, unitIds: [large] },

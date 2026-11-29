@@ -115,8 +115,7 @@ export class GatewayClient {
 		socket.addEventListener(
 			"message",
 			(message) => {
-				try { const frame = parseHostFrame(String(message.data));
-					if (!("hello" in frame)) this.#receive(frame, socket); }
+				try { this.#receive(parseHostFrame(String(message.data)), socket); }
 				catch { socket.close(1007, "Malformed frame from the host"); }
 			},
 		);
