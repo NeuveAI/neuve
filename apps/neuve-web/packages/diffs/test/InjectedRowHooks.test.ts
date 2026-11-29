@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: remove the merge conflict renderer case. See NOTICE.md.
+
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { ElementContent } from 'hast';
 
@@ -10,10 +12,8 @@ import {
   type SplitInjectedRowPlacement,
   type UnifiedInjectedRowPlacement,
 } from '../src';
-import { UnresolvedFileHunksRenderer } from '../src/renderers/UnresolvedFileHunksRenderer';
 import { createGutterGap, createHastElement } from '../src/utils/hast_utils';
-import { parseMergeConflictDiffFromFile } from '../src/utils/parseMergeConflictDiffFromFile';
-import { assertDefined, collectAllElements, isHastElement } from './testUtils';
+import { assertDefined, isHastElement } from './testUtils';
 
 afterAll(async () => {
   await disposeHighlighter();
@@ -167,73 +167,5 @@ describe('injected row hooks', () => {
     expect(additionPairedIndex).toBeGreaterThan(additionBufferIndex);
     expect(deletionOnlyIndex).toBeGreaterThanOrEqual(0);
     expect(deletionPairedIndex).toBeGreaterThan(deletionOnlyIndex);
-  });
-
-  test('unresolved renderer emits merge conflict action rows inline', async () => {
-    const file = {
-      name: 'conflict.ts',
-      contents: [
-        'const before = true;',
-        '<<<<<<< HEAD',
-        'const ours = true;',
-        '=======',
-        'const theirs = true;',
-        '>>>>>>> topic',
-        'const after = true;',
-      ].join('\n'),
-    };
-    const {
-      fileDiff,
-      actions,
-      markerRows: conflictMarkerRows,
-    } = parseMergeConflictDiffFromFile(file);
-    const renderer = new UnresolvedFileHunksRenderer();
-    renderer.setConflictState(actions, conflictMarkerRows, fileDiff);
-
-    const result = await renderer.asyncRender(fileDiff);
-
-    assertDefined(result.unifiedContentAST, 'expected unified content AST');
-    const actionRowIndex = result.unifiedContentAST.findIndex((row) => {
-      return (
-        isHastElement(row) &&
-        row.properties?.['data-merge-conflict-actions'] != null
-      );
-    });
-    const actionButtons = collectAllElements(result.unifiedContentAST).filter(
-      (el) => el.properties?.['data-merge-conflict-action'] != null
-    );
-    const actionAnchorIndex = getTopLevelLineIndex(result.unifiedContentAST, 1);
-    const markerRows = result.unifiedContentAST.filter((row) => {
-      return (
-        isHastElement(row) &&
-        row.properties?.['data-merge-conflict-marker-row'] != null
-      );
-    });
-
-    // The fixture declares one conflict region with three marker lines
-    // (<<<<<<<, =======, >>>>>>>), so the parser reports one action row and
-    // three marker rows; the renderer must emit exactly those rows on top of
-    // the diff's own unified lines.
-    expect(actions).toHaveLength(1);
-    expect(conflictMarkerRows).toHaveLength(3);
-    expect(markerRows).toHaveLength(conflictMarkerRows.length);
-    expect(result.rowCount).toBe(
-      fileDiff.unifiedLineCount + actions.length + conflictMarkerRows.length
-    );
-    expect(actionRowIndex).toBe(actionAnchorIndex + 1);
-    // The action row carries the three default resolution buttons, each tagged
-    // with the conflict (index 0, the fixture's only one) it resolves.
-    expect(
-      actionButtons.map((button) => ({
-        tagName: button.tagName,
-        action: button.properties?.['data-merge-conflict-action'],
-        conflictIndex:
-          button.properties?.['data-merge-conflict-conflict-index'],
-      }))
-    ).toEqual([
-      { tagName: 'button', action: 'current', conflictIndex: '0' },
-      { tagName: 'button', action: 'incoming', conflictIndex: '0' },
-      { tagName: 'button', action: 'both', conflictIndex: '0' },
-    ]);
   });
 });

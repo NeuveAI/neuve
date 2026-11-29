@@ -1,10 +1,12 @@
+// Modified by Neuve AI in 2026: remove the code editor and CodeView tests; prepare layout without CodeView; read height and render ranges without CodeView accessors. See NOTICE.md.
+
 import { describe, expect, test } from 'bun:test';
 
 import {
   VIRTUALIZED_FILE_DIFF_LAYOUT_CHECKPOINT_INTERVAL,
   VirtualizedFileDiff,
 } from '../src/components/VirtualizedFileDiff';
-import { DEFAULT_CODE_VIEW_FILE_METRICS } from '../src/constants';
+import { DEFAULT_VIRTUAL_FILE_METRICS } from '../src/constants';
 import type {
   FileDiffLoadedFiles,
   FileDiffMetadata,
@@ -15,11 +17,12 @@ import type {
 } from '../src/types';
 import { iterateOverDiff } from '../src/utils/iterateOverDiff';
 import { parseDiffFromFile } from '../src/utils/parseDiffFromFile';
-import { recomputeDiffHunks } from '../src/utils/updateDiffHunks';
 import { installDom } from './domHarness';
+import { prepareLayout } from './testUtils';
+
 
 const metrics: VirtualFileMetrics = {
-  ...DEFAULT_CODE_VIEW_FILE_METRICS,
+  ...DEFAULT_VIRTUAL_FILE_METRICS,
   hunkLineCount: 2,
   lineHeight: 10,
   diffHeaderHeight: 30,
@@ -296,14 +299,14 @@ describe('VirtualizedFileDiff estimated height cache', () => {
   test('computes split and unified estimates together on first prepare', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createTwoHunkDiff(), 0);
+    prepareLayout(instance, createTwoHunkDiff(), 0);
 
     expect(inspect(instance).cache.estimatedSplitHeight).toBe(326);
     expect(inspect(instance).cache.estimatedUnifiedHeight).toBe(346);
     expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
     expect(inspect(instance).cache.totalLines).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
-    expect(instance.getVirtualizedHeight()).toBe(326);
+    expect(instance.height).toBe(326);
   });
 
   test('reserves synthetic bottom separator height for hydratable partial diffs', () => {
@@ -314,9 +317,9 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       metrics
     );
 
-    instance.updateCodeViewLayout(createHugeSingleBlockDiff(lineCount), 0);
+    prepareLayout(instance, createHugeSingleBlockDiff(lineCount), 0);
 
-    expect(instance.getVirtualizedHeight()).toBe(
+    expect(instance.height).toBe(
       metrics.diffHeaderHeight +
         lineCount * metrics.lineHeight +
         lineInfoTrailingSeparatorHeight +
@@ -328,7 +331,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const lineCount = 8;
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createHugeSingleBlockDiff(lineCount), 0);
+    prepareLayout(instance, createHugeSingleBlockDiff(lineCount), 0);
     inspect(instance).cache.estimatedSplitHeight = 123;
     inspect(instance).cache.estimatedUnifiedHeight = 456;
     inspect(instance).cache.heightDeltas.set(0, 7);
@@ -350,7 +353,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     );
     expect(inspect(instance).cache.heightDeltas.size).toBe(0);
     expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
-    expect(instance.getVirtualizedHeight()).toBe(
+    expect(instance.height).toBe(
       metrics.diffHeaderHeight +
         lineCount * metrics.lineHeight +
         lineInfoTrailingSeparatorHeight +
@@ -366,12 +369,12 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     };
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(fileDiff, 0);
+    prepareLayout(instance, fileDiff, 0);
     inspect(instance).cache.estimatedSplitHeight = 123;
     inspect(instance).cache.estimatedUnifiedHeight = 456;
     inspect(instance).cache.heightDeltas.set(0, 7);
     inspect(instance).cache.measuredHeightDeltaTotal = 7;
-    instance.updateCodeViewLayout(equivalentFileDiff, 0);
+    prepareLayout(instance, equivalentFileDiff, 0);
 
     expect(inspect(instance).cache.estimatedSplitHeight).toBe(123);
     expect(inspect(instance).cache.estimatedUnifiedHeight).toBe(456);
@@ -382,12 +385,12 @@ describe('VirtualizedFileDiff estimated height cache', () => {
   test('clears estimates and measurements for changed diff content', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createTwoHunkDiff('first'), 0);
+    prepareLayout(instance, createTwoHunkDiff('first'), 0);
     inspect(instance).cache.estimatedSplitHeight = 123;
     inspect(instance).cache.estimatedUnifiedHeight = 456;
     inspect(instance).cache.heightDeltas.set(0, 7);
     inspect(instance).cache.measuredHeightDeltaTotal = 7;
-    instance.updateCodeViewLayout(createTwoHunkDiff('second'), 0);
+    prepareLayout(instance, createTwoHunkDiff('second'), 0);
 
     expect(inspect(instance).cache.estimatedSplitHeight).toBe(326);
     expect(inspect(instance).cache.estimatedUnifiedHeight).toBe(346);
@@ -398,7 +401,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
   test('reuses paired estimates across split and unified style changes', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createTwoHunkDiff(), 0);
+    prepareLayout(instance, createTwoHunkDiff(), 0);
     inspect(instance).cache.heightDeltas.set(0, 7);
     inspect(instance).cache.measuredHeightDeltaTotal = 7;
     expect(instance.getLinePosition(40, 'additions')).toBeDefined();
@@ -411,19 +414,19 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
     expect(inspect(instance).cache.totalLines).toBe(0);
-    expect(instance.getVirtualizedHeight()).toBe(346);
+    expect(instance.height).toBe(346);
 
     instance.setOptions({ diffStyle: 'split' });
 
     expect(inspect(instance).cache.estimatedSplitHeight).toBe(326);
     expect(inspect(instance).cache.estimatedUnifiedHeight).toBe(346);
-    expect(instance.getVirtualizedHeight()).toBe(326);
+    expect(instance.height).toBe(326);
   });
 
   test('keeps paired estimates across collapse changes', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createTwoHunkDiff(), 0);
+    prepareLayout(instance, createTwoHunkDiff(), 0);
     inspect(instance).cache.heightDeltas.set(0, 7);
     inspect(instance).cache.measuredHeightDeltaTotal = 7;
     expect(instance.getLinePosition(40, 'additions')).toBeDefined();
@@ -436,19 +439,19 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
     expect(inspect(instance).cache.totalLines).toBe(0);
-    expect(instance.getVirtualizedHeight()).toBe(metrics.diffHeaderHeight);
+    expect(instance.height).toBe(metrics.diffHeaderHeight);
 
     instance.setOptions({ collapsed: false });
 
     expect(inspect(instance).cache.estimatedSplitHeight).toBe(326);
     expect(inspect(instance).cache.estimatedUnifiedHeight).toBe(346);
-    expect(instance.getVirtualizedHeight()).toBe(326);
+    expect(instance.height).toBe(326);
   });
 
   test('recomputes paired estimates when hunk expansion changes', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
-    instance.updateCodeViewLayout(createTwoHunkDiff(), 0);
+    prepareLayout(instance, createTwoHunkDiff(), 0);
     inspect(instance).cache.heightDeltas.set(0, 7);
     inspect(instance).cache.measuredHeightDeltaTotal = 7;
     expect(instance.getLinePosition(40, 'additions')).toBeDefined();
@@ -461,7 +464,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
     expect(inspect(instance).cache.totalLines).toBe(0);
-    expect(instance.getVirtualizedHeight()).toBe(376);
+    expect(instance.height).toBe(376);
   });
 
   test('applies measured height deltas without replaying full diff layout', () => {
@@ -475,7 +478,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       let measuredHeight = 17;
 
       const fileDiff = createTwoHunkDiff();
-      instance.updateCodeViewLayout(fileDiff, 0);
+      prepareLayout(instance, fileDiff, 0);
       setRenderedDiff(instance, fileDiff);
       inspect(instance).fileContainer =
         new FakeHTMLElement() as unknown as HTMLElement;
@@ -489,7 +492,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(7);
       expect(inspect(instance).cache.totalLines).toBe(0);
       expect(inspect(instance).cache.checkpoints).toEqual([]);
-      expect(instance.getVirtualizedHeight()).toBe(333);
+      expect(instance.height).toBe(333);
 
       measuredHeight = 10;
 
@@ -498,7 +501,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
       expect(inspect(instance).cache.totalLines).toBe(0);
       expect(inspect(instance).cache.checkpoints).toEqual([]);
-      expect(instance.getVirtualizedHeight()).toBe(326);
+      expect(instance.height).toBe(326);
     } finally {
       cleanup();
     }
@@ -508,14 +511,9 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const lineCount = 1_000_000;
 
-    instance.updateCodeViewLayout(
-      createHugeSingleBlockDiff(lineCount),
-      0,
-      undefined,
-      [{ side: 'additions', lineNumber: 0 }]
-    );
+    prepareLayout(instance, createHugeSingleBlockDiff(lineCount), 0, [{ side: 'additions', lineNumber: 0 }]);
 
-    expect(instance.getVirtualizedHeight()).toBe(
+    expect(instance.height).toBe(
       metrics.diffHeaderHeight +
         lineCount * metrics.lineHeight +
         metrics.spacing
@@ -531,7 +529,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const fileDiff = createTwoHunkDiff();
 
-    instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+    prepareLayout(instance, fileDiff, 0, [
       { side: 'additions', lineNumber: 0 },
     ]);
     inspect(instance).cache.fileAnnotationHeight = 25;
@@ -552,7 +550,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const fileDiff = createTwoHunkDiff();
 
-    instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+    prepareLayout(instance, fileDiff, 0, [
       { side: 'additions', lineNumber: 0 },
     ]);
     inspect(instance).cache.fileAnnotationHeight = 25;
@@ -571,7 +569,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const fileDiff = createHugeSingleBlockDiff(1_000_000);
 
-    instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+    prepareLayout(instance, fileDiff, 0, [
       { side: 'additions', lineNumber: 0 },
     ]);
 
@@ -593,7 +591,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       metrics
     );
 
-    instance.updateCodeViewLayout(fileDiff, 0);
+    prepareLayout(instance, fileDiff, 0);
     const separatorTop =
       metrics.diffHeaderHeight + lineCount * metrics.lineHeight;
     const range = inspect(instance).computeRenderRangeFromWindow(fileDiff, 0, {
@@ -609,7 +607,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const fileDiff = createHugeSingleBlockDiff(1_000_000);
 
-    instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+    prepareLayout(instance, fileDiff, 0, [
       { side: 'additions', lineNumber: 0 },
     ]);
     inspect(instance).cache.fileAnnotationHeight = 0;
@@ -628,7 +626,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const fileDiff = createNoHunkDiff();
 
-    instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+    prepareLayout(instance, fileDiff, 0, [
       { side: 'additions', lineNumber: 0 },
     ]);
 
@@ -648,7 +646,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       let annotationHeight = 25;
 
       const fileDiff = createTwoHunkDiff();
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -662,18 +660,18 @@ describe('VirtualizedFileDiff estimated height cache', () => {
           () => metrics.lineHeight
         );
 
-      expect(instance.getVirtualizedHeight()).toBe(326);
+      expect(instance.height).toBe(326);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(0);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
       expect(instance.reconcileHeights()).toBe(true);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
 
       annotationHeight = metrics.lineHeight;
 
       expect(instance.reconcileHeights()).toBe(true);
-      expect(instance.getVirtualizedHeight()).toBe(336);
+      expect(instance.height).toBe(336);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(
         metrics.lineHeight
       );
@@ -691,7 +689,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
 
       const fileDiff = createTwoHunkDiff();
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -709,7 +707,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(true);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
     } finally {
       cleanup();
     }
@@ -721,7 +719,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
       const fileDiff = createTwoHunkDiff();
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -748,7 +746,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(false);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
     } finally {
       cleanup();
     }
@@ -760,7 +758,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
       const fileDiff = createTwoHunkDiff();
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -786,7 +784,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(true);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(0);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
-      expect(instance.getVirtualizedHeight()).toBe(326);
+      expect(instance.height).toBe(326);
     } finally {
       cleanup();
     }
@@ -798,7 +796,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
       const fileDiff = createTwoHunkDiff();
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -815,15 +813,15 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(true);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 1 },
       ]);
 
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
       inspect(instance).renderRange = createRenderRange(metrics.hunkLineCount);
       inspect(instance).codeAdditions = createMeasuredCodeGroup(
         '1,1',
@@ -832,7 +830,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(false);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
 
       inspect(instance).renderRange = createRenderRange();
       inspect(instance).codeAdditions = createMeasuredCodeGroup(
@@ -842,7 +840,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(instance.reconcileHeights()).toBe(true);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(0);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
-      expect(instance.getVirtualizedHeight()).toBe(326);
+      expect(instance.height).toBe(326);
     } finally {
       cleanup();
     }
@@ -854,7 +852,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
       const fileDiff = createTwoHunkDiff();
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, [
+      prepareLayout(instance, fileDiff, 0, [
         { side: 'additions', lineNumber: 0 },
       ]);
       setRenderedDiff(instance, fileDiff);
@@ -868,19 +866,19 @@ describe('VirtualizedFileDiff estimated height cache', () => {
           () => metrics.lineHeight
         );
       expect(instance.reconcileHeights()).toBe(true);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
 
       inspect(instance).fileContainer = undefined;
       instance.cleanUp(true);
 
-      instance.updateCodeViewLayout(fileDiff, 0, undefined, []);
+      prepareLayout(instance, fileDiff, 0, []);
 
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(25);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(25);
       expect(inspect(instance).lineAnnotations).toHaveLength(0);
-      expect(instance.getVirtualizedHeight()).toBe(351);
+      expect(instance.height).toBe(351);
 
       setRenderedDiff(instance, fileDiff);
       inspect(instance).fileContainer =
@@ -894,7 +892,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       expect(inspect(instance).cache.fileAnnotationHeight).toBe(0);
       expect(inspect(instance).cache.measuredHeightDeltaTotal).toBe(0);
       expect(inspect(instance).lineAnnotations).toHaveLength(0);
-      expect(instance.getVirtualizedHeight()).toBe(326);
+      expect(instance.height).toBe(326);
     } finally {
       cleanup();
     }
@@ -907,15 +905,15 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       metrics
     );
 
-    instance.updateCodeViewLayout(createLargeExpandedDiff(), 0);
-    const estimatedHeight = instance.getVirtualizedHeight();
+    prepareLayout(instance, createLargeExpandedDiff(), 0);
+    const estimatedHeight = instance.height;
 
     expect(inspect(instance).cache.totalLines).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
 
     expect(instance.getLinePosition(10_000, 'additions')).toBeDefined();
 
-    expect(instance.getVirtualizedHeight()).toBe(estimatedHeight);
+    expect(instance.height).toBe(estimatedHeight);
     expect(inspect(instance).cache.totalLines).toBeGreaterThan(10_000);
     expect(inspect(instance).cache.checkpoints.length).toBeGreaterThan(1);
   });
@@ -927,17 +925,21 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       metrics
     );
 
-    instance.updateCodeViewLayout(createLargeExpandedDiff(), 0);
-    const estimatedHeight = instance.getVirtualizedHeight();
+    const fileDiff = createLargeExpandedDiff();
+    prepareLayout(instance, fileDiff, 0);
+    const estimatedHeight = instance.height;
 
     expect(inspect(instance).cache.totalLines).toBe(0);
     expect(inspect(instance).cache.checkpoints).toEqual([]);
 
     expect(
-      instance.getAdvancedStickySpecs({ top: 100_000, bottom: 100_500 })
+      inspect(instance).computeRenderRangeFromWindow(fileDiff, 0, {
+        top: 100_000,
+        bottom: 100_500,
+      })
     ).toBeDefined();
 
-    expect(instance.getVirtualizedHeight()).toBe(estimatedHeight);
+    expect(instance.height).toBe(estimatedHeight);
     expect(inspect(instance).cache.totalLines).toBeGreaterThan(10_000);
     expect(inspect(instance).cache.checkpoints.length).toBeGreaterThan(1);
   });
@@ -977,7 +979,7 @@ describe('VirtualizedFileDiff estimated height cache', () => {
     const instance = new VirtualizedFileDiff({}, virtualizer, metrics);
     const lineCount = 1_000_000;
 
-    instance.updateCodeViewLayout(createHugeSingleBlockDiff(lineCount), 0);
+    prepareLayout(instance, createHugeSingleBlockDiff(lineCount), 0);
 
     expect(instance.getLinePosition(900_000, 'additions')).toEqual({
       top: metrics.diffHeaderHeight + 899_999 * metrics.lineHeight,
@@ -988,68 +990,6 @@ describe('VirtualizedFileDiff estimated height cache', () => {
       Math.floor(
         (lineCount - 1) / VIRTUALIZED_FILE_DIFF_LAYOUT_CHECKPOINT_INTERVAL
       ) + 1
-    );
-  });
-
-  test('render range clamp reaches additionLines.length after stale layout cache', () => {
-    const oldLines = Array.from(
-      { length: 200 },
-      (_, index) => `line ${index + 1}`
-    );
-    const newLines = [...oldLines];
-    newLines[50] = 'changed line 51';
-    let fileDiff = parseDiffFromFile(
-      { name: 'edit.ts', contents: `${oldLines.join('\n')}\n` },
-      { name: 'edit.ts', contents: `${newLines.join('\n')}\n` },
-      { context: 3 }
-    );
-
-    const instance = new VirtualizedFileDiff(
-      { expandUnchanged: true },
-      virtualizer,
-      metrics
-    );
-    instance.updateCodeViewLayout(fileDiff, 0);
-    const fileHeight = instance.getVirtualizedHeight();
-    inspect(instance).computeRenderRangeFromWindow(fileDiff, 0, {
-      top: 0,
-      bottom: 500,
-    });
-    expect(inspect(instance).cache.totalLines).toBe(
-      fileDiff.additionLines.length
-    );
-
-    const edited = [...fileDiff.additionLines];
-    for (let index = 0; index < 10; index++) {
-      edited.push(`new line ${index}\n`);
-    }
-    fileDiff = { ...fileDiff, additionLines: edited };
-    Object.assign(fileDiff, recomputeDiffHunks(fileDiff));
-    inspect(instance).cache.totalLines = fileDiff.additionLines.length - 10;
-
-    const range = inspect(instance).computeRenderRangeFromWindow(fileDiff, 0, {
-      top: fileHeight - 500,
-      bottom: fileHeight,
-    });
-
-    let maxReachableEnd = range.startingLine + range.totalLines;
-    for (let top = 0; top <= fileHeight; top += metrics.lineHeight * 5) {
-      const scrolledRange = inspect(instance).computeRenderRangeFromWindow(
-        fileDiff,
-        0,
-        {
-          top,
-          bottom: top + 500,
-        }
-      );
-      maxReachableEnd = Math.max(
-        maxReachableEnd,
-        scrolledRange.startingLine + scrolledRange.totalLines
-      );
-    }
-
-    expect(maxReachableEnd).toBeGreaterThanOrEqual(
-      fileDiff.additionLines.length
     );
   });
 });

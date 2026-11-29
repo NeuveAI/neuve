@@ -14,10 +14,6 @@
       "types": "./dist/types/index.d.ts",
       "default": "./src/index.ts"
     },
-    "./edit": {
-      "types": "./dist/types/edit/index.d.ts",
-      "default": "./src/edit/index.ts"
-    },
     "./worker": {
       "types": "./dist/types/worker/index.d.ts",
       "default": "./src/worker/index.ts"
@@ -25,8 +21,7 @@
     "./worker/worker.js": {
       "types": "./dist/types/worker/worker.d.ts",
       "default": "./src/worker/worker.ts"
-    },
-    "./style.css": "./src/style.css"
+    }
   },
   "scripts": {
     "test": "bun test --parallel --timeout 15000",

@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: add overlay annotation and ranged review options. See NOTICE.md.
+// Modified by Neuve AI in 2026: add overlay annotation and ranged review options; remove the code editor and CodeView types. See NOTICE.md.
 
 import type { CreatePatchOptionsNonabortable } from 'diff';
 import type { ElementContent } from 'hast';
@@ -16,8 +16,6 @@ import type {
 } from 'shiki';
 
 export type { CreatePatchOptionsNonabortable };
-
-export type CodeViewScrollBehavior = 'instant' | 'smooth' | 'smooth-auto';
 
 /**
  * Represents a file's contents for generating diffs via `parseDiffFromFile` or
@@ -66,8 +64,6 @@ export type FileDiffContentsLoader = (
 ) => Promise<FileDiffLoadedFiles>;
 
 export type HighlighterTypes = 'shiki-js' | 'shiki-wasm';
-
-export type HighlightedToken = [char: number, fg: string, text: string];
 
 export type {
   BundledLanguage,
@@ -349,16 +345,6 @@ export interface FileDiffMetadata {
    */
   additionLines: string[];
   /**
-   * Set while an attached editor's session-scoped hunk updates have reshaped
-   * `hunks` away from a plain recompute (regions stay frozen during an edit
-   * session). Consumed by the session-exit recompute, which restores
-   * recompute-shaped hunks and clears the flag. It lives on the metadata so
-   * it survives instance recycling and pooling.
-   *
-   * @internal
-   */
-  editSessionDirty?: boolean;
-  /**
    * This unique key is only used for Worker Pools to avoid subsequent requests
    * to highlight if we've already highlighted the diff.  Please note that if
    * you modify the contents of the diff in any way, you will need to update
@@ -370,23 +356,6 @@ export interface FileDiffMetadata {
    * hydration segment as a fallback.
    */
   cacheKey?: string;
-}
-
-export type MergeConflictMarkerRowType =
-  | 'marker-start'
-  | 'marker-base'
-  | 'marker-separator'
-  | 'marker-end';
-
-export interface MergeConflictMarkerRow {
-  type: MergeConflictMarkerRowType;
-  hunkIndex: number;
-  /** Index into `hunk.hunkContent` for the structural block this row belongs to. */
-  contentIndex: number;
-  conflictIndex: number;
-  lineText: string;
-  /** Unified rendered-row index where this virtual row should be injected. */
-  lineIndex: number;
 }
 
 export type SupportedLanguages =
@@ -606,110 +575,7 @@ export type DiffLineAnnotation<LAnnotation = undefined> = {
   anchorSlot?: string;
 } & OptionalMetadata<LAnnotation>;
 
-export type CodeViewFileItem<LAnnotation = undefined> = {
-  id: string;
-  type: 'file';
-  file: FileContents;
-  annotations?: LineAnnotation<LAnnotation>[];
-  version?: number;
-  collapsed?: boolean;
-  /**
-   * Put this item into edit mode. Requires `EditProvider` in React or the
-   * CodeView `createEditor` option in vanilla; ignored while `collapsed` is
-   * true. Make sure you bump the version when also changing the value.
-   */
-  edit?: boolean;
-};
-
-export type CodeViewDiffItem<LAnnotation = undefined> = {
-  id: string;
-  type: 'diff';
-  fileDiff: FileDiffMetadata;
-  annotations?: DiffLineAnnotation<LAnnotation>[];
-  version?: number;
-  collapsed?: boolean;
-  /**
-   * Put this item into edit mode. Requires `EditProvider` in React or the
-   * CodeView `createEditor` option in vanilla; ignored while `collapsed` is
-   * true. Make sure you bump the version when also changing the value.
-   */
-  edit?: boolean;
-};
-
-export type CodeViewItem<LAnnotation> =
-  | CodeViewFileItem<LAnnotation>
-  | CodeViewDiffItem<LAnnotation>;
-
-export interface CodeViewPositionScrollTarget {
-  type: 'position';
-  position: number;
-  behavior?: CodeViewScrollBehavior;
-}
-
-export interface CodeViewLineScrollTarget {
-  type: 'line';
-  id: string;
-  lineNumber: number;
-  side?: SelectionSide;
-  align?: 'start' | 'center' | 'end' | 'nearest';
-  offset?: number;
-  behavior?: CodeViewScrollBehavior;
-}
-
-export interface CodeViewRangeScrollTarget {
-  type: 'range';
-  id: string;
-  range: SelectedLineRange;
-  align?: 'start' | 'center' | 'end' | 'nearest';
-  offset?: number;
-  behavior?: CodeViewScrollBehavior;
-}
-
-export interface NumericScrollLineAnchor {
-  lineNumber: number;
-  top: number;
-  side?: SelectionSide;
-}
-
-export interface CodeViewItemScrollTarget {
-  type: 'item';
-  id: string;
-  align?: 'start' | 'center' | 'end' | 'nearest';
-  offset?: number;
-  behavior?: CodeViewScrollBehavior;
-}
-
-export type CodeViewScrollTarget =
-  | CodeViewPositionScrollTarget
-  | CodeViewLineScrollTarget
-  | CodeViewRangeScrollTarget
-  | CodeViewItemScrollTarget;
-
 export type MergeConflictResolution = 'current' | 'incoming' | 'both';
-
-export interface MergeConflictRegion {
-  conflictIndex: number;
-  startLineIndex: number;
-  startLineNumber: number;
-  separatorLineIndex: number;
-  separatorLineNumber: number;
-  endLineIndex: number;
-  endLineNumber: number;
-  baseMarkerLineIndex?: number;
-  baseMarkerLineNumber?: number;
-}
-
-export interface MergeConflictActionPayload {
-  resolution: MergeConflictResolution;
-  conflict: MergeConflictRegion;
-}
-
-export interface GapSpan {
-  type: 'gap';
-  rows: number;
-}
-
-export type LineSpans = GapSpan | AnnotationSpan;
 
 // Types of rendered lines in a rendered diff
 // Should we have yet another type for files? seems silly for
@@ -882,7 +748,6 @@ export interface RenderedFileASTCache {
   options: RenderFileOptions;
   result: ThemedFileResult | undefined;
   renderRange: RenderRange | undefined;
-  isDirty?: boolean;
 }
 
 export interface RenderedDiffASTCache {
@@ -891,19 +756,13 @@ export interface RenderedDiffASTCache {
   options: RenderDiffOptions;
   result: ThemedDiffResult | undefined;
   renderRange: RenderRange | undefined;
-  isDirty?: boolean;
 }
 
 /**
- * A window of rendered content. Two unit interpretations exist:
- *
- * - Renderer consumers (`iterateOverDiff` window predicates, windowed AST
- *   requests, buffers, sticky specs) read `startingLine`/`totalLines` as
- *   dense rendered-row indexes for the active diff style.
- * - The editor reads them as zero-based document-line indexes of the new
- *   file. `FileDiff.computeEditorRenderRange` converts the renderer range on
- *   the editor-bound copy; the two coincide only while every line renders
- *   (`expandUnchanged`).
+ * A window of rendered content. Renderer consumers (`iterateOverDiff` window
+ * predicates, windowed AST requests, buffers) read
+ * `startingLine`/`totalLines` as dense rendered-row indexes for the active
+ * diff style.
  */
 export interface RenderRange {
   startingLine: number;
@@ -946,85 +805,9 @@ export interface VirtualFileMetrics {
   paddingBottom?: number;
 }
 
-export interface PendingCodeViewLayoutReset {
-  metrics?: VirtualFileMetrics;
-  resetFileLayoutCache: boolean;
-  resetDiffLayoutCache: boolean;
-  includeEstimatedDiffHeights: boolean;
-}
-
-export interface CodeViewLayout {
-  /** Top padding applied to the CodeView sticky container offset. */
-  paddingTop: number;
-  /** Bottom padding added after the final rendered item in CodeView. */
-  paddingBottom: number;
-  /** Vertical gap between virtualized CodeView items. */
-  gap: number;
-}
-
-export interface SmoothScrollSettings {
-  /**
-   * Natural frequency of the critically-damped spring, in rad/ms. 99% settle
-   * takes roughly `6.6 / omega`; 0.015 gives ~440ms. Raise for a snappier
-   * animation; lower for a longer glide.
-   */
-  omega: number;
-  /**
-   * Distance from destination (in CSS pixels) below which the spring is
-   * considered settled. Must also clear `velocityEpsilon` before the
-   * animation actually stops and snaps to destination.
-   */
-  positionEpsilon: number;
-  /**
-   * Velocity magnitude (in CSS pixels per millisecond) below which the
-   * spring is considered effectively stationary. Pairs with
-   * `positionEpsilon` to gate the settle transition.
-   */
-  velocityEpsilon: number;
-}
-
 export interface SelectionPoint {
   lineNumber: number;
   side: SelectionSide | undefined;
-}
-
-export type DiffAcceptRejectHunkType = 'accept' | 'reject' | 'both';
-
-export type ConflictResolverTypes = 'current' | 'incoming' | 'both';
-
-export interface DiffAcceptRejectHunkConfig {
-  type: DiffAcceptRejectHunkType;
-  changeIndex: number;
-}
-
-/**
- * Unresolved merge conflict indexes use three different coordinate spaces:
- * - source line indexes live on `conflict.*LineIndex`
- * - hunk-content indexes live on the fields below, with `startContentIndex`
- *   serving as both the conflict-range start and the start-marker anchor
- * - rendered row indexes live on unresolved `markerRows`
- */
-export interface ProcessFileConflictData {
-  /** Index of the hunk that owns this unresolved conflict. */
-  hunkIndex: number;
-
-  /** First hunk-content entry that belongs to the conflict region. */
-  startContentIndex: number;
-
-  /** Last hunk-content entry that belongs to the conflict region. */
-  endContentIndex: number;
-
-  /** Hunk-content index for the current/ours change block. */
-  currentContentIndex?: number;
-
-  /** Hunk-content index for the optional base context block. */
-  baseContentIndex?: number;
-
-  /** Hunk-content index for the incoming/theirs change block. */
-  incomingContentIndex?: number;
-
-  /** Hunk-content index that anchors the end marker row. */
-  endMarkerContentIndex: number;
 }
 
 export interface AppliedThemeStyleCache {
@@ -1033,9 +816,4 @@ export interface AppliedThemeStyleCache {
   themeType: ThemeTypes;
   baseThemeType: 'light' | 'dark' | undefined;
   scrollbarGutter: number | undefined;
-}
-
-export interface StickySpecs {
-  topOffset: number;
-  height: number;
 }

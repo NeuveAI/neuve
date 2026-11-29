@@ -26,7 +26,7 @@ import { join, relative } from "node:path"
 
 import { CSS_UTILITIES } from "../../src/lib/motion"
 
-/** apps/neuve-web: allowlist paths are relative to it. */
+/** apps/neuve-web: scanned paths are relative to it. */
 export const WEB_ROOT = join(import.meta.dir, "../../../..")
 
 /** Scanned trees (relative to WEB_ROOT) and the file types read in each. */
@@ -221,18 +221,6 @@ export function scanMotionLiterals(): Array<Literal> {
   return [...files()].flatMap((file) =>
     scanSource(file, readFileSync(join(WEB_ROOT, file), "utf8"))
   )
-}
-
-/** file → literal text → count. */
-export type LiteralCounts = Record<string, Record<string, number>>
-
-export function countLiterals(literals: ReadonlyArray<Literal>): LiteralCounts {
-  const counts: LiteralCounts = {}
-  for (const { file, text } of literals) {
-    const byText = (counts[file] ??= {})
-    byText[text] = (byText[text] ?? 0) + 1
-  }
-  return counts
 }
 
 /** Every file the motion tokens reach, token source included. */

@@ -1,12 +1,11 @@
-# neuve-web in Figma: transfer manifest
+# neuve-web in Figma
 
-**Since 2026-10-23 the Figma file is the design system** and design.pen (kept in the private archive) is retired ([decision 10.105](../../../process/decisions.md#area-10-harness-m3-18-october-2026)). [design-system.md](../design-system.md) describes the file as it is now. This README and the manifest record the port from the Pen and what each round mirrored; the local-copy steps below still apply.
+**Since 2026-10-23 the Figma file is the design system** and design.pen (kept in the private archive) is retired ([decision 10.105](../../../process/decisions.md#area-10-harness-m3-18-october-2026)). [design-system.md](../design-system.md) describes the file as it is now. This README records the port from the Pen and what each round mirrored; the local-copy steps below still apply.
 
-[`manifest.json`](manifest.json) is the plan for rebuilding the neuve-web design system in Figma. It describes the [Pen design system](../design-system.md#history-the-pen-rebuild) at round R7f (commit `81c40b22`, Pen SHA-256 `ec9101ea…`, which adds the dock glyph's bar pace token). R7e (commit `500fccbd`) retimed the dock glyph so its bars carry the arrival. R7d (commit `70f4a1a3`) showed the dock glyph's whole tooltip. R7c (commit `e2aaa4f8`) kept the dock cell one shape in dark mode. R7b (commit `f564329d`) drew the final round-7 dock cell, and R7 (commit `0ece360d`) put the delivery glyph in the dock once the title scrolls away. R6i (commit `003a0812`) placed the thread-card avatars as the code does. R6h (commit `86efee96`) matched the thread cards to the code, top to bottom. R6g (commit `8d092c4a`) added the Working steps toggle and the Working · Steps open component, and R6f (commit `1cfa80d9`) drew the Unavailable kind as one circle-dashed-x icon. R6e (commit `438b1256`) set the Why and lineage chevron sizes. R6d (commit `ce7f3a31`) replaced chevron-up with a rotated chevron-down and brought the icon sheet in line with the code. R6c (commit `0c019e71`) cleared the Pen backlog the Figma review found, and R6b (commit `06fb85d6`) had already updated the Guided dock copy and fixed the token gaps this transfer found. The Pen was read through the Pencil MCP and was not edited. Where the Pen and the code differ, the code wins. The code sources are [`globals.css`](../../../apps/neuve-web/packages/ui/src/styles/globals.css) for colour, shadow and radius, [`lib/motion.ts`](../../../apps/neuve-web/packages/ui/src/lib/motion.ts) for motion, and the generated [`tokens.css`](../design-export/tokens.css).
 
 ## The Figma file
 
-**Status: built.** The plan in this manifest is built in the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS) (file key `Ye2zTyk0LbcwufrAKv3HAS`). It was built through the Figma plugin API, and the Pen was read only through the Pencil MCP. The file has six pages:
+**Status: built.** The design system is built in the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS) (file key `Ye2zTyk0LbcwufrAKv3HAS`). It was built through the Figma plugin API, and the Pen was read only through the Pencil MCP. The file has six pages:
 
 | Page | Contents |
 |---|---|
@@ -45,7 +44,7 @@ The avatar id sizes stay literal.
 - **R6d chevrons.** Open toggles use `chevron-down` turned 180° instead of `chevron-up`, as the code does. This covers Sibling-owned row Expanded, Generated diff Open, Read-only neighbor Expanded, Review card Why open and Lineage row Renewed Open.
   - Figma can't rotate an icon inside an instance. The expanded Suggested lane row on three screens therefore uses a new variant, `Desk / Rail lane row` `Lane=Human-suggested, State=Expanded`.
   - No `chevron-up` instance remains, and the icon component is gone (see below).
-  - The Figma-only lane-row variant is accepted as the way to handle Figma's rotation limit. The manifest lists it with `figmaOnly`, so Figma counts 465 components against the Pen's 464.
+  - The Figma-only lane-row variant is accepted as the way to handle Figma's rotation limit. Figma therefore counts 465 components against the Pen's 464.
 - **R6e chevron sizes** (Pen commit `438b1256`). The Review card Why chevron is 14px in both states, and the Why button stays 161 wide. The lineage row chevron is 15px in all four states: Renewed Open, Corrected, Regrouped and Carried forward.
 - **R6f Unavailable icon** (Pen commit `1cfa80d9`). The Unavailable pin, the Unavailable card header and the Unavailable icon-only citation chip each draw one `Icon/circle-dashed-x`: stroke 2.2 in the 24 grid, at 12px, 12px and 11px, in `sug`. This replaces the dashed circle with an x on top. Gap and no-evidence keep the plain `circle-dashed`.
 - **R6g thread-card steps** (Pen commit `8d092c4a`). Thread card Working gains a "3 steps" toggle. A new variant, `Status=Working · Steps open` (Pen `kyhrG`), turns the chevron 180° and lists a narration step and two wrench tool steps.
@@ -119,24 +118,6 @@ Re-save after every change to the Figma file that should be reviewed.
 | Effect styles | 5 shadow token sets, plus the Pen-only `shadow-seg` | 6 styles, using the code's layers (ring and spread included) |
 | Screens | 50 at R7f, as at R7d, including 3 dark-theme instances | 50, with 14 marked `key` to build first |
 
-## Structure of the manifest
-
-- **`collections`**: these become Figma variable collections.
-  - `Colour` has a Light and a Dark mode. It is grouped by role: surface, ink, line, status, diff, syntax, `lane/req`, `lane/sug`, `lane/agt`, `lane/sta`, accent, focus, range, dock, read-only, peek, overlay, player, shadow and semantic. The theme-dependent shadow numbers live here too, so a single mode switch flips a whole screen.
-  - `Spacing and radius`, `Type` and `Motion` each have one mode.
-  - Every variable records its Pen name, its code token, its CSS variable (`codeSyntax.WEB`), its Tailwind name and its source. Aliases are marked with `aliasOf`.
-- **`textStyles`**: each style has family, weight, size, line height, tracking and text case, plus the variables it binds to, how often it is used, and example components.
-- **`effectStyles`**: the code's shadow layers with variable bindings. `darkResolved` gives the values the Dark mode should render.
-- **`componentSets`**: each set is named `<Area> / <Component>` and lists its variant properties. Each variant carries:
-  - its Pen id and name;
-  - its size;
-  - the variables it uses and the components nested inside it;
-  - its code twin and story;
-  - `mapping` notes wherever the translation isn't one to one.
-- **`pages`**: Foundations, Components (atoms first), Patterns, Screens, Motion and rules, and Changelog. Each page lists the Pen frames it comes from.
-- **`screens`**: every screen, with its size, mode, how it is built, how many instances it uses and its main components.
-- **`mismatches`**: every difference found between the Pen and the code.
-
 ## What won't map one to one
 
 | Pen construct | Where | Figma approach |
@@ -164,23 +145,15 @@ The colour, radius and motion values all match apart from the items below. The g
    - The filter shadows the combined body-and-cell shape once. Its ring is a blurred 16% halo, not the 1px spread at 8% of `shadow-dock-ring`.
    - The dial opened from the dock takes the bar's shadow in code. In the Pen and Figma it carries `shadow/dock` directly.
    - Neither the Pen nor Figma has `dock-ring` or `dock-drop`, and Figma can't draw a CSS filter. `shadow/dock` keeps the box-shadow numbers; the `Dock body`, the cell and its shadow copies approximate the one silhouette.
-   - Because the code rings every dock state, the 15 ring-less dock variants differ from the code as well as the Pen. The manifest records this as a `code-shadow` mismatch.
+   - Because the code rings every dock state, the 15 ring-less dock variants differ from the code as well as the Pen.
 
-Round R6b closed the other gaps that phase 1 found; they are listed under `resolvedInR6b`:
+Round R6b closed the other gaps that phase 1 found:
 - the motion sheet gained its SHARE table and canvas-only marks;
 - the dial storyboard gives the 27.5ms step;
 - the shadows on the settings preview miniatures are bound to variables;
 - the count tile uses `paper-20`;
 - the four unused variables were removed.
 
-Round R6c cleared the Pen backlog that the Figma review found; it is listed under `resolvedInR6c`.
+Round R6c cleared the Pen backlog that the Figma review found.
 
 **Round 8 (2026-10-23).** The batch overview says where the batch is ([round-8.md](../changes/round-8.md)). A new section, Patterns · Overview state (round 8), holds the Gate cell, Decision panel, Review action, Lane counts, Unit group, Unit row, Missing toggle, Missing requirements and New work notice. Overview / Hero is a set (Briefing=Open|Folded, Show New work). The Judgment table gains Conflict · Missing and Neutral · Missing, and its gap evidence reads `sug-fg` as the code does. The review mark gains Agent · Reviewer, Requested changes, 16, Words. Test cards name their unit. The five overview screens move to Units by lane with evidence-only Verification, and three screens are new: partly decided, all decided, branch moved.
-
-## Regenerating
-
-The manifest was built with a scratch script from four sources:
-- Pencil MCP reads: `GetVariables`, a walk over every component, and the screen and board frames;
-- the code token files listed above.
-
-The Pen no longer changes, so the manifest is a record of the port and is not regenerated.

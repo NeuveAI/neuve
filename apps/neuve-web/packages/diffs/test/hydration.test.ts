@@ -1,26 +1,16 @@
+// Modified by Neuve AI in 2026: remove the File, VirtualizedFile and UnresolvedFile cases. See NOTICE.md.
+
 import { describe, expect, test } from 'bun:test';
 
-import {
-  File,
-  type FileHydrateProps,
-  type FileRenderProps,
-} from '../src/components/File';
 import {
   FileDiff,
   type FileDiffHydrationProps,
   type FileDiffRenderProps,
 } from '../src/components/FileDiff';
-import {
-  UnresolvedFile,
-  type UnresolvedFileHydrationProps,
-  type UnresolvedFileRenderProps,
-} from '../src/components/UnresolvedFile';
-import { VirtualizedFile } from '../src/components/VirtualizedFile';
 import { VirtualizedFileDiff } from '../src/components/VirtualizedFileDiff';
 import type { Virtualizer } from '../src/components/Virtualizer';
 import { DEFAULT_VIRTUAL_FILE_METRICS } from '../src/constants';
 import type { FileContents, FileDiffMetadata } from '../src/types';
-import { linesFromFileContents } from '../src/utils/computeFileOffsets';
 import { parseDiffFromFile } from '../src/utils/parseDiffFromFile';
 import { assertDefined } from './testUtils';
 
@@ -124,38 +114,10 @@ function installDomConstructors() {
   };
 }
 
-class SpyFile extends File {
-  renderCalls = 0;
-
-  public override render(_props: FileRenderProps<undefined>): boolean {
-    this.renderCalls += 1;
-    return true;
-  }
-
-  public getHydratedContainer(): HTMLElement | undefined {
-    return this.fileContainer;
-  }
-}
-
 class SpyFileDiff extends FileDiff {
   renderCalls = 0;
 
   public override render(_props: FileDiffRenderProps<undefined>): boolean {
-    this.renderCalls += 1;
-    return true;
-  }
-
-  public getHydratedContainer(): HTMLElement | undefined {
-    return this.fileContainer;
-  }
-}
-
-class SpyUnresolvedFile extends UnresolvedFile {
-  renderCalls = 0;
-
-  public override render(
-    _props: UnresolvedFileRenderProps<undefined>
-  ): boolean {
     this.renderCalls += 1;
     return true;
   }
@@ -241,17 +203,6 @@ const modifiedFile: FileContents = {
   contents: 'const value = 2;\n',
 };
 
-const unresolvedFile: FileContents = {
-  name: 'file.ts',
-  contents: `const value = 1;
-<<<<<<< HEAD
-const conflict = 'current';
-=======
-const conflict = 'incoming';
->>>>>>> branch
-`,
-};
-
 const fileDiff: FileDiffMetadata = {
   name: 'file.ts',
   type: 'change',
@@ -264,94 +215,6 @@ const fileDiff: FileDiffMetadata = {
 };
 
 describe('collapsed hydration', () => {
-  test('File does not rerender missing code while collapsed', () => {
-    const dom = installDomConstructors();
-    try {
-      const instance = new SpyFile({ collapsed: true });
-      const props: FileHydrateProps<undefined> = {
-        file,
-        fileContainer: dom.createHydrationContainer(),
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(0);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('File rerenders missing code while expanded', () => {
-    const dom = installDomConstructors();
-    try {
-      const instance = new SpyFile();
-      const props: FileHydrateProps<undefined> = {
-        file,
-        fileContainer: dom.createHydrationContainer(),
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(1);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('File registers empty collapsed hydration container', () => {
-    const dom = installDomConstructors();
-    try {
-      const instance = new SpyFile({
-        collapsed: true,
-        disableFileHeader: true,
-      });
-      const fileContainer = dom.createHydrationContainer({ header: false });
-      const props: FileHydrateProps<undefined> = {
-        file,
-        fileContainer,
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(0);
-      expect(instance.getHydratedContainer()).toBe(fileContainer);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('VirtualizedFile sets up virtualizer when hydration renders missing code', () => {
-    const dom = installDomConstructors();
-    try {
-      const virtualizerState = createVirtualizer();
-      const instance = new VirtualizedFile(
-        undefined,
-        virtualizerState.virtualizer
-      );
-      const fileContainer = dom.createHydrationContainer();
-      const props: FileHydrateProps<undefined> = {
-        file,
-        fileContainer,
-      };
-
-      instance.hydrate(props);
-
-      expect(virtualizerState.connectCalls).toBe(1);
-      const placeholderHeight = getPlaceholderHeight(fileContainer);
-      assertDefined(
-        placeholderHeight,
-        'expected hydration to render a placeholder for the off-screen file'
-      );
-      expect(placeholderHeight).toBe(
-        getExpectedPlaceholderHeight(
-          linesFromFileContents(file.contents).length
-        )
-      );
-    } finally {
-      dom.cleanup();
-    }
-  });
-
   test('FileDiff does not rerender missing code while collapsed', () => {
     const dom = installDomConstructors();
     try {
@@ -539,93 +402,6 @@ describe('collapsed hydration', () => {
           parseDiffFromFile(file, null).splitLineCount
         )
       );
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('UnresolvedFile does not rerender missing code while collapsed', () => {
-    const dom = installDomConstructors();
-    try {
-      let actionRenderCalls = 0;
-      const instance = new SpyUnresolvedFile({
-        collapsed: true,
-        mergeConflictActionsType() {
-          actionRenderCalls += 1;
-          return undefined;
-        },
-      });
-      const props: UnresolvedFileHydrationProps<undefined> = {
-        file: unresolvedFile,
-        fileContainer: dom.createHydrationContainer(),
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(0);
-      expect(actionRenderCalls).toBe(0);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('UnresolvedFile rerenders missing code while expanded', () => {
-    const dom = installDomConstructors();
-    try {
-      const instance = new SpyUnresolvedFile();
-      const props: UnresolvedFileHydrationProps<undefined> = {
-        file: unresolvedFile,
-        fileContainer: dom.createHydrationContainer(),
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(1);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('UnresolvedFile rerenders missing header while collapsed', () => {
-    const dom = installDomConstructors();
-    try {
-      const instance = new SpyUnresolvedFile({ collapsed: true });
-      const props: UnresolvedFileHydrationProps<undefined> = {
-        file: unresolvedFile,
-        fileContainer: dom.createHydrationContainer({ header: false }),
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(1);
-    } finally {
-      dom.cleanup();
-    }
-  });
-
-  test('UnresolvedFile registers empty collapsed hydration container', () => {
-    const dom = installDomConstructors();
-    try {
-      let actionRenderCalls = 0;
-      const instance = new SpyUnresolvedFile({
-        collapsed: true,
-        disableFileHeader: true,
-        mergeConflictActionsType() {
-          actionRenderCalls += 1;
-          return undefined;
-        },
-      });
-      const fileContainer = dom.createHydrationContainer({ header: false });
-      const props: UnresolvedFileHydrationProps<undefined> = {
-        file: unresolvedFile,
-        fileContainer,
-      };
-
-      instance.hydrate(props);
-
-      expect(instance.renderCalls).toBe(0);
-      expect(actionRenderCalls).toBe(0);
-      expect(instance.getHydratedContainer()).toBe(fileContainer);
     } finally {
       dom.cleanup();
     }

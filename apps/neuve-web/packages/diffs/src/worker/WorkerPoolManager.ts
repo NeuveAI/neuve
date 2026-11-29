@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: remove the unused cache eviction methods. See NOTICE.md.
+
 import LRUMapPkg from 'lru_map';
 import type { LRUMap } from 'lru_map';
 
@@ -178,22 +180,6 @@ export class WorkerPoolManager {
   public inspectCaches(): GetCachesResult {
     const { fileCache, diffCache } = this;
     return { fileCache, diffCache };
-  }
-
-  public evictFileFromCache(cacheKey: string): boolean {
-    try {
-      return this.fileCache.delete(cacheKey) !== undefined;
-    } finally {
-      this.queueBroadcastStateChanges();
-    }
-  }
-
-  public evictDiffFromCache(cacheKey: string): boolean {
-    try {
-      return this.diffCache.delete(cacheKey) !== undefined;
-    } finally {
-      this.queueBroadcastStateChanges();
-    }
   }
 
   async setRenderOptions({

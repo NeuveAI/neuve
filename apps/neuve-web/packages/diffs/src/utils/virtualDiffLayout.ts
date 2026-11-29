@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: remove the code editor's nearest-renderable-line lookup. See NOTICE.md.
+
 import type {
   FileDiffMetadata,
   Hunk,
@@ -258,8 +260,7 @@ export interface IsAdditionLineRenderableProps {
 
 /**
  * Whether a one-based new-file line currently has (or will have on scroll) a
- * rendered row under the given expansion state — the editor-facing
- * visibility oracle. False only for lines hidden inside a collapsed
+ * rendered row under the given expansion state. False only for lines hidden inside a collapsed
  * unchanged region; lines outside the diff's modeled range report true so
  * callers keep their existing missing-row handling. Computed from the same
  * inputs as `iterateOverDiff` so layout math and the oracle cannot diverge.
@@ -314,93 +315,6 @@ export function isAdditionLineRenderable({
     lineNumber < trailingStart + trailingRegion.fromStart ||
     lineNumber >= trailingStart + trailingRegion.rangeSize
   );
-}
-
-export interface GetNearestRenderableAdditionLineProps extends IsAdditionLineRenderableProps {
-  direction: 'up' | 'down';
-}
-
-/**
- * The nearest renderable new-file line at or beyond `lineNumber` in the
- * given direction (one-based), or undefined when every line that way is
- * hidden inside collapsed regions. Sequential caret motion uses this to skip
- * over collapsed regions like code folds; it walks the hunk metadata once
- * instead of probing line by line across a gap.
- */
-export function getNearestRenderableAdditionLine({
-  fileDiff,
-  lineNumber,
-  direction,
-  expandedHunks,
-  collapsedContextThreshold,
-}: GetNearestRenderableAdditionLineProps): number | undefined {
-  if (expandedHunks === true || fileDiff.isPartial) {
-    return lineNumber;
-  }
-
-  // Renderable [start, end) line ranges in ascending order, plus the
-  // exclusive end of the modeled range — anything past it (the editor's
-  // phantom document-end line) counts as renderable.
-  const ranges: Array<[start: number, end: number]> = [];
-  let modeledEnd = 1;
-  for (const [hunkIndex, hunk] of fileDiff.hunks.entries()) {
-    const [hunkStart, hunkEnd] = getHunkAdditionLineRange(hunk);
-    const region = getExpandedRegion({
-      isPartial: fileDiff.isPartial,
-      rangeSize: hunk.collapsedBefore,
-      expandedHunks,
-      hunkIndex,
-      collapsedContextThreshold,
-    });
-    const gapStart = hunkStart - region.rangeSize;
-    if (region.renderAll) {
-      ranges.push([gapStart, hunkStart]);
-    } else {
-      if (region.fromStart > 0) {
-        ranges.push([gapStart, gapStart + region.fromStart]);
-      }
-      if (region.fromEnd > 0) {
-        ranges.push([hunkStart - region.fromEnd, hunkStart]);
-      }
-    }
-    ranges.push([hunkStart, hunkEnd]);
-    modeledEnd = hunkEnd;
-  }
-  const trailingRegion = getTrailingExpandedRegion({
-    fileDiff,
-    hunkIndex: fileDiff.hunks.length - 1,
-    expandedHunks,
-    collapsedContextThreshold,
-    errorPrefix: 'getNearestRenderableAdditionLine',
-  });
-  if (trailingRegion != null) {
-    const trailingStart = modeledEnd;
-    modeledEnd = trailingStart + trailingRegion.rangeSize;
-    if (trailingRegion.renderAll) {
-      ranges.push([trailingStart, modeledEnd]);
-    } else if (trailingRegion.fromStart > 0) {
-      ranges.push([trailingStart, trailingStart + trailingRegion.fromStart]);
-    }
-  }
-
-  if (lineNumber >= modeledEnd) {
-    return lineNumber;
-  }
-  if (direction === 'down') {
-    for (const [start, end] of ranges) {
-      if (end > lineNumber) {
-        return Math.max(start, lineNumber);
-      }
-    }
-    return undefined;
-  }
-  for (let index = ranges.length - 1; index >= 0; index--) {
-    const [start, end] = ranges[index];
-    if (start <= lineNumber) {
-      return Math.min(end - 1, lineNumber);
-    }
-  }
-  return undefined;
 }
 
 export function getHunkSeparatorHeight({

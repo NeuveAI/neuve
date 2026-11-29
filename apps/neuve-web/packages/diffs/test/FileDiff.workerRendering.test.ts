@@ -1,6 +1,7 @@
+// Modified by Neuve AI in 2026: remove the File half of the worker fallback case. See NOTICE.md.
+
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 
-import { File } from '../src/components/File';
 import { FileDiff } from '../src/components/FileDiff';
 import {
   disposeHighlighter,
@@ -9,7 +10,6 @@ import {
 import type {
   DiffLineAnnotation,
   DiffsHighlighter,
-  FileContents,
   FileDiffMetadata,
   RenderDiffOptions,
   ThemedDiffResult,
@@ -51,12 +51,6 @@ class TestFileDiff extends FileDiff<string> {
   }
 }
 
-class TestFile extends File<string> {
-  getRenderedFileForTest(): FileContents | undefined {
-    return this.getRenderedFile();
-  }
-}
-
 function createDiff(cacheKey: string, contents: string): FileDiffMetadata {
   return parseDiffFromFile(
     {
@@ -87,40 +81,23 @@ test('standalone renderers fall back when worker initialization fails', async ()
   const { initialization, manager, worker } = createInitializingManager({
     theme: 'pierre-dark',
   });
-  const fileInstance = new TestFile(
-    { disableErrorHandling: true, disableFileHeader: true },
-    manager
-  );
   const diffInstance = new TestFileDiff(
     { disableErrorHandling: true, disableFileHeader: true },
     manager
   );
-  const fileContainer = document.createElement('div');
   const diffContainer = document.createElement('div');
-  const file: FileContents = {
-    name: 'fallback.ts',
-    contents: 'const fallback = true;\n',
-    cacheKey: 'fallback:file',
-  };
   const diff = createDiff('fallback:diff', 'const fallback = true;\n');
 
   try {
-    fileInstance.render({ file, fileContainer });
     diffInstance.render({ fileDiff: diff, fileContainer: diffContainer });
     await worker.waitForInitializeRequest();
 
     worker.emitError(new Error('worker failed to load'));
     await initialization.catch(() => {});
-    await waitFor(
-      () =>
-        fileInstance.getRenderedFileForTest() === file &&
-        diffInstance.getRenderedDiffForTest() === diff
-    );
+    await waitFor(() => diffInstance.getRenderedDiffForTest() === diff);
 
-    expect(fileInstance.getRenderedFileForTest()).toBe(file);
     expect(diffInstance.getRenderedDiffForTest()).toBe(diff);
   } finally {
-    fileInstance.cleanUp();
     diffInstance.cleanUp();
     manager.terminate();
     consoleError.mockRestore();
