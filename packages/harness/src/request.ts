@@ -193,7 +193,7 @@ export const readingsConfig = (
   settings: Option.Option<Settings>,
 ): ReadingsConfig => {
   const review = Option.getOrUndefined(settings)?.review;
-  return withRuleSkips(review ?? {}, {
+  return {
     mode: "probe",
     bounds: { ...DEFAULT_READING_BOUNDS },
     recipe: READING_RECIPE_SCOPE_AND_TESTS,
@@ -201,20 +201,8 @@ export const readingsConfig = (
     ...(review?.sectionReadingsEffort === "by-risk"
       ? { effort: "by-risk" as const }
       : {}),
-  });
+  };
 };
-
-/**
- * A readings block with rule skips frozen in when the settings set them, for any mode's block, so
- * a later mode carries them with no edit here. Not set: the block as given, the same object.
- */
-export const withRuleSkips = (
-  review: Pick<NonNullable<Settings["review"]>, "sectionReadingsRuleSkips">,
-  block: ReadingsConfig,
-): ReadingsConfig =>
-  review.sectionReadingsRuleSkips === true
-    ? { ...block, ruleSkips: true }
-    : block;
 
 /** Parses `<base>..<head>`; a single revision means `<revision>^..<revision>`. */
 export const parseRange = (text: string) => {

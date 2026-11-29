@@ -4,8 +4,9 @@
 // and its order must come from code's facts about the change, never from a model.
 import { expect, test } from "bun:test";
 import { posix } from "node:path";
+import { Computations, sha256Hex } from "@neuve/records-core";
 import type { ManifestHunk } from "../src/manifest.ts";
-import { planOfManifest } from "../src/readings/collect.ts";
+import { planOfManifest, planSpec } from "../src/readings/collect.ts";
 import { buildMapManifest } from "../src/review-map.ts";
 import {
   READING_RECIPE,
@@ -44,6 +45,27 @@ const sectionRows = (section: PlanSection) =>
       (_, at) => `${range.hunkId} ${range.side} ${range.startLine + at}`,
     ),
   );
+
+// Reason: a stored plan is found by its key, so the default plan and key must not move by
+// accident, and a changed Map must plan again.
+test("the default plan's bytes and key are pinned, and the key changes with the Map", () => {
+  expect(sha256Hex(JSON.stringify(planOf(mixedRange())))).toBe(
+    "209a650e9e276e00b787e7dc40bd8d7f20bee81070f93ff6fdf5746d2fed00fc",
+  );
+  const keyOf = (mapKey: string) =>
+    Computations.computationKey(
+      planSpec({
+        manifestKey: "m",
+        mapKey,
+        bounds: { maxFiles: 16, maxCharacters: 48_000, maxItems: 40 },
+        source: { sha256: "s" },
+      }),
+    ).key;
+  expect(keyOf("map")).toBe(
+    "10b128be7ac2b98b994ded7aa107bdbe2c003984cda83c566f0156e5de36d280",
+  );
+  expect(keyOf("different-map")).not.toBe(keyOf("map"));
+});
 
 // Reason: a row nobody reads and nobody is told about is silent.
 test("every owned row is in exactly one section, each read section in exactly one group, and each unread one has its cause", () => {

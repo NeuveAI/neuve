@@ -21,6 +21,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Formatter,
   Layer,
   Logger,
   Option,
@@ -580,9 +581,21 @@ const logLine = (date: Date, level: string, message: string) => {
   }
 };
 
-/** One line per log entry: time, worker PID, level, message. */
+/**
+ * One line per log entry: time, worker PID, level, message. A string part of the message is printed
+ * as it is, any other with its fields.
+ */
 const workerLogger = Logger.make((options) => {
-  logLine(options.date, options.logLevel, String(options.message));
+  const parts = Array.isArray(options.message)
+    ? options.message
+    : [options.message];
+  logLine(
+    options.date,
+    options.logLevel,
+    parts
+      .map((part) => (typeof part === "string" ? part : Formatter.format(part)))
+      .join(" "),
+  );
 });
 
 /**

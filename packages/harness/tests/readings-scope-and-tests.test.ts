@@ -22,12 +22,14 @@ import {
   Computations,
   Store,
   mintUlid,
+  readData,
   storeLocationIn,
 } from "@neuve/records-core";
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
 import {
   PipelineConfig,
   defaultConfig,
+  runKeyFor,
   type ReadingsConfig,
 } from "../src/config.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
@@ -45,7 +47,7 @@ import { stageRunner } from "../src/pi/stages/services.ts";
 import { DEFAULT_READING_BOUNDS } from "../src/reading-groups.ts";
 import { readingsConfig } from "../src/request.ts";
 import { zeroUsage } from "../src/route.ts";
-import type { Settings } from "../src/settings.ts";
+import { Settings } from "../src/settings.ts";
 import {
   AssessAnswer,
   AssessTestedAnswer,
@@ -219,8 +221,42 @@ test("every setting admits comprehensive readings while historical answers and p
     settingsOf({ sectionReadings: "off" }),
     settingsOf({ sectionReadingsScopeAndTests: false }),
     settingsOf({ sectionReadingsScopeAndTests: true }),
+    Option.some(
+      Settings.parse({
+        version: 1,
+        review: { sectionReadingsRuleSkips: true },
+      }),
+    ),
   ])
     expect(readingsConfig(settings)).toEqual(current);
+  // A run in flight can hold a stored plan with a section planned as rule-decided.
+  const decidedBy = {
+    rule: "generated",
+    version: 6,
+    judgement: "k.rule:generated",
+    statement: "s",
+    limit: null,
+  };
+  expect(
+    readData(ReadingPlan, {
+      ...plan,
+      unread: [{ ...plan.sections[0]!, cause: "rule-decided", decidedBy }],
+    }).unread.map((section) => section.cause),
+  ).toEqual(["rule-decided"]);
+  // A request in the store can hold rule skips in its frozen configuration; its run keys with them.
+  const config = defaultConfig(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    current,
+  );
+  const frozen = PipelineConfig.parse({
+    ...config,
+    readings: { ...current, ruleSkips: true },
+  });
+  expect(runKeyFor(RANGE, frozen)).not.toBe(runKeyFor(RANGE, config));
   expect(current).toEqual({
     ...PARENT_BLOCK,
     recipe: READING_RECIPE_SCOPE_AND_TESTS,

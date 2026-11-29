@@ -700,9 +700,8 @@ const computeManifest = (
           revision: baseTree,
           tree: baseListing,
           paths: [...new Set(deleted.map((hunk) => hunk.path))],
-          // A deleted file's attributes are the head's, as the `generated` rule reads them; and a
-          // path the head side also has (a type change) is Linguist's to decide at the head only,
-          // where the rule reads its head blob, "no mark" included.
+          // A deleted file's attributes are the head's; and a path the head side also has (a type
+          // change) is Linguist's to decide at the head only, "no mark" included.
           linguist: true,
           linguistAttributesAt: headTree,
           linguistPaths: [

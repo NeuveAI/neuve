@@ -31,15 +31,14 @@ import {
  * - `linguist`, only where the caller asks (`options.linguist`; the range manifest does): for each
  *   path asked, a suggestion of kind `generated` with `standard` (`linguist-generated` or
  *   `linguist-vendored`) when GitHub Linguist's generated or vendored list, pinned to v9.7.0
- *   (`linguist/`), marks the file with the repository's attributes applied. The decision is the
- *   `generated` rule's own (`linguist-lists.ts`, which `section-rules.ts` imports too): the
- *   attributes are read in an isolated Git directory over the revision's objects (only its
+ *   (`linguist/`), marks the file with the repository's attributes applied (`linguist-lists.ts`):
+ *   the attributes are read in an isolated Git directory over the revision's objects (only its
  *   `.gitattributes` files count, never a local, system or user file); `linguist-generated` or
  *   `linguist-vendored` set, or any string but `false`, marks the file with that list; unset or
  *   `false` takes that list's mark away; a path whose attribute read is unsure (a literal
  *   `=unset` or `=unspecified`, or an attributes file over it not read) gets none, and an
  *   attribute read that cannot see the revision's objects marks nothing (a gap says so). The
- *   blob is read as the rule reads it: a regular blob within 1,048,576 bytes is read whole (above
+ *   blob is read whole when it is a regular blob within 1,048,576 bytes (above
  *   131,072 bytes a content rule marks only when both of Linguist's readers' views agree); a
  *   larger blob, a symbolic link or a submodule is marked by path rules only, and its content
  *   rules give no mark, so the file is read. `by` names the version, the list and the rule, the
@@ -276,7 +275,7 @@ const attributes = (
 /**
  * The `linguist` reader (rules in the module comment): per path asked, the lists that mark it at
  * `revision`, with its attributes read at `attributesAt` (the revision unless the caller names
- * the one the `generated` rule reads). `tree` is the revision's listing, for each path's blob.
+ * another). `tree` is the revision's listing, for each path's blob.
  */
 const linguist = (
   repository: string,
@@ -293,7 +292,7 @@ const linguist = (
       readCommitAttributes(repository, attributesAt, asked),
     );
     if (attempt._tag === "Failure") {
-      // As the rule cannot judge such a file, nothing is marked: every file is read.
+      // An attribute read that cannot see the revision marks nothing: every file is read.
       if (attempt.failure instanceof AttributesUnreadable) {
         gaps.push(
           `linguist: ${attempt.failure.message}; no file was marked by Linguist's lists`,
@@ -2522,14 +2521,13 @@ export const readDeclarations = (options: {
   readonly linguist?: boolean;
   /**
    * The revision whose attributes the `linguist` reader reads, where it is not `revision`: the
-   * range manifest reads a deleted file at the base and its attributes at the head, as the
-   * `generated` rule does.
+   * range manifest reads a deleted file at the base and its attributes at the head.
    */
   readonly linguistAttributesAt?: string;
   /**
    * The paths the `linguist` reader asks, where not all of `paths`: the range manifest's base call
    * asks only for files deleted outright, so a path the head side has (a type change, deleted and
-   * added on one path) is decided by the head alone, as the `generated` rule reads its head blob.
+   * added on one path) is decided by the head alone.
    */
   readonly linguistPaths?: ReadonlyArray<string>;
 }) =>

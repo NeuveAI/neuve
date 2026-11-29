@@ -5,8 +5,9 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmod, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { readGraphSymbols } from "../src/index.ts";
+import { graphRefusesSourcePath, readGraphSymbols } from "../src/index.ts";
 import { parseSymbolStream } from "../src/symbols.ts";
+import { SymbolObservation } from "../src/symbol-observation.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -470,6 +471,54 @@ test.skipIf(!process.env.NEUVE_GRAPH_OUTLINE_EXECUTABLE)(
   // Two real reads of 513 files and a child process; CI runs it under load.
   60_000,
 );
+
+// The command is part of what a stored observation answers for, and the observation's fields are
+// what its publication schema holds.
+test("a symbols read runs one command and returns the provider, files and batch sizes", async () => {
+  for (const outlines of [true, false]) {
+    const { input } = await fixture("valid", outlines);
+    const commands: string[][] = [];
+    const result = await readGraphSymbols(input, {
+      onCommand: (receipt) => {
+        if (receipt.stage !== "symbols") return;
+        const argv = receipt.argv.slice(1);
+        argv.splice(argv.indexOf("--repo") + 1, 1);
+        commands.push(argv);
+      },
+    });
+    expect(commands).toEqual([
+      [
+        "symbols",
+        "--repo",
+        "--worktree",
+        "--format",
+        "ndjson",
+        "--profile",
+        "syntax-only",
+        ...(outlines ? ["--outline"] : []),
+      ],
+    ]);
+    expect(Object.keys(result).sort()).toEqual([
+      "batchOutputBytes",
+      "files",
+      "outlinesAvailable",
+      "provider",
+    ]);
+    expect(Object.keys(result.files.get("src/a.ts") ?? {}).sort()).toEqual([
+      "language",
+      "outline",
+      "partialFailure",
+      "symbols",
+    ]);
+    expect(SymbolObservation.parse(result)).toEqual(result);
+  }
+});
+
+test("graphRefusesSourcePath is the rule every read applies", () => {
+  for (const path of ["", "/a", "a/../b", "a//b", ".git/x", "a\\b", "C:/a"])
+    expect(graphRefusesSourcePath(path)).toBe(true);
+  expect(graphRefusesSourcePath("src/a.ts")).toBe(false);
+});
 
 // A pool's batch count must not multiply by the engine's default thread count.
 test("each symbols command uses one engine thread per held permit", async () => {

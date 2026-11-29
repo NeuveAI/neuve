@@ -260,12 +260,12 @@ test.skipIf(graph.skip)(
     await withHost(async (policy) => {
       const source = captureOutlineSource(),
         small = { ...policy, maximumBytes: SMALL };
-      const parts = outlineParts(files, {}, SMALL);
+      const parts = outlineParts(files, SMALL);
       expect(parts.length).toBeGreaterThan(2);
       // The same files in any order give the same parts.
-      expect(
-        outlineParts([...files].reverse(), {}, SMALL).map(pathsOf),
-      ).toEqual(parts.map(pathsOf));
+      expect(outlineParts([...files].reverse(), SMALL).map(pathsOf)).toEqual(
+        parts.map(pathsOf),
+      );
       const keys = parts.map(
         (part) =>
           outlineReadKey(
@@ -276,7 +276,7 @@ test.skipIf(graph.skip)(
       expect(new Set(keys).size).toBe(parts.length);
       expect(keys).not.toContain(outlineReadKey(files, source).key);
       // The whole group fits one part under the real limit: one read.
-      expect(outlineParts(files, {}, policy.maximumBytes)).toHaveLength(1);
+      expect(outlineParts(files, policy.maximumBytes)).toHaveLength(1);
       const calls = engine(false);
       try {
         const parted = await readOutlines(
@@ -307,7 +307,6 @@ test.skipIf(graph.skip)(
         expect(
           files.every((one) => parted.context(one.path).kind === "available"),
         ).toBe(true);
-        expect(parted.tokensUnsupported).toBe(false);
       } finally {
         calls.restore();
       }
@@ -323,7 +322,7 @@ test.skipIf(graph.skip)(
     await withHost(async (policy) => {
       const source = captureOutlineSource(),
         small = { ...policy, maximumBytes: SMALL },
-        parts = outlineParts(files, {}, SMALL);
+        parts = outlineParts(files, SMALL);
       const roles = waiters();
       // Each part's run waits until the other caller subscribed to one more run.
       const calls = engine(false, (call) => roles.until(call));
@@ -358,8 +357,8 @@ test.skipIf(graph.skip)(
         small = { ...policy, maximumBytes: SMALL };
       // Another grouping: the same files after the first three.
       const later = files.slice(3);
-      const ours = outlineParts(files, {}, SMALL).map(pathsOf),
-        theirs = outlineParts(later, {}, SMALL).map(pathsOf);
+      const ours = outlineParts(files, SMALL).map(pathsOf),
+        theirs = outlineParts(later, SMALL).map(pathsOf);
       const common = ours.filter((part) => theirs.includes(part));
       const union = new Set([...ours, ...theirs]);
       expect(common.length).toBeGreaterThan(0);
@@ -403,7 +402,7 @@ test.skipIf(graph.skip)(
     await withHost(async (policy) => {
       const source = captureOutlineSource(),
         small = { ...policy, maximumBytes: SMALL },
-        parts = outlineParts(files, {}, SMALL);
+        parts = outlineParts(files, SMALL);
       expect(parts.length).toBeGreaterThan(OUTLINE_PART_CONCURRENCY);
       const budget = new Scheduler(4);
       const read = (inherited: boolean, signal?: AbortSignal) =>
