@@ -43,8 +43,6 @@ import {
   blockProps,
 } from "@workspace/ui/neuve/review-desk/delivery/phased-layer"
 
-/* ── Skeleton pieces ──────────────────────────────────────────────────── */
-
 function Bar({ className }: { className?: string }) {
   return (
     <span className={cn("block h-[7px] rounded-full bg-line", className)} />
@@ -60,8 +58,6 @@ function Cite() {
 
 const SECTION = "flex flex-col gap-[7px] rounded-[9px] bg-paper px-3 py-2.5"
 const SECTION_LABEL = "label-mono text-[9.5px]"
-
-/* ── Layers ───────────────────────────────────────────────────────────── */
 
 function FactsSentence() {
   return (

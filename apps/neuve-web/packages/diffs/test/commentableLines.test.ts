@@ -1,4 +1,4 @@
-// NEUVE FORK: tests for `isLineCommentable` (NOTICE.md, item 5).
+// NEUVE FORK: tests for `isLineCommentable` (NOTICE.md).
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { disposeHighlighter, FileDiff, parseDiffFromFile } from '../src';

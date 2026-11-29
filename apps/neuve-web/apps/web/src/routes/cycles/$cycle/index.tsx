@@ -8,13 +8,13 @@ import { PENDING, RouteError } from "@/components/route-states"
 import { loadHome } from "@/server/home-load"
 
 /**
- * A review cycle's own address (decision 12.23: a finished review card
- * opens it first), the one Ace's review cards link to:
- * `/review/<project>/cycles/<cycle>` under Ace, `/cycles/<cycle>` on the
- * app's own address. It is the home list scoped to that one review: every
- * batch with its lanes and what waits, the review's lane counts across all
- * of them, and "Open next" on its first human-required unit that waits. The
- * live stream reloads it as Records moves.
+ * A review cycle's own address (a finished review card opens it first),
+ * the one Ace's review cards link to: `/review/<project>/cycles/<cycle>`
+ * under Ace, `/cycles/<cycle>` on the app's own address. It is the home
+ * list scoped to that one review: every batch with its lanes and what
+ * waits, the review's lane counts across all of them, and "Open next" on
+ * its first human-required unit that waits. The live stream reloads it as
+ * Records moves.
  */
 export const Route = createFileRoute("/cycles/$cycle/")({
   validateSearch: ReturnSearch,

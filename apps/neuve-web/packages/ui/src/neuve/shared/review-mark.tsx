@@ -16,7 +16,7 @@ import type {
 import type { BranchAgent } from "@workspace/ui/neuve/types"
 
 /**
- * A review as a mark (changes/round-4.md § Review identity):
+ * A review as a mark:
  *
  *   sent     [avatar] [icon] R1 approved · You approved · R1 requested changes
  *   unsent   ┆[icon] Suggested · request changes┆   dashed edge, no avatar

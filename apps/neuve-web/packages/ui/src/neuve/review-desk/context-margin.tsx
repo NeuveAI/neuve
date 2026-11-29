@@ -26,7 +26,7 @@
  *          origin top-left (cardExit 160ms, accelerate); the new pin enters
  *          scale .96 → 1 (snappy)
  *
- * Round 2:
+ * Shared pins and the card:
  *  rest    a pin shared with other units carries one 4px dot per unit
  *          (max 3, currentColor, 75% on a filled pin); no width growth, no
  *          raised edge
@@ -37,7 +37,7 @@
  *    0ms   graph tree path tooltip fades in on real hover / focus-visible
  *          (hint 140ms, iOS ease-out), wrapped inside the card
  *
- * Round 3 (context-markers.md, Margin.dc.html):
+ * One pin per line (context-markers.md, Margin.dc.html):
  *  rest    one pin per line: the lead kind's icon + label, a faint target,
  *          a count when the line holds more; the family tint
  *    0ms   real hover / focus-visible — one tint step (surfaceTone 120ms,
@@ -191,8 +191,6 @@ function useFloatMotion(withScale: boolean) {
   } as const
 }
 
-/* ── L0 pin ────────────────────────────────────────────── */
-
 const AVATAR_BOX: Record<AvatarSize, string> = {
   16: "size-4",
   20: "size-5",
@@ -271,7 +269,7 @@ function samePath(a: string, b: string): boolean {
  *   read-only  outline only, no colour (a read-only neighbor's own context)
  *
  * A review comment pin is its author's real avatar, which no state
- * changes (round-4.md § Comment pins); resolved adds a small muted check
+ * changes; resolved adds a small muted check
  * beside it. A person's rings follow the bubble on its slot: hover
  * line-strong 1.5px, open ink 2px, resolved line-strong 1px, focus the 2px
  * outline; they fade in over pinRing and out over pinRingExit, as the
@@ -325,8 +323,8 @@ export function MarginPin({
   /** Markers on this line, the lead included. */
   count?: number
   /**
-   * How many of the line's references the reader has rated (feedback,
-   * 10.107), shown after the count ("2 rated"). Absent while feedback is off
+   * How many of the line's references the reader has rated (feedback),
+   * shown after the count ("2 rated"). Absent while feedback is off
    * or none is rated.
    */
   rated?: number
@@ -477,7 +475,7 @@ export function MarginPin({
             data-avatar-slot=""
             className={cn(
               "inline-flex size-[22px] shrink-0 items-center justify-center rounded-[50%_50%_50%_14%] p-px",
-              // Like the agent ring (round-4.md § Comment pins): in on
+              // Like the agent ring: in on
               // pinRing (standard decelerate), out on pinRingExit (accelerate).
               "transition-[box-shadow] duration-pin-ring-exit ease-standard-accelerate motion-reduce:transition-none",
               on
@@ -572,7 +570,7 @@ export function MarginPin({
 
 /**
  * Markers anchored in collapsed lines wait on the gap row as one outlined
- * pin; opening it opens the gap (rule 4). Replaces the loose "+71" numbers.
+ * pin; opening it opens the gap.
  */
 export function HiddenMarkersPin({
   count,
@@ -601,8 +599,6 @@ export function HiddenMarkersPin({
     </button>
   )
 }
-
-/* ── Commit point: the selection's chip ────────────────── */
 
 /**
  * "Comment · L20–23", on the selection's last line. Click, Enter or C opens
@@ -649,8 +645,6 @@ export function SelectionChip({
   )
 }
 
-/* ── Draft set aside with Escape ───────────────────────── */
-
 /** A parked draft: the pencil in a dashed bubble, icon only. */
 export function DraftPin({
   label,
@@ -688,8 +682,6 @@ export function DraftPin({
     </motion.button>
   )
 }
-
-/* ── L2 card ───────────────────────────────────────────── */
 
 /** A pill-like quiet action ("Open source →", the callout's action). */
 const QUIET_ACTION =
@@ -1100,8 +1092,6 @@ export function ContextCard({
   )
 }
 
-/* ── Inline comment composer (the expanded layer) ──────── */
-
 const COMPOSER_EXIT = {
   // Collapses toward the pin row (top-left of its overlay item).
   scale: SCALE.collapse,
@@ -1234,8 +1224,6 @@ export function CommentComposer({
     </motion.div>
   )
 }
-
-/* ── L1 peek (one per file, placed against the pin) ───── */
 
 export interface CommentPreview {
   author: string
@@ -1452,8 +1440,6 @@ export function LineMarkerList({
   )
 }
 
-/* ── One line of the margin: grouping and its layers ───── */
-
 export interface MarkerLineEntry {
   anchor: MarkerAnchor
   marker: ContextualMarker
@@ -1549,7 +1535,7 @@ export function markerPinSelector(markerKey: string): string {
 /**
  * Everything one line of the margin shows, slotted by the diff into the
  * line's overlay pin slot: the reference pin with its layers, and the line's
- * checkpoints beside it (10.110).
+ * checkpoints beside it.
  */
 export function MarginLine(props: React.ComponentProps<typeof ReferenceLine>) {
   const { group, filePath, unitId } = props
@@ -1606,7 +1592,7 @@ function ReferenceLine({
   filePath: string
   /**
    * The unit whose diff renders the line: opening an item's card lands on
-   * its lines there (round 5b), as a briefing chip does.
+   * its lines there, as a briefing chip does.
    */
   unitId?: string
   /** A read-only neighbor: retrieved context pins are outlined. */
@@ -1810,7 +1796,7 @@ function ReferenceLine({
                   : (openEntry?.marker.title ??
                     `Comment on ${preview ? commentLabel(preview) : ""}`)
             }
-            // A marker's card names the lines it lights (round 5c), so the
+            // A marker's card names the lines it lights, so the
             // connection to the code is not visual only.
             description={
               cardOpen

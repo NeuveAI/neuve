@@ -1,4 +1,4 @@
-// Why (10.107): the export puts the harness's grade beside the owner's grade, and the climbs
+// Why: the export puts the harness's grade beside the owner's grade, and the climbs
 // compare the two, so the grade must be the one the harness published, never one the browser
 // claims. This runs the BFF's command seam on a real store in a temporary directory: the command's
 // schema refuses a grade from the browser, `recordAnswer` reads it from the packet of the

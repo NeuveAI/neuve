@@ -279,7 +279,7 @@ export function MarkerKindTile({
  * family-tinted (Markers.dc.html, "Briefing citation"). A citation whose
  * marker is unknown never claims a kind: neutral, no icon.
  *
- * Icon only (the unit's briefing, round 5): the chip keeps its kind tint and
+ * Icon only (the unit's briefing): the chip keeps its kind tint and
  * icon and drops the label and ↓. Its accessible name (aria-label) still
  * says the kind and the target ("Source, lines 29–36"), and its tooltip on
  * hover or keyboard focus shows that same text. A chip with no known kind

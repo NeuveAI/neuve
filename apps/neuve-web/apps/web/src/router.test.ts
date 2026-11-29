@@ -123,7 +123,7 @@ for (const [name, query, expected] of [
 ] as const) {
   test(`changes search: ${name}`, () => {
     // TanStack merges the raw search under the validated one, so the
-    // validator must overwrite the key rather than omit it (review F1).
+    // validator must overwrite the key rather than omit it.
     const root = createRootRoute()
     const changes = createRoute({
       getParentRoute: () => root,

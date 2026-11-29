@@ -1,10 +1,8 @@
 /*
- * The landing page. Colour, type and motion come from Neuve's own tokens:
- * @workspace/ui/globals.css (the --nv-* palette, switched by .dark on <html>,
- * and the Geist fonts) and motion.css (generated from lib/motion.ts).
- * The short names below are aliases, so the page reads like the prototype
- * the owner reviewed. Layout: one 1120 column; type 12 mono, 14, 17, 24,
- * display; the card shadow only on the You card and the desk.
+ * The landing page. Colour, type and motion come from Neuve's own tokens: @workspace/ui/globals.css
+ * (the --nv-* palette, switched by .dark on <html>, and the Geist fonts) and motion.css (generated
+ * from lib/motion.ts). The short names below are aliases for those tokens. Layout: one 1120 column;
+ * type 12 mono, 14, 17, 24, display; the card shadow only on the You card and the desk.
  */
 @import "@workspace/ui/globals.css";
 @source "../";
@@ -227,7 +225,6 @@ p {
   left: 16px;
 }
 
-/* ── top bar */
 .top {
   position: sticky;
   top: env(safe-area-inset-top, 0px);
@@ -334,7 +331,6 @@ body::before {
   }
 }
 
-/* ── hero */
 .hero {
   padding-block: 72px 40px;
 }
@@ -586,7 +582,6 @@ body::before {
   }
 }
 
-/* ── the review, run on one batch */
 .batchline {
   margin-top: 64px;
   display: flex;
@@ -937,7 +932,6 @@ body::before {
   }
 }
 
-/* ── sections */
 section.s {
   padding-block: 144px 0;
 }
@@ -962,7 +956,6 @@ section.s {
   }
 }
 
-/* desk */
 .desk-fig {
   position: relative;
   margin-top: 48px;
@@ -1332,9 +1325,8 @@ section.s {
     padding: 8px 10px;
   }
 }
-/* The phone's dock replica fitted 380px, so 375 and 320 scrolled sideways.
- * Below 400px its "Covers 1 hunk" note sits on its own line above the two
- * decisions. */
+/* Below 400px the dock replica's "Covers 1 hunk" note sits on its own line
+ * above the two decisions, so 375 and 320 px screens don't scroll sideways. */
 @media (max-width: 25em) {
   .dockrep {
     flex-wrap: wrap;
@@ -1351,7 +1343,6 @@ section.s {
   }
 }
 
-/* agents */
 .split {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -1442,7 +1433,6 @@ section.s {
   }
 }
 
-/* where it's heading */
 .matrix-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
@@ -1687,9 +1677,7 @@ section.s {
   }
 }
 
-/* open source and close */
-/* The credits keep the body's measure, so the section reads as one column
- * now that the facts row is gone (the owner, 11 November). */
+/* The credits keep the body's measure, so the section reads as one column. */
 .credits {
   margin-top: 20px;
   max-width: 720px;
@@ -1781,7 +1769,6 @@ footer .tagline {
   }
 }
 
-/* Review fixes, round 1 */
 .desk-caption {
   margin-top: 12px;
   font: 0.75rem/1.6 var(--mono);

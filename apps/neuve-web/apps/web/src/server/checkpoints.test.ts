@@ -1,4 +1,4 @@
-// Why (11.16-11.21): the desk and the overview's count read a unit's checkpoints from this
+// Why: the desk and the overview's count read a unit's checkpoints from this
 // projection, so its mapping is what a reviewer sees. Records sets each checkpoint's state and
 // note at the read, and its anchors when the batch was created; this checks the boundary: the
 // state, note and number pass through as Records gives them; Records' lines become the diff's
@@ -7,7 +7,7 @@
 // assessed before anchors existed (anchors null) has its lines placed here from its citations
 // (every range of a hunk split between units, the old side only when nothing new is owned,
 // overlapping lines merged); and the overview's unmet rule is Records' (Missing, Out of date,
-// Conflicting). Guided (11.23) puts each checkpoint under the scope item its requirement rests on,
+// Conflicting). Guided puts each checkpoint under the scope item its requirement rests on,
 // so a checkpoint that lands under the wrong item, or vanishes into the foot, misleads the reader
 // about what the item lacks. Records stores that link: each Guided row lists the requirements whose
 // basis it is. A checkpoint sits under the row that lists its requirement, with its state, note,
@@ -165,7 +165,7 @@ test("Records' lines are the diff's, one marker per line", () => {
 })
 
 test("a checkpoint anchored to the unit as a whole has one marker and no line", () => {
-  // An untied ticket item (11.21): Records anchors it to no line.
+  // An untied ticket item: Records anchors it to no line.
   const marks = checkpointsOf(
     unit([checkpoint({ anchors: [], cites: [{ ref: `event:${AT_40}` }] })]),
     found()
@@ -365,7 +365,7 @@ test("content whose rows list no requirements falls back to the citations", () =
     placed(
       attach(
         [
-          // The basis first, as Publish writes it now.
+          // The basis first, as Publish writes it.
           checkpoint({ number: 1, cites: [cite("b1.o2"), cite("h1")] }),
           // An older packet: another citation first, the basis last.
           checkpoint({

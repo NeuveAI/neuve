@@ -583,8 +583,8 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
 
   // NEUVE FORK: the anchor for a Shift+Arrow from `focus`. The keyboard's
   // anchor while it is still an end of the selection; else the end opposite
-  // the focused line (upstream took `start`, which a normalised echo turns
-  // into the top line, so extending upward shrank the range); else, with
+  // the focused line (not `start`, which a normalised echo turns into the
+  // top line, so extending upward would shrink the range); else, with
   // no selection, the focused line.
   private extensionAnchor(
     current: SelectedLineRange | null,

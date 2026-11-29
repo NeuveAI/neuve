@@ -324,7 +324,6 @@ function Reviews({
           aria-labelledby="reviews-heading"
           className="flex scroll-mt-0 flex-col gap-6"
         >
-          {/* The list's bar stays in view while the list scrolls. */}
           <div className="sticky top-0 z-10 -my-3 flex flex-wrap items-center justify-between gap-3 bg-paper py-3">
             <h2
               id="reviews-heading"

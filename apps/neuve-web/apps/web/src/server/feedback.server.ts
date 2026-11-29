@@ -25,16 +25,15 @@ import type { DeskBatch, DeskUnit } from "./lane-facts"
 import { repository, writeRecords } from "./records.server"
 
 /**
- * The reader's feedback in the desk (M5 S7; 10.100, FB1–FB5), over
- * records-core. The desk load (desk.server.ts) names what each control
- * answers on, inside its own packet read and only while the owner's setting
- * is on (`feedbackOn`), as Records
+ * The reader's feedback in the desk, over records-core. The desk load
+ * (desk.server.ts) names what each control answers on, inside its own packet
+ * read and only while the owner's setting is on (`feedbackOn`), as Records
  * event IDs: the unit's `unit.recorded`, the agent's comments, the unit's
  * context references and its delivery stops, with the reader's current
  * answer on each. The command records one answer as the person git names in
- * the repository (ID1) through `HumanCommands.recordFeedback`, whose append
+ * the repository through `HumanCommands.recordFeedback`, whose append
  * rules decide; a correction supersedes the reader's current answer there.
- * Feedback changes nothing in the review (FB3).
+ * Feedback changes nothing in the review.
  */
 
 /** The UI's lane names and Records' (the projection's `laneOf` maps the other way). */
@@ -59,7 +58,7 @@ const DIGESTS: ReadonlyArray<DigestContent> = [
   "guided",
 ]
 
-/** The person git names in the repository (10.5, ID1), as the harness reads them. */
+/** The person git names in the repository, as the harness reads them. */
 export const gitPerson = async () => {
   const human = Option.getOrUndefined(
     await Effect.runPromise(gitHuman(repository()))
@@ -71,7 +70,7 @@ export const gitPerson = async () => {
 
 /**
  * A Records answer in the desk's words. A reference's answer keeps its
- * rubric rows (10.107); the harness's grade it saw is not an answer, so the
+ * rubric rows; the harness's grade it saw is not an answer, so the
  * desk reads it from its own target instead.
  */
 const deskAnswer = (answer: RecordsAnswer): FeedbackAnswer => {
@@ -192,7 +191,7 @@ export function gradeIn(
 }
 
 /**
- * What Records records for a submission (10.107): the desk's lane in
+ * What Records records for a submission: the desk's lane in
  * Records' words, and on a reference the harness's grade from the packet,
  * only when the harness's call was visible. A grade the browser sent is
  * never kept (the command's schema refuses one too).

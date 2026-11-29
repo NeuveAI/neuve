@@ -5,7 +5,7 @@
 // `writeRecords`), so this proves on a real temporary store, seeded with the records lane's
 // fixtures, that the path gives the commands the blob store: a line comment and a line-anchored
 // request for changes on a new-shape unit are recorded with their lines, and an old-shape unit's
-// line comments are decided as before.
+// line comments are recorded too.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"

@@ -4,7 +4,7 @@ import type { SharedOutcome } from "@neuve/records-core/shared-work"
 import { git as run, spawnGit } from "./git.server"
 
 /*
- * What git says of the reviewed ranges (NEU-433), read at page load as the
+ * What git says of the reviewed ranges, read at page load as the
  * user's last fetch left the repository:
  * - which reviewed commits descend from which, for a later review whose
  *   range holds an earlier one;
@@ -20,15 +20,15 @@ import { git as run, spawnGit } from "./git.server"
  *   on no branch or tag, so its commits were rewritten or deleted.
  *
  * Only branches, remote branches and tags count as refs: Neuve's own refs
- * (`refs/neuve/reviews/<head>`, record 0015) and other tools' refs keep
+ * (`refs/neuve/reviews/<head>`) and other tools' refs keep
  * commits from pruning, not a range open.
  *
  * A git failure (a repository git refuses, a broken object database, a git
  * past its deadline) is never an answer: every read throws, and the caller
  * treats git as silent.
  *
- * Each read runs once per key through records-core's shared work (record
- * 0016): concurrent loads join the run in flight, and an answer that commit
+ * Each read runs once per key through records-core's shared work:
+ * concurrent loads join the run in flight, and an answer that commit
  * IDs alone decide is kept for the next load. Answers that hang on refs are
  * keyed by the refs they read: one listing of them per load.
  */

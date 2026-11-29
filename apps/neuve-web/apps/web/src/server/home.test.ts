@@ -1,10 +1,9 @@
-// Why (16 November 2026): the home page lists every batch with its batch digest, its lanes and
-// what waits on the reader (14.30, 14.31, 14.33). Two things are new and must hold. The digest
-// reads as plain prose in a list: a phrase link reads as its phrase and a bare local ID is dropped,
-// so no `[phrase](u.…)` markup or ID reaches the reader. A batch's waiting count and the unit its
-// desk opens on follow the Reviews load's rule: a unit waits until Records' closure decides it, a
-// batch of an older review asks for nothing, and the desk opens on the first human-required unit
-// that waits, else the first unit that waits (NEU-434). The
+// Why: the home page lists every batch with its batch digest, its lanes and what waits on the
+// reader. Two things must hold. The digest reads as plain prose in a list: a phrase link reads as
+// its phrase and a bare local ID is dropped, so no `[phrase](u.…)` markup or ID reaches the
+// reader. A batch's waiting count and the unit its desk opens on follow the Reviews load's rule: a
+// unit waits until Records' closure decides it, a batch of an older review asks for nothing, and
+// the desk opens on the first human-required unit that waits, else the first unit that waits. The
 // Records reads behind the standing run on real stores in `reviews-standing.test.ts`.
 import { expect, test } from "bun:test"
 import type { ReviewList } from "@neuve/records-core"
@@ -103,7 +102,7 @@ test("an older review's batch asks for nothing, and its desk opens on its first 
 })
 
 test("a cycle's own address puts the batches with human-required work first; the list keeps packet order", () => {
-  // Why (NEU-434): the page a person lands on from a cycle's address must lead with what they decide.
+  // Why: the page a person lands on from a cycle's address must lead with what they decide.
   const batches: Array<ReviewList.ListedBatch> = [
     {
       batchId: "b1",
@@ -123,7 +122,7 @@ test("a cycle's own address puts the batches with human-required work first; the
     },
   ]
   const cycle = { ...review, batches }
-  // b4's human-required unit is decided: it no longer leads.
+  // b4's human-required unit is decided: it does not lead.
   const decidedFour: UnitStanding = {
     ...NO_STANDING,
     decided: new Map([["v4", "approve"]]),
@@ -137,7 +136,7 @@ test("a cycle's own address puts the batches with human-required work first; the
   expect(order(false)).toEqual(["b1", "b2", "b3", "b4"])
 })
 
-// Why (22 November 2026, NEU-460): a review sits under a title a person reads, not its hour and
+// Why: a review sits under a title a person reads, not its hour and
 // hash. Its head commit's subject names it; a commit git no longer has (an empty subject) falls
 // back to its first batch's title, and a review with neither reads as its range.
 test("a review's title is its head commit's subject, else its first batch's title, else its range", () => {
@@ -150,11 +149,10 @@ test("a review's title is its head commit's subject, else its first batch's titl
   expect(titled("", [])).toBe("a3a7bd3..08443d4")
 })
 
-// Why (22 November 2026, NEU-460): "Clear" empties "Waiting on you" of the current reviews, the
-// owner's "clear current batches", but waiting human-required work is never lost. After a clear
-// the list holds only reviews run after it, human-required ones from before included in the
-// hiding, while what waits on you (the count and Open next) still counts them. Undo is the list
-// read with no clear, so it holds what it held before.
+// Why: "Clear" empties "Waiting on you" of the current reviews, but waiting human-required work is
+// never lost. After a clear the list holds only reviews run after it, earlier human-required ones
+// included in the hiding, while what waits on you (the count and Open next) still counts them.
+// Undo is the list read with no clear.
 test("after a clear, the default list holds only later reviews while earlier waiting work still counts, and undo restores it", () => {
   const lanes = (
     id: string,

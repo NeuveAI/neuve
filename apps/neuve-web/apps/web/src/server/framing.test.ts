@@ -1,4 +1,4 @@
-// Why: the standalone review server sent no anti-framing headers, so any site could frame the
+// Why: without anti-framing headers on the standalone review server, any site could frame the
 // app (and choose its embedded layout with ?embedded=1). The boundary is the server entry's
 // wrapper around a handler built with Start's own `requestHandler`. These check that every kind of
 // response it answers carries `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, that an

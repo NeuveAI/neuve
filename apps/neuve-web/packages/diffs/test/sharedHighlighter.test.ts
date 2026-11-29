@@ -53,9 +53,8 @@ describe('shared highlighter cache lifecycle', () => {
     expect(getHighlighterIfLoaded()).toBe(wasmHighlighter);
   });
 
-  // Reproduces the race behind a flaky full-suite run: test files dispose
-  // the shared highlighter in afterAll while a render is still loading a
-  // language. The pending caller must neither load into nor receive the
+  // The race: test files dispose the shared highlighter in afterAll while a
+  // render is still loading a language. The pending caller must neither load into nor receive the
   // disposed instance.
   test('a dispose while a language loads leaves the caller a live highlighter', async () => {
     await getSharedHighlighter({ themes: ['pierre-dark'], langs: ['text'] });

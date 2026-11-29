@@ -13,7 +13,7 @@ import type { RangedStretch } from "@workspace/ui/neuve/review-desk/diff-model"
 import type { LineRange } from "@workspace/ui/neuve/types"
 
 /**
- * Round 3 diff state (Sticky.dc.html, Ranges.dc.html): which files are
+ * Diff state (Sticky.dc.html, Ranges.dc.html): which files are
  * folded, how much of each gap is open, which sibling-owned runs a gap row
  * has opened, the Owned ranges / Whole file choice, and the tint a landing
  * leaves.
@@ -71,8 +71,6 @@ export const landedTintAtom = atom<Record<string, LandedTint>>({})
 
 /** Files the desk renders, so a landing for any other file is cleared. */
 export const renderedFilesAtom = atom<ReadonlySet<string>>(new Set<string>())
-
-/* ── Actions ───────────────────────────────────────────── */
 
 export const toggleFoldAtom = atom(
   null,

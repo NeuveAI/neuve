@@ -3,8 +3,7 @@
 // records-core). A wrong "stopped" tells a person the review is over while it still runs, so the
 // projection must claim it only on a definite no, and say nothing when Records cannot tell. This
 // runs the overview's read on a real store holding a new-shape review with a batch still to come,
-// for each of the three answers. The tests of the composed read this replaced (open jobs, their
-// requests, the bound on how many it looked through) went with it.
+// for each of the three answers.
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"

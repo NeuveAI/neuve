@@ -18,9 +18,9 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /**
- * Feedback in the desk (10.100, M5 S7) on the real packet: "Give feedback"
- * beside the lane label, "Give feedback" on a context reference's card (its
- * grade and the note's rubric, 10.107), a judgement on the agent's finding
+ * Feedback in the desk on the real packet: "Give feedback" beside the lane
+ * label, "Give feedback" on a context reference's card (its grade and the
+ * note's rubric), a judgement on the agent's finding
  * and a rubric under each digest. The BFF sends a desk its
  * feedback only while the owner's setting is on, so "setting off" is the
  * desk without it. Every story records to an in-memory sink.
@@ -174,7 +174,7 @@ export const UnitCall: Story = {
   },
 }
 
-/** A grade on a context reference, placed between two grades (10.98). */
+/** A grade on a context reference, placed between two grades. */
 export const ReferenceGrade: Story = {
   args: { ...deskAt(required, { open: referenceKey }), ...on() },
   play: async () => {
@@ -202,7 +202,7 @@ export const ReferenceGrade: Story = {
 const rubricFeedback: Array<FeedbackSubmission> = []
 
 /**
- * The note's rubric by pointer (10.107): the harness's grade is marked on
+ * The note's rubric by pointer: the harness's grade is marked on
  * its option (and never sent: the BFF reads it from the packet), each row
  * is answered, and Save closes the layer. The chip
  * shows a check, the line's pin counts the rated reference, and the line's
@@ -577,8 +577,6 @@ export const ShortcutSavesFeedbackOnly: Story = {
   },
 }
 
-/* ── ⌘↵ never decides from a feedback layer ────────────── */
-
 const fencedDecisions: Array<string> = []
 
 /** The required unit, where ⌘↵ at rest approves; decisions are counted. */
@@ -707,8 +705,6 @@ export const UnitShortcutAgainAfterSave = againAfterSave("unit")
 export const UnitShortcutOnClose = onClose("unit")
 export const DigestShortcutAgainAfterSave = againAfterSave("digest")
 export const DigestShortcutOnClose = onClose("digest")
-
-/* ── The layer stays with its card, saved or changed ───── */
 
 const box = (element: Element) => element.getBoundingClientRect()
 

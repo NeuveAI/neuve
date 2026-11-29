@@ -1,21 +1,18 @@
 /**
- * Every string on the landing page, in one place, so a copy round changes
- * one file. The wording follows oss-copy's round-6 launch copy
- * (handoffs/oss-copy-6.md, over rounds 4 and 5 and decisions 13.9 to 13.13):
- * the hero and the closing lines are the owner's own, word for word; there
- * is no "agents never approve"; "review units" stays off the page, where
- * the owner's word is "parts"; body claims stay true of main, describe
+ * Every string on the landing page, in one place, so a copy change touches
+ * one file. The hero and the closing lines are the owner's own, word for
+ * word. There is no "agents never approve"; "review units" stays off the
+ * page, where the word is "parts"; body claims stay true of main, describe
  * today's runs, and show the review lanes only under "Where it's heading";
  * no lines from the owner's article and no benchmark numbers.
  */
 
 /** The site's address. It is used for the canonical link, social cards and
- * the install command. This is the only place that spells the domain
- * (neuve.ai, decided in 13.6). */
+ * the install command. This is the only place that spells the domain. */
 export const SITE_URL = "https://neuve.ai";
 export const REPO_URL = "https://github.com/NeuveAI/neuve";
 
-/** The owner's lines (round 6). */
+/** The owner's lines. */
 const HEADLINE = "Understand and validate change with a clear mind";
 const SUBLINE =
   "Validate changes without breaking your flow or overwhelming humans with context they don't need to see.";
@@ -24,7 +21,7 @@ export const META = {
   title: `Neuve: ${HEADLINE.toLowerCase()}`,
   description: `Open-source code review for agent-written code. ${SUBLINE}`,
   ogImage: `${SITE_URL}/og-image.png`,
-  // The launch image's own lines (round 6): headline, lead, small line.
+  // The launch image's own lines: headline, lead, small line.
   ogImageAlt:
     "Large code changes never felt so small. Focus only on parts that require human attention or approval, with the certainty your codebase deserves. Neuve: open source, MIT, early.",
 };
@@ -32,14 +29,13 @@ export const META = {
 const INSTALL_SH = `curl -fsSL ${SITE_URL}/install.sh | sh`;
 
 export const INSTALL = {
-  // Not true today: the installer ships with the first release (oss-frontdoor, decision 13.5).
+  // Not true today: the installer ships with the first release.
   label: "Coming with the first release",
   lines: [INSTALL_SH, "neuve setup"],
-  // What a person hands their coding agent (the owner, NEU-457). Without a terminal,
-  // `neuve setup` prints plain lines and names anything left as an exact command.
+  // What a person hands their coding agent. Without a terminal, `neuve setup`
+  // prints plain lines and names anything left as an exact command.
   prompt: `Install Neuve with \`${INSTALL_SH}\`, then run \`neuve setup\` in this repository and tell me the commands it leaves for me.`,
   versions: { label: "Install for", human: "Human", agent: "Agent" },
-  // No "Build from source" link: the owner removed it (11 November).
 };
 
 export const NAV = [
@@ -50,13 +46,11 @@ export const NAV = [
 ];
 
 export const HERO = {
-  // No eyebrow: the owner removed it (11 November).
-  // The owner: only "clear mind" is highlighted (11 November).
+  // Only "clear mind" is highlighted.
   headlineLead: "Understand and validate change with a ",
   headlineMark: "clear mind",
   subline: SUBLINE,
   primary: { label: "View on GitHub", href: REPO_URL },
-  // No line under the buttons: the owner removed "Early. MIT-licensed. Runs on…".
 };
 
 /** The sample batch the hero runs. Its numbers are a sample, labelled as such. */
@@ -128,9 +122,8 @@ export const FINDINGS: ReadonlyArray<{
   },
 ];
 
-/** The stage's own words. The owner (11 November): its counters and
- * footnotes go, and each column is named by its step, so some things stay
- * implicit. */
+/** The stage's own words. It has no counters or footnotes, and each column
+ * is named by its step, so some things stay implicit. */
 export const STAGE = {
   findings: "verified findings",
   checkedAgain: "Checked again in a fresh context",
@@ -138,9 +131,7 @@ export const STAGE = {
   replay: "Replay",
 };
 
-/** "How it works" in three steps, one under each column of the stage: the
- * owner asked to consolidate the five round-6 steps, merging their text
- * without adding any. */
+/** "How it works" in three steps, one under each column of the stage. */
 export const STEPS = [
   {
     title: "Frame and split",
@@ -155,12 +146,12 @@ export const STEPS = [
     body: "Each batch's summary says why the batch exists and links findings to the parts that hold them. Verified defects arrive as requests for changes, pinned to their lines. Risks and questions arrive as comments. Read as much of the code as you want, then record your review in the review desk.",
   },
 ];
-// No fine print: the owner removed the pipeline limits (no internal numbers, 13.12).
+// No fine print: the page shows no pipeline limits or other internal numbers.
 
 export const DESK = {
   title: "From the overview to the line",
-  /** Round 6.1, in common terms. Each callout's name is a link to its
-   * number on the capture, the way briefings cite code (the owner, 11 November). */
+  /** In common terms. Each callout's name is a link to its number on the
+   * capture, the way briefings cite code. */
   body: [
     {
       text: "From the overview of a batch, open one of its parts to review it. ",
@@ -177,7 +168,7 @@ export const DESK = {
     { text: "." },
   ] as ReadonlyArray<{ text: string; n?: number }>,
   alt: "A sample capture of the review desk on the part “Index writes retry when the database is busy”: its facts written as four claims, the diff of internal/index/writer.go, and pins in the margin",
-  // The capture is a design sample (the owner's, from the article); today a part's facts are a line count per file.
+  // The capture is a design sample; today a part's facts are a line count per file.
   caption:
     "Sample capture. Today a part's facts are a line count for each file. The linked claims, the review lane labels and groups, and the part names shown here are where the desk is heading.",
   altDark: "The review desk in the dark theme, on the same part",
@@ -361,7 +352,7 @@ export const MATRIX_UNITS: ReadonlyArray<MatrixUnit> = [
     id: "rename",
     q: "le",
     // Agentic review, not static automation: the checks-only lane may be
-    // empty at launch, so no sample shows it working (oss-copy, NEU-148).
+    // empty at launch, so no sample shows it working.
     lane: "agentic-review",
     title: "Rename ShareLink to SharedLink",
     cx: "Low",
@@ -427,7 +418,7 @@ export const MATRIX_UNITS: ReadonlyArray<MatrixUnit> = [
 export const OPEN = {
   // No eyebrow: it would repeat the title.
   title: "Open source",
-  // Round 6.1: no claim about a hosted service or an account (the owner, 11 November).
+  // No claim about a hosted service or an account.
   body: "Neuve is MIT-licensed, and we use Neuve to review Neuve. Today, reviews run on your machine, with the model provider you set up.",
   credits: [
     {
@@ -449,7 +440,7 @@ export const OPEN = {
 };
 
 export const CLOSE = {
-  // The owner's one-liner (round 6).
+  // The owner's one-liner.
   title: "Large code changes never felt so small",
   source: { label: "Read the source", href: REPO_URL },
 };

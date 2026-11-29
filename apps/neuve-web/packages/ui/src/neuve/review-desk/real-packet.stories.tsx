@@ -8,7 +8,7 @@ import { visible } from "@workspace/ui/neuve/story-kit/play"
 import type { ReviewDeskData, ReviewLane } from "@workspace/ui/neuve/types"
 
 /**
- * The review desk on a real review (M5 S3): units of a packet Records holds,
+ * The review desk on a real review: units of a packet Records holds,
  * run through the BFF's projection (the generated real-packet fixture),
  * beside the designed desk in "Screens/Review desk". Explained shows the
  * harness's prose once the fixture is regenerated from a packet that

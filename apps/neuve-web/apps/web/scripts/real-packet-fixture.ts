@@ -45,7 +45,7 @@ const WITH_FEEDBACK = { feedback: true }
 /** The fixture's reader, as the designed fixtures name them. */
 const READER = { id: "reviewer-local", name: "You", initials: "VD" }
 
-/** What feedback answers on, without anyone's answers (M5 S7). */
+/** What feedback answers on, without anyone's answers. */
 const unanswered = (feedback: DeskFeedback): DeskFeedback => {
   const bare = <T extends FeedbackTarget>(target: T): T => {
     const { saved: _saved, ...rest } = target

@@ -2,7 +2,7 @@
  * Review delivery: the motion that isn't the stop-change choreography.
  *
  * Moving between delivery stops is the phased choreography
- * (delivery-choreography.ts, phased-layer.tsx: the canvas r16b model). This
+ * (delivery-choreography.ts, phased-layer.tsx). This
  * file keeps what sits around it:
  *  click   a Source pin's excerpt drops 4px (220ms)
  *  click   "Why" in the agent's review card reveals its rows (rise 6px,

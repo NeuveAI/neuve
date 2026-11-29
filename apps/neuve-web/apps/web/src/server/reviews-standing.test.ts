@@ -681,7 +681,7 @@ test("the batched lineage gives the desk's successor walk the same answers as it
 })
 
 test("a cycle's address reads that one review from Records, and its desk opens on its first human-required unit that waits", async () => {
-  // Why (NEU-434): the route tests fake this load; this runs it on a real store in a real repository.
+  // Why: the route tests fake this load; this runs it on a real store in a real repository.
   const repo = mkdtempSync(join(tmpdir(), "reviews-cycle-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
@@ -722,9 +722,8 @@ test("a cycle's address reads that one review from Records, and its desk opens o
 })
 
 test("a clear empties both lists and offers Undo only while the list shown is empty; a newer review offers Clear again", async () => {
-  // Why (22 November 2026, NEU-463): before this fix the page kept offering only Undo after a clear,
-  // even once a newer review was listed, so clearing again took two presses (Undo, then Clear).
-  // The owner then decided one clear applies to both lists, All included (it had no Clear).
+  // Why: once a newer review is listed after a clear, the page offers Clear again rather than only
+  // Undo, so clearing again takes one press. One clear applies to both lists, All included.
   const repo = mkdtempSync(join(tmpdir(), "reviews-cleared-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
@@ -792,10 +791,9 @@ test("a clear empties both lists and offers Undo only while the list shown is em
 })
 
 test("past the newest 200 reviews, a cleared All counts and pages every review after the clear, and a review's own address counts what of it waits", async () => {
-  // Why (22 November 2026, the owner's requested changes): All after a clear read only the newest
-  // 200 reviews, so its count stopped at 200 and older reviews run after the clear could not be
-  // reached; and a review's own address past those 200 said nothing of it waits while its units
-  // did. Reproducing needs more than 200 reviews, so this seeds a real store.
+  // Why: All after a clear must count and reach every review run after it, past the newest 200, and
+  // a review's own address past those 200 must say what of it waits. Reproducing needs more than
+  // 200 reviews, so this seeds a real store.
   const repo = mkdtempSync(join(tmpdir(), "reviews-window-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
@@ -867,7 +865,7 @@ test("past the newest 200 reviews, a cleared All counts and pages every review a
 })
 
 test("the list counts a rebased review once, even beside a review whose commits the repository no longer holds", async () => {
-  // Why (NEU-433, final review): one unreadable range must not cost the rebase rule its answers,
+  // Why: one unreadable range must not cost the rebase rule its answers,
   // or a pull request reviewed before and after a rebase waits twice.
   const repo = mkdtempSync(join(tmpdir(), "reviews-rebased-"))
   const before = process.env[REPOSITORY_VARIABLE]

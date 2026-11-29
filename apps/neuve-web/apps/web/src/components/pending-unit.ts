@@ -13,7 +13,7 @@ export function deskUnitFromPath(pathname: string): string | null {
 
 /**
  * The unit the router is navigating to while a navigation is pending, else
- * null (round 3, item 10; review F3). The router owns the pending location,
+ * null. The router owns the pending location,
  * so Back, Forward and superseded navigations settle the desk's switching
  * state the moment they resolve.
  */

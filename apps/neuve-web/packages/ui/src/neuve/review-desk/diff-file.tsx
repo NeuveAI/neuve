@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────
- * ANIMATION STORYBOARD — File header, owned ranges, landing (round 3)
+ * ANIMATION STORYBOARD — File header, owned ranges, landing
  *
  * Sticky header (Sticky.dc.html, merged variant):
  *  scroll  header sticks at the top of the desk's scroller (native sticky)
@@ -210,7 +210,7 @@ const COPIED_MS = 1200
  * @starting-style), so the path keeps the room; the header's height never
  * changes, so scroll anchoring cannot oscillate.
  *
- * The file name wins (round 3.1, D2). The directory gives way first; then,
+ * The file name wins. The directory gives way first; then,
  * only as far as the basename needs the room (measured, see fitHeader), the
  * header sheds in order: 1 the stuck controls, 2 "Owned ranges / Whole
  * file" → "Owned / Whole", 3 Viewed keeps only its box, 4 the +/− counts
@@ -491,7 +491,7 @@ export function DiffFileCard({
     [layout, whole, gapExpansion]
   )
   const split = diffLayout === "split"
-  // The unit's separate changes in this file (10.109): a row above each.
+  // The unit's separate changes in this file: a row above each.
   const sections = view?.sections ?? []
   const sectionTarget = React.useMemo(
     () => ({
@@ -598,7 +598,6 @@ export function DiffFileCard({
       })
     }
     if (composerSlot) {
-      // The composer sits on the selection's first line.
       list.push({
         id: COMPOSER_ID,
         side: composerSlot.range.side,
@@ -606,7 +605,6 @@ export function DiffFileCard({
       })
     }
     if (!composing && selected) {
-      // The commit chip sits on the selection's last line.
       list.push({
         id: SELECTION_ID,
         side: selected.endSide ?? selected.side,
@@ -650,8 +648,8 @@ export function DiffFileCard({
     ? undefined
     : hintGroup && !isolating
       ? { range: linesOfGroup(hintGroup), tone: "hint" }
-      : // A phrase or chip lights its lines even while a card is open
-        // (round 5b); the open tint returns when it is left.
+      : // A phrase or chip lights its lines even while a card is open; the
+        // open tint returns when it is left.
         litLines
         ? {
             range: litLines.range,
@@ -662,7 +660,7 @@ export function DiffFileCard({
           ? { range: markerLines(openEntry.anchor), tone: "strong" }
           : undefined
 
-  // Round 5c: an engaged pin always shows its lines, whichever entry point
+  // An engaged pin always shows its lines, whichever entry point
   // engaged it: its card is open, or its line's list is pinned open. They
   // keep the hover tint with an outline (and the stronger number cells)
   // until the card or list closes, under any pointed-at range.
@@ -1029,14 +1027,12 @@ export function DiffFileCard({
 /** Exposed for stories: the range key a parked draft is stored under. */
 export { rangeKey }
 
-/* ── Landing, current file, registry ──────────────────── */
-
 /**
- * The card's side of the round 3 contract (landing.ts): registers the file,
+ * The card's side of the landing contract (landing.ts): registers the file,
  * reports it as current while it sits under the top of the scroller, and
- * consumes landings aimed at it — unfolding the file, opening the gap row
- * that holds the lines, scrolling them below the sticky header
- * (the surface) and tinting them once.
+ * consumes landings aimed at it. A landing unfolds the file, opens the gap
+ * row that holds the lines, scrolls them below the sticky header (the
+ * surface) and tints them once.
  */
 function useLanding({
   view,
@@ -1176,8 +1172,6 @@ function useLanding({
   return { cardRef, landing: tint, onLanded }
 }
 
-/* ── File header ──────────────────────────────────────── */
-
 function FileHeader({
   file,
   fileKeyValue,
@@ -1203,11 +1197,9 @@ function FileHeader({
   const reduce = useReducedMotion()
   const { dir, base } = splitPath(file.path)
 
-  // The IntersectionObserver fallback for scroll-state queries
-  // (modern-web-guidance): only where the query is unsupported.
   // A ref callback owns the observers (no effect): the content-aware shed
   // order, and the IntersectionObserver fallback for scroll-state queries
-  // (modern-web-guidance) only where the query is unsupported.
+  // only where the query is unsupported.
   const stuckRef = React.useCallback((el: HTMLDivElement | null) => {
     if (!el) return
     const path = el.querySelector<HTMLElement>("[data-path]")
@@ -1456,8 +1448,6 @@ function StuckLayoutControls() {
     </span>
   )
 }
-
-/* ── Owned ranges: gap rows and sibling rows ──────────── */
 
 /** Frames to wait for the renderer to paint a gap's revealed lines. */
 const REVEAL_FRAMES = 30
@@ -1719,7 +1709,6 @@ function OwnerPin({ run }: { run: RangedRun }) {
   // Removed lines read "L−340–342", as everywhere else.
   const lines = rangeLabel(run.label)
   const name = owner?.title ?? "another unit"
-  // The glyph shows the owner's lane; its name says it in full.
   const owned = `${lines} owned by ${name}${owner?.lane ? `, ${LANE_NAME[owner.lane]}` : ""}`
   const content = (
     <>

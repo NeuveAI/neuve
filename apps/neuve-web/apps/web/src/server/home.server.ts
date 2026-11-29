@@ -28,7 +28,7 @@ import type { UnitStanding } from "./reviews.server"
  * The home page's load (`/`): the Reviews load's page of reviews, newest run
  * first, with each batch as a reader picks one: its batch digest, its units
  * by lane, what waits on the reader and the unit its desk opens on. What
- * waits counts as the Reviews load counts it (14.33): a human-required unit
+ * waits counts as the Reviews load counts it: a human-required unit
  * until a person decides it, a human-suggested one until anyone does, and
  * nothing a newer review took over.
  *
@@ -180,7 +180,7 @@ export async function homeLoad(options: {
 
 /**
  * "Clear" on the default list, or its undo (`restore`), as the person git
- * names in the repository (ID1), through `HumanCommands.clearReviewList`.
+ * names in the repository, through `HumanCommands.clearReviewList`.
  */
 export async function clearList(restore: boolean): Promise<void> {
   const person = await gitPerson()

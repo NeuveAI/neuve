@@ -1,8 +1,8 @@
 /**
- * A request for changes rests on a comment saying what to change (10.69).
- * The dock sends one only when it has words, or an attached comment marker
- * on a human-required unit; the live desk's empty `defaultAttachment` is no
- * marker (review F4). The same rule disables Send and stops ⌘↵ handing
+ * A request for changes rests on a comment saying what to change. The dock
+ * sends one only when it has words, or an attached comment marker on a
+ * human-required unit; the live desk's empty `defaultAttachment` is no
+ * marker. The same rule disables Send and stops ⌘↵ handing
  * focus on, so a request that can't be sent stays open.
  */
 import { expect, test } from "bun:test"

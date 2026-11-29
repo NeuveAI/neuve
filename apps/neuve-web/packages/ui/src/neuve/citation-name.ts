@@ -1,7 +1,7 @@
 import type { LineRange, MarkerTone } from "@workspace/ui/neuve/types"
 
 /**
- * A citation chip's name (round 5, round-5.md): in the briefing the chip
+ * A citation chip's name: in the briefing the chip
  * shows only its kind icon, so its accessible name and its tooltip say the
  * kind and the target, "Source, lines 29–36". The target is the lines the
  * chip lands on, or the source's title when the chip only opens its sheet

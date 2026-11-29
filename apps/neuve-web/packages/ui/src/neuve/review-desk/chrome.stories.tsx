@@ -68,7 +68,7 @@ export const HeaderSeveralBatches: Story = {
   },
 }
 
-/** Live (round 3): "● Live" follows the commit chip; no status strip. */
+/** Live: "● Live" follows the commit chip; no status strip. */
 export const HeaderLive: Story = {
   decorators: [withReviewDeskState()],
   render: (args) => <HeaderFrame data={args.data} status={{ kind: "live" }} />,
@@ -342,7 +342,7 @@ function withLanding(current: string | null, viewed: string[]): Decorator {
 }
 
 /**
- * Files tab (round 3, item 4): the file under the sticky header is current
+ * Files tab: the file under the sticky header is current
  * (tone shift + aria-current), viewed files show a check and step back,
  * each row shows +/− counts. A row lands its file in the diff.
  */
@@ -362,7 +362,7 @@ export const RailFilesTab: Story = {
 }
 
 /**
- * Unit switch (round 3, item 10): the clicked row selects at once and shows
+ * Unit switch: the clicked row selects at once and shows
  * a spinner in place of its glyph; aria-current stays on the page until the
  * next unit arrives.
  */
@@ -432,8 +432,8 @@ function inside(inner: Element, outer: Element) {
 }
 
 /**
- * Height containment (the owner's 43-unit review, 23 October), at the
- * owner's size: a 1000px window, so a 920px rail under the header. Human-suggested
+ * Height containment in a 1000px window, so a 920px rail under the
+ * header. Human-suggested
  * holds 43 units the review could not assess; the projection names each by
  * its file and owned lines, with the folder quiet below (the full title is
  * its name and tooltip). Expanded, the group shares the rail's height and

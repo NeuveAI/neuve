@@ -1,6 +1,6 @@
 // Why: the agent's review card shows the agent's summary, its prose before the proof line of its
-// disposition note. A redesigned approval's note is only a proof line ("Proof: …"), and the desk
-// printed that whole line as the summary. An older note puts its proof under the prose as
+// disposition note. A redesigned approval's note is only a proof line ("Proof: …"), which must
+// not show as the summary. An older note puts its proof under the prose as
 // "Proof (10.83): …". Both forms must leave the prose, and a note that opens with its proof line
 // must give no summary at all.
 import { describe, expect, test } from "bun:test"

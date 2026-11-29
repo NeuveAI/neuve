@@ -203,7 +203,7 @@ async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLan
 
 /** Removes every lane the host made, each saved first when it holds work, as archive and delete both do. */
 async function disposeLanes(record: catalog.Listing): Promise<string[]> {
-	// A host without a lanes folder once made fork lanes inside the channel's own folder.
+	// Without a lanes folder, any fork lanes lie inside the channel's own folder.
 	const folder = catalog.paths(record.id).lanes ?? join(catalog.dir(record.id), "lanes");
 	const kept: string[] = [];
 	const retained = (path: string, error: unknown) => {
@@ -275,7 +275,7 @@ async function snapshotLane(project: string, path: string, branch: string): Prom
 		await run(path, ["add", "-A"], [], index);
 		const tree = await run(path, ["write-tree"], [], index);
 		// A nested repository or submodule is only a pointer in a commit; its own files and history
-		// would be lost, so such a lane is kept for Git's own removal check, as before.
+		// would be lost, so such a lane is kept for Git's own removal check.
 		for (const treeish of [tree, "HEAD"]) {
 			if (/^160000 /m.test(await run(path, ["ls-tree", "-r", treeish]))) throw new Error("The lane holds a nested repository, so it was kept");
 		}

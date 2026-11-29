@@ -58,8 +58,7 @@ function blocksOf(content: HTMLElement): Array<Array<HTMLElement>> {
   return blocks
 }
 
-/* ─── Opacity and rise on motion values (motion's JS clock) ───────────── */
-
+/** An element's opacity and rise as motion values (motion's JS clock). */
 interface Values {
   opacity: MotionValue<number>
   y: MotionValue<number>
@@ -124,8 +123,6 @@ function fadeTo(
     finished: Promise.all(runs.map((run) => run.finished)),
   }
 }
-
-/* ─── The morph: one size change for the whole stack, per change ──────── */
 
 /** The stack as it looked when a morph was asked for (visual, px). */
 interface StackShape {
@@ -737,7 +734,7 @@ function MorphingStack({
           element.style.borderRadius = `${radius}px / ${radius / scale}px`
         // No clip: a clip on the stack (overflow or clip-path) makes the
         // diff's visibility-driven rendering swap to its skeleton on
-        // alternate frames (review r5-jig-1, F2). Nothing needs one: what
+        // alternate frames. Nothing needs one: what
         // arrives is unseen until 75%, and what leaves fades in place.
         parts.forEach((child, index) => {
           const end = target.tops[index] ?? now.tops[index]!

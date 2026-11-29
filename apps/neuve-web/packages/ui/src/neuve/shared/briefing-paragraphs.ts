@@ -8,8 +8,8 @@ import type { BriefingSegment } from "@workspace/ui/neuve/types"
  *
  * - A briefing with phrase links breaks paragraphs only at blank lines in
  *   its text.
- * - A briefing without phrases keeps its earlier shape: each text segment
- *   starts a paragraph, and the chips after it stay at its end.
+ * - In a briefing without phrases each text segment starts a paragraph, and
+ *   the chips after it stay at its end.
  *
  * Empty paragraphs are dropped.
  */

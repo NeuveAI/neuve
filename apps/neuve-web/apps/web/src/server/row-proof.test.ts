@@ -1,4 +1,4 @@
-// Why: a Guided row can be met only with recorded proof (11.1, 11.16). The readers lane marks a
+// Why: a Guided row can be met only with recorded proof. The readers lane marks a
 // row whose file has no proof record (`proofState: "missing"`) and writes the agent's reading of
 // the changed code against it, on Records' loose row. The projection is the one place that carries
 // them to the desk, and the desk derives neither: if the mark is lost, every such row reads as an

@@ -1,6 +1,6 @@
-// NEUVE FORK: keyboard line selection against a controlled host (NOTICE.md,
-// item 5): the extension anchor survives the host's normalised echo, and
-// focus survives a re-render that replaces the rows.
+// NEUVE FORK: keyboard line selection against a controlled host (NOTICE.md):
+// the extension anchor survives the host's normalised echo, and focus
+// survives a re-render that replaces the rows.
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { disposeHighlighter, FileDiff, parseDiffFromFile } from '../src';

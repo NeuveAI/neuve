@@ -18,9 +18,9 @@ import {
 } from "@workspace/ui/neuve/story-kit/play"
 
 /**
- * Checkpoints (10.110, 11.16): each sits beside the line's reference pin
- * with its proof state; the briefing names only those no line meets
- * (11.17), since they have no pin (the owner's markup of 25 October). Real
+ * Checkpoints: each sits beside the line's reference pin with its proof
+ * state; the briefing names only those no line meets, since they have no
+ * pin. Real
  * units of the packet with the checkpoints Records holds for them
  * (checkpoint.fixtures.ts); "Every state" restates them, as the review
  * recorded only Missing.

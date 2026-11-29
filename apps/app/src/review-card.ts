@@ -40,7 +40,7 @@ const STATUS = "neuve_review_status";
 const OUTCOME = "neuve_review_outcome";
 const NO_APPROVAL = "Completing a review does not approve the change.";
 
-// The Review tab's entry routes (contract section 7): a cycle's batch overview and its review
+// The Review tab's entry routes: a cycle's batch overview and its review
 // desk, under the project's SHA-256 key. The same rule as the Review tab's `reviewPath`.
 const ENTRY = /^\/review\/[0-9a-f]{64}\/cycles\/[0-9A-HJKMNP-TV-Z]{26}(?:\/desk)?$/;
 

@@ -149,8 +149,6 @@ export const AvatarsDark: Story = {
   globals: { theme: "dark" },
 }
 
-/* ── Review marks ──────────────────────────────────────── */
-
 function Marks() {
   return (
     <div className="flex flex-col items-start gap-4">
@@ -334,8 +332,6 @@ export const CommentNextToReview: Story = {
     ).toBe(1)
   },
 }
-
-/* ── Comment pins: state around the avatar ─────────────── */
 
 const PIN_STATES: Array<AgentPinState> = [
   "rest",

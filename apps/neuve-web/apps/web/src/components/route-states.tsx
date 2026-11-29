@@ -39,7 +39,7 @@ function isUnknownUnit(data: unknown): data is UnknownUnitData {
   )
 }
 
-/** A unit id that is not in this revision: empty state (b). */
+/** A unit id that is not in this revision: its empty state. */
 export function UnitNotFound({ data }: { data?: unknown }) {
   if (isUnknownUnit(data)) {
     return <UnknownUnitEmpty unitId={data.unitId} batch={data.batch} />

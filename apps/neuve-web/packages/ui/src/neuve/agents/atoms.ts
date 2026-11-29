@@ -12,8 +12,8 @@ import type {
  *
  * Neuve owns roles, scopes and routing; the ACP connection carries none of
  * them. Connect picks a harness from the server-side registry by id — the
- * browser never supplies a command. There are no real ACP calls yet: the
- * connector is injectable and the default one is a local mock.
+ * browser never supplies a command. The connector is injectable; the default
+ * one is a local mock.
  *
  *   disconnected ── Connect (pick a configured agent) ──▶ connecting ──▶ connected
  *   connected ── Disconnect (warns: context lost, thread history stays) ──▶ disconnected

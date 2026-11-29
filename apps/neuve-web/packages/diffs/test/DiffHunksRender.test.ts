@@ -399,8 +399,8 @@ describe('DiffHunksRenderer', () => {
     expect(html).toContain('More unchanged context may be available');
     expect(html).toContain(`data-expand-index="${diff.hunks.length}"`);
     expect(html).not.toContain('0 unmodified lines');
-    // NEUVE FORK: the separator says "unchanged" (NOTICE.md item 4), so the
-    // upstream negative check above can no longer fail; this one can.
+    // NEUVE FORK: the separator says "unchanged" (NOTICE.md), so the upstream
+    // negative check above cannot fail; this one can.
     expect(html).not.toContain('0 unchanged lines');
   });
 

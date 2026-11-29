@@ -27,7 +27,7 @@ export interface PageEvent extends LiveMark {
 }
 
 /**
- * Records' mark as the pages are loaded (M5 LV1): the root route reads it
+ * Records' mark as the pages are loaded: the root route reads it
  * before every page loader, so the app reloads exactly when the event
  * stream's mark moves past it.
  */

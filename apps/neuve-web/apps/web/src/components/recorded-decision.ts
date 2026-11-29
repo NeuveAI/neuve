@@ -6,7 +6,7 @@ import type { ReviewDeskLoad } from "@workspace/ui/neuve/types"
  * decided, with Undo retracting it. Nothing else is restored: a comment is
  * not a decision and Records cannot withdraw it, so a unit whose only
  * recorded item is the reader's comment opens with the dock at rest, ready
- * for another (decision 10.102).
+ * for another.
  */
 export function recordedDecision(load: ReviewDeskLoad) {
   if (load.status !== "ready") return {}

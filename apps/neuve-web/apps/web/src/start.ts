@@ -1,8 +1,8 @@
 import { createCsrfMiddleware, createStart } from "@tanstack/react-start"
 
 /**
- * Writes only from the desk's own page (M5 ID2). The BFF listens on loopback
- * with no sign-in (6.6), and its server functions record a person's
+ * Writes only from the desk's own page. The BFF listens on loopback
+ * with no sign-in, and its server functions record a person's
  * dispositions and comments, so every server function call must come from a
  * page on this origin: `Sec-Fetch-Site: same-origin`, or, from a client that
  * sends no fetch metadata, an `Origin` (then a `Referer`) equal to the

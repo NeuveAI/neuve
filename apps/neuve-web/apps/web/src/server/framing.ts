@@ -1,7 +1,7 @@
 /**
  * Who may frame the review app: only a page of its own origin. On its own
  * address that is nothing else; under Ace, whose host serves the app from
- * Ace's origin, it is Ace's Review tab (decision 12.16), and the host sets
+ * Ace's origin, it is Ace's Review tab, and the host sets
  * the same two headers on what it forwards. Without them any site could
  * frame the standalone app (and pick its thin embedded layout with
  * `?embedded=1`).

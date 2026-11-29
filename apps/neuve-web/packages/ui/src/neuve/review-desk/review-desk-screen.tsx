@@ -167,7 +167,7 @@ export interface ReviewDeskScreenProps {
   historyLoader?: UnitHistoryLoader
   /**
    * The unit the host router is navigating to (null when no navigation is
-   * pending). The switching state is derived from it (review N1). Omitted by
+   * pending). The switching state is derived from it. Omitted by
    * hosts without a router (stories): the rail's click then drives it.
    */
   pendingUnitId?: string | null
@@ -177,7 +177,7 @@ export interface ReviewDeskScreenProps {
    */
   initialDeliveryStop?: DeliveryStop
   /**
-   * Records the reader's feedback (10.100). With the data's `feedback`, the
+   * Records the reader's feedback. With the data's `feedback`, the
    * controls show once the feedback setting is on.
    */
   feedbackSink?: FeedbackSink
@@ -246,7 +246,7 @@ function useDeskShortcuts(
           event.preventDefault()
           // The open composer's kind decides what ⌘↵ sends, as its own
           // button does: an agentic unit's composer is a request for
-          // changes or a comment (13.25).
+          // changes or a comment.
           if (
             lane === "human-required" ||
             lane === "human-suggested" ||
@@ -294,9 +294,9 @@ function useThreadEvents(source: ThreadEventSource | undefined) {
 
 /**
  * What a press closes the expanded layer for and then reaches, in one step:
- * a briefing phrase or citation chip (round 5b), the title's delivery
- * glyph, which then opens its dial (round 6), the dock's delivery glyph
- * (round 7), and the dock's controls (its steps).
+ * a briefing phrase or citation chip, the title's delivery glyph, which
+ * then opens its dial, the dock's delivery glyph, and the dock's controls
+ * (its steps).
  */
 const PASS_THROUGH =
   "[data-briefing-link], [data-delivery-trigger], [data-delivery-dock-trigger], [data-dock-step]"
@@ -315,10 +315,10 @@ const INSIDE_EXPANDED = [
  * The one expanded layer (an L2 card or the comment composer) closes on a
  * press outside it. A document-level listener, not a click catcher over the
  * desk, so hover keeps working underneath: phrases and chips light their
- * lines while a card is open (round 5b).
+ * lines while a card is open.
  *
  * - A press on a briefing phrase or citation chip closes the layer and the
- *   reference follows on its own click, in one step (round 5b, option B);
+ *   reference follows on its own click, in one step;
  *   so does a press on the title's delivery glyph, which opens its dial.
  * - Any other outside press only closes it: the press and its click never
  *   reach what is underneath.
@@ -658,8 +658,8 @@ export function nextUndecidedUnitId(data: ReviewDeskData) {
 }
 
 /**
- * "N/M viewed": the toolbar's only meta (round 6 trimmed the unit's stats
- * and the "Split from 980px" hint; the Split segment says why it's off).
+ * "N/M viewed": the toolbar's only meta. The Split segment says why it is
+ * off.
  */
 function ViewedCount({ data }: { data: ReviewDeskData }) {
   const viewed = useViewedFiles()
@@ -788,7 +788,7 @@ function ReviewDesk({
       )
     else if (store.get(dockAtom) !== "composing") store.set(dockAtom, "rest")
   }, [store, data.unit, data.currentDecision, responsibilityKey])
-  // Review delivery (round 4): only units whose data carries a payload.
+  // Review delivery: only units whose data carries a payload.
   const delivery = useDeliveryStop(data.unit.id, data.delivery)
   const stage = delivery?.stage ?? STAGE.briefed
   const guided = delivery !== null && stage === STAGE.guided
@@ -1098,7 +1098,7 @@ export function ReviewDeskScreen({
   return (
     <Provider>
       <MotionConfig reducedMotion="user">
-        {/* Feedback (10.100): what each control answers on, and its sink. */}
+        {/* Feedback: what each control answers on, and its sink. */}
         <DeskFeedbackContext.Provider value={props.data.feedback}>
           <FeedbackSinkContext.Provider value={feedbackSink}>
             <ReviewDesk {...props} />

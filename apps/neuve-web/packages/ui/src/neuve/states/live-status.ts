@@ -3,7 +3,7 @@ import { atom } from "jotai"
 import type { LiveStatus } from "@workspace/ui/neuve/shared/app-header"
 
 /*
- * Web events (M5 LV1). The BFF sends one mark per change over a server-sent
+ * Web events. The BFF sends one mark per change over a server-sent
  * event stream; the app compares it with the mark its pages were loaded at
  * and reloads them when the two differ. The header's live indicator reads
  * the stream's status.

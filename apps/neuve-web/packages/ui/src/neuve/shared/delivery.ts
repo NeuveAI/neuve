@@ -12,29 +12,26 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /**
- * Round 4 cross-component contract: review delivery.
+ * Review delivery, the contract the settings page and the desk share.
  *
  * One dial with four stops sets how much a review explains before anyone
  * reads the code. The cited facts never change between stops; higher stops add
  * layers, and Guided trades the diff for the ticket's "Done when" items,
  * ending in the harness's suggested disposition (a "suggested review" in UI
- * copy; user-facing naming per round-4.md).
+ * copy).
  *
- * Written once by the supervisor so the settings page and the desk can be
- * built in parallel. Owners:
+ * Owners:
  *
  *   deliverySettingsAtom      written by the settings page; read by the desk
- *                             (mock only until the backend carries settings)
  *   unitDeliveryOverrideAtom  written by the desk dial for one unit; never
  *                             persisted and never recorded in review history
- *   DeliveryPayload           carried by ReviewDeskData.delivery (fixtures
- *                             today; the harness later)
+ *   DeliveryPayload           carried by ReviewDeskData.delivery
  *
  * Neuve never infers a reader's skill: the stop comes only from the workspace
  * setting, refined by language, or from the reader moving the dial.
  *
  * Design source: Delivery, DeliverySettings and DeliveryRules boards in the
- * canvas (round 4); written spec in design/neuve-web/changes/round-4.md.
+ * canvas.
  */
 
 export const DELIVERY_STOPS = [
@@ -94,8 +91,8 @@ export const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
 }
 
 /**
- * Mock workspace setting. Browser storage until settings exist in the
- * backend; server rendering sees the default and the client then reads storage.
+ * The workspace setting, kept in browser storage. Server rendering sees the
+ * default and the client then reads storage.
  */
 export const DELIVERY_SETTINGS_STORAGE_KEY = "neuve.review-delivery.v1"
 
@@ -166,7 +163,7 @@ export function useDeliverySettingsAtom(): DeliverySettingsAtom {
 
 /**
  * The current setting, read through useSyncExternalStore. jotai 3's
- * useAtomValue no longer re-renders after subscribing, so it misses the value
+ * useAtomValue does not re-render after subscribing, so it misses the value
  * atomWithStorage (getOnInit false) loads on mount; read settings with this.
  */
 export function useDeliverySettings(): DeliverySettings {
@@ -190,9 +187,9 @@ export function resolveDeliveryStop(
 
 /**
  * The stops a payload offers. A payload without `stops` (one built by hand:
- * fixtures, the canvas, stories) offers all four, as every payload did
- * before the field: only the projection knows what a unit's content holds,
- * so only a payload that says so can take a stop away.
+ * fixtures, the canvas, stories) offers all four: only the projection knows
+ * what a unit's content holds, so only a payload that says so can take a
+ * stop away.
  */
 export function offeredStops(
   payload: Pick<DeliveryPayload, "stops">
@@ -215,8 +212,6 @@ export function clampDeliveryStop(
   }
   return "facts"
 }
-
-/* ── Desk payload ─────────────────────────────────────────────────────── */
 
 /** A box in the before/after flow; `range` lands on the symbol. */
 export interface DeliveryFlowNode {
@@ -271,7 +266,7 @@ export interface DeliveryEvidence {
 }
 
 /**
- * A checkpoint as Guided shows it (11.23): its number, requirement, proof
+ * A checkpoint as Guided shows it: its number, requirement, proof
  * state and Records' note pass through, with whether Records counts it
  * unmet (Missing, Out of date or Conflicting), so the desk derives nothing.
  */
@@ -279,7 +274,7 @@ export interface DeliveryCheckpoint extends Checkpoint {
   unmet: boolean
   /**
    * The first owned lines it is anchored to, as a pin that opens them.
-   * Absent when it is anchored to its unit as a whole (11.17).
+   * Absent when it is anchored to its unit as a whole.
    */
   lines?: DeliveryEvidence
 }
@@ -293,7 +288,7 @@ export interface DeliveryCriterion {
   evidence: Array<DeliveryEvidence>
   /**
    * "missing" when the item's file has no proof record (no test run or
-   * static check is recorded, 11.1, 11.16). The status above stays the
+   * static check is recorded). The status above stays the
    * review's answer. Absent when proof is recorded, or on older rows.
    */
   proofState?: "missing"
@@ -305,7 +300,7 @@ export interface DeliveryCriterion {
   reading?: { text: string; cites: Array<DeliveryEvidence> }
   /**
    * The unit's checkpoints whose requirement rests on this item (its
-   * basis), in their order (11.23). The agent's word above never changes
+   * basis), in their order. The agent's word above never changes
    * with their states: a checkpoint is not a verdict.
    */
   checkpoints?: Array<DeliveryCheckpoint>
@@ -353,14 +348,14 @@ export interface DeliveryPayload {
   /** Explained only. */
   terms?: Array<DeliveryTerm>
   /**
-   * Explained as the harness writes it (10.60): before and after paragraphs
+   * Explained as the harness writes it: before and after paragraphs
    * and up to three terms, shown as written in the flow card.
    */
   explained?: ExplainedText
   /**
    * Guided only. Never absent at Guided: the harness falls back from the
    * ticket's "Done when" to its scope, then to a scope it gathers from code and
-   * history (round-4.md, "Scope is always gathered").
+   * history.
    */
   check?: {
     /**
@@ -381,10 +376,10 @@ export interface DeliveryPayload {
     criteria: Array<DeliveryCriterion>
     /**
      * The unit's checkpoints that rest on no item above: implied by the
-     * change, or with a basis that names no row (11.23).
+     * change, or with a basis that names no row.
      */
     checkpoints?: Array<DeliveryCheckpoint>
-    /** Human-required units only (round-4.md, "Guided per lane"). */
+    /** Human-required units only. */
     suggestion?: DeliverySuggestion
   }
 }

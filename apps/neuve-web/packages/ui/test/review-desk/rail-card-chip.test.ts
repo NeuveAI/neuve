@@ -1,9 +1,8 @@
 /**
- * Why (NEU-445): a rail card drew its disposition tag only while it was the
- * open one, so the rail hid which units were decided. A card now shows the
- * disposition standing on its unit, open or not, in the same word: the open
- * card's dock opens on that disposition (`decidedDock`), and only what the
- * dock alone knows stays on the open card.
+ * A rail card shows the disposition standing on its unit, open or not, so
+ * the rail shows which units are decided. It says the same word either way:
+ * the open card's dock opens on that disposition (`decidedDock`), and only
+ * what the dock alone knows stays on the open card.
  */
 import { describe, expect, test } from "bun:test"
 
@@ -51,8 +50,8 @@ describe("railCardChip", () => {
   })
 
   test("the open card's conflict comes before another person's standing decision", () => {
-    // Why: the dock is at rest (another person decided), and the conflict
-    // the open card showed before every card had a tag must still win.
+    // The dock is at rest (another person decided), and the open card's
+    // conflict still wins over the standing disposition.
     expect(
       word(
         railCardChip(

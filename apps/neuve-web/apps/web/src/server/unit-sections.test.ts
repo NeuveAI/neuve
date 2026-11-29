@@ -1,4 +1,4 @@
-// Why (10.109): the desk marks a unit's separate changes from its sections. The projection gives a
+// Why: the desk marks a unit's separate changes from its sections. The projection gives a
 // file the sections with the lines each owns there, in the order Records keeps; one section is the
 // unit itself and a unit assembled before sections has none, so neither may mark anything, and a
 // section's non-text range can't be drawn as lines, so it never reaches the diff.

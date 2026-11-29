@@ -117,8 +117,8 @@ export function LaneCountsInline({ lanes }: { lanes: ReviewSummary["lanes"] }) {
 const SQUARES = 8
 
 /**
- * A square per human-required or human-suggested unit the review asks about
- * (10.127): waiting ones carry their lane's glyph on its tint, decided ones
+ * A square per human-required or human-suggested unit the review asks
+ * about: waiting ones carry their lane's glyph on its tint, decided ones
  * the standing verdict, the agent's included on human-suggested work.
  * One row at most, so a review of a hundred units keeps the row's height.
  */

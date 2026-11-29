@@ -11,7 +11,8 @@ const agent = schema.nodes.mention.create({ name: "reviewer", id: "3" });
 const person = schema.nodes.mention.create({ name: "vivienne" });
 
 // Why: the channel and the timeline read a mention only after a space or a line's start. Text typed
-// right before a chip was sent glued to it ("ask@reviewer"), so the posted message showed no mention.
+// right before a chip must not be sent glued to it ("ask@reviewer"), or the posted message shows no
+// mention.
 test("a mention after text is sent apart from it, an agent's and a person's alike", () => {
 	expect(line(words("ask"), agent, words(" to hold it"))).toBe("ask @reviewer to hold it");
 	expect(line(words("thanks"), person)).toBe("thanks @vivienne");

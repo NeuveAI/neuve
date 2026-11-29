@@ -311,7 +311,7 @@ export const AgentRequestedChanges: Story = {
         "href",
         expect.stringContaining(unit.id)
       )
-      // Still in its lane, as before: closed by default, shown once opened.
+      // Still in its lane: closed by default, shown once opened.
       const row = canvas.getByRole("link", { name: unit.title })
       await expect(row).not.toBeVisible()
       await userEvent.click(
@@ -598,8 +598,10 @@ export const SeveralBatchesPhone: Story = {
   },
 }
 
-/* ── Real review lanes (NEU-148): one review of acme/docs-app in three
- * batches, the first published (fixtures/lanes-overview.fixtures.ts). ── */
+/*
+ * Real review lanes: one review of acme/docs-app in three batches, the
+ * first published (fixtures/lanes-overview.fixtures.ts).
+ */
 
 /** The lane bar's legend item for a lane. */
 const legendItem = (canvas: ReturnType<typeof within>, name: string) =>
@@ -1068,8 +1070,6 @@ export const ExpiryLimitationsWithoutDigest: Story = {
   },
 }
 
-/* ── Your earlier decision carried ───────────────────────── */
-
 /**
  * Your approval of "Admins can extend an expired link" carried from the
  * branch's earlier review (its changes are all unchanged): two units need
@@ -1171,8 +1171,6 @@ export const ExpiryLockfileNotReadDark: Story = {
   ...ExpiryLockfileNotRead,
   globals: { theme: "dark" },
 }
-
-/* ── A newer review replaced this one under the reader ───── */
 
 /** Whether the newer review has landed (story chrome only). */
 const replacedAtom = atom(false)

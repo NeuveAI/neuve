@@ -1,5 +1,5 @@
-// Why (10.102): Records cannot withdraw a comment, so a comment must never come back on reload as a
-// decided dock with an Undo that does nothing; that dock also blocked adding another whole-unit
+// Why: Records cannot withdraw a comment, so a comment must never come back on reload as a
+// decided dock with an Undo that does nothing, which would also block adding another whole-unit
 // comment. Only the reader's current disposition reopens the dock decided.
 import { expect, test } from "bun:test"
 import { realPacketDeskFixtures } from "@workspace/ui/fixtures/real-packet.fixtures"

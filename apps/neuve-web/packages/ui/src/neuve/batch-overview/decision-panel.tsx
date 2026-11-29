@@ -79,7 +79,7 @@ export function isSettled(data: BatchOverviewData) {
 /**
  * The units an agent requested changes on that no person has decided, when
  * nothing waits on you: the panel names them instead of an outcome. Empty
- * while units wait on you; the panel is as before then.
+ * while units wait on you.
  */
 export function agentChangesShown(
   data: BatchOverviewData

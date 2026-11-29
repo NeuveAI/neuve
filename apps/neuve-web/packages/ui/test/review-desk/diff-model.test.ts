@@ -1,6 +1,5 @@
 /**
- * Owned ranges (round 3 item 5): buildRangedView invariants, ported from the
- * independent review's probe. Every changed line of the original stays in
+ * Owned ranges: buildRangedView invariants. Every changed line of the original stays in
  * the ranged diff exactly once with its owner, and with every gap expanded
  * the ranged diff reproduces both files line for line.
  *
@@ -8,7 +7,7 @@
  * model alone decides which lines a gap row stands for. At every opening
  * step, the lines the renderer draws and the lines the gap rows name must
  * cover the new file exactly once, so the line numbers read on across each
- * row (the owner's requirement), and opening ends on the whole file.
+ * row, and opening ends on the whole file.
  */
 import { describe, expect, test } from "bun:test"
 import { createStore } from "jotai"
@@ -274,8 +273,7 @@ function check(seed: number, withPatch: boolean) {
 
   // displayRows (selection, composer lines, comment re-anchoring): every
   // row's text is the file line at its numbers, including the first
-  // unchanged line after a deletion-only or insertion-only run (the
-  // empty-side boundary regression).
+  // unchanged line after a deletion-only or insertion-only run.
   const rows = displayRows(diff, file)
   expect(rows.length).toBe(diff.unifiedLineCount)
   for (const row of rows) {
@@ -500,7 +498,7 @@ describe("buildRangedView", () => {
 })
 
 /**
- * Sections (10.109): a unit of one file's separate changes marks each with a
+ * Sections: a unit of one file's separate changes marks each with a
  * row above its first run. Tested because the model alone decides where a
  * section starts: a boundary must end a run even where two sections' lines
  * touch, or a row would sit inside another section's lines; and one section

@@ -156,7 +156,7 @@ describe("the theme script", () => {
 });
 
 describe("the prerender", () => {
-  // Reason: a slot the formatter split silently shipped a page without its theme script (review 1, F1).
+  // Reason: a slot the formatter splits would ship a page without its theme script.
   test("refuses a template with a missing slot", () => {
     expect(() => fill(template.replace("<!--theme-init-->", ""), "x")).toThrow(
       /theme-init/,

@@ -2,7 +2,7 @@ import { cn } from "@workspace/ui/lib/utils"
 import { blockProps } from "@workspace/ui/neuve/review-desk/delivery/phased-layer"
 import type { ExplainedText } from "@workspace/ui/neuve/types"
 
-/** The Explained stop as the harness writes it (10.60): two paragraphs and up to three terms. */
+/** The Explained stop as the harness writes it: two paragraphs and up to three terms. */
 export type ExplainedProseContent = ExplainedText
 
 const LABEL = "label-mono text-[10px] text-ink-muted"

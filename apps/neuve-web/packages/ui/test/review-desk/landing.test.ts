@@ -1,4 +1,4 @@
-/** viewedFilesAtom stays bounded (round 3.1): landing.ts nextViewedFiles. */
+/** viewedFilesAtom stays bounded: landing.ts nextViewedFiles. */
 import { describe, expect, test } from "bun:test"
 
 import {

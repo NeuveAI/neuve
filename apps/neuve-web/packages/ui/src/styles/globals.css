@@ -50,13 +50,13 @@
  * .theme-dark is the single canonical palette; Overview.dc.html only adds the
  * lane tokens Main does not use (on-req, agt-tint*, agt-ink, sta-fill, sta-ink),
  * with identical values for every shared token. Their origin is neuve_effect's golden-grass (accent / suggested),
- * hopbush (human-required) and ocean-green (agentic) scales. Round 3 (2026-10-06)
- * adds line-strong, skel, land, lit, warn and shadow-stuck from the Sticky, Ranges,
- * Margin, Markers and Polish boards (design/neuve-web/changes/round-3.md).
+ * hopbush (human-required) and ocean-green (agentic) scales. line-strong, skel,
+ * land, lit, warn and shadow-stuck come from the Sticky, Ranges, Margin, Markers
+ * and Polish boards.
  *
  * Raw values live in `--nv-*`. shadcn's semantic variables are mapped onto them
  * below, and `@theme inline` exposes both as Tailwind colors. Light is the
- * default (user decision); `.dark` on <html> switches the whole page.
+ * default; `.dark` on <html> switches the whole page.
  */
 :root {
   color-scheme: light;
@@ -68,20 +68,20 @@
   --nv-select: #efeadd;
   --nv-line: #e6e0d4;
   --nv-line-2: #eee9df;
-  /* dashed edge of transient/unsaved margin items; ≥3:1 on bg and surface (round 3) */
+  /* dashed edge of transient/unsaved margin items; ≥3:1 on bg and surface */
   --nv-line-strong: #8f887b;
-  /* amber status dot, e.g. live updates reconnecting (round 3) */
+  /* amber status dot, e.g. live updates reconnecting */
   --nv-warn: #b7791f;
-  /* stuck file header (round 3) */
+  /* stuck file header */
   --nv-shadow-stuck: 0 1px 0 #e6e0d4, 0 8px 18px -10px rgba(28, 26, 22, 0.22);
-  /* Delivery dial thumb (round 4, Delivery.dc.html). */
+  /* Delivery dial thumb (Delivery.dc.html). */
   --nv-shadow-thumb:
     0 0 0 1px rgba(28, 26, 22, 0.06), 0 1px 3px rgba(28, 26, 22, 0.14);
-  /* skeleton bars for diff rows not yet painted (round 3) */
+  /* skeleton bars for diff rows not yet painted */
   --nv-skel: #ede8dd;
-  /* range tint when a jump lands (round 3) */
+  /* range tint when a jump lands */
   --nv-land: rgba(226, 202, 94, 0.42);
-  /* lines a hovered marker is about (round 3) */
+  /* lines a hovered marker is about */
   --nv-lit: rgba(226, 202, 94, 0.3);
   /* The open and selection tint (a marker's card, an engaged pin's number
      cells, selected lines): kept above --nv-lit so open reads stronger than
@@ -96,7 +96,7 @@
   --nv-add-num: #ddf0e3;
   --nv-add-fg: #156b42;
   /* Line numbers are text (read, and used to select lines): ≥4.5:1 on
-     their cells plain, hint-tinted, engaged, landed and selected (round 5c),
+     their cells plain, hint-tinted, engaged, landed and selected,
      and still quieter than code. */
   --nv-ln: #6c665c;
   --nv-ln-select: #6f5717;
@@ -111,7 +111,7 @@
   --nv-syn-kw: #8e265f;
   --nv-syn-st: #0c6944;
   --nv-syn-fn: #1f4f8f;
-  /* ≥4.5:1 on add, del and context rows: plain, hint-tinted, landed (round 5c). */
+  /* ≥4.5:1 on add, del and context rows: plain, hint-tinted, landed. */
   --nv-syn-cm: #655f56;
   --nv-syn-nu: #845617;
   --nv-syn-id: #1c1a16;
@@ -149,7 +149,7 @@
   --nv-focus-inverse: #e2ca5e;
   --nv-open-line: #e2ca5e;
   /* An engaged marker's range outline: ≥3:1 on add, del and context rows,
-     tinted or not (WCAG 1.4.11; round 5c). */
+     tinted or not (WCAG 1.4.11). */
   --nv-engaged-ring: #946f00;
 
   --nv-dock: #1c1a16;
@@ -157,7 +157,7 @@
   --nv-dock-muted: #b3ac9e;
   --nv-dock-hover: #2d2a25;
   --nv-dock-line: #3a362f;
-  /* Decided-state badges on the dock, which is dark in both themes (round 3) */
+  /* Decided-state badges on the dock, which is dark in both themes */
   --nv-dock-ok: #8fdcb2;
   --nv-dock-ok-tint: rgb(68 190 130 / 0.22);
   --nv-dock-req: #efb1dc;
@@ -168,7 +168,7 @@
   --nv-ro-add: #ece8df;
   --nv-ro-del: #efebe4;
   /* ≥4.5:1 on the read-only backgrounds: the state reads through its
-     background and grayscale syntax, not low-contrast text (round 5c). */
+     background and grayscale syntax, not low-contrast text. */
   --nv-ro-ink: #6c675f;
 
   --nv-peek-bg: #1c1a16;
@@ -177,7 +177,7 @@
     0 0 0 1px rgba(28, 26, 22, 0.06), 0 12px 32px rgba(28, 26, 22, 0.14);
   --nv-shadow-dock:
     0 0 0 1px rgba(28, 26, 22, 0.08), 0 16px 40px rgba(28, 26, 22, 0.2);
-  /* The rest dock's shadow as a drop-shadow filter (round 7): it follows
+  /* The rest dock's shadow as a drop-shadow filter: it follows
      the dock's body and the delivery glyph's extension as one shape. */
   --nv-dock-ring: rgba(28, 26, 22, 0.16);
   --nv-dock-drop: rgba(28, 26, 22, 0.2);
@@ -235,7 +235,7 @@
   --nv-land: rgba(226, 202, 94, 0.2);
   --nv-lit: rgba(226, 202, 94, 0.18);
   /* Lower in dark so code text and line numbers keep ≥4.55:1 while a card is
-     open or lines are selected (round 5c); still above --nv-lit (.18). */
+     open or lines are selected; still above --nv-lit (.18). */
   --nv-range-strong: color-mix(in oklab, var(--nv-accent) 21%, transparent);
   --nv-ink: #edeae3;
   --nv-ink-2: #c9c4b8;
@@ -300,7 +300,7 @@
   --nv-dock-req: #efb1dc;
   --nv-dock-req-tint: rgb(230 128 197 / 0.22);
 
-  /* A visible step from the surface, as in light (round 5c). */
+  /* A visible step from the surface, as in light. */
   --nv-ro-bg: #262420;
   --nv-ro-row: #262420;
   --nv-ro-add: #2e2b27;
@@ -529,14 +529,14 @@
   /* Overlay layer (fork): L0 underline, expanded-anchor ring, focus. */
   --diffs-overlay-anchor-color: var(--nv-accent);
   /* The composer's anchor row: 1px, lighter than the engaged outline, in the
-     same ≥3:1 colour (WCAG 1.4.11; round 5c). */
+     same ≥3:1 colour (WCAG 1.4.11). */
   --diffs-overlay-expanded-ring: var(--nv-engaged-ring);
   --diffs-overlay-active-ring: var(--nv-line);
   /* A comment's lines on the code: open (strong) and pointed at (hint). */
   --diffs-overlay-range-strong: var(--nv-range-strong);
-  /* Round 3: a hovered/focused marker's lines use the shared --nv-lit tint. */
+  /* A hovered/focused marker's lines use the shared --nv-lit tint. */
   --diffs-overlay-range-hint: var(--nv-lit);
-  /* Round 5c: an engaged marker's lines: the hover tint, outlined. */
+  /* An engaged marker's lines: the hover tint, outlined. */
   --diffs-overlay-engaged-ring: var(--nv-engaged-ring);
   --diffs-focus-ring: var(--nv-focus);
   /* Other margin items while a card is open (OPACITY.dimOthers). */

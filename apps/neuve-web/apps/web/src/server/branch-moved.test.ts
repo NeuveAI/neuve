@@ -1,10 +1,9 @@
-// Why (23 October 2026): the overview offers "Start a review" as new work on the branch since a
-// batch's review. The review of that change found it trusted any head that differed from the
-// reviewed one, so an unrelated branch or a reset behind the review read as new work. This runs the
-// rule on a real repository in a temporary directory: only a head that descends from the reviewed
-// one, and is not it, counts.
+// Why: the overview offers "Start a review" as new work on the branch since a batch's review. A
+// head that merely differs from the reviewed one is not new work: an unrelated branch or a reset
+// behind the review must not count. This runs the rule on a real repository in a temporary
+// directory: only a head that descends from the reviewed one, and is not it, counts.
 //
-// Why (21 November 2026, NEU-433): "Waiting on you" drops a review whose range is done or that a
+// Why: "Waiting on you" drops a review whose range is done or that a
 // later review's range holds, so a wrong answer from git hides work a person still has to decide,
 // or keeps finished work in the way. These run the git reads on real repositories: a merge, a
 // squash merge of a branch tip that holds the reviewed head, a stacked pair squashed as one, a head

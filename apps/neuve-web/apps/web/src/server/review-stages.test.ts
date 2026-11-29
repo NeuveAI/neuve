@@ -1,7 +1,6 @@
 // Why: "Start a review" shows the stages Records records completions for, filtered by the UI's own
 // list (start-review.server.ts), and the web app does not import the harness at runtime for it. If
-// the two lists drift, a stage's completions stop showing and the list stalls, as it did when the
-// pipeline's stages changed on 4 November.
+// the two lists drift, a stage's completions stop showing and the list stalls.
 import { expect, test } from "bun:test"
 import { REVIEW_STAGES } from "@workspace/ui/neuve/states/review-start"
 

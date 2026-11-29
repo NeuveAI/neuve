@@ -1,4 +1,4 @@
-// Why (10.109, the merged briefing of 25 October): the desk shows a joined unit's changes as rows,
+// Why: the desk shows a joined unit's changes as rows,
 // each with its own claim. Assemble writes the briefing as a lead, then a paragraph per section that
 // opens with its title; the projection splits it only when every paragraph matches the packet's
 // sections in order, since a wrong split would give a change another change's claim. Any other shape

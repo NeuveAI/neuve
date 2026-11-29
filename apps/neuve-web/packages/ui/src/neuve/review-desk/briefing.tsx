@@ -283,7 +283,7 @@ function useReviewJump(unitId: string) {
 type ReviewJump = ReturnType<typeof useReviewJump>
 
 /**
- * The one review card (Option A, round 4.2; Verdicts.dc.html): the review
+ * The one review card (Verdicts.dc.html): the review
  * mark (the agent's avatar, the verdict icon, "R1 approved"), then the
  * agent's reason and its evidence. Provenance ("R1 · reviewer agent ·
  * agentic review · a3f9c2e") is a tooltip on the avatar, never a
@@ -898,8 +898,8 @@ function phraseDestination(
 }
 
 /**
- * A phrase of the briefing that describes part of the change, linked to it
- * (round 5, option B). An anchor rather than a button: a phrase is
+ * A phrase of the briefing that describes part of the change, linked to
+ * it. An anchor rather than a button: a phrase is
  * navigation to a place on this screen (link semantics, activated with
  * Enter), and an inline anchor wraps with the sentence where a button would
  * not. Activation is handled in place and the browser does not navigate;
@@ -947,7 +947,7 @@ function BriefingPhrase({
 /**
  * Real hover or keyboard focus on a briefing reference (a phrase or a
  * citation chip) lights the lines it describes, as a pointed-at marker pin
- * does (round 5b: one treatment for every entry point). Leaving, blur or
+ * does: one treatment for every entry point. Leaving, blur or
  * unmount puts them out.
  */
 function useLightsLines(
@@ -989,8 +989,8 @@ function useLightsLines(
 }
 
 /**
- * A citation chip in the briefing: its kind icon only (round 5), and its
- * cited lines light on real hover or keyboard focus (round 5b), as a
+ * A citation chip in the briefing: its kind icon only, and its cited
+ * lines light on real hover or keyboard focus, as a
  * phrase's do. A checkpoint's chip shows its state as its margin pin does:
  * that state's icon and family, and its word in the name ("…, missing").
  */
@@ -1062,9 +1062,8 @@ function Presence({
  * file header) and open its card in the margin (L2), or open the source
  * sheet — the briefing never carries the source text itself.
  *
- * Round 5 (option B): phrases that describe part of the change link to it
- * and land there as a chip does, and in the paragraph the chips show only
- * their kind icon (round-5.md).
+ * Phrases that describe part of the change link to it and land there as a
+ * chip does, and in the paragraph the chips show only their kind icon.
  */
 export function Briefing({
   unit,
@@ -1084,12 +1083,11 @@ export function Briefing({
    */
   files?: ReadonlyArray<DiffFile>
   /**
-   * Review delivery (round 4): the glyph after the title (round 6, B), and
-   * what each stop says of the change. One briefing across the dial (the
-   * owner's approval of 25 October): a joined unit's changes are rows whose
-   * titles stay put while the stop changes what each says; Facts gives its
-   * sentence, Briefed and Guided its claims, Explained its Before beside its
-   * After.
+   * Review delivery: the glyph after the title, and what each stop says of the
+   * change. One briefing across the dial: a joined unit's changes are rows
+   * whose titles stay put while the stop changes what each says; Facts gives
+   * its sentence, Briefed and Guided its claims, Explained its Before beside
+   * its After.
    */
   delivery?: {
     /** Sits after the title, in its line (DeliveryTitleGlyph). */
@@ -1247,7 +1245,7 @@ export function Briefing({
         ? undefined
         : landingFor(unit.id, files ?? [], segment.markerKey)
     const chip = (
-      // In the briefing a chip shows only its kind icon (round 5); its name
+      // In the briefing a chip shows only its kind icon; its name
       // and its tooltip say the kind and the target.
       <BriefingChip
         unitId={unit.id}
@@ -1649,9 +1647,9 @@ export function Briefing({
         </div>
       </Presence>
       {/* Checkpoints anchored to lines are pins in the margin; one that
-      reaches no owned line is shown here (11.17). Guided shows no diff, and
+      reaches no owned line is shown here. Guided shows no diff, and
       its check against the ticket already says what each item lacks, so it
-      has no list (10.140): only while that check is there to show. */}
+      has no list: only while that check is there to show. */}
       {!(delivery?.guided && delivery.guidedCheck) && (
         <CheckpointBriefing
           entries={checkpointEntries(markers, files, revision)}

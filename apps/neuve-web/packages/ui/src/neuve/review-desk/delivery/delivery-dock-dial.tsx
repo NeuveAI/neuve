@@ -1,6 +1,6 @@
 /* ─────────────────────────────────────────────────────────
- * ANIMATION STORYBOARD — The delivery glyph in the dock (round 7,
- * DialScrolled.dc.html, B)
+ * ANIMATION STORYBOARD — The delivery glyph in the dock
+ * (DialScrolled.dc.html)
  *
  * While the title's glyph is out of view, the decision dock shows the same
  * glyph at its left. There is no travel between the two. The glyph lives in
@@ -102,8 +102,6 @@ import {
   deliveryGlyphFocusAtom,
 } from "@workspace/ui/neuve/review-desk/delivery/delivery-state"
 
-/* ─── Timing (lib/motion.ts) ──────────────────────────────────────────── */
-
 /** The first bar grows in once the extension has landed: 220ms. */
 export const ARRIVE_AT = TIMING.card
 
@@ -112,7 +110,7 @@ const BARS = 4
 
 /**
  * The dock glyph's bars and fills run about 15% quicker than their tokens
- * (SHARE.dockBarPace, the user's call, round 7): every duration and beat of
+ * (SHARE.dockBarPace): every duration and beat of
  * theirs, both ways, is scaled by it. The springs keep their shape, only
  * quicker.
  */
@@ -217,8 +215,6 @@ const ticksOf = (glyph: HTMLElement) =>
     filled: tick.hasAttribute("data-filled"),
   }))
 
-/* ─── Sizes (DialScrolled.dc.html `.dext`) ────────────────────────────── */
-
 /** The glyph's box (px), as the title's (size-8). */
 const GLYPH = 32
 /** The dock's corner radius (px): the extension's too, and its tuck. */
@@ -285,18 +281,16 @@ export const DOCK_RECENTRE = cn(
   "motion-reduce:transition-none"
 )
 
-/* ─── The extension (DialScrolled.dc.html `.dext`) ────────────────────── */
-
 /**
- * The extension: under the dock's body (-z-2; the body's fill is -z-1),
- * its right side tucked one radius under the body's left edge, with the
- * dock's radius on every corner. As wide as its visible part and the tuck;
- * the glyph sits GLYPH_GAP from its left edge, which centres it, as it
- * reads, between that edge and the middle of the notch (NOTCH). Hidden, it
- * slides right by its width less the tuck, so it rests fully under the
- * body, its left corners on the body's. Shown, the body's rounded corners leave a small notch at the
- * seam: the two read as segments. Inert while hidden: the glyph can't be
- * focused or read.
+ * The extension (DialScrolled.dc.html `.dext`): under the dock's body (-z-2;
+ * the body's fill is -z-1), its right side tucked one radius under the body's
+ * left edge, with the dock's radius on every corner. As wide as its visible
+ * part and the tuck; the glyph sits GLYPH_GAP from its left edge, which centres
+ * it, as it reads, between that edge and the middle of the notch (NOTCH).
+ * Hidden, it slides right by its width less the tuck, so it rests fully under
+ * the body, its left corners on the body's. Shown, the body's rounded corners
+ * leave a small notch at the seam: the two read as segments. Inert while
+ * hidden: the glyph can't be focused or read.
  */
 const EXTENSION = cn(
   "group/ext pointer-events-auto absolute inset-y-0 right-[calc(100%-var(--dock-radius))] -z-2 flex w-[calc(var(--dock-ext-visible)+var(--dock-radius))] items-center justify-start rounded-(--dock-radius) bg-dock pl-(--dock-glyph-gap)",
@@ -323,8 +317,6 @@ const GLYPH_BOX = cn(
   "group-data-dock-reversing/ext:delay-0!",
   "motion-reduce:transition-none! motion-reduce:group-data-shown/ext:transition-none!"
 )
-
-/* ─── Placement (DialScrolled.dc.html `.ddial.above`) ─────────────────── */
 
 /**
  * The dial's bottom sits this far above the glyph's top (px): 14px, which is
@@ -366,8 +358,6 @@ function titleGlyphOf(element: HTMLElement) {
   )
 }
 
-/* ─── The glyph in the dock ───────────────────────────────────────────── */
-
 export interface DeliveryDockDialProps {
   /** Whether the title's glyph is out of view (deliveryTitleAwayAtom). */
   shown: boolean
@@ -378,7 +368,7 @@ export interface DeliveryDockDialProps {
 }
 
 /**
- * Review delivery in the decision dock (round 7, B): the title's glyph and
+ * Review delivery in the decision dock: the title's glyph and
  * dial, at the dock's left while the title's glyph is out of view. Render it
  * in the dock bar, which draws its body fill at -z-1 and its shadow as a
  * drop-shadow filter (DOCK_BAR), so the extension slides out from under the

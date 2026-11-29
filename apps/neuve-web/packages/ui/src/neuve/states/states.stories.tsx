@@ -50,11 +50,6 @@ import {
 } from "@workspace/ui/neuve/states/skeletons"
 import { DeskAt, deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
 
-/**
- * Loading and empty states of the route pages. Skeletons reserve the real
- * layout (no shift on swap); they breathe only when motion is allowed.
- * Theme with the toolbar or `&globals=theme:dark`.
- */
 /** Widths the loading header is checked at against the loaded one. */
 const HEADER_VIEWPORTS = {
   phone375: {
@@ -84,6 +79,11 @@ const HEADER_VIEWPORTS = {
   },
 } as const
 
+/**
+ * Loading and empty states of the route pages. Skeletons reserve the real
+ * layout (no shift on swap); they breathe only when motion is allowed.
+ * Theme with the toolbar or `&globals=theme:dark`.
+ */
 const meta = {
   title: "Screens/States",
   component: BatchOverviewSkeleton,
@@ -92,8 +92,6 @@ const meta = {
 
 export default meta
 type Story = StoryObj<typeof meta>
-
-/* ── Loading ──────────────────────────────────────────── */
 
 /** Batch overview loading: busy region, header, hero, lanes, table. */
 export const BatchOverviewLoading: Story = {
@@ -187,15 +185,10 @@ export const SkeletonToContent: Story = {
   },
 }
 
-/* ── The header holds as a page loads ───────────────────── */
-
 /**
  * Finishes loading and fails if the header's height changed: the loading
- * header reserves the loaded one's rows at this width. Before the fix the
- * one loading header wrapped from 600 to about 860px for every page, so on
- * a 768px tablet the Reviews page's header fell from 103px to 56px as it
- * loaded and the page jumped 47px; the desk's grew from one row to two at
- * 860.
+ * header reserves the loaded one's rows at this width, so the page below it
+ * never jumps as it loads.
  */
 async function expectHeaderHolds(
   canvasElement: HTMLElement,
@@ -332,8 +325,6 @@ export const DeskHeaderHolds1024: Story = {
     expectHeaderHolds(canvasElement, userEvent, 1024),
 }
 
-/* ── Empty ────────────────────────────────────────────── */
-
 /** No review batch yet, on the desk and lineage (no action). */
 export const NoReviewBatch: Story = {
   render: () => <NoBatchEmpty />,
@@ -394,8 +385,6 @@ export const DeskNoBatch: Story = {
     <ReviewDeskPage load={{ status: "empty", reason: "no-batch" }} />
   ),
 }
-
-/* ── Empty batch overview: "Start a review" ─────────────── */
 
 const MOCK_START_MS = 800
 const startedMock = fn()
@@ -496,11 +485,9 @@ export const OverviewEmptyMockFlow: Story = {
   },
 }
 
-/* ── Live overview: "Start a review" (M5 ST2–ST4) ───────── */
-
 const startLive = fn()
 
-/** Before the press: the checked-out branch against its base (ST2). */
+/** Before the press: the checked-out branch against its base. */
 export const OverviewStartPreview: Story = {
   render: () => (
     <BatchOverviewPage
@@ -519,7 +506,7 @@ export const OverviewStartPreview: Story = {
   },
 }
 
-/** On main itself (10.103): the work not yet on its remote-tracking copy. */
+/** On main itself: the work not yet on its remote-tracking copy. */
 export const OverviewStartOnMain: Story = {
   render: () => (
     <BatchOverviewPage
@@ -572,7 +559,7 @@ export const OverviewStartAfterFailure: Story = {
   },
 }
 
-/** Queued with no worker running: how to start one (ST4). */
+/** Queued with no worker running: how to start one. */
 export const RunningNoWorker: Story = {
   render: () => (
     <BatchOverviewPage
@@ -789,7 +776,7 @@ export const LoadError: Story = {
 }
 
 /**
- * A route error with technical detail (round 3): one plain sentence, Retry,
+ * A route error with technical detail: one plain sentence, Retry,
  * and the detail folded into a mono "Details" disclosure with Copy.
  */
 export const LoadErrorWithDetails: Story = {

@@ -42,7 +42,7 @@ const isMock = (pathname: string) => /^\/mock(?:\/|$)/.test(pathname)
 const isCodingRedirect = (pathname: string) => pathname === "/workspace"
 
 export const Route = createRootRoute({
-  // Records' mark before any page loader runs (M5 LV1), so a page is never
+  // Records' mark before any page loader runs, so a page is never
   // older than the mark it is compared with. A store that cannot be read
   // leaves the pages as they load, with nothing to follow.
   beforeLoad: async ({ location }): Promise<{ live: LiveMark | null }> => {
@@ -84,7 +84,7 @@ export const Route = createRootRoute({
       },
     ],
     // Render-blocking: applies a pinned dark theme before first paint, then
-    // marks the page embedded when Ace's Review tab frames it (decision 12.16).
+    // marks the page embedded when Ace's Review tab frames it.
     scripts: [{ children: THEME_INIT_SCRIPT }, { children: EMBED_INIT_SCRIPT }],
   }),
   notFoundComponent: NotFound,

@@ -1,4 +1,4 @@
-// Why: the owner ruled that a file's changes in one lane of a batch are one unit, so one
+// Why: a file's changes in one lane of a batch are one unit, so one
 // human-required unit can hold changes an agent decided beside one it could not. The readers lane
 // writes each decided change's verdict and its "Checked: …" words, and each undecided change's note,
 // keyed to the change, in one of two places: the unit's `guided.sectionReviews` and
@@ -8,7 +8,7 @@
 // title of a section that has its own note, or saying that note word for word under another lead
 // (the readers write both, and a reason must never show twice, nor be lost). It must also
 // give a row a suggestion only on human-required work of several changes, only for a change an agent
-// decided, and only when the review gave it words: a review written before that shows as before.
+// decided, and only when the review gave it words: an older review without them shows none.
 // The words are plain: a link reads as its phrase and a bare local ID is read out, so no phrase or
 // chip comes from them.
 // The unit's own suggestion is the writer's to give: the desk shows it exactly when it is written,

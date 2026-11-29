@@ -7,8 +7,8 @@ import { loadOverview } from "@/server/review-loads"
 import { loaderKeepsPage } from "@/components/live-reload"
 
 /**
- * One batch of a standing packet, by its Records ID (RD3): a range can
- * produce several batches (4.10), and each has its own address until the
+ * One batch of a standing packet, by its Records ID: a range can
+ * produce several batches, and each has its own address until the
  * header moves between them.
  */
 export const Route = createFileRoute("/batch/$batchId")({

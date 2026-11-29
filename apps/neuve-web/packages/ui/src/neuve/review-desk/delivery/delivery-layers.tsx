@@ -58,7 +58,7 @@ export function guidedCheck(payload: DeliveryPayload) {
 
 /**
  * Guided always has a basis: the ticket's "Done when", else its scope, else
- * a scope the harness gathered (round-4.md, "Scope is always gathered"). A
+ * a scope the harness gathered. A
  * unit with no Guided rows is a contract error. Its payload's `stops` leave
  * Guided out, so a reader whose setting or override asks for Guided sees a
  * shallower stop (the clamp); a payload that offers Guided anyway shows it
@@ -101,7 +101,7 @@ export const pickDeliveryStopAtom = atom(
 )
 
 /**
- * Review delivery in the desk's title (round 6, B): the glyph after the h1
+ * Review delivery in the desk's title: the glyph after the h1
  * and the dial it opens. It writes this unit's override; moving back to the
  * workspace's stop clears it.
  */
@@ -124,7 +124,7 @@ export function DeliveryTitleGlyph({
   const settings = useDeliverySettings()
   const setAway = useSetAtom(deliveryTitleAwayAtom)
   const setHandOff = useSetAtom(deliveryGlyphFocusAtom)
-  // Round 7: while this glyph is out of view the dock shows its own; focus
+  // While this glyph is out of view the dock shows its own; focus
   // that was in this dial goes to the dock's glyph as it arrives.
   const onAway = React.useCallback(
     (away: boolean, focus: { ring: boolean } | null) => {
@@ -155,7 +155,7 @@ export function DeliveryTitleGlyph({
 }
 
 /**
- * Review delivery in the decision dock (round 7, B): the title's glyph and
+ * Review delivery in the decision dock: the title's glyph and
  * dial, at the dock's left while the title's glyph is out of view. The same
  * stop and the same pick as the title's, so the two never disagree.
  */
@@ -245,10 +245,10 @@ export function DeliveryLayers({
   const showTerms =
     stage === STAGE.explained && payload.terms && payload.terms.length > 0
   // Human-suggested units with an agent review: the briefing's review card
-  // carries the rows behind "Why" (Option A), so no check layer here.
+  // carries the rows behind "Why", so no check layer here.
   const showCheck =
     stage === STAGE.guided && check && !reviewCardCarriesCheck(unit)
-  // The harness's own Explained prose (10.60) is the briefing's: each
+  // The harness's own Explained prose is the briefing's: each
   // change's Before beside its After, in its row.
   if (!payload.flow && !payload.terms?.length && !check) return null
   return (

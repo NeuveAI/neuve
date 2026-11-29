@@ -1,6 +1,6 @@
 // Why: a review's run key names everything the run is frozen with, so a request from the desk that
 // froze anything differently from `neuve review` would start a second review of the same range
-// instead of joining the first, and the two would never share cached work (S2 review, item 1). The
+// instead of joining the first, and the two would never share cached work. The
 // two paths differ in who passes what: the web app passes the route from the user's settings and the
 // git human, the CLI resolves both itself. This requests one range both ways, with the route and the
 // stack tools set only in the settings file (stack tools on freeze the parser's identity into the
@@ -165,7 +165,7 @@ console.log(JSON.stringify({ id: request.events.at(-1).id, actor: request.actor,
   // One cycle and one job: the desk's request joined the CLI's.
   expect(fromWeb?.attribution.cycleId).toBe(fromCli!.attribution.cycleId)
   expect(web.openedCycle).toBe(false)
-  // Attributed to the person git names, never to a session (ID1).
+  // Attributed to the person git names, never to a session.
   const person = Identity.humanFingerprint("reviewer@example.test")
   expect(fromWeb?.actor).toBe(person)
   expect(web.actor).toBe(person)

@@ -164,7 +164,7 @@ const LANE_ORDER: ReadonlyArray<ReviewLane> = [
   "static-automation",
 ]
 
-/** The effects the desk leads with (13.19); `changed` and `added` keep their place. */
+/** The effects the desk leads with; `changed` and `added` keep their place. */
 const REMOVAL: ReadonlySet<string> = new Set([
   "removed",
   "disabled",

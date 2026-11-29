@@ -1,10 +1,10 @@
-// Why: the owner could not tell why a context card or its source sheet was shown. The projection now
-// gives both surfaces a reference's tie (its stance, and the harness's grade for the owner's
-// feedback), leaves code out of the card, and gives the sheet a slice with the lines around the
-// citation and a caption saying which version of the code it reads. These checks hold the bounds and
-// words at that seam: six lines each side unless the citation runs past its bound or the file's
-// edges, a caption that names the whole citation, and no internal labels (chips, revision, grade or
-// stance facts) on the sheet.
+// Why: a reader must be able to tell why a context card or its source sheet is shown. The
+// projection gives both surfaces a reference's tie (its stance, and the harness's grade for the
+// owner's feedback), leaves code out of the card, and gives the sheet a slice with the lines
+// around the citation and a caption saying which version of the code it reads. These checks hold
+// the bounds and words at that seam: six lines each side unless the citation runs past its bound
+// or the file's edges, a caption that names the whole citation, and no internal labels (chips,
+// revision, grade or stance facts) on the sheet.
 import { expect, test } from "bun:test"
 
 import { referenceMarker } from "./projection"

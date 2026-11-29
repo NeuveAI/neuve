@@ -5,7 +5,7 @@ import { BatchOverviewScreen } from "@workspace/ui/neuve/batch-overview/batch-ov
 import { visible } from "@workspace/ui/neuve/story-kit/play"
 
 /**
- * The batch overview on a real review (M5 S3): the generated fixture is a
+ * The batch overview on a real review: the generated fixture is a
  * packet Records holds, run through the BFF's projection, beside the
  * designed batch in "Screens/Batch overview".
  */

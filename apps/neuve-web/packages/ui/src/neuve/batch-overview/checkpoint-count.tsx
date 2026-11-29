@@ -6,8 +6,8 @@ import type { UnitCheckpoints } from "@workspace/ui/neuve/types"
 const STROKE = 1.75
 
 /**
- * A unit's unmet checkpoints in one count (10.110): "3 unmet", where unmet
- * is Missing, Out of date or Conflicting (11.19). A unit with none unmet
+ * A unit's unmet checkpoints in one count: "3 unmet", where unmet is
+ * Missing, Out of date or Conflicting. A unit with none unmet
  * shows nothing, never "met", so thin proof is not shown as met either.
  * The checkpoints themselves are on the unit's page, which the row opens.
  */

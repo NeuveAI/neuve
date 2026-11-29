@@ -1,12 +1,11 @@
-// Why (the owner, 23 October 2026): on a 43-unit review every suggested unit the harness could not
-// assess carries a title code built from its path ("apps/neuve-web/…/desk.server.ts (deskLoad): 1
-// hunk(s), …"), and the rail showed 43 rows cut off at the same folder. The rail now names such a
-// unit by its file and owned lines, but only from structured fields this projection sets: parsing
-// the title text in the UI would be a second, fragile authority on its shape. This checks the
-// boundary the rail reads (the lane groups of `deskBatchContext`): an unassessed unit gets its
-// files and owned spans in order, new side first and old side only when it owns nothing new; a
-// unit Records assessed keeps its written title with no `untitled`; and a unit with no record of
-// its own has nothing to be named by.
+// Why: every suggested unit the harness could not assess carries a title code built from its path
+// ("apps/neuve-web/…/desk.server.ts (deskLoad): 1 hunk(s), …"), so a rail of them would read as
+// rows cut off at the same folder. The rail names such a unit by its file and owned lines, but
+// only from structured fields this projection sets: parsing the title text in the UI would be a
+// second, fragile authority on its shape. This checks the boundary the rail reads (the lane groups
+// of `deskBatchContext`): an unassessed unit gets its files and owned spans in order, new side
+// first and old side only when it owns nothing new; a unit Records assessed keeps its written
+// title with no `untitled`; and a unit with no record of its own has nothing to be named by.
 import { expect, test } from "bun:test"
 
 import { deskBatchContext } from "./projection"

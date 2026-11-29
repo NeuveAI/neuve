@@ -416,8 +416,6 @@ export class AnnotationOverlayManager {
     return this.entries;
   }
 
-  /* ── State API ───────────────────────────────────────── */
-
   getState(): AnnotationOverlayState {
     return {
       expandedId: this.expandedId,
@@ -579,8 +577,6 @@ export class AnnotationOverlayManager {
     this.items.clear();
     this.lastLayout = [];
   }
-
-  /* ── Internals ───────────────────────────────────────── */
 
   private commitState(): void {
     this.applyState();

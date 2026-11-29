@@ -197,7 +197,7 @@ function sampleEach(elements: Array<HTMLElement>, ms: number) {
 
 /**
  * Each step moves the same way (or not at all): one movement, no overshoot.
- * Half a pixel of slack: on a cold first run Chrome once reported one
+ * Half a pixel of slack: on a cold first run Chrome can report one
  * half-pixel step back (device-pixel snapping); an overshoot is pixels.
  */
 async function expectMonotonic(tops: Array<number>, direction: 1 | -1) {
@@ -276,7 +276,6 @@ export const HoverTooltip: Story = {
     await waitFor(() => expect(tooltip()).not.toBeNull())
     await expect(tooltip()).toHaveTextContent("Review delivery: Briefed")
     await expect(button).not.toHaveAttribute("aria-describedby")
-    // Above the glyph.
     await expect(tooltip()!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       button.getBoundingClientRect().top
     )
@@ -755,7 +754,6 @@ export const EscapeReturnsFocusQuietly: Story = {
     await expect(button).toHaveFocus()
     await new Promise((resolve) => setTimeout(resolve, 300))
     await expect(tooltip()).toBeNull()
-    // Hover shows it.
     await userEvent.hover(button)
     await waitFor(() => expect(tooltip()).not.toBeNull())
     await userEvent.unhover(button)
