@@ -104,14 +104,7 @@ export const Settings = z.strictObject({
        * names it is not refused.
        */
       sectionReadingsCallsLiftGap: z.boolean().optional(),
-      /**
-       * `true`, beside the section readings: a section a code rule decides (`ruleDecisionsOf` in
-       * `section-rules.ts`) gets no model reading; the plan lists it unread with
-       * cause `rule-decided` and the rule's decision. Absent or false: the plan, the readings and
-       * every key are unchanged. Not for use: the settled readings have no entry for a rule-decided
-       * section, so it is decided downstream as unreadable (no text to read), not as the rule
-       * decided it (`readings/settled.ts`).
-       */
+      /** Ignored: still parsed so a settings file that holds it is not refused. */
       sectionReadingsRuleSkips: z.boolean().optional(),
       deadline: z
         .int()

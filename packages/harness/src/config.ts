@@ -164,10 +164,7 @@ export const PipelineConfig = z.strictObject({
        * an older frozen configuration is not refused.
        */
       callsLiftGap: z.literal(true).optional(),
-      /**
-       * Rule skips (`review.sectionReadingsRuleSkips`): present only when the settings set it. A
-       * section a code rule decides is planned unread (`rule-decided`) and gets no model reading.
-       */
+      /** Ignored: no request freezes it; a stored one may hold it, and its run keys with it. */
       ruleSkips: z.literal(true).optional(),
     })
     .optional(),

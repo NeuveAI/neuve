@@ -1,7 +1,6 @@
 import type { Declarations } from "./declarations.ts";
 import {
   CALL_FAMILIES,
-  IMPORT_TARGET_KINDS,
   MATCH_CLASSES,
   SITE_SHOWS,
   SUPPORT_CLASSES,
@@ -9,7 +8,6 @@ import {
   matchClassOf,
   type CallFamily,
   type MatchClass,
-  type RelationsGap,
   type RelationsIndex,
   type RelationsSide,
   type SupportClass,
@@ -573,94 +571,6 @@ const pathCoverage = (
       failures: [...failures],
     },
   };
-};
-
-/**
- * Where one import of one file resolves at a side's commit, as Graph classified it. The five
- * targets are Graph's answers (`unresolved`: Graph looked and found nothing). The rest say why
- * there is no answer: the side was not read; the engine that built the index does not classify;
- * the importing file is not in the snapshot or Graph reported a failure for it (its path coverage,
- * as a slice gives it); or the file was read and has no import with that specifier, a mismatch
- * the caller must see and never read as unresolved.
- */
-export type ImportTargetAnswer =
-  | Readonly<{ kind: "file"; path: string }>
-  | Readonly<{
-      kind: "declared-package";
-      name: string | null;
-      manifest: string;
-    }>
-  | Readonly<{ kind: "builtin" }>
-  | Readonly<{ kind: "unresolved" }>
-  | Readonly<{ kind: "not-classified" }>
-  | Readonly<{ kind: "side-not-read"; gap: RelationsGap }>
-  | Readonly<{ kind: "classification-unavailable" }>
-  | Readonly<{
-      kind: "file-not-read";
-      reason:
-        | "under-gitlink"
-        | "go-build-excluded"
-        | "no-file-record"
-        | "partial-failure";
-      failures: readonly string[];
-    }>
-  | Readonly<{ kind: "not-found" }>;
-
-/** An index's imports by file and specifier, with its path coverage; built once per index. */
-class ImportView extends PathView {
-  readonly imports = new Map<string, number>();
-
-  constructor(index: RelationsIndex) {
-    super(index);
-    index.imports.path.forEach((path, at) => {
-      const key = `${this.text(path)}\0${this.text(index.imports.specifier[at] ?? 0)}`;
-      if (!this.imports.has(key)) this.imports.set(key, at);
-    });
-  }
-}
-const importViews = new WeakMap<RelationsIndex, ImportView>();
-
-export const importTarget = (
-  side: RelationsSide,
-  path: string,
-  specifier: string,
-): ImportTargetAnswer => {
-  if (isRelationsGap(side))
-    return { kind: "side-not-read", gap: { gap: side.gap, tag: side.tag } };
-  if (side.coverage.importTargets?.status !== "classified")
-    return { kind: "classification-unavailable" };
-  let view = importViews.get(side);
-  if (view === undefined) {
-    view = new ImportView(side);
-    importViews.set(side, view);
-  }
-  const coverage = pathCoverage(view, path).snapshot;
-  if (coverage.kind === "not-in-snapshot")
-    return { kind: "file-not-read", reason: coverage.reason, failures: [] };
-  if (coverage.kind === "read" && !coverage.parsed)
-    return {
-      kind: "file-not-read",
-      reason: "partial-failure",
-      failures: coverage.failures,
-    };
-  const at = view.imports.get(`${path}\0${specifier}`);
-  if (at === undefined) return { kind: "not-found" };
-  const imports = side.imports;
-  const kind = IMPORT_TARGET_KINDS[imports.kind[at] ?? 0] ?? "not-classified";
-  const target = view.text(imports.target[at] ?? 0);
-  const name = imports.name[at] ?? -1;
-  switch (kind) {
-    case "file":
-      return { kind, path: target };
-    case "declared-package":
-      return {
-        kind,
-        name: name === -1 ? null : view.text(name),
-        manifest: target,
-      };
-    default:
-      return { kind };
-  }
 };
 
 /** The rows that may count as evidence: every one not matched by name only. */

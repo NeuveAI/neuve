@@ -20,12 +20,10 @@ import {
 
 /**
  * Where GitHub Linguist's two lists, generated and vendored, stand for a file with the repository's
- * own word on them: the one decision the `generated` rule (`section-rules.ts`) and
- * the declarations' `linguist` reader (`declarations.ts`) both make, so the map's exclusion and the
- * rule's judgement never disagree on whether a file is marked. It holds the attribute values as
- * `git check-attr` prints them and how Linguist reads them, the isolated read of a revision's
- * attributes and what makes it unsure, which blobs Linguist's rules read and up to what size, and
- * the per-list state. Both modules import it; neither imports the other.
+ * own word on them, as the declarations' `linguist` reader (`declarations.ts`) decides it. It holds
+ * the attribute values as `git check-attr` prints them and how Linguist reads them, the isolated
+ * read of a revision's attributes and what makes it unsure, which blobs Linguist's rules read and
+ * up to what size, and the per-list state.
  *
  * Nothing here decides a lane or approves anything. A mark is the standard's finding with the
  * repository's attributes applied.
@@ -288,11 +286,10 @@ export interface LinguistKept {
 
 /**
  * The lists that mark a file by the standard and the repository's attributes alone, in list order:
- * the `generated` rule's holding judgement with no other declared reader. None where the attribute
- * read is unsure (`trust`), as the rule refuses such a file; none for a list that is turned off,
- * silent, unknown (the safe direction: the file is read) or kept. `by` names Linguist's version,
- * the list and the rule, the pattern, or the repository's attribute that fired. `kept`: a
- * well-known control file the standard marked, which is read (the rule's `control-file`).
+ * no other declared reader is weighed. None where the attribute read is unsure (`trust`); none for
+ * a list that is turned off, silent, unknown (the safe direction: the file is read) or kept. `by`
+ * names Linguist's version, the list and the rule, the pattern, or the repository's attribute that
+ * fired. `kept`: a well-known control file the standard marked, which is read.
  */
 export const linguistListMarks = (
   signals: ListSignals & { readonly trust?: AttributeTrust },

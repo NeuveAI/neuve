@@ -968,8 +968,8 @@ export const relationsGapOf = <E>(cause: Cause.Cause<E>): RelationsGap => {
 
 /**
  * How many indexes this process keeps: two, what one review needs. A review reads its head and its
- * merge base and nothing else (the review's relations task, `relationsRound` for the sections'
- * rules, the readings' `storedRelations`), and the worker runs one review at a time; commit
+ * merge base and nothing else (the review's relations task and the readings' `storedRelations`),
+ * and the worker runs one review at a time; commit
  * preparation reads its commit and merge base in a process of its own. Measured at this
  * repository's 420-commit head (7.9 MB stored): a held index is about 12 MB of heap, and once
  * sliced it keeps its view, about 29 MB more, so two cost about 82 MB. An index evicted is only

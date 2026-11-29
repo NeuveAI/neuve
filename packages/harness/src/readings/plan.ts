@@ -12,7 +12,6 @@ import {
   type SectionFact,
 } from "../section-facts.ts";
 import { sectionIdentities } from "../section-identity.ts";
-import { RuleDecision } from "../section-rule-decision.ts";
 import {
   asStructure,
   declarationCounterparts,
@@ -213,8 +212,8 @@ export type PlanSection = z.infer<typeof PlanSection>;
 /**
  * Why a section gets no reading. `excluded`: a lockfile or declared-generated file, which stays in
  * the code-only batch. `unreadable`: no text (a binary file, a mode-only change). `too-large`:
- * its own reading is over `READING_TOO_LARGE`. `rule-decided`: a code rule decides it
- * (`ruleDecisionsOf`, given as `PlanInput.decided`), and the section says which (`decidedBy`).
+ * its own reading is over `READING_TOO_LARGE`. `rule-decided`: no plan is made with it; a stored
+ * plan can hold it, and its section is decided as unreadable.
  */
 export const UnreadCause = z.enum([
   "excluded",
@@ -266,20 +265,13 @@ export const ReadingPlan = z.strictObject({
   sections: z.array(PlanSection),
   /** Reading groups over `sections`, in `readingGroups`' order (not by rank). */
   groups: z.array(PlanGroup),
-  /**
-   * The sections that are not read, in file order, each with its cause; a `rule-decided` one also
-   * with its decision (`decidedBy`), which no other section has.
-   */
+  /** The sections that are not read, in file order, each with its cause. */
   unread: z.array(
     PlanSection.extend({
       cause: UnreadCause,
-      decidedBy: RuleDecision.optional(),
-    }).refine(
-      (section) =>
-        (section.cause === "rule-decided") ===
-        (section.decidedBy !== undefined),
-      { message: "a section has a decision exactly when a rule decides it" },
-    ),
+      /** Ignored: a stored `rule-decided` section holds it. */
+      decidedBy: z.unknown().optional(),
+    }),
   ),
 });
 export type ReadingPlan = z.infer<typeof ReadingPlan>;
@@ -314,12 +306,6 @@ export interface PlanInput {
    * split by class.
    */
   readonly split?: "by-risk" | undefined;
-  /**
-   * The sections a code rule decides, by section identity key (`ruleDecisionsOf`): each is not
-   * read, with cause `rule-decided` and its decision, and is in no group. A lockfile or
-   * declared-generated file stays `excluded`. Absent, no section is rule-decided.
-   */
-  readonly decided?: ReadonlyMap<string, RuleDecision> | undefined;
 }
 
 const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -598,16 +584,13 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
       removes: count("old") > count("new"),
       rows: count("old") + count("new"),
     });
-    const decidedBy = input.decided?.get(identity.key);
     const cause: UnreadCause | null = excluded.has(section.path)
       ? "excluded"
-      : decidedBy !== undefined
-        ? "rule-decided"
-        : !text
-          ? "unreadable"
-          : characters > READING_TOO_LARGE
-            ? "too-large"
-            : null;
+      : !text
+        ? "unreadable"
+        : characters > READING_TOO_LARGE
+          ? "too-large"
+          : null;
     return {
       section: {
         ...shape,
@@ -633,7 +616,6 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
       },
       cause,
       gitlink: isGitlink(own),
-      decidedBy: cause === "rule-decided" ? decidedBy : undefined,
     };
   });
   drafts.sort(
@@ -709,17 +691,7 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
     sections: read,
     groups,
     unread: drafts.flatMap((draft) =>
-      draft.cause === null
-        ? []
-        : [
-            {
-              ...draft.section,
-              cause: draft.cause,
-              ...(draft.decidedBy === undefined
-                ? {}
-                : { decidedBy: { ...draft.decidedBy } }),
-            },
-          ],
+      draft.cause === null ? [] : [{ ...draft.section, cause: draft.cause }],
     ),
   });
 };

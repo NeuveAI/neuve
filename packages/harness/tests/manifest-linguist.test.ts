@@ -27,7 +27,6 @@ import { DECLARATION_GAPS, LINGUIST_GAP } from "../src/declarations.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
 import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { buildMapManifest } from "../src/review-map.ts";
-import { storedSectionRules } from "../src/section-rules.ts";
 
 const root = mkdtempSync(join(tmpdir(), "manifest-linguist-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -172,10 +171,10 @@ test("through the range manifest: a run-time gap of the reader (the attribute re
 // A minified script: one line far above Linguist's average of 110 characters (`minified_files?`).
 const MINIFIED = `var a=${"1+".repeat(300)}1;\n`;
 
-test("through the range manifest: a type change is decided at the head alone, as the generated rule reads it: a minified file that becomes a link is not excluded (the rule does not hold), a link that becomes a minified file is; and a deleted file's attributes are the head's", async () => {
+test("through the range manifest: a type change is decided at the head alone: a minified file that becomes a link is not excluded, a link that becomes a minified file is; and a deleted file's attributes are the head's", async () => {
   // Why: a type change is deleted and added on one path; the base's mark of the old blob must not
   // exclude the new link (the unsafe direction: no reading, no review lines). And a deleted file
-  // is judged by the head's attributes, as the rule reads them.
+  // is judged by the head's attributes.
   const repo = scratchRepository("type-change");
   const baseOid = repo.commit({
     README: "read me\n",
@@ -204,33 +203,6 @@ test("through the range manifest: a type change is decided at the head alone, as
       "linguist-generated",
       "linguist v9.7.0 generated: minified_files?",
     ],
-  ]);
-  const stored = await withStore(
-    "type-change-rules",
-    storedSectionRules(
-      repo.repository,
-      headOid,
-      manifest.value.hunks,
-      captureOutlineSource(),
-    ),
-  );
-  const outcome = new Map(
-    stored.rules
-      .filter((judgement) => judgement.rule === "generated")
-      .map((judgement) => [
-        judgement.about.path,
-        [judgement.result, judgement.reason],
-      ]),
-  );
-  expect(outcome.get("web/app.js")).toEqual([
-    "not-evaluated",
-    "contents-not-read",
-  ]);
-  expect(outcome.get("lib/link.js")).toEqual(["holds", null]);
-  // The deleted file: the head's `-linguist-vendored` turns the pattern off, in both.
-  expect(outcome.get("dist/old.txt")).toEqual([
-    "not-held",
-    "repository-declares-not-vendored",
   ]);
   expect(
     map.entries.flatMap((entry) => entry.files.map((f) => f.path)).sort(),

@@ -10,7 +10,7 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 import { Computations, canonicalJson, sha256Hex } from "@neuve/records-core";
-import { Cause, Effect, Option } from "effect";
+import { Effect } from "effect";
 import { z } from "zod";
 import { cpuWork } from "../budget/cpu.ts";
 import type { ReadingsConfig } from "../config.ts";
@@ -25,12 +25,6 @@ import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
 import type { NamedProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
-import {
-  RULE_SKIPS_RECIPE,
-  ruleDecisionsOf,
-  storedSectionRules,
-} from "../section-rules.ts";
-import { isRelationsGap, storedRelations } from "../relations.ts";
 import {
   BLOB_STRUCTURE_RECIPE,
   SECTIONS_RECIPE,
@@ -298,13 +292,6 @@ export const planSpec = (input: {
    * are not packed by class and the key holds no effort.
    */
   readonly effort?: "by-risk" | undefined;
-  /**
-   * Rule skips (`ReadingsConfig.ruleSkips`): the key of the rules computation the plan's decided
-   * sections come from, the one its judgements are stored under (`rulesRunKey`: a retryable
-   * outcome's own key, naming each blob that went without, else the stable key). Absent, the key
-   * is the one with rule skips off.
-   */
-  readonly rules?: string | undefined;
   readonly mapKey: string;
 }): Computations.ComputationSpec => ({
   op: PLAN_OP,
@@ -320,12 +307,6 @@ export const planSpec = (input: {
     map: `computation:${input.mapKey}`,
     bounds: { ...input.bounds },
     ...(input.effort === undefined ? {} : { effort: input.effort }),
-    ...(input.rules === undefined
-      ? {}
-      : {
-          rules: `computation:${input.rules}`,
-          ruleSkips: RULE_SKIPS_RECIPE,
-        }),
   },
 });
 
@@ -358,15 +339,6 @@ export const planOfManifest = (input: {
  * once, so every step of every group, a claim check included, renders the same rows. A blob the
  * read leaves out gives its sections none; a read that fails fails the plan, as a structure read
  * does, so no plan is ever stored with fewer rows than its blobs give.
- *
- * With rule skips on (`ReadingsConfig.ruleSkips`), the stored rule judgements are computed first,
- * with tokens and with the relations the store holds for both the head and the merge base
- * (`storedRelations`, which never starts a read or waits; with either side not stored, none, so an
- * imports-only section that adds an import is not evaluated and keeps its reading), and the
- * sections they decide (`ruleDecisionsOf`) are planned unread, keyed on the rules computation that
- * ran (`rulesRunKey`). When the rules fail, the plan is the one with the setting off, under its
- * key: nothing is decided and everything is read, and the run log says so once, with the
- * failure's tag only (`readings.rules`). Off, nothing of that is read.
  */
 export const storePlan = (
   ctx: Ctx,
@@ -387,53 +359,10 @@ export const storePlan = (
   Effect.gen(function* () {
     // One outline source for the plan's key and the structures it is built from.
     const source = captureOutlineSource();
-    const rules =
-      ctx.config.readings?.ruleSkips === true
-        ? yield* Effect.gen(function* () {
-            const { range, hunks } = input.manifest;
-            const sides = yield* storedRelations({
-              base: range.mergeBase,
-              head: range.headOid,
-              source,
-            });
-            const stored = yield* storedSectionRules(
-              ctx.repository,
-              range.headOid,
-              hunks,
-              source,
-              {
-                tokens: true,
-                ...(isRelationsGap(sides.base) || isRelationsGap(sides.head)
-                  ? {}
-                  : {
-                      relations: {
-                        ...sides,
-                        outcomes: { base: "stored", head: "stored" },
-                      },
-                    }),
-              },
-            );
-            return {
-              key: stored.rulesRunKey,
-              decided: ruleDecisionsOf(stored.rules),
-            };
-          }).pipe(
-            // A skip only saves work: a rules failure leaves every section read.
-            Effect.catchCause((cause) =>
-              Cause.hasInterrupts(cause)
-                ? Effect.failCause(cause)
-                : Effect.sync(() => {
-                    rulesFailed(ctx, cause);
-                    return undefined;
-                  }),
-            ),
-          )
-        : undefined;
     const spec = planSpec({
       ...input,
       mapKey: input.map.key,
       source: source.key,
-      ...(rules === undefined ? {} : { rules: rules.key }),
     });
     const store = yield* Computations.ComputationStore;
     const result = yield* store.run(
@@ -449,7 +378,6 @@ export const storePlan = (
               bounds: input.bounds,
               excluded: buildMapManifest(input.manifest).excluded,
               ...(input.effort === undefined ? {} : { split: input.effort }),
-              ...(rules === undefined ? {} : { decided: rules.decided }),
               batches: input.map.groups.map(
                 (group) => new Set(group.files.map((file) => file.path)),
               ),
@@ -530,26 +458,6 @@ export const storeDroppedPlan = (
     );
     return result.computation.key;
   }).pipe((effect) => withRecords(ctx, effect));
-
-/**
- * The run log's one line for rule judgements that failed with rule skips on, naming the failure's
- * tag only (a `_tag`, else `Error`; `Defect` for a defect), never its text. Written once per run.
- */
-const rulesFailed = (ctx: Ctx, cause: Cause.Cause<unknown>) => {
-  const error = Cause.findErrorOption(cause);
-  const failure = Option.isNone(error) ? undefined : error.value;
-  const tag = Option.isNone(error)
-    ? "Defect"
-    : typeof failure === "object" && failure !== null && "_tag" in failure
-      ? String(failure._tag)
-      : "Error";
-  try {
-    if (!ctx.log.read().some((row) => row.type === "readings.rules"))
-      ctx.log.write({ type: "readings.rules", failed: true, tag });
-  } catch {
-    // The run log itself failed: the plan is still made, with every section read.
-  }
-};
 
 /** What `prepare` hands `create`: the plan's key and the tasks to create, or why there are none. */
 const Prepared = z.strictObject({
