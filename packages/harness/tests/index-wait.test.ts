@@ -29,16 +29,11 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
-import { searchRuntime, setSearchRuntime } from "../src/search-config.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "harness-index-wait-"));
-const runtimeBefore = searchRuntime();
-afterAll(() => {
-  setSearchRuntime(runtimeBefore);
-  rmSync(directory, { recursive: true, force: true });
-});
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 /** A fresh repository per test: an index is published per repository and tree. */
 const repositoryFor = (name: string) => {
@@ -191,7 +186,7 @@ const setup = (name: string, unbuiltBase = false) =>
   Effect.gen(function* () {
     const { repository, base, head, later, laterTree } = repositoryFor(name);
     const location = storeLocationIn(join(directory, `${name}-store`));
-    const manifest = (yield* rangeManifest(
+    const manifest = (yield* frontManifest(
       repository,
       { baseOid: base, headOid: head },
       defaultManifestSettings(1_000_000),

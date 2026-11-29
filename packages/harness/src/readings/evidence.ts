@@ -235,11 +235,27 @@ export const rowLifts = (row: EvidenceRow) =>
   row.line !== null &&
   row.text !== null;
 
+/**
+ * An excerpt hybrid search found for a section (`found.ts`): code of the merge base, from its first
+ * line. Never a caller row: no rule reads it.
+ */
+export const FoundRow = z.strictObject({
+  path: z.string().min(1),
+  startLine: z.int().min(1),
+  /** The enclosing symbol's or section's name, where the index has one. */
+  name: z.string().nullable(),
+  /** The lines from `startLine`, joined by line feeds. */
+  text: z.string().min(1),
+});
+export type FoundRow = z.infer<typeof FoundRow>;
+
 export const SectionEvidence = z
   .strictObject({
     key: z.string(),
     relations: RelationsShown,
     rows: z.array(EvidenceRow),
+    /** Present only in a run with hybrid search, and only when it found something to show. */
+    found: z.array(FoundRow).optional(),
   })
   // `shown` only on caller rows that all lift, and at least one; test rows are not read for it. A
   // stored decision saying otherwise is refused, and a reading or collect that cannot read it shows
@@ -320,6 +336,20 @@ export const GroupEvidence = z
      * no gap names a gate's end as its cause.
      */
     gate: HeadGateEnd.optional(),
+    /**
+     * Present only in a run with hybrid search: the group's hunks with a query, how many had
+     * stored results, the results left out as stale and the excerpts shown. `failed` when the
+     * stored results could not be read, and the group was shown none.
+     */
+    search: z
+      .strictObject({
+        hunks: z.int().min(0),
+        prepared: z.int().min(0),
+        stale: z.int().min(0),
+        shown: z.int().min(0),
+        failed: z.literal(true).optional(),
+      })
+      .optional(),
   })
   // A decision that read nothing never says a section is `shown`.
   .refine(

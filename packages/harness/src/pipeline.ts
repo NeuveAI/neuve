@@ -906,7 +906,6 @@ export const lookupContext = (
   records: ctx.records,
   handles: new HandleRegistry(),
   ...(placement === undefined ? {} : { placement }),
-  search: ctx.config.search,
 });
 
 const fmt = (value: number | null | undefined) =>

@@ -2,39 +2,21 @@ import { repositoryOwner } from "./budget/owner.ts";
 import type { BudgetAdmissionFailed } from "./budget/acquire.ts";
 import { cpuWork } from "./budget/cpu.ts";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { Effect, Exit } from "effect";
-import { Computations, Worker, storeLocationIn } from "@neuve/records-core";
-import {
-  openAsItStands,
-  readWithoutLog,
-  watchUnchanged,
-} from "@neuve/records-core/read-only";
+import { Computations, Worker } from "@neuve/records-core";
 import {
   SemanticClient,
   type BatchResult,
   type SemanticSpawn,
 } from "@neuve/semantic-client";
-import { describeChunks, type E0Config, type Retriever } from "./retriever.ts";
-import { indexRecipe, type TreeIndex } from "./search-index.ts";
+import type { E0Config } from "./retriever.ts";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
 
 /**
- * E0 behind the retriever port: untuned EmbeddingGemma 2, exact cosine over the
- * range base's shared chunks. Two halves, each named in the retriever's config:
- *
- * - **Chunk vectors** are the benchmark's own (`documents`): read from a Records store under the
- *   benchmark's encoding contract (the chunk text's SHA-256 and its path, under the model
- *   identity recorded in the private archive's arms identity record, `encoding.E0.identity`), so an agent's search ranks the
- *   same vectors the seeded leads were ranked with. A chunk with no stored vector is not searched,
- *   and every answer counts and discloses those. Nothing here encodes chunks.
- * - **Query vectors** are encoded on this machine by `@neuve/semantic-client` (CPU, float32, the
- *   same prefixes as the benchmark), stored once per query text in the run's store, so a replay
- *   reads the vector the model saw. The parity measurement kept in the private archive measures
- *   their drift from the benchmark's Modal-encoded query vectors.
+ * E0: untuned EmbeddingGemma 2, a member of hybrid search. Chunk vectors are stored under the
+ * benchmark's encoding contract (`hybrid-vectors.ts`). Query vectors are encoded on this machine by
+ * `@neuve/semantic-client`, stored once per query text in the run's store.
  */
 
 /**
@@ -81,172 +63,7 @@ export interface E0Runtime {
   readonly python: string;
   readonly snapshot: string;
   readonly worker: string;
-  /** The directory whose `neuve/` Records store holds the chunk vectors. */
-  readonly vectorStore: string;
 }
-
-/** The columns the reader needs, by table: all the store's schema must have for E0 to read it. */
-export const VECTOR_STORE_COLUMNS = {
-  computations: ["key", "output_hash"],
-  blobs: ["hash", "placement", "content", "pruned_at"],
-} as const;
-
-export class VectorStoreUnreadable extends Error {
-  readonly _tag = "VectorStoreUnreadable";
-}
-
-/**
- * The benchmark's Records store, read directly through SQLite, read-only, whatever its schema
- * version: the labelling side owns it and its hashes matter, so it is never migrated, gated or
- * written (no permission change, no journal pragma, no records-core `Store.layer`). Opening checks
- * that the tables and columns a lookup uses exist and refuses with what is missing otherwise. A
- * lookup is the encoding computation's key (`computations.key`, records-core's key of the same
- * spec), its output hash, and the blob's bytes, inline in `blobs.content` or in the store's
- * `blobs/sha256/<2>/<62>` file, checked against that hash.
- */
-export class VectorStoreReader {
-  readonly #path: string;
-  readonly #blobs: string;
-  #database!: DatabaseSync;
-  #computation!: StatementSync;
-  #blob!: StatementSync;
-  #unchanged = () => true;
-  /** Stated once when the reader opens. It holds up without a WAL because `output` checks every hash. */
-  withoutLog = false;
-
-  #open() {
-    const { database, withoutLog } = openAsItStands(this.#path);
-    this.#database = database;
-    this.withoutLog = withoutLog;
-    this.#unchanged = withoutLog ? watchUnchanged(this.#path) : () => true;
-  }
-
-  constructor(directory: string) {
-    const location = storeLocationIn(directory);
-    if (!existsSync(location.database))
-      throw new VectorStoreUnreadable(
-        `no Records store at ${location.database}`,
-      );
-    this.#path = location.database;
-    this.#open();
-    const missing: Array<string> = [];
-    for (const [table, columns] of Object.entries(VECTOR_STORE_COLUMNS)) {
-      const present = new Set(
-        (
-          this.#database
-            .prepare(`SELECT name FROM pragma_table_info('${table}')`)
-            .all() as Array<{ name: string }>
-        ).map((row) => row.name),
-      );
-      if (present.size === 0) missing.push(`table ${table}`);
-      else
-        for (const column of columns)
-          if (!present.has(column)) missing.push(`${table}.${column}`);
-    }
-    if (missing.length > 0) {
-      this.#database.close();
-      throw new VectorStoreUnreadable(
-        `the E0 vector store at ${location.database} lacks ${missing.join(", ")}, which reading its vectors needs`,
-      );
-    }
-    this.#blobs = location.blobs;
-    this.#prepare();
-  }
-
-  #prepare() {
-    this.#computation = this.#database.prepare(
-      "SELECT output_hash FROM computations WHERE key = ?",
-    );
-    this.#blob = this.#database.prepare(
-      "SELECT placement, content, pruned_at FROM blobs WHERE hash = ?",
-    );
-  }
-
-  /** With no WAL this connection takes no locks and caches what it read, so it can't see a writer's commits. */
-  #followWriters() {
-    if (this.#unchanged()) return;
-    this.#database.close();
-    this.#open();
-    this.#prepare();
-  }
-
-  /** The stored bytes of a computation's output, or undefined when absent, pruned or corrupt. */
-  output(spec: Computations.ComputationSpec): Uint8Array | undefined {
-    this.#followWriters();
-    const held = this.#computation.get(
-      Computations.computationKey(spec).key,
-    ) as { output_hash: string } | undefined;
-    if (held === undefined) return undefined;
-    const hash = held.output_hash;
-    const blob = this.#blob.get(hash) as
-      | {
-          placement: string;
-          content: Uint8Array | null;
-          pruned_at: string | null;
-        }
-      | undefined;
-    if (blob === undefined || blob.pruned_at !== null) return undefined;
-    let bytes: Uint8Array | undefined;
-    if (blob.content !== null) bytes = new Uint8Array(blob.content);
-    else {
-      const path = join(this.#blobs, "sha256", hash.slice(0, 2), hash.slice(2));
-      bytes = existsSync(path) ? new Uint8Array(readFileSync(path)) : undefined;
-    }
-    if (
-      bytes === undefined ||
-      createHash("sha256").update(bytes).digest("hex") !== hash
-    )
-      return undefined;
-    return bytes;
-  }
-
-  close() {
-    this.#database.close();
-  }
-}
-
-const readers = new Map<string, VectorStoreReader>();
-
-/** The vector store's reader, opened once per worker; a store that cannot be read says why. */
-export const openVectorStore = (directory: string) =>
-  Effect.try({
-    try: () => {
-      const known = readers.get(directory);
-      if (known !== undefined) return { reader: known, opened: false };
-      const reader = new VectorStoreReader(directory);
-      readers.set(directory, reader);
-      return { reader, opened: true };
-    },
-    catch: (cause) =>
-      cause instanceof VectorStoreUnreadable
-        ? cause
-        : new VectorStoreUnreadable(
-            `the E0 vector store at ${directory} could not be opened: ${String(cause)}`,
-          ),
-  }).pipe(
-    Effect.tap(({ reader, opened }) =>
-      opened && reader.withoutLog
-        ? Effect.logWarning(readWithoutLog(storeLocationIn(directory).database))
-        : Effect.void,
-    ),
-    Effect.map(({ reader }) => reader),
-  );
-
-const asFloats = (bytes: Uint8Array) =>
-  new Float32Array(
-    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  );
-
-/** A stored chunk vector, if the store has one of the model's dimension. */
-export const storedVector = (
-  reader: VectorStoreReader,
-  spec: Computations.ComputationSpec,
-) => {
-  const bytes = reader.output(spec);
-  if (bytes === undefined) return undefined;
-  const vector = asFloats(bytes);
-  return vector.length === E0_DIMENSIONS ? vector : undefined;
-};
 
 /** A tree's chunk vectors: rows of `matrix` are the index docs listed in `docs`. */
 export interface TreeVectors {
@@ -254,113 +71,10 @@ export interface TreeVectors {
   readonly matrix: Float32Array;
   readonly docs: Int32Array;
   readonly missing: number;
-  /** Which of the tree's chunks have a vector: part of every E0 answer's and lead's key. */
+  /** Which of the tree's chunks have a vector. */
   readonly coverage: string;
   readonly loadMs: number;
 }
-
-/** The store's database files' sizes and times: a store that gained vectors reads them again. */
-const storeStamp = (directory: string) => {
-  const database = storeLocationIn(directory).database;
-  return [database, `${database}-wal`]
-    .map((path) => {
-      try {
-        const info = statSync(path);
-        return `${info.size}:${info.mtimeMs}`;
-      } catch {
-        return "-";
-      }
-    })
-    .join("/");
-};
-
-const vectorCache = new Map<string, TreeVectors>();
-const CACHED_TREES = 2;
-
-/** The stored vectors of every chunk of an index, read once per tree and kept for two trees. */
-const vectorBuilds = new SharedWork<
-  Exit.Exit<TreeVectors, VectorStoreUnreadable | BudgetAdmissionFailed>
->();
-export const treeVectors = (index: TreeIndex, runtime: E0Runtime) =>
-  Effect.flatMap(Worker.HeavyWork, (gate) =>
-    gate.start(
-      Effect.suspend(() => {
-        const key = `${runtime.vectorStore}\0${index.tree}\0${storeStamp(runtime.vectorStore)}`;
-        return sharedWorkEffect(vectorBuilds, {
-          scope: "e0-vectors@1",
-          key,
-          run: () =>
-            Effect.map(
-              Effect.exit(
-                cpuWork(
-                  "e0.vectors",
-                  Effect.gen(function* () {
-                    const held = vectorCache.get(key);
-                    if (held !== undefined) return held;
-                    const started = Date.now();
-                    const reader = yield* openVectorStore(runtime.vectorStore);
-                    const rows: Array<Float32Array> = [];
-                    const docs: Array<number> = [];
-                    let missing = 0;
-                    for (const [doc, chunk] of index.chunks.entries()) {
-                      const vector = storedVector(
-                        reader,
-                        benchChunkSpec(chunk.textSha256, chunk.path),
-                      );
-                      if (vector === undefined) missing++;
-                      else {
-                        rows.push(vector);
-                        docs.push(doc);
-                      }
-                      if (doc % 512 === 511) yield* Effect.yieldNow;
-                    }
-                    const matrix = new Float32Array(
-                      rows.length * E0_DIMENSIONS,
-                    );
-                    rows.forEach((row, at) =>
-                      matrix.set(row, at * E0_DIMENSIONS),
-                    );
-                    const coverage = createHash("sha256");
-                    for (const doc of docs) {
-                      const chunk = index.chunks[doc]!;
-                      coverage.update(`${chunk.textSha256}\0${chunk.path}\n`);
-                    }
-                    const vectors: TreeVectors = {
-                      tree: index.tree,
-                      matrix,
-                      docs: Int32Array.from(docs),
-                      missing,
-                      coverage: `${docs.length}/${index.chunks.length}:${coverage.digest("hex").slice(0, 32)}`,
-                      loadMs: Date.now() - started,
-                    };
-                    vectorCache.set(key, vectors);
-                    while (vectorCache.size > CACHED_TREES) {
-                      const oldest = vectorCache.keys().next().value;
-                      if (oldest === undefined) break;
-                      vectorCache.delete(oldest);
-                    }
-                    return vectors;
-                  }),
-                ),
-              ),
-              (value) => ({ kind: "succeeded", value }),
-            ),
-        }).pipe(
-          Effect.catchTag("SharedWorkError", Effect.die),
-          Effect.flatMap(({ value: exit }) =>
-            Exit.isSuccess(exit)
-              ? Effect.succeed(exit.value)
-              : Effect.failCause(exit.cause),
-          ),
-        );
-      }).pipe(
-        Effect.provideService(
-          Worker.HeavyWork,
-          Worker.HeavyWork.defaultValue(),
-        ),
-      ),
-    ),
-  );
 
 const clients = new Map<string, SemanticClient>();
 
@@ -555,65 +269,3 @@ export const cosineRanking = (
     )
     .map((row) => ({ doc: vectors.docs[row] ?? 0, score: scores[row] ?? 0 }));
 };
-
-/** E0 over a tree's index. Query vectors are computed in the store the caller provides. */
-export const e0Retriever = (
-  repository: string,
-  index: TreeIndex,
-  config: E0Config,
-  runtime: E0Runtime,
-  coverage: string,
-): Retriever => ({
-  description: {
-    id: "e0",
-    family: "dense",
-    config,
-    index: indexRecipe(index.source),
-    keyed: { vectors: coverage },
-  },
-  tree: index.tree,
-  search: (query) =>
-    Effect.gen(function* () {
-      const started = Date.now();
-      const vectors = yield* treeVectors(index, runtime);
-      const encoded = yield* queryVector(config, runtime, query.text);
-      const ranked = yield* cpuWork(
-        repositoryOwner(repository),
-        Effect.sync(() => cosineRanking(vectors, encoded.vector)),
-      );
-      const window = query.kinds === undefined ? query.limit : query.limit * 10;
-      const results = yield* describeChunks(
-        repository,
-        index,
-        ranked.slice(0, window),
-        query,
-        "e0",
-        "current",
-      );
-      const gaps: Array<string> = [];
-      if (vectors.missing > 0)
-        gaps.push(
-          `${vectors.missing} of ${index.chunks.length} chunks have no stored E0 vector and were not searched`,
-        );
-      if (encoded.cut.length > 0)
-        gaps.push(
-          `the query was cut to its first ${encoded.keptCharacters} of ${encoded.characters} characters (${encoded.cut.map((cut) => (cut === "bytes" ? "the encoder's 32 KiB text limit" : "the model's 8,192 tokens, as the benchmark truncates")).join(" and ")})`,
-        );
-      return {
-        results,
-        millis: Date.now() - started,
-        coverage: {
-          chunks: vectors.docs.length,
-          excluded: {
-            ...index.excluded,
-            ...(vectors.missing > 0 ? { "no-vector": vectors.missing } : {}),
-          },
-        },
-        gaps,
-      };
-    }).pipe(
-      Effect.withSpan("harness.retriever.search", {
-        attributes: { "harness.retriever": "e0", "harness.tree": index.tree },
-      }),
-    ),
-});

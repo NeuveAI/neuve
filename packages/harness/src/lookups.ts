@@ -37,8 +37,7 @@ import {
   type TreeEntry,
 } from "./git-objects.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
-import { indexOf, type RetrieverScope } from "./retrievers.ts";
-import type { SearchConfig } from "./search-config.ts";
+import { indexOf } from "./retrievers.ts";
 import {
   heldLocalText,
   logScopeReadFailure,
@@ -247,8 +246,6 @@ export interface LookupContext {
     string,
     { readonly partition: string; readonly batch: string }
   >;
-  /** The run's search tools beyond BM25, when it has them. */
-  readonly search?: SearchConfig | undefined;
   /** The run and agent context a call belongs to, for gaps a replay must reproduce. */
   readonly attempt?:
     { readonly runId: string; readonly agent: string } | undefined;
@@ -1570,20 +1567,6 @@ const gapSpecOf = (
         },
         config: config as never,
       } satisfies Computations.ComputationSpec);
-
-/** The retriever scope of a lookup context: the range's base, at its commit. */
-export const scopeOf = (ctx: LookupContext): RetrieverScope => ({
-  repository: ctx.repository,
-  source: ctx.source,
-  tree: ctx.base.tree,
-  commit: ctx.base.commit,
-  range: {
-    baseOid: ctx.manifest.range.baseOid,
-    mergeBase: ctx.manifest.range.mergeBase,
-    headOid: ctx.manifest.range.headOid,
-  },
-  graphDeadlineMs: ctx.search?.graphDeadlineMs,
-});
 
 const UsesInput = z.strictObject({
   identifier: z

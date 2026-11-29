@@ -21,7 +21,7 @@ Neuve reviews a commit range: it splits the range into batches, each with one fo
 - A repository where Neuve isn't set up, unless the person asks you to set it up.
 - General Git or coding work, even in a repository where Neuve is set up, when neither the person nor the repository's instructions ask for a Neuve review or for proof of the work.
 - Reviewing code that no Neuve review will follow and no Neuve review has covered, unless the person or the repository's instructions ask you to act as Neuve's inner-loop or final reviewer.
-- Neuve's own maintenance commands (`neuve records`, `neuve review recompose`, `neuve hybrid`, `neuve semantic`, `neuve workspace`). They are for the people who build Neuve, not for using it.
+- Neuve's own maintenance commands (`neuve records`, `neuve review recompose`, `neuve semantic`, `neuve workspace`). They are for the people who build Neuve, not for using it.
 
 ## Rules
 

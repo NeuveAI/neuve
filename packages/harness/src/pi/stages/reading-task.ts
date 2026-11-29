@@ -74,12 +74,15 @@ import {
   claimVerifyStep,
   commentKey,
 } from "../../readings/claims.ts";
+import { withFound, type HybridSearch } from "../../readings/found.ts";
 import {
   EVIDENCE_RECIPE,
   GroupEvidence,
   callSitePaths,
   chooseRows,
   notRead,
+  sectionEvidence,
+  type FoundRow,
   reachOf,
   relationSubjects,
   type EvidenceOutcome,
@@ -1039,7 +1042,7 @@ export const groupEvidence = async (
     manifestKey: input.manifestKey,
   });
   try {
-    return await run(
+    const key = await run(
       withRecords(
         ctx,
         Effect.gen(function* () {
@@ -1061,9 +1064,20 @@ export const groupEvidence = async (
                 : { ...evidence, gate: { ...input.gate } },
             ),
           );
+          const searched = Effect.flatMap(decided, (evidence) =>
+            ctx.config.hybridSearch === undefined
+              ? Effect.succeed(evidence)
+              : searchedEvidence(
+                  ctx,
+                  run,
+                  input,
+                  evidence,
+                  ctx.config.hybridSearch,
+                ),
+          );
           const result = yield* store.run(
             spec,
-            Effect.map(decided, (evidence) => ({
+            Effect.map(searched, (evidence) => ({
               bytes: new TextEncoder().encode(
                 JSON.stringify(GroupEvidence.parse(evidence)),
               ),
@@ -1075,10 +1089,75 @@ export const groupEvidence = async (
       ),
       signal,
     );
+    await logSearch(ctx, run, input.group, key, signal);
+    return key;
   } catch (error) {
     if (signal?.aborted) throw error;
+    await logSearch(ctx, run, input.group, undefined, signal);
     return undefined;
   }
+};
+
+/**
+ * The group's decision with the excerpts hybrid search stored for it (`withFound`). Results that
+ * cannot be read leave the group shown none, recorded `failed`.
+ */
+const searchedEvidence = (
+  ctx: Ctx,
+  run: Run,
+  input: Pick<ReadingTaskInput, "planKey" | "group" | "manifestKey">,
+  evidence: GroupEvidence,
+  search: HybridSearch,
+) =>
+  Effect.tryPromise(async (signal) => ({
+    plan: await readPlan(ctx, run, input.planKey, signal),
+    manifest: await readManifest(ctx, run, input.manifestKey, signal),
+  })).pipe(
+    Effect.flatMap(({ plan, manifest }) =>
+      withFound({
+        repository: ctx.repository,
+        plan,
+        manifest,
+        evidence,
+        search,
+      }),
+    ),
+    Effect.timeout(EVIDENCE_BOUND_MS),
+    Effect.catch(() =>
+      Effect.succeed<GroupEvidence>({
+        ...evidence,
+        search: {
+          hunks: 0,
+          prepared: 0,
+          stale: 0,
+          shown: 0,
+          failed: true,
+        },
+      }),
+    ),
+  );
+
+/**
+ * In a run with search, a run-log row of what the group's decision showed, written by every run
+ * that uses the decision, a follow-on that reads it stored included. No decision is `failed`.
+ */
+const logSearch = async (
+  ctx: Ctx,
+  run: Run,
+  group: string,
+  key: string | undefined,
+  signal?: AbortSignal,
+) => {
+  if (ctx.config.hybridSearch === undefined) return;
+  const decision =
+    key === undefined
+      ? undefined
+      : await readEvidence(ctx, run, key, signal).catch(() => undefined);
+  ctx.log.write({
+    type: "search.rows",
+    group,
+    ...(decision?.search ?? { shown: 0, failed: true }),
+  });
 };
 
 /** A group's stored relation evidence by its key, read once per process. */
@@ -1211,11 +1290,21 @@ export const readingStep = async (
   const { params } = input;
   const plan = await readPlan(ctx, run, params.plan, signal);
   const manifest = await readManifest(ctx, run, params.manifest, signal);
+  // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
+  // two kinds of run never reuse each other's answers.
+  const keyedSearch = <O, S>(step: AgentStep<O, S>): AgentStep<O, S> =>
+    ctx.config.hybridSearch === undefined
+      ? step
+      : {
+          ...step,
+          inputs: { ...step.inputs, search: ctx.config.hybridSearch.rows },
+        };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,
     comment: Parameters<typeof claimVerifyStep>[0]["comment"],
     reading: { readonly text: string },
+    found?: ReadonlyArray<FoundRow>,
   ) => {
     const anchors = comment.evidenceAnchors ?? [];
     const evidence =
@@ -1227,14 +1316,17 @@ export const readingStep = async (
           );
     return withStepEffort(
       erased(
-        claimVerifyStep({
-          key: p.claim,
-          section,
-          comment,
-          reading,
-          evidence,
-          turnLimit: turnLimitFor(ctx.config, "verify"),
-        }),
+        keyedSearch(
+          claimVerifyStep({
+            key: p.claim,
+            section,
+            comment,
+            reading,
+            evidence,
+            found,
+            turnLimit: turnLimitFor(ctx.config, "verify"),
+          }),
+        ),
       ),
       p.effort,
     );
@@ -1294,14 +1386,29 @@ export const readingStep = async (
       throw new Error(
         `The Lane review answer ${p.answer} holds no defect claim ${p.claim}`,
       );
+    // The excerpts are given to the check apart from the reading, so they are cut first.
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
       hunks,
       structures,
       only: [found.key],
-      evidence,
+      evidence:
+        evidence === undefined
+          ? undefined
+          : {
+              ...evidence,
+              sections: evidence.sections.map(
+                ({ found: _found, ...section }) => section,
+              ),
+            },
     });
-    return verifyClaim(p, found.key, found.comment, reading);
+    return verifyClaim(
+      p,
+      found.key,
+      found.comment,
+      reading,
+      sectionEvidence(evidence, found.key).found,
+    );
   }
   const proofs = await proofsFor(ctx, run, paths, signal);
   const only = input.params.part === "reread" ? input.params.only : undefined;
@@ -1332,20 +1439,22 @@ export const readingStep = async (
   if (input.kind === "assess")
     return reread(
       erased(
-        assessStep({
-          stage: "verify",
-          reading: renderReading(plan, params.group, {
-            for: "assess",
-            hunks,
-            structures,
-            proofs,
-            only,
-            evidence,
+        keyedSearch(
+          assessStep({
+            stage: "verify",
+            reading: renderReading(plan, params.group, {
+              for: "assess",
+              hunks,
+              structures,
+              proofs,
+              only,
+              evidence,
+              scopeAndTests,
+            }),
             scopeAndTests,
+            by,
           }),
-          scopeAndTests,
-          by,
-        }),
+        ),
       ),
     );
   const p = input.params;
@@ -1366,29 +1475,31 @@ export const readingStep = async (
   );
   return reread(
     erased(
-      laneReviewStep({
-        stage: "verify",
-        reading: renderReading(plan, params.group, {
-          for: "lane-review",
-          hunks,
-          structures,
-          proofs,
-          rows: rowsOf(frame, map),
-          only,
-          evidence,
+      keyedSearch(
+        laneReviewStep({
+          stage: "verify",
+          reading: renderReading(plan, params.group, {
+            for: "lane-review",
+            hunks,
+            structures,
+            proofs,
+            rows: rowsOf(frame, map),
+            only,
+            evidence,
+            scopeAndTests,
+          }),
+          goal: {
+            goal: frame.goal,
+            doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
+          },
+          tools: budget.tools,
+          readingChars: LANE_REVIEW_READING_CHARS,
+          state: toolState({ handles: lookups.handles, reading: budget }),
+          keys: { frame: p.frame, manifest: p.manifest },
           scopeAndTests,
+          by,
         }),
-        goal: {
-          goal: frame.goal,
-          doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
-        },
-        tools: budget.tools,
-        readingChars: LANE_REVIEW_READING_CHARS,
-        state: toolState({ handles: lookups.handles, reading: budget }),
-        keys: { frame: p.frame, manifest: p.manifest },
-        scopeAndTests,
-        by,
-      }),
+      ),
     ),
   );
 };

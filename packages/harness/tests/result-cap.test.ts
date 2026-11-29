@@ -21,7 +21,7 @@ import {
   estimateTokens,
 } from "../src/budget.ts";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { capResult, type ToolSpec } from "../src/toolkit.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "harness-cap-"));
@@ -91,7 +91,7 @@ test("every pager's whole result stays within 3,000 estimated tokens, and uses l
     Effect.andThen(
       Store.prepareForWrite,
       Effect.gen(function* () {
-        const manifest = (yield* rangeManifest(
+        const manifest = (yield* frontManifest(
           repository,
           { baseOid: base, headOid: head },
           defaultManifestSettings(1_000_000),

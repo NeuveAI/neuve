@@ -11,7 +11,7 @@ import {
   Store,
   storeLocationIn,
 } from "@neuve/records-core";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import {
   openAdmissionLog,
   openRunLog,
@@ -119,7 +119,7 @@ for (const enabled of [false, true]) {
           const tracer = yield* Effect.tracer;
           expect(tracer === Tracer.nativeTracer).toBe(!enabled);
           yield* Store.prepareForWrite;
-          return yield* rangeManifest(
+          return yield* frontManifest(
             repository,
             { baseOid: base, headOid: head },
             defaultManifestSettings(1_000_000),
@@ -170,7 +170,7 @@ for (const enabled of [false, true]) {
           observations.some(
             (record) =>
               record.type === "metric" &&
-              record["name"] === "harness.leads.hunk.duration",
+              record["name"] === "harness.precompute.item.duration",
           ),
         ).toBe(true);
         expect(

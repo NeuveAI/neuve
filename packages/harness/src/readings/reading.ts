@@ -10,7 +10,7 @@ import {
   type ReadingProof,
 } from "./answers.ts";
 import { codeFactsOf } from "./code-facts.ts";
-import type { EvidenceRow, GroupEvidence } from "./evidence.ts";
+import type { EvidenceRow, FoundRow, GroupEvidence } from "./evidence.ts";
 import type { PlanSection, ReadingPlan } from "./plan.ts";
 
 /**
@@ -32,8 +32,10 @@ import type { PlanSection, ReadingPlan } from "./plan.ts";
  * then what its line shows (`evidenceLine`: "called here", "used here", or "called from" and the
  * calling function), the call site's path, and its line and that line's text at the head commit
  * when it has one; the legend says what each shown kind of row is, and for a test row that a test
- * naming the code proves nothing about what it catches (`EVIDENCE_LEGEND`). Then, once, the proof
- * records when given. Files are numbered from 1 too.
+ * naming the code proves nothing about what it catches (`EVIDENCE_LEGEND`); then, in a run with
+ * hybrid search, the section's excerpts (`foundLines`), each line led by `found`, and the legend
+ * says what they are (`FOUND_LEGEND`). Then, once, the proof records when given. Files are numbered
+ * from 1 too.
  *
  * With scope and tests on (`scopeAndTests`, the two readings' own steps only): an Assess legend adds
  * one sentence on what a shown test proves; a Lane review reading's file block says when no
@@ -52,7 +54,7 @@ import type { PlanSection, ReadingPlan } from "./plan.ts";
  * instructions; only the legend, the file numbers and the proof records' heading are outside. Each
  * line inside a file's block starts with code's own words (a field name, `Section` and its number,
  * `fact` or `row` before a change fact's or a done-when row's ID, a row's mark and label, a
- * context row's "=", `paired`, or `caller of` and `test of`), and no field or row can break a line (`oneLine`, `rowText`), so
+ * context row's "=", `paired`, `caller of` and `test of`, or `found`), and no field or row can break a line (`oneLine`, `rowText`), so
  * repository or recorder text can neither start a line of its own nor leave its block.
  */
 
@@ -171,6 +173,8 @@ const legendOf = (
   paired = false,
   /** Scope and tests' legend lines the reading shows (`SCOPE_LEGEND`); none when it is off. */
   scope: ReadonlyArray<string> = [],
+  /** Whether the reading shows an excerpt hybrid search found. */
+  found = false,
 ) => {
   const fields = [
     "a path",
@@ -193,6 +197,13 @@ const legendOf = (
     ...(unconfirmed
       ? [
           'A row marked "unconfirmed" was matched by name only; it may point at another function of the same name.',
+        ]
+      : []),
+    ...(found
+      ? [
+          kind === "lane-review"
+            ? `${FOUND_LEGEND} ${FOUND_ANCHORS}`
+            : FOUND_LEGEND,
         ]
       : []),
     ...scope,
@@ -236,6 +247,12 @@ const evidenceLegend = (rows: ReadonlyArray<EvidenceRow>) =>
           ? [EVIDENCE_LEGEND.undecided]
           : []),
       ];
+
+/** The legend's lines on excerpts hybrid search found; the second only on Lane review. */
+export const FOUND_LEGEND =
+  'A line "found by search, base revision: <path> from line <n>" and the "found" lines under it are code elsewhere as it was before this change, picked because it resembles the section\'s changed code. It may be unrelated, and it shows nothing about callers. It is not a changed row and cannot be cited.';
+export const FOUND_ANCHORS =
+  'A defect that rests on found lines names them in evidenceAnchors with side "old".';
 
 /** The line a Lane review reading shows, with scope and tests on, in the block of a file no done-when row covers. */
 export const UNCOVERED_LINE = "no done-when row covers this file";
@@ -490,6 +507,7 @@ const sectionLines = (
   section: RenderedSection,
   sources: Pick<CommonSources, "hunks" | "structures" | "facts">,
   evidence: ReadonlyArray<EvidenceRow> = [],
+  found: ReadonlyArray<FoundRow> = [],
 ): Array<string> => {
   const body: Array<string> = [
     `Section ${number}: ${section.name === null ? section.kind : `${section.kind} ${oneLine(section.name)}`}`,
@@ -518,8 +536,20 @@ const sectionLines = (
   body.push(...diffRows(section, sources.hunks));
   body.push(...(section.paired ?? []).map(pairedLine));
   body.push(...evidence.map((row) => evidenceLine(row)));
+  body.push(...found.flatMap(foundLines));
   return body;
 };
+
+/**
+ * One excerpt as the reading shows it: a line naming its path, first line and enclosing name, then
+ * each of its lines as `found`, its line number at the merge base, a tab and its text.
+ */
+export const foundLines = (row: FoundRow): Array<string> => [
+  `found by search, base revision: ${oneLine(row.path)} from line ${row.startLine}${row.name === null ? "" : `, in ${oneLine(row.name)}`}`,
+  ...row.text
+    .split("\n")
+    .map((line, at) => `found ${row.startLine + at}\t${rowText(line)}`),
+];
 
 /**
  * One pairing row as the reading shows it: code's word `paired`, its line number on its side (as a
@@ -674,6 +704,11 @@ export function renderReading(
       .map((entry) => [entry.key, entry.rows]),
   );
   const evidence = [...shown.values()].flat();
+  const found = new Map(
+    (sources.evidence?.sections ?? [])
+      .filter((entry) => numberOf.has(entry.key) && entry.found !== undefined)
+      .map((entry) => [entry.key, entry.found!]),
+  );
   const unconfirmed = [...shown.values()].some((rows) =>
     rows.some((row) => !row.confirmed),
   );
@@ -714,6 +749,7 @@ export function renderReading(
       unconfirmed,
       paired,
       scopeLines,
+      found.size > 0,
     ),
   ];
   for (const file of files) {
@@ -749,6 +785,7 @@ export function renderReading(
           section,
           { ...sources, facts },
           shown.get(section.key),
+          found.get(section.key),
         ),
       ),
     ];

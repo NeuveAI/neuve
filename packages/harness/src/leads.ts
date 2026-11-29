@@ -12,12 +12,13 @@ import {
 import { indexRecipe, jsonComputation, storedOutput } from "./search-index.ts";
 
 /**
- * Leads belong to the file's base/head blob pair and query. Unchanged files reuse them across
- * heads and cycles. Old hunk-text keys remain readable under their original reuse rule.
+ * A hunk's search results ("leads") belong to its file's base and head blob pair and query.
+ * Unchanged files reuse them across heads and cycles; results stored under the older hunk-text key
+ * are still read.
  */
 
 export const LEADS_PER_HUNK = 10;
-/** Each pool admits at most four searches, sized at a quarter of the logical CPU count. */
+/** Each pool admits at most four files, sized at a quarter of the logical CPU count. */
 export const LEAD_CONCURRENCY = Math.max(
   1,
   Math.min(4, Math.floor(availableParallelism() / 4)),
@@ -37,7 +38,7 @@ export const HunkLeads = z.strictObject({
   querySha256: z.string(),
   results: z.array(SearchResult),
   millis: z.int().min(0),
-  /** Why the leads are not what the retriever's name suggests (a frozen row with no usable region). */
+  /** What the search went without, when it went without a member. */
   note: z.string().optional(),
 });
 export type HunkLeads = z.infer<typeof HunkLeads>;
@@ -46,7 +47,6 @@ export const legacyLeadsSpec = (
   hunk: HunkRecord,
   retriever: RetrieverConfig,
   index: ReturnType<typeof indexRecipe>,
-  keyed?: Readonly<Record<string, string>> | undefined,
 ): Computations.ComputationSpec => ({
   op: "harness.hunk-leads",
   opVersion: 1,
@@ -61,7 +61,6 @@ export const legacyLeadsSpec = (
     index,
     query: hunk.query?.recipe ?? null,
     limit: LEADS_PER_HUNK,
-    ...(keyed === undefined ? {} : { keyed }),
   } as never,
 });
 
@@ -70,9 +69,8 @@ export const leadsSpec = (
   hunk: HunkRecord,
   retriever: RetrieverConfig,
   index: ReturnType<typeof indexRecipe>,
-  keyed?: Readonly<Record<string, string>> | undefined,
 ): Computations.ComputationSpec => ({
-  ...legacyLeadsSpec(hunk, retriever, index, keyed),
+  ...legacyLeadsSpec(hunk, retriever, index),
   opVersion: 2,
   inputs: {
     oldBlob: hunk.oldOid,
@@ -88,16 +86,15 @@ export const cachedLeads = (
   hunk: HunkRecord,
   retriever: RetrieverConfig,
   index: ReturnType<typeof indexRecipe>,
-  keyed?: Readonly<Record<string, string>> | undefined,
 ) =>
   Effect.gen(function* () {
     const current = yield* storedOutput(
-      leadsSpec(hunk, retriever, index, keyed),
+      leadsSpec(hunk, retriever, index),
       HunkLeads,
     );
     if (Option.isSome(current)) return current;
     return yield* storedOutput(
-      legacyLeadsSpec(hunk, retriever, index, keyed),
+      legacyLeadsSpec(hunk, retriever, index),
       HunkLeads,
     );
   });
@@ -108,63 +105,37 @@ export const hunkLeads = (hunk: HunkRecord, retriever: Retriever) =>
     yield* codeCheckpoint;
     const query = hunk.query;
     if (query === null) return undefined;
-    // A retriever that ranks by hunk (a frozen candidate) serves the hunk's own leads when it has
-    // them; otherwise, and for every other retriever, the hunk's query is searched.
-    const searched = (note?: string) =>
-      Effect.map(
-        retriever
-          .search({
-            text: query.text,
-            sha256: query.sha256,
-            limit: LEADS_PER_HUNK,
-          })
-          .pipe(Effect.withSpan("harness.leads.search")),
-        (answer): HunkLeads => {
-          // A hybrid lead says what its fusion went without (Graph's answer, E0's over-long chunks).
-          const told =
-            note ??
-            (retriever.description.family === "hybrid" &&
-            (answer.gaps?.length ?? 0) > 0
-              ? answer.gaps!.join("; ")
-              : undefined);
-          return {
-            tree: retriever.tree,
-            querySha256: query.sha256,
-            results: [...answer.results],
-            millis: answer.millis,
-            ...(told === undefined ? {} : { note: told }),
-          };
-        },
-      );
-    const legacy = yield* cachedLeads(
-      hunk,
-      retriever.description.config,
-      retriever.description.index,
-      retriever.description.keyed,
+    const { config, index } = retriever.description;
+    const stored = yield* cachedLeads(hunk, config, index);
+    if (Option.isSome(stored))
+      return { status: "reused" as const, value: stored.value };
+    const searched = Effect.map(
+      retriever
+        .search({
+          text: query.text,
+          sha256: query.sha256,
+          limit: LEADS_PER_HUNK,
+        })
+        .pipe(Effect.withSpan("harness.leads.search")),
+      (answer): HunkLeads => {
+        // A hybrid lead says what its fusion went without (Graph's answer, E0's over-long chunks).
+        const note =
+          retriever.description.family === "hybrid" &&
+          (answer.gaps?.length ?? 0) > 0
+            ? answer.gaps!.join("; ")
+            : undefined;
+        return {
+          tree: retriever.tree,
+          querySha256: query.sha256,
+          results: [...answer.results],
+          millis: answer.millis,
+          ...(note === undefined ? {} : { note }),
+        };
+      },
     );
-    if (Option.isSome(legacy))
-      return { status: "reused" as const, value: legacy.value };
-    const result = yield* jsonComputation(
-      leadsSpec(
-        hunk,
-        retriever.description.config,
-        retriever.description.index,
-        retriever.description.keyed,
-      ),
+    return yield* jsonComputation(
+      leadsSpec(hunk, config, index),
       HunkLeads,
-      retriever.leadsFor === undefined
-        ? searched()
-        : Effect.flatMap(retriever.leadsFor(hunk), (fixed) =>
-            fixed?.results === undefined
-              ? searched(fixed?.note)
-              : Effect.succeed<HunkLeads>({
-                  tree: retriever.tree,
-                  querySha256: query.sha256,
-                  results: [...fixed.results],
-                  millis: 0,
-                  ...(fixed.note === undefined ? {} : { note: fixed.note }),
-                }),
-          ),
+      searched,
     );
-    return result;
   });

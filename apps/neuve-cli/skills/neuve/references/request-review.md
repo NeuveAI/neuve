@@ -20,6 +20,8 @@ Prefer `neuve review <base>..<head> --detach` in an agent session to return when
 
 A second request for the same range, plan, and configuration joins the same cycle and follows the same job. If another branch pins a different plan, the same range gets its own review under that plan. Request again to wait for a review someone else asked for.
 
+Add `--hybrid-search` only when the person asks for it. Assess, Lane review and the claim check are then also shown a few excerpts of related code as it was before the change. The review only reads search results prepared before it: commits prepare them while `search.hybrid.prepare` is on in the person's Neuve settings, and `neuve hybrid prepare --range <base>..<head>` prepares a range. That command runs models on the person's machine for minutes to hours, so ask before you run it. The flag needs `search.hybrid` in those settings; the command is refused when it is missing or nothing is prepared, and says what is missing. When only some hunks are prepared, it says how many have no excerpts.
+
 If the worker lacks the route's credential, the job waits and the command says which sign-in or variable is missing. That is not an error: tell the person ([setup.md](setup.md)).
 
 ## Read the result

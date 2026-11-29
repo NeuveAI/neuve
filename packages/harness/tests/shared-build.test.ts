@@ -20,7 +20,6 @@ import {
 } from "@neuve/records-core";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { sharedTreeIndex } from "../src/lookups.ts";
-import { treeVectors } from "../src/e0.ts";
 import { indexOf } from "../src/retrievers.ts";
 
 const setup = () => {
@@ -199,74 +198,6 @@ test("tree builds preserve HeavyWork admission and isolate trees", async () => {
         expect(results.map((r) => r.index.tree)).toEqual([s.tree, other]);
         yield* Deferred.succeed(admit, undefined);
         expect((yield* Fiber.join(background)).index.tree).toBe(s.tree);
-      }),
-    );
-  } finally {
-    s.close();
-  }
-}, 60_000);
-
-// Why: a store generation change must not join a matrix still loading the previous generation.
-test("E0 matrices share one generation and separate a changed store stamp", async () => {
-  const s = setup();
-  try {
-    await s.run(
-      Effect.gen(function* () {
-        const built = yield* indexOf(
-          s.repository,
-          s.tree,
-          captureOutlineSource(),
-        );
-        const chunk = built.index.chunks[0];
-        if (!chunk) return yield* Effect.die("fixture chunk missing");
-        const index = {
-          ...built.index,
-          chunks: Array.from({ length: 1536 }, () => chunk),
-        };
-        const runtime = {
-          python: "unused",
-          snapshot: "unused",
-          worker: "unused",
-          vectorStore: join(s.root, "store"),
-        };
-        const entered = yield* Deferred.make<void>();
-        const original = statSync(s.location.database);
-        const first = yield* Effect.forkChild(
-          treeVectors(index, runtime).pipe(
-            Effect.provideService(References.MinimumLogLevel, "Debug"),
-            Effect.provide(
-              Logger.layer([
-                Logger.make(({ message }) => {
-                  if (
-                    [message]
-                      .flat()
-                      .some(
-                        (item) =>
-                          typeof item === "object" &&
-                          item !== null &&
-                          "role" in item &&
-                          item.role === "holder",
-                      )
-                  ) {
-                    utimesSync(
-                      s.location.database,
-                      original.atime,
-                      new Date(original.mtimeMs + 10000),
-                    );
-                    Deferred.doneUnsafe(entered, Effect.void);
-                  }
-                }),
-              ]),
-            ),
-          ),
-          { startImmediately: true },
-        );
-        yield* Deferred.await(entered);
-        const second = yield* treeVectors(index, runtime);
-        const old = yield* Fiber.join(first);
-        expect(second).not.toBe(old);
-        expect(second.missing).toBe(1536);
-        expect(yield* treeVectors(index, runtime)).toBe(second);
       }),
     );
   } finally {

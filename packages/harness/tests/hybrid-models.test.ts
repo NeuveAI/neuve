@@ -9,8 +9,9 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Effect, Layer, Tracer } from "effect";
+import { Effect, Layer, Tracer, Option } from "effect";
 import {
   Blobs,
   Computations,
@@ -21,8 +22,10 @@ import { prepareHybrid, prepareTreeVectors } from "../src/commit-hybrid.ts";
 import type { E0Runtime } from "../src/e0.ts";
 import type { GraphRuntime } from "../src/graph-search.ts";
 import { closeHybridWorkers, hybridWorkers } from "../src/hybrid-models.ts";
+import { cachedLeads } from "../src/leads.ts";
+import { indexRecipe } from "../src/search-index.ts";
 import type { GraphPool } from "../src/hybrid.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { hybridConfigFor } from "../src/search-config.ts";
 import { treeOf } from "../src/git-objects.ts";
@@ -69,14 +72,12 @@ const commit = (message: string, files: Record<string, string>) => {
   return run("rev-parse", "HEAD");
 };
 
-const semanticWorker = new URL(
-  "../../semantic-client/src/worker.py",
-  import.meta.url,
-).pathname;
-const rerankerWorker = new URL(
-  "../../semantic-client/src/reranker_worker.py",
-  import.meta.url,
-).pathname;
+const semanticWorker = fileURLToPath(
+  new URL("../../semantic-client/src/worker.py", import.meta.url),
+);
+const rerankerWorker = fileURLToPath(
+  new URL("../../semantic-client/src/reranker_worker.py", import.meta.url),
+);
 
 test.skipIf(!live)(
   "the real encoder and reranker prepare a commit's hybrid leads, and say what they cost",
@@ -94,7 +95,6 @@ test.skipIf(!live)(
       python: python!,
       snapshot: e0Snapshot!,
       worker: semanticWorker,
-      vectorStore: directory,
     };
     const workerSha256 = createHash("sha256")
       .update(readFileSync(rerankerWorker))
@@ -162,13 +162,18 @@ test.skipIf(!live)(
             },
             { oid: c2, parents: [c1], tree: yield* treeOf(repository, c2) },
           );
-          const manifest = yield* rangeManifest(
+          const manifest = yield* frontManifest(
             repository,
             { baseOid: c1, headOid: c2 },
-            { ...defaultManifestSettings(1_000_000), retriever: config },
+            defaultManifestSettings(1_000_000),
             captureOutlineSource(),
           );
-          return { first, report, manifest: manifest.leads.value };
+          const stored = yield* cachedLeads(
+            manifest.value.hunks.find((hunk) => hunk.query !== null)!,
+            config,
+            indexRecipe(captureOutlineSource()),
+          );
+          return { first, report, leads: Option.getOrThrow(stored) };
         }).pipe(Effect.ensuring(closeHybridWorkers)),
       ).pipe(
         Effect.provide(
@@ -183,10 +188,7 @@ test.skipIf(!live)(
     expect(result.first.encoded).toBe(result.first.chunks);
     expect(result.report.status).toBe("prepared");
     expect(result.report.leads.computed).toBe(1);
-    const leads = result.manifest.hunks.find(
-      (hunk) => hunk.leads !== null,
-    )!.leads!;
-    expect(leads.source).toBe("cached");
+    const { leads } = result;
     expect(leads.results[0]!.retrieval.retriever).toBe("hybrid");
     for (const lead of leads.results) {
       const score = lead.retrieval.sources!.rerank.score;

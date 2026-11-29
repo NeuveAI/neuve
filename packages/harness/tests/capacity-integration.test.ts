@@ -18,7 +18,7 @@ import { CpuWork, cpuPool, cpuWork } from "../src/budget/cpu.ts";
 import { repositoryOwner } from "../src/budget/owner.ts";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { hostBudget, localBudget } from "../src/budget/local.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runPreparationChild } from "../src/commit-prepare.ts";
 import { reviewPriority } from "../src/pi/priority.ts";
 import { callSlots, limitProvider } from "../src/pi/call-slots.ts";
@@ -92,7 +92,7 @@ test("real review precompute pools admit long repository paths and cache hits ta
         Effect.provide(Store.layer(location, { create: true })),
         Effect.provide(BunFileSystem.layer),
       );
-    const manifest = rangeManifest(
+    const manifest = frontManifest(
       repo,
       range,
       defaultManifestSettings(10000),
@@ -105,10 +105,6 @@ test("real review precompute pools admit long repository paths and cache hits ta
     expect(
       requests.every((request) => request.priority.class === "interactive"),
     ).toBe(true);
-    // The leads' search pool, which `rangeManifest` runs after the manifest's own pools.
-    expect(requests.some((request) => request.owner === "leads.search")).toBe(
-      true,
-    );
     expect(
       requests.some((request) => request.owner === repositoryOwner(repo)),
     ).toBe(true);

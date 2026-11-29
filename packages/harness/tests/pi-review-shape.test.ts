@@ -198,98 +198,27 @@ test("reaching C before front uses code fallbacks and still records the inline f
   await coverage(result, true);
 }, 60_000);
 
-// No review step reads the leads, so Frame, Map and Publish must all run while they
-// are still being searched; and the review owns that work, so it must not end before it does, or
-// the leads would stop being stored.
-test("Frame, Map and Publish run while the range's leads are held, and the review ends only after them", async () => {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let leadsStored = false;
-  let storedAtPublish: boolean | undefined;
-  const seen: Array<{ agent: string; leadsStored: boolean }> = [];
-  const answer = answerer();
-  const result = await run("leads-held", {
-    answer: (agent, messages, hunks) => {
-      seen.push({ agent, leadsStored });
-      return answer(agent, messages, hunks);
-    },
-    onPublish: () => {
-      storedAtPublish = leadsStored;
-      release();
-    },
-    leads: (compute) =>
-      Effect.andThen(
-        Effect.promise(() => held),
-        Effect.tap(compute, () =>
-          Effect.sync(() => {
-            leadsStored = true;
-          }),
-        ),
-      ),
-  });
-  expect(result.outcome.status).toBe("completed");
-  expect(seen.filter((s) => s.agent === "frame" || s.agent === "map")).toEqual([
-    { agent: "frame", leadsStored: false },
-    { agent: "map", leadsStored: false },
-  ]);
-  // Publish started while the leads were still held: it waited for nothing they do.
-  expect(storedAtPublish).toBe(false);
-  // The review's end (the fixture waits for it to be terminal) came after the leads were stored.
-  expect(leadsStored).toBe(true);
-  const review = result.tasks.find((t) => t.kind === "neuve.review")!;
-  const leads = result.tasks.filter((t) => t.kind === "neuve.leads");
-  expect(leads).toHaveLength(1);
-  expect(Number(leads[0]!.owner)).toBe(Number(review.id));
-  expect(leads[0]!.state.status).toBe("terminal");
-  const records = result.log.read();
-  const at = (match: (record: (typeof records)[number]) => boolean) =>
-    records.findIndex(match);
-  expect(
-    at((r) => r.type === "progress" && r["message"] === "publish: started"),
-  ).toBeLessThan(
-    at((r) => r.type === "range.leads" && r["status"] === "computed"),
-  );
-  await coverage(result);
-}, 60_000);
-
-// The leads task exists so Frame waits for neither the leads nor the head tree's
-// index. Release the index at Map, since the later readings can need it, and hold the leads until
-// Publish. A Frame or Map that waited for either would never be sent.
-test("Frame and Map are sent while the head-index prefetch and the leads are both held", async () => {
+// The relations task builds the head tree's index, which the lookups wait on. Release it at Map,
+// since the later readings can need it. A Frame or Map that waited for it would never be sent, and
+// a review that never started it would leave every first lookup cold.
+test("Frame and Map are sent while the head tree's index is held, and the review builds it", async () => {
   let releaseIndex = () => {};
   const indexHeld = new Promise<void>((resolve) => {
     releaseIndex = resolve;
   });
-  let releaseLeads = () => {};
-  const leadsHeld = new Promise<void>((resolve) => {
-    releaseLeads = resolve;
-  });
   let chunksEntered = 0;
   let chunksDone = 0;
-  let leadsStoredAtPublish: boolean | undefined;
-  let doneAtLeads: number | undefined;
-  let leadsStored = false;
-  const seen: Array<{
-    agent: string;
-    chunksDone: number;
-    leadsStored: boolean;
-  }> = [];
+  const seen: Array<{ agent: string; chunksDone: number }> = [];
   const answer = answerer();
   // A file no other test in this file has, so the head tree's index is not already in memory.
-  const unique = { "notes/prefetch-held.txt": "held until Map\n" };
-  const result = await run("prefetch-held", {
+  const unique = { "notes/index-held.txt": "held until Map\n" };
+  const result = await run("index-held", {
     base: { ...base, ...unique },
     head: { ...head, ...unique },
     answer: (agent, messages, hunks) => {
-      seen.push({ agent, chunksDone, leadsStored });
+      seen.push({ agent, chunksDone });
       if (agent === "map") releaseIndex();
       return answer(agent, messages, hunks);
-    },
-    onPublish: () => {
-      leadsStoredAtPublish = leadsStored;
-      releaseLeads();
     },
     chunks: {
       paths: Object.keys(unique),
@@ -308,182 +237,17 @@ test("Frame and Map are sent while the head-index prefetch and the leads are bot
           ),
         ),
     },
-    leads: (compute) =>
-      Effect.andThen(
-        Effect.sync(() => {
-          doneAtLeads = chunksDone;
-        }),
-        Effect.andThen(
-          Effect.promise(() => leadsHeld),
-          Effect.tap(compute, () =>
-            Effect.sync(() => {
-              leadsStored = true;
-            }),
-          ),
-        ),
-      ),
   });
   expect(result.outcome.status).toBe("completed");
   expect(seen.filter((s) => s.agent === "frame" || s.agent === "map")).toEqual([
-    { agent: "frame", chunksDone: 0, leadsStored: false },
-    { agent: "map", chunksDone: 0, leadsStored: false },
+    { agent: "frame", chunksDone: 0 },
+    { agent: "map", chunksDone: 0 },
   ]);
-  expect(leadsStoredAtPublish).toBe(false);
-  // The head index goes first: the leads computation starts only once the prefetch has
-  // ended, so the held blob was already chunked when it started. Started beside the prefetch, it
-  // would have started while the blob was still held.
-  expect(doneAtLeads).toBeGreaterThan(0);
-  // The hold was real: the held blob was chunked only after Map, and the prefetch built
-  // the head tree's index (not from memory), so it needed that blob and was held with it.
+  // The hold was real: the unchanged file is chunked only by a tree's index, so the review built it.
   expect(chunksEntered).toBeGreaterThan(0);
   expect(chunksDone).toBeGreaterThan(0);
-  expect(leadsStored).toBe(true);
-  const records = result.log.read();
-  expect(
-    records.some((r) => r.type === "index.prefetch" && r["ok"] === false),
-  ).toBe(false);
-  expect(
-    records
-      .filter(
-        (r) => r.type === "span" && r["name"] === "harness.index.prefetch",
-      )
-      .map((r) => r["attributes"]),
-  ).toEqual([
-    expect.objectContaining({
-      "harness.revision": "head",
-      "harness.outcome": "ready",
-      "harness.index.from_memory": false,
-    }),
-  ]);
-}, 60_000);
-
-// The leads wait for the head-index prefetch to end, and a failed one must not skip
-// them: it is written and dropped, and the leads start after it. Nothing else would notice a change
-// that starts them beside the prefetch again, or only after a ready one.
-test("a failed head-index prefetch is written and dropped, and the leads start after it", async () => {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let failed = 0;
-  let failedAtLeads: number | undefined;
-  // A file no other test in this file has, so the head tree's index is not already in memory.
-  const unique = { "notes/prefetch-failed.txt": "fails once\n" };
-  const result = await run("prefetch-failed", {
-    base: { ...base, ...unique },
-    head: { ...head, ...unique },
-    answer: (() => {
-      const answer = answerer();
-      return (agent, messages, hunks) => {
-        if (agent === "map") release();
-        return answer(agent, messages, hunks);
-      };
-    })(),
-    chunks: {
-      paths: Object.keys(unique),
-      // The first chunking of the blob is held until Map and then fails, so the head tree's
-      // index fails; every later chunking (the base tree's index, in the leads) computes.
-      wrap: <A, E, R>(compute: Effect.Effect<A, E, R>) =>
-        Effect.suspend((): Effect.Effect<A, unknown, R> =>
-          failed > 0
-            ? compute
-            : Effect.andThen(
-                Effect.promise(() => held),
-                Effect.suspend(() => {
-                  failed++;
-                  return Effect.fail(new Error("chunk fixture failure"));
-                }),
-              ),
-        ),
-    },
-    leads: (compute) =>
-      Effect.andThen(
-        Effect.sync(() => {
-          failedAtLeads = failed;
-        }),
-        compute,
-      ),
-  });
-  expect(result.outcome.status).toBe("completed");
-  expect(failed).toBe(1);
-  // Started beside the prefetch, the leads would have started before the held chunking failed.
-  expect(failedAtLeads).toBe(1);
-  const records = result.log.read();
-  expect(records).toContainEqual(
-    expect.objectContaining({
-      type: "index.prefetch",
-      revision: "head",
-      ok: false,
-    }),
-  );
-  expect(
-    records
-      .filter(
-        (r) => r.type === "span" && r["name"] === "harness.index.prefetch",
-      )
-      .map((r) => r["attributes"]),
-  ).toEqual([
-    expect.objectContaining({
-      "harness.revision": "head",
-      "harness.outcome": "failed",
-    }),
-  ]);
-  expect(records).toContainEqual(
-    expect.objectContaining({ type: "range.leads", status: "computed" }),
-  );
-  const leads = result.tasks.find((t) => t.kind === "neuve.leads")!;
-  expect(leads.state.status === "terminal" && leads.state.outcome.status).toBe(
-    "completed",
-  );
+  expect(result.tasks.map((t) => t.kind)).not.toContain("neuve.leads");
   await coverage(result);
-}, 60_000);
-
-// Lead search has no reader in the review, so its failure must never fail it or
-// change what it publishes; its end is in the run log, not on the reader's surface.
-test("a failed lead search still publishes every hunk, and the packet says nothing of it", async () => {
-  const result = await run("leads-failed", {
-    leads: (compute) =>
-      Effect.andThen(compute, Effect.fail(new Error("leads fixture failure"))),
-  });
-  expect(result.outcome.status).toBe("completed");
-  expect(result.log.read()).toContainEqual(
-    expect.objectContaining({ type: "range.leads", status: "failed" }),
-  );
-  expect(
-    result.publicationHistory.some(
-      (e) =>
-        e.event.kind === "gap.disclosed@1" &&
-        (e.event.payload as { kind?: string }).kind === "leads",
-    ),
-  ).toBe(false);
-  await coverage(result);
-}, 60_000);
-
-// Stopping a review must end the leads work it owns, logged, and publish nothing.
-test("stopping the review while its leads run aborts them and publishes nothing", async () => {
-  const result = await run("leads-stopped", {
-    abortReview: true,
-    // Held for good: only the stop ends it.
-    leads: (compute) =>
-      Effect.andThen(
-        Effect.promise(() => new Promise<void>(() => {})),
-        compute,
-      ),
-  });
-  expect(result.outcome.status).toBe("aborted");
-  const leads = result.tasks.find((t) => t.kind === "neuve.leads")!;
-  expect(leads.state.status).toBe("terminal");
-  expect(
-    leads.state.status === "terminal" ? leads.state.outcome.status : undefined,
-  ).toBe("aborted");
-  expect(result.log.read()).toContainEqual(
-    expect.objectContaining({ type: "range.leads", status: "stopped" }),
-  );
-  expect(
-    result.publicationHistory.filter(
-      (e) => e.event.kind === "packet.published@1",
-    ),
-  ).toHaveLength(0);
 }, 60_000);
 
 const paths = ["src/first.ts", "src/second.ts"] as const;

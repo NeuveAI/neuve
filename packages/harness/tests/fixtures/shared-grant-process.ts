@@ -18,7 +18,7 @@ import { queryVector, BENCH_E0_IDENTITY } from "../../src/e0.ts";
 import { diffTrees, lsTree } from "../../src/git-objects.ts";
 import { sharedTreeIndex } from "../../src/lookups.ts";
 import {
-  rangeManifest,
+  frontManifest,
   defaultManifestSettings,
   fileHunks,
 } from "../../src/manifest.ts";
@@ -85,9 +85,8 @@ const program = Effect.gen(function* () {
         emit("result", { count: result.index.chunks.length });
         return;
       }
-      case "hunks":
-      case "leads": {
-        const result = yield* rangeManifest(
+      case "hunks": {
+        const result = yield* frontManifest(
           config.repository,
           { baseOid: base, headOid: head },
           defaultManifestSettings(1_000_000),
@@ -96,6 +95,7 @@ const program = Effect.gen(function* () {
         emit("result", { count: result.value.hunks.length });
         return;
       }
+      case "leads":
       case "direct-leads": {
         const hunks = yield* fileHunks(
           config.repository,
@@ -149,7 +149,6 @@ const program = Effect.gen(function* () {
               python: "unused",
               snapshot: "unused",
               worker: "unused",
-              vectorStore: location.directory,
             },
             "fixture query",
             async () => ({ kind: "refusal", reason: "fixture E0 refusal" }),

@@ -117,7 +117,6 @@ import {
   telemetryMode,
 } from "./settings.ts";
 import { withAttemptMetrics, withCompatibilityRun } from "./telemetry.ts";
-import { searchRuntimeFrom, setSearchRuntime } from "./search-config.ts";
 
 /**
  * The `review.run` job handler: the job queue alone owns the run's lifecycle. Each claim
@@ -398,9 +397,6 @@ export const reviewRunHandler =
           ).startedAt;
       // Store-once: a start already stored stays, so a crash or retry after work began keeps it.
       const anchorClock = storedClock(startedAt);
-      // What this machine has for the run's search tools; read per run, never keyed.
-      const search = searchRuntimeFrom(settings, location.directory);
-      setSearchRuntime(search);
       const runLogStartedAt = yield* Clock.currentTimeMillis;
       log.write({
         type: "run.started",
@@ -424,12 +420,6 @@ export const reviewRunHandler =
         resumed: earlier.length > 0,
         telemetry: mode,
         otlp: Option.getOrElse(otlpTarget(settings, mode), () => "off"),
-        search: {
-          graph: search.graph === undefined ? null : search.graph.executable,
-          e0: search.e0 === undefined ? null : search.e0.vectorStore,
-          frozen: search.frozen.size,
-          problems: search.problems,
-        },
       });
       yield* Effect.logInfo(
         `run ${runId} attempt ${job.attempts}: ${range.baseRef} ${range.baseOid.slice(0, 12)}..${range.headOid.slice(0, 12)}${earlier.length > 0 ? ` (resuming; first started ${earlier[0]?.at})` : ""}`,

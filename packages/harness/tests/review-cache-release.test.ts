@@ -32,7 +32,10 @@ import type { OutlineSource } from "../src/graph-outline.ts";
 import type { PrecomputeOutput, StageRecord } from "../src/pipeline.ts";
 import type { ReviewStagesPort } from "../src/pi/review-task.ts";
 import type { FrontInput, FrontResult } from "../src/pi/stages/front-task.ts";
-import type { LeadsInput, LeadsResult } from "../src/pi/stages/leads-task.ts";
+import type {
+  RelationsInput,
+  RelationsResult,
+} from "../src/pi/stages/relations-task.ts";
 import {
   RelationsIndexBuilder,
   isRelationsGap,
@@ -236,7 +239,7 @@ const PRECOMPUTE = {
  * - `wait`: Precompute gives facts, so the review commits to wait on its front task, which ends
  *   (with no Frame, straight to Publish) only when `release` opens; the review then runs no phase
  *   while it waits.
- * - `leads`: as `wait`, and the review also starts a leads task, which it never waits for and which
+ * - `child`: as `wait`, and the review also starts a relations task, which it never waits for and which
  *   ends only when `end` is called, so Publish's outcome holds as `completing` until then.
  * - `publish`: Precompute gives none and the review goes to Publish, which ends only when `release`
  *   opens.
@@ -244,25 +247,25 @@ const PRECOMPUTE = {
  */
 const startReview = async (
   name: string,
-  how: "wait" | "leads" | "publish" | "throw",
+  how: "wait" | "child" | "publish" | "throw",
 ) => {
-  const waits = how === "wait" || how === "leads";
+  const waits = how === "wait" || how === "child";
   const release = gate();
   const reached = gate();
-  const leadsEnd = gate();
-  const leads = defineTask<LeadsInput, { phase: "run" }, LeadsResult>({
-    name: `test.leads.${name}`,
+  const childEnd = gate();
+  const child = defineTask<RelationsInput, { phase: "run" }, RelationsResult>({
+    name: `test.child.${name}`,
     version: 1,
     initial: () => ({ phase: "run" }),
     phases: {
       run: async (_task, runtime, context) => {
-        await leadsEnd.opened;
+        await childEnd.opened;
         await runtime.commit(
           () => ({
             status: "terminal",
             outcome: {
               status: "completed",
-              result: { status: "stored", key: "leads-key" },
+              result: {} as RelationsResult,
             },
           }),
           context,
@@ -319,7 +322,7 @@ const startReview = async (
   });
   const port: ReviewStagesPort = {
     front: childOf(front),
-    ...(how === "leads" ? { leads: childOf(leads) } : {}),
+    ...(how === "child" ? { relations: childOf(child) } : {}),
     precompute: async () =>
       waits
         ? {
@@ -343,7 +346,7 @@ const startReview = async (
   const review = reviewTask(port);
   const registry = createRegistry();
   registry.install(
-    defineExtension({ name: `test.stages.${name}`, tasks: [front, leads] }),
+    defineExtension({ name: `test.stages.${name}`, tasks: [front, child] }),
   );
   registry.install(reviewExtension(review));
   const harness = await Harness.open(
@@ -384,14 +387,14 @@ const startReview = async (
   const ended = harness.waitForTask(id, context);
   await reached.opened;
   return {
-    /** Opens `release` only: the review goes on, and a leads task it started still runs. */
+    /** Opens `release` only: the review goes on, and a child it started still runs. */
     release: () => release.open(),
     status: async () => (await harness.getTask(id, context))?.state.status,
     abort: () => harness.abortTask(id, context),
     /** Lets the review end, and resolves once it is terminal and its Harness closed. */
     end: async (outcome: "completed" | "aborted" | "faulted" = "completed") => {
       release.open();
-      leadsEnd.open();
+      childEnd.open();
       const done = await ended;
       await harness.close(context);
       expect(done.state.outcome.status).toBe(outcome);
@@ -499,14 +502,14 @@ test("a review whose last phase leaves it completing releases the caches while i
   const revision = tree("completing.md", "# Completing\nbody\n");
   const commit = "8".repeat(40);
   await storeRelations(commit, "completing");
-  const review = await startReview("f", "leads");
+  const review = await startReview("f", "child");
   const first = await probe([revision], commit);
   expect(first.built).toBe(1);
   expect(first.decoded).toBe(1);
   const release = released();
   review.release();
   await release;
-  // Publish committed the outcome; the leads task still runs, so the review is `completing`.
+  // Publish committed the outcome; the child still runs, so the review is `completing`.
   expect(await review.status()).toBe("completing");
   const after = await probe([revision], commit);
   expect(after.built).toBe(1);

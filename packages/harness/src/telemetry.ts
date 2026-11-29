@@ -172,28 +172,6 @@ export const METRICS = {
     boundaries: HARNESS_SECONDS,
     attributes: SECONDS,
   }),
-  /** One retriever search for a hunk's leads, by `harness.retriever`, the one that served it. */
-  leadsSearch: Metric.histogram("harness.leads.search.duration", {
-    description: "One retriever search for preloaded leads",
-    boundaries: HARNESS_SECONDS,
-    attributes: SECONDS,
-  }),
-  /** One hunk's leads, its searches and their scoring. */
-  leadsHunk: Metric.histogram("harness.leads.hunk.duration", {
-    description: "Preloaded leads for one hunk",
-    boundaries: HARNESS_SECONDS,
-    attributes: SECONDS,
-  }),
-  /**
-   * A review's hunks by where their leads came from (`harness.leads.source`): `ready`, stored
-   * before the review (by commit preparation or an earlier review), or `computed` during it; by
-   * `harness.retriever`.
-   */
-  leadsSource: Metric.counter("harness.leads.hunks", {
-    description:
-      "Hunks whose leads were found ready or computed during the review",
-    incremental: true,
-  }),
   /**
    * One Graph search's wall time, its waits for the base and the query slot included, by
    * `harness.status`: what its caller waited. Searches overlap (units are reviewed in parallel),
@@ -213,24 +191,6 @@ export const METRICS = {
     description: "Time with at least one Graph search waiting or running",
     incremental: true,
     attributes: SECONDS,
-  }),
-  /**
-   * A caller that stopped waiting on Graph and went on without it (architecture record 0013), by
-   * `harness.graph.caller` (`leads`: a hunk got the keyword search's leads) and
-   * `harness.graph.fallback_reason` (`deadline`: not ready
-   * within the review's wait; `index-building`: the base's index was still being built;
-   * `unavailable`: Graph could not run; `failed`: it failed). Over the calls made, the fallback rate.
-   */
-  graphFallback: Metric.counter("harness.graph.fallback", {
-    description: "Callers that went on without Graph's answer",
-    incremental: true,
-  }),
-  /**
-   * Every review-time Graph call, by `harness.graph.caller`, the denominator of the fallback rate.
-   */
-  graphCalls: Metric.counter("harness.graph.calls", {
-    description: "Review-time Graph calls, answered or not",
-    incremental: true,
   }),
   /** One Graph search's CPU: the engine's and its git children's, user and system together. */
   graphSearchCpu: Metric.histogram("harness.graph.search.cpu", {

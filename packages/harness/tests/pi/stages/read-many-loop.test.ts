@@ -22,7 +22,7 @@ import { captureOutlineSource } from "../../../src/graph-outline.ts";
 import * as L from "../../../src/lookups.ts";
 import {
   defaultManifestSettings,
-  rangeManifest,
+  frontManifest,
 } from "../../../src/manifest.ts";
 import { settled, toolResults, world } from "./fixture.ts";
 const READING_CHARS = 200_000;
@@ -103,7 +103,7 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
   > = run.ctx.records;
   built = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),

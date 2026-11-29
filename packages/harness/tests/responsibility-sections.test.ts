@@ -54,7 +54,7 @@ import {
 import {
   RangeManifest,
   defaultManifestSettings,
-  rangeManifest,
+  frontManifest,
 } from "../src/manifest.ts";
 import {
   RunContext,
@@ -561,7 +561,7 @@ const reviewInputs = (
   range: { readonly baseOid: string; readonly headOid: string },
 ) =>
   Effect.gen(function* () {
-    const manifest = yield* rangeManifest(
+    const manifest = yield* frontManifest(
       repository,
       range,
       defaultManifestSettings(1_000_000),

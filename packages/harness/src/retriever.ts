@@ -1,4 +1,3 @@
-import type { OutlineSource } from "./graph-outline.ts";
 import { repositoryOwner } from "./budget/owner.ts";
 import { cpuWork } from "./budget/cpu.ts";
 import { Effect } from "effect";
@@ -7,28 +6,21 @@ import type { Blobs, Computations } from "@neuve/records-core";
 import { DeclaredKind } from "./declarations.ts";
 import { CHUNK_RECIPE, splitLines } from "./chunker.ts";
 import { readBlobs } from "./git-objects.ts";
-import type { HunkRecord } from "./hunks.ts";
 import {
   BM25,
   indexRecipe,
   bm25Ranking,
   chunkIdentifiers,
   specificIdentifiers,
-  treeIndex,
   type TreeIndex,
 } from "./search-index.ts";
 
 /**
- * The retriever port: the shape of the benchmark's one retriever interface (a query in, ranked
- * regions out, with the arm's description and timing), without its path-derived `kind`, plus the
- * metadata `SearchResult` carries on every result. BM25 is the default. The other retrievers are
- * E0 (`e0.ts`), Graph's semantic query (`graph-search.ts`; never a structural tool), a frozen
- * candidate's leads file (`frozen.ts`), which the end-to-end check serves under the candidate's own
- * name instead of BM25's, and hybrid leads (`hybrid.ts`): BM25, E0 and Graph fused and reranked,
- * computed at commit time and only read by a review. Every computation that uses a retriever puts
- * its `RetrieverConfig` in its key, so swapping it never reuses old leads, and each config names
- * the identities its results depend on (model revision and weights, vector backend, engine build,
- * the leads file's hash), never a local path. `retrievers.ts` builds one.
+ * The retriever port: a query in, ranked regions out, with the metadata `SearchResult` carries on
+ * every result. Hybrid search (`hybrid.ts`) fuses BM25, E0 and Graph's semantic query
+ * (`graph-search.ts`; never a structural tool) and reranks them. Its configuration is in the key of
+ * every computation that uses it, and names the identities its results depend on (model revision
+ * and weights, vector backend, engine build), never a local path.
  */
 
 export const Bm25Config = z.strictObject({
@@ -71,7 +63,7 @@ export const E0Config = z.strictObject({
   queries: z.strictObject({
     encoder: z.literal("semantic-client-base"),
     workerSha256: z.string().regex(/^[0-9a-f]{64}$/),
-    /** The CPU for agents' E0 search; hybrid leads encode queries on their chunks' device. */
+    /** Hybrid leads encode queries on their chunks' device. */
     device: z.enum(["cpu", "mps"]),
     dtype: z.literal("float32"),
   }),
@@ -91,9 +83,6 @@ export const GraphConfig = z.strictObject({
   topK: z.int().min(1).max(200),
 });
 export type GraphConfig = z.infer<typeof GraphConfig>;
-
-/** The retrievers searched live, one at a time; `HybridConfig` fuses all three. */
-export type SearchedConfig = Bm25Config | E0Config | GraphConfig;
 
 /**
  * Qwen3-Reranker-0.6B as the benchmark's R arm ran it (its prompt and yes-no scoring), on this
@@ -120,8 +109,9 @@ export type RerankerConfig = z.infer<typeof RerankerConfig>;
 /**
  * Hybrid leads: Graph, BM25 and E0, each at the benchmark's depth, fused by
  * layered reciprocal rank fusion with k = 60, then the reranker
- * over the fused list's head, as the benchmark's R(H3-E0) ranked the full test's leads. Computed at
- * commit time only; a review reads them stored and never waits for them.
+ * over the fused list's head, as the benchmark's R(H3-E0) ranked the full test's leads. Computed
+ * ahead of a review (at commit time, or by `neuve hybrid prepare --range`); a review only reads
+ * them stored.
  */
 export const HybridConfig = z.strictObject({
   id: z.literal("hybrid"),
@@ -144,11 +134,7 @@ export const HybridConfig = z.strictObject({
 });
 export type HybridConfig = z.infer<typeof HybridConfig>;
 
-/**
- * A frozen candidate's leads (the end-to-end check): each matched hunk's ranking from a
- * leads file named by its SHA-256, under the candidate's own name; a hunk the file has no row for
- * gets the `fallback` retriever's leads, and its results name that retriever.
- */
+/** A retriever no request freezes; a stored request may hold it. */
 export const FrozenConfig = z.strictObject({
   id: z.literal("frozen"),
   candidate: z.string().min(1).max(64),
@@ -266,14 +252,9 @@ export interface RetrievalAnswer {
 export interface Retriever {
   readonly description: {
     readonly id: string;
-    readonly family: "lexical" | "dense" | "graph" | "frozen" | "hybrid";
+    readonly family: "lexical" | "graph" | "hybrid";
     readonly config: RetrieverConfig;
     readonly index: ReturnType<typeof indexRecipe>;
-    /**
-     * What else this retriever's answers depend on here, beyond its config: E0's vector coverage
-     * of the tree, a frozen candidate's range. Every computation keyed on the config also takes it.
-     */
-    readonly keyed?: Readonly<Record<string, string>> | undefined;
   };
   readonly tree: string;
   /** Runs in the caller's Records store, where a dense retriever keeps its query vectors. */
@@ -283,19 +264,6 @@ export interface Retriever {
     RetrievalAnswer,
     unknown,
     Computations.ComputationStore | Blobs.BlobStore
-  >;
-  /**
-   * A retriever that ranks by hunk rather than by query (a frozen candidate): the hunk's leads, or
-   * undefined when it has none for the hunk and `search` answers instead.
-   */
-  readonly leadsFor?: (hunk: HunkRecord) => Effect.Effect<
-    | {
-        /** Absent: `search` answers instead, and `note` says why. */
-        readonly results?: ReadonlyArray<SearchResult> | undefined;
-        readonly note?: string | undefined;
-      }
-    | undefined,
-    unknown
   >;
 }
 
@@ -429,16 +397,3 @@ export const bm25Retriever = (
       }),
     ),
 });
-
-/** BM25 over a tree; the index is built or taken from memory. `retrievers.ts` builds any config. */
-export const bm25RetrieverFor = (
-  repository: string,
-  tree: string,
-  source: OutlineSource,
-  config: Bm25Config = DEFAULT_RETRIEVER,
-) =>
-  Effect.map(treeIndex(repository, tree, source), ({ index, cached }) => ({
-    retriever: bm25Retriever(repository, index, config),
-    index,
-    cached,
-  }));

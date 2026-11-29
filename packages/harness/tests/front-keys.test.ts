@@ -1,13 +1,11 @@
-// The leads key must change with the retriever. The manifest keeps the search tool's BM25 settings.
+// The manifest keeps the search tool's BM25 settings, never the frozen retriever.
 import { expect, test } from "bun:test";
 import { Computations } from "@neuve/records-core";
 import { captureOutlineSource } from "../src/graph-outline.ts";
 import {
   defaultManifestSettings,
   frontSettings,
-  leadSettings,
   manifestSpec,
-  rangeLeadsSpec,
   type ManifestSettings,
 } from "../src/manifest.ts";
 import { DEFAULT_RETRIEVER, type RetrieverConfig } from "../src/retriever.ts";
@@ -26,20 +24,15 @@ const settingsWith = (retriever: RetrieverConfig): ManifestSettings => ({
 });
 const keyOf = (spec: Computations.ComputationSpec) =>
   Computations.computationKey(spec).key;
-test("the leads retriever changes the leads key and leaves the manifest key stable", () => {
+
+// Why: an older request may name another retriever; the manifest it shares with every other
+// request of the range must not fork on it.
+test("a stored request's retriever leaves the manifest key stable", () => {
   const a = settingsWith(frozen("a"));
-  const b = settingsWith(frozen("b"));
-  const bm25 = settingsWith(DEFAULT_RETRIEVER);
   expect(keyOf(manifestSpec(range, "m", a, source))).toBe(
-    keyOf(manifestSpec(range, "m", b, source)),
-  );
-  expect(keyOf(manifestSpec(range, "m", a, source))).toBe(
-    keyOf(manifestSpec(range, "m", bm25, source)),
+    keyOf(manifestSpec(range, "m", settingsWith(DEFAULT_RETRIEVER), source)),
   );
   expect(frontSettings(a)).not.toHaveProperty("retriever");
-  expect(keyOf(rangeLeadsSpec("k", leadSettings(a), source))).not.toBe(
-    keyOf(rangeLeadsSpec("k", leadSettings(b), source)),
-  );
 });
 
 // Why: the CLI and coverage key a manifest from the request's settings or from a stored manifest's;

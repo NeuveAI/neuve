@@ -43,7 +43,6 @@ import { precomputeStage } from "../../../packages/harness/src/pipeline.ts";
 import { RangeManifest } from "../../../packages/harness/src/manifest.ts";
 import { PreparationPayload } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
-import { DEFAULT_RETRIEVER } from "../../../packages/harness/src/retriever.ts";
 import type { RunLogRecord } from "../../../packages/harness/src/run-log.ts";
 
 const root = mkdtempSync(join(tmpdir(), "commit-precompute-"));
@@ -171,10 +170,7 @@ const setup = async (name: string, content?: (value: number) => string) => {
                     : undefined;
               if (commit === undefined)
                 throw new Error("Expected a commit job");
-              yield* prepareCommit(
-                { repository, retriever: DEFAULT_RETRIEVER },
-                commit,
-              );
+              yield* prepareCommit({ repository }, commit);
             }
           }
           yield* queue.complete(job.value.seq, job.value.attempts);

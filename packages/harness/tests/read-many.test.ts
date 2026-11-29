@@ -24,7 +24,7 @@ import {
 import { TOOL_RESULT_BYTES } from "../src/budget.ts";
 import { readingBudget } from "../src/readings/tool-budget.ts";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import {
   READ_MANY_CAP,
   TOOL_RESULT_CAP,
@@ -159,7 +159,7 @@ const withLookups = <A>(
   const location = storeLocationIn(join(directory, name));
   return Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),

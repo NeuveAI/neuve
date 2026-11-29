@@ -12,7 +12,8 @@ import {
 } from "../verify.ts";
 import type { Anchor, LaneReviewJudgement } from "./answers.ts";
 import type { Claim } from "./decide.ts";
-import type { Reading } from "./reading.ts";
+import type { FoundRow } from "./evidence.ts";
+import { FOUND_LEGEND, foundLines, type Reading } from "./reading.ts";
 import { withOffered } from "./steps.ts";
 
 /**
@@ -107,12 +108,20 @@ const bounded = (text: string, room: number, marker: string) =>
     ? text
     : text.slice(0, Math.max(0, room - marker.length)) + marker;
 
-/** The claim, its own section and the pinned source it cites elsewhere. */
+/**
+ * The claim, its own section, the pinned source it cites elsewhere and, in a run with hybrid
+ * search, the section's excerpts. The excerpts take only the room the rest leaves.
+ */
 export const claimTask = (
   comment: ClaimComment,
   reading: Pick<Reading<"lane-review">, "text">,
   evidence: ReadonlyArray<Evidence> = [],
+  found: ReadonlyArray<FoundRow> = [],
 ) => {
+  const searched =
+    found.length === 0
+      ? ""
+      : `${FOUND_LEGEND}\n${found.flatMap(foundLines).join("\n")}\n`;
   const wrap = (body: string) => dataBlock("verify-evidence", {}, body);
   const body = [
     `${JSON.stringify({
@@ -123,8 +132,18 @@ export const claimTask = (
     `The changed section the claim is about, as the reviewer read it\n${reading.text}\n`,
   ].join("");
   const room = VERIFY_INPUT_CHARS - wrap("").length;
+  /** The task's text, then the excerpts in what is left of it. */
+  const task = (text: string) =>
+    wrap(
+      text +
+        bounded(
+          searched,
+          room - text.length,
+          "\n[found code truncated]\n",
+        ).slice(0, Math.max(0, room - text.length)),
+    );
   if (evidence.length === 0)
-    return wrap(bounded(body, room, "\n[evidence truncated]\n"));
+    return task(bounded(body, room, "\n[evidence truncated]\n"));
 
   const excerpts = evidence.map(({ anchor, source }) => {
     const { path, side, startLine, endLine } = anchor;
@@ -151,7 +170,7 @@ export const claimTask = (
     "\n[evidence truncated]\n",
   );
   const perAnchor = Math.floor((textRoom - section.length) / excerpts.length);
-  return wrap(
+  return task(
     section +
       excerpts
         .map(({ heading, text }) => heading + bounded(text, perAnchor, marker))
@@ -171,9 +190,11 @@ export const claimVerifyStep = (p: {
   /** The section's reading as the reviewer saw it. */
   readonly reading: Pick<Reading<"lane-review">, "text">;
   readonly evidence?: ReadonlyArray<Evidence> | undefined;
+  /** The section's hybrid search excerpts. */
+  readonly found?: ReadonlyArray<FoundRow> | undefined;
   readonly turnLimit: number;
 }): AgentStep<VerifySubmission, ClaimStored> => {
-  const task = claimTask(p.comment, p.reading, p.evidence);
+  const task = claimTask(p.comment, p.reading, p.evidence, p.found);
   const fallback = (): VerifySubmission => ({
     decision: "drop",
     reason: "The claim was not checked.",

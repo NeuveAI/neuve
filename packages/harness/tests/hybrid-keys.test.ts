@@ -78,7 +78,7 @@ test("the hybrid config keys local vectors with this machine's device", () => {
     {
       prepare: false,
       device: "mps",
-      e0: { python: "/p", snapshot: "/s", worker: "/w", vectorStore: "/v" },
+      e0: { python: "/p", snapshot: "/s", worker: "/w" },
       graph: { executable: "/g", workDirectory: "/d" },
       models: 1,
       limits: { minFreeDiskBytes: 1, maxSwapUsedBytes: 2 },
