@@ -15,22 +15,4 @@ The captures and copies hold other people's personal data and writing, so they c
 
 Where a document in this repository cites one of these files, it says "kept in the private archive".
 
-The [benchmark overview](pr-bench/README.md) describes the collection and its limits.
-
-## Tools that need the private archive
-
-These files are kept in the private archive. Run them directly from the root of an archive checkout, with their existing arguments:
-
-```sh
-bun research/pr-bench/build-index.ts
-bun research/pr-bench/verify.ts
-```
-
-The index builder rewrites the inventory, so save any frozen exports before you run it. The capture, replay and historical embedding runners, with their setup instructions, are kept in the private archive too. The package-script shortcuts for all of these have been removed, so run the files directly.
-
-The restored archive-only tests also need an archive checkout. Run them from its root:
-
-```sh
-NEUVE_MODE=check bun --no-env-file scripts/test-budget.ts apps/neuve-cli/tests/capture-close-diagnostic-archive.test.ts
-NEUVE_MODE=check bun --no-env-file scripts/test-budget.ts apps/neuve-cli/tests/sidecarless-wal-readers-archive.test.ts
-```
+Neuve's evaluations, with their runners, datasets, results and the scripts that measure the harness, live in the private repository `NeuveAI/neuve-evals`, which says how to run each one.

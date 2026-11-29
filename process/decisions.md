@@ -151,7 +151,7 @@ The owner accepted the M2 Records design as recommended, with the rulings below 
 
 ## Area 9: Benchmark, M4 (17 October 2026)
 
-The owner answered the decision page for the [M4 proposal](proposals/m4-benchmark.md). Every decision in its §8 is accepted as recommended, except as follows.
+The owner answered the decision page for the M4 proposal (kept in `NeuveAI/neuve-evals`). Every decision in its §8 is accepted as recommended, except as follows.
 
 | # | Decision | Consequence for the work |
 | --- | --- | --- |
@@ -863,6 +863,7 @@ The owner accepted every recommendation in the walk-through of the [agent contro
 | 17.116 | Hybrid search stays, is wired into the readers and the reviewer steps behind a flag set when the harness is invoked, and its value is measured (owner, 29 November 2026, reconsidering 17.106). The owner's words: "Lets do it like this, wire it into the readers and also the reviewers steps under a flag that you can toggle on the invocation for the harness." "Run a few reviews with it on and off and measure the impact on runtime and quality." "I believe that we need to keep it after reconsiderations, but I'm unsure of its value." "The hybrid search is meant to be more grounded." | Lead search and the engine behind it are not removed. A review run takes a flag for hybrid search. With the flag on, the readers and the reviewer steps receive what it finds; reviews are run both ways and runtime and quality compared before any decision on its default or its removal. My reading, to be corrected if wrong: the flag is off unless set, and a run with it off does no search work. |
 | 17.117 | Hybrid search results go to the assessment and lane review steps, and the search stays at commit time (owner, 29 November 2026). Asked who receives the results, the owner chose "Assess and lane review" (both get the excerpts, and the claim check sees the same ones). Asked when the search runs, the owner chose "Keep it at commit time": commits keep preparing results in the background behind a setting, and the flag only decides whether a review reads them. | The framing, mapping and briefing steps receive nothing from search. The October ruling that search model work runs at commit time stands. A review without the flag reads no search result and starts no search work. |
 | 17.118 | Hybrid search is first measured with 12 reviews over a simple, a moderate and a complex range (owner, 29 November 2026): "for the tests pick different review ranges, a simpler, a moderate and a complex one". Asked how large a first measurement to run, the owner chose "12 reviews": two with search and two without for each range. | Report runtime and quality per range and side. Two runs a side give timings; a quality difference at this size cannot be told from noise, and the report says so. |
+| 17.119 | Neuve's evaluations live in a private repository of their own (owner, 29 November 2026): "lets ensure that our evals still exist on a private repo. If you've removed all of it, recreate them on a new neuve-evals private repo under Neuve org. If not, move all of it to that new repo and folder and make the local clone under the lacie drive in the code folder". | `NeuveAI/neuve-evals` holds the evaluations with their history and runs them against a pinned Neuve checkout. New measurement scripts go there, not here. |
 
 ### Still open for the owner
 

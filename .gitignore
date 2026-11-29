@@ -40,11 +40,6 @@ coverage/
 # Python bytecode from the embedding-pipeline research scripts.
 /research/embedding-pipeline/**/__pycache__/
 
-# The replay's Modal orchestrator: local environments and bytecode.
-/research/pr-bench/replay/modal/.venv/
-/research/pr-bench/replay/modal/**/__pycache__/
-/research/pr-bench/replay/modal/.pytest_cache/
-
 # Checked Ace declarations are rebuilt before consumer typechecking.
 .types/
 
