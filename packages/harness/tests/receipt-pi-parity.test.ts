@@ -10,13 +10,13 @@ import { OPUS_ROUTE, SOL_ROUTE } from "../src/route.ts";
 for (const [named, jsonHash, textHash] of [
   [
     OPUS_ROUTE,
-    "c598cbbb54298c28457003d9df457d43933a1053c261682856fb5113dd345707",
-    "a1dbbd1601304721446365ccd6d427271feba8e0bcdfaa66f50fb0ff66eaab2b",
+    "fb2b66da38361b95c2f7d1a2bf61faf3bb269545aa72289b52fcccc1972ebc4c",
+    "dfbdcb69cd7588a9ee49aea4bdad148796c5d67a360520da380a7ec42a3dfa29",
   ],
   [
     SOL_ROUTE,
-    "ae641bdb3893e07daf79d1e0a6a061691142d7dad093ca95db95b7f03a626de4",
-    "8754d26b2c4f25a8a921183e14e1573b43cf9772c038d59bb7f4f59d21d5d171",
+    "57da06e310e29cebce26e3477da809f677e333205ab6aa41bcbf9544e3b6509e",
+    "5f77dbc33503e9d8446f3645ba755c534462e632a281b0be2d16c71e3c5a6548",
   ],
 ] as const) {
   const { account: _account, ...legacy } = named;
