@@ -826,21 +826,34 @@ test("the task stores the head's then the base's relations, and a round afterwar
   expect(s.spawns()).toEqual([s.head, s.base]);
 }, 120_000);
 
-// The reads and Graph search share one private clone per repository and store, so the task's folder
-// is the one the worker gives Graph search (`handler.ts` passes the store's folder,
-// `location.directory`, to `searchRuntimeFrom`).
-test("the task's Graph folder is the search runtime's work directory for the store", async () => {
+// The reads and hybrid search's Graph share one private clone per repository and store, so the
+// task's folder is the one hybrid search is given for the store (`searchRuntimeFrom`).
+test("the task's Graph folder is hybrid search's Graph work directory for the store", async () => {
   const s = await setup();
   const runtime = searchRuntimeFrom(
     Option.some(
       Settings.parse({
         version: 1,
-        search: { graph: { executable: s.source.executable } },
+        search: {
+          hybrid: {
+            device: "cpu",
+            python: "/bin/sh",
+            e0: { snapshot: tmpdir(), worker: "/encoder.py" },
+            reranker: {
+              snapshot: tmpdir(),
+              worker: join(
+                import.meta.dir,
+                "../../semantic-client/src/reranker_worker.py",
+              ),
+            },
+            graph: { executable: s.source.executable },
+          },
+        },
       }),
     ),
     s.location.directory,
   );
-  expect(runtime.graph?.workDirectory).toBe(
+  expect(runtime.hybrid?.graph.workDirectory).toBe(
     relationsGraphDirectory(s.location),
   );
 });

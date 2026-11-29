@@ -53,7 +53,6 @@ const again = (state: Ended, kind = "review.run@3") => {
       repository,
       range: "HEAD~1..HEAD",
       requester: { _tag: "Unresolved" },
-      search: {},
     });
   return Effect.runPromise(
     Effect.gen(function* () {

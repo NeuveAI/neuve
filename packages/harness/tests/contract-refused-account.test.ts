@@ -166,7 +166,6 @@ for (const { statusKind, failure } of statusScenarios) {
             requester: { _tag: "Unresolved" },
             route,
             runtimes: fake.registry,
-            search: {},
           });
           const queue = yield* JobQueue.JobQueue;
           let job = Option.getOrThrow(yield* queue.take(["review.run@2"]));

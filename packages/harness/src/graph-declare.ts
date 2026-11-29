@@ -7,7 +7,7 @@ import { git } from "./git.ts";
 import { mergeBase } from "./git-objects.ts";
 import { GRAPH_POLITE } from "./graph-search.ts";
 import { searchRuntimeFrom } from "./search-config.ts";
-import { readSettings } from "./settings.ts";
+import { hybridPrepare, readSettings } from "./settings.ts";
 
 /**
  * The bases the store's one Graph cache keeps whatever their last use (Graph's `cache
@@ -178,8 +178,8 @@ export const graphBases = (repository: string) =>
 /**
  * One worker turn's look at the bases (`WorkerOptions.eachTurn`): at most every
  * `DECLARE_INTERVAL_MS`, and only when Records changed or `DECLARE_REFRESH_MS` passed; Graph is
- * asked only when the set differs from the one it last declared. Nothing is declared when the
- * settings name no Graph engine. A look is stopped past `DECLARE_TIMEOUT_MS`; a look that fails or
+ * asked only when the set differs from the one it last declared. Nothing is declared unless hybrid
+ * preparation is on (`search.hybrid.prepare`), since only its searches read the cache. A look is stopped past `DECLARE_TIMEOUT_MS`; a look that fails or
  * is stopped is logged by the worker and tried again at the next interval. The worker keeps no
  * spans, so each declaration's account (what it keeps, the store's size) is its log line.
  */
@@ -194,10 +194,9 @@ export const graphBasesTurn = (
     declared: undefined as string | undefined,
   };
   const look = Effect.gen(function* () {
-    const graph = searchRuntimeFrom(
-      yield* Effect.try(settings),
-      location.directory,
-    ).graph;
+    const read = yield* Effect.try(settings);
+    if (!hybridPrepare(read)) return;
+    const graph = searchRuntimeFrom(read, location.directory).hybrid?.graph;
     if (graph === undefined) return;
     const commits = yield* graphBases(repository);
     const cacheDirectory =

@@ -136,12 +136,29 @@ test.skipIf(graphPrerequisite.skip)(
     const prepared = (oid: string, parent: string) => ({
       payload: { oid, parents: [parent] },
     });
-    const graphSettings = Option.some(
-      Settings.parse({
-        version: 1,
-        search: { graph: { executable: engine }, leads: "graph" },
-      }),
-    );
+    const hybridSettings = (prepare: boolean) =>
+      Option.some(
+        Settings.parse({
+          version: 1,
+          search: {
+            hybrid: {
+              prepare,
+              device: "cpu",
+              python: "/bin/sh",
+              e0: { snapshot: directory, worker: "/encoder.py" },
+              reranker: {
+                snapshot: directory,
+                worker: resolve(
+                  import.meta.dir,
+                  "../../semantic-client/src/reranker_worker.py",
+                ),
+              },
+              graph: { executable: engine },
+            },
+          },
+        }),
+      );
+    const graphSettings = hybridSettings(true);
     let reads = 0;
     let failing = false;
     const settings = () => {
@@ -184,8 +201,10 @@ test.skipIf(graphPrerequisite.skip)(
         // c1 is the feature branch's merge base; the stale branch's (c6) is not looked at.
         expect(yield* graphBases(repository)).toEqual(expected);
 
-        // Without a Graph engine in the settings, nothing is declared.
-        yield* graphBasesTurn(location, repository, () => Option.none());
+        // With hybrid preparation off, nothing is declared.
+        yield* graphBasesTurn(location, repository, () =>
+          hybridSettings(false),
+        );
         expect(existsSync(declaredFile)).toBe(false);
 
         const turn = graphBasesTurn(location, repository, settings);

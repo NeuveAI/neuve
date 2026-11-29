@@ -51,7 +51,6 @@ test("a request is attributed to the requester it is given, never to one it reso
       repository,
       range,
       requester,
-      search: {},
     });
   const agent = Identity.agentFingerprint({
     harness: "claude-code",

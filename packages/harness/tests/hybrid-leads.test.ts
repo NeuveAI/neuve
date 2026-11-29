@@ -142,7 +142,6 @@ const graphConfig: GraphConfig = {
 };
 const config = hybridConfigFor(
   {
-    prepare: true,
     device: "cpu",
     e0: {} as E0Runtime,
     graph: {} as GraphRuntime,

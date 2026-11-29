@@ -249,7 +249,6 @@ test("every setting admits comprehensive readings while historical answers and p
     undefined,
     undefined,
     undefined,
-    undefined,
     current,
   );
   const frozen = PipelineConfig.parse({

@@ -907,7 +907,8 @@ const runForeground = (
           HarnessRelations.relationsReadsInFlight,
           (searches, relations) => searches + relations,
         ),
-        // The Graph cache keeps the queue's and the active branches' bases.
+        // While hybrid preparation is on, the Graph cache keeps the queue's and the active
+        // branches' bases.
         eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
         admit: HarnessHandler.admitReview(location),
       }).pipe(

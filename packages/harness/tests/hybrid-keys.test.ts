@@ -76,7 +76,6 @@ test("stored vectors and reranker scores keep their keys", () => {
 test("the hybrid config keys local vectors with this machine's device", () => {
   const config = hybridConfigFor(
     {
-      prepare: false,
       device: "mps",
       e0: { python: "/p", snapshot: "/s", worker: "/w" },
       graph: { executable: "/g", workDirectory: "/d" },

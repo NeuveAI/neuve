@@ -4,7 +4,6 @@
 // when a request freezes and when its stage opens, before any session or model request.
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { storeLocationIn } from "@neuve/records-core";
 import { Cause, Effect, Exit, Scope } from "effect";
 import { prepareReviewConfig } from "../../../src/request.ts";
 import { fakeRuntime, route } from "./contract-fixture.ts";
@@ -28,8 +27,6 @@ test("freezing a Claude route refuses a loop-owning runtime that lacks what stag
   };
   const exit = await Effect.runPromiseExit(
     prepareReviewConfig({
-      location: storeLocationIn("/unused"),
-      search: {},
       route,
       runtimes: registry,
     }),
@@ -89,8 +86,6 @@ test("freezing a route on the Codex runtime's capabilities refuses it, naming wh
   const fake = fakeRuntime([]);
   const exit = await Effect.runPromiseExit(
     prepareReviewConfig({
-      location: storeLocationIn("/unused"),
-      search: {},
       route,
       runtimes: { ...fake.registry, capabilities: () => Effect.succeed(codex) },
     }),

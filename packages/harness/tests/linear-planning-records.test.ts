@@ -58,7 +58,6 @@ test("a stored scope selection is fetched into Records once and its cycle accept
           location,
           range: `${base}..${head}`,
           requester: { _tag: "Unresolved" as const },
-          search: {},
           deadline: undefined,
         };
         const old = yield* requestReview({

@@ -55,7 +55,7 @@ import {
   withTelemetry,
   type RunLog,
 } from "./run-log.ts";
-import { readSettings, telemetryMode } from "./settings.ts";
+import { hybridPrepare, readSettings, telemetryMode } from "./settings.ts";
 import { writeMetrics } from "./telemetry.ts";
 
 /**
@@ -641,7 +641,7 @@ export const prepareNextBase = (
       : "ready";
   }).pipe(Effect.catchCause(() => Effect.succeed("failed")));
 
-/** The hybrid setup the settings give this machine, or why there is none (or it is off). */
+/** The hybrid setup the settings give this machine, or why there is none. */
 export const hybridSetup = (storeDirectory: string) =>
   Effect.gen(function* () {
     const settings = yield* Effect.try(() => readSettings());
@@ -655,7 +655,6 @@ export const hybridSetup = (storeDirectory: string) =>
     const graph = yield* graphConfigFor(hybrid.graph);
     return {
       kind: "ready" as const,
-      prepare: hybrid.prepare,
       runtime: hybrid,
       e0: hybrid.e0,
       graph: hybrid.graph,
@@ -673,9 +672,7 @@ export const enqueueHybrid = (commit: {
   readonly tree: string;
 }) =>
   Effect.gen(function* () {
-    const settings = yield* Effect.try(() => readSettings());
-    if (Option.getOrUndefined(settings)?.search?.hybrid?.prepare !== true)
-      return false;
+    if (!hybridPrepare(yield* Effect.try(() => readSettings()))) return false;
     yield* JobQueue.JobQueue.use((queue) =>
       queue.enqueue({
         kind: "commit.hybrid",
@@ -715,10 +712,12 @@ export const commitHybridHandler =
   (job) =>
     Effect.gen(function* () {
       const commit = readData(CommitHybridPayload, job.payload);
-      const setup = yield* hybridSetup(options.storeDirectory);
-      if (setup.kind !== "ready" || !setup.prepare) {
+      const setup = hybridPrepare(yield* Effect.try(() => readSettings()))
+        ? yield* hybridSetup(options.storeDirectory)
+        : { kind: "off" as const, reason: "search.hybrid.prepare is off" };
+      if (setup.kind !== "ready") {
         yield* Effect.logInfo(
-          `commit.hybrid ${commit.oid.slice(0, 12)}: skipped (${setup.kind === "ready" ? "search.hybrid.prepare is off" : setup.reason})`,
+          `commit.hybrid ${commit.oid.slice(0, 12)}: skipped (${setup.reason})`,
         );
         return;
       }

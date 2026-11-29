@@ -17,7 +17,7 @@ import {
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { stopHeavyChild, workerParentArgs } from "./heavy-child.ts";
 import { getPriority, setPriority } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Clock, Data, Effect, Exit, Option } from "effect";
 import { z } from "zod";
 import { PreparationPayload } from "@neuve/records-schema";
@@ -30,7 +30,6 @@ import {
   Starter,
   JobQueue,
   resolveStoreLocation,
-  storeLocationIn,
 } from "@neuve/records-core";
 import { enqueueHybrid } from "./commit-hybrid.ts";
 import { ChangeFact, changeFacts } from "./change-facts.ts";
@@ -148,10 +147,7 @@ const commitManifestSettings = (storeDirectory: string | undefined) =>
     const { prepareReviewConfig, settingsRoute } = yield* Effect.tryPromise(
       () => import("./request.ts"),
     );
-    const config = yield* prepareReviewConfig({
-      location: storeLocationIn(dirname(storeDirectory)),
-      route: settingsRoute(),
-    });
+    const config = yield* prepareReviewConfig({ route: settingsRoute() });
     return config.precompute ?? defaultManifestSettings(config.route.window);
   });
 
