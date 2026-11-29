@@ -16,7 +16,6 @@ The [CI plan](../scripts/ci-plan.ts) holds these off its Linux runners:
 - Records: names beginning `a process that can only read an older store`, which use macOS `chflags uchg` to make the store immutable to its owner.
 - Web: names beginning `the web app and the CLI freeze the same run key`, whose fixture still writes settings under the macOS `Library/Application Support` path.
 - CLI: names beginning `the worker this build starts loads neither the project's`, which exercise this checkout's source worker environment. A current macOS-only requirement has not been established.
-- The `@ace/host` suite. A macOS-only requirement for it has not been established.
 
 Linux runners cannot show the rest of these either. Only Apple's SQLite, which Bun loads on macOS, refuses a read-only open of a WAL file whose WAL is gone, so the closed-source tests show a read that depends on the WAL only on a Mac. The storage tests check the macOS storage layout, and the root trio includes the native SDK test above. A change that touches what these tests cover runs them on a Mac, from the repository root:
 
@@ -26,7 +25,6 @@ NEUVE_MODE=check bun scripts/test-budget.ts packages/harness/tests/pi/capture/ow
 (cd packages/records-core && NEUVE_MODE=check bun ../../scripts/test-budget.ts tests/gate.test.ts tests/retention.test.ts)
 (cd apps/neuve-web/apps/web && NEUVE_MODE=check bun ../../../../scripts/test-budget.ts src/server/review-request.test.ts)
 (cd apps/neuve-cli && NEUVE_MODE=check bun ../../scripts/test-budget.ts tests/review-worker.test.ts --test-name-pattern "^the worker this build starts loads neither")
-(cd apps/neuve-host && NEUVE_MODE=check bun run test)
 ```
 
 The observed Linux run also retains these existing environment gates:

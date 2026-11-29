@@ -76,6 +76,12 @@ test("the plan runs each checked package's tests and typecheck, holding Mac-only
       command: run("typecheck"),
     },
     {
+      id: "test-ace-host",
+      cwd: "apps/neuve-host",
+      command: run("test"),
+      testArguments: [],
+    },
+    {
       id: "typecheck-ace-host",
       cwd: "apps/neuve-host",
       command: run("typecheck"),
