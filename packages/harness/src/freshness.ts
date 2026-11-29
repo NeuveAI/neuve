@@ -691,7 +691,7 @@ export interface Freshness {
   readonly snapshot: ScopeSnapshot | undefined;
   /** That snapshot's computation key. */
   readonly scopeKey: string | null;
-  /** The refresh's key when one was made: Understand is keyed on it, so it reruns. */
+  /** The refresh's key when one was made. */
   readonly refreshKey: string | undefined;
   readonly checks: ReadonlyArray<SourceCheck>;
   /** Changed source IDs to the refreshed sources that replace them. */

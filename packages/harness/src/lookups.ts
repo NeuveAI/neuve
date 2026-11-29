@@ -1429,7 +1429,7 @@ export const sourceText = (ctx: LookupContext, source: ScopeSource) =>
       return {
         text: undefined,
         disclosure:
-          "the unmasked copy of this source is gone (swept after 7 days with no run in the cycle, 10.79, or lost) and it has no masked capture",
+          "the unmasked copy of this source is gone (swept after 7 days with no run in the cycle, or lost) and it has no masked capture",
       } satisfies SectionText;
     }
     const blobs = yield* Blobs.BlobStore;
@@ -1440,12 +1440,12 @@ export const sourceText = (ctx: LookupContext, source: ScopeSource) =>
       ? ({
           text: new TextDecoder().decode(read.bytes),
           disclosure:
-            "the unmasked copy of this source is gone (swept after 7 days with no run in the cycle, 10.79, or lost); this is its masked capture, with identifiers such as ticket keys, people and URLs masked",
+            "the unmasked copy of this source is gone (swept after 7 days with no run in the cycle, or lost); this is its masked capture, with identifiers such as ticket keys, people and URLs masked",
         } satisfies SectionText)
       : ({
           text: undefined,
           disclosure:
-            "the unmasked copy of this source is gone (10.79) and its masked capture was pruned after 30 days; its text is not available in this cycle",
+            "the unmasked copy of this source is gone and its masked capture was pruned after 30 days; its text is not available in this cycle",
         } satisfies SectionText);
   });
 

@@ -251,7 +251,7 @@ That is about 60–150k input tokens per hunk per labeller, so about 25–70M in
 
 **Recommendation: B′, with C as the candidate generator.** Measure C's agreement with adjudicated labels on dev.
 
-**Relevance scale.** Three levels: necessary 2, useful 1, irrelevant 0. Unjudged items are never scored as 0. This matches the necessary ⊆ relevant gold shape in [context metrics](../../packages/evaluation/src/review-quality/context-metrics.ts), lines 18–29. **Recommendation:** three levels.
+**Relevance scale.** Three levels: necessary 2, useful 1, irrelevant 0. Unjudged items are never scored as 0. This matches the necessary ⊆ relevant gold shape in context metrics, lines 18–29. **Recommendation:** three levels.
 
 ## 4. Arms
 
@@ -444,8 +444,8 @@ The computation store and Records rebuild are M2 and have not started (plan, lin
 - **Encoder.** One long-lived Python process per run, generalised from [`worker.py`](../../packages/semantic-client/src/worker.py). It needs a model registry (ID, revision, weights hash, prefixes, pooling), optional PEFT adapter loading, and batch encoding.
 - **Reuse:**
   - [`packages/graph-client`](../../packages/graph-client/src/index.ts) exact-commit reads (lines 842–877);
-  - the gold shape in [context metrics](../../packages/evaluation/src/review-quality/context-metrics.ts);
-  - the BM25 and RRF formulas, rewritten in about 40 lines rather than imported from [`embedding-rd/retrieval.ts`](../../research/pr-bench/embedding-rd/retrieval.ts), which mixes them with custody schemas.
+  - the gold shape in context metrics;
+  - the BM25 and RRF formulas, rewritten in about 40 lines rather than imported from `embedding-rd/retrieval.ts`, which mixes them with custody schemas.
 - **Preserve evidence.** The `.scratchpad` stays ([5.10](../decisions.md)). Copy the selected adapters (`f7039598`, plus any others the owner wants) and the result files cited here into a tracked or archived location, verified by SHA-256, before M4 depends on them.
 - **Prune later, by owner call** ([7.11](../decisions.md)):
   - `research/pr-bench/embedding-rd/` and `research/embedding-pipeline/` (kept in the private archive) once the report supersedes them;

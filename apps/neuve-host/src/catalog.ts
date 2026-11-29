@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -279,7 +280,7 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	if (name && names.has(chosen)) throw new Error(`A channel named ${chosen} already exists`);
 	while (names.has(chosen)) chosen = random();
 	const { lanesFolder, branchPrefix } = lanePreferences();
-	if (lanesFolder && inside(lanesFolder, project)) throw new Error("Choose a lanes folder outside the project checkout");
+	if (lanesFolder && inside(lanesFolder, existsSync(project) ? realpathSync(project) : project)) throw new Error("Choose a lanes folder outside the project checkout");
 	const record: Listing = {
 		version: 2,
 		id: randomBytes(8).toString("hex"),

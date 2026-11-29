@@ -107,7 +107,7 @@ const defaultUnits = (
 ) => proximityUnits(batchId, hunks, gap);
 
 /**
- * The stored shapes of the units stage and Assemble live in `@neuve/records-schema`, so
+ * The stored shapes of the units stage live in `@neuve/records-schema`, so
  * Records' read model decodes what this stage stores; re-exported here under the harness's names.
  */
 export {

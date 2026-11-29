@@ -12,7 +12,7 @@ import { execute, withStore, write } from "./records-cli.ts";
 
 const HELP = `Usage:
   neuve hybrid prepare --rev <revision> [--repo <path>]
-              Hybrid leads' first pass (10.117): encode, on this machine, every chunk of the
+              Hybrid leads' first pass: encode, on this machine, every chunk of the
               revision's tree that has no stored vector, into the repository's Records store,
               so commit-time hybrid leads can start from it. Runs at nice 10 and resumes where a
               stopped pass left off. It is heavy (minutes to hours): run it only in a measured

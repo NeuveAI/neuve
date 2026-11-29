@@ -844,7 +844,7 @@ export const agentStepTask = (
   ) => {
     const why =
       cause === "cutoff"
-        ? "interrupted at the run's cut-off (10.42)"
+        ? "interrupted at the run's cut-off"
         : "interrupted before the run's cut-off: its run was stopped";
     const disclosure =
       cause === "cutoff"
@@ -2053,7 +2053,7 @@ export const agentStepTask = (
               : runtime.now() - checkpoint.startedAt,
           note:
             cause === "cutoff"
-              ? "interrupted before it started (10.42); nothing is stored"
+              ? "interrupted before it started; nothing is stored"
               : "stopped before it started: its run was stopped; nothing is stored",
           ...(cause === "cutoff"
             ? {}

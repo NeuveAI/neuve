@@ -128,7 +128,6 @@ test("an answer committed after attach is what Claude receives when the gate rel
       context,
     );
     await reopened.harness.waitForIdle(context);
-    // round-12's CLI test stops at this count.
     expect(reopened.fake.requests).toHaveLength(1);
     const sent = JSON.stringify(reopened.fake.requests[0]?.input);
     expect(sent).not.toContain("Tool question was aborted");

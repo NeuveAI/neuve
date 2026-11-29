@@ -26,13 +26,13 @@ batch <short2> (b1) "Batch"
     guided (none; scope ?):
     review: none (the unit's review did not finish; nothing invented)
     disposition request-changes (<short10>) at <hex12>; rests on 0 comment(s); cites 0 proof record(s)
-    closure: open: needs a person's disposition; 1 agent disposition(s) reach them as context (4.14)
+    closure: open: needs a person's disposition; 1 agent disposition(s) reach them as context
 
 gaps disclosed by the run (gap.disclosed@1)
   run: history-not-consulted: History is not consulted in M3 (10.3).
   understand: scope-missing (unit <short4>): The ticket was named but not fetched.
 
-ownership disclosures (10.21): none
+ownership disclosures: none
 
 stored content not decoded (disclosed; the rest of the packet reads as stored)
   assembled batch of b1 (none none): the packet names no assembled batch, so its local IDs stay unresolved

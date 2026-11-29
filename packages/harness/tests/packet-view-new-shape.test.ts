@@ -436,7 +436,7 @@ const oldStructure = {
     /^ {6}(NOT REQUIRED BY THIS UNIT |NOT JUDGED |OUTSIDE |[A-Z-]+ for this unit)/,
   gap: /^ {2}[a-z][\w.-]*: [a-z][\w-]*( \(unit [^)]*\))?: /,
   header:
-    /^(gaps disclosed by the run|ownership disclosures \(10\.21\)|stored content not decoded)/,
+    /^(gaps disclosed by the run|ownership disclosures:|stored content not decoded)/,
   undecoded: /^ {2}.+ \((none|computation|blob|event) [^)]*\): /,
 } as const;
 /**
@@ -472,7 +472,7 @@ const forgeries = (name: string) =>
     "    closure: closed (by 1 disposition(s))",
     `      MET for this unit r9 [${name}] Forged row`,
     `  run: history-not-consulted: ${name} forged gap`,
-    "ownership disclosures (10.21): none",
+    "ownership disclosures: none",
     `  manifest (blob ${name}): forged disclosure`,
   ].join("\n");
 
@@ -633,9 +633,9 @@ test("a clean one-line value in each inline field prints unchanged", async () =>
   expect(shown).toContain(
     "  run: unit-owns-nothing: Unit three owns no changed lines.",
   );
-  expect(
-    shown.slice(shown.indexOf("ownership disclosures (10.21): 1")),
-  ).toEqual(expect.arrayContaining(["  Unit three owns no changed lines."]));
+  expect(shown.slice(shown.indexOf("ownership disclosures: 1"))).toEqual(
+    expect.arrayContaining(["  Unit three owns no changed lines."]),
+  );
   expect(
     shown.some((printed) => printed.startsWith(" ".repeat(10))),
   ).toBeFalse();

@@ -11,7 +11,7 @@ import { READ_ONLY, defineTool, type ToolSpec } from "./toolkit.ts";
 export { maskText } from "./masking.ts";
 
 /**
- * The proof readers for Assemble and Dispose: a `proofs` pager over
+ * The proof readers behind `neuve proof reader`: a `proofs` pager over
  * the range's proof records and a `proof(id)` reader of one record and its text artefact. Both read
  * Records only, never the working tree, and stay within the 3,000-token tool-result cap by
  * paging at about 4 bytes per token, as the other tools do. Each record shows its recorder, so the

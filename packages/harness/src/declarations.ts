@@ -22,8 +22,7 @@ import {
  * documentation files are suggested only by the repository's own declarations, read by declared
  * readers, never by name or extension lists, with one exception: GitHub Linguist's
  * generated and vendored lists (the `linguist` reader below). Each reader states
- * what it reads. A declaration is a suggestion that Understand weighs; everything no reader
- * declares is `undeclared` and counts like any other file. Readers:
+ * what it reads. A declaration is a suggestion; everything no reader declares is `undeclared` and counts like any other file. Readers:
  *
  * - `gitattributes`: git's own attributes at the revision (`linguist-generated`, `-diff`,
  *   `linguist-documentation`), read with `git check-attr --source`, the user's global attributes

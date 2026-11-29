@@ -31,16 +31,16 @@ import {
 import type { Settings } from "./settings.ts";
 
 /**
- * Investigate's search tools beyond BM25 and the retriever its leads come from: what a run
+ * The retrievers beyond BM25 and the one Precompute's leads come from: what a run
  * is frozen with (`SearchConfig`, in the request and the run key) and what the worker needs on this
  * machine to serve them (`SearchRuntime`, from the user's settings, never keyed). A request resolves
  * both from the settings; the worker resolves the runtime again from the same settings and refuses
- * nothing silently: a tool whose runtime is missing answers with a disclosed gap.
+ * nothing silently: a retriever whose runtime is missing answers with a disclosed gap.
  */
 
 /**
- * How long a review waits on Graph at a time (architecture record 0013): one `graph_search` call,
- * or the review's whole round of lead searches, the waits for a slot and the base's preparation
+ * How long a review waits on Graph at a time (architecture record 0013): the review's whole round
+ * of lead searches, the waits for a slot and the base's preparation
  * included. Past it the search keeps running and keeps its answer (`GRAPH_SEARCH_DEADLINE_MS`), and
  * the review moves on with a disclosed gap or the keyword search's leads. Set low enough that Graph
  * never sets a review's pace; tuned from the fallback rate and Graph's timings.

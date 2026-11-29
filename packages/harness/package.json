@@ -28,7 +28,6 @@
     "@earendil-works/pi-durable": "1.0.0",
     "@effect/ai-anthropic": "4.0.0",
     "@effect/platform-bun": "4.0.0",
-    "@effect/sql-sqlite-bun": "4.0.0",
     "@modelcontextprotocol/client": "2.3.1",
     "@neuve/graph-client": "workspace:*",
     "@neuve/records-core": "workspace:*",
@@ -48,7 +47,8 @@
     "zod": "4"
   },
   "devDependencies": {
-    "@ace/host": "workspace:*"
+    "@ace/host": "workspace:*",
+    "@effect/sql-sqlite-bun": "4.0.0"
   },
   "scripts": {
     "format": "prettier --write src tests package.json tsconfig.json",

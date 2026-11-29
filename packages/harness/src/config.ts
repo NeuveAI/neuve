@@ -128,9 +128,9 @@ export const PipelineConfig = z.strictObject({
    */
   precompute: ManifestSettings.optional(),
   /**
-   * Investigate's search tools beyond BM25: Graph's semantic query, E0 and, when the user's
-   * settings ask, their fusion, each with the identities its answers depend on. Absent: BM25 only,
-   * and the block adds nothing to the run key.
+   * The run's retrievers beyond BM25, Graph and E0, each with the identities its answers depend
+   * on, and how long the run waits on Graph. Absent: BM25 only, and the block adds nothing to the
+   * run key.
    */
   search: SearchConfig.optional(),
   /**

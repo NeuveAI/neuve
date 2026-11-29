@@ -40,7 +40,7 @@ Existing upstream attribution and license text remain unchanged.
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `README.md`                                         | Document the fork and workspace commands.                                                                                                                  |
 | `package.json`                                      | Adapt workspace exports, dependencies and scripts.                                                                                                         |
-| `src/components/FileDiff.ts`                        | Add overlay annotations, presentation controls and skeleton rows; remove the code editor integration.                                                      |
+| `src/components/FileDiff.ts`                        | Add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check.                         |
 | `src/components/VirtualizedFileDiff.ts`             | Position overlay annotations in virtualized diffs; remove the code editor and CodeView integration and the members only CodeView read.                     |
 | `src/components/VirtulizerDevelopment.d.ts`         | Remove the CodeView instance type.                                                                                                                         |
 | `src/components/web-components.ts`                  | Add a placeholder slot before rendering.                                                                                                                   |
@@ -51,7 +51,7 @@ Existing upstream attribution and license text remain unchanged.
 | `src/index.ts`                                      | Export the annotation overlay manager; remove the code editor integration.                                                                                 |
 | `src/managers/InteractionManager.ts`                | Add accessible expansion, commentable lines and controlled keyboard selection; remove the code editor integration.                                         |
 | `src/renderers/DiffHunksRenderer.ts`                | Add ranged review gutters, folds and gap controls; remove the code editor integration.                                                                     |
-| `src/style.css`                                     | Style overlays, skeletons and ranged review rows; remove the code editor active-line rules.                                                                |
+| `src/style.css`                                     | Style overlays, skeletons and ranged review rows; remove the code editor active-line and merge conflict rules.                                             |
 | `src/types.ts`                                      | Add overlay annotation and ranged review options; remove the code editor and CodeView types.                                                               |
 | `src/utils/areDiffLineAnnotationsEqual.ts`          | Compare annotation ids and anchor slots.                                                                                                                   |
 | `src/utils/areOptionsEqual.ts`                      | Import file options without React; remove the code editor and CodeView options.                                                                            |

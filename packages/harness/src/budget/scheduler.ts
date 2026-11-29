@@ -339,9 +339,8 @@ class Waiting {
 /** How long a slot an interactive turn released is kept from readings, for that chain's next turn. */
 export const TURN_LINGER_MS = 2_000;
 /**
- * The free slots readings leave for a run's steps still to be scheduled, less the steps it holds:
- * Map and the first turns of three finders beside the slot Frame gives back. Never above half the
- * limit.
+ * The free slots readings leave for a run's steps still to be scheduled, less the steps it holds.
+ * Never above half the limit.
  */
 export const TURN_RESERVE = 4;
 export interface Timers {
@@ -371,17 +370,17 @@ type Owner = {
 
 /**
  * Interactive model calls wait in two bands. Turns are the calls a review's chain waits on: Frame,
- * Map, each finder turn and Verify. Readings are the Assess and Lane review calls. A free slot
+ * Map and Verify. Readings are the Assess and Lane review calls. A free slot
  * goes to a waiting turn first, so no number of queued readings delays a continuation or a Verify
  * beyond the next slot to free. When only readings wait, they leave free the larger of two counts.
- * One is the slots turns released in the last `TURN_LINGER_MS`, so a finder that comes straight
- * back from its tools finds one. The other is the reserve for steps still to be scheduled: the sum
+ * One is the slots turns released in the last `TURN_LINGER_MS`, so the chain's next turn finds
+ * one. The other is the reserve for steps still to be scheduled: the sum
  * over owners of what each keeps, at most the limit less the readings' quarter. Two kinds of owner
  * keep `min(TURN_RESERVE, half the limit)` less their turns in flight: a review (an owner with a
  * live lease from `Scheduler.activate` on this account) with a turn in flight or whose last turn in
  * flight ended within `TURN_LINGER_MS`, so its next step finds the slots; and an owner that has not
  * started (no turn granted and no reading ended since its entry was created) with a reading waiting
- * or in flight, so its Frame, Map and first finders do. Any other owner keeps nothing. The reserve
+ * or in flight, so its Frame and Map do. Any other owner keeps nothing. The reserve
  * ends by itself: a turn granted, a turn released, a reading ended, a waiting reading withdrawn and
  * a lease closed each drain the queue, and the linger timer wakes it at the earliest lingering
  * slot's or hold's expiry while readings are held back. Readings take every other free

@@ -367,7 +367,7 @@ export const ventTool = (
 
 /**
  * Precompute's output: references to the range manifest and the cycle's
- * scope snapshot, which are computations of their own, and the changed files the stub stages use.
+ * scope snapshot, which are computations of their own, and the changed files with their line counts.
  */
 export const PrecomputeOutput = z.strictObject({
   files: z.array(
@@ -392,7 +392,7 @@ export const PrecomputeOutput = z.strictObject({
 });
 export type PrecomputeOutput = z.infer<typeof PrecomputeOutput>;
 
-/** The changed files of a manifest, as the stub stages list them (null counts for binary files). */
+/** The changed files of a manifest with their line counts (null for binary files). */
 const filesOf = (manifest: RangeManifest): ReadonlyArray<ChangedFile> => {
   const files = new Map<
     string,
@@ -920,7 +920,7 @@ const fmt = (value: number | null | undefined) =>
 export const contextNote = (context: ContextFigures | undefined) =>
   context === undefined
     ? ""
-    : `first context estimated ${fmt(context.estimated)} tokens (UN9), counted ${fmt(context.counted)}, billed ${fmt(context.firstCall)}; peak ${fmt(context.peak)}`;
+    : `first context estimated ${fmt(context.estimated)} tokens, counted ${fmt(context.counted)}, billed ${fmt(context.firstCall)}; peak ${fmt(context.peak)}`;
 
 /** What the judgement of a ticket's change stores: the agent's answer, or none when it gave none. */
 export const ScopeChangeStored = z.strictObject({

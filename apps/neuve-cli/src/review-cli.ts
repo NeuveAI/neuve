@@ -146,12 +146,12 @@ export const REVIEW_HELP = `Usage:
   neuve review stats [--cycle <id>] [--json] [--repo <path>]
               Print the review product metrics Records projects: lanes per batch, gaps by kind,
               agent dispositions by verdict and lane (uncited requests for changes, approvals
-              that cite no proof record, 10.83), time and cost per batch and run, findings by their tests
-              and proof sign (forged, test bloat, untested, stale proof), 10.55's case, and unit
-              counts at 10, 20 and 40 lines;
+              that cite no proof record), time and cost per batch and run, findings by their tests
+              and proof sign (forged, test bloat, untested, stale proof), high complexity with a
+              validation gap in human-suggested, and unit counts at 10, 20 and 40 lines;
               over the store, or one cycle with --cycle.
 
-Development settings for the stub stages (slice H1), recorded in the run's configuration and on
+Development settings for the stub stages, recorded in the run's configuration and on
 its receipt. They are refused unless NEUVE_DEV_STUBS=1 is set:
   --stub-hold <stage>=<seconds>[@before-commit]
                                   hold a stage before it works (to reach the 10-minute limit), or
@@ -1566,7 +1566,7 @@ export const showOutput = async (
     resolved ?? (await execute(resolveStoreLocation(repository)));
   const receipt = await recordedReceipt(repository, runId);
   const stored = await precomputed(repository, runId);
-  // Understand's change map, the partition plan and Investigate's ledgers, from Records.
+  // The run's stage outputs, from Records.
   const outputs = await execute(
     withStore(repository, "read", (store) =>
       StageView.runStageOutputs(runId).pipe(
@@ -1739,11 +1739,11 @@ const dayOneLines = (stats: ReviewStats.ReviewStats) => {
     .filter((row) => row.verdict === "request-changes" && row.uncited > 0)
     .map((row) => `${row.lane ?? "unassessed"} ${row.uncited}`);
   return [
-    `  agent approvals citing no proof record (10.83, by lane): ${withoutProof.join(", ") || "none"}`,
+    `  agent approvals citing no proof record, by lane: ${withoutProof.join(", ") || "none"}`,
     `  uncited agent requests for changes: ${uncited.join(", ") || "none"}`,
-    `  forged or bogus evidence (10.63): ${stats.signals.forged}; test bloat: ${stats.signals.testBloat}; untested behaviour: ${stats.signals.untested}; stale proof (11.10): ${stats.signals.staleProof}`,
-    `  10.55, high complexity with a validation gap in human-suggested: ${stats.highComplexityValidationGapHumanSuggested} unit(s)`,
-    `  grouping (10.70): ${stats.grouping.byGapLines.map((g) => `${g.units} unit(s) at a ${g.gapLines}-line gap`).join(", ") || "no unit records its grouping yet"}; merges ${stats.grouping.merges}, splits ${stats.grouping.splits}`,
+    `  forged or bogus evidence: ${stats.signals.forged}; test bloat: ${stats.signals.testBloat}; untested behaviour: ${stats.signals.untested}; stale proof: ${stats.signals.staleProof}`,
+    `  high complexity with a validation gap in human-suggested: ${stats.highComplexityValidationGapHumanSuggested} unit(s)`,
+    `  grouping: ${stats.grouping.byGapLines.map((g) => `${g.units} unit(s) at a ${g.gapLines}-line gap`).join(", ") || "no unit records its grouping yet"}; merges ${stats.grouping.merges}, splits ${stats.grouping.splits}`,
   ];
 };
 

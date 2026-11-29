@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -115,6 +115,17 @@ test("a branch prefix cannot reuse an existing channel's branch namespace", asyn
 	saveLanePreferences({ branchPrefix: "" });
 	catalog.write({ ...catalog.read(record.id), prefix: "neuve" });
 	expect(() => catalog.create(project, undefined, "another")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
+});
+
+test("a lanes folder inside the project is refused, whichever path names the project", async () => {
+	const { root, project } = await local();
+	const inner = join(project, "lanes");
+	await mkdir(inner);
+	saveLanePreferences({ lanesFolder: inner });
+	const linked = join(root, "linked");
+	await symlink(project, linked);
+	for (const path of [project, linked])
+		expect(() => catalog.create(path, undefined, "inside")).toThrow("Choose a lanes folder outside the project checkout");
 });
 
 test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {

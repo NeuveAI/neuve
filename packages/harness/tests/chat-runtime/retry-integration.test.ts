@@ -93,7 +93,7 @@ async function setup(now = () => Date.now() - 120_000) {
         handlers: {
           "chat.turn-retry@1": Worker.defaultHandlers["chat.turn-retry@1"]!,
         },
-        openSessions: Effect.succeed(1),
+        idleTimeout: "1 hour",
         afterRecovery: Effect.sync(() => ready.resolve()),
       }),
     ),

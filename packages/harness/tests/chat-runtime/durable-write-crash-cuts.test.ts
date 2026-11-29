@@ -24,7 +24,7 @@ type Cut = {
   outcome: "resume" | "fork" | "new";
 };
 // These are disk and transcript snapshots for the head cuts, rather than a process kill.
-// Real Harness submissions are covered in round-12.test.ts; question commits use the CLI test.
+// Real Harness submissions are covered in recovered-work-authority.test.ts; question commits use the CLI test.
 const cuts: Cut[] = [
   {
     pair: "B6 receipt before first pi assistant",

@@ -66,7 +66,7 @@ export const Settings = z.strictObject({
    * when absent. Research runs set `high` in a settings file of their own.
    * `deadline`: the lifetime in minutes every review this user requests freezes into its budgets,
    * from the 10-minute default up to the longest a review job allows; 10 when absent. Replay runs
-   * over large trees set a longer one, so Investigate leaves Assemble and Dispose time to run.
+   * over large trees set a longer one.
    * `reasoningSummaries`: telemetry for reading runs only, off when absent. On the OpenAI route,
    * every agent turn also stores the model's reasoning summary; the model never sees it again, but
    * the run's stages key apart from a measured run's.
@@ -122,18 +122,18 @@ export const Settings = z.strictObject({
     })
     .optional(),
   /**
-   * Investigate's search tools beyond BM25 and the retriever its leads come from, with
-   * what each needs on this machine (`search-config.ts`). Absent: BM25 only, as before. The paths
+   * The retrievers beyond BM25 and the one Precompute's leads come from, with what each needs on
+   * this machine (`search-config.ts`). Absent: BM25 only. The paths
    * are never part of a computation key; the identities they resolve to are.
    */
   search: z
     .strictObject({
-      /** `graph_search`: the Neuve Graph engine; the installed one beside the CLI when unnamed. */
+      /** Graph: the Neuve Graph engine; the installed one beside the CLI when unnamed. */
       graph: z
         .strictObject({ executable: z.string().min(1).optional() })
         .optional(),
       /**
-       * `semantic_search` (E0): the Python and model snapshot `@neuve/semantic-client` runs, and the
+       * E0: the Python and model snapshot `@neuve/semantic-client` runs, and the
        * Records store that holds the chunk vectors under the benchmark's encoding contract.
        */
       e0: z
@@ -146,8 +146,7 @@ export const Settings = z.strictObject({
         .optional(),
       /**
        * Hybrid leads: fused Graph, BM25 and E0 leads, reranked, computed at commit
-       * time on this machine. Self-contained, so setting it up never gives reviews' agents E0 or
-       * Graph search (those stay `e0` and `graph`): the Python that runs both models, E0's snapshot,
+       * time on this machine. Self-contained, needing neither `e0` nor `graph`: the Python that runs both models, E0's snapshot,
        * the reranker's, and Graph's engine (the installed one beside the CLI when unnamed).
        * `prepare` turns the commit-time model work on; it is off unless set, and on only in
        * measured slots.

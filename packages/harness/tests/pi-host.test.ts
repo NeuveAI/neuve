@@ -1,7 +1,7 @@
 import type { FrontInput, FrontResult } from "../src/pi/stages/front-task.ts";
 import {} from "../src/budget.ts";
 // The review host owns a run's lifecycle boundaries over pi's native durability: one review
-// task per run admitted across claims, Understand and independent batches as owned child tasks,
+// task per run admitted across claims, the front task as an owned child task,
 // Publish after the cut-off with what the stages kept, a stop that aborts, and an agent step that
 // holds on a provider failure, survives `Harness.close` without an abort and resumes its own
 // conversation on the next claim, never the same claim. Everything runs on a real pi Harness over
@@ -1499,7 +1499,6 @@ test.each(["manifest", "all"] as const)(
   15_000,
 );
 
-// Bulk output and cached native batches must survive collection in change-map order.
 // A cut-off report writes a control record in production, and that sink can also fail.
 test("cutoff timer failures contain a throwing report sink", async () => {
   const records: RunLogRecord[] = [];
