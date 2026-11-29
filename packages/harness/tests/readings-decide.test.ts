@@ -1,11 +1,10 @@
-// Why: one section's decision is pure code over recorded values, and three things must hold.
-// 1. Every row of the outcome table gives its lane, undecided cause and disposition: no outcome may
-//    be undefined, and a failure of any kind must end with a person, never with an approval.
-// 3. `recordedLane` over a stored entry returns the entry's lane, including where code added a gap
-//    and where the section is undecided with and without an assessment: the lanes eval recomputes
-//    stored lanes and refuses a run that differs.
-// 8. A reading not judged or refused never produces an approval on any lane, and a refused section
-//    is not settled: the owner's ruling on quota and failure.
+// One section's decision is pure code over recorded values. Every row of the outcome table gives
+// its lane, undecided cause and disposition: no outcome may be undefined, and a failure of any kind
+// ends with a person, never with an approval. `recordedLane` over a stored entry returns the
+// entry's lane, including where code added a gap and where the section is undecided with and
+// without an assessment: the lanes eval recomputes stored lanes and refuses a run that differs. A
+// reading not judged or refused never produces an approval on any lane, and a refused section is
+// not settled.
 import { expect, test } from "bun:test";
 import { applyLane } from "../src/disposition.ts";
 import { floorsOf, recordedLane, type Move } from "../src/lane-rule.ts";
@@ -85,7 +84,7 @@ test("recordedLane over a stored entry gives the entry's lane", () => {
     inputFor({ lane: "agentic", review: "unsure" }),
     // Undecided without one.
     inputFor({ assess: "failed" }),
-    // An excluded file: no assessment, not undecided, today's lane for such a file.
+    // An excluded file: no assessment, not undecided, the generated batch's lane for such a file.
     inputFor({ excluded: "lockfile" }),
   ];
   const applied: Array<string> = [];
@@ -186,10 +185,9 @@ test("a reading not judged or refused never yields an approval, and a refused se
           }
 });
 
-// Reason (round 23): under the hold every code section keeps the relations gap, so its words must
-// say what the read found. The owner's batch told 27 sections whose callers were read that they were
-// "not available". Each state of a decision that read the head has its own words; only a head the
-// decision did not find stored (or no decision) is "not available", which is then true.
+// Under the hold every code section keeps the relations gap, so its words say what the read found.
+// Each state of a decision that read the head has its own words; only a head the decision did not
+// find stored (or no decision) is "not available", which is then true.
 test("the relations gap names what the read found: each state its own words, a read decision never 'not available', and a head not stored still 'not available'", () => {
   const NOT_AVAILABLE =
     "The callers and tests of this code were not available, so how it is used could not be checked.";
@@ -280,9 +278,7 @@ test("the relations gap names what the read found: each state its own words, a r
   expect(words(undefined, "not-read")).toBe(NOT_AVAILABLE);
 });
 
-// ---------------------------------------------------------------------------------------------
-// Lane rule 5 (14.34): a confirmed request for changes also makes validation hard
-// ---------------------------------------------------------------------------------------------
+// A confirmed request for changes also makes validation hard.
 
 /** `inputFor` with Assess's levels set, and the claims' IDs kept as given. */
 const withLevels = (
@@ -311,7 +307,7 @@ const settledEntry = (input: DecideInput) => {
   return decision.entry;
 };
 
-/** The two moves a request for changes resting on these confirmed claims gives (14.34, both axes). */
+/** The two moves a request for changes resting on these confirmed claims gives (both axes). */
 const verdictMoves = (cites: ReadonlyArray<string>): Array<Move> =>
   (["complexity", "ease-of-validation"] as const).map((axis) => ({
     signal: "confirmed-request-changes",
@@ -400,10 +396,10 @@ test("a confirmed request for changes with low complexity is human-required: thr
   }
 });
 
-// Reason (14.34): only a confirmed claim makes a request for changes the move rests on. A claim
-// Verify refuted leaves an approval standing; one it neither confirmed nor refuted, or a request
-// whose every claim was refuted, leaves the section undecided (14.4). None gives the move, and an
-// approval with no claim gives none either.
+// Only a confirmed claim makes a request for changes the move rests on. A claim Verify refuted
+// leaves an approval standing; one it neither confirmed nor refuted, or a request whose every claim
+// was refuted, leaves the section undecided. None gives the move, and an approval with no claim
+// gives none either.
 test("an unconfirmed or refuted claim, and an approval, give no verdict move", () => {
   for (const [review, claims, verdict] of [
     ["approve", [{ source: "lane-review", verify: "refuted" }], "approve"],
@@ -422,16 +418,15 @@ test("an unconfirmed or refuted claim, and an approval, give no verdict move", (
       verdict,
     });
     expect(entry.assess!.movement).toEqual([]);
-    // Decided and approved: rule 4's lane, high and easy with no lean, agentic. Undecided: required.
+    // Decided and approved: high and easy with no lean, agentic. Undecided: required.
     expect(entry.lane.applied).toBe(
       entry.undecided === undefined ? "agentic" : "human-required",
     );
   }
 });
 
-// Reason (14.4): an undecided section is human-required whatever it holds, and its entry must be
-// what rule 4 stored: a confirmed request beside an unconfirmed claim, or under an unsure Lane
-// review, gets no verdict move.
+// An undecided section is human-required whatever it holds: a confirmed request beside an
+// unconfirmed claim, or under an unsure Lane review, gets no verdict move.
 test("an undecided section is unchanged: no verdict move, human-required", () => {
   for (const [review, claims] of [
     [

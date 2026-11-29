@@ -1,11 +1,10 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: hybrid leads (10.117-10.119) are computed at commit time and only read by a review, so
-// every way they can go wrong is silent at the review: a lead from an unready tree, a rerank that
-// ignores the reranker's order, provenance that names the wrong source (3.4), a lead that is not a
-// chunk the packet can cite, a review that waits on or runs a model, or a hunk without hybrid leads
-// that gets keyword leads under the hybrid name. This prepares commits of a small repository with
-// fake model workers (the real ones need weights this machine does not have yet) and checks what
-// the commit job stores and what the review reads.
+// Why: hybrid leads are computed at commit time and only read by a review, so every way they can go
+// wrong is silent at the review: a lead from an unready tree, a rerank that ignores the reranker's
+// order, provenance that names the wrong source, a lead that is not a chunk the packet can cite, a
+// review that waits on or runs a model, or a hunk without hybrid leads that gets keyword leads
+// under the hybrid name. This prepares commits of a small repository with fake model workers (the
+// real ones need model weights) and checks what the commit job stores and what the review reads.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -332,7 +331,7 @@ test("commit-time hybrid leads are stored ready, reranked, with provenance, and 
       leads[at - 1]!.retrieval.score,
     );
   expect(leads[0]!.retrieval.retriever).toBe("hybrid");
-  // Every lead is a chunk of the tree it was ranked in: citable by its path and lines (3.4).
+  // Every lead is a chunk of the tree it was ranked in: citable by its path and lines.
   const chunks = new Set(
     result.base.chunks.map(
       (chunk) =>
@@ -420,9 +419,9 @@ test("a hunk whose Graph search fails is fused without Graph, and its lead says 
 }, 60_000);
 
 // Why: a measured hybrid review is requested only once the range's commits have no hybrid
-// preparation left (the overseer's call), and its Precompute span shows that count. A count that
-// took in other ranges' commits or finished jobs would let a measured review freeze fallbacks it
-// did not need, or hold one back for nothing.
+// preparation left, and its Precompute span shows that count. A count that took in other ranges'
+// commits or finished jobs would let a measured review freeze fallbacks it did not need, or hold
+// one back for nothing.
 test("a hybrid review counts its range's commits whose hybrid preparation is still queued or running", async () => {
   const c1 = run("rev-parse", "HEAD~2");
   const c2 = run("rev-parse", "HEAD~1");
@@ -497,10 +496,10 @@ test("a hybrid review counts its range's commits whose hybrid preparation is sti
 }, 60_000);
 
 // Why: on this machine one model is resident at a time, so a job encodes and asks every query
-// first, closes the encoder, and only then reranks, one hunk at a time; and it pauses before a
-// hunk when free disk or swap is past its limit, rather than pushing the machine into the disk
-// floor (the measured window of 24 October 2026). A job that skipped the release, overlapped
-// reranks or ignored the limits would pass every other test.
+// first, closes the encoder, and only then reranks, one hunk at a time; and it pauses before a hunk
+// when free disk or swap is past its limit, rather than pushing the machine into the disk floor. A
+// job that skipped the release, overlapped reranks or ignored the limits would pass every other
+// test.
 test("under a one-model limit the job encodes and asks first, then reranks one hunk at a time, and pauses on the limits", async () => {
   const c3 = run("rev-parse", "HEAD");
   const c4 = commit("two changes", {
@@ -589,9 +588,9 @@ test("under a one-model limit the job encodes and asks first, then reranks one h
   expect(overlapped).toBe(false);
 }, 60_000);
 
-// Why: a job that runs out of its budget with hunks left must carry on rather than hand them to
-// keyword fallback (the overseer's call, 25 October 2026), so fallback only means "not ready yet";
-// but a run that could store nothing must not requeue itself forever.
+// Why: a job that runs out of its budget with hunks left carries on rather than hand them to
+// keyword fallback, so fallback only means "not ready yet"; but a run that could store nothing must
+// not requeue itself forever.
 test("a job out of budget continues with the hunks left, and stops continuing when it cannot progress", async () => {
   const head = run("rev-parse", "HEAD");
   const parent = run("rev-parse", "HEAD^");
@@ -660,9 +659,8 @@ test("a job out of budget continues with the hunks left, and stops continuing wh
   expect(reports.done.leads.deferred).toBe(0);
 }, 60_000);
 
-// Why: Graph prepares a base from scratch (about 47 s), so each job prepares its own commit for
-// the next commit's job (the overseer's call, 25 October 2026). That must never block or fail the
-// job, and its span must say what happened.
+// Why: Graph prepares a base from scratch (about 47 s), so each job prepares its own commit for the
+// next commit's job. That must never block or fail the job, and its span must say what happened.
 test("a job prepares its commit's Graph base for the next one, and never waits on it", async () => {
   const base = environment(graphAnswer("notes.md"));
   const outcome = (prepareNext: NonNullable<typeof base.prepareNext>) =>

@@ -2,7 +2,7 @@ import { Data } from "effect";
 import { dirname } from "node:path";
 
 /**
- * How stack fetches reach the network (proposal SC7). Neuve builds every URL itself: package URLs
+ * How stack fetches reach the network. Neuve builds every URL itself: package URLs
  * from the capability's registry host and a validated name, git URLs from a registry-stated
  * repository normalised to `https://<allowed host>/<path>.git`. Nothing a lockfile says is ever used
  * as a URL. Fetches carry no credentials and run in a scrubbed environment: the worker starts the
@@ -47,7 +47,7 @@ export const GIT_ENVIRONMENT: Readonly<Record<string, string>> = {
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_TERMINAL_PROMPT: "0",
-  // The first guard against a lazy fetch from a filtered tree (SC5).
+  // The first guard against a lazy fetch from a filtered tree.
   GIT_NO_LAZY_FETCH: "1",
   GIT_ATTR_NOSYSTEM: "1",
 };
@@ -115,14 +115,14 @@ export interface BoundedFetch {
   readonly maxBytes: number;
   readonly timeoutMs: number;
   readonly accept?: string;
-  /** Attempts in total for 429 and 5xx answers (2.6's backoff). */
+  /** Attempts in total for 429 and 5xx answers, with backoff. */
   readonly attempts?: number;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * One GET with every SC7 bound: HTTPS to a declared host, redirects followed only to declared
+ * One GET with every transport bound: HTTPS to a declared host, redirects followed only to declared
  * hosts, no credentials, the byte cap enforced while reading (the read stops at the cap), one
  * timeout for the whole call with its retries, and backoff on 429 and 5xx. A 404 is returned as
  * `undefined`.

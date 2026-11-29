@@ -30,10 +30,10 @@ export interface Move {
 export type MoveSignal = "confirmed-request-changes";
 
 /**
- * The axes a confirmed request for changes moves, one move each (decision 14.34, both axes): it
+ * The axes a confirmed request for changes moves, one move each: it
  * raises complexity to high and makes validation hard, so such a section is high and hard,
  * human-required, at any level Assess gave ("lands in 'needs a person' every time"). Matrix moves,
- * not a floor: each cites the confirmed claims, cited evidence on its axis for 10.9. The one list
+ * not a floor: each cites the confirmed claims, cited evidence on its axis. The one list
  * `confirmedMoveOf` gives, `readMove` accepts and `laneOf`'s note reads.
  */
 export const CONFIRMED_AXES: ReadonlyArray<Axis> = [
@@ -63,9 +63,9 @@ export const confirmedMoveOf = (
     : [];
 
 /**
- * The matrix (4.2, 10.82, 10.55, 10.9, 4.4), quadrant to lane, as the one table `laneOf` reads:
- * - low and easy: static automation when every validation requirement is solid, else agentic
- *   (10.82, which supersedes 10.4): `by-proof`;
+ * The matrix, quadrant to lane, as the one table `laneOf` reads:
+ * - low and easy: static automation when every validation requirement is solid, else agentic:
+ *   `by-proof`;
  * - low and hard: human-suggested;
  * - high and easy: agentic only when the reading did not ask for a person and no move raised the
  *   section, else human-suggested: `by-lean`;
@@ -100,12 +100,12 @@ const readMove = (value: unknown): Move => {
 };
 
 /**
- * Quadrant to lane through `MATRIX`, with the gap rules (4.4, 10.9, 10.55). Each axis is the
+ * Quadrant to lane through `MATRIX`, with the gap rules. Each axis is the
  * reading's level, raised by the moves (`movement`): complexity is high when the reading says so or
  * any move is on it, validation hard likewise. A move's cites count as cited evidence on its axis
- * (10.9). High and easy follows the lean; no move reaches it, since a confirmed request for changes
+ * High and easy follows the lean; no move reaches it, since a confirmed request for changes
  * moves both axes (`CONFIRMED_AXES`). A gap sends the section to human-suggested, except that one cited on both
- * axes as high and hard stays human-required (10.9). With no moves this is lane rule 3's `laneOf`.
+ * axes as high and hard stays human-required. With no moves this is lane rule 3's `laneOf`.
  */
 export const laneOf = (assessment: {
   readonly complexity: {
@@ -610,10 +610,10 @@ const raised = (
     : lane;
 
 /**
- * The lane rule's version, as the eval sets that measure runs record it: 1, `laneOf` alone; 2
- * (10.140), then the public-surface raise; 3, per section: `laneOf`, then the public-surface raise,
- * then the code risk floors (`sectionLane`); 4 (14.28), rule 3 with each section's stored moves read by
- * `laneOf` and no `finding` floor. With no moves, rule 4 gives rule 3's lane. 5 (14.34), rule 4 with
+ * The lane rule's version, as the eval sets that measure runs record it: 1, `laneOf` alone; 2,
+ * then the public-surface raise; 3, per section: `laneOf`, then the public-surface raise, then the
+ * code risk floors (`sectionLane`); 4, rule 3 with each section's stored moves read by `laneOf` and
+ * no `finding` floor. With no moves, rule 4 gives rule 3's lane. 5, rule 4 with
  * a confirmed request for changes also moving both axes, to high complexity and hard validation
  * (`confirmedMoveOf`), stored with the section's other moves. With no confirmed request for changes, rule 5 gives rule 4's lane and
  * note.
@@ -621,7 +621,7 @@ const raised = (
 export const LANE_RULE_VERSION = 5;
 
 /**
- * The public-surface raise (10.140, kept from the lanes climb's round 1): a unit an agent or
+ * The public-surface raise: a unit an agent or
  * automation would take that adds a public name, flag, environment variable or option goes to a
  * person, suggested. It never lowers a lane. The composition applies it to each section after
  * `laneOf`, and the lanes evals with the same function, so what was measured is what runs.
@@ -634,9 +634,7 @@ export const withPublicSurface = (
   return { lane: raised(lane, hits), hits };
 };
 
-// ---------------------------------------------------------------------------------------------
-// Lane rules 3 to 5: one section at a time, from its recorded values
-// ---------------------------------------------------------------------------------------------
+// Lane rules 3 to 5: one section at a time, from its recorded values.
 
 /** The lanes from least to most cautious: a later lane sends more of the work to a person. */
 export const LANE_ORDER: ReadonlyArray<LaneName> = [
@@ -758,7 +756,7 @@ export interface RecordedEntry {
   } | null;
   readonly lane: { readonly floors: ReadonlyArray<Floor> };
   readonly undecided?: { readonly cause: string } | undefined;
-  /** A lockfile or declared-generated file: no reading is made, as today's code-only batch has none. */
+  /** A lockfile or declared-generated file: no reading is made, as the code-only batch has none. */
   readonly excluded?: { readonly reason: string } | undefined;
 }
 
@@ -767,7 +765,7 @@ export interface RecordedEntry {
  * values, its stored moves included, except that an undecided entry is human-required whatever else it holds. `judged` and
  * `surfaced` are still computed where there is an assessment, and null where there is none (no
  * floor raised anything then). An entry with no assessment is undecided (human-required) or an
- * excluded file (human-suggested, as today's review gives a lockfile or a declared-generated file);
+ * excluded file (human-suggested, as the review gives a lockfile or a declared-generated file);
  * one that is neither has no lane, and is an error. A stored entry's `lane` always equals this
  * trail's `judged`, `surfaced`, `floors` and `applied`.
  */
@@ -818,7 +816,7 @@ export const recordedLane = (
 };
 
 /**
- * Lane candidates for the lanes climb (10.137), measured offline before any is placed in the
+ * Lane candidates for the lanes climb, measured offline before any is placed in the
  * composition. Each takes the live rule's lane and may raise it, never lower it.
  */
 export const LANE_CANDIDATES: Readonly<
@@ -833,7 +831,7 @@ export const LANE_CANDIDATES: Readonly<
   /**
    * The public-surface raise, counting an exported name only where it crosses its package's public
    * entry: a module export inside an application is not user-facing surface. Flags, variables and
-   * options count anywhere. Kept for a later round (10.140); measured against the live rule, it can
+   * options count anywhere. Measured against the live rule, it can
    * only lower what the live rule raised, so it is read as a narrower variant, never on top.
    */
   "public-surface-entry": (lane, context) =>

@@ -1,9 +1,9 @@
-// Why (NEU-148, the worker's memory): a worker kept its two tree indexes and its two decoded
-// relations indexes after every review, about 2.4 GB on t3code, until it exited. When the last
-// review running in the process ends, both caches must be empty, and the next call must build or
-// decode the same value again from the store. A review still running must keep them, also while it
-// only waits on a child task. These drive the real review task on a real pi Harness, with stand-in
-// stages, and the real tree index and relations lookups against a real Records store.
+// Why: a worker's two tree indexes and two decoded relations indexes take gigabytes on a large
+// repository. When the last review running in the process ends, both caches must be empty, and the
+// next call must build or decode the same value again from the store. A review still running must
+// keep them, also while it only waits on a child task. These drive the real review task on a real
+// pi Harness, with stand-in stages, and the real tree index and relations lookups against a real
+// Records store.
 import { afterAll, expect, mock, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -399,7 +399,6 @@ const startReview = async (
   };
 };
 
-// The regression: both caches outlived the review until the process exited.
 test("when the review ends, both caches are empty and the next lookups give the same values again", async () => {
   const healthy = tree("plan.md", "# Plan\nhealthy body\n");
   const degraded = tree("degraded.ts", "export const degraded = 1;\n");
@@ -462,10 +461,10 @@ test("the first of two reviews to end keeps the caches; the last one's end empti
   expect(after.relations).toEqual(first.relations);
 });
 
-// Why (review verdicts): the count also falls when a phase throws, when the abort handler ends, and
-// when the last phase leaves the review `completing` while a child it never waits for still runs.
-// Each is the last review here, so each must release the caches; were one of them missed, the
-// caches would stay until the process exits.
+// Why: the count also falls when a phase throws, when the abort handler ends, and when the last
+// phase leaves the review `completing` while a child it never waits for still runs. Each is the
+// last review here, so each must release the caches; were one of them missed, the caches would stay
+// until the process exits.
 test("a review whose phase throws releases the caches when it was the last", async () => {
   const revision = tree("thrown.md", "# Thrown\nbody\n");
   const commit = "6".repeat(40);
@@ -515,10 +514,9 @@ test("a review whose last phase leaves it completing releases the caches while i
   await review.end();
 });
 
-// Why (review of the release): once a release empties the cache, the next calls for the same tree
-// read its snapshot file. Each call not joined to another decoded its own copy, so finders of one
-// review held several. The first read must be kept as a built index is, so the calls after it share
-// that one copy.
+// Why: once a release empties the cache, the next calls for the same tree read its snapshot file.
+// The first read is kept as a built index is, so the calls after it share that one copy rather than
+// each decoding its own.
 test("after a release, calls that read the same snapshot share one copy", async () => {
   const revision = tree("snapshot.md", "# Snapshot\nbody\n");
   const work = { directory: join(root, "code-work"), background: false };

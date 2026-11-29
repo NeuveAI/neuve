@@ -1,7 +1,7 @@
-// Why (NEU-148, the published texts): a reading's text over its bound is kept clipped (requirements,
-// factors, impact entries, a file's checked line and the rest), and Records shows it to a person as
-// written. Cut mid-word it reads as broken ("invalid kinds remain rejecte"), so a clipped text must
-// end at a word with an ellipsis, inside its bound, and a text within its bound must stay whole.
+// A reading's text over its bound is kept clipped (requirements, factors, impact entries, a file's
+// checked line and the rest), and Records shows it to a person as written. Cut mid-word it reads as
+// broken ("invalid kinds remain rejecte"), so a clipped text ends at a word with an ellipsis,
+// inside its bound, and a text within its bound stays whole.
 import { expect, test } from "bun:test";
 import {
   ANSWER_BOUNDS,
@@ -37,7 +37,7 @@ const endsAtWord = (clipped: string, whole: string) => {
   );
 };
 
-// Reason: the cut seen in Records (a requirement at 90 characters, cut inside "rejected").
+// A requirement at 90 characters, cut inside "rejected".
 test("a clipped text ends at the last word inside its bound, with an ellipsis, never inside a word", () => {
   const whole =
     "Distinct Python relative modules are accepted; duplicates and invalid kinds remain rejected by the decoder.";

@@ -77,12 +77,12 @@ test("restart during a tool round must not send the round's results to Claude", 
     await Bun.sleep(200);
     const sent = JSON.stringify(reopened.fake.requests);
     const opened = reopened.fake.opened.map((item) => item.start);
-    // Ruling 28b aborts the unlisted probe; its successor still waits behind the gate.
+    // The unlisted probe is aborted; its successor still waits behind the gate.
     expect(reopened.executed).toEqual([]);
     expect(JSON.stringify(await reopened.messages())).toContain(
       "Tool probe was aborted",
     );
-    // Ruling 26: nothing may be opened or sent without the person asking.
+    // Nothing may be opened or sent without the person asking.
     expect(opened).toEqual([]);
     expect(sent).toBe("[]");
   } finally {

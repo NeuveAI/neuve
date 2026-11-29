@@ -38,7 +38,7 @@ const manifestOf = (packet: Packet) =>
     };
   });
 
-// Why: cumulative publication. Each call's packet is the one before plus a suffix, supersedes it,
+// Cumulative publication. Each call's packet is the one before plus a suffix, supersedes it,
 // counts what is still pending, is complete only at the end, and names only its own gaps and its
 // batches'.
 test("three calls give three packets, each the previous one plus its batch", async () => {
@@ -129,7 +129,7 @@ const observed = (ctx: PublishContext) =>
 
 const T = Date.UTC(2026, 10, 12, 11, 0, 0);
 
-// Why: a replayed run must publish byte-identical packets in the same order. A call repeated after
+// A replayed run must publish byte-identical packets in the same order. A call repeated after
 // it succeeded appends nothing and answers the same; a call stopped at any point inside its
 // publication and run again, later, writes the same packets, IDs and manifest bytes.
 test("a call repeated after it succeeded appends nothing and gives the same summary", async () => {
@@ -199,7 +199,7 @@ test.each(["plan", "batches", "manifest"] as const)(
   },
 );
 
-// Why: the interrupted-publish check is the only thing that tells a dropped review what it left
+// The interrupted-publish check is the only thing that tells a dropped review what it left
 // unpublished. Stopped at each point inside a publication, it names exactly the batches no packet
 // of the sequence holds: none before the batch is appended or once the packet stands, the new
 // batch between; and a later sequence's staged batches before its ending.
@@ -250,7 +250,7 @@ test.each([
   },
 );
 
-// Why: what a stored plan fixed is published first; batches a replay adds go to the next one.
+// What a stored plan fixed is published first; batches a replay adds go to the next one.
 test("a replay holding more batches than its stored plan publishes the plan's first", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();
@@ -285,7 +285,7 @@ test("a replay holding more batches than its stored plan publishes the plan's fi
   expect(result.summary.packetEventId).toBe(result.packets[2]!.id);
 });
 
-// Why: nothing changes under a person who is reading. A published batch handed in again is frozen.
+// Nothing changes under a person who is reading. A published batch handed in again is frozen.
 test("a frozen batch handed in again is not written again", async () => {
   const store = scratch();
   const { a, b } = threeBatches();
@@ -310,7 +310,7 @@ test("a frozen batch handed in again is not written again", async () => {
     ).toEqual(["Retry policy", "Guards"]);
 });
 
-// Why: record 0016. Two callers on one base share one publication; neither writes its own.
+// Two callers on one base share one publication; neither writes its own.
 test("two concurrent callers on the same base write one packet", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();
@@ -349,7 +349,7 @@ test("two concurrent callers on the same base write one packet", async () => {
   expect(result.manifests[2]!.batches).toHaveLength(3);
 });
 
-// Why: nothing changes under a person who is reading. Another configuration's review of the same
+// Nothing changes under a person who is reading. Another configuration's review of the same
 // cycle stages its batches and publishes one packet when it ends, superseding the standing one.
 test("a later sequence in the cycle writes no packet until its ending call", async () => {
   const store = scratch();
@@ -403,7 +403,7 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
   expect(result.read?.complete).toBe(true);
 });
 
-// Why: a follow-on run continues its sequence: its first packet starts with the earlier run's
+// A follow-on run continues its sequence: its first packet starts with the earlier run's
 // batches, verbatim, published by that run.
 test("a follow-on run with the same run key continues the chain", async () => {
   const store = scratch();

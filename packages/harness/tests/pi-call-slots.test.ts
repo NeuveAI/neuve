@@ -1,11 +1,11 @@
-// Why: a run sends at most its configured number of model requests at once (10.27), whichever agent
-// conversation sends them, and tells a request's wait for a slot apart from the provider's time
-// (10.95, 10.97). Under pi the limit sits at the routed providers' public stream boundary
-// (pi/call-slots.ts). This drives a real pi Harness whose conversations each dispatch through their
-// own logical provider, all over the same slots, against a local OpenAI Responses endpoint that
-// holds its answers until the test lets them go. It checks the bound across providers, that a
-// request cancelled while waiting never reaches the provider or keeps a slot, that a slot is held
-// until a stream aborted mid-way ends, and the wait span and metric the incumbent `withSlot` records.
+// A run sends at most its configured number of model requests at once, whichever agent conversation
+// sends them, and tells a request's wait for a slot apart from the provider's time Under pi the
+// limit sits at the routed providers' public stream boundary (pi/call-slots.ts). This drives a real
+// pi Harness whose conversations each dispatch through their own logical provider, all over the
+// same slots, against a local OpenAI Responses endpoint that holds its answers until the test lets
+// them go. It checks the bound across providers, that a request cancelled while waiting never
+// reaches the provider or keeps a slot, that a slot is held until a stream aborted mid-way ends,
+// and the wait span and metric `withSlot` records.
 import { afterAll, expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {

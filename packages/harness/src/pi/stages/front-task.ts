@@ -194,7 +194,7 @@ export const frontTask = (
     };
   };
   // Only Frame and Map fail the task; a failed scope-change judge is tolerated
-  // by the freshness setup, as Understand tolerated it.
+  // by the freshness setup.
   const failIf = async (runtime: Runtime, context: Context) => {
     const children = await runtime.snapshot(
       ChildrenDoc,

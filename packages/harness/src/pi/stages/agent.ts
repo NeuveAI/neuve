@@ -18,22 +18,22 @@ import type { RuntimeEvent } from "@neuve/runtime";
 import type { ToolState } from "./docs.ts";
 
 /**
- * One agent context of a review stage on pi (0014): what it is told, the tools it reads with, the
+ * One agent context of a review stage on pi: what it is told, the tools it reads with, the
  * strict tool it ends by calling, and code's checks, repair and backstop of what it submits. pi's
  * generation task makes every model call and its tool tasks run every tool call; the agent step
  * task (agent-step.ts) only decides, between pi's runs, whether the context is done, gets the open
- * items, or makes its final generation, by the same rules as before (§3.4, 10.11).
+ * items, or makes its final generation.
  */
 export interface AgentSpec<O> {
   readonly stage: AgentStage;
-  /** The agent context's ID within the run, such as `investigate.p1`. */
+  /** The agent context's ID within the run, such as `map.manifest`. */
   readonly agent: string;
   readonly turnLimit: number;
   readonly retries?: number | undefined;
   /**
    * The effort this step runs at when it is not the one its stage gets from the route
-   * (`stepEffortOf`): its key and its requests follow it. Frame, Map, the finders and Verify set
-   * none; their kind is their `stage`. The readers' steps run under stage `verify` for now. Assess
+   * (`stepEffortOf`): its key and its requests follow it. Frame, Map and Verify set none;
+   * their kind is their `stage`. The readers' steps run under stage `verify`. Assess
    * and Lane review always set it (`readingStepEffort` in `readings/effort.ts`): their
    * `review.stepEffort` entry when there is one, else the lower of the route's effort and medium. A
    * claim check sets none and runs at its stage's effort. With effort by risk on, all three set
@@ -93,7 +93,7 @@ export interface ToolStateHolder {
 /**
  * An agent step: one context and its computation, as `agentStage` keyed and stored it. `compose`
  * turns the context's result into the stored output; `partial` is what a context cut off by the
- * run's cut-off keeps (10.42), stored under a key of this run only; `note` describes the stored
+ * run's cut-off keeps, stored under a key of this run only; `note` describes the stored
  * result on the receipt.
  */
 export interface AgentStep<O, S> {
@@ -247,7 +247,7 @@ export const submissionOfError = (
           ? "advised"
           : undefined;
 
-/** The harness's own messages to an agent, unchanged from the loop they came from (§3.4, 10.11). */
+/** The harness's own messages to an agent, unchanged from the loop they came from. */
 export const MARK = {
   reminder: "[harness: reminder]",
   continue: "[harness: open items]",
@@ -278,7 +278,7 @@ export const refusedText = (message: string) =>
   `${MARK.invalid} The output did not pass: ${message}. Answer again with JSON only.`;
 
 /**
- * What a context's submissions amount to (§3.4, §8.4): the newest that passes, except the first
+ * What a context's submissions amount to: the newest that passes, except the first
  * passing one that drew advice, which was answered instead; and the ones that failed.
  */
 export const scanSubmissions = <O>(

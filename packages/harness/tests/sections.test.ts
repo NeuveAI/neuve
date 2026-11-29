@@ -4,11 +4,11 @@ import {
   captureOutlineSource,
   outlineExecutable,
 } from "../src/graph-outline.ts";
-// Why (10.109): lanes are assigned per changed line range, grouped by responsibility, and a file is
-// one unit per lane. A mistake here is silent downstream: a new file judged as one thing, a line owned
-// by two sections or by none, or one file's same-lane changes split into several units would each pass
-// as a reviewed packet. These tests hold the cut (structure, not size), the exact ownership the review
-// rules gave, the join by lane, and what each unit's review then reads.
+// Why: lanes are assigned per changed line range, grouped by responsibility, and a file is one unit
+// per lane. A mistake here is silent downstream: a new file judged as one thing, a line owned by
+// two sections or by none, or one file's same-lane changes split into several units would each pass
+// as a reviewed packet. These tests hold the cut (structure, not size), the exact ownership the
+// review rules gave, the join by lane, and what each unit's review then reads.
 import { expect, test } from "bun:test";
 
 import type { ManifestHunk } from "../src/manifest.ts";
@@ -100,7 +100,7 @@ test("a file's structure: imports as one block, a declaration with its namesake,
     ["member", 8, 10, '"a revoked link is refused"'],
     ["member", 11, 14, '"a live link opens"'],
     ["tail", 15, 15, '"links"'],
-    // A class shares one state and lifecycle: it is one responsibility (round 1).
+    // A class shares one state and lifecycle: it is one responsibility.
     ["declaration", 16, 24, "Cache"],
   ]);
   // A test's own body is one responsibility: it is not opened into its statements.
@@ -377,9 +377,9 @@ test("nested describe and it calls use exposed outline ranges and never open cla
   ).toEqual({ capability: "none", reason: "unsupported-language" });
 });
 
-// Pairing removals with the declaration they were removed from (NEU-148). Inputs are real Graph
-// structures of small TypeScript files (`computeBlobStructure`, as the stored structure is made),
-// and hunks as Git prints them.
+// Pairing removals with the declaration they were removed from. Inputs are real Graph structures of
+// small TypeScript files (`computeBlobStructure`, as the stored structure is made), and hunks as
+// Git prints them.
 
 const PAIRING_BASE = `import { a } from "a";
 
@@ -476,9 +476,9 @@ const shape = (sections: ReadonlyArray<Section>) =>
     ),
   ]);
 
-test("without structures, sections are exactly as at a96fc634 (with the switch off, a review's units must be byte-identical)", () => {
-  // Computed from `sections.ts` at a96fc634 on `unchangedFixture()`: [key, path, name, kind,
-  // basis, hunkIds, ranges, first].
+test("without structures, sections are exactly the pinned output (with the switch off, a review's units must be byte-identical)", () => {
+  // The pinned sections of `unchangedFixture()`: [key, path, name, kind, basis, hunkIds, ranges,
+  // first].
   const expected = [
     [
       "bin/run.sh\u0000nontext:hafc420529077edf",
@@ -600,7 +600,7 @@ test("without structures, sections are exactly as at a96fc634 (with the switch o
 });
 
 test.skipIf(graphPrerequisite.skip)(
-  "a block that deletes all of one declaration and adds a line to its neighbour gives the removal to the deleted declaration (it was credited to the neighbour)",
+  "a block that deletes all of one declaration and adds a line to its neighbour gives the removal to the deleted declaration",
   () => {
     graphPrerequisite.require();
     const { sections } = paired(PAIRING_BASE, DELETED_INTO_NEIGHBOUR);
@@ -633,7 +633,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "every row the review rules own is in exactly one section, on a change mixing all of the above (ownership is the rules', 10.21)",
+  "every row the review rules own is in exactly one section, on a change mixing all of the above (ownership is the rules')",
   () => {
     graphPrerequisite.require();
     const { hunks, sections } = paired(PAIRING_BASE, MIXED);
@@ -730,7 +730,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "deleting one of two Rust functions whose bodies end alike gives the removal to the deleted function (spans were named after Graph's body block, `a` for both, so the pairing matched the other function)",
+  "deleting one of two Rust functions whose bodies end alike gives the removal to the deleted function",
   async () => {
     graphPrerequisite.require();
     const before =
@@ -801,7 +801,7 @@ const pairedOnGraph = async (path: string, before: string, after: string) => {
 };
 
 test.skipIf(graphPrerequisite.skip)(
-  "deleting a test from the first of two suites that both have a test of that name gives the rows to the deleted test, not to the other suite's (same-named declarations were matched by occurrence)",
+  "deleting a test from the first of two suites that both have a test of that name gives the rows to the deleted test, not to the other suite's",
   async () => {
     graphPrerequisite.require();
     const before = `describe("a", () => {
@@ -830,7 +830,7 @@ describe("b", () => {
   },
 );
 
-test("deleting the first of two Markdown sections of one name gives the rows to the deleted one (they landed in the second)", () => {
+test("deleting the first of two Markdown sections of one name gives the rows to the deleted one", () => {
   const before =
     "## Usage\nfirst use\n\n## Other\nother\n\n## Usage\nsecond use\n";
   const after = "## Other\nother\n\n## Usage\nsecond use\n";
@@ -848,7 +848,7 @@ test("deleting the first of two Markdown sections of one name gives the rows to 
 });
 
 test.skipIf(graphPrerequisite.skip)(
-  "deleting one of two Go methods of one name gives the rows to the deleted method (they landed in the other type's method)",
+  "deleting one of two Go methods of one name gives the rows to the deleted method",
   async () => {
     graphPrerequisite.require();
     const before = `package p
@@ -881,7 +881,7 @@ func (b B) String() string {
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "a TypeScript declaration of several names is named after the first, as Graph orders them (the greatest extent renamed it after a later one)",
+  "a TypeScript declaration of several names is named after the first, as Graph orders them",
   async () => {
     graphPrerequisite.require();
     const text = "export const a = 1, b = () => {\n  return 1;\n};\n";

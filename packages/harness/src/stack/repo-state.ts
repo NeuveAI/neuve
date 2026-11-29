@@ -8,10 +8,10 @@ import { Gap, Pin } from "./capability.ts";
 import { STACK_LIMITS } from "./settings.ts";
 
 /**
- * A repository's stack pins, in `.git/neuve/stack.json` beside its Records store (decision 11.15,
- * proposal SC2): which entries each revision pins, what became of each entry's fetch, its upstream
- * link and rank, and the head-only budget's rolling ledger. The store itself is user-level and
- * shared; this file is the repository's own and lives and dies with the clone (8.6).
+ * A repository's stack pins, in `.git/neuve/stack.json` beside its Records store: which entries
+ * each revision pins, what became of each entry's fetch, its upstream link and rank, and the
+ * head-only budget's rolling ledger. The store itself is user-level and shared; this file is the
+ * repository's own and lives and dies with the clone.
  */
 
 const Iso = z.string().min(1);
@@ -55,7 +55,7 @@ export const RepoStack = z.strictObject({
       gap: Gap.optional(),
     }),
   ),
-  /** Unvetted entries fetched in the rolling window (SC7's head-only budget). */
+  /** Unvetted entries fetched in the rolling window (the head-only budget). */
   budget: z.array(
     z.strictObject({ key: z.string(), bytes: z.int().min(0), at: Iso }),
   ),

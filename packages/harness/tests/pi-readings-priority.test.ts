@@ -1,4 +1,4 @@
-// Why (NEU-148, the probe): the scheduler gives a free slot to a review's turn work first and takes
+// The scheduler gives a free slot to a review's turn work first and takes
 // readings by risk rank, so a reading's calls must reach it as a reading, with its group's rank, and
 // a re-read as a continuation. This runs the real review host (its route bindings, call slots and
 // scheduler) on a real pi Harness over SQLite, with pi-ai's faux provider as the model, and binds
@@ -61,7 +61,7 @@ const port: ReviewStagesPort = {
   publish: async () => [record("publish", "publish")],
 };
 
-// Reason: readings must queue behind turn work and in risk order.
+// Readings must queue behind turn work and in risk order.
 test("a reading step's calls reach the scheduler as its reading stage with its group's rank, and a re-read's as continued", async () => {
   const budget = new Scheduler(4, 4, 4);
   const admitted: Array<BudgetRequest> = [];

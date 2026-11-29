@@ -1,8 +1,8 @@
 // Why: `review.route: "claude"` lets a Claude subscriber set Neuve up once instead of passing
 // `--route claude` on each review. The desk freezes `settingsRoute()` and the CLI's flag freezes
 // `resolveNamedRoute`, so the two must give byte for byte the same route and run key, or a desk
-// request and a CLI request for one range would start two jobs instead of sharing one (record
-// 0016). The CLI's directory is the real account store, here in a scratch home.
+// request and a CLI request for one range would start two jobs instead of sharing one. The CLI's
+// directory is the real account store, here in a scratch home.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

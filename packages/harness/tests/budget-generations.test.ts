@@ -22,7 +22,7 @@ const stripped = FrozenRequest.parse({
 });
 const scratch = () => mkdtempSync(join(tmpdir(), "budget-generations-"));
 
-test("a strict host from before 10 November admits a reading after asking its capacity, without the reading key", async () => {
+test("an older strict host admits a reading after asking its capacity, without the reading key", async () => {
   const directory = scratch();
   const host = await frozenHost(directory, "strict");
   try {

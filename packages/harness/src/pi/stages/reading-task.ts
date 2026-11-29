@@ -112,7 +112,7 @@ import { CHILD_STARTED_SPAN, type ResolvedAgent } from "./tools.ts";
 import { repositoryOwner } from "../../budget/owner.ts";
 
 /**
- * The section readings inside a review (NEU-148, the probe): one durable task per reading group and
+ * The section readings inside a review: one durable task per reading group and
  * kind, which runs the kind's step, re-reads once what the step left unanswered, checks each
  * distinct defect claim of a Lane review, and always ends `completed` (or `aborted` at the
  * cut-off), never failed: a reading that failed is "not judged", never the review's failure. Its
@@ -149,8 +149,8 @@ export type ReadingTaskInput = {
    * The head gate (`relations-task.ts`, `headGateOf`), as a plain number: the head commit's
    * relations, to the readings' bound. The reading waits on it before its read (the `relations`
    * phase), so its group decides with the head's relations when they come in time, and records how
-   * it ended. Absent with no gate (readings given none, a reading a build before it created): no
-   * wait, as before. Not the reading's child, and never the merge base's read: no reading reads it.
+   * it ended. Absent with no gate (readings given none, a reading stored without one): no wait. Not
+   * the reading's child, and never the merge base's read: no reading reads it.
    */
   readonly relations?: number | undefined;
   readonly manifestKey: string;
@@ -286,7 +286,7 @@ export type ReadingTaskResult = {
   /** The step computations that hold the answers (the read, then the re-read). */
   readonly steps: ReadonlyArray<string>;
   /**
-   * Lane review: each distinct defect claim, checked once (one check per claim key, record 0016),
+   * Lane review: each distinct defect claim, checked once (one check per claim key),
    * the first section it was found on and its check's computation. The same claim may sit on more
    * than one section: the collector gives its check's outcome to every section whose final
    * judgement holds the key (`readings/collect.ts`), never to `section` alone.
@@ -365,7 +365,7 @@ type ReadingCheckpoint =
   | { readonly phase: "front" }
   /**
    * Waiting on the head gate (not its child), and a Lane review given no keys whose front task had
-   * not ended on that task too, both settled (round 20).
+   * not ended on that task too, both settled.
    */
   | { readonly phase: "relations" }
   | {
@@ -444,7 +444,7 @@ export const readingName = (
 type Ctx = RunContext["Service"];
 
 /**
- * One read per run and key (record 0016): the first caller starts it through records-core's
+ * One read per run and key: the first caller starts it through records-core's
  * `SharedWork` in its in-process mode, every other caller subscribes to the same run, and a
  * caller's abort only withdraws that caller; the read is cancelled only when no caller still wants
  * it. A completed value is kept in front of it, so a later caller is answered at once. A failed read
@@ -619,8 +619,8 @@ export const EVIDENCE_BOUND_MS = 30_000;
  * and a follow-on's readings meet the same text and reuse every completed answer, even when a
  * relations read that failed in one run succeeds in the next. A group decided once never takes up
  * relations stored later (its gaps still say why); another review (a new cycle or run key) decides
- * again from what is stored by then. The lift is no switch (round 13), so the key never says
- * whether it is on: the recipe (`EVIDENCE_RECIPE` 13) moved instead.
+ * again from what is stored by then. The lift is no switch, so the key never says
+ * whether it is on.
  */
 export const evidenceSpec = (input: {
   readonly cycleId: string;
@@ -630,7 +630,7 @@ export const evidenceSpec = (input: {
   readonly manifestKey: string;
 }): Computations.ComputationSpec => ({
   op: EVIDENCE_OP,
-  // 2: keyed by the sequence (cycle and run key), no longer by the run.
+  // 2: keyed by the sequence (cycle and run key), not the run.
   opVersion: 2,
   inputs: {
     sequence: `${input.cycleId}:${input.runKey}`,
@@ -678,7 +678,7 @@ const declarationsOf = counted("declarations", readDeclarations);
 /**
  * A head side `storedRelations` found no index for, as the decision's outcome. Not stored (its tag
  * `NOT_STORED`), and no engine or one whose identity is unknown (`graph-unavailable`), are
- * `not-stored`, as round 6 counted both; an unreadable store or an index that does not decode is
+ * `not-stored`; an unreadable store or an index that does not decode is
  * `failed`. The lookup gives no other `over-bound`; one would mean nothing stored was read, so it
  * counts as not stored.
  */
@@ -708,14 +708,12 @@ const headTree = (
  * run in this process; nothing in it depends on the group: it is read from the head tree alone.
  *
  * The declarations are read over the whole head tree (`tree` is every entry), so every manifest,
- * the `bunfig.toml` beside it and the paths a script names are seen (with only the manifests, no
- * `bunfig.toml` and no `./tests` root was ever seen: 127 of this repository's 734 test-named files
- * were declared). No file's first bytes are read (`markers: false`: the generated-file marker is
+ * the `bunfig.toml` beside it and the paths a script names are seen. No file's first bytes are read (`markers: false`: the generated-file marker is
  * not needed here). The other work inside that read is `git check-attr` over the tree's paths, one
  * process per 16,384 paths.
  *
  * This is a memory of a pure read of immutable data (the head tree, by its object ID), not a claim
- * or a lock: concurrent decisions share the one read through `remembered` (record 0016), it holds
+ * or a lock: concurrent decisions share the one read through `remembered`, it holds
  * one entry (its slot), and a lost memory (a resumed run in a new process) costs one read again and
  * nothing else.
  */
@@ -768,7 +766,7 @@ export const testFilesOf = (
  * Every read section's slice of the plan, cut once per run in this process for the stored head
  * index (its computation key) with the head's declared test files (`testFilesOf`), with the head's
  * undecided files beside them, and remembered
- * like them: through `remembered` (record 0016: decisions asking at once share the one cut), one
+ * like them: through `remembered` (decisions asking at once share the one cut), one
  * entry (its slot), a failed cut never kept, and a lost memory (a new process) costs one cut again.
  * It holds the slices only, never an index. The subjects are every read section, so which callers
  * changed is told against the whole range.
@@ -972,7 +970,7 @@ const decideEvidence = async (
 };
 
 /**
- * The key of a group's relation evidence for this review's sequence (record 0016): the first of the
+ * The key of a group's relation evidence for this review's sequence: the first of the
  * group's readings to start its read decides it and stores it, and every other caller (the other
  * reading, a replayed phase, a follow-on run) subscribes to that run or reads it stored, so both
  * readings, their re-reads and the claims' checks are shown the same in every run of the chain. A
@@ -1165,7 +1163,7 @@ const proofsFor = async (
 
 /**
  * The done-when rows each file of the range may be judged on: a Map group's done-when links, with
- * each row's id and text from the Frame. No requirements in this build: nothing of an Assess answer
+ * each row's id and text from the Frame. Requirements are not judged: nothing of an Assess answer
  * ever reaches a Lane review.
  */
 const rowsOf = (frame: Frame, map: ReviewMap) => {
@@ -1428,7 +1426,7 @@ export const readingBinds = (
     },
     prepare: async (taskId, input, read, context): Promise<ResolvedAgent> => {
       const agent = await run.prepare(taskId, input, read, context);
-      // The briefing's parts and digests (NEU-148 round 27) queue as readings too, by their group's
+      // The briefing's parts and digests queue as readings too, by their group's
       // rank: without this advice they would go as a review's own step at Verify's stage.
       if (
         input.kind === "assess" ||
@@ -1960,7 +1958,7 @@ export const readingTask = (
           }
     }
     if (cross.length === 0) return claims;
-    // Older reading tasks carried the front task. Current plans pass its Map key directly.
+    // A stored reading task may carry the front task in place of its Map key.
     const mapKey =
       input.mapKey ?? (await frontKeys(input, runtime, context))?.map;
     if (mapKey === undefined)
@@ -2241,7 +2239,7 @@ export const readingTask = (
     // 2: a reading may carry the front task instead of the Frame and Map keys, and a Lane review
     // given it waits on it (the `front` phase). Every version-1 record is a version-2 one as it is.
     // The relation evidence (`evidence` in the checkpoint) is optional: a checkpoint without it is
-    // one whose steps are shown none, as before, so the version stays.
+    // one whose steps are shown none, so the version stays.
     // 3: a reading may carry the head gate (`relations`) and waits on it before its read (the
     // `relations` phase). Every version-2 record is a version-3 one as it is: its input holds no
     // gate, so it resumes in the phase it was in and never waits on one.

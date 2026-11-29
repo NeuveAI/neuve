@@ -18,12 +18,12 @@ import {
 } from "./linguist-lists.ts";
 
 /**
- * What a repository declares about its own files (10.23, PC4, PC7): generated, test and
+ * What a repository declares about its own files: generated, test and
  * documentation files are suggested only by the repository's own declarations, read by declared
- * readers, never by name or extension lists (constitution), with one exception: GitHub Linguist's
- * generated and vendored lists (decision 14.18, the `linguist` reader below). Each reader states
+ * readers, never by name or extension lists, with one exception: GitHub Linguist's
+ * generated and vendored lists (the `linguist` reader below). Each reader states
  * what it reads. A declaration is a suggestion that Understand weighs; everything no reader
- * declares is `undeclared` and counts like any other file. Readers in M3:
+ * declares is `undeclared` and counts like any other file. Readers:
  *
  * - `gitattributes`: git's own attributes at the revision (`linguist-generated`, `-diff`,
  *   `linguist-documentation`), read with `git check-attr --source`, the user's global attributes
@@ -118,8 +118,7 @@ import {
  *   command: its paths count, its flags do not;
  * - a runner outside the pinned lists (`deno test`, `jasmine`, `uvu`, Cargo) has only its paths
  *   counted;
- * - an opaque word in a root manifest's `bun test` reaches the root package, not its workspaces
- *   (the coordinator's ruling);
+ * - an opaque word in a root manifest's `bun test` reaches the root package, not its workspaces;
  * - a glob given to a runner outside the pinned lists names the files it matches, not the
  *   directories (`custom-runner checks/*`);
  * - a command word that is itself a path (`./checks/smoke.sh`) is not read as a named path;
@@ -154,7 +153,7 @@ export const Suggestion = z.strictObject({
   /**
    * The Linguist list that marks the file, only on the `linguist` reader's suggestions: the mark is
    * the standard's, with the repository's attributes applied, not a declaration the repository
-   * wrote. Absent, the suggestion is the repository's own, as before.
+   * wrote. Absent, the suggestion is the repository's own.
    */
   standard: LinguistStandard.optional(),
 });
@@ -1438,12 +1437,11 @@ const ANYWHERE = "(?:^|/)";
 const fileRule = (name: string) => new RegExp(`${ANYWHERE}${name}$`);
 
 /**
- * The pinned list of runners' documented default test files (checked on 13 November 2026 against
- * each page named). Never a repository's own path. Every file Vitest's default names is also named
- * like a Bun test, so Bun's rule names it first. Go's rule leaves out names starting with `_` or
- * `.`, which its documentation says are ignored. Widened in round 12c to the current
- * documentation: Jest's `.mjs`/`.cjs`/`.mts`/`.cts`, Node's TypeScript patterns, and every Gradle
- * test source set under `src/test/`.
+ * The pinned list of runners' documented default test files, from each page named. Never a
+ * repository's own path. Every file Vitest's default names is also named like a Bun test, so Bun's
+ * rule names it first. Go's rule leaves out names starting with `_` or `.`, which its documentation
+ * says are ignored. It covers Jest's `.mjs`/`.cjs`/`.mts`/`.cts`, Node's TypeScript patterns, and
+ * every Gradle test source set under `src/test/`.
  */
 export const TEST_CONVENTIONS: ReadonlyArray<TestConvention> = [
   {
@@ -1661,10 +1659,9 @@ export interface RunnerConfig {
 }
 
 /**
- * The pinned list of runner configuration files (checked on 13 November 2026 against each page
- * named). A file in a `.config` directory (Karma's documented second place) configures the
- * directory above it. The `jest`, `ava` and `mocha` keys of a `package.json` count too
- * (`RUNNER_MANIFEST_KEYS`).
+ * The pinned list of runner configuration files, from each page named. A file in a `.config`
+ * directory (Karma's documented second place) configures the directory above it. The `jest`, `ava`
+ * and `mocha` keys of a `package.json` count too (`RUNNER_MANIFEST_KEYS`).
  */
 export const RUNNER_CONFIGS: ReadonlyArray<RunnerConfig> = [
   {
@@ -1808,7 +1805,7 @@ const PYTEST_COLLECTS = [
   "--rootdir",
 ];
 
-/** The pinned list (checked on 13 November 2026 against each page named). */
+/** The pinned list, from each page named. */
 export const RUNNER_COMMANDS: ReadonlyArray<RunnerCommand> = [
   {
     runner: "Node's test runner",

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { context, fixture, until } from "./fixture.ts";
 
-// Ruling 27 requires replay before all uncertain input, regardless of whether the runtime accepted a steer.
+// Replay comes before all uncertain input, regardless of whether the runtime accepted a steer.
 test("Stop after an accepted steer gives it once in a fresh session without a completed base", async () => {
   let calls = 0;
   const gate = Promise.withResolvers<void>();

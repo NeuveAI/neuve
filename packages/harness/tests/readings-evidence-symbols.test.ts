@@ -220,7 +220,7 @@ const lab = async (
   const index = futureShape(await builder.finish(coverage()));
   const hs = new Map(H.map((h) => [h.hunkId, h]));
   const isTest = o.isTest ?? ((path: string) => path.startsWith("tests/"));
-  // Cut as the reading task cuts them now: with the test files known.
+  // Cut as the reading task cuts them: with the test files known.
   const slices = new Map(
     relationSlices(
       { base: { gap: "over-bound", tag: null }, head: index },

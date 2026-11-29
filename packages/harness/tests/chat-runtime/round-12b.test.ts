@@ -4,7 +4,7 @@ import { ToolTask, defineExtension, hook } from "@earendil-works/pi-durable";
 import { CapturedStorage } from "./captured-storage.ts";
 import { context, fixture, until } from "./fixture.ts";
 
-// Reason: Ruling 28b aborts every unlisted tool in both durable phases; read reruns with its result gated.
+// Every unlisted tool is aborted in both durable phases; read reruns with its result gated.
 for (const phase of ["call", "execute"] as const) {
   for (const toolName of [
     "message",

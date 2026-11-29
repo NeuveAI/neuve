@@ -1,8 +1,8 @@
 // Why: `ruleDecisionsOf` is the one place that says which stored rule judgements let a section skip
-// its model reading (decision 14.17). A decision taken where the hand checks did not vouch for the
-// rule, or where an imports-only hold changes what a file loads, would leave a change no one reads.
-// The function is pure over judgements, so each case builds the judgements it needs by hand and
-// passes them through the stored schema, so the shapes are ones `storedSectionRules` can give.
+// its model reading. A decision taken where the hand checks did not vouch for the rule, or where an
+// imports-only hold changes what a file loads, would leave a change no one reads. The function is
+// pure over judgements, so each case builds the judgements it needs by hand and passes them through
+// the stored schema, so the shapes are ones `storedSectionRules` can give.
 import { expect, test } from "bun:test";
 
 import {
@@ -73,7 +73,7 @@ for (const rule of [
   "whitespace-only",
 ] as const) {
   test(`a holding ${rule} judgement decides its section, with no limit`, () => {
-    // Why: the hand checks vouched for this rule with no stated limit (decision 14.17's list).
+    // Why: the hand checks vouched for this rule with no stated limit.
     const decisions = ruleDecisionsOf([judgement(rule)]);
     expect([...decisions.keys()]).toEqual([KEY_A]);
     const decision = RuleDecision.parse(decisions.get(KEY_A));
@@ -164,8 +164,8 @@ for (const rule of [
   "deletion-only",
 ] as const) {
   test(`a holding ${rule} judgement decides nothing`, () => {
-    // Why: decision 14.17 keeps the reading for this rule (a source-text scanner, prose acted on
-    // literally, or not in the list).
+    // Why: the reading is kept for this rule (a source-text scanner, prose acted on literally, or
+    // not in the list).
     expect(ruleDecisionsOf([judgement(rule)]).size).toBe(0);
   });
 }

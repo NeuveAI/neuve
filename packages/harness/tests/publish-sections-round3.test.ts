@@ -1,7 +1,6 @@
-// Why: the defects the independent review found in round 2. A refusal held for a batch must be
-// named once, only by packets that do not publish that batch, whichever run or call held it; and
-// a person's last act on the code counts, a retraction included, so a review never brings back
-// a decision the person took back.
+// A refusal held for a batch is named once, only by packets that do not publish that batch,
+// whichever run or call held it; and a person's last act on the code counts, a retraction included,
+// so a review never brings back a decision the person took back.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -63,7 +62,6 @@ const refusalsNamed = (packetId: string) =>
       : [],
   );
 
-// R2-1, probe p5: held once whoever holds it, named only while the batch is missing.
 test("a refusal held by a repeat and a follow-on run is one gap, named only while its batch is missing", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();
@@ -104,7 +102,6 @@ test("a refusal held by a repeat and a follow-on run is one gap, named only whil
   });
 }, 20_000);
 
-// R2-1: a batch refused one way, then another, is named by its newest refusal only.
 test("two different refusals of one batch over time name the newest only", async () => {
   const store = scratch();
   const { a, b } = threeBatches();
@@ -131,8 +128,8 @@ test("two different refusals of one batch over time name the newest only", async
   expect(result[0]).toContain("no usable ID");
 }, 20_000);
 
-// R2-1: which held refusals a packet names is fixed in its plan; a replay names the same ones,
-// even when another refusal is held between the stop and the replay.
+// Which held refusals a packet names is fixed in its plan; a replay names the same ones, even when
+// another refusal is held between the stop and the replay.
 test("a packet naming a held refusal, stopped after its plan and replayed, writes the same bytes", async () => {
   const T = Date.UTC(2026, 10, 12, 16, 0, 0);
   const cycleId = mintUlid();
@@ -263,7 +260,6 @@ const ben = { email: "ben-r3@example.com" };
 const anaId = Identity.humanFingerprint(ana.email);
 const benId = Identity.humanFingerprint(ben.email);
 
-// R2-2 guard: a retraction on the earlier cycle's own unit leaves nothing to carry.
 test("a retraction on the earlier cycle's own unit carries nothing", async () => {
   const r = review();
   const result = await r.s.run(
@@ -286,7 +282,6 @@ test("a retraction on the earlier cycle's own unit carries nothing", async () =>
   expect(result.judged.closed).toBe(false);
 }, 20_000);
 
-// R2-2: one person's retraction takes back only their own decision.
 test("of two people, only the one who did not retract carries", async () => {
   const r = review();
   const result = await r.s.run(

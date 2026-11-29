@@ -31,7 +31,7 @@ import {
 import type { Settings } from "./settings.ts";
 
 /**
- * Investigate's search tools beyond BM25 (10.89) and the retriever its leads come from: what a run
+ * Investigate's search tools beyond BM25 and the retriever its leads come from: what a run
  * is frozen with (`SearchConfig`, in the request and the run key) and what the worker needs on this
  * machine to serve them (`SearchRuntime`, from the user's settings, never keyed). A request resolves
  * both from the settings; the worker resolves the runtime again from the same settings and refuses
@@ -56,7 +56,7 @@ export const SearchConfig = z.strictObject({
 });
 export type SearchConfig = z.infer<typeof SearchConfig>;
 
-/** E0 as 9.61 chose it and the benchmark encoded it (arms.dev.json `models.E0`). */
+/** E0 as the benchmark encoded it (arms.dev.json `models.E0`). */
 export const E0_RETRIEVER: E0Config = {
   id: "e0",
   model: {
@@ -80,7 +80,7 @@ export const E0_RETRIEVER: E0Config = {
 
 /** What hybrid leads need here (settings `search.hybrid`), apart from the agents' search tools. */
 export interface HybridRuntime {
-  /** Commit-time model work is on (10.118); off unless the settings say so. */
+  /** Commit-time model work is on; off unless the settings say so. */
   readonly prepare: boolean;
   readonly device: "cpu" | "mps";
   /** E0's encoder: chunk vectors on `device`, query vectors on the CPU. */
@@ -326,7 +326,7 @@ export const graphConfigFor = (runtime: GraphRuntime) =>
   );
 
 /**
- * Hybrid leads as the runtime serves them (9.61, 10.117): BM25, E0 over chunk vectors encoded on
+ * Hybrid leads as the runtime serves them: BM25, E0 over chunk vectors encoded on
  * this machine (the benchmark's contract, this device), Graph's pool answer, the benchmark's
  * fusion settings and the reranker on this device.
  */

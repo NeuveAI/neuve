@@ -1,11 +1,11 @@
-// Why (NEU-148 round 27): the briefing is a durable task of its own inside a review. It must wait
-// without holding anything, survive a worker stop, run each call once per key, start nothing near
-// the cut-off, store nothing for a call it stopped, and reuse what is stored. These drive the
-// production briefing task and agent step on a real pi Harness over SQLite (so a worker can stop
-// and another open the same storage), with pi-ai's faux provider as the model (no network) and a
-// real Records store for the stored answers. Only the front task and the group's Assess are
-// stand-ins, and the step is prepared from the fixture's range as run.ts prepares it from stored
-// outputs (the seam: `briefingAgent` reads the same values from the store).
+// The briefing is a durable task of its own inside a review. It waits without holding anything,
+// survives a worker stop, runs each call once per key, starts nothing near the cut-off, stores
+// nothing for a call it stopped, and reuses what is stored. These drive the production briefing
+// task and agent step on a real pi Harness over SQLite (so a worker can stop and another open the
+// same storage), with pi-ai's faux provider as the model (no network) and a real Records store for
+// the stored answers. Only the front task and the group's Assess are stand-ins, and the step is
+// prepared from the fixture's range as run.ts prepares it from stored outputs (the seam:
+// `briefingAgent` reads the same values from the store).
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -257,7 +257,7 @@ const world = async (
         [...text.matchAll(/^Section (\d+):/gm)].map((m) => Number(m[1])),
       ),
     ];
-    // Round 27b: every section is asked for a title and Briefed, and every marked file for a lead.
+    // Every section is asked for a title and Briefed, and every marked file for a lead.
     const marked =
       /Files with several sections \(write lead\): ([^\n]+)/.exec(text)?.[1] ??
       "";
@@ -754,8 +754,8 @@ test("it waits on the front task and its Assess with allSettled holding nothing,
   await w.close();
 }, 120_000);
 
-// Reason: record 0016. Two reviews that ask for the same part run it once; the other subscribes.
-// A follow-on (or a later review) that finds the part stored makes no call at all.
+// One run per key: two reviews that ask for the same part run it once; the other subscribes. A
+// follow-on (or a later review) that finds the part stored makes no call at all.
 test("one run per key: two briefings of the same part make one model call; a later one, woken inside 60 s of the cut-off, reuses the stored part with no call and no cut", async () => {
   const w = await world("one-run");
   const opened = await w.open();
@@ -775,7 +775,7 @@ test("one run per key: two briefings of the same part make one model call; a lat
   expect(briefingCalls(w.sent)).toBe(parts);
   await w.close();
   // A repeat review: a new worker and a new briefing of the same group, woken inside the 60 s
-  // margin (review item 3), find every part stored by its key and reuse it: no call, no cut.
+  // margin, find every part stored by its key and reuse it: no call, no cut.
   const before = w.sent.length;
   const again = await w.open();
   const later = await w.create(again.briefing, {
@@ -803,8 +803,8 @@ test("one run per key: two briefings of the same part make one model call; a lat
   await w.close();
 }, 120_000);
 
-// Reason: ruling 3 and the margin. Within 60 s of the cut-off nothing starts; the batch waits for a
-// follow-on, and only a final run publishes it, with the cut gap.
+// Within 60 s of the cut-off nothing starts; the batch waits for a follow-on, and only a final run
+// publishes it, with the cut gap.
 test("inside 60 s of the cut-off with nothing stored it sends nothing: the batch is held as not reached, and a final run publishes it with briefing-cut", async () => {
   const w = await world("margin");
   const opened = await w.open();
@@ -822,8 +822,8 @@ test("inside 60 s of the cut-off with nothing stored it sends nothing: the batch
   expect(calls.every((c) => c.state === "not-reached" && c.key === null)).toBe(
     true,
   );
-  // Each part's step looked its key up (review item 3), found nothing and was skipped: no model
-  // call and no route bound.
+  // Each part's step looked its key up, found nothing and was skipped: no model call and no route
+  // bound.
   const made = await w.steps();
   expect(made).toHaveLength(calls.length);
   for (const step of made)
@@ -937,8 +937,8 @@ const twoBatches: ReviewMap = {
 const callOf = (step: { readonly input: unknown }) =>
   ((step.input as AgentStepInput).params as { call?: string }).call;
 
-// Reason: review item 4. A batch waits only on the briefing work it needs. X, group A's alone,
-// publishes once A's parts are done, though group B's Assess, which only S's digest needs, runs on.
+// A batch waits only on the briefing work it needs. X, group A's alone, publishes once A's parts
+// are done, though group B's Assess, which only S's digest needs, runs on.
 test("a batch of one group waits only on its own group's parts: X is done while the shared batch's digest still waits on the other group's Assess", async () => {
   const layout = briefingLayout(twoGroups, twoBatches.groups);
   expect(layout.digests.get("mx")).toMatchObject({ kind: "part", group: "ga" });
@@ -1040,8 +1040,8 @@ test("a batch of one group waits only on its own group's parts: X is done while 
   await w.close();
 }, 120_000);
 
-// Reason: review N1, the waterfall the design avoids. A digest that needs another group's Assess
-// waits on that Assess alone and starts beside its own group's parts, which still run.
+// A digest that needs another group's Assess waits on that Assess alone and starts beside its own
+// group's parts, which still run, never after them.
 test("a shared batch's digest waits only on the groups' Assess and starts while the owner's parts still run", async () => {
   const w = await world("digest-beside-parts", {
     plan: twoGroups,
@@ -1094,9 +1094,8 @@ test("a shared batch's digest waits only on the groups' Assess and starts while 
   await w.close();
 }, 120_000);
 
-// Reason: Neuve round 48. A group that owns two shared batches starts each batch's digest as soon
-// as that batch's own holding groups' Assess have settled: X (G and H) never waits on J, which
-// holds only Y.
+// A group that owns two shared batches starts each batch's digest as soon as that batch's own
+// holding groups' Assess have settled: X (G and H) never waits on J, which holds only Y.
 test("a digest task owning two shared batches starts each digest once its own batch's Assess have settled", async () => {
   const range = mixedRange();
   const kept = new Set(["src/parse.ts", "src/old.ts", "notes.txt"]);
@@ -1210,9 +1209,9 @@ test("a digest task owning two shared batches starts each digest once its own ba
   await w.close();
 }, 120_000);
 
-// Reason: the coordinator's round 50 finding. A version-1 briefing task's digest children were agent
-// steps; this build reads them as briefing tasks, so a stored version-1 task must never be resumed by
-// it. It is held, never run, and a stop ends it orphaned, which the collector reads as failed.
+// A version-1 briefing task's digest children are agent steps, which this build reads as briefing
+// tasks, so this build never resumes a stored version-1 task. It is held, never run, and a stop
+// ends it orphaned, which the collector reads as failed.
 test("a briefing task stored by an older build is never resumed: held as migration_failed, a stop ends it orphaned and its sections read as failed", async () => {
   const w = await world("older-version");
   const older = await w.open({ older: true });

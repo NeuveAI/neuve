@@ -99,7 +99,7 @@ import { repositoryOwner } from "./budget/owner.ts";
  * Rule judgements per section: what a code rule read and found, stored and recomputable from its
  * inputs. A judgement states what was read; it never says a reading can be skipped, and it is never
  * an approval. Which holding judgements decide a section, so that it gets no model reading, is said
- * in one place, `ruleDecisionsOf` (decision 14.17); what the plan does with a decided section is the
+ * in one place, `ruleDecisionsOf`; what the plan does with a decided section is the
  * readers' rule, not this module's. Nothing here goes into a prompt.
  *
  * A judgement is emitted only where its rule applies to the section; no judgement means the rule
@@ -108,7 +108,7 @@ import { repositoryOwner } from "./budget/owner.ts";
  *
  * The rules, each with its version (raised whenever that rule's logic changes):
  * - `generated`: the repository's declarations and GitHub Linguist's two lists, generated and
- *   vendored (the owner's ruling: both lists mark). Applies to every section of a file with any
+ *   vendored: both lists mark. Applies to every section of a file with any
  *   signal. The repository's word wins per list in both directions: `linguist-generated` or
  *   `linguist-vendored` set marks the file whatever the standard says; unset or false turns off that
  *   list's marks (a generated header and `-diff` are on the generated list), and leaves the other.
@@ -128,11 +128,11 @@ import { repositoryOwner } from "./budget/owner.ts";
  *   holds `<attribute>=unset` or `<attribute>=unspecified` as a literal value and Git printed that
  *   same word for the file, as Git prints a state and a value spelled like it alike; or such a
  *   file over it was not read. A well-known control file (`CONTROL_FILES`) that only the
- *   standard marks is `not-held` with the reason `control-file` (the owner's ruling of 13
- *   November 2026): the lists never exclude it; the repository's attribute set still holds. The lists' states, the attribute values, the isolated read and
- *   the blob read are `linguist-lists.ts`'s, shared with the declarations' `linguist` reader, so
- *   the map's exclusion and this rule decide alike; the reader's suggestions (`standard`) are
- *   never taken as declared readers.
+ * standard marks is `not-held` with the reason `control-file`: the lists never exclude it; the
+ * repository's attribute set still holds. The lists' states, the attribute values, the isolated
+ * read and the blob read are `linguist-lists.ts`'s, shared with the declarations' `linguist`
+ * reader, so the map's exclusion and this rule decide alike; the reader's suggestions (`standard`)
+ * are never taken as declared readers.
  * - `blank-rows-only`: a section of Graph's symbols whose declaration's text is byte-identical on
  *   both sides (identity `spanSha256` equal to `counterpartSha256`). Holds when every row it owns is
  *   blank and lies outside the lines of Graph's symbols in the declaration on the row's side.
@@ -169,44 +169,13 @@ export type SectionRuleName = z.infer<typeof SectionRuleName>;
 
 /** Each rule's version; the order here is the order judgements are given in, per section. */
 export const SECTION_RULE_VERSIONS = Object.freeze({
-  // 2: an attribute is read as Linguist reads it: any string but `false` marks the file.
-  // 3: a local attributes file naming either attribute, or a literal `=unset` or `=unspecified`
-  // over a file whose printed word is the same, is not evaluated; the system file is not read.
-  // 4: attributes are read in an isolated Git directory (no local file, so no refusal for one);
-  // `diff` is read too, and attribute readers of the manifest are taken only where the read agrees;
-  // the scan reads every `.gitattributes` blob, symbolic links included, up to its first NUL.
-  // 5: the scan reads the commit with replace objects off, a partial clone's objects are fetched
-  // first and a missing one fails the read, matching ignores the file system's case and Unicode
-  // habits, and every path must be answered.
-  // 6: a well-known control file (`CONTROL_FILES`) the lists alone mark is not held (`control-file`).
   generated: 6,
   "blank-rows-only": 1,
-  // 2: its inputs carry what made each section a candidate.
   "moved-unchanged": 2,
-  // 2: fences only at column 0 after front matter; an indented or contained fence-like line, or a
-  // line that may start an HTML block, refuses the whole side.
-  // 3: a bare carriage return, or a fence-like line in front matter, refuses the whole side.
   "markdown-prose": 3,
-  // 2 (each): the gaps between tokens are compared, directives are read only where the reader
-  // gives them, and imports compare the touched statements' bindings as multisets.
-  // 3 (each): whitespace-only refuses near comments where directives are not read; indentation
-  // that is syntax must be the same; imports-only takes in a touched statement's counterpart.
-  // 4 (each): leading whitespace must be the same unless the record declares the language
-  // free-form (`indentationSignificant` false; null or absent no longer passes); a side with no
-  // record says why, and a side that is no text gives nothing.
   "whitespace-only": 4,
   "comment-only": 4,
-  // 4: a leaf touches every statement whose bytes hold it, and every statement on a counterpart line
-  // joins the comparison.
-  // 5: a side the section owns rows on whose tokens were not read is not evaluated, with the reason.
-  // 6: a non-comment leaf of whitespace only (Go's statement-ending line feeds) is layout, and need
-  // not lie within an import statement.
-  // 7: only a leaf of line feeds and carriage returns is layout; a binding that does not fit its
-  // file (whitespace in a name, a local name no identifier of the file) is not evaluated.
   "imports-only": 7,
-  // 2: a removed symbol whose base callers are all matched by name only is recorded as `name-only`
-  // and not counted as still called; a supported one records `trusted`, and `first` is the first
-  // shown caller not matched by name only.
   "deletion-only": 2,
 } satisfies Record<SectionRuleName, number>);
 
@@ -613,7 +582,7 @@ const generatedOutcome = (
 };
 
 /**
- * The judgement from the readers taken. Each list is read on its own (the owner's ruling: both
+ * The judgement from the readers taken. Each list is read on its own (both
  * lists mark): the generated list is a declared reader (a generated header, `-diff`),
  * `linguist-generated` set, or a Linguist generated rule; the vendored list is `linguist-vendored`
  * set, or a Linguist vendor pattern. The repository's word wins per list in both directions: its
@@ -621,7 +590,7 @@ const generatedOutcome = (
  * off. The file holds when either list is on. A path whose attribute read is ambiguous is refused
  * first, whatever else is known. A well-known control file (`CONTROL_FILES`) the standard alone
  * marks is not held, with the reason `control-file` and its entry in the inputs: the lists never
- * exclude it (the owner's ruling of 13 November 2026).
+ * exclude it.
  */
 const outcomeFrom = (
   signals: FileSignals,
@@ -1409,7 +1378,7 @@ export const sectionRulesOf = (
 };
 
 // ---------------------------------------------------------------------------------------------
-// Rule decisions: the sections code decides, so they skip the model readings (decision 14.17).
+// Rule decisions: the sections code decides, so they skip the model readings.
 // What a decision is lives in `section-rule-decision.ts`, which the reading plan reads alone.
 
 export {
@@ -1422,7 +1391,7 @@ export {
 /**
  * Each deciding rule's stated limit, when it has one. The rules not in `DECIDING_RULE_NAMES` keep
  * their sections' reading: `comment-only` (a tool that scans source text, comments included, is not
- * seen), `markdown-prose` (prose is acted on literally) and `deletion-only` (not in 14.17's list).
+ * seen), `markdown-prose` (prose is acted on literally) and `deletion-only` (not a deciding rule).
  */
 const LIMITS: Readonly<Record<DecidingRuleName, string | null>> = {
   generated: null,
@@ -2000,7 +1969,7 @@ export const storedSectionRules = (
           };
         }),
       );
-    // Without tokens: one run per key, as before. With tokens, the stable key is looked up first and
+    // Without tokens: one run per key. With tokens, the stable key is looked up first and
     // Graph is read only when it misses; a retryable answer (Graph unavailable, a partial failure,
     // a blob not returned) gives judgements keyed by its reasons beside the stable key, so the
     // stable key never holds them and the next call reads again (as `blobStructureSpec` keys a

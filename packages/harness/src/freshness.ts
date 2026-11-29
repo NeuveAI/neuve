@@ -30,22 +30,22 @@ import { jsonComputation } from "./search-index.ts";
 import { externalScopeText, readGitHubSource } from "./github-scope.ts";
 
 /**
- * Freshness on every run (11.18): what can move while the range stays the same is checked again by
+ * Freshness on every run: what can move while the range stays the same is checked again by
  * every run, and only what moved is recomputed. Proof currency is checked by the pipeline against the
  * head's history each run (`Proofs.currencyChecker`); this module checks the cycle's external
  * sources. Each fetched ticket in the cycle's snapshot is read again from its provider and its text
- * compared with the pin taken when it was read (11.17): unchanged, changed, or not checkable.
+ * compared with the pin taken when it was read: unchanged, changed, or not checkable.
  *
- * Text that moved is never assumed to matter or not (the owner, 23 October 2026): a rephrasing or a
+ * Text that moved is never assumed to matter or not: a rephrasing or a
  * comment needs no new work, a new acceptance item does, and only reading the change tells which. So
  * the harness judges it in context: a short agent step reads what changed between the text the review
  * stands on and the text the provider holds now, and says whether it bears on what the change must do
  * or how that is checked. Its judgement is a computation keyed by the two texts' hashes, made once. A
  * change that bears on the review, or one that could not be judged, goes into a refreshed snapshot, a
  * computation of its own keyed by the cycle's snapshot and the new text's hash, so the computations
- * that read the snapshot rerun as a partial cache miss and nothing else does (5.4). A change judged
+ * that read the snapshot rerun as a partial cache miss and nothing else does. A change judged
  * not to bear on it keeps the text the review stands on, and is disclosed. The cycle's own snapshot
- * is never rewritten (3.12): a refresh stands beside it, and the run says plainly what moved.
+ * is never rewritten: a refresh stands beside it, and the run says plainly what moved.
  */
 
 /** What one check of a pinned source found. */
@@ -94,7 +94,7 @@ export interface Judgement {
   readonly reason: string;
 }
 
-/** Whether a snapshot source is an external one a checkpoint can be pinned to (11.17). */
+/** Whether a snapshot source is an external one a checkpoint can be pinned to. */
 export const isPinnable = (source: ScopeSource) =>
   (source.kind === "ticket" || source.kind === "pull-request") &&
   source.status === "fetched" &&
@@ -106,7 +106,7 @@ const message = (error: unknown) =>
     ? String((error as { message: unknown }).message).slice(0, 300)
     : String(error).slice(0, 300);
 
-/** How many pinned sources are asked at once: a bounded fan-out, sharing the one deadline (6.10). */
+/** How many pinned sources are asked at once: a bounded fan-out, sharing the one deadline. */
 export const CHECK_CONCURRENCY = 4;
 
 /** The latest text a refresh took in for each source of a cycle, kept beside its unmasked copies. */
@@ -145,8 +145,8 @@ const readRefreshes = (
 };
 
 /**
- * Checks every pinned source of the snapshot against its provider (11.18), at most
- * `CHECK_CONCURRENCY` at once, within the scope fetch's time bound (10.15). A source read at or
+ * Checks every pinned source of the snapshot against its provider, at most
+ * `CHECK_CONCURRENCY` at once, within the scope fetch's time bound. A source read at or
  * after `readSince` (this run's start: the snapshot was fetched for it) is current without asking
  * again. Text identical to the pin is current; text identical to the cycle's latest refresh of it
  * keeps that refresh. Any other text moved, and carries the text the review stands on, for
@@ -324,9 +324,7 @@ export const checkSources = (options: {
     )) as ReadonlyArray<SourceCheck>;
   }).pipe(Effect.withSpan("harness.freshness.sources"));
 
-// ---------------------------------------------------------------------------------------------
-// Judging a change in context
-// ---------------------------------------------------------------------------------------------
+// Judging a change in context.
 
 /** The changed part of a ticket, both sides, with a few lines of context around it. */
 export interface ChangedRegion {
@@ -397,7 +395,7 @@ export type JudgeChange<R> = (
 ) => Effect.Effect<Judgement | undefined, never, R>;
 
 /**
- * Judges every change that moved (11.18, the owner's direction): a change that matters, or one with
+ * Judges every change that moved: a change that matters, or one with
  * nothing to judge against, too large to show, or not judged, keeps its new text for a refresh; one
  * that does not matter keeps the text the review stands on: the cycle's read (current, nothing
  * reruns) or its latest refresh (kept, so its key and every stage after it are unchanged).
@@ -502,7 +500,7 @@ export const refreshedId = (source: string, sha256: string) =>
   `R${textHash(`${source}\u0000${sha256}`).slice(0, 8)}`;
 
 /**
- * The cycle's snapshot with each changed source replaced by its new text (11.18): a new source ID,
+ * The cycle's snapshot with each changed source replaced by its new text: a new source ID,
  * sections, masked capture, unmasked copy, read time, hash and version, in the old one's place.
  * Keyed by the snapshot it refreshes and the new hashes, so runs that find the same change share it
  * and a source that changes again is a new refresh.
@@ -590,7 +588,7 @@ export const refreshSnapshot = (options: {
   }).pipe(Effect.withSpan("harness.freshness.refresh"));
 
 /**
- * The pins of the run's snapshot (11.17), each with what this run found (11.18). A source the run
+ * The pins of the run's snapshot, each with what this run found. A source the run
  * read itself, by fetching the snapshot or refreshing it, is current and was not asked again.
  */
 export const pinsOf = (
@@ -693,7 +691,7 @@ export interface Freshness {
   readonly snapshot: ScopeSnapshot | undefined;
   /** That snapshot's computation key. */
   readonly scopeKey: string | null;
-  /** The refresh's key when one was made: Understand is keyed on it, so it reruns (11.18). */
+  /** The refresh's key when one was made: Understand is keyed on it, so it reruns. */
   readonly refreshKey: string | undefined;
   readonly checks: ReadonlyArray<SourceCheck>;
   /** Changed source IDs to the refreshed sources that replace them. */
@@ -708,7 +706,7 @@ export interface Freshness {
 }
 
 /**
- * The run's freshness of its external sources after the checks and judgements (11.18): refreshes the
+ * The run's freshness of its external sources after the checks and judgements: refreshes the
  * snapshot when a change is kept, and pins the result. A refresh that fails leaves the cycle's
  * snapshot and pins the changed source as `changed`, so its checkpoints read Out of date.
  */
@@ -863,7 +861,7 @@ export const noFreshness = (
 });
 
 /**
- * The run's freshness check of its external sources (11.18), whole: checks every pinned source,
+ * The run's freshness check of its external sources, whole: checks every pinned source,
  * judges each change in context with `judge` (without one, every change is kept), then refreshes and
  * pins. The pipeline runs the three steps apart, since a judgement is an agent stage of the workflow.
  */

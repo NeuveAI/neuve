@@ -158,8 +158,8 @@ const symbolName = (side: RelationsSide) =>
 
 const commit = (digit: number) => String(digit).repeat(40);
 
-// Why: the readers look a range's relations up once per reading group, dozens of times a range;
-// each lookup decoded the whole index again (about half a second per side at this size).
+// Why: the readers look a range's relations up once per reading group, dozens of times a range, and
+// decoding the whole index each time is slow.
 test("a second lookup of a stored key decodes nothing and gives the same index", async () => {
   const { runtime } = store();
   const index = await indexNamed("first");
@@ -170,7 +170,7 @@ test("a second lookup of a stored key decodes nothing and gives the same index",
   const second = await lookup(runtime, commit(1));
   expect(decodes()).toBe(before + 1);
   expect(second).toBe(first);
-  // What the lookup gives is the stored index, decoded: the same value as before the memo.
+  // What the lookup gives is the stored index, decoded: the same value a fresh decode gives.
   expect(first).toEqual(index);
   expect((first as RelationsIndex).format).toBe(RELATIONS_RECIPE);
 });
@@ -505,7 +505,7 @@ test("two stores with different bytes under one key, looked up in turn, decode t
 
 // Why: the one answer the memo changes. While an index is held its row is read but its blob is not,
 // so a blob removed or damaged meanwhile still gives the held index (equal to what the blob held);
-// once evicted, the side is the store's answer again, as before.
+// once evicted, the side is the store's answer again.
 test("while held, a damaged or removed blob still gives the held index; once evicted, the store's answer", async () => {
   const { runtime } = store();
   const [kept, other, third] = [hex("f"), hex("9"), hex("8")];

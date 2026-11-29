@@ -17,7 +17,7 @@ const route = {
   continuation: { runtime: account().runtime, key: "/shared" },
 };
 
-// Ruling 25(b): Stop without a resume point opens fresh and replays the committed input.
+// Stop without a resume point opens fresh and replays the committed input.
 test("Stop during the first reply opens fresh with both inputs", async () => {
   let streaming = false;
   const run = await fixture({
@@ -87,7 +87,7 @@ test("Stop during the first reply opens fresh with both inputs", async () => {
   }
 });
 
-// Ruling 25(b): a first-turn failure has no receipt, and a disk reopen must preserve a fresh replay.
+// A first-turn failure has no receipt, and a disk reopen must preserve a fresh replay.
 test("a first-turn provider failure persists uncertainty and opens fresh with both inputs", async () => {
   const directory = await mkdtemp(join(tmpdir(), "chat-runtime-r9b-failure-"));
   let registry: RuntimeRegistryShape | undefined;
@@ -197,7 +197,7 @@ test("Stop after steer acceptance pins the checkpoint and preserves the result a
     expect(run.heads.get(String(run.conversation.id))?.forkRequired).toBe(true);
     run.fake.frames.push({ text: "recovered" });
     expect((await run.submit("next input")).status).toBe("done");
-    // Ruling 27: the original turn message is also unproven.
+    // The original turn message is also unproven.
     expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
     expect(run.fake.requests.at(-1)?.input).toEqual([
       { type: "text", text: "first input" },
@@ -248,7 +248,7 @@ test("a live failure after tool and steer acceptance replays their suffix on a p
     expect(run.heads.get(String(run.conversation.id))?.forkRequired).toBe(true);
     run.fake.frames.push({ text: "recovered" });
     expect((await run.submit("next input")).status).toBe("done");
-    // Ruling 27: the original turn message is also unproven.
+    // The original turn message is also unproven.
     expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
     expect(run.fake.requests.at(-1)?.input).toEqual([
       { type: "text", text: "first input" },

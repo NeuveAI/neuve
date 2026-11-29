@@ -27,7 +27,7 @@ for (const end of [
   "signal",
   "worker",
 ] as const) {
-  // F6: cancellation must reach the allocated session before openSession returns.
+  // Cancellation must reach the allocated session before openSession returns.
   test(`${end} settles an acquiring stream and closes its scope while acquisition is held`, async () => {
     const gate = Promise.withResolvers<void>();
     let scope: Scope.Scope | undefined;
@@ -86,7 +86,8 @@ for (const end of [
 }
 
 for (const failure of ["interruption", "defect", "typed failure"] as const) {
-  // F7: every unsuccessful acquisition exit must release its scope, including Effect interruption and defects.
+  // Every unsuccessful acquisition exit must release its scope, including Effect interruption and
+  // defects.
   test(`${failure} during acquisition closes its allocated scope before the gate is released`, async () => {
     const gate = Promise.withResolvers<void>();
     let fail = () => {};
@@ -188,7 +189,7 @@ test("a late acquisition return cannot reopen its closed scope or start a reques
 });
 
 for (const leaving of [0, 1]) {
-  // R1: each subscriber owns its cancellation; only the last abort may cancel the shared run.
+  // Each subscriber owns its cancellation; only the last abort may cancel the shared run.
   test(`subscriber ${leaving} can leave a shared acquisition without cancelling its peer`, async () => {
     const gate = Promise.withResolvers<void>();
     let scope: Scope.Scope | undefined;
@@ -240,7 +241,7 @@ for (const leaving of [0, 1]) {
   });
 }
 
-// R1 also requires the remaining subscriber to receive the actual successful run, including all output after its peer leaves.
+// It also requires the remaining subscriber to receive the actual successful run, including all output after its peer leaves.
 test("a subscriber without a signal receives the one answer after both cancellable subscribers leave", async () => {
   const run = await fixture();
   try {
@@ -340,7 +341,7 @@ test("idle retirement skips an acquiring session until explicit cancellation clo
 
 for (const shape of ["answer", "tool-use"] as const) {
   for (const end of ["Stop", "write failure"] as const) {
-    // R2: an unfinished head cannot outlive the partial pointer that pi recorded.
+    // An unfinished head cannot outlive the partial pointer that pi recorded.
     test(`${shape} head rolls back and resolves delivery after ${end}, so recovery preserves its unproven input while the old write is held`, async () => {
       const gate = Promise.withResolvers<void>();
       const failed = Promise.withResolvers<void>();
@@ -398,7 +399,7 @@ for (const shape of ["answer", "tool-use"] as const) {
         await work;
         run.fake.frames.push({ text: "recovered" });
         expect((await run.submit("next")).status).toBe("done");
-        // Ruling 27: Stop or a failed final head write cannot prove the first turn stored.
+        // Stop or a failed final head write cannot prove the first turn stored.
         expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
         expect(run.fake.requests.at(-1)?.input).toEqual([
           { type: "text", text: "first" },
@@ -416,7 +417,7 @@ for (const shape of ["answer", "tool-use"] as const) {
   }
 }
 
-// R3: interruption without call.signal abort must close before the runtime's timeout recovery can send another request.
+// Interruption without call.signal abort must close before the runtime's timeout recovery can send another request.
 test("an interrupted handler closes its scope while pi still holds the tool, then re-attaches its result as text", async () => {
   const toolGate = Promise.withResolvers<void>();
   let scope: Scope.Scope | undefined;

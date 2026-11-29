@@ -1,4 +1,4 @@
-// Why: stream capture must not enlarge every afterResponse log read or exhaust its 1,024-record
+// Stream capture must not enlarge every afterResponse log read or exhaust its 1,024-record
 // telemetry queue. Run the real journal and sink at 300 calls with 220 events per call.
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -118,9 +118,8 @@ test("300 streaming calls add one journal summary and leave the queue available"
     await log.flush?.();
     rmSync(folder, { recursive: true, force: true });
   }
-  // The time follows the disk. While the journal opened events.jsonl per line this took 2.6-6.0 s
-  // alone and 62 s in a loaded pool (0.9 ms an append), so the limit is about five times that pool.
-  // The journal now holds its file open; the 8,600 run-log rows above still open theirs per row.
+  // The time follows the disk: the journal holds its file open, while the 8,600 run-log rows above
+  // open theirs per row.
 }, 300_000);
 
 test("a refused journal append emits one counted error and preserves the capture failure", async () => {

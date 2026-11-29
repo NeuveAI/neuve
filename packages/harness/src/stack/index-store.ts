@@ -27,7 +27,7 @@ import { removeReadOnly, storeLayout, withStoreLock } from "./store.ts";
 import { STACK_LIMITS } from "./settings.ts";
 
 /**
- * The store-level search index (proposal SC6), outside Records: one persisted index per tree, built
+ * The store-level search index, outside Records: one persisted index per tree, built
  * in the background from the same chunker and BM25 parameters as the repository's own index, under
  * `index/<tree OID>/`. A search over a stack state sums the persisted document counts, lengths and
  * term frequencies of its distinct trees, each counted once, which is one BM25 over their union

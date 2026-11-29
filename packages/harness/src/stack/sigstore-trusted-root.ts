@@ -4,7 +4,7 @@
  * `seeds.json` (the seed the Sigstore project ships with its TUF client), decoded unchanged: sha256
  * 6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66. A key rotation after it makes
  * verification fail, which only lowers a source level to registry-stated; refreshing it through
- * TUF is an open point (stack-context proposal SC4).
+ * TUF is an open point.
  */
 export const SIGSTORE_TRUSTED_ROOT: unknown = {
   mediaType: "application/vnd.dev.sigstore.trustedroot+json;version=0.1",

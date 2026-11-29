@@ -75,9 +75,9 @@ const root = mkdtempSync(join(tmpdir(), "relations-real-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const fixture = useRelationsFixture();
 
-// Why: the whole path on real Graph output — exact-commit reads of the merge base and the head
-// while HEAD is on the base branch's tip, the support rule on real edges, and the slice a review
-// would get, with test files from the repository's own declarations.
+// Why: the whole path on real Graph output: exact-commit reads of the merge base and the head while
+// HEAD is on the base branch's tip, the support rule on real edges, and the slice a review would
+// get, with test files from the repository's own declarations.
 test.skipIf(graphPrerequisite.skip)(
   "the real engine reads the merge base and the head by commit while HEAD is on the base branch's tip, and the slice shows the real callers, the declared test callers, and counts the name match as dropped",
   async () => {
@@ -664,8 +664,8 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 // Why: `from . import *` makes `.` a specifier with a relation of its own, which `..sub` joins and
-// `..` rides on, so one relation carries two relative modules. A reader allowing one refused the
-// whole commit, leaving that side of the round a gap; each specifier must answer its own target.
+// `..` rides on, so one relation carries two relative modules. Each specifier answers its own
+// target; refusing the relation would leave that side of the round a gap.
 test.skipIf(graphPrerequisite.skip)(
   "on the real engine, Python relative modules sharing one relation are read on both sides of a round, and each answers its own target",
   async () => {

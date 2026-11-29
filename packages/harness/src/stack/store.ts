@@ -19,7 +19,7 @@ import { z } from "zod";
 import { STACK_LIMITS } from "./settings.ts";
 
 /**
- * The user-level stack store (decision 11.15, proposal SC2 and SC6): one store shared by every
+ * The user-level stack store: one store shared by every
  * repository of the user, outside any repository and outside Records. It is a rebuildable cache of
  * third-party inputs, the third kind of persistence ([record 0012](../../../../architecture/decisions/0012-stack-store.md)).
  *
@@ -114,7 +114,7 @@ export const Hold = z.strictObject({
   cycleId: z.string().min(1),
   packages: z.array(z.string()),
   upstream: z.array(z.string()),
-  /** The cycle's last run; past `STACK_LIMITS.holdMs` the hold is released (10.79). */
+  /** The cycle's last run; past `STACK_LIMITS.holdMs` the hold is released. */
   lastRunAt: Iso,
 });
 export type Hold = z.infer<typeof Hold>;
@@ -235,7 +235,7 @@ export const writeStoreGuard = async (root: string) => {
     });
 };
 
-/** Holds an open review cycle takes on entries; ST2's frozen stack state calls this. */
+/** Holds an open review cycle takes on entries; the frozen stack state calls this. */
 export const recordHold = (root: string, hold: Hold) =>
   withStoreLock(root, async () => {
     const holds = (await readHolds(root)).filter(
@@ -257,7 +257,7 @@ export const releaseHold = (root: string, store: string, cycleId: string) =>
     await writeJson(storeLayout(root).holds, Holds, { version: 1, holds });
   });
 
-/** The holds still in force: a cycle with no run for 7 days stops holding (10.79). */
+/** The holds still in force: a cycle with no run for 7 days stops holding. */
 export const activeHolds = (holds: ReadonlyArray<Hold>, now: number) =>
   holds.filter(
     (hold) => now - Date.parse(hold.lastRunAt) <= STACK_LIMITS.holdMs,
@@ -470,7 +470,7 @@ const removeUnit = async (
 };
 
 /**
- * Eviction (SC6): first every unit no registered repository pinned for 30 days, then, while the
+ * Eviction: first every unit no registered repository pinned for 30 days, then, while the
  * store plus `need` passes the cap, the least recently used. A unit an open cycle holds is never
  * evicted. Returns whether `need` more bytes now fit, and if not whether the holds are the reason
  * ("stack store full: held by open cycles").

@@ -1,7 +1,6 @@
-// Why: the defect the independent review found in round 4. A repeat of an ending call must append
-// nothing, whatever the review's state, so the ending call's check and the packet's completeness
-// must be one rule; and a held refusal whose files can no longer be read must still clear once
-// its batch is published.
+// A repeat of an ending call appends nothing, whatever the review's state, so the ending call's
+// check and the packet's completeness are one rule; and a held refusal whose files can no longer be
+// read still clears once its batch is published.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -60,7 +59,6 @@ const repeatEnding = (
     return grew;
   });
 
-// R4-1, the reviewer's probe: a named held refusal with nothing pending, and three repeats.
 test("an ending call repeated while a refusal is named and nothing is pending appends nothing", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();
@@ -96,7 +94,6 @@ test("an ending call repeated while a refusal is named and nothing is pending ap
   expect(result.grew).toEqual([0, 0, 0]);
 }, 30_000);
 
-// R4-1, the general rule: in every ending scenario the tests build, a repeat appends nothing.
 test("in every ending scenario, a repeat of the ending call appends nothing", async () => {
   const { a, b, c } = threeBatches();
   const laneRefused: SettledBatch = {
@@ -201,7 +198,6 @@ test("in every ending scenario, a repeat of the ending call appends nothing", as
   expect(results).toEqual(scenarios.map((s) => [s.name, [0, 0, 0, 0]]));
 }, 60_000);
 
-// Note: a held refusal whose files cannot be read falls back to its batch's key.
 test("a held refusal with no stored files clears once a batch of its key is published", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();

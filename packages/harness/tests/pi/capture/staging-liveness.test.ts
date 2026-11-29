@@ -1,4 +1,4 @@
-// A review wait may outlive the old age cutoff; only the owning attempt's liveness decides cleanup.
+// A review wait may outlive an age cutoff; only the owning attempt's liveness decides cleanup.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdtempSync,

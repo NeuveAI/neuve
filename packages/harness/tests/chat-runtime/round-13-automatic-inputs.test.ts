@@ -1,4 +1,5 @@
-// Regression reason: Review notifications and recovered foreign pi messages must preserve the target gate after ruling 28b aborts its unlisted probe.
+// Why: review notifications and recovered foreign pi messages must preserve the target gate after
+// its unlisted probe is aborted.
 import { expect, test } from "bun:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { CapturedStorage } from "./captured-storage.ts";

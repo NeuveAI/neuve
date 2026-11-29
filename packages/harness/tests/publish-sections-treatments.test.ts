@@ -1,10 +1,10 @@
-// Why: the readers lane will hand the publisher entries judged by a code rule, entries that carry
-// another section's judgement as members of its pattern, and import-only changes kept as context of
-// their file's unit. The publisher decides nothing: it must refuse whole, with a gap in a reader's
-// words, a batch whose entries contradict themselves or their representative, keep a context
-// change's lower lane out of its unit's lane, and store every legitimate treatment so the read
-// model returns it whole. An agent's approval must still never be recorded on a human-required
-// unit, whatever lane a context change in it sits at.
+// The readers lane hands the publisher entries judged by a code rule, entries that carry another
+// section's judgement as members of its pattern, and import-only changes kept as context of their
+// file's unit. The publisher decides nothing: it refuses whole, with a gap in a reader's words, a
+// batch whose entries contradict themselves or their representative, keeps a context change's lower
+// lane out of its unit's lane, and stores every legitimate treatment so the read model returns it
+// whole. An agent's approval is never recorded on a human-required unit, whatever lane a context
+// change in it sits at.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { PublishedPackets, sha256Hex } from "@neuve/records-core";
@@ -306,7 +306,7 @@ const broken = (): ReadonlyArray<readonly [string, SettledBatch, number]> => {
       ]),
       6,
     ],
-    // Without its mark, a change below its unit's lane is refused as it always was.
+    // Without its mark, a change below its unit's lane is refused.
     ["unit-lane", withKinds({ context: ({ context: _mark, ...e }) => e }), 6],
   ];
 };
@@ -333,7 +333,7 @@ test.each(
       `The changes in "${batch.title}" aren't in this review yet, because`,
     );
     expect(gap?.payload.detail).not.toMatch(/[0-9a-f]{16}/);
-    // The new reasons name no working word; the unit-lane reason is today's, unchanged.
+    // The reasons name no working word, except the unit-lane reason.
     if (check !== "unit-lane")
       expect(gap?.payload.detail).not.toMatch(/section|family/);
   },

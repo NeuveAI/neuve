@@ -12,7 +12,7 @@ const files = (root: string): string[] =>
       ? files(join(root, entry.name))
       : [join(root, entry.name)],
   );
-// B2: killed producers never run finally; recovery must discover payloads without their metadata.
+// Killed producers never run finally; recovery must discover payloads without their metadata.
 test("four interrupted ready installs are reclaimed before a healthy publication", async () => {
   const root = mkdtempSync(join(tmpdir(), "abandoned-publication-")),
     prior = process.env.NEUVE_BUDGET_DIRECTORY;
@@ -30,7 +30,7 @@ test("four interrupted ready installs are reclaimed before a healthy publication
       );
       expect(child.exitCode, child.stderr.toString()).toBe(23);
       expect(child.stdout.toString()).toContain("killedBeforeInstall");
-      // Reproduce the old pruner having already discarded metadata while leaving ready payloads.
+      // As an older pruner left it: metadata discarded, ready payloads kept.
       for (const name of files(root))
         if (/^meta-[0-9a-f-]{36}$/.test(basename(name))) rmSync(name);
     }

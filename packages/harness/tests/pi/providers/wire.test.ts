@@ -188,7 +188,7 @@ test("a provider's error body and safety-buffering headers read as the route rep
   );
 });
 
-// Why: the reasoning limit must hold only while a reasoning item is open. Inside one, silence past
+// The reasoning limit must hold only while a reasoning item is open. Inside one, silence past
 // the reasoning limit is still a stall; once the item is done, the short limit applies again at
 // once, not behind the longer timer set while the item was open.
 test("the stall watch applies the reasoning limit only while a reasoning item is open", async () => {

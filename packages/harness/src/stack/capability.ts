@@ -3,7 +3,7 @@ import { readBunLock } from "./bun-lock.ts";
 import { NPM_REGISTRY, readNpmRegistryConfig } from "./npm-registry.ts";
 
 /**
- * Ecosystem capabilities (proposal SC4, SC12): each declares, as data, the manifest and lockfile
+ * Ecosystem capabilities: each declares, as data, the manifest and lockfile
  * names it reads, how it parses them, its default registry, the hash it verifies and the quoted
  * reference forms the ranking counts. Product code iterates `ECOSYSTEM_CAPABILITIES` and names no
  * ecosystem, the way `chunker.ts` declares its parsing capabilities. A repository whose lockfile no
@@ -27,7 +27,7 @@ export const Pin = z.strictObject({
 export type Pin = z.infer<typeof Pin>;
 
 export const GapReason = z.enum([
-  // Detection (SC4)
+  // Detection
   "no-capability",
   "no-lockfile",
   "unreadable-lockfile",
@@ -35,7 +35,7 @@ export const GapReason = z.enum([
   "not-a-registry-package",
   "no-hash",
   "invalid-name",
-  // Fetching (SC6, SC7)
+  // Fetching
   "disabled",
   "hash-mismatch",
   "refused-archive",
@@ -45,7 +45,7 @@ export const GapReason = z.enum([
   "not-found",
   "fetch-failed",
   "no-longer-available",
-  // Upstream trees (SC4, SC5)
+  // Upstream trees
   "no-commit",
   "host-not-allowed",
   "upstream-over-cap",
@@ -117,7 +117,7 @@ export interface EcosystemCapability {
   readonly ecosystem: string;
   /** Lockfile names it reads, matched against the final path component. */
   readonly lockfiles: ReadonlyArray<string>;
-  /** Manifest names that pin nothing without one of its lockfiles beside them (SC4). */
+  /** Manifest names that pin nothing without one of its lockfiles beside them. */
   readonly manifests: ReadonlyArray<string>;
   /** Folders of installed dependencies, never read for pins (they are not the repository's own). */
   readonly installFolders: ReadonlyArray<string>;
@@ -129,7 +129,7 @@ export interface EcosystemCapability {
   readonly readLockfile: (text: string) => LockfileRead;
   readonly readRegistryConfig: (name: string, text: string) => RegistryConfig;
   /**
-   * The quoted forms a source file uses to reference the package (SC3), counted by `git grep -F`.
+   * The quoted forms a source file uses to reference the package, counted by `git grep -F`.
    * Manifests and lockfiles are left out of the count.
    */
   readonly referenceForms: (name: string) => ReadonlyArray<string>;
@@ -160,7 +160,7 @@ export const ECOSYSTEM_CAPABILITIES: ReadonlyArray<EcosystemCapability> = [
 ];
 
 /**
- * Lockfile families declared without a reader yet (ST4). A repository with one of these and no
+ * Lockfile families declared without a reader. A repository with one of these and no
  * capability's lockfile gets one disclosed gap naming it.
  */
 export const UNREAD_LOCKFILES: ReadonlyArray<{

@@ -1,5 +1,5 @@
 /**
- * Path rules for everything the stack store writes to disk (proposal SC7): fetched archives and
+ * Path rules for everything the stack store writes to disk: fetched archives and
  * upstream trees are untrusted, and an inner-loop agent, or an editor, may run git inside the
  * extracted folders. Git reads a repository's configuration, which can name a command to run
  * (`core.fsmonitor`), wherever it finds one, so two shapes are kept out:

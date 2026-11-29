@@ -18,7 +18,7 @@ function observe(run: Run) {
 }
 
 // An unfinished fork must preserve its inherited checkpoint.
-test("S1: Stop during a fork's first startTurn leaves the chat resumable", async () => {
+test("Stop during a fork's first startTurn leaves the chat resumable", async () => {
   const gate = Promise.withResolvers<void>();
   let armed = false;
   let entered = false;
@@ -93,7 +93,7 @@ test("S1: Stop during a fork's first startTurn leaves the chat resumable", async
 });
 
 // A stopped steer must leave the undelivered result in the replay input.
-test("S2: Stop during a held-round steer still delivers pi's result on the next resume", async () => {
+test("Stop during a held-round steer still delivers pi's result on the next resume", async () => {
   const gate = Promise.withResolvers<void>();
   let armed = false;
   let entered = false;
@@ -149,7 +149,7 @@ test("S2: Stop during a held-round steer still delivers pi's result on the next 
     run.fake.frames.push({ text: "after" });
     expect((await run.submit("next")).status).toBe("done");
     expect(run.executed).toEqual([1]);
-    // Ruling 27: the original turn message is also unproven.
+    // The original turn message is also unproven.
     expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
     const input = JSON.stringify(run.fake.requests.at(-1)?.input);
     // Asserted while the steer gate is still held.
@@ -163,7 +163,7 @@ test("S2: Stop during a held-round steer still delivers pi's result on the next 
 });
 
 // A fork still acquiring in another conversation cannot own this resume.
-test("S3: another conversation's acquiring fork does not capture this conversation's resume", async () => {
+test("another conversation's acquiring fork does not capture this conversation's resume", async () => {
   const gate = Promise.withResolvers<void>();
   let armed = false;
   let entered = false;

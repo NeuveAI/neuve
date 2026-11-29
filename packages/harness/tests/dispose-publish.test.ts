@@ -62,7 +62,7 @@ test("an unallocated changed range makes a packet partial with every unit untouc
   ).toEqual([false]);
 });
 
-// Why (12.41): untouched units are expected; an interrupted stage still means unfinished work.
+// Why: untouched units are expected; an interrupted stage still means unfinished work.
 test.each(["computed", "interrupted"] as const)(
   "untouched units with a %s stage retain the packet completeness rule",
   async (status) => {
@@ -108,8 +108,8 @@ test.each(["computed", "interrupted"] as const)(
 
 // Why: Records can reject a batch transaction; publication must disclose the failure and retain only stored IDs.
 
-// Why: four finders can keep five findings each on the same unit. The former agent's
-// twelve-comment submission cap must not discard verified findings at the packet boundary.
+// Why: four finders can keep five findings each on the same unit, and no submission cap may
+// discard verified findings at the packet boundary.
 
 // Why: requests for changes need a defect comment with resolvable evidence, even if a
 // stored finding loses its hunk reference. This also exercises the published disclosure.

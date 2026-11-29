@@ -31,11 +31,10 @@ import { decodeJson } from "./search-index.ts";
 import { step } from "./telemetry.ts";
 
 /**
- * One relations index per commit (NEU-148 WP11): the call-family edges into every symbol of a
+ * One relations index per commit: the call-family edges into every symbol of a
  * semantic language at that commit, read in one bulk Graph read (graph-client's
  * `readGraphSnapshot`) and stored as one computation, so every review of the commit shares it and a
- * base is read once. The read's measurements and the support rule are in the Graph relations
- * measures report (`neu-148/reports/graph-relations-measures.md`).
+ * base is read once.
  *
  * Only supported edges are kept. Supported means Graph resolved the call (`exact`,
  * `import_resolved`, `package`) or matched it by name or receiver type (`name_only`,
@@ -51,16 +50,10 @@ import { step } from "./telemetry.ts";
  */
 
 /**
- * v2 added `imports`; v3 reads through the store's private Graph clone instead of the repository.
- * The engine takes `.graphignore` from the directory it serves, which in the clone holds no
- * checked-out files, so a v2 index (read on the repository, with its working tree's ignore file)
- * is not the same answer. v4 no longer keeps a TypeScript name-only match to a method of the
- * caller's own file (`NAME_ONLY_SAME_FILE_METHODS_NOT_KEPT`), so the same engine output gives
- * another index. v5 stores what each edge's site shows (`edges.siteShows`, `SITE_SHOWS`) and the
- * languages the engine declared for call lines (`coverage.callSiteLineLanguages`), so no index
- * stored before is ever read as saying it. The recipe is in the computation's key and the stored
- * `format`, so an index stored under an earlier recipe is not found and the next round computes it
- * again; an earlier payload read under this key would be refused by `format` too.
+ * Change it whenever the same engine output would give another index. The recipe is in the
+ * computation's key and the stored `format`, so an index stored under an earlier recipe is not
+ * found and the next round computes it again; an earlier payload read under this key would be
+ * refused by `format` too.
  */
 export const RELATIONS_RECIPE = "neuve-graph-relations-v5";
 /**
@@ -104,11 +97,10 @@ const MATCHED = new Set(["name_only", "type_inferred"]);
  * Name-only matches the support rule does not keep although the caller's file is the target's: a
  * call matched by name alone to a method (`kind` `method`) declared in the caller's own file, in
  * these languages. Graph gives this match for a receiver call whose type it does not know, by the
- * method names of the caller's own file; checked by hand on this repository it was right 2 times
- * of 10 (wrong: a DOM element's method, a `super` call, a `Headers` or WebSocket method of the same
- * name). Go's same-file name-only method matches were right 3 of 3 and stay; no other language was
- * measured, so none other is listed. A match not kept is counted in the target's dropped count, as
- * every other one the rule does not keep.
+ * method names of the caller's own file, and it is usually wrong (a DOM element's method, a `super`
+ * call, a `Headers` or WebSocket method of the same name). Go's same-file name-only method matches
+ * stay; a language is listed only once its matches have been checked. A match not kept is counted
+ * in the target's dropped count, as every other one the rule does not keep.
  */
 export const NAME_ONLY_SAME_FILE_METHODS_NOT_KEPT = {
   kind: "method",
@@ -384,7 +376,7 @@ export class RelationsIndexBuilder {
     const family = CALL_FAMILIES.indexOf(relation.relation as CallFamily);
     if (family === -1) return;
     // The call-site entry is the one a call line is promised on; an edge with none keeps its first
-    // entry's location, as before, and shows no place.
+    // entry's location and shows no place.
     const entry =
       relation.evidence.find((item) => CALL_SITE_KINDS.has(item.kind)) ??
       relation.evidence[0];
@@ -796,7 +788,7 @@ export const relationsComputation = (
 /**
  * Records may evict the oldest stored indexes past this many bytes (1 GiB, about 130 indexes of
  * this repository's size); an evicted index reads as not stored and is computed again under the
- * same key (records lane, `records-evictable-outputs`). A store that holds another cap takes this
+ * same key. A store that holds another cap takes this
  * one at the next computation: a new cap is an update (`declareKind`).
  */
 export const RELATIONS_CAP_BYTES = 2 ** 30;
@@ -997,7 +989,7 @@ export const DECODED_RELATIONS_HELD = 2;
  * One answer differs from reading the store each time: the computation's row is always read
  * first, but while its index is held the blob is not, so a blob that was removed or damaged after
  * the index was held still gives the held index, which is equal to what the blob held. Once the
- * index is evicted, or in another process, that side is a gap again, as before (`failed` with the
+ * index is evicted, or in another process, that side is a gap again (`failed` with the
  * store's error, or not stored).
  *
  * The held indexes are not frozen: freezing a real index's arrays cost about 190 ms and 29 MB of
@@ -1146,8 +1138,8 @@ const loadRelationsIndex = <R>(
  * an engine. A stored output that does not decode is `RelationsReadFailed` (`invalid-stored-output`).
  * Its bytes are read and decoded once per key and output hash while the index is held, and once for
  * every caller of this store asking at the same time (`loadRelationsIndex`). Bytes missing or
- * damaged because Records evicted the index after its row was read (`evictedMeanwhile`, the
- * records lane's contract for a kind declared recomputable) are none, a miss; any other missing or
+ * damaged because Records evicted the index after its row was read (`evictedMeanwhile`,
+ * Records' contract for a kind declared recomputable) are none, a miss; any other missing or
  * damaged bytes stay the store's error.
  */
 const storedRelationsIndex = (commit: string, source: OutlineSource) =>

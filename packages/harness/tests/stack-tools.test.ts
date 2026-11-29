@@ -78,10 +78,10 @@ import {
 /**
  * Why: the stack tools change what a review reads, so the boundaries that keep that change
  * contained are tested here. The guard: with `stack.tools` off (the default) a review's tool lists,
- * prompts and computation keys are exactly those from before the stack tools existed, pinned as
- * hashes taken from the code before ST2, so turning them on stays its own measured step (10.99).
- * The freeze: a cycle reads the stack state of its first run, so reruns reuse their stored results
- * (5.4). Third-party wrapping: fetched text could try to instruct an agent, and a stack region must
+ * prompts and computation keys are exactly those of a review without stack tools, pinned as
+ * hashes, so turning them on stays its own measured step.
+ * The freeze: a cycle reads the stack state of its first run, so reruns reuse their stored results.
+ * Third-party wrapping: fetched text could try to instruct an agent, and a stack region must
  * never pass for a repository region or a published git reference. The index: a search sums the
  * statistics of its trees, which only a small fixture can check by hand. The quarantine: a fetch
  * stopped at its cap must leave nothing behind and say so. The registry is a local fake
@@ -524,7 +524,7 @@ describe("the stack tools", () => {
         "createRootRoute({ component: RootDocument })",
       );
 
-      // Telemetry: every call timed by tool and status (10.97).
+      // Telemetry: every call timed by tool and status.
       const series = Metric.snapshotUnsafe(
         Context.make(Metric.MetricRegistry, registry) as Context.Context<never>,
       )
@@ -534,7 +534,7 @@ describe("the stack tools", () => {
         new Set(["stack_list", "stack_search", "stack_read"]),
       );
 
-      // The ledger's stack origin keeps provenance and the cited lines (SC9); it is never published.
+      // The ledger's stack origin keeps provenance and the cited lines; it is never published.
       const source = (await Effect.runPromise(
         stackLedgerSource(ctx, handle, handle.startLine, handle.endLine),
       ))!.source;

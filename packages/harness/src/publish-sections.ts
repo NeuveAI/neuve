@@ -79,10 +79,9 @@ export {
 } from "./publish-sections-input.ts";
 
 /**
- * The new publisher (records design, sections 1, 2, 6, 7; `records-publisher-contract.md`): it
- * publishes settled batches of a new-shape review as one chain of cumulative `packet.published@2`
- * per cycle and run key (a sequence). It sits beside `publishPacket`; a run publishes through one
- * of the two, never both. Nothing calls it yet.
+ * The new publisher: it publishes settled batches of a new-shape review as one chain of cumulative
+ * `packet.published@2` per cycle and run key (a sequence). It sits beside `publishPacket`; a run
+ * publishes through one of the two, never both.
  *
  * Each publication is shared work (record 0016) in two keyed computations: its plan
  * (`harness.publication`, keyed by the cycle, the run key and the sequence's previous packet, or
@@ -124,7 +123,7 @@ export type PublicationStop = "plan" | "batches" | "manifest" | "packet";
 
 const PLAN_OP = "harness.publication";
 const WRITE_OP = "harness.publication-write";
-/** 2: the packet key holds the packet it follows, and a packet names the held refusals. */
+/** The plan's version: its packet key holds the packet it follows, and a packet names the held refusals. */
 const PLAN_VERSION = 2;
 const MANIFEST_VERSION = 8;
 
@@ -680,7 +679,7 @@ const isDecision = (event: RecordEvent): event is Decision =>
 
 /**
  * What people's decisions bring to each unit of these batches from the earlier units it is
- * `unchanged` from (the owner's ruling: an unchanged unit is not asked again), as
+ * `unchanged` from (an unchanged unit is not asked again), as
  * `Lineage.lastActs` answers: each registered person's last act on the same unchanged change, in
  * the store's append order, decides. A decision a compared unit holds (itself or a standing copy)
  * carries, with the comments it rests on there, in disposition-ID order; one no compared unit
@@ -1076,7 +1075,7 @@ const carryDecisions = (input: {
         // The later decision may sit in the review of an earlier range as well as in another
         // review of this one, on a unit that held only some of this unit's changes; an older plan
         // keeps the words it was planned with.
-        // Since `shared-change` the unit may be one the review's agent closed, so the last sentence
+        // Under `shared-change` the unit may be one the review's agent closed, so the last sentence
         // says what a person may do, not that the unit waits for them.
         detail:
           input.words === "shared-change"
@@ -1177,8 +1176,8 @@ const indexOf = (batch: SettledBatch, handles: ReadonlyArray<string>) => ({
 /**
  * One batch's events in one append transaction. Should Records refuse it, they are appended one by
  * one: an event held with other content keeps the stored one, whose ID the manifest names; a
- * refused one has no ID and is disclosed; the publication is then incomplete (today's habit,
- * `publish.ts`'s `appendBatch`, with the new kinds' words and keys that never hold a path).
+ * refused one has no ID and is disclosed; the publication is then incomplete (as
+ * `publish.ts`'s `appendBatch` does, with the new kinds' words and keys that never hold a path).
  */
 const appendSettled = (
   ctx: PublishContext,
@@ -1721,8 +1720,8 @@ const writePublication = (
             );
           }
         }
-        // People's decisions on an earlier unit this one is unchanged from carry to it (the owner's
-        // ruling), read from the plan, never again from Records' current state.
+        // People's decisions on an earlier unit this one is unchanged from carry to it, read from
+        // the plan, never again from Records' current state.
         const carried = yield* carryDecisions({
           items: plan.carried.filter(
             (item) => item.batch === batchKey && item.unit === key,
@@ -2266,7 +2265,7 @@ const countsOf = (
 // The call
 // ---------------------------------------------------------------------------------------------
 
-/** What a call published, in the shape `recordPublishStage` and the receipt read today. */
+/** What a call published, in the shape `recordPublishStage` and the receipt read. */
 export interface SectionsPublishSummary {
   /** The newest manifest this call published or found, by blob hash. */
   readonly manifest: string | null;

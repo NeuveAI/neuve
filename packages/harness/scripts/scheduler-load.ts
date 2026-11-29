@@ -384,7 +384,7 @@ export interface EarlyOutcome {
 }
 
 /**
- * A review whose readings ask at 3 s, as they now do: groups of one Assess call and then two Lane
+ * A review whose readings ask at 3 s: groups of one Assess call and then two Lane
  * review calls, which ask once Frame and Map have ended, each call ±30% of its effort's length.
  * Frame and Map ask at `frameAt`; the finders start when Frame ends.
  */

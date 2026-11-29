@@ -1,8 +1,8 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
 // Every tool result stays within 3,000 tokens: each pager is driven to a full page on dense content
-// (long lines, multi-byte text, long paths) and each whole result, the longest budget line included,
-// is measured by UN9's estimator without the toolkit's last-resort cut; and `uses` pages lose no
-// match.
+// (long lines, multi-byte text, long paths) and each whole result, the longest budget line
+// included, is measured by `estimateTokens` without the toolkit's last-resort cut; and `uses` pages
+// lose no match.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,7 +58,7 @@ const write = (version: string) => {
     );
 };
 
-test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses no match", async () => {
+test("every pager's whole result stays within 3,000 estimated tokens, and uses loses no match", async () => {
   Bun.spawnSync(["git", "init", "-q", repository]);
   write("one");
   git("add", ".");

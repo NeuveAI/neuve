@@ -23,15 +23,14 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { sharedWorkEffect } from "@neuve/records-core/shared-work-effect";
 
 /**
- * E0 behind the retriever port (9.61, 10.89): untuned EmbeddingGemma 2, exact cosine over the
+ * E0 behind the retriever port: untuned EmbeddingGemma 2, exact cosine over the
  * range base's shared chunks. Two halves, each named in the retriever's config:
  *
  * - **Chunk vectors** are the benchmark's own (`documents`): read from a Records store under the
  *   benchmark's encoding contract (the chunk text's SHA-256 and its path, under the model
  *   identity recorded in the private archive's arms identity record, `encoding.E0.identity`), so an agent's search ranks the
  *   same vectors the seeded leads were ranked with. A chunk with no stored vector is not searched,
- *   and every answer counts and discloses those. Nothing here encodes chunks: encoding at commit
- *   time is C10's open question (full-test.md), not ruled.
+ *   and every answer counts and discloses those. Nothing here encodes chunks.
  * - **Query vectors** are encoded on this machine by `@neuve/semantic-client` (CPU, float32, the
  *   same prefixes as the benchmark), stored once per query text in the run's store, so a replay
  *   reads the vector the model saw. The parity measurement kept in the private archive measures
@@ -82,7 +81,7 @@ export interface E0Runtime {
   readonly python: string;
   readonly snapshot: string;
   readonly worker: string;
-  /** The directory whose `neuve/` Records store holds the chunk vectors (8.6's shape). */
+  /** The directory whose `neuve/` Records store holds the chunk vectors. */
   readonly vectorStore: string;
 }
 
@@ -380,7 +379,7 @@ const queryEncoder = (runtime: E0Runtime) => {
       variant: { kind: "base" },
       requestTimeoutMs: 60_000,
       startupTimeoutMs: 300_000,
-      // 6.10: the encoder runs below the worker's other work (its threads are capped at 4).
+      // The encoder runs below the worker's other work (its threads are capped at 4).
       niceness: 10,
     });
     clients.set(key, client);

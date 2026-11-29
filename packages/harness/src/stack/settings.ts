@@ -1,12 +1,12 @@
 import { z } from "zod";
 
 /**
- * Stack sources' bounds (decision 11.15, proposal SC3, SC6 and SC7). The total is the user's to
+ * Stack sources' bounds. The total is the user's to
  * change in their settings; the per-entry limits, the upstream share and the head-only budget are
  * fixed as ruled. Everything is in bytes or milliseconds.
  */
 export const STACK_LIMITS = {
-  /** The store in total: extracted files, git objects and indexes (11.15: 5 GiB). */
+  /** The store in total: extracted files, git objects and indexes (5 GiB). */
   totalBytes: 5 * 1024 ** 3,
   /** One package's contents, unpacked. */
   packageBytes: 256 * 1024 ** 2,
@@ -34,7 +34,7 @@ export const STACK_LIMITS = {
   metadataTimeoutMs: 30 * 1000,
   /** An entry no registered repository pinned for this long is evicted first. */
   staleMs: 30 * 24 * 60 * 60 * 1000,
-  /** A cycle with no run for this long stops holding its entries (10.79's stand-in). */
+  /** A cycle with no run for this long stops holding its entries. */
   holdMs: 7 * 24 * 60 * 60 * 1000,
   /** The ranking grep's output before it is cut off. */
   rankOutputBytes: 16 * 1024 ** 2,
@@ -68,14 +68,14 @@ export const StackSettings = z.strictObject({
   gitHosts: z.array(Host).max(32).optional(),
   /**
    * The user's package manager resolves the default registry to a private one (a mirror set
-   * outside the repository). Every entry is then a disclosed gap, never looked up publicly (SC4).
+   * outside the repository). Every entry is then a disclosed gap, never looked up publicly.
    */
   privateDefaultRegistry: z.boolean().optional(),
   /**
-   * The harness's stack tools (`stack_list`, `stack_search`, `stack_read`; 11.15, ST2). Off unless
-   * true: with it off a review has exactly the tools, prompts and computation keys it had before
-   * ST2, and no stack state is frozen. Turning it on is its own measured step against the end-to-end
-   * check's baseline (10.99). Fetching (`enabled`) is independent of it.
+   * The harness's stack tools (`stack_list`, `stack_search`, `stack_read`). Off unless true: with
+   * it off a review has none of their tools, prompts or computation keys, and no stack state is
+   * frozen. Turning it on is its own measured step against the end-to-end check's baseline.
+   * Fetching (`enabled`) is independent of it.
    */
   tools: z.boolean().optional(),
 });

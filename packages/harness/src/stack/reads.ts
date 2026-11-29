@@ -23,8 +23,8 @@ import {
 import { scrubbedEnvironment } from "./transport.ts";
 
 /**
- * Reads of the stack store, for `neuve stack list` now and the harness's `stack_list`,
- * `stack_search` and `stack_read` later (ST2). Every read goes through git objects in the store's
+ * Reads of the stack store, for `neuve stack list` and the harness's `stack_list`,
+ * `stack_search` and `stack_read`. Every read goes through git objects in the store's
  * tree repositories, or lists the read-only folders; nothing is fetched or indexed here.
  */
 

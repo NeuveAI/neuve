@@ -9,7 +9,7 @@ import type { IndexedChunk, TreeIndex } from "./search-index.ts";
 import { jsonComputation, storedOutput } from "./search-index.ts";
 
 /**
- * Chunk vectors encoded on this machine (10.117), in the repository's own Records store. Each is
+ * Chunk vectors encoded on this machine, in the repository's own Records store. Each is
  * keyed exactly as the benchmark's encoding contract keys its own (`bench.encode-chunk@1`: the
  * chunk text's SHA-256 and its path, under E0's model identity), with this machine's device in that
  * identity, so a vector computed once is reused by every commit and review whose tree holds the
@@ -119,8 +119,8 @@ export interface LocalTreeVectors extends TreeVectors {
 }
 
 /**
- * The stored local vectors of every chunk of an index. Ready (10.118, the overseer's readiness
- * rule) when no chunk is missing: every encodable chunk has a vector.
+ * The stored local vectors of every chunk of an index. Ready when no chunk is missing: every
+ * encodable chunk has a vector.
  */
 export const localTreeVectors = (index: TreeIndex, device: LocalDevice) =>
   Effect.gen(function* () {
@@ -259,7 +259,7 @@ export interface EncodeReport {
 /**
  * Encodes the given chunks that have neither a vector nor a refusal, batch by batch, storing each
  * result as it lands (so an interrupted run resumes). Each batch is a `harness.hybrid.encode.batch`
- * span (10.97) with its items, bytes and the time the model took.
+ * span with its items, bytes and the time the model took.
  */
 export const encodeChunks = (
   repository: string,

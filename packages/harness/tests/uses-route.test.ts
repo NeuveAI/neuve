@@ -1,11 +1,11 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: `uses` now lets the tree's search index pick the files git greps (10.108). The answer must
-// stay git's own, byte for byte: the index lowercases, splits identifiers, leaves out binary,
-// non-UTF-8, over-size and symlinked files, and knows nothing of `.gitattributes`, so a candidate
-// set that missed one of those, or a filter that dropped a file git keeps, would change what agents
-// see with no other sign. This compares each lookup through the index with the same lookup forced
-// to scan the whole tree (a `*` path), over a repository holding those cases, and checks the
-// lookup's span names its route.
+// Why: `uses` lets the tree's search index pick the files git greps. The answer must stay git's
+// own, byte for byte: the index lowercases, splits identifiers, leaves out binary, non-UTF-8,
+// over-size and symlinked files, and knows nothing of `.gitattributes`, so a candidate set that
+// missed one of those, or a filter that dropped a file git keeps, would change what agents see with
+// no other sign. This compares each lookup through the index with the same lookup forced to scan
+// the whole tree (a `*` path), over a repository holding those cases, and checks the lookup's span
+// names its route.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   mkdirSync,

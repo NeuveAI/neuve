@@ -12,7 +12,7 @@ import { tarGz, type TarEntry } from "./fixtures/stack/archives.ts";
  * Why: an inner-loop agent may run its own tools inside the extracted folders, so a planted
  * `.git/config` (with `core.fsmonitor`) would run a command on `git status`, and a link or a case
  * collision could write outside the folder or overwrite another file on a case-insensitive disk
- * (SC7). None of these would make anything fail visibly: the folder would just contain them.
+ * None of these would make anything fail visibly: the folder would just contain them.
  */
 
 const limits = { maxBytes: 1024 * 1024, maxEntries: 1_000 };

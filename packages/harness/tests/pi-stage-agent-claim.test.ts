@@ -1,19 +1,18 @@
-// Why: the production agent step must be one run per key with two callers (record 0016), through
+// The production agent step must be one run per key with two callers, through
 // pi's own generation tasks, which a resumed run restarts by themselves. Each case says what it
 // guards:
 // 1. A step that starts while another caller holds its key waits, makes no model request, and
 //    ends `reused` with the holder's output. A cold waiter must not call the model.
 // 2. A step resumed while another caller holds its key sends no model request and runs no tool
-//    while it waits, then ends `reused`. Before the dispatch gate, pi ran the resumed
-//    conversation to its end beside the holder (the reviewer measured 5 requests, 4 tool calls).
+//    while it waits, then ends `reused`.
 // 3. A waiter behind a holder that held or was interrupted (it released the claim) claims again
 //    and runs its own conversation. Giving a claim up is no verdict on the work, so the waiter
 //    must not fail.
 // 4. A waiter behind a holder whose work failed ends failed with the holder's own retryability,
 //    retryable and not. A waiter must neither stop on what its holder retries nor retry what it
 //    stops on.
-// 5. A single caller's resume sends the same requests as before this change (on `03709d6d`), with
-//    a real claim host: the step claims, its gate opens, and pi's restarted request goes out as
+// 5. A single caller's resume sends the same requests as a step with no claim, with a real claim
+//    host: the step claims, its gate opens, and pi's restarted request goes out as
 //    it did. The gate must not change one caller's run.
 //
 // The production step, its kind extension and route bindings run on a real pi harness over SQLite
@@ -375,7 +374,7 @@ const digest = (
     ),
   }));
 
-test("a single caller's resume sends the same requests as before the gate", async () => {
+test("a single caller's resume sends the same requests with the claim gate as without it", async () => {
   const run = await world("claim-single-resume", 2);
   let release: () => void = () => {};
   const closing = new Promise<void>((resolve) => {
@@ -415,8 +414,8 @@ test("a single caller's resume sends the same requests as before the gate", asyn
   const second = await run.open();
   await second.harness.resume();
   const outcome = await outcomeOf(second, id);
-  // Recorded from this same case run on `03709d6d`'s agent step, kinds and tools, before the claim
-  // and its gate: probe 1, the request the close cut, its resend, then the final generation.
+  // The requests of this same case run with no claim and no gate: probe 1, the request the close
+  // cut, its resend, then the final generation.
   expect(digest(run.sent)).toEqual(BEFORE_THE_GATE);
   expect(outcome).toMatchObject({
     status: "completed",

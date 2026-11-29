@@ -7,7 +7,7 @@ import {
 
 /**
  * The terminal printer of a published packet, for `neuve review show`. The packet is read by
- * Records' read model (`PublishedPackets` in `@neuve/records-core`, M5 RD1), which the web app
+ * Records' read model (`PublishedPackets` in `@neuve/records-core`), which the web app
  * reads too; this module only lays it out.
  */
 
@@ -59,7 +59,7 @@ const storedLines = (text: string) => clean(text).split(/\n|\u2028|\u2029/);
 /**
  * A field printed inline after its prefix (a comment body, a rationale, the facts, a gap's
  * detail, an ownership disclosure): its first line stays on its real line, so a one-line value
- * prints as it always has; every later line is indented `DEEP`. `first` and `rest` apart, so a
+ * prints on its one line; every later line is indented `DEEP`. `first` and `rest` apart, so a
  * suffix can follow the first line.
  */
 const inlineParts = (text: string) => {
@@ -78,7 +78,7 @@ const deepBlock = (text: string) =>
 /**
  * The old printer's one-line field (a title, name, path, kind, verdict or lane word, requirement
  * text, ID or hash), cleaned, with each line break or tab made one space, so a stored string never
- * begins a line. Text without them prints byte for byte as before.
+ * begins a line. Text without them prints unchanged.
  */
 const one = (text: string) => clean(text).replace(/[\t\n\u2028\u2029]/g, " ");
 /** A one-line field in double quotes, its own quotes and backslashes escaped. */
@@ -170,7 +170,7 @@ const describeV1 = (packet: StandingPacket) => {
             ...deepBlock(digest.digest),
             `  verification: ${one(digest.verification ?? "-")}`,
           ]),
-      // Each obligation's status across the batch's units (10.87).
+      // Each obligation's status across the batch's units.
       ...(digest?.obligations === undefined || digest.obligations.length === 0
         ? []
         : [
@@ -249,7 +249,7 @@ const describeV1 = (packet: StandingPacket) => {
           const detail = unit.referenceDetails[r.id];
           return [
             `    context ${oneId(r.id)} ${one(r.payload.markerKind)}/${one(r.payload.stance)} ${one(r.payload.source.locator)}`,
-            // The reference whole, from the assembled batch the event names (M5 §2.1).
+            // The reference whole, from the assembled batch the event names.
             ...(detail === undefined
               ? []
               : [
@@ -268,7 +268,7 @@ const describeV1 = (packet: StandingPacket) => {
   if (packet.gaps.length > 0) {
     lines.push("", "gaps disclosed by the run (gap.disclosed@1)");
     // A gap's stage begins its line at a unit line's depth, so a stage name shaped like a unit line
-    // would read as one. Safe today because only code names a gap's stage (the pipeline's own
+    // would read as one. Safe because only code names a gap's stage (the pipeline's own
     // stage names); a writer that lets a model or a repository name it must move it off that depth.
     for (const gap of packet.gaps)
       lines.push(
@@ -287,13 +287,13 @@ const describeV1 = (packet: StandingPacket) => {
       // An ownership disclosure's detail begins its line at a unit line's depth, so a detail shaped
       // like a unit line would read as one. Every gap whose detail holds an ownership phrase is
       // listed here, Publish's ownership gaps and stage gaps from the run log among them. Safe
-      // today because every writer of such a detail is a code template that begins with code
+      // because every writer of such a detail is a code template that begins with code
       // text; a writer that lets a model or a repository begin one must move it off that depth.
       // Its later lines are indented `DEEP` like every inline field's.
       ...ownership.map((gap) => `  ${inline(gap.payload.detail)}`),
     );
   }
-  // Stored content today's schemas could not read, disclosed rather than thrown (M5 S1).
+  // Stored content the current schemas could not read, disclosed rather than thrown.
   if (packet.undecoded.length > 0)
     lines.push(
       "",
@@ -419,9 +419,9 @@ const trailText = (lane: NonNullable<ReadSection["lane"]>) =>
   ].join("; ");
 
 /**
- * A unit's closure as today's shape says it. When the decision that stands is a person's carried
- * from an earlier review, it says so: a person's decision, as their own would read, never the
- * review's.
+ * A unit's closure as the current shape says it. When the decision that stands is a person's
+ * carried from an earlier review, it says so: a person's decision, as their own would read, never
+ * the review's.
  */
 const closureTextV2 = (unit: ReadUnit) => {
   const text = closureText(unit.judgement);
@@ -519,7 +519,7 @@ const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
       : [
           `      not decided by an agent: ${line(section.undecided.cause)} (at the ${line(section.undecided.reading)} stage); lane ${lane === undefined ? "not recorded" : trailText(lane)}`,
         ]),
-    // Each requirement with the proof state code set at this read (11.16).
+    // Each requirement with the proof state code set at this read.
     // A checkpoint is one distinct requirement of the unit, listed under the section that places
     // it; its coverage is that section's word for the same requirement.
     ...checkpoints.map((checkpoint) => {
@@ -777,7 +777,8 @@ const describeV2 = (packet: ReadPacketV2) => {
       ...ownership.flatMap((gap) => block(gap.payload.detail)),
     );
   }
-  // Stored content today's schemas could not read, the new parts' included, as version 1 says it.
+  // Stored content the current schemas could not read, the new parts' included, as version 1 says
+  // it.
   if (packet.undecoded.length > 0)
     lines.push(
       "",

@@ -1,7 +1,7 @@
 import type { Gap, LockfileRead } from "./capability.ts";
 
 /**
- * The `bun.lock` reader (proposal SC4): Bun's text lockfile, the default since Bun 1.2. Each
+ * The `bun.lock` reader: Bun's text lockfile, the default since Bun 1.2. Each
  * workspace lists its direct dependencies by name; each package entry is
  * `["name@version", "<registry, or empty for the default>", {metadata}, "sha512-…"]`, keyed by the
  * name, or by `<workspace name>/<name>` where a workspace resolves a version of its own. Direct

@@ -1,7 +1,7 @@
-// Why: each kind of review step may run at its own effort (12 November), as a substitution of the
-// route's effort for that step only. A stage's stored key is what decides whether a later run reuses
-// it, so a review with nothing set must keep every key it had, and only a step that runs at another
-// effort may key apart.
+// Why: each kind of review step may run at its own effort, as a substitution of the route's effort
+// for that step only. A stage's stored key is what decides whether a later run reuses it, so a
+// review with nothing set must keep every key it had, and only a step that runs at another effort
+// may key apart.
 import { expect, test } from "bun:test";
 import { Option } from "effect";
 import { Computations } from "@neuve/records-core";
@@ -160,7 +160,7 @@ test("a step at another effort moves its own key and no other step's", () => {
 });
 
 // Reason: two runs with different step efforts must never share a run key, and a default run must keep its own.
-test("an absent or empty map freezes the route as before; a set map changes the run key", () => {
+test("an absent or empty map freezes the route unchanged; a set map changes the run key", () => {
   expect(routeByName("anthropic")).toBe(OPUS_ROUTE);
   expect(routeByName("openai", undefined, undefined, {})).toBe(SOL_ROUTE);
   expect(settingsRoute(settings({ stepEffort: {} }))).toEqual(OPUS_ROUTE);

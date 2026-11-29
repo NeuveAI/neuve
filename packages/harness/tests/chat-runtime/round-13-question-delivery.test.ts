@@ -1,4 +1,5 @@
-// Regression reason: An answer committed after attach must reach the resumed runtime, rather than an abort result.
+// Why: an answer committed after attach must reach the resumed runtime, rather than an abort
+// result.
 import { expect, test } from "bun:test";
 import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
 import {

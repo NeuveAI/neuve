@@ -10,16 +10,16 @@ import type { RangeManifest } from "./manifest.ts";
 import type { ChangeMap } from "./review-map.ts";
 import { scopeStratum } from "./scope.ts";
 
-// Candidate obligations (10.39)
+// Candidate obligations
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
-/** The desk's contract names "Done when" (10.67); acceptance criteria are its common synonym. */
+/** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
 const DONE_WHEN = /\bdone when\b|\bacceptance\b|\bdefinition of done\b/i;
 const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 
 /**
  * Checklist items under "Done when" or acceptance headings of fetched scope, with their exact text,
- * as candidate obligations the agent confirms, merges or rejects (10.39).
+ * as candidate obligations the agent confirms, merges or rejects.
  */
 export const candidateObligations = (ctx: LookupContext) =>
   Effect.gen(function* () {

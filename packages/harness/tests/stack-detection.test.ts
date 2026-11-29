@@ -11,7 +11,7 @@ import {
 import { git, repositoryWith, scratch } from "./fixtures/stack/repos.ts";
 
 /**
- * Why: detection decides what is fetched and from where (SC4). A package resolved through a
+ * Why: detection decides what is fetched and from where. A package resolved through a
  * private registry looked up publicly under the same name is how dependency confusion works, and a
  * manifest range instead of the lockfile's exact version would fetch code the repository does not
  * run; neither would fail, it would just fetch the wrong thing.

@@ -19,7 +19,8 @@ class CapturedStorage extends MemoryStorage {
   }
 }
 
-// Ruling 26 must stop pi's actual re-dispatch before any native open, yet accept the next explicit message.
+// Nothing opens before the person asks: pi's re-dispatch stops before any native open, yet the next
+// explicit message is accepted.
 for (const signedOut of [false, true]) {
   test(`worker reopen stops the surviving loop-owning generation without opening or sending${signedOut ? " while signed out" : ""}`, async () => {
     const storage = new CapturedStorage();
@@ -108,7 +109,7 @@ for (const signedOut of [false, true]) {
   });
 }
 
-// Ruling 26 is limited to ownsLoop; pi's surviving generation must still complete through its original Models path.
+// That rule is limited to ownsLoop; pi's surviving generation must still complete through its original Models path.
 test("worker reopen keeps pi-account re-dispatch unchanged", async () => {
   const storage = new CapturedStorage();
   const source = await fixture({ storage });

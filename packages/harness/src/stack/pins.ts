@@ -11,7 +11,7 @@ import {
 } from "./capability.ts";
 
 /**
- * Reads a repository's stack pins at one commit, from git objects only (10.34, proposal SC4): the
+ * Reads a repository's stack pins at one commit, from git objects only: the
  * lockfiles and committed registry configuration every capability declares, wherever they sit in
  * the tree outside the folders capabilities declare as installed dependencies. Never the working
  * tree, never user-level configuration.
@@ -76,7 +76,7 @@ export interface RevisionPins {
 }
 
 export interface DetectOptions {
-  /** The user says their default registry is a private one: every entry becomes a gap (SC4). */
+  /** The user says their default registry is a private one: every entry becomes a gap. */
   readonly privateDefaultRegistry: boolean;
   readonly capabilities?: ReadonlyArray<EcosystemCapability>;
 }
@@ -291,7 +291,7 @@ export const detectPins = async (
 };
 
 /**
- * The default branch's head (SC7): what the local `refs/remotes/origin/HEAD` points at, read
+ * The default branch's head: what the local `refs/remotes/origin/HEAD` points at, read
  * without network; else the branch the review request is attributed to; else none, and every entry
  * is unvetted.
  */

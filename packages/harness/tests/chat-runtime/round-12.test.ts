@@ -9,7 +9,7 @@ import { context, fixture, until } from "./fixture.ts";
 
 // Recovered tools can create new submissions outside their own conversation, including new children.
 for (const kind of ["subagent", "message", "pi-child"] as const) {
-  test(`B17: recovered ${kind} work cannot authorize native sends, while a person's child message can`, async () => {
+  test(`recovered ${kind} work cannot authorize native sends, while a person's child message can`, async () => {
     const storage = new CapturedStorage();
     const source = await fixture({
       storage,

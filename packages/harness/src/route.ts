@@ -49,9 +49,9 @@ export const activeStepEffort = (effort: StepEffort | undefined) => {
 };
 
 /**
- * A model route frozen into each run's configuration (0008): the provider, the model, its effort,
- * its window and output cap from the provider's own documentation, the account and legacy credential
- * reference (never its value: 10.5, 10.16) and the price table cost is computed from (10.32).
+ * A model route frozen into each run's configuration (record 0008): the provider, the model, its
+ * effort, its window and output cap from the provider's own documentation, the account and legacy
+ * credential reference (never its value) and the price table cost is computed from.
  */
 export const AnthropicRouteConfig = z.strictObject({
   provider: z.literal("anthropic"),
@@ -78,10 +78,11 @@ export const AnthropicRouteConfig = z.strictObject({
 export type AnthropicRouteConfig = z.infer<typeof AnthropicRouteConfig>;
 
 /**
- * The OpenAI route on the owner's ChatGPT plan (10.85). Its credential is the Neuve sign-in
+ * The OpenAI route on the owner's ChatGPT plan. Its credential is the Neuve sign-in
  * (`neuve auth login openai`), never an environment variable; the receipt names that source. The
  * plan has no per-token price, so `price` is null and cost is recorded as unknown, beside the
- * tokens. The output cap cannot be sent on this route; usage is checked after the call (0008).
+ * tokens. The output cap cannot be sent on this route; usage is checked after the call (record
+ * 0008).
  */
 export const OpenAiRouteConfig = z.strictObject({
   provider: z.literal("openai"),
@@ -350,7 +351,7 @@ export function routeCredentialVariable(
 }
 
 /**
- * The route as the computation store keys it (proposal §3: provider, model, reasoning setting).
+ * The route as the computation store keys it (provider, model, reasoning setting).
  * Stage keys omit the account and credential so the same computation is reused across accounts.
  */
 export const computationRoute = (route: AnyRouteConfig) => ({
@@ -395,7 +396,7 @@ export const addUsage = (a: CallUsage, b: CallUsage): CallUsage => ({
 });
 
 /**
- * Cost in USD: usage times the route's frozen price table (10.32). A route without a per-token price
+ * Cost in USD: usage times the route's frozen price table. A route without a per-token price
  * (the ChatGPT plan) has no cost in USD: it is `null`, recorded as unknown, never as 0.
  */
 export function costOf(route: AnthropicRouteConfig, usage: CallUsage): number;

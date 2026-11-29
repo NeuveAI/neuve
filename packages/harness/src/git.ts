@@ -161,8 +161,7 @@ const gitReadPolicy = (repository: string, environment?: NodeJS.ProcessEnv) =>
 
 /**
  * Git reads for the harness: always against object IDs, never the working tree, so untracked and
- * ignored files never enter a review (10.34). Each git process runs at nice 10 with two grep
- * threads (6.10, proposal §3.6).
+ * ignored files never enter a review. Each git process runs at nice 10 with two grep threads.
  */
 
 export class GitFailed extends Data.TaggedError("GitFailed")<{
@@ -182,7 +181,7 @@ export interface GitCpu {
 }
 
 /**
- * `git` with the process's CPU from its resource usage, for a lookup's span (10.97). Bun reports
+ * `git` with the process's CPU from its resource usage, for a lookup's span. Bun reports
  * the times in microseconds, as bigints at run time whatever the declared type says.
  */
 const runGitMeasured = (

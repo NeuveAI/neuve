@@ -145,9 +145,9 @@ test("the same input in another order gives the same plan, and removals and publ
     );
 });
 
-// Reason: the plan must not depend on a model's answer. It is made from the range manifest alone:
-// the excluded files by the Map manifest's own code, and the reading groups by directory, never by
-// the Map's groups, so the readings can be planned before the Map exists and plan alike every run.
+// The plan does not depend on a model's answer. It is made from the range manifest alone: the
+// excluded files by the Map manifest's own code, and the reading groups by directory, never by the
+// Map's groups, so the readings can be planned before the Map exists and plan alike every run.
 test("the plan made from the manifest alone excludes what the Map-fed plan excluded, and its groups follow directories, not Map groups", () => {
   const range = mixedRange();
   const hunks = range.hunks.map((hunk) => {
@@ -180,7 +180,7 @@ test("the plan made from the manifest alone excludes what the Map-fed plan exclu
       structures: range.structures,
       bounds,
     });
-    // As the plan was made from the Map before this round.
+    // The plan made from the Map's excluded list and its groups as affinity.
     const fed = planReadings({
       hunks: range.hunks,
       structures: range.structures,

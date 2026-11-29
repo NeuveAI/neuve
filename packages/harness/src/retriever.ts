@@ -19,17 +19,16 @@ import {
 } from "./search-index.ts";
 
 /**
- * The retriever port (XC18, 10.25, 10.77): the shape of the benchmark's one retriever interface
- * (a query in, ranked regions out, with the
- * arm's description and timing), without its path-derived `kind`, plus the metadata of 10.45 on
- * every result. BM25 is the default. 10.89 widens it to the retrievers of 9.61's stage: E0
- * (`e0.ts`), Graph's semantic query (`graph-search.ts`; never a structural tool, 10.10), and a
- * frozen candidate's leads file (`frozen.ts`), which the end-to-end
- * check serves under the candidate's own name instead of BM25's. 10.117 adds hybrid leads
- * (`hybrid.ts`): the three fused and reranked, computed at commit time and only read by a review. Every computation that uses a
- * retriever puts its `RetrieverConfig` in its key, so swapping it never reuses old leads, and each
- * config names the identities its results depend on (model revision and weights, vector backend,
- * engine build, the leads file's hash), never a path on this machine. `retrievers.ts` builds one.
+ * The retriever port: the shape of the benchmark's one retriever interface (a query in, ranked
+ * regions out, with the arm's description and timing), without its path-derived `kind`, plus result
+ * metadata on every result. BM25 is the default. The other retrievers are E0 (`e0.ts`), Graph's
+ * semantic query (`graph-search.ts`; never a structural tool), a frozen candidate's leads file
+ * (`frozen.ts`), which the end-to-end check serves under the candidate's own name instead of
+ * BM25's, and hybrid leads (`hybrid.ts`): the three fused and reranked, computed at commit time and
+ * only read by a review. Every computation that uses a retriever puts its `RetrieverConfig` in its
+ * key, so swapping it never reuses old leads, and each config names the identities its results
+ * depend on (model revision and weights, vector backend, engine build, the leads file's hash),
+ * never a path on this machine. `retrievers.ts` builds one.
  */
 
 export const Bm25Config = z.strictObject({
@@ -39,7 +38,7 @@ export const Bm25Config = z.strictObject({
 export type Bm25Config = z.infer<typeof Bm25Config>;
 
 /**
- * E0 (9.61): untuned EmbeddingGemma 2 over the shared chunks, exact cosine. Chunk vectors come
+ * E0: untuned EmbeddingGemma 2 over the shared chunks, exact cosine. Chunk vectors come
  * from the benchmark's encoding contract (`documents`: the same model, revision, input recipe and
  * hardware as the benchmark's E0, so agents' searches and the seeded leads agree); queries are
  * encoded on this machine by `@neuve/semantic-client` (`queries`), whose drift against the
@@ -58,7 +57,7 @@ export const E0Config = z.strictObject({
     device: z.string().min(1),
     dtype: z.literal("float32"),
     /**
-     * Present when the chunk vectors are encoded on this machine (10.117) into the repository's own
+     * Present when the chunk vectors are encoded on this machine into the repository's own
      * store, under the same contract with this device in the model identity; absent for the
      * benchmark's own vectors. The two are never ranked together.
      */
@@ -79,7 +78,7 @@ export const E0Config = z.strictObject({
 });
 export type E0Config = z.infer<typeof E0Config>;
 
-/** Graph's semantic query (10.89) on the fork (9.62), over a complete full-profile base snapshot. */
+/** Graph's semantic query on the fork, over a complete full-profile base snapshot. */
 export const GraphConfig = z.strictObject({
   id: z.literal("graph"),
   engine: z.strictObject({
@@ -98,7 +97,7 @@ export type SearchedConfig = Bm25Config | E0Config | GraphConfig;
 
 /**
  * Qwen3-Reranker-0.6B as the benchmark's R arm ran it (its prompt and yes-no scoring), on this
- * machine (10.117): the model's identity, where its scores
+ * machine: the model's identity, where its scores
  * are computed, and how deep it reads the fused list (the benchmark's pool depth).
  */
 export const RerankerConfig = z.strictObject({
@@ -119,10 +118,10 @@ export const RerankerConfig = z.strictObject({
 export type RerankerConfig = z.infer<typeof RerankerConfig>;
 
 /**
- * Hybrid leads (9.61, 10.117): Graph, BM25 and E0, each at the benchmark's depth, fused by
- * layered reciprocal rank fusion with k = 60 (H3), then the reranker
+ * Hybrid leads: Graph, BM25 and E0, each at the benchmark's depth, fused by
+ * layered reciprocal rank fusion with k = 60, then the reranker
  * over the fused list's head, as the benchmark's R(H3-E0) ranked the full test's leads. Computed at
- * commit time only (10.118); a review reads them stored and never waits for them.
+ * commit time only; a review reads them stored and never waits for them.
  */
 export const HybridConfig = z.strictObject({
   id: z.literal("hybrid"),
@@ -146,7 +145,7 @@ export const HybridConfig = z.strictObject({
 export type HybridConfig = z.infer<typeof HybridConfig>;
 
 /**
- * A frozen candidate's leads (the end-to-end check, 10.89): each matched hunk's ranking from a
+ * A frozen candidate's leads (the end-to-end check): each matched hunk's ranking from a
  * leads file named by its SHA-256, under the candidate's own name; a hunk the file has no row for
  * gets the `fallback` retriever's leads, and its results name that retriever.
  */
@@ -178,7 +177,7 @@ export const SourceRank = z.strictObject({
   score: z.number(),
 });
 
-/** What a result says about where to look next (10.45). */
+/** What a result says about where to look next. */
 export const SearchResult = z.strictObject({
   identity: z.strictObject({
     /** The tree the index was built from: the revision the result was read at. */
@@ -190,7 +189,7 @@ export const SearchResult = z.strictObject({
     chunkId: z.string(),
     recipe: z.string(),
   }),
-  /** Declared kinds (10.23) or `undeclared`; never inferred from a name. */
+  /** Declared kinds or `undeclared`; never inferred from a name. */
   kind: z.union([z.array(DeclaredKind), z.literal("undeclared")]),
   /** The language the chunker's capability declares for the path, or `undeclared`. */
   language: z.string(),
@@ -202,7 +201,7 @@ export const SearchResult = z.strictObject({
   }),
   /** Functions and methods declared inside the chunk, where a parser read the file. */
   callables: z.array(z.string()),
-  /** At most 8 specific identifiers (10.46), with how they were taken. */
+  /** At most 8 specific identifiers, with how they were taken. */
   identifiers: z.strictObject({
     specific: z.array(z.string()).max(8),
     from: z.enum(["code-positions", "word-tokens"]),
@@ -218,10 +217,10 @@ export const SearchResult = z.strictObject({
     rank: z.int().min(1),
     score: z.number(),
     tokens: z.int().min(0),
-    /** How many of the range's queries put this chunk in their top results (9.32's hub measure). */
+    /** How many of the range's queries put this chunk in their top results (a hub measure). */
     frequency: z.int().min(0).optional(),
     /**
-     * A hybrid lead's provenance per source (3.4): where each member ranked the chunk (null when it
+     * A hybrid lead's provenance per source: where each member ranked the chunk (null when it
      * did not), its place in the fused list, and the reranker's score. `rank` and `score` above
      * are the reranker's.
      */
@@ -248,7 +247,7 @@ export interface RetrievalQuery {
   readonly text: string;
   readonly sha256: string;
   readonly limit: number;
-  /** Declared kinds to put first; filtering by kind only reorders, never excludes (10.45). */
+  /** Declared kinds to put first; filtering by kind only reorders, never excludes. */
   readonly kinds?: ReadonlyArray<DeclaredKind> | undefined;
 }
 

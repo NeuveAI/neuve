@@ -10,7 +10,7 @@ import { searchRuntimeFrom } from "./search-config.ts";
 import { readSettings } from "./settings.ts";
 
 /**
- * The bases the store's one Graph cache keeps whatever their last use (10.115, Graph's `cache
+ * The bases the store's one Graph cache keeps whatever their last use (Graph's `cache
  * declare`), declared from the worker. `cache declare` replaces the whole set, so every
  * declaration names all of them:
  * - each review still waiting or running: the merge base of its range, where it prepares Graph;

@@ -92,8 +92,8 @@ export interface SectionIdentity {
     readonly endLine: number;
   } | null;
   /**
-   * Not part of the key. The old path when Git reports the file as renamed, else null: so a later
-   * lane can show "moved" without guessing. Nothing here acts on it.
+   * Not part of the key. The old path when Git reports the file as renamed, else null: so a
+   * reader can show "moved" without guessing. Nothing here acts on it.
    */
   readonly renamedFrom: string | null;
 }

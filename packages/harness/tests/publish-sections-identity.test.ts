@@ -43,7 +43,7 @@ const withoutPacket = (keyed: Record<string, string>) =>
     Object.entries(keyed).filter(([key]) => !key.includes(":packet:")),
   );
 
-// Why: identity must not follow arrival order. The same review handed in with its units,
+// Identity must not follow arrival order. The same review handed in with its units,
 // sections, section keys and ranges in another order is the same review, byte for byte; batches
 // and comments handed in another order keep every ID, and only the manifest's order follows them.
 test("arrival order changes no unit, batch or event ID, and units and sections no manifest byte", async () => {
@@ -81,7 +81,7 @@ test("arrival order changes no unit, batch or event ID, and units and sections n
   );
 });
 
-// Why: two units of one file are different units, and no file is cut at today's 1,024 ranges.
+// Two units of one file are different units, and no file is cut at 1,024 ranges.
 test("two units of one file have their own IDs and titles, and a large file keeps every range", async () => {
   const { a, b, c } = threeBatches();
   const { read } = await publishIn([a, b, c]);

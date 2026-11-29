@@ -1,7 +1,6 @@
-// Why: a model step must be one run per key (record 0016). Each case says what it guards:
+// Why: a model step must be one run per key. Each case says what it guards:
 // 1. Two callers with one key, in two processes with their own store connections: exactly one
-//    enters `compute`; the other gets its stored output and never enters. The duplicate model call
-//    is the defect this module fixes.
+//    enters `compute`; the other gets its stored output and never enters.
 // 2. The holder fails: the waiter receives the recorded failure with its tag, and its next `begin`
 //    makes it the holder. A failure is shared, and a retry claims again.
 // 3. The holder's process dies without settling: a waiter takes over. When the first caller begins

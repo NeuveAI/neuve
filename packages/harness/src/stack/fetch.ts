@@ -70,13 +70,13 @@ import { STACK_EVENTS, type StackEvent } from "./telemetry.ts";
 import { TransportRefused, fetchBounded, fetchJson } from "./transport.ts";
 
 /**
- * The `stack.fetch` job's work (proposal SC1, SC3–SC7), run in a child process of the worker at
+ * The `stack.fetch` job's work, run in a child process of the worker at
  * nice 10, behind the heavy-work gate, in the scrubbed environment. It reads the pins of the asked
  * revisions from git objects, fetches every direct dependency's package contents it lacks (checked
- * against the lockfile's hash, extracted under SC7's rules into a read-only folder and a write-once
- * tree repository), then upstream trees for the most-used entries the default branch pins, within
- * the caps, the head-only budget and the holds of open cycles. Everything it could not do is a gap
- * recorded in `.git/neuve/stack.json`. Nothing fetched is ever run.
+ * against the lockfile's hash, extracted under the path rules (`paths.ts`) into a read-only folder
+ * and a write-once tree repository), then upstream trees for the most-used entries the default
+ * branch pins, within the caps, the head-only budget and the holds of open cycles. Everything it
+ * could not do is a gap recorded in `.git/neuve/stack.json`. Nothing fetched is ever run.
  */
 
 export type FetchReason = "setup" | "commit" | "review";
@@ -88,7 +88,7 @@ export interface FetchInput {
   readonly storeDirectory: string;
   /** The user-level stack store. */
   readonly storeRoot: string;
-  /** The user-level list of repositories (8.6), whose pins eviction reads. */
+  /** The user-level list of repositories, whose pins eviction reads. */
   readonly registryPath: string;
   readonly settings: ResolvedStackSettings;
   readonly reason: FetchReason;
@@ -133,7 +133,7 @@ export interface FetchReport {
   /** Trees without a current index; the handler enqueues `stack.index` for them. */
   readonly unindexed: ReadonlyArray<string>;
   readonly usage: ReturnType<typeof storeUsage>;
-  /** What happened, when: span events on the job's span in the worker (10.97, telemetry.ts). */
+  /** What happened, when: span events on the job's span in the worker (`telemetry.ts`). */
   readonly events: ReadonlyArray<StackEvent>;
 }
 
@@ -411,7 +411,7 @@ export const runStackFetch = async (
       ? STACK_LIMITS.packageBytes
       : Math.min(STACK_LIMITS.packageBytes, left.bytes);
     // The head-only budget charges every download attempt of an unvetted entry, whatever its
-    // outcome: one entry, and the bytes received (SC7). It is written before the download, so a
+    // outcome: one entry, and the bytes received. It is written before the download, so a
     // crash or a kill cannot leave an attempt uncharged.
     const charge = isVetted
       ? undefined
@@ -557,7 +557,7 @@ export const runStackFetch = async (
     }
   }
 
-  // Upstream trees: the most-used entries the default branch pins (SC3, SC5).
+  // Upstream trees: the most-used entries the default branch pins.
   const upstream: Array<string> = [];
   const rankAt = input.revisions[input.revisions.length - 1];
   if (rankAt !== undefined && !input.signal?.aborted && !remaining) {

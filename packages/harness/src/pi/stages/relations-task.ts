@@ -31,23 +31,22 @@ import type { StageServices } from "./services.ts";
 
 /**
  * The relations of the range's base and head commits (`relations-index.ts`), started as early as the
- * range is known, as work the review starts and no review step waits for (NEU-148 WP11). Its owner is
- * the review task: it creates this task in the commit that creates the front task, beside the leads,
+ * range is known, as work the review starts and no review step waits for. Its owner is the review
+ * task: it creates this task in the commit that creates the front task, beside the leads,
  * and only when the run's frozen configuration has the readings setting (`pi/stages/index.ts`).
  *
  * - **Keys.** Each side is `relationsComputation`'s one stored index per commit, engine and recipe
- *   (`relationsSpec`). This task is a subscriber like any other caller (record 0016): a consumer's
+ *   (`relationsSpec`). This task is a subscriber like any other caller: a consumer's
  *   `relationsRound` for the same commit, before, during or after this task's read, joins the one run
  *   or reads it stored, never a second one.
  * - **The commits.** Head is the manifest's `headOid`. The base is its `mergeBase`: the range's diff is
  *   taken against it (`diffTrees(repository, merge, headOid)` in `manifest.ts`), so a section's `old`
  *   ranges are lines of the merge base, and the slices join them to the base index.
- * - **The head index first.** The finders' first `uses` and `defs` wait for the head tree's index,
- *   which the leads task builds first and alone. This task subscribes to that same shared build
- *   (`indexOf`, the call the leads task makes, without its prefetch span or row) and starts its reads
- *   only once it has ended, ready or failed, so a cold read's engine is not started while that build
- *   runs. Without the leads task (some tests) this call starts the build; that build is the one the
- *   finders need anyway.
+ * - **The head index first.** The leads task builds the head tree's index first and alone. This
+ * task subscribes to that same shared build (`indexOf`, the call the leads task makes, without its
+ * prefetch span or row) and starts its reads only once it has ended, ready or failed, so a cold
+ * read's engine is not started while that build runs. Without the leads task (some tests) this call
+ * starts the build.
  * - **Nobody waits on it.** The engine runs in Graph's slot (`withGraphSlot`) at the class of a read
  *   no round waits on: this task never counts as waiting. A consumer's `relationsRound` that joins
  *   the read makes it waited on for the length of its own bounded wait (`relationsRound`'s count).
@@ -62,11 +61,11 @@ import type { StageServices } from "./services.ts";
  *   side not ended named with its wall time so far. A side already stored stays stored.
  * - **The cut-off.** At the review's cut-off the task stops its own work and completes as `cutoff`,
  *   whatever path the review took (a fallback Frame or Map included): its bound is its own input.
- *   The read in flight then, head or base, is not withdrawn (NEU-148 round 22): its subscription
+ *   The read in flight then, head or base, is not withdrawn: its subscription
  *   goes on detached, counted in flight so the worker stays up for it (`holdReadInFlight`), to its
  *   own bound (`CONTINUED_READ_BOUND_MS`), and stores its index for whoever asks next; the side is
  *   `continued`. No side not yet started is started. From the cut-off on the read is no review's:
- *   the review's packet and its stop no longer reach it, as they never reach a round's detached read.
+ *   the review's packet and its stop do not reach it, as they never reach a round's detached read.
  * - **The review is stopped.** pi aborts the review's owned work before the review itself, so this
  *   task's invocation is cancelled and its abort commits `stopped`. In this case and at the published
  *   packet, and for a read still running at a continuation's own bound, a read this task was the
@@ -76,11 +75,11 @@ import type { StageServices } from "./services.ts";
  *   read, an unreadable manifest) never fails or delays the review: the task completes with `failed`,
  *   with what was stored for the side that worked. Each side's end is written to the run log
  *   (`range.relations`) with its commit, key, outcome, wall time and records, never source text.
- * - **No task.** A review that started before this task existed, one with readings off, and one whose
+ * - **No task.** A review stored without this task, one with readings off, and one whose
  *   Precompute gave no manifest have none, and the task stores nothing for a side that failed: a
  *   consumer treats "no task, no stored output" as the normal missing case and reads its own gap.
  *
- * **The head gate** (NEU-148 round 20) is a second task of this kind, created in the same commit
+ * **The head gate** is a second task of this kind, created in the same commit
  * (`headGateOf`), that the readings wait on (`on: [gate]`, `allSettled`) so they decide with the head
  * relations when these come in time. It is the same work for the head side alone (`headGate` in its
  * input): it waits for the head tree's index as the reads do, then subscribes to the head's one run
@@ -104,15 +103,14 @@ export type RelationsInput = {
 
 /**
  * The readings' bound: the head gate ends at most this long after the review started, so a reading
- * waiting on it never waits longer. Decided by the coordinator for NEU-148 round 20, following the
- * readers lane's design and sizing (`reports/readers-19-lift-fires.md`, "The shape").
+ * waiting on it never waits longer.
  */
 export const HEAD_GATE_BOUND_MS = 180_000;
 
 /**
  * How long a read the review's cut-off left running may run in all, from its start, before its own
- * subscription is withdrawn (NEU-148 round 22). The longest head read measured is t3code's 468 s
- * (332 to 468 s, the gates lane); 600 s gives it about a quarter more. A read starts before the
+ * subscription is withdrawn. It is about a quarter more than the longest head read measured on a
+ * large repository (468 s). A read starts before the
  * cut-off (550 s into the default 10-minute run), so a continued read ends by about 1 150 s into
  * the run, well inside the 30-minute deadline of the review's job (`REVIEW_MARKER_MAX_MS`), the
  * longest a review's work may keep the worker. A read still running at this bound leaves nothing
@@ -124,7 +122,7 @@ export const CONTINUED_READ_BOUND_MS = 600_000;
 /**
  * The head gate's starter, for the review's port (`ReviewStagesPort.headGate`). Its cut-off is
  * absolute: the earlier of the review's cut-off and the review's start plus the bound. The start is
- * the run clock's (`RunContext.startedAt`, from the run's first attempt that started work, 10.26),
+ * the run clock's (`RunContext.startedAt`, from the run's first attempt that started work),
  * the one the review's own cut-off is measured from (`cutoffAt` in `pipeline.ts`), so a restart
  * never moves either; and it is fixed in the gate's input when the gate is created.
  */
@@ -232,7 +230,7 @@ const describe = (failure: unknown) =>
 /**
  * Behind the review's own steps in the same CPU budget, as the leads task runs its leads
  * (`leads-task.ts`, `behindTheReview`): nobody waits for these reads. Only the reads: the head
- * index's wait keeps the rank the finders' lookups build it at. The rank is the request's, taken
+ * index's wait keeps the rank the leads task builds it at. The rank is the request's, taken
  * when the engine asks for its grant, so a round that joins the read makes it waited on in Graph's
  * slot but leaves its CPU rank as it is.
  */
@@ -354,7 +352,7 @@ export const relationsWork = (
         record(side, { commit, key, outcome: "graph-unavailable", wallMs: 0 });
       return;
     }
-    // The head index's shared build, ready or failed: its outcome is the leads' and the finders'.
+    // The head index's shared build, ready or failed: its outcome is the leads task's.
     yield* Effect.exit(indexOf(ctx.repository, headTree, source));
     const graphDirectory = relationsGraphDirectory(ctx.location);
     for (const { side, commit, key } of progress.planned) {
@@ -434,7 +432,7 @@ export const relationsWork = (
     }
   }).pipe((work) => withCodeWork(ctx.location, false, work, cutoffAt(ctx)));
 
-/** The head gate's run-log rows say so; the reads' rows are as before. */
+/** The head gate's run-log rows say so; the reads' rows do not. */
 const gateRow = (headGate: boolean | undefined) =>
   headGate === true ? { headGate: true } : {};
 

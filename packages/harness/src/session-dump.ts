@@ -1,5 +1,5 @@
 /**
- * The session dump's public leaf (`@neuve/harness/session-dump`, NEU-54): what evaluation and the
+ * The session dump's public leaf (`@neuve/harness/session-dump`): what evaluation and the
  * CLI need to read a run's restricted capture from Records or a dataset folder, file it as a
  * restricted or portable dataset, and check what it says. It loads only the capture modules and
  * Records, never the harness's index, its model loop or credential discovery. Records readers and

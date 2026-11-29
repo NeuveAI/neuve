@@ -1,4 +1,4 @@
-// Why (11.17, 11.18): a ticket can change while the range stays the same, and a run that reused the
+// Why: a ticket can change while the range stays the same, and a run that reused the
 // cycle's snapshot would then judge checkpoints against text the ticket no longer holds, with every
 // check passing. These run the freshness check against a provider whose answers move between runs:
 // an unchanged ticket stays current without recomputing anything, a changed one is refreshed into a
@@ -255,7 +255,7 @@ test("a later run checks every pinned ticket: unchanged stays current, a change 
   ]);
 });
 
-// Why (the owner, 23 October 2026): whether a ticket's change matters can't be assumed from its
+// Why: whether a ticket's change matters can't be assumed from its
 // hash or its update time; a comment or a rephrasing needs no new work, a new acceptance item does.
 // The harness judges it in context. These pin what follows from each judgement: a change that
 // doesn't matter keeps the text the review stands on and reruns nothing, but is disclosed; one that

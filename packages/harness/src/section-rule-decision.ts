@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * What a rule decision is (decision 14.17), apart from the rules that make it: the reading plan
+ * What a rule decision is, apart from the rules that make it: the reading plan
  * reads this module only, so it loads no Graph, Git or Linguist code. `ruleDecisionsOf` in
  * `section-rules.ts` makes the decisions.
  */

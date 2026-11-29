@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PiUsage } from "./usage.ts";
 
 /**
- * The capture boundary of a pi run (10.148, NEU-54). pi's durable storage already keeps the
+ * The capture boundary of a pi run. pi's durable storage already keeps the
  * transcript: every entry with its model messages, each assistant message's usage and timestamp,
  * the offered tool definitions in `pi.system` entries, tasks with their outcomes, child
  * conversations with their owner edge, compaction entries, the usage ledger in `pi.usage` and the
@@ -113,7 +113,7 @@ export const RoutePricing = z.enum(["subscription", "metered"]);
 export type RoutePricing = z.infer<typeof RoutePricing>;
 
 /**
- * A scored run is measured; a reading run (reasoning summaries on request) never is (10.10). A
+ * A scored run is measured; a reading run (reasoning summaries on request) never is. A
  * coding run is the copied coding environment: never scored, never mixed into review metrics.
  */
 export const RunKind = z.enum(["scored", "reading", "coding"]);
@@ -122,7 +122,7 @@ export type RunKind = z.infer<typeof RunKind>;
 export const StageStatus = z.enum(["completed", "failed", "cutoff", "aborted"]);
 export type StageStatus = z.infer<typeof StageStatus>;
 
-/** Where a lead is handed on (10.145, 10.146), in pipeline order. */
+/** Where a lead is handed on, in pipeline order. */
 export const LeadHandoff = z.enum([
   "find",
   "verify",
@@ -136,7 +136,7 @@ export type LeadHandoff = z.infer<typeof LeadHandoff>;
 
 /**
  * A lead's fate at one hand-off. `handed-on` and `attached` (to a unit) keep it moving; the others
- * end its path. `below-cut` keeps its rank for the agent reader and evals (10.146).
+ * end its path. `below-cut` keeps its rank for the agent reader and evals.
  */
 export const LeadFate = z.enum([
   "handed-on",

@@ -1,9 +1,9 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
-// Why (NEU-148, round 17): a review whose head differs from an earlier one only by a submodule
-// pointer re-read unchanged sections, because they shared a reading group with the pointer and a
-// group's readings are keyed by its whole reading text. These hold, in a real Git repository with
-// real gitlink entries, that the pointer is read alone and every other group keeps its key; and
-// that a changed neighbour in the same group still makes its unchanged sections be read again.
+// A group's readings are keyed by its whole reading text, so a submodule pointer sharing a group
+// with unchanged sections would re-read them when only the pointer moved. These hold, in a real Git
+// repository with real gitlink entries, that the pointer is read alone and every other group keeps
+// its key; and that a changed neighbour in the same group still makes its unchanged sections be
+// read again.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -167,8 +167,8 @@ const shapeOf = (plan: ReadingPlan) =>
     paths: group.paths,
   }));
 
-// Reason: a pointer-only change must not re-read unchanged code; and carrying a reading is safe
-// only because its whole reading text decides reuse, so a changed neighbour still reads again.
+// A pointer-only change does not re-read unchanged code; and carrying a reading is safe only
+// because its whole reading text decides reuse, so a changed neighbour still reads again.
 test.skipIf(graph.skip)(
   "a submodule pointer is read in a group of its own: heads that differ only by the pointer give every other group the same members and Assess key, and a changed neighbour still reads its group again",
   async () => {

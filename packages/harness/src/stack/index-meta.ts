@@ -27,7 +27,7 @@ const previousRecipes = new Set([
   "f48ea78fea37c65eea4b83cbdaff1184",
   "51cc36c5599cf79b3448830206c19358",
   "a9d09dccaf9188a1c524c73e04c31f1b",
-  // Round 18's source-bound v2 index, captured by the same fixture generator.
+  // The source-bound v2 index, captured by the same fixture generator.
   "5dd388c2a679812f64d0b677be1f49a4",
 ]);
 

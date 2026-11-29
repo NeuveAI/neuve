@@ -1,4 +1,4 @@
-// Why: the store's one Graph cache is bounded (10.115) and keeps only what is declared or recently
+// Why: the store's one Graph cache is bounded and keeps only what is declared or recently
 // used, and `cache declare` replaces the whole declared set, so the worker's declaration must name
 // every base still needed (the merge base of each review waiting, delayed or running, each active
 // branch's merge base, the first parent of each commit preparation pending or ended today) and none

@@ -111,9 +111,9 @@ export class RunContext extends Context.Service<
     readonly cycleId: string;
     readonly config: PipelineConfig;
     readonly log: RunLog;
-    /** When the run began, from its first attempt that started work (10.26): the cut-off is measured from it. */
+    /** When the run began, from its first attempt that started work: the cut-off is measured from it. */
     readonly startedAt: number;
-    /** One per review cycle (8.16, proposal §3.7). */
+    /** One per review cycle. */
     readonly reconciliationId: string;
     /** The worker's Records services. */
     readonly records: Context.Context<
@@ -223,8 +223,8 @@ export const recordStageStart = (
   );
 
 /**
- * Records a finished stage in Records (10.32): the gaps its agent disclosed in the run log, a gap
- * for a stage the 9:45 cut-off stopped or never started (10.42), then its `stage.completed@1`. Keys
+ * Records a finished stage in Records: the gaps its agent disclosed in the run log, a gap
+ * for a stage the 9:45 cut-off stopped or never started, then its `stage.completed@1`. Keys
  * are the run, the agent and the gap's position among the agent's gaps, so a replay records nothing
  * twice. The run log keeps its own stage record for telemetry.
  */
@@ -320,7 +320,7 @@ Bad vents:
 - "Error." (says nothing about what happened)
 - "Done with the first file." (a progress report, not a difficulty)`;
 
-/** The `vent` tool for one stage's agents (2.15, 8.8, 8.16): one vent per actor and cycle ID. */
+/** The `vent` tool for one stage's agents: one vent per actor and cycle ID. */
 export const ventTool = (
   ctx: RunContext["Service"],
   stage: Stage,
@@ -366,7 +366,7 @@ export const ventTool = (
   });
 
 /**
- * Precompute's output (proposal §5, slice H5): references to the range manifest and the cycle's
+ * Precompute's output: references to the range manifest and the cycle's
  * scope snapshot, which are computations of their own, and the changed files the stub stages use.
  */
 export const PrecomputeOutput = z.strictObject({
@@ -455,7 +455,7 @@ const precomputeWithScope = (
     Effect.gen(function* () {
       forgetDegradedIndexes();
       const store = yield* Computations.ComputationStore;
-      // Where the stage's time goes: its sub-steps are spans under its own (10.97).
+      // Where the stage's time goes: its sub-steps are spans under its own.
       const result = yield* store
         .run(
           spec,
@@ -469,7 +469,7 @@ const precomputeWithScope = (
                   settings,
                   captureOutlineSource(),
                 ),
-                // A snapshot that cannot be fetched at all is a disclosed gap, never a stop (1.8, 10.54).
+                // A snapshot that cannot be fetched at all is a disclosed gap, never a stop.
                 step(
                   "harness.precompute.scope",
                   Effect.result(
@@ -636,7 +636,7 @@ export const guard = <E, R>(
   holdable = true,
   /**
    * True for code that only composes stored outputs (fill and Link): it costs no
-   * model call, so it runs after the cut-off too and Publish has what completed (10.42).
+   * model call, so it runs after the cut-off too and Publish has what completed.
    */
   afterCutoff = false,
 ) =>
@@ -795,7 +795,7 @@ export const storedBytes = (ctx: RunContext["Service"], key: string) =>
     }),
   );
 
-/** Reads a stored stage output back, unwrapping the incumbent agent envelope once. */
+/** Reads a stored stage output back, unwrapping an agent envelope once. */
 export const storedOutput = <O>(
   ctx: RunContext["Service"],
   key: string,
@@ -808,11 +808,11 @@ export const storedOutput = <O>(
     return readData(schema, "output" in value ? value.output : value);
   });
 
-/** An agent context's estimated and measured context, as the receipt compares them (UN9, 10.35). */
+/** An agent context's estimated and measured context, as the receipt compares them. */
 export interface ContextFigures {
   /** The stage's own estimate of what the first call sends, from the plan (diff load and inputs). */
   readonly planned?: Readonly<Record<string, number>> | undefined;
-  /** UN9's bytes ÷ 3 × 1.3 over the first call's system, task and tools. */
+  /** The estimate: bytes ÷ 3 × 1.3 over the first call's system, task and tools. */
   readonly estimated?: number | undefined;
   /** The provider's free count of the same request, or null when counting failed. */
   readonly counted?: number | null | undefined;
@@ -874,17 +874,17 @@ export interface RangeView {
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly commits: ReadonlyArray<CommitText>;
   readonly byPath: ReadonlyMap<string, ReadonlyArray<string>>;
-  /** The stack tools' store and the cycle's frozen stack state: only while they are on (11.15). */
+  /** The stack tools' store and the cycle's frozen stack state: only while they are on. */
   readonly stack?: StackRun | undefined;
   /**
-   * The key of the snapshot this run refreshed because an external source changed (11.18): an
+   * The key of the snapshot this run refreshed because an external source changed: an
    * input of Frame only then, so it and what follows rerun while other runs keep their keys.
    */
   readonly scopeRefresh?: string | undefined;
-  /** The run's pins of the snapshot's external sources, with what its check found (11.17, 11.18). */
+  /** The run's pins of the snapshot's external sources, with what its check found. */
   readonly pins?: ReadonlyArray<SourcePin> | undefined;
   /**
-   * The run's proof currency check against its head (11.10, 11.18), shared by every batch so each
+   * The run's proof currency check against its head, shared by every batch so each
    * record's commit is diffed once per run.
    */
   readonly currency?: ReturnType<typeof Proofs.currencyChecker> | undefined;
@@ -916,7 +916,7 @@ export const lookupContext = (
 const fmt = (value: number | null | undefined) =>
   value === null || value === undefined ? "-" : value.toLocaleString("en");
 
-/** The receipt's note on an agent's context: estimated against measured (UN9, 10.35). */
+/** The receipt's note on an agent's context: estimated against measured. */
 export const contextNote = (context: ContextFigures | undefined) =>
   context === undefined
     ? ""
@@ -928,7 +928,7 @@ export const ScopeChangeStored = z.strictObject({
 });
 export type ScopeChangeStored = z.infer<typeof ScopeChangeStored>;
 
-/** Publish (H8): always runs, after the cut-off too, on everything that completed (10.42, PU2). */
+/** Publish: always runs, after the cut-off too, on everything that completed. */
 export const publishStage = (
   ctx: RunContext["Service"],
   inputs: {

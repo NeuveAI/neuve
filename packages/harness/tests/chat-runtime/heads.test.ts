@@ -33,7 +33,7 @@ test("native heads reopen from disk with their conversation owner, so a worker r
   }
 });
 
-test("ruling 25(b) persists a failed first turn as requiring fresh replay", async () => {
+test("a failed first turn persists as requiring fresh replay", async () => {
   const directory = await mkdtemp(
     join(tmpdir(), "chat-runtime-partial-heads-"),
   );

@@ -86,7 +86,8 @@ interface CommonSources {
    * Scope and tests (`ReadingsConfig.scopeAndTests`): an Assess reading's legend says what a shown
    * test proves; a Lane review reading marks each file no done-when row covers and lists the
    * change's files read separately (`OTHER_FILES`). Absent or false: the reading is byte for byte
-   * as before. Only the two readings' own steps pass it; a claim check never does.
+   * the one with the setting off. Only the two readings' own steps pass it; a claim check never
+   * does.
    */
   readonly scopeAndTests?: boolean | undefined;
 }
@@ -200,7 +201,7 @@ const legendOf = (
 };
 
 /**
- * The legend's lines on caller and test rows (NEU-148 WP6, round 9): what such a row is, then one
+ * The legend's lines on caller and test rows: what such a row is, then one
  * clause for each kind of place the reading shows, then for a test row what a test naming the code
  * does not prove, then for a caller row from a file whose test status is undecided what its mark
  * means. Each is shown only when the reading shows what it names.

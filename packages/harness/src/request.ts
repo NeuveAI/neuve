@@ -81,7 +81,7 @@ import {
 } from "@neuve/runtime";
 
 /**
- * A review request as `neuve review <range>` makes it (10.13, proposal §1): the range resolved to
+ * A review request as `neuve review <range>` makes it: the range resolved to
  * OIDs, the configuration and route frozen, the run key computed, the cycle joined or opened, and
  * the generation that keeps a request after a failed run from joining the failed job.
  */
@@ -141,7 +141,7 @@ export const resolveNamedRoute = (
   });
 
 /**
- * Claude Opus on a Claude subscription account, through Claude Code (12.59), at the settings'
+ * Claude Opus on a Claude subscription account, through Claude Code, at the settings'
  * effort and per-kind step efforts: what `--route <account>` and `review.route: "claude"` freeze.
  */
 export const claudeRoute = (
@@ -179,7 +179,7 @@ const builtInClaude = (() => {
 
 /**
  * The route the user's settings name (`review.route`), else the Anthropic route, at the settings'
- * effort: what `neuve review` freezes when no `--route` is given (10.85). `claude` is the built-in
+ * effort: what `neuve review` freezes when no `--route` is given. `claude` is the built-in
  * account's Claude route, built from the static default with no account-store read, so it is the
  * route `--route claude` resolves to. The web app passes it to `requestReview`, so a request from
  * the desk freezes the same route, configuration and run key as one from the CLI.
@@ -228,7 +228,7 @@ export const parseRange = (text: string) => {
 };
 
 /**
- * Who asks for a review. The request never resolves its caller (ST1): the CLI resolves the agent
+ * Who asks for a review. The request never resolves its caller: the CLI resolves the agent
  * session it runs in and falls back to the human git names; the web app always passes the human git
  * names (ID1).
  */
@@ -245,7 +245,7 @@ export type Requester =
       readonly actorId: string;
       readonly sessionId?: string | undefined;
     }
-  /** A person, registered as a human actor by the request (10.5). */
+  /** A person, registered as a human actor by the request. */
   | {
       readonly _tag: "Human";
       readonly email: string;
@@ -323,13 +323,13 @@ export type ReviewOptions = {
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
   readonly scopeIntegrations?: Integrations | undefined;
-  /** Who asks; the caller resolves it (ST1). */
+  /** Who asks; the caller resolves it. */
   readonly requester: Requester;
   readonly stub?: StubSettings | undefined;
-  /** The route the run is frozen with (10.85); the Anthropic route when absent. */
+  /** The route the run is frozen with; the Anthropic route when absent. */
   readonly route?: RouteConfig | undefined;
   /**
-   * The search tools and leads retriever the run is frozen with (10.89); from the user's settings
+   * The search tools and leads retriever the run is frozen with; from the user's settings
    * (`search`) when absent, and BM25 only when those name none.
    */
   readonly search?:
@@ -340,7 +340,7 @@ export type ReviewOptions = {
     | undefined;
   /**
    * The leads retriever this review asks for over the settings' choice (`neuve review --leads`):
-   * keyword leads, or hybrid leads read stored (10.119). Ignored when `search` is given.
+   * keyword leads, or hybrid leads read stored. Ignored when `search` is given.
    */
   readonly leads?: LeadsChoice | undefined;
   /** The stack tools the run is frozen with; from the user's settings (`stack.tools`) when absent. */
@@ -390,7 +390,7 @@ export const prepareReviewConfig = (
           ({ search: tools, leads }) => ({ tools, leads }),
         );
       }));
-    // The stack tools (11.15, ST2): frozen into the config only when the user's settings turn them
+    // The stack tools: frozen into the config only when the user's settings turn them
     // on, so a run with them off keeps its key.
     const stack =
       "stack" in options
@@ -403,7 +403,7 @@ export const prepareReviewConfig = (
       "deadline" in options
         ? options.deadline
         : reviewDeadline(yield* Effect.sync(() => readSettings()));
-    // Responsibility sections (10.109): frozen unless the user's settings turn them off, so a run
+    // Responsibility sections: frozen unless the user's settings turn them off, so a run
     // with them off keeps its key.
     const sections =
       "sections" in options
@@ -413,7 +413,7 @@ export const prepareReviewConfig = (
               yield* Effect.sync(() => readSettings()),
             ),
           );
-    // The section readings (NEU-148): frozen unless the user's settings turn them off.
+    // The section readings: frozen unless the user's settings turn them off.
     const readings =
       "readings" in options
         ? options.readings
@@ -814,9 +814,9 @@ export const requestReview = (options: ReviewOptions) =>
                 : undefined,
             );
         // Otherwise every ended job of this key (failed, or completed with gaps after a timeout)
-        // is an earlier generation, and the request starts or joins the next one (10.42). A newer
+        // is an earlier generation, and the request starts or joins the next one. A newer
         // build's job of the key (`review.run@2`) counts too, so a request after its run ended
-        // starts the next generation instead of joining the ended job (8.19).
+        // starts the next generation instead of joining the ended job.
         const ended = yield* JobQueue.endedWithPrefix(prefix);
         const generation = complete?.generation ?? ended;
         const selections =

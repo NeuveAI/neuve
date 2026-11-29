@@ -55,8 +55,8 @@ export const fetchModelCatalogue = (
 
 /**
  * The route check before a run (preflight): a usable token and the model in the account's catalogue
- * (`GET /v1/models`). It spends no plan usage; there is no free token count on this route, so UN9's
- * estimates stand.
+ * (`GET /v1/models`). It spends no plan usage; there is no free token count on this route, so the
+ * estimated counts stand.
  */
 export const checkRoute = (
   route: OpenAiRouteConfig,

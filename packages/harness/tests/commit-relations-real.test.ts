@@ -172,7 +172,7 @@ const fixture = () => {
 
 const READINGS_ON = { version: 1, review: { sectionReadings: "probe" } };
 
-// Why: the coordinator's test. A review's readings decide in their first seconds whether relations
+// Why: a review's readings decide in their first seconds whether relations
 // are stored; prepared at commit time, a review started after finds both sides stored, starts no
 // engine and makes no clone.
 test.skipIf(graphPrerequisite.skip)(
@@ -223,7 +223,7 @@ test.skipIf(graphPrerequisite.skip)(
     expect(existsSync(join(graphDirectory, "clones"))).toBe(false);
     if (isRelationsGap(round.head)) throw new Error("no head");
     expect(round.head.coverage.commit).toBe(s.head);
-    // Measured for the report: one stored index of this fixture.
+    // The size of one stored index of this fixture.
     console.info(
       JSON.stringify({
         fixtureIndexBytes: new TextEncoder().encode(JSON.stringify(round.head))

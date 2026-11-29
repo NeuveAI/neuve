@@ -64,7 +64,7 @@ const openCycle = (cycleId: string, chat: number, head = range.headOid) =>
     },
   ]);
 
-// Why: another configuration of the same range cuts a file differently. Its unit is related to
+// Another configuration of the same range cuts a file differently. Its unit is related to
 // the earlier units it overlaps, as changed, and an old unit link resolves to its successor.
 test("a regroup in the same cycle names the earlier units as changed, and they resolve", async () => {
   const store = scratch();
@@ -131,7 +131,7 @@ test("a regroup in the same cycle names the earlier units as changed, and they r
   expect(after.unmatched).toEqual([]);
 });
 
-// Why: across commits, an untouched section keeps its key, so its unit is `unchanged`; a touched
+// Across commits, an untouched section keeps its key, so its unit is `unchanged`; a touched
 // symbol is `changed`; a reverted file's earlier unit is listed, so its human work stays reachable.
 test("a later cycle of the same review says unchanged, changed and unmatched", async () => {
   const store = scratch();
@@ -206,7 +206,7 @@ test("a later cycle of the same review says unchanged, changed and unmatched", a
   expect(result.later.unmatched).toEqual([eb.unitId]);
 });
 
-// Why: an older-shape review of the same cycle has units with ranges only; they match by
+// An older-shape review of the same cycle has units with ranges only; they match by
 // overlapping lines, and the new review supersedes it only when it ends.
 test("an older-shape earlier packet in the same cycle matches by overlapping lines", async () => {
   const store = scratch();
@@ -343,7 +343,7 @@ const openPlainCycle = (cycleId: string, head: string) =>
     },
   ]);
 
-// Why: with no review origin, "the same review" is the newest earlier cycle on the same base whose
+// With no review origin, "the same review" is the newest earlier cycle on the same base whose
 // head is an ancestor of this head; a cycle whose head is unrelated finds none.
 test("with no origin, an earlier cycle counts only when its head is an ancestor", async () => {
   const git = repository();

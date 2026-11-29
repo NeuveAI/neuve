@@ -82,7 +82,7 @@ export const ChangeMap = z.strictObject({
       text: z.string(),
     }),
   ),
-  /** 9.27's review lines after Understand's judgement, and the files it moved. */
+  /** The review lines after Understand's judgement, and the files it moved. */
   reviewLines: z.strictObject({
     before: z.int().min(0),
     after: z.int().min(0),
@@ -112,8 +112,6 @@ export const ChangeMap = z.strictObject({
 });
 export type ChangeMap = z.infer<typeof ChangeMap>;
 
-// 2: the manifest's excluded line also names files Linguist's lists mark (decision 14.18), and
-// `excluded[].reason` gains `linguist-generated` and `linguist-vendored`.
 export const MAP_PROMPT_VERSION = 2;
 export const MAP_MANIFEST_TOKENS = 30_000;
 export const MAP_MAX_ENTRIES = 1_000;
@@ -253,7 +251,7 @@ export const MAP_LOCKFILES = [
 const lockfiles = new Set(MAP_LOCKFILES);
 /**
  * The suggestion that decides a file's exclusion, in precedence: a generated declaration of the
- * repository's own (no `standard`), then one of Linguist's lists (decision 14.18), generated before
+ * repository's own (no `standard`), then one of Linguist's lists, generated before
  * vendored; undefined when none.
  */
 const decidingSuggestion = (
@@ -273,7 +271,7 @@ const decidingSuggestion = (
  * lockfile of the ecosystems Neuve knows (by its name); a file the repository declares generated;
  * a file GitHub Linguist's generated, then vendored, list marks (the `linguist` reader's
  * suggestions, which carry `standard`). The one rule Map's manifest, the finders' checks and their
- * opening apply (find.ts, initial-context.ts). A mark never approves the file: it is not read by a
+ * opening apply. A mark never approves the file: it is not read by a
  * model and is disclosed with what fired (`buildMapManifest`'s `by`).
  */
 export const mapExclusion = (

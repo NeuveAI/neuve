@@ -1,4 +1,4 @@
-// Why: the native worker must keep the original capture while refusing its uncertified export.
+// The native worker must keep the original capture while refusing its uncertified export.
 import { captureAuthority } from "../capture/fixture.ts";
 import { stopStoreWorker } from "../../../../records-core/tests/worker-process.ts";
 import { storeLocationIn } from "@neuve/records-core";

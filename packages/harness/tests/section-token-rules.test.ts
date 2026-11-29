@@ -42,7 +42,7 @@ import { diff, oidOf } from "./section-fixtures.ts";
 
 const encoder = new TextEncoder();
 
-// --- Tokens records built from text ------------------------------------------------------------
+// Tokens records built from text.
 
 const IDENTIFIER = 1;
 const COMMENT = 2;
@@ -249,7 +249,7 @@ const directives =
       ? { flags: piece.flags | DIRECTIVE }
       : {};
 
-// --- Sections and rules --------------------------------------------------------------------------
+// Sections and rules.
 
 interface Change {
   readonly path: string;
@@ -405,7 +405,7 @@ const one = (before: string, after: string, path = "src/a.ts") => [
   { path, before, after },
 ];
 
-// --- whitespace-only ----------------------------------------------------------------------------
+// whitespace-only.
 
 /** Flags comments as the engine does in these cases: by what they say, or by where they sit. */
 const engineFlags =
@@ -423,8 +423,8 @@ const engineFlags =
   };
 
 /**
- * The graph lane's layout reference (`logs/sections/census-1-reference/layout-cases.jsonl`, column
- * `changesWithGaps`), every case the test's record builder can express. `holds` names the rule that
+ * The graph lane's layout reference (`fixtures/layout-cases.jsonl`, column `changesWithGaps`),
+ * every case the test's record builder can express. `holds` names the rule that
  * must hold where the case is no change.
  */
 const LAYOUT_CASES: ReadonlyArray<{
@@ -581,7 +581,7 @@ const LAYOUT_CASES: ReadonlyArray<{
     head: "const s = a + // why\n  b;\n",
     holds: null,
   },
-  // The graph reviewer's counterexamples: equal leaves on both sides, a change all the same.
+  // Counterexamples: equal leaves on both sides, a change all the same.
   {
     name: "go-generate-indented",
     path: "a.go",
@@ -1031,7 +1031,7 @@ test("contents not read are not evaluated", () => {
   ]);
 });
 
-// --- comment-only -------------------------------------------------------------------------------
+// comment-only.
 
 test("a comment added inside a function holds as comment-only and is counted", () => {
   const rules = rulesOf(
@@ -1178,7 +1178,7 @@ test("a directive is a comment a tool obeys: flagged on one side only is not eva
   });
 });
 
-// --- imports-only -------------------------------------------------------------------------------
+// imports-only.
 
 const answers = (
   table: Readonly<Record<string, ImportTargetAnswer>>,
@@ -1390,7 +1390,7 @@ test("a leaf of line feeds only on an import row is layout; a leaf of spaces onl
 });
 
 test("imports-only is not evaluated where a binding does not fit its file: a name holding whitespace, or a spelled local name that is no identifier of the file", () => {
-  // Why: a binding cut from raw text (the engine once gave \`"os "\` for \`import os . path\`) or
+  // Why: a binding cut from raw text (such as \`"os "\` for \`import os . path\`) or
   // naming what the file never spells cannot be compared with the file's identifiers, so a
   // removed, still-used name could read as unused. An inferred local (Go, no alias) is not spelled
   // and already keeps the rule from deciding, so it is no misfit.
@@ -2056,7 +2056,7 @@ test("imports-only gives nothing where a changed row holds a token outside every
   expect(outcomes(rules, "imports-only")).toEqual([]);
 });
 
-// --- deletion-only ------------------------------------------------------------------------------
+// deletion-only.
 
 const symbolOf = (
   name: string,
@@ -2332,7 +2332,7 @@ test("deletion-only is not evaluated where the base read is a gap, or no slice w
   ).toEqual([["not-evaluated", "relations-not-read"]]);
 });
 
-// --- Pattern families ---------------------------------------------------------------------------
+// Pattern families.
 
 /** A line of exactly `count` leaves, identifiers named from `stem`, and `tail` leaves added. */
 const line = (count: number, stem: string, tail = "") => {
@@ -2485,13 +2485,12 @@ test("a section with an error leaf, or with tokens unavailable, takes no part in
   ).toEqual([]);
 });
 
-// --- Nothing new without tokens or relations ----------------------------------------------------
+// Nothing new without tokens or relations.
 
 test("with no tokens and no relations the judgements are those the existing rules' tests expect", () => {
-  // Why: this round must not change what is stored. The expectations are the existing tests' own
-  // (\`section-rules.test.ts\`): a lockfile holds \`generated\` by Linguist's standard rule
-  // \`bun_lock?\`, and a plain TypeScript file with nothing declared gets no judgement. Contents given
-  // without tokens or relations change nothing.
+  // Contents given without tokens or relations change nothing stored. The expectations are the
+  // existing tests' own (`section-rules.test.ts`): a lockfile holds `generated` by Linguist's
+  // standard rule `bun_lock?`, and a plain TypeScript file with nothing declared gets no judgement.
   const lockBefore = '{\n  "lockfileVersion": 1,\n  "a": 1\n}\n';
   const lockAfter = '{\n  "lockfileVersion": 1,\n  "a": 2\n}\n';
   const changes = [

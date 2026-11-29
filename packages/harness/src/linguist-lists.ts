@@ -20,7 +20,7 @@ import {
 
 /**
  * Where GitHub Linguist's two lists, generated and vendored, stand for a file with the repository's
- * own word on them (decision 14.18): the one decision the `generated` rule (`section-rules.ts`) and
+ * own word on them: the one decision the `generated` rule (`section-rules.ts`) and
  * the declarations' `linguist` reader (`declarations.ts`) both make, so the map's exclusion and the
  * rule's judgement never disagree on whether a file is marked. It holds the attribute values as
  * `git check-attr` prints them and how Linguist reads them, the isolated read of a revision's
@@ -98,7 +98,7 @@ export const attributeText = (value: AttributeValue) =>
 export type ListName = "generated" | "vendored";
 
 /**
- * Well-known control files (the owner's ruling of 13 November 2026, amending 14.18): Linguist's
+ * Well-known control files: Linguist's
  * lists never exclude these, whatever rule or pattern marks them. Only files whose place a tool's
  * own documented convention fixes for every repository are listed: never a path particular to
  * one repository, and never a rule that guesses from a folder name (`extern`, `third-party/`,
@@ -395,7 +395,6 @@ export const readLinguistMarks = (
     return found;
   });
 
-// ---------------------------------------------------------------------------------------------
 // The isolated attribute read.
 
 export const ATTRIBUTES = [

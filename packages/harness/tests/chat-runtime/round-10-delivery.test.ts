@@ -175,7 +175,7 @@ test("Stop during an acknowledged-in-flight start must not silently duplicate se
     armed = false;
     run.fake.frames.push({ text: "next answer" });
     expect((await run.submit("next input")).status).toBe("done");
-    // Ruling 25(b) discards the uncertain old session; its input occurs once in the fresh conversation.
+    // The uncertain old session is discarded; its input occurs once in the fresh conversation.
     expect(run.fake.opened.at(-1)?.start).toEqual({ kind: "new" });
     expect(run.fake.requests.at(-1)?.input).toEqual([
       { type: "text", text: "already sent input" },

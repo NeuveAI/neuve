@@ -99,7 +99,7 @@ export type OutlineBatch = Readonly<{
   tokensUnsupported: boolean;
 }>;
 
-/** What a read asks Graph for beyond the outline. Without `tokens`, a read is what it was before. */
+/** What a read asks Graph for beyond the outline. Without `tokens`, a read is the outline alone. */
 export type OutlineReadOptions = Readonly<{
   /** Also read each file's syntax leaves and import bindings (`readGraphSymbols({ tokens: true })`). */
   tokens?: boolean;
@@ -226,7 +226,7 @@ export const outlineReadKey = (
 
 /**
  * Published bytes per source byte, measured on this repository's head tree (4,356 text files,
- * 177 MB, 13 November). Without tokens: the 99th-percentile file 9.0, the densest 18.5, the median
+ * 177 MB). Without tokens: the 99th-percentile file 9.0, the densest 18.5, the median
  * 2.4, the tree as a whole 0.57. With tokens: 28.1, 36.0, 3.1 and 2.5. The estimate takes every
  * file at the 99th percentile, rounded up, and a part's estimate stays within half the publication
  * limit: a part that dense all through publishes at most half the limit, and one made wholly of
@@ -250,9 +250,8 @@ const expected = (file: OutlineFile, tokens: boolean) =>
  * says so, with a chance in proportion to its estimate (one cut per half bound on average), and a
  * part that would pass its bound ends before the file that would pass it. The same files give the
  * same parts, and two reads that hold a common run of files mostly cut it at the same files, so
- * they share those parts' work even when their reads differ elsewhere (on this repository's head
- * tree, 29 of blob structure's 43 parts are the index builder's). A read that names a path twice
- * stays one part, as it was: Graph refuses it whole.
+ * they share those parts' work even when their reads differ elsewhere. A read that names a path
+ * twice stays one part: Graph refuses it whole.
  */
 export const outlineParts = <F extends OutlineFile>(
   files: readonly F[],
@@ -483,7 +482,7 @@ const readOutlinePart = async (
 /**
  * Runs the parts at most `concurrency` at a time, in order. The first failure, or the caller's
  * cancellation, stops the parts not yet started and unsubscribes from those in flight; a part
- * another caller also waits on keeps running for it (record 0016).
+ * another caller also waits on keeps running for it.
  */
 const readPartsAtMost = async <P, A>(
   parts: ReadonlyArray<P>,

@@ -1,8 +1,8 @@
-// Why (round 2f): the readings now write each distinct judgement once, as a class (Assess) or a list
-// of sections by verdict (Lane review), and code writes the plan's own facts (size, declared kind,
-// removal) into the stored judgement. The encoding must not change any decision, a section left out
-// must never be judged by default, a stray number must judge nothing, the answer's rows part must
-// stay small, and moving evidence from the model to code must not let a level through with none.
+// The readings write each distinct judgement once, as a class (Assess) or a list of sections by
+// verdict (Lane review), and code writes the plan's own facts (size, declared kind, removal) into
+// the stored judgement. The encoding must not change any decision, a section left out is never
+// judged by default, a stray number judges nothing, the answer's rows part stays small, and moving
+// evidence from the model to code never lets a level through with none.
 import { expect, test } from "bun:test";
 import { recordedLane } from "../src/lane-rule.ts";
 import {
@@ -82,8 +82,8 @@ const decisionOf = (
     review: { judged: true, judgement: { verdict } },
   });
 
-// Reason: the encoding must not change any decision.
-test("equivalence: the class form expands to exactly what round 2e's code made of the row form, and decides the same", () => {
+// The encoding changes no decision.
+test("equivalence: the class form expands to exactly what the row form expands to, and decides the same", () => {
   const classForm = {
     ...SHARED_TABLES,
     classes: toClasses(ROW_FORM_ASSESS.sections),
@@ -92,8 +92,7 @@ test("equivalence: the class form expands to exactly what round 2e's code made o
   expect(classForm.classes.map((c) => c.S)).toEqual([[0, 2], [1], [3]]);
   expect(assessIssues(classForm, four)).toEqual([]);
   const assessed = assessExpand(classForm, four);
-  // Round 2e's judgements, with the one field this round adds: code's factors, none here (the
-  // index has no plan facts).
+  // The row form's judgements, with code's factors added: none here (the index has no plan facts).
   const golden = ROW_FORM_EXPANDED.assess.map((entry) => ({
     ...entry,
     judgement: {
@@ -110,8 +109,8 @@ test("equivalence: the class form expands to exactly what round 2e's code made o
   expect(listForm.sections).toEqual({ a: [1, 2], r: [0], u: [3] });
   expect(laneReviewIssues(listForm, four)).toEqual([]);
   const reviewed = laneReviewExpand(listForm, four);
-  // Round 2e's judgements, with the fields the readers' round 30 adds: each row's reading, empty for
-  // an answer that gave none, and the number of proof records the reading listed for the file.
+  // The row form's judgements, with each row's reading (empty for an answer that gave none) and the
+  // number of proof records the reading listed for the file.
   const goldenReview = ROW_FORM_EXPANDED.review.map((entry) => ({
     ...entry,
     judgement: {
@@ -213,7 +212,7 @@ const reviewOf = (
   unsure: [],
 });
 
-// Reason: an omitted section must never be approved by omission.
+// An omitted section is never approved by omission.
 test("a section in no class, and one in two, are reported, sent back, and then not judged: never judged by default", () => {
   const { plan, assess, review, numbers, files, keys } = build();
   expect(numbers.length).toBeGreaterThan(3);
@@ -271,7 +270,7 @@ test("a section in no class, and one in two, are reported, sent back, and then n
   ).toEqual(numbers.map((s) => (s === 2 || s === 3 ? "failed" : "approve")));
 });
 
-// Reason: a stray index must not land a judgement on another section.
+// A stray index lands no judgement on another section.
 test("an index that is not a section of the reading is reported and judges nothing", () => {
   const { plan, assess, review, numbers, files, assessIndex, reviewIndex } =
     build();
@@ -333,7 +332,7 @@ test("an index that is not a section of the reading is reported and judges nothi
   expect(review.spec.check!(reviewStray).length).toBe(2);
 });
 
-// Reason: the round exists to cut this number; a later change must not grow it unnoticed.
+// A later change must not grow this number unnoticed.
 test("size: for a 27-section reading in two classes, the rows part stays under its derived bound", () => {
   const numbers = Array.from({ length: 27 }, (_, at) => at + 1);
   const odd = [5, 17];
@@ -365,7 +364,7 @@ test("size: for a 27-section reading in two classes, the rows part stays under i
   const written = JSON.stringify(classes).length;
   expect(written).toBeLessThanOrEqual(BOUND);
   expect(BOUND / 4 / numbers.length).toBeLessThan(2.1);
-  // The same judgements in round 2e's row form, for comparison: about 16.7 tokens per section.
+  // The same judgements in the row form, for comparison: about 16.7 tokens per section.
   const rows = numbers.map((s) => {
     const { S: _S, ...judgement } = odd.includes(s) ? classes[1]! : classes[0]!;
     return { s, ...judgement };
@@ -395,9 +394,7 @@ test("size: for a 27-section reading in two classes, the rows part stays under i
   ).toBeLessThanOrEqual(92);
 });
 
-// Reason (round 2h): the round exists to cut the whole Assess answer, not only its classes (probe run
-// 3: about 5,230 characters a reading, 44% of it one `added` impact line per section, and tables
-// filled to their caps); a later change must not grow it unnoticed.
+// A later change must not grow the whole Assess answer unnoticed.
 test("size: a typical whole Assess answer for a 27-section reading, its texts at their bounds, stays under its derived bound", () => {
   const numbers = Array.from({ length: 27 }, (_, at) => at + 1);
   const odd = [5, 17];
@@ -453,7 +450,7 @@ test("size: a typical whole Assess answer for a 27-section reading, its texts at
   // - the answer: {"factors":[],"requirements":[],"impact":[],"classes":[]} is 57, less the 8
   //   characters of its empty brackets, + 311 + 697 + 167 + 357 = 1,581.
   // 1,581 characters is about 395 tokens at four characters a token: 14.6 tokens per section,
-  // reasoning not counted (probe run 3: about 60 a section).
+  // reasoning not counted.
   const BOUND = 1581;
   const written = JSON.stringify(answer).length;
   expect(written).toBeLessThanOrEqual(BOUND);
@@ -480,8 +477,8 @@ test("size: a typical whole Assess answer for a 27-section reading, its texts at
   expect(problemCounts(assessIssues(answer, index))).toEqual({});
 });
 
-// Reason: a fact written for every section must not turn the "cited evidence" rule into a
-// constant, and moving facts from the model to code must not let a level through with no evidence.
+// A fact written for every section must not turn the "cited evidence" rule into a constant, and
+// moving facts from the model to code never lets a level through with no evidence.
 test("code's factors are stored beside the model's with their fact cites, and never count as evidence for a level", () => {
   const { plan, assess, numbers, assessIndex } = build();
   const sectionOf = (path: string, name: string) => {
@@ -533,7 +530,7 @@ test("code's factors are stored beside the model's with their fact cites, and ne
   expect(helped.judgement.impact).toEqual([]);
 
   // The evidence rule: a section judged high and hard with a gap stays human-required only when
-  // cited evidence places it there; otherwise the gap lowers it to human-suggested, as in round 2e.
+  // cited evidence places it there; otherwise the gap lowers it to human-suggested.
   const base = judgementFor("human-required");
   const highHard = (
     factors: AssessJudgement["complexity"]["factors"],

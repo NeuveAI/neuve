@@ -552,7 +552,7 @@ test("a stop inside a diff entry or inside a hunk names one entry for the rest; 
       };
     }),
   );
-  // The request is the reviewer's case: a 51-hunk diff, and hunks of several pages.
+  // A 51-hunk diff, and hunks of several pages.
   expect(result.hunks.many).toBe(51);
   for (const pages of result.hunks.widePages) expect(pages).toBeGreaterThan(1);
   // 900 lines of big.ts, 10 of b.ts, and every hunk page besides.
@@ -851,14 +851,3 @@ export const wiringIsTyped = (ctx: L.LookupContext) => [
   L.readManyTool(ctx, { remaining: noBudget }),
   L.readManyTool(ctx),
 ];
-
-// Why (NEU-148): finders are offered read_many beside read, wired through their own recording read
-// and reading budget (find-steps.ts). Lines a finder may cite as read must be exactly the head lines
-// a call showed it: in a call of several entries, in one its cap stopped and in one the budget
-// stopped; never base lines, never a diff's or a hunk's, and the budget counts each result once.
-
-// Why: a handle's ID hashes the blob, path and lines, not the revision, so a file unchanged between
-// base and head has one handle per range, holding the revision of its first read. The head read of
-// such a range must still record what it showed (the prompt asks for both revisions where a deletion
-// matters), whichever revision was read first, through read and through read_many alike, and a base
-// read must add nothing.

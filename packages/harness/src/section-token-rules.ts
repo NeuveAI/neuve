@@ -252,7 +252,7 @@ export const directivesFlaggedOf = (tokens: AvailableTokens) =>
 /**
  * Whether a line's leading whitespace must be byte-identical in this record's file: everywhere but
  * where the engine declares the language free-form (`indentationSignificant` exactly `false`).
- * `true` declares indentation syntax (Python today); `null`, or a record without the field, says
+ * `true` declares indentation syntax (Python); `null`, or a record without the field, says
  * nothing either way, so the file is treated as if it were.
  */
 export const indentationSignificantOf = (tokens: AvailableTokens) =>
@@ -2121,7 +2121,7 @@ export const sectionTokenRules = (
 // Pattern families.
 
 export const SECTION_FAMILIES_RECIPE = "neuve-section-families-v1";
-/** The coordinator's ruling: below this many non-comment leaves a section takes no part. */
+/** Below this many non-comment leaves a section takes no part. */
 export const FAMILY_MIN_TOKENS = 21;
 /** A family is this many sections or more with the same hash. */
 export const FAMILY_MIN_MEMBERS = 3;

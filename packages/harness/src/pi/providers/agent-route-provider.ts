@@ -103,7 +103,7 @@ import {
 } from "./failure.ts";
 
 /**
- * A Neuve route as a native pi provider (0008, 10.85), in two registrations over one transport:
+ * A Neuve route as a native pi provider, in two registrations over one transport:
  *
  * - **A review agent conversation** (`createAgentRouteProvider`), registered through
  *   `Models.setProvider` under the conversation's stable logical provider. Its one model keeps the

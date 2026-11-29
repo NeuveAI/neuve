@@ -1,4 +1,4 @@
-// Why: 10.119 keeps keyword leads the default while the lanes climb runs, and a review that asks
+// Why: keyword leads are the default, and a review that asks
 // for hybrid leads on a machine that cannot serve them must be refused, not given keyword leads
 // under the hybrid name. Hybrid preparation stays off unless the settings turn it on, so no model
 // work runs at commit time by accident.
@@ -84,7 +84,7 @@ test("keyword leads stay the default, and hybrid leads are refused where they ar
 });
 
 // Why: hybrid's settings must not change reviews that do not ask for it. If setting hybrid up gave
-// every review's agents E0 and Graph search, the lanes climb's runs would change under it.
+// every review's agents E0 and Graph search, measured runs would change under it.
 test("setting hybrid up gives reviews no search tools and keeps keyword leads", async () => {
   const configured = settings({
     hybrid: {

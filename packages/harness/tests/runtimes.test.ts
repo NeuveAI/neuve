@@ -1018,9 +1018,10 @@ test("a failed process registry build is released and retried", () => {
   });
 });
 
-// Why: the worker's readiness for the default Claude route must name a refused Neuve folder in ruling 46's
-// words, not "couldn't be checked", and must not cache the refusal. The worker reads the configured home,
-// never homedir(); the child also runs with a scratch HOME, and refuses to run on the real one.
+// Why: the worker's readiness for the default Claude route must name a refused Neuve folder in its
+// own words, not "couldn't be checked", and must not cache the refusal. The worker reads the
+// configured home, never homedir(); the child also runs with a scratch HOME, and refuses to run on
+// the real one.
 test("worker readiness for the default Claude route names a refused Neuve folder and recovers after repair", () => {
   // Bun's homedir() and userInfo().homedir both follow HOME, so the real home is named from the user.
   const { username } = userInfo();

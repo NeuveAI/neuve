@@ -465,7 +465,8 @@ test("capture key squatting is rejected at the spool and log, and an old squatte
   expect(Exit.isFailure(await run(readCapturedDump(mark.payload.record)))).toBe(
     true,
   );
-  // A pre-fix store may already contain a different-kind row under a future repair key.
+  // A store an older build wrote may already contain a different-kind row under a future repair
+  // key.
   const refusedMark = value(await run(CaptureRecords.markFor(raw.capture)))!;
   value(await run(CaptureRecords.appendMark(mark.payload, refusedMark.id)));
   const current = value(await run(CaptureRecords.markFor(raw.capture)))!;

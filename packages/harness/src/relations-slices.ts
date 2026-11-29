@@ -16,7 +16,7 @@ import {
 } from "./relations-index.ts";
 
 /**
- * A relation slice per changed symbol at each side of a range (NEU-148 WP11): pure and
+ * A relation slice per changed symbol at each side of a range: pure and
  * deterministic, no I/O and no clock. The lookups a slice reads are built once per index object and
  * shared, sealed, by every later call on it (`sideView`); they never change what a call returns. A subject is what the caller reviews as one thing (a section
  * or a hunk); its `old` ranges join the base index and its `new` ranges the head index, by path and
@@ -40,14 +40,13 @@ import {
 /**
  * What every slice says Graph's relations may not show, whatever the read covered: places where an
  * edge may be missing, or where the edge there is no evidence. Each key, as measured on the real
- * engine (the shared fixture `tests/fixtures/relations-real-fixture.ts`, engines `d592b44` and
- * `6082ab4`, and the measures report `neu-148/reports/graph-relations-measures.md`):
+ * engine (the shared fixture `tests/fixtures/relations-real-fixture.ts`):
  * - `jsx-element-use`: a component used as a JSX element gets no call edge.
  * - `function-used-as-value`: a function passed by name as a call argument (`xs.map(double)`) DOES
  *   get an edge, matched as the call would be, and its site shows `reference` on an engine that
  *   declares call lines. Every other use as a value gets none: assigned, returned, held in an array
  *   or object literal, a JSX attribute (`onClick={handler}`), or an argument after a string literal
- *   (`test("case", handler)`). Before call lines this key was `function-passed-by-name`.
+ *   (`test("case", handler)`).
  * - `call-through-namespace`: a call through a namespace object may get no edge.
  * - `go-method-through-receiver`: a Go method called through a receiver gets an edge matched
  *   `receiver-type` in its own file and only `name-only` from another package, which is no
@@ -78,7 +77,7 @@ export const COUNTERPART_RULE =
  * The one member whose callers include the constructions Graph records on its container (`new X()`
  * is a `CONSTRUCTS` edge into the class): a member named exactly `constructor`, in TypeScript or
  * JavaScript. So narrow because a relation is used only where its trust was measured, and only this
- * case was (3 of 3 in the measures report). Any other member reads no container constructions.
+ * case was. Any other member reads no container constructions.
  */
 export const CONSTRUCTOR_READING = {
   name: "constructor",

@@ -1,4 +1,4 @@
-// Regression reason: ToolExecutionApi.commit must not impersonate a person through an edit or question answer.
+// Why: ToolExecutionApi.commit must not impersonate a person through an edit or question answer.
 import { expect, test } from "bun:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { Questions, QuestionsDoc } from "../../../channel/src/questions.ts";

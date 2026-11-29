@@ -16,7 +16,7 @@ import type { GraphOutlineNode, GraphFileSymbol } from "@neuve/graph-client";
 import type { ManifestHunk } from "./manifest.ts";
 
 /**
- * Responsibility sections (10.109): a hunk's changed lines cut at the file's own structure, an
+ * Responsibility sections: a hunk's changed lines cut at the file's own structure, an
  * import block, a declaration, a function, a test, a heading section, so each part of a change is
  * placed on the matrix by its own nature and impact. Boundaries come from the chunker's declared
  * capabilities and never from size or distance. A file no capability reads has one section per
@@ -24,25 +24,21 @@ import type { ManifestHunk } from "./manifest.ts";
  */
 
 /**
- * 2 (the lanes climb's round 1): a class stays one section. Opened into its members, a class's
- * lifecycle (a counter, its records, acquire, idle shutdown, closing each process) was placed member
- * by member, each one small and easy, while the owner sends the whole to a person.
- *
- * 4 (NEU-148): what a section is changed twice. A removed row goes to the declaration it was removed
- * from (`declarationCounterparts`), not to an added row of its block by index; and a span is named
- * after the outermost of the symbols on its first line, never Graph's `block` outside HCL
- * (`namingSymbol`), where the first in Graph's order named a Rust function after its body.
+ * The sections' recipe: change it whenever what a section is changes. A class stays one section:
+ * opened into its members, a class's lifecycle (a counter, its records, acquire, idle shutdown,
+ * closing each process) would be placed member by member, each one small and easy, while the whole
+ * needs a person. A removed row goes to the declaration it was removed from
+ * (`declarationCounterparts`), not to an added row of its block by index; and a span is named after
+ * the outermost of the symbols on its first line, never Graph's `block` outside HCL
+ * (`namingSymbol`), since the first in Graph's order can name a Rust function after its body.
  */
 export const SECTIONS_RECIPE = "neuve-sections-v4";
 
 /**
  * The stored blob structure's own shape: change it whenever `BlobStructure`'s output would change.
- *
- * 2 (NEU-148): Graph's `block` symbols are left out outside HCL (Graph also emits a Rust function's
- * body as one, named after its content), and spans are named by `namingSymbol`.
- *
- * 3 (NEU-148): the span's default-export mark is gone again: public names are no fact of this lane
- * (`section-facts.ts` says why), and nothing else read it.
+ * Graph's `block` symbols are left out outside HCL (Graph also emits a Rust function's body as one,
+ * named after its content), spans are named by `namingSymbol`, and a span carries no default-export
+ * mark: public names are no fact (`section-facts.ts` says why).
  */
 export const BLOB_STRUCTURE_RECIPE = "neuve-blob-structure-v3";
 
@@ -424,9 +420,9 @@ const describeSpans = (
 
 /**
  * The context of a blob whose path Graph refuses (`graphRefusesSourcePath`): it is kept out of every
- * outline read, so one such path no longer costs its batch, and its structure is `outline-unavailable`
+ * outline read, so one such path never costs its batch, and its structure is `outline-unavailable`
  * (its chunks fall back the same way), stable: the same path is refused again. Markdown, which needs
- * no Graph, is cut at its headings as ever.
+ * no Graph, is cut at its headings.
  */
 export const REFUSED_PATH = { kind: "refused" } as const;
 /** Graph's outline context of a blob, or `REFUSED_PATH` for one never sent to Graph. */
@@ -899,8 +895,8 @@ export const sectionPlace = (
  *    declaration that survived; that the removal sits inside its lines (a span takes in the blank
  *    lines and comments before it) does not make the removal its.
  *
- * Every other removed row (no structure on either side, or no base span for the row) keeps the
- * rule from before: with added rows in the block, it goes with the added row at the same index in
+ * Every other removed row (no structure on either side, or no base span for the row) follows the
+ * index rule: with added rows in the block, it goes with the added row at the same index in
  * the block; without, a row removed inside one head span belongs to it, and a row removed between
  * head spans to its base span, on the old side.
  */
@@ -1031,7 +1027,7 @@ const lineSet = (
 /**
  * A batch's sections, in file order then line order. `structures` holds each blob's structure by
  * its object ID. A hunk whose changed rows do not match the review rules' owned ranges keeps the
- * rules' ranges as one section, so ownership is always exactly the rules' (10.21).
+ * rules' ranges as one section, so ownership is always exactly the rules'.
  */
 export const sectionsOf = (
   hunks: ReadonlyArray<ManifestHunk>,

@@ -1,7 +1,7 @@
 // Why: a session holds events.jsonl open instead of opening it per line (0.9-1.9 ms a line on a busy
 // disk). These pin what holding it must not change. Every ending lets the file go, as this process's
 // own open descriptors show. A crash still keeps every line before it, and a reopen still cuts a torn
-// tail. A removed or moved file still fails loudly where a write by path did, and the tool processes
+// tail. A removed or moved file still fails loudly, and the tool processes
 // a worker starts never inherit the descriptor.
 import { afterAll, expect, test } from "bun:test";
 import {
@@ -159,8 +159,8 @@ test("every ending in the process lets the file go: close, a refused event, a re
   expect(holders(fileOf(certified))).toBe(0);
   expect(lastEvent(certified)).toBe("journal.close");
 
-  // The last write of a certification fails at the limit part-way through its rows: it used to leave
-  // the session open (and now its descriptor). It fails the session, so it is never marked whole.
+  // The last write of a certification fails at the limit part-way through its rows. It fails the
+  // session, so the session is never marked whole.
   const cut = join(directory, "cut");
   const cutting = openCaptureJournal(cut, "R", {
     limits: { ...DEFAULT_LIMITS, journalBytes: 1_024 },
@@ -187,7 +187,7 @@ test("every ending in the process lets the file go: close, a refused event, a re
   expect(lastEvent(cut)).toBe("credential.inspection");
 });
 
-test("an interrupted certification lets the file go and leaves the session open, as before, for its caller", async () => {
+test("an interrupted certification lets the file go and leaves the session open for its caller", async () => {
   const folder = join(directory, "interrupted");
   const journal = openCaptureJournal(folder, "R");
   journal.capture(START);
@@ -284,7 +284,7 @@ test("a worker stop, a real pi harness closed interrupted at its storage boundar
   }
 });
 
-test("a removed run folder fails the next capture loudly, as a write by path did, and lets the file go", () => {
+test("a removed run folder fails the next capture loudly and lets the file go", () => {
   const folder = join(directory, "removed");
   const journal = openCaptureJournal(folder, "R");
   journal.capture(START);

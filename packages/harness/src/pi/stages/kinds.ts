@@ -95,7 +95,7 @@ export const agentKinds = (
     return agent;
   };
 
-  /** The steps' claims (record 0016): a step's conversation sends nothing until it holds. */
+  /** The steps' claims: a step's conversation sends nothing until it holds. */
   const claims = stepClaims((effect, signal) =>
     services.run(withRecords(ctx, effect), signal),
   );

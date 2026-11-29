@@ -101,9 +101,9 @@ const outcome = (citations: PublishedPackets.Citations) =>
     to: (cited.resolution ?? cited.unresolved) as unknown,
   }));
 
-// Why: a cite only in a row's reading never entered the unit's citations, so it never resolved and
-// the desk, which reads a reading's cites through the same resolutions as the evidence, dropped its
-// pin. The boundary is the publisher to Records' packet read on a fresh store.
+// A cite only in a row's reading must enter the unit's citations, or it never resolves and the
+// desk, which reads a reading's cites through the same resolutions as the evidence, drops its pin.
+// The boundary is the publisher to Records' packet read on a fresh store.
 test("a Guided row's reading cites and text links enter the unit's citations, once each", async () => {
   const unit = await agenticUnit({
     rows: [
@@ -124,7 +124,6 @@ test("a Guided row's reading cites and text links enter the unit's citations, on
       },
     ],
   });
-  // On 3411aa3d: h1 alone, [facts, guided]; h4 and h2 were never cited.
   expect(outcome(unit.citations)).toEqual([
     { id: h1, stops: ["facts", "guided"], to: linesOf("src/a.ts", 3, 5) },
     { id: h4, stops: ["guided"], to: linesOf("src/a.ts", 7) },
@@ -134,7 +133,7 @@ test("a Guided row's reading cites and text links enter the unit's citations, on
   expect(unit.citations.unresolved).toBe(0);
 });
 
-// Why: `reading` is read from stored content whatever its shape; a row without one, or with one of
+// `reading` is read from stored content whatever its shape; a row without one, or with one of
 // another shape, must cite exactly what its evidence cites, and never fail the read.
 test("a Guided row whose reading is missing or malformed cites only its evidence", async () => {
   const rows = (readings: ReadonlyArray<unknown>) =>

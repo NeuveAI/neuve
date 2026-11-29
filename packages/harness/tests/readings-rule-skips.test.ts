@@ -1,13 +1,11 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
-// Why: rule skips (decision 14.17) let a section a code rule decides go without a model reading.
-// With the setting off, nothing may move: the plan, its key, the readings block and so the run key
-// must be byte for byte what the code at the base this branch is merged onto gave, or every stored
-// plan and run of a user who never turned it on would be read again under new keys. With it on,
-// a decided section must still be accounted for: unread with its decision, in no group, and every
-// owned row still in exactly one section, so nothing a rule decides goes silent. The pins below
-// were computed by running the base's own `planReadings`, `planSpec` and `readingsConfig` on the
-// same inputs, with `tools/sections-9-pins.ts` in the NEU-148 coordination folder (it unpacks the
-// base's sources with `git archive` into a scratch folder and runs them); rerun it on a new base.
+// Rule skips let a section a code rule decides go without a model reading. With the setting off,
+// nothing may move: the plan, its key, the readings block and so the run key are byte for byte what
+// the base's code gave, or every stored plan and run of a user who never turned it on would be read
+// again under new keys. With it on, a decided section is still accounted for: unread with its
+// decision, in no group, and every owned row still in exactly one section, so nothing a rule
+// decides goes silent. The pins below were computed by running the base's own `planReadings`,
+// `planSpec` and `readingsConfig` on the same inputs.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,9 +55,8 @@ import { Settings } from "../src/settings.ts";
 import { mixedRange } from "./fixtures/readings.ts";
 
 /**
- * The base's values on the inputs below: the readers' head this merge is made onto, `859dac0e`
- * (the lift's recipe v10 and the gitlink's plan version 8, no rule skips), computed there with the
- * same calls as below. They were `a8d7927d`'s before those two moved the recipe and the plan key.
+ * The base's values on the inputs below (recipe v10, plan version 8, no rule skips), computed there
+ * with the same calls as below.
  */
 const AT_BASE = {
   plan: "209a650e9e276e00b787e7dc40bd8d7f20bee81070f93ff6fdf5746d2fed00fc",
@@ -128,7 +125,7 @@ const sectionRows = (section: PlanSection) =>
   );
 
 test("with no decided sections the plan is byte for byte the base's", () => {
-  // Why: absent `decided` must be today's plan exactly; an empty map decides nothing either.
+  // Absent `decided` is the plan without rule skips exactly; an empty map decides nothing either.
   const range = mixedRange();
   const bytes = (plan: ReadingPlan) => sha256Hex(JSON.stringify(plan));
   expect(bytes(planOf(range))).toBe(AT_BASE.plan);
@@ -318,9 +315,7 @@ test("a plan section has a decision exactly when a rule decides it", () => {
   ).toBe(true);
 });
 
-// ---------------------------------------------------------------------------------------------
-// `storePlan` with the setting on, in a real repository, against the real engine
-// ---------------------------------------------------------------------------------------------
+// `storePlan` with the setting on, in a real repository, against the real engine.
 
 const directory = mkdtempSync(join(tmpdir(), "readings-rule-skips-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -392,10 +387,9 @@ const repositoryOf = () => {
 test.skipIf(graph.skip)(
   "with the setting on a decided section is planned unread; when the rules fail the plan is the one with the setting off, and the run log names the failure's tag once",
   async () => {
-    // Why: a skip only saves work, so a failing rule computation must not cost the review its
-    // readings (before 9b the plan failed and no section was read); it must fall back to reading
-    // everything, under the plan key a run without the setting uses, and say so without the
-    // failure's text. With the rules working, the decided section must not be read.
+    // A skip only saves work, so a failing rule computation does not cost the review its readings:
+    // it falls back to reading everything, under the plan key a run without the setting uses, and
+    // says so without the failure's text. With the rules working, the decided section is not read.
     graph.require();
     const { repository, range } = repositoryOf();
     const location = storeLocationIn(join(directory, "store"));

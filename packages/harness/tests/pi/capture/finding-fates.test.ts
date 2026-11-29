@@ -1,4 +1,4 @@
-// Why (12.41): the journal reader must distinguish settled findings, missing fates and no findings.
+// Why: the journal reader must distinguish settled findings, missing fates and no findings.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

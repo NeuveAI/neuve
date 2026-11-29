@@ -22,14 +22,14 @@ import {
 } from "@neuve/records-core";
 
 /**
- * The run log (proposal §3.8, §12 H1): one JSON line per telemetry record of a run, in
+ * The run log: one JSON line per telemetry record of a run, in
  * `<store>/run-logs/<run-id>.jsonl`. Records is the source of truth for stages, gaps and the
- * receipt (`stage.completed@1`, `gap.disclosed@1`, `run.completed@1`: 10.32); the run log keeps
+ * receipt (`stage.completed@1`, `gap.disclosed@1`, `run.completed@1`); the run log keeps
  * its telemetry role, with copies of those records beside the model calls, tool calls, spans and
  * measurements that only it holds, and is what a run in progress is followed by. It is the local
- * sink of the telemetry layer while enabled (12.55, telemetry.ts): every timing is a `span` record, with its span
- * events, or a `metric` record written at the attempt's end. Prompt bodies, tool content and
- * credentials never enter it: model calls carry usage and shape, tool calls a hash of their
+ * sink of the telemetry layer while enabled (telemetry.ts): every timing is a `span` record, with
+ * its span events, or a `metric` record written at the attempt's end. Prompt bodies, tool content
+ * and credentials never enter it: model calls carry usage and shape, tool calls a hash of their
  * arguments, spans and metrics names, counts, offsets and identifiers.
  */
 
@@ -392,7 +392,7 @@ const jsonValue = (value: unknown): unknown => {
  * attributes and its events (telemetry.ts). Each event carries its time
  * and its offset from the span's start. It wraps another tracer, Effect's native one or the OTLP
  * exporter the user configured, so enabled telemetry reaches the run log and OTLP stays a copy for the
- * user's own tools (10.32).
+ * user's own tools.
  */
 export const runLogTracer = (
   log: RunLog,
@@ -403,7 +403,7 @@ export const runLogTracer = (
     span: (options) => {
       const span = inner.span(options);
       // Content never enters a span, for the run log or OTLP: Effect's AI spans also carry a tool
-      // call's parameters, so only metadata attributes are kept (proposal §3.8).
+      // call's parameters, so only metadata attributes are kept.
       const attribute = span.attribute.bind(span);
       span.attribute = (key: string, value: unknown) => {
         if (isMetadataAttribute(key)) attribute(key, value);

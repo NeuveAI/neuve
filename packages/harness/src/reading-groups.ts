@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 /**
- * Reading groups: which changed parts of a review one agent reading takes together (10.109). A
+ * Reading groups: which changed parts of a review one agent reading takes together. A
  * reading holds several related files at once, up to a bound on files, characters and items. This is
  * pure code: no model call, no store, no Graph, no git, and nothing here goes into a prompt.
  *
@@ -11,7 +11,7 @@ import { z } from "zod";
  * (the same stem) are related more closely. `readingPathKeys` is the one place that rule lives.
  * Graph's relations are not available in bulk yet; this path ordering is their stand-in.
  *
- * Never part of unit identity (10.121): a group's id is a label for a reading, and a later step may
+ * Never part of unit identity: a group's id is a label for a reading, and a later step may
  * key a reading by it; nothing else may. Grouping never splits or merges review units.
  *
  * Packing is greedy over one total order, with one rule that bounds the shift when a file is added:
@@ -22,7 +22,7 @@ import { z } from "zod";
  * least half full both before and after the addition: from there the two packings are the same.
  */
 
-/** The bounds of one reading. Defaults now; a setting can supply them later. */
+/** The bounds of one reading, at their defaults. */
 export const ReadingBoundsSchema = z.strictObject({
   maxFiles: z.number().int().positive().default(16),
   maxCharacters: z.number().int().positive().default(48_000),

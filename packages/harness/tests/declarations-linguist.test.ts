@@ -1,4 +1,4 @@
-// Why: decision 14.18 lets files GitHub Linguist's generated or vendored list marks skip the model
+// Why: files GitHub Linguist's generated or vendored list marks skip the model
 // readings, with the repository's own attributes winning in both directions, and the map's
 // exclusion (fed by the `linguist` reader) must never disagree with the `generated` rule's judgement
 // on whether a file is marked. These tests hold the reader to each list's rule and pattern kinds,
@@ -211,7 +211,7 @@ test("linguist: the repository's attributes win in both directions: false takes 
   });
 }, 120_000);
 
-test("linguist: off unless asked, so every other caller reads as before; the declarations recipe is unchanged", async () => {
+test("linguist: off unless asked, so every other caller reads unchanged; the declarations recipe is unchanged", async () => {
   const repo = scratchRepository("off");
   const revision = repo.commit(FILES);
   const declarations = await declarationsAt(
@@ -225,7 +225,7 @@ test("linguist: off unless asked, so every other caller reads as before; the dec
     DECLARATION_READERS.filter((reader) => reader !== "linguist"),
   );
   expect(declarations.gaps).toEqual([...DECLARATION_GAPS]);
-  // v4 is the undecided round's move (declared tests for bare words, file roots and a linked bunfig.toml); the linguist reader leaves it as it is.
+  // The linguist reader leaves the declarations recipe as it is.
   expect(DECLARATIONS_RECIPE).toBe("neuve-declarations-v4");
 }, 120_000);
 
@@ -249,8 +249,6 @@ test("linguist: an attribute read that cannot see the revision's .gitattributes 
   ).toHaveLength(1);
   expect(declarations.gaps.at(-1)).toContain("cannot see .gitattributes");
 }, 120_000);
-
-// --- One decision -------------------------------------------------------------------------------
 
 const storedRulesIn = (
   name: string,
@@ -362,8 +360,6 @@ test("one decision: on the same commit, the reader marks exactly the files whose
       ).toEqual([]);
   }
 }, 240_000);
-
-// --- Well-known control files (the owner's ruling of 13 November 2026, amending 14.18) ---------
 
 // A VCR cassette's last line but one: Linguist's generated list marks such a `.yml` (`vcr_cassette?`).
 const VCR = "---\nhttp_interactions: []\nrecorded_with: VCR 6.0.0\n";

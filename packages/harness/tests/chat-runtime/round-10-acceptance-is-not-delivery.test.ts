@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { account, context, fixture, until } from "./fixture.ts";
 
-// runtime-claude/src/production.ts:92-98: startTurn success is Queue.offer into an in-memory
+// In runtime-claude, startTurn success is Queue.offer into an in-memory
 // queue, the same acceptance the table already distrusts for steers. Scope close
 // (Queue.shutdown + abort) can discard it before Claude Code reads stdin.
 test("Stop after startTurn acceptance must not mark the input delivered", async () => {
@@ -76,7 +76,7 @@ test("Stop after startTurn acceptance must not mark the input delivered", async 
 });
 
 // A tool-use checkpoint H after a held round clears forkRequired, but the held steer
-// (runtime-claude session.ts:1655-1659, offered only after calls settle) is not proven
+// (offered only after calls settle) is not proven
 // to precede that checkpoint in native storage.
 test("a later tool-use checkpoint must not clear an unproven held steer", async () => {
   let swallowSteer = true;
@@ -147,7 +147,7 @@ test("a later tool-use checkpoint must not clear an unproven held steer", async 
     expect(native.match(/held steer/g)).toHaveLength(1);
     expect(head?.pending).toBe(true);
     expect(head?.forkRequired).toBe(true);
-    // Ruling 27: no completed point exists before this turn's original message.
+    // No completed point exists before this turn's original message.
     expect(run.fake.opened.at(-1)?.start).toEqual({ kind: "new" });
     expect(run.fake.requests.at(-1)?.input).toEqual([
       { type: "text", text: "first input" },

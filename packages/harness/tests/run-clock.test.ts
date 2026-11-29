@@ -71,12 +71,11 @@ const scenario = async (name: "before-work" | "during-open" | "after-work") => {
   ) as Observed;
 };
 
-// Why: case 108. A follow-on's first claim stored the run's clock and was stopped before doing any
-// work; every later claim read that start, found its cut-off long past, and could do nothing. A
-// claim stopped before its open (here, waiting for its budget, an interruptible point) admits no
-// review task and must leave no clock, so the next claim gets the run's full time: the cut-off is
-// computed from the second claim's start. Its receipt's `startedAt` is that start, and its queue
-// wait counts the time the job sat released.
+// Why: a claim stopped before its open (here, waiting for its budget, an interruptible point)
+// admits no review task and must leave no clock, so the next claim gets the run's full time: the
+// cut-off is computed from the second claim's start. A stored clock would leave every later claim
+// past its cut-off with nothing done. Its receipt's `startedAt` is that start, and its queue wait
+// counts the time the job sat released.
 test("a claim stopped before doing work leaves no clock; the next claim gets the full time", async () => {
   const observed = await scenario("before-work");
   expect(observed.firstExit).toBe("stopped");
@@ -124,10 +123,10 @@ test("a stop during the open stores the start the admitted review task was cut f
   expect(observed.receipt!.queueWaitMs).toBeLessThan(observed.releasedMs);
 }, 60_000);
 
-// Why: unchanged by design (10.15). A claim that began work (its review task admitted, Precompute
-// running) and then stopped, retried after a wait, keeps the run's first start, so a crash or a
-// retry cannot extend a review. The receipt's `startedAt` is the first start, and its queue wait
-// is only the time before the first claim.
+// Why: by design, a claim that began work (its review task admitted, Precompute running) and then
+// stopped, retried after a wait, keeps the run's first start, so a crash or a retry cannot extend a
+// review. The receipt's `startedAt` is the first start, and its queue wait is only the time before
+// the first claim.
 test("a claim stopped after starting work keeps the first start on the next claim", async () => {
   const observed = await scenario("after-work");
   expect(observed.firstExit).toBe("stopped");

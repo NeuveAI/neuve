@@ -274,7 +274,7 @@ export const blobStructures = (
         if (!file.read) out.set(file.item.key, noStructure(file.reason));
       // Batched as the pass does: per size group, unique paths, no file cap (each read pays Graph's
       // start). Markdown needs no Graph, binary content is never sent to it, and a path Graph
-      // refuses is kept out, so it no longer fails its whole batch.
+      // refuses is kept out, so it cannot fail its whole batch.
       const contexts = new Map<string, GraphChunkContext>();
       for (const batch of uniquePathBatches(
         readable.filter(

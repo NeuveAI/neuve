@@ -1,4 +1,4 @@
-// Why: reading runs ask for reasoning summaries and are never scored (10.10). The label comes from
+// Why: reading runs ask for reasoning summaries and are never scored. The label comes from
 // run.start, so these check it against the run's own requests: a scored run that asked for
 // summaries is disclosed and cannot be filed as scored, and the two kinds land in separate folders.
 import { afterAll, expect, test } from "bun:test";

@@ -1,7 +1,7 @@
-// Why: the defects the independent review found (round 2), each at the publisher's boundary. A
-// call that adds no batch after a packet must finish its publication (or write nothing) and never
-// hang the sequence; a person's newest decision is the one that carries; a section no agent
-// decided never sits where an agent can close it; and no cut or clip happens without a word.
+// Each at the publisher's boundary: a call that adds no batch after a packet finishes its
+// publication (or writes nothing) and never hangs the sequence; a person's newest decision is the
+// one that carries; a section no agent decided never sits where an agent can close it; and no cut
+// or clip happens without a word.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -50,7 +50,6 @@ const refusedC = (): SettledBatch => {
 
 const ONE = { batches: 1, sections: 2 };
 
-// Finding 1, probe p1: an ending call with no new batch after a packet writes its one packet.
 test("an ending call that adds no batch after a packet writes its packet, and a repeat writes nothing", async () => {
   const store = scratch();
   const { a } = threeBatches();
@@ -95,8 +94,6 @@ test("an ending call that adds no batch after a packet writes its packet, and a 
   expect(result.again.packetEventId).toBe(p2!.id);
 }, 15_000);
 
-// Finding 1, probe p4: a call whose only batch is refused returns, writes no packet, and its
-// refusal reaches the ending packet.
 test("a refused-only call after a packet returns, writes no packet, and its gap is in the ending packet", async () => {
   const store = scratch();
   const { a } = threeBatches();
@@ -142,7 +139,6 @@ test("a refused-only call after a packet returns, writes no packet, and its gap 
   expect(refusals[0]!.payload.detail).toContain('"Lookup table"');
 }, 15_000);
 
-// Finding 1: the ending-only publication, stopped and replayed later, writes the same packet.
 test.each(["plan", "manifest"] as const)(
   "an ending-only publication stopped after its %s replays to the same packet",
   async (stop) => {
@@ -230,7 +226,6 @@ const brokenChain = (ctx: PublishContext) =>
     }
   });
 
-// Finding 1: a chain that does not advance is a typed failure, never a loop.
 test("a stored chain that does not advance fails loudly instead of spinning", async () => {
   const store = scratch();
   const { a } = threeBatches();
@@ -254,7 +249,6 @@ test("a stored chain that does not advance fails loudly instead of spinning", as
   expect(result.unpublished).toBeInstanceOf(PublicationChainBroken);
 }, 15_000);
 
-// Finding 2, probe p2: a person's newest decision on the same code is the one that carries.
 test("a person's later request for changes on configuration A carries to configuration B, not their older approval", async () => {
   for (let store = 0; store < 4; store++) {
     const { a } = threeBatches();
@@ -354,7 +348,6 @@ test("a person's later request for changes on configuration A carries to configu
   }
 }, 30_000);
 
-// Finding 4: a section no agent decided is refused anywhere but human-required.
 test("a section no agent decided outside a human-required unit refuses its batch", async () => {
   const store = scratch();
   const { b } = threeBatches();
@@ -408,7 +401,6 @@ test("a section no agent decided outside a human-required unit refuses its batch
   ).toContain("no agent decided wasn't marked for a person to decide");
 }, 15_000);
 
-// Note: a request for changes resting on more comments than a disposition can name says so.
 test("a request for changes resting on more than 64 comments names 64 and says how many more", async () => {
   const store = scratch();
   const { a } = threeBatches();
@@ -451,7 +443,7 @@ test("a request for changes resting on more than 64 comments names 64 and says h
   ]);
 }, 15_000);
 
-// Note: the reader needs no made-up assembled batch; a batch with references gets only its own.
+// A batch with references gets only its own assembled batch.
 test("a batch without references names no assembled batch; one with references reads them, nothing undecoded", async () => {
   const store = scratch();
   const { a, c } = threeBatches();
@@ -525,7 +517,6 @@ test("a batch without references names no assembled batch; one with references r
   ]);
 }, 15_000);
 
-// Note: a carried comment from an earlier one at its cap still fits, so the decision keeps it.
 test("a comment carried from an earlier comment at the payload cap is clipped to fit and still rested on", async () => {
   const { a } = threeBatches();
   const email = "ana-cap@example.com";

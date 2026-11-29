@@ -1,5 +1,5 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: Preparation's sub-steps are spans now (10.97), and a reader of a slow review's preparation
+// Preparation's sub-steps are spans, and a reader of a slow review's preparation
 // (the attribution report, an OTLP viewer) places each step by its parent span. A step whose span
 // opened under the wrong parent, or none, reads as Neuve's own untimed time, and nothing else would
 // show it; the per-hunk leads timings are metrics, which must be recorded. This computes a real
@@ -123,7 +123,7 @@ test("the manifest's sub-steps are spans nested under it, with counts, and the l
   expect(manifest["attributes"]).toMatchObject({
     "harness.computation.status": "computed",
   });
-  // The leads are their own computation, with their own steps, after the manifest (NEU-148).
+  // The leads are their own computation, with their own steps, after the manifest.
   const leads = byName("harness.leads");
   expect(childrenOf(leads)).toEqual([
     "harness.leads.lookup",

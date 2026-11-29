@@ -1,10 +1,10 @@
-// Why: responsibility sections (10.109) are one switch, `review.responsibilitySections`, on by
-// default; the readings' off switch (`review.sectionReadings: "off"`) gives the review before the
-// readings, where it was off unless true. Off, a review must have exactly the configuration, run
-// key, stage keys and published units it had before the switch existed; on, a run must never share a key with one without, and the fill must
-// cut units at the file's own functions while each changed line keeps exactly the owner the review
-// rules give it; and a Graph that cannot be read, or a structure read that fails, must leave the
-// review to complete with one section per hunk and the gap counted. Each test states its reason.
+// Why: responsibility sections are one switch, `review.responsibilitySections`, on by default; with
+// the readings off (`review.sectionReadings: "off"`) it is off unless set true. Off, a review has
+// exactly the configuration, run key, stage keys and published units of a review without sections;
+// on, a run never shares a key with one without, and the fill cuts units at the file's own
+// functions while each changed line keeps exactly the owner the review rules give it; and a Graph
+// that cannot be read, or a structure read that fails, leaves the review to complete with one
+// section per hunk and the gap counted. Each test states its reason.
 import { afterAll, expect, test } from "bun:test";
 import {
   existsSync,
@@ -176,7 +176,7 @@ test("with the setting on, the block holds the recipes, parses, and the run key 
   ).toBe(on);
 });
 
-test("old section reading settings freeze the current review without changing its key", () => {
+test("retired section reading settings freeze the current review without changing its key", () => {
   const current = prepared(undefined);
   const legacy = prepared({
     version: 1,

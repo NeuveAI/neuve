@@ -30,7 +30,7 @@ import {
 import type { RouteFailure, RouteFailureKind } from "./providers/failure.ts";
 
 /**
- * How a run's agent steps wait out a provider failure without losing their conversation (10.17).
+ * How a run's agent steps wait out a provider failure without losing their conversation.
  * A step whose submission settles `unanswered` with `model_error` enters held in the same commit
  * as its own held checkpoint, keeping its task, its owned conversation and every turn pi committed.
  * It wakes when the host admits a resume nonce other than the one current when it held, then

@@ -66,7 +66,7 @@ interface FileChange {
   readonly structured?: boolean;
 }
 
-// --- Texts read from Graph once, for every test that needs a structure of code. -------------------
+// Texts read from Graph once, for every test that needs a structure of code.
 
 const BLANK_BASE = `function a() {
 }
@@ -321,7 +321,7 @@ const outcome = (judgement: { result: string; reason: string | null }) => [
   judgement.reason,
 ];
 
-// --- generated ------------------------------------------------------------------------------------
+// generated.
 
 const LOCK_BEFORE = '{\n  "lockfileVersion": 1,\n  "a": 1\n}\n';
 const LOCK_AFTER = '{\n  "lockfileVersion": 1,\n  "a": 2\n}\n';
@@ -455,8 +455,8 @@ test("linguist-generated set holds with nothing else true, and linguist-vendored
   ]);
 });
 
-// The owner's ruling and the amendment's "declarations win in both directions", per list: both of
-// Linguist's lists mark, and each list's attribute turns that list's marks off or on.
+// Declarations win in both directions, per list: both of Linguist's lists mark, and each list's
+// attribute turns that list's marks off or on.
 test("a path only the vendored list marks holds by the standard, naming the list and the pattern as Linguist wrote it; linguist-vendored unset turns it off (not-held, repository-declares-not-vendored)", () => {
   const path = "src/vendor/lib.ts";
   const alone = generatedOf(plain(path), signalsOf(path));
@@ -571,7 +571,7 @@ test("a path decoded lossily is not given to Linguist (not-evaluated, path-not-u
   ).toEqual([["not-held", "repository-declares-not-generated"]]);
 });
 
-// --- blank-rows-only ------------------------------------------------------------------------------
+// blank-rows-only.
 
 test.skipIf(graphPrerequisite.skip)(
   "a blank row beside an unchanged declaration, outside its symbol's lines, holds (holds)",
@@ -675,7 +675,7 @@ test.skipIf(graphPrerequisite.skip)(
   },
 );
 
-// --- moved-unchanged ------------------------------------------------------------------------------
+// moved-unchanged.
 
 const moveFrom = (path: string): FileChange => ({
   path,
@@ -820,7 +820,7 @@ test("a declaration that only partly changed is no candidate, so its byte-identi
   expect(judgementsOf(computed, "moved-unchanged")).toEqual([]);
 });
 
-// --- markdown-prose -------------------------------------------------------------------------------
+// markdown-prose.
 
 const markdownOf = (
   path: string,
@@ -931,9 +931,8 @@ test("what the fence scan does not account for is not evaluated: front matter, a
   ).toEqual([["not-evaluated", "not-text"]]);
 });
 
-// Each case below is a kind CommonMark (markdown-it's `commonmark` preset, run in a throwaway
-// probe outside the repository) reads as a fenced block where the old scan held: written out by
-// hand, so a code block a person runs is never passed as prose.
+// Each case below is a kind CommonMark (markdown-it's `commonmark` preset) reads as a fenced block,
+// written out by hand, so a code block a person runs is never passed as prose.
 test("a fence in a list item closed by a dedented fence refuses the side (fence-in-container): the scan reads only column-0 fences", () => {
   const before = "# T\n\n- item\n\n  ```\n  code\n```\nreal one\n```\n";
   expect(
@@ -972,7 +971,7 @@ test("a fence-like line in front matter refuses the side (fence-in-front-matter)
   expect(
     markdownOf("front-bare.md", bare, bare.replace("code one", "code two")),
   ).toEqual([["not-evaluated", "fence-in-front-matter"]]);
-  // The reviewer's earlier case: an indented one in a YAML block scalar.
+  // An indented one in a YAML block scalar.
   const indented = "---\nnote: |\n  ```\n---\n# T\n\n```\ncode one\n```\n";
   expect(
     markdownOf(
@@ -1008,7 +1007,7 @@ test("a column-0 fence after a list is read as a fence: a list item cannot hold 
   ).toEqual([["not-held", "fenced-row-changed"]]);
 });
 
-// --- Every rule together --------------------------------------------------------------------------
+// Every rule together.
 
 const everything: ReadonlyArray<FileChange> = [
   lock,
@@ -1065,7 +1064,7 @@ test.skipIf(graphPrerequisite.skip)(
   },
 );
 
-// --- Stored ---------------------------------------------------------------------------------------
+// Stored.
 
 const root = mkdtempSync(join(tmpdir(), "section-rules-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -1233,7 +1232,7 @@ test("stored: a second call is reused; a changed .gitattributes value changes th
   expect(lockOf(both.rules).inputs.declared).toEqual([marker.by]);
 }, 120_000);
 
-// --- Stored: what the attribute read cannot be sure of -------------------------------------------
+// Stored: what the attribute read cannot be sure of.
 // Why: `git check-attr` prints `unset` for `-attr` and for `attr=unset`, and `unspecified` for no
 // attribute and for `attr=unspecified`; and Git reads files and settings no commit holds (a local
 // `info/attributes`, the system file, configuration, `GIT_*` variables). A judgement that took
@@ -1850,7 +1849,7 @@ test("stored: paths go to check-attr as arguments as stdin carried them (a leadi
   }
 }, 120_000);
 
-// --- Fix round 2: what still reached the read -----------------------------------------------------
+// Stored: what must not reach the read.
 
 test("stored: a partial clone's missing .gitattributes blob fails the read without fetching or caching an answer", async () => {
   // Why: missing attributes must be reported without fetching or treating their absence as a declaration.

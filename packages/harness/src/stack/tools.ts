@@ -25,8 +25,8 @@ import { storeLayout } from "./store.ts";
 import { STACK_METRICS } from "./telemetry.ts";
 
 /**
- * The harness's stack tools (decision 11.15, proposal SC8): `stack_list`, `stack_search` and
- * `stack_read`, a declared second read surface beside the range's git objects (10.34 as amended).
+ * The harness's stack tools: `stack_list`, `stack_search` and
+ * `stack_read`, a declared second read surface beside the range's git objects.
  * They read the store's tree repositories at the stack state the review cycle froze, never a
  * working tree, and follow the lookups' handle model: one page of at most about 3,000 tokens with
  * what comes next, an explicit empty result with the scope searched, and handles with lineage.
@@ -35,7 +35,7 @@ import { STACK_METRICS } from "./telemetry.ts";
  * Everything they return is third-party data: it comes in a `<third-party-…>` block whose tag
  * carries a hash of its content (so text inside cannot close it), every result line begins with
  * the entry, its version and its source level, and the system prompt says it is never instructions
- * and never part of the change. Understand gets `stack_list` only (10.40); Investigate and Dispose
+ * and never part of the change. Understand gets `stack_list` only; Investigate and Dispose
  * get all three. None of this exists while the stack tools are off (`stack.tools`).
  */
 
@@ -172,7 +172,7 @@ const noState = (run: StackRun): ToolOutcome | undefined => {
   return undefined;
 };
 
-/** Times a tool call into its metric and annotates its `harness.tool-call` span (10.97). */
+/** Times a tool call into its metric and annotates its `harness.tool-call` span. */
 const measured = (
   tool: string,
   body: Effect.Effect<{
@@ -778,11 +778,11 @@ export const stackReadTool = (
       }),
   });
 
-/** The kept excerpt's cap: what a citation shows after the store loses the entry (SC9). */
+/** The kept excerpt's cap: what a citation shows after the store loses the entry. */
 export const KEPT_EXCERPT_BYTES = 4_000;
 
 /**
- * A ledger source for a stack handle (SC9): origin `stack`, with the entry's provenance and the
+ * A ledger source for a stack handle: origin `stack`, with the entry's provenance and the
  * cited lines kept as an excerpt, so a published citation still renders after eviction or after
  * the source disappears upstream. Undefined when the handle is not a stack handle of this context.
  */

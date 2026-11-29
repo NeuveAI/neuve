@@ -1,9 +1,9 @@
 /**
- * Text a reviewer reads, written by code (the owner, 23 October 2026): the briefing's recorded
- * limitations carried milestone codes, decision numbers and entry handles, which mean nothing to a
- * reader. A disclosure says what the reviewer can't see or rely on, and why, in product words; its
- * technical cause (an error message, a schema complaint, the handles involved) stays in the run log
- * as the gap record's `cause`, which Records never receives.
+ * Text a reviewer reads, written by code. It never carries milestone codes, decision numbers or
+ * entry handles, which mean nothing to a reader. A disclosure says what the reviewer can't see or
+ * rely on, and why, in product words; its technical cause (an error message, a schema complaint,
+ * the handles involved) stays in the run log as the gap record's `cause`, which Records never
+ * receives.
  */
 
 /** The step of the review a stage or agent is, as a reader names it (lower case, mid-sentence). */
@@ -42,7 +42,7 @@ export const StepName = (stage: string, agent?: string | undefined) => {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 };
 
-/** What a stage the run's cut-off stopped, or never started, leaves out of the review (10.42). */
+/** What a stage the run's cut-off stopped, or never started, leaves out of the review. */
 export const cutOffDisclosure = (
   stage: string,
   agent: string | undefined,

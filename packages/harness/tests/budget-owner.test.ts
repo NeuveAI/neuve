@@ -1,8 +1,8 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
 // Why: a budget caps a request's or a lease's owner at 128 characters, and callers pass the
-// repository path as the owner, so a review in a deeper folder lost its CPU grants. Each owner must
-// reach every budget, an older host included, under one bounded name, and a lease and its calls must
-// stay one owner.
+// repository path as the owner, so a review in a deep folder must not lose its CPU grants. Each
+// owner must reach every budget, an older host included, under one bounded name, and a lease and
+// its calls must stay one owner.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,7 +83,7 @@ const withHost = async <A>(
 };
 const owners = [128, 129, 4_000].map(pathOfLength);
 
-// Why: the defect itself, on both kinds of budget; an owner that fits must arrive unchanged.
+// Why: on both kinds of budget a long owner is admitted; an owner that fits must arrive unchanged.
 test("a CPU grant is admitted for owners of 128, 129 and 4,000 characters, through the socket and in process", async () => {
   for (const owner of owners) {
     await withHost(async (budget, admitted) => {
@@ -184,8 +184,8 @@ test("a lease and the calls of one long owner are one owner, in process and thro
   }
 });
 
-// Why: hosts built before this change still cap the owner; the client must shorten it first.
-test("a strict host from before 10 November admits a request whose owner was long", async () => {
+// Why: older hosts still cap the owner; the client must shorten it first.
+test("an older strict host admits a request whose owner was long", async () => {
   const directory = mkdtempSync(join(root, "frozen-"));
   const host = await frozenHost(directory, "strict");
   try {
@@ -233,8 +233,8 @@ const repositoryAt = (repository: string) => {
   return { baseOid, headOid };
 };
 
-// Why: the two places the release retest saw a 129-character repository path lose work, through a
-// real host: Precompute's outline read fell back to "unavailable", and the readings' plan failed.
+// Why: through a real host, a 129-character repository path must not make Precompute's outline
+// read fall back to "unavailable" or the readings' plan fail.
 test.skipIf(!("sha256" in source.key))(
   "a 129-character repository path keeps its outline read and its readings' plan",
   async () => {

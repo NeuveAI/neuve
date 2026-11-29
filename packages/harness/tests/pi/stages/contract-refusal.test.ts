@@ -1,4 +1,4 @@
-// Why: a rolled-back preservation refusal must hold through pi settlement, without retiring context.
+// A rolled-back preservation refusal must hold through pi settlement, without retiring context.
 import { expect, test } from "bun:test";
 import { defineDoc, type TaskId } from "@earendil-works/pi-durable";
 import { Database } from "bun:sqlite";

@@ -1,6 +1,6 @@
 import { indexRecipe } from "../src/search-index.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// A review never waits on Graph past its wait (architecture record 0013). Past it, a hunk's Graph
+// A review never waits on Graph past its wait. Past it, a hunk's Graph
 // leads become the keyword search's, said so in the leads' note and counted as a fallback, while
 // Graph carries on and its leads are stored. This runs the real engine (a first search on a fresh
 // base takes far longer than the 1 ms wait set here) over a small repository, and checks the

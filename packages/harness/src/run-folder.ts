@@ -46,8 +46,8 @@ import {
 import { captureFileLimit, DEFAULT_LIMITS } from "./pi/capture/types.ts";
 
 /**
- * A run's folder, `.git/neuve/runs/<run-id>/` (10.14, proposal §1): beside Records' local state and
- * outside the working tree, invisible to agents, whose tools read only git objects (2.16). It holds
+ * A run's folder, `.git/neuve/runs/<run-id>/`: beside Records' local state and
+ * outside the working tree, invisible to agents, whose tools read only git objects. It holds
  * pi's database (`pi.sqlite` with its sidecars) and the capture journal (`capture/`). The whole
  * folder is deleted when the run ends and when
  * its job fails for the last time, after its pi state is captured (record 0004), and when it is

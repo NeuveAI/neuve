@@ -1,14 +1,11 @@
-// Why:
-// 4. A unit's verdict follows the two-keys rule: any request for changes wins, only all approvals
-//    approve, and one undecided section beside approving ones never makes an approving unit in
-//    another lane.
-// 5. A section in each of static automation, agentic, human-suggested and human-required, with an
-//    approval and with a request for changes, gets the disposition `applyLane` defines: the dock's
-//    per-lane rule.
-// A confirmed defect a request for changes rests on is always shown, even behind three impact
-// comments: a request must never reach a person without the defect it rests on.
-// A requirement nothing proves must not be hidden by a sibling section's proof: the unit's proof
-// text keeps every distinct state, whatever the sections' order.
+// Why: a unit's verdict follows the two-keys rule: any request for changes wins, only all approvals
+// approve, and one undecided section beside approving ones never makes an approving unit in another
+// lane. A section in each of static automation, agentic, human-suggested and human-required, with
+// an approval and with a request for changes, gets the disposition `applyLane` defines: the dock's
+// per-lane rule. A confirmed defect a request for changes rests on is always shown, even behind
+// three impact comments: a request must never reach a person without the defect it rests on. A
+// requirement nothing proves must not be hidden by a sibling section's proof: the unit's proof text
+// keeps every distinct state, whatever the sections' order.
 import { expect, test } from "bun:test";
 import { applyLane } from "../src/disposition.ts";
 import { decideSection } from "../src/readings/decide.ts";
@@ -74,8 +71,8 @@ test("a unit requests changes if any section does, approves only if all do, and 
       undecided: {},
     },
     // Human-required: the undecided section, an approving one and the confirmed request for
-    // changes, which lane rule 5 makes human-required (14.34), one unit; no verdict while a
-    // section is undecided.
+    // changes, which the lane rule makes human-required, one unit; no verdict while a section is
+    // undecided.
     {
       lane: "human-required",
       keys: ["two", "four", "five"],
@@ -106,10 +103,10 @@ test("a unit requests changes if any section does, approves only if all do, and 
   ]);
 });
 
-// Reason (round 32, the owner's ruling): "all units for a file that are on a certain lane for a
-// certain batch will be presented as one unit for that file. Always." A file splits only across
-// lanes; decided and undecided sections of one lane are one unit, with no verdict (it would also
-// stand for the sections no agent judged), so applyLane gives no disposition or suggestion.
+// All units for a file that are on one lane for one batch are presented as one unit for that file.
+// A file splits only across lanes; decided and undecided sections of one lane are one unit, with no
+// verdict (it would also stand for the sections no agent judged), so applyLane gives no disposition
+// or suggestion.
 test("a file's decided and undecided sections in one lane are one unit with no verdict; a file across two lanes is two units", () => {
   const units = composeUnits([
     section("decided-1", 0, { lane: "human-required" }),
@@ -148,9 +145,9 @@ test("a file's decided and undecided sections in one lane are one unit with no v
   ]);
 });
 
-// Reason (round 32): an undecided section can still request changes (a confirmed claim beside an
-// unconfirmed one); joined with a decided section, the unit still has no verdict, never a request
-// that would stand for a section no agent judged.
+// An undecided section can still request changes (a confirmed claim beside an unconfirmed one);
+// joined with a decided section, the unit still has no verdict, never a request that would stand
+// for a section no agent judged.
 test("an undecided section that requests changes gives its unit no verdict", () => {
   const undecided = section("undecided", 1, {
     lane: "human-required",
@@ -210,7 +207,7 @@ test("each lane's approval and request become the disposition applyLane defines"
               : [{ source: "lane-review", verify: "confirmed" }],
         }),
       ]);
-      // A request for changes on a confirmed claim is human-required in every lane (14.34).
+      // A request for changes on a confirmed claim is human-required in every lane.
       const unitLane = verdict === "approve" ? lane : "human-required";
       expect({ lane, verdict, unitLane: unit!.lane }).toEqual({
         lane,

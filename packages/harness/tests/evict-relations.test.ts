@@ -1,4 +1,4 @@
-// Why (design `records-evictable-outputs`, record 0016): the relations index is the first kind
+// Why: the relations index is the first kind
 // Records may evict. Its producer must declare it, an evicted index must read as never stored so
 // the next review side computes it again under the same key, and a stored read that loses its
 // index to an eviction between the row and the bytes must be a miss, not an error. Any other

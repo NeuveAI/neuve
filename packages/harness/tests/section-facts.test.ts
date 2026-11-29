@@ -251,7 +251,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "a Rust function's changed body is a changed body, with its own signature the same (the span took its name from Graph's body block, whose signature is the body, so the body was not known)",
+  "a Rust function's changed body is a changed body, with its own signature the same",
   () => {
     graphPrerequisite.require();
     const result = change("body.rs", RUST_BODY.before, RUST_BODY.after);
@@ -292,8 +292,8 @@ test.skipIf(graphPrerequisite.skip)(
   "a kind only Linguist's lists give is worded as Linguist's mark, not the repository's declaration, and keys apart from it (fact: declared kind)",
   () => {
     graphPrerequisite.require();
-    // Why: decision 14.18's marks are the standard's, not the repository's; the stored facts are keyed
-    // by kind, so a key that did not tell the two apart would reuse the wrong statement.
+    // Why: Linguist's list marks are the standard's, not the repository's; the stored facts are
+    // keyed by kind, so a key that did not tell the two apart would reuse the wrong statement.
     const repository = {
       kind: "generated" as const,
       by: "gitattributes: linguist-generated=true",
@@ -515,7 +515,7 @@ const allOf = (
 ) => result.facts.filter((entry) => entry.fact === fact);
 
 test.skipIf(graphPrerequisite.skip)(
-  "a same-named Go method inserted before an existing one is added, and the existing one is untouched (it was matched as the existing one, changed)",
+  "a same-named Go method inserted before an existing one is added, and the existing one is untouched",
   async () => {
     graphPrerequisite.require();
     // Something between them: adjacent spans of one name are joined into one.
@@ -556,7 +556,7 @@ func (b B) String() string {
   },
 );
 
-test("the first of two Markdown sections of one name deleted is removed, and the second's body is not changed (its rows landed in the second, body changed)", () => {
+test("the first of two Markdown sections of one name deleted is removed, and the second's body is not changed", () => {
   const before =
     "## Usage\nfirst use\n\n## Other\nother\n\n## Usage\nsecond use\n";
   const after = "## Other\nother\n\n## Usage\nsecond use\n";
@@ -577,7 +577,7 @@ test("the first of two Markdown sections of one name deleted is removed, and the
 });
 
 test.skipIf(graphPrerequisite.skip)(
-  "a body changed in the second of two adjacent Go methods of one name is a changed body (the fact read only the first, and said false)",
+  "a body changed in the second of two adjacent Go methods of one name is a changed body",
   async () => {
     graphPrerequisite.require();
     const before = `package p
@@ -599,7 +599,7 @@ func (b B) String() string {
           ? span.symbols.map((symbol) => symbol.qualifiedName)
           : [],
       );
-    // One span holds both: the joined span this finding is about.
+    // One span holds both: the joined span.
     expect(symbols).toEqual(["A.String", "B.String"]);
     expect(allOf(result, "body-changed").map(valueAndReason)).toEqual([
       [true, null],
@@ -713,7 +713,7 @@ const namedFacts = (
 };
 
 test.skipIf(graphPrerequisite.skip)(
-  "with three suites' `works` tests, the middle deleted and the first edited, neither is called added or removed: several share the name (it read 'added, the base has no declaration of this kind and name')",
+  "with three suites' `works` tests, the middle deleted and the first edited, neither is called added or removed: several share the name",
   async () => {
     graphPrerequisite.require();
     const suite = (name: string, line: string) =>
@@ -751,7 +751,7 @@ test("one declaration replaced by another of the same name is changed, and the s
 });
 
 test.skipIf(graphPrerequisite.skip)(
-  "a row changed in another block of a one-span Terraform file is not 'no body change' (the fact read the first block only, and said false)",
+  "a row changed in another block of a one-span Terraform file is not 'no body change'",
   async () => {
     graphPrerequisite.require();
     const before =
@@ -766,7 +766,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "a body changed in the second declarator of `export const a = 1, b = () => …` is a changed body (it read `a` only, and said false)",
+  "a body changed in the second declarator of `export const a = 1, b = () => …` is a changed body",
   async () => {
     graphPrerequisite.require();
     const before = "export const a = 1, b = () => {\n  return 2;\n};\n";
@@ -779,7 +779,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "a declaration moved to the end unchanged, with a different blank line before it, has no changed body (it read true)",
+  "a declaration moved to the end unchanged, with a different blank line before it, has no changed body",
   async () => {
     graphPrerequisite.require();
     const before =
@@ -795,7 +795,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "a statement moved inside a function body is a changed body (its added and removed rows read the same, which was read as a move)",
+  "a statement moved inside a function body is a changed body",
   async () => {
     graphPrerequisite.require();
     const before =
@@ -822,7 +822,7 @@ test.skipIf(graphPrerequisite.skip)(
   },
 );
 
-test("one blob read under two paths whose structures differ is given, with none and why, so the facts compute without a throw (a blob left out made the identities throw)", async () => {
+test("one blob read under two paths whose structures differ is given, with none and why, so the facts compute without a throw", async () => {
   const repository = join(root, "two-paths");
   Bun.spawnSync(["git", "init", "-q", repository]);
   const write = (text: string) =>

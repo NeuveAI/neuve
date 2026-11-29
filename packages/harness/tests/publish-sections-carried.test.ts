@@ -1,4 +1,4 @@
-// Why: a carried decision closes work without a person looking again, so what carries, by whom,
+// A carried decision closes work without a person looking again, so what carries, by whom,
 // onto which unit and with which comments must be exact, and a replay must never pick up a
 // decision made after its plan.
 import { expect, test } from "bun:test";
@@ -291,7 +291,7 @@ test("an unchanged human-required unit a person approved carries the approval an
   expect(result.summary.carried).toEqual({ dispositions: 1, comments: 0 });
 });
 
-// Why: a retraction of an older decision that did not stand withdrew nothing, so the person's
+// A retraction of an older decision that did not stand withdraws nothing, so the person's
 // newer decision, the one that stood, must still reach the unchanged unit of the next review.
 test("a person's standing decision carries after they retract an older one that did not stand", async () => {
   const { a } = threeBatches();

@@ -54,7 +54,7 @@ test("re-attach carries an error result without forbidding a retry", async () =>
       { text: "received error" },
     );
     await run.submit("attempt operation");
-    // Ruling 27: the first turn never completed, so replay in a fresh session.
+    // The first turn never completed, so replay in a fresh session.
     expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
     expect(run.fake.requests[1]?.input).toEqual([
       { type: "text", text: "attempt operation" },
@@ -154,7 +154,7 @@ test("fork recovery replays the failed turn's user message before try again", as
     run.fake.failOpen = (start) => start.kind === "resume" && !start.fork;
     run.fake.frames.push({ text: "recovered" });
     await run.submit("try again");
-    // Ruling 25(b): an incomplete turn goes directly to the pinned fork.
+    // An incomplete turn goes directly to the pinned fork.
     expect(run.fake.failures).toEqual([]);
     expect(run.fake.opened.at(-1)?.start).toEqual({
       kind: "resume",

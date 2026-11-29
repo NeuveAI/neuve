@@ -33,8 +33,8 @@ export type StageRunner = <A, E>(
 ) => Promise<A>;
 
 /**
- * The route's free count of a first request's tokens (§2.1, 10.35), where the route has one: null
- * when it counts nothing (the OpenAI route, 10.85). A count the provider refuses fails, which stops
+ * The route's free count of a first request's tokens, where the route has one: null
+ * when it counts nothing (the OpenAI route). A count the provider refuses fails, which stops
  * the run as the preflight did.
  */
 export type CountTokens = (
@@ -52,9 +52,8 @@ export type CountTokens = (
 ) => Promise<number | null>;
 
 /**
- * What the runtime hands the review stages for one run (0014). The run's context is the incumbent
- * one; its model-call slots, retries and route belong to the provider's `Models` now, so the stages
- * never call a model themselves.
+ * What the runtime hands the review stages for one run. Its model-call slots, retries and route
+ * belong to the provider's `Models`, so the stages never call a model themselves.
  */
 export interface StageServices {
   readonly ctx: RunContext["Service"];
@@ -70,7 +69,7 @@ export interface StageServices {
   readonly runtimes: RuntimeRegistryShape;
   readonly contractSessions?: ContractSessionSlots;
   readonly integrations: Integrations;
-  /** The run's MCP connections, one per server, closed by the runtime when the run ends (10.51). */
+  /** The run's MCP connections, one per server, closed by the runtime when the run ends. */
   readonly clients: McpClients["Service"];
   readonly run: StageRunner;
   /**

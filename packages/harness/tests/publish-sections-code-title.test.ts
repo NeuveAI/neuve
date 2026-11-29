@@ -1,10 +1,7 @@
-// Why: a unit's title written by code is what a reviewer reads first on the desk. On real reviews
-// it repeated the file ("snapshot.ts: CompactSnapshotDecoder in snapshot.ts"), listed every part
-// in Records' order rather than line order (a lockfile's hunks have no span, so they fell back to
-// their keys), and was cut mid-word at 512 characters. The file must appear once; the parts come
-// in the order they start in the file (the new side's start, an old-only part where it was, a part
-// with no lines first); the title names the first part and counts the rest ("and N more"); and it
-// is at most 120 characters, ending at a word boundary with "…".
+// A unit's title written by code is what a reviewer reads first on the desk. The file must appear
+// once; the parts come in the order they start in the file (the new side's start, an old-only part
+// where it was, a part with no lines first); the title names the first part and counts the rest
+// ("and N more"); and it is at most 120 characters, ending at a word boundary with "…".
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import { PublishedPackets, mintUlid } from "@neuve/records-core";
@@ -222,7 +219,7 @@ test("parts come in the order they start in the file, whatever their side or kin
   expect(titleOf([...inOrder].reverse())).toBe(
     "snapshot.ts: header and 5 more",
   );
-  // Parts that start on the same line keep today's tie order, by key.
+  // Parts that start on the same line keep their tie order, by key.
   const tied = (key: string, title: string) =>
     part(title, {
       label: key,
@@ -272,8 +269,8 @@ test("a title is at most 120 characters and ends at a word boundary with an elli
 });
 
 test("the real reviews' worst cases read as a file, a first part and a count", () => {
-  // A lockfile whose eight hunks have no span: Records gave them in key order (100, 212, 1687,
-  // 140, 164, 2821, 14, 1427), and the title listed them so. Keys here follow that order.
+  // A lockfile whose eight hunks have no span, as Records gives them in key order (100, 212, 1687,
+  // 140, 164, 2821, 14, 1427). Keys here follow that order.
   const lock = "deps.lock";
   const hunkAt = (line: number, n: number) =>
     part(`${lock} at line ${line}`, {
@@ -295,7 +292,7 @@ test("the real reviews' worst cases read as a file, a first part and a count", (
   );
   expect(titleOf(hunks, lock)).toBe("deps.lock: line 14 and 7 more");
 
-  // A test file of eleven parts whose title ran past 512 characters and was cut mid-word.
+  // A test file of eleven parts, whose title would run far past the bound.
   const file = "packages/client/tests/client-identity.test.ts";
   const base = "client-identity.test.ts";
   const spans: ReadonlyArray<readonly [string, number, number]> = [
@@ -329,7 +326,7 @@ test("the real reviews' worst cases read as a file, a first part and a count", (
   expect(title.length).toBeLessThanOrEqual(120);
 });
 
-// Why: two units of other files can be given one code-built title (two manifests' "package.json:
+// Two units of other files can be given one code-built title (two manifests' "package.json:
 // line 20"); the publisher tells the second apart with " (2)", and that number must not carry the
 // title past its bound.
 test("a code-built title told apart by its number stays within 120 characters", async () => {
@@ -373,9 +370,9 @@ test("a code-built title told apart by its number stays within 120 characters", 
   expect(titles.map((title) => title!.length)).toEqual([120, 118]);
 });
 
-// Why: the owner, on the desk: a unit's title must not name its lane ("(human required)"); the
+// A unit's title must not name its lane ("(human required)"); the
 // lane is already the track it sits in. Two units of one file are told apart by the parts their
-// titles name, never by the lane; a file with one unit keeps today's title.
+// titles name, never by the lane; a file with one unit keeps its plain title.
 test("two units of one file in different lanes are told apart by their parts, never their lane", () => {
   const titles = titlesOf([
     ["agentic", [decoder, imports]],
@@ -386,7 +383,7 @@ test("two units of one file in different lanes are told apart by their parts, ne
     "snapshot.ts: readSnapshot",
   ]);
   for (const title of titles) expect(title).not.toMatch(LANE_WORDS);
-  // A file with one unit: the same title as `codeTitle` alone gives it, as before.
+  // A file with one unit: the same title as `codeTitle` alone gives it.
   expect(titlesOf([["human-required", [decoder, readSnapshot]]])).toEqual([
     "snapshot.ts: CompactSnapshotDecoder and 1 more",
   ]);
@@ -404,9 +401,9 @@ test("two units of one file in different lanes are told apart by their parts, ne
   ]);
 });
 
-// Why: two units of one file can name the same parts (two "imports" sections, one per lane). The
-// ruling: only then, the named part's lines tell them apart, as "lines 40–88" with an en dash;
-// still no lane. The lines are kept whole when the title is cut at its bound.
+// Two units of one file can name the same parts (two "imports" sections, one per lane). The named
+// part's lines tell them apart only then, as "lines 40–88" with an en dash; still no lane. The
+// lines are kept whole when the title is cut at its bound.
 test("two units of one file whose parts read the same are told apart by the named part's lines", () => {
   const importsAt = (
     label: string,
@@ -464,7 +461,7 @@ test("two units of one file whose parts read the same are told apart by the name
   expect(cut.map((title) => title.length)).toEqual([120, 120]);
 });
 
-// Why: the publisher titles a batch's units together, so the lines reach what Records holds, and
+// The publisher titles a batch's units together, so the lines reach what Records holds, and
 // the number it adds stays for titles that still repeat.
 test("the publisher records two same-named units of one file by their lines, with no lane", async () => {
   const file = "src/a.ts";

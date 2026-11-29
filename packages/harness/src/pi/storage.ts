@@ -28,7 +28,7 @@ export const openNativeStorage = async (path: string) => {
 };
 
 /**
- * Why the run's harness is closing. `held`: the job waits for a claim with the credential (10.17).
+ * Why the run's harness is closing. `held`: the job waits for a claim with the credential.
  * `interrupted`: the attempt stopped and a later claim resumes it (a retryable failure, a stopped
  * worker). `ended`: the job is over and its folder goes once this close succeeded.
  */

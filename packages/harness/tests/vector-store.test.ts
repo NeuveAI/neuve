@@ -1,8 +1,8 @@
-// Why: E0 reads the benchmark's Records store, which the labelling side owns and never migrates
-// (the owner's ruling), while this checkout's Records schema moves on (9 today, 10 with stack
-// sources). The reader must read any schema version that has the tables and columns a lookup uses,
-// never write, and refuse clearly when they are missing; a vector whose bytes do not match their
-// hash, or that was pruned, must read as absent rather than rank.
+// Why: E0 reads the benchmark's Records store, which the labelling side owns and never migrates,
+// while this checkout's Records schema moves on. The reader must read any schema version that has
+// the tables and columns a lookup uses, never write, and refuse clearly when they are missing; a
+// vector whose bytes do not match their hash, or that was pruned, must read as absent rather than
+// rank.
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";

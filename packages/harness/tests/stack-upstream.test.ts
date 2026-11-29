@@ -22,8 +22,8 @@ import { repositoryGit } from "../src/stack/pins.ts";
 import { git, repositoryWith, scratch } from "./fixtures/stack/repos.ts";
 
 /**
- * Why: these are the guards that keep a fetch inside its bounds and its trust level honest (SC4,
- * SC5, SC7). A watchdog that kills only git would leave `git-remote-https` downloading; a protocol
+ * Why: these are the guards that keep a fetch inside its bounds and its trust level honest. A
+ * watchdog that kills only git would leave `git-remote-https` downloading; a protocol
  * rule that let `file:` or a redirect through would let a registry-stated URL reach anything; and a
  * provenance check that skipped the digest or the repository would label an unverified commit as
  * attested. None of these would fail on its own.
