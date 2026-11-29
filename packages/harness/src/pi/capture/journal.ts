@@ -1200,7 +1200,7 @@ export const openCaptureJournal = (
       }
     } finally {
       // Preparation or inspection threw (an interrupted export among them): the session stays open
-      // for its caller, as before, without holding the file.
+      // for its caller, without holding the file.
       if (state._tag === "Open") letGo();
     }
   };

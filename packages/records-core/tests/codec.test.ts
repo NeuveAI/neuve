@@ -7,9 +7,9 @@ import { z } from "zod";
 import {
   RecordEvent,
   safeRead,
-  preserveUnknown,
   compatibilityNotice,
 } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import {
   Admin,
   Blobs,
@@ -81,7 +81,7 @@ test("log, fsck and rebuild accept additive envelope, payload and nested fields 
     Effect.gen(function* () {
       const sql = yield* SqlClient;
       const event = RecordEvent.parse(events[2]);
-      if (event.kind !== "unit.recorded@1") throw new Error(event.kind);
+      if (event.kind !== "unit.recorded@2") throw new Error(event.kind);
       const newer = {
         ...event,
         futureEnvelope: true,

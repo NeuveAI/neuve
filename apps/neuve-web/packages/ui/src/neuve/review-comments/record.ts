@@ -6,11 +6,11 @@ import type { ThreadAuthor } from "./thread"
  * Inline review comment — the durable record.
  *
  * A reviewer writes it on one line (or a range of lines) of one hunk in one
- * revision of a review unit. It is persisted through a
- * `ReviewCommentRepository` (local today, the BFF later) and mapped into the
- * unit's contextual markers with source kind `review comment`
+ * revision of a review unit. A `ReviewCommentRepository` holds it, and it is
+ * mapped into the unit's contextual markers with source kind `review comment`
  * (see ./markers.ts), so the context margin shows it and later cycles can
- * carry it forward.
+ * carry it forward. On the live desk Records keeps it: the BFF's commands
+ * write it, and the desk's memory repository holds what the route loads.
  *
  * Vocabulary note: "revision" here is the commit the comment was written
  * against (the field the Review desk data already calls `revision`).
@@ -59,11 +59,10 @@ export const ReviewCommentAnchorSchema = z.object({
 export const ReviewCommentStatusSchema = z.enum(["open", "resolved"])
 
 /**
- * Who wrote the comment. `kind` is optional and absent means a person, so
- * every stored v2 record (written before agents could author comments)
- * still parses unchanged: no schema version bump. An agent author carries
- * its registry id as `id`, its avatar id ("I1") as `initials` and its role,
- * which tints its avatar. The backend supplying the kind is a follow-up.
+ * Who wrote the comment. `kind` is optional and absent means a person, so a
+ * stored v2 record with no `kind` parses unchanged, with no schema version
+ * bump. An agent author carries its registry id as `id`, its avatar id
+ * ("I1") as `initials` and its role, which tints its avatar.
  */
 const PersonCommentAuthorSchema = z.object({
   kind: z.literal("person").optional(),

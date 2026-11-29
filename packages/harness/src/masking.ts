@@ -1,5 +1,5 @@
 /**
- * Masking for raw captures (10.8, 10.24): clear identifiers are replaced in what is stored, never in
+ * Masking for raw captures: clear identifiers are replaced in what is stored, never in
  * what the model sees. This masks email addresses and the credential shapes the repository's own
  * environment uses, keeping each one's literal prefix so a capture still shows what kind of value
  * stood there.

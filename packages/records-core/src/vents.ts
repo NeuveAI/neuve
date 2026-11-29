@@ -21,10 +21,10 @@ import { readSession, readSubagent } from "./sessions.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
- * Vents (2.15, 8.8): an agent may say, once per session, what is making that session difficult. A
+ * Vents: an agent may say, once per session, what is making that session difficult. A
  * vent is optional, needs little structure, and never changes the task or the review. It is a
  * `vent.recorded@2` event read through `neuve vents`; no projection holds it, so it never enters
- * review context. Its text is a raw capture that the pruner removes after 30 days (8.17), while the
+ * review context. Its text is a raw capture that the pruner removes after 30 days, while the
  * event keeps who vented, when, and in which session.
  */
 
@@ -34,7 +34,7 @@ export interface VentRequest {
   readonly sessionId: string;
   readonly text: string;
   /**
-   * The harness's session ID for this review cycle (8.16). The limit is one vent per actor and
+   * The harness's session ID for this review cycle. The limit is one vent per actor and
    * reconciliation ID, or per actor and session without one.
    */
   readonly reconciliationId?: string | undefined;
@@ -80,9 +80,9 @@ const parseVent = (
 
 /**
  * Records a vent, or keeps the earlier one: at most one per actor and reconciliation ID, falling
- * back to the session (8.8, 8.16). `Log.append` applies the limit for every producer, in its write
+ * back to the session. `Log.append` applies the limit for every producer, in its write
  * transaction, and the log's unique index holds it under races. The text must fit `VentInput` as
- * given and is stored trimmed, as a raw-capture blob the event references (8.17). A second vent is
+ * given and is stored trimmed, as a raw-capture blob the event references. A second vent is
  * answered before its text is stored, so nothing of it is kept.
  */
 export const record = (request: VentRequest) =>
@@ -149,7 +149,7 @@ const storeVent = (
   });
 
 /**
- * What `neuve vent` and the MCP `vent` tool do: tie the call to its agent session (D23), then record.
+ * What `neuve vent` and the MCP `vent` tool do: tie the call to its agent session, then record.
  * Nothing is guessed: with no session, or more than one, nothing is recorded and the resolution says
  * why. The turn is the session's (or subagent's) open turn, when hooks recorded one.
  */
@@ -169,10 +169,10 @@ export const ventAsCaller = (
   options: {
     readonly text: string;
     readonly override?: string | undefined;
-    /** The harness's session ID for this review cycle (8.16), when it gave one. */
+    /** The harness's session ID for this review cycle, when it gave one. */
     readonly reconciliationId?: string | undefined;
     readonly pid?: number | undefined;
-    /** Where a declared session ID is read when the process table cannot be (8.13). */
+    /** Where a declared session ID is read when the process table cannot be. */
     readonly environment?:
       Readonly<Record<string, string | undefined>> | undefined;
   },
@@ -261,7 +261,7 @@ export interface VentView {
   readonly turnKey: string | null;
   readonly runId: string | null;
   readonly stage: string | null;
-  /** `null` once the pruner removed the text (8.17); `textPrunedAt` says when. */
+  /** `null` once the pruner removed the text; `textPrunedAt` says when. */
   readonly text: string | null;
   readonly textPrunedAt: string | null;
 }
@@ -286,12 +286,12 @@ export const list = (filter: {
       agentType: string | null;
     }>`SELECT e.seq, e.recorded_at, e.envelope, a.alias, a.harness, a.subagent_id, a.agent_type
       FROM events e LEFT JOIN projection_actors a ON a.actor_id = e.actor_id
-      WHERE e.kind IN ('vent.recorded@1', 'vent.recorded@2') AND e.recorded_at >= ${filter.since ?? ""}
+      WHERE e.kind = 'vent.recorded@2' AND e.recorded_at >= ${filter.since ?? ""}
       ORDER BY e.seq`;
     const vents: Array<VentView> = [];
     for (const row of rows) {
       const event = yield* decodeEnvelope(row.envelope, `event seq ${row.seq}`);
-      if (event.kind !== "vent.recorded@1" && event.kind !== "vent.recorded@2")
+      if (event.kind !== "vent.recorded@2")
         return yield* new CorruptRecord({
           message: `event seq ${row.seq} is indexed as a vent but holds ${event.kind}`,
         });
@@ -302,17 +302,13 @@ export const list = (filter: {
         event.attribution.runId !== filter.runId
       )
         continue;
-      // A vent from before 8.17 holds its text inline; it is shown as stored.
       let text: string | null;
       let textPrunedAt: string | null = null;
-      if (event.kind === "vent.recorded@1") text = event.payload.text;
-      else {
-        const read = yield* blobs.get(event.refs[0].ref.slice("blob:".length));
-        if (read._tag === "Pruned") {
-          text = null;
-          textPrunedAt = read.blob.prunedAt;
-        } else text = new TextDecoder().decode(read.bytes);
-      }
+      const read = yield* blobs.get(event.refs[0].ref.slice("blob:".length));
+      if (read._tag === "Pruned") {
+        text = null;
+        textPrunedAt = read.blob.prunedAt;
+      } else text = new TextDecoder().decode(read.bytes);
       vents.push({
         seq: row.seq,
         id: event.id,

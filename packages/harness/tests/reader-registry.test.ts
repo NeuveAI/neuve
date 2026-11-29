@@ -50,6 +50,7 @@ const readerRoots = async (fixture: string) => {
     baseUrl: root,
     paths: {
       "@neuve/records-schema": ["packages/records-schema/src/index.ts"],
+      "@neuve/records-schema/*": ["packages/records-schema/src/*"],
       "@neuve/records-core": ["packages/records-core/src/index.ts"],
       "@neuve/records-core/*": ["packages/records-core/src/*"],
       "@neuve/runtime": ["packages/runtime/src/index.ts"],
@@ -1165,20 +1166,17 @@ test("real cross-build reader roots and registries contain zero refused shapes a
   expect(roots.length).toBeGreaterThan(80);
   for (const file of [
     "packages/harness/src/index-snapshot.ts",
-    "packages/harness/src/stack/index-meta.ts",
     "packages/harness/src/search-index.ts",
     "packages/harness/src/graph-outline.ts",
     "packages/graph-client/src/symbols.ts",
-    "packages/graph-client/src/tokens.ts",
     "packages/graph-client/src/snapshot.ts",
   ])
     expect(roots.some((root) => root.name.startsWith(`${file}:`))).toBe(true);
   // A reader root added to the Graph client without being looked at is how a shape that refuses
   // another build's data gets in, so its roots are pinned per file. Each reads engine output that
   // another engine build may have written:
-  // - symbols.ts (4): the symbols stream header; the envelope of a plain read; the envelope of a
-  //   read that asked for tokens; the symbol, file outline and summary record body.
-  // - tokens.ts (1): the `file_tokens` record body (`TokensWire`, read as `streamSchemas.tokens`).
+  // - symbols.ts (3): the symbols stream header; the record envelope; the symbol, file outline and
+  //   summary record body.
   // - snapshot.ts (2): the compact snapshot's header; its summary record.
   const graphClientRoots: Record<string, number> = {};
   for (const { name } of roots)
@@ -1187,8 +1185,7 @@ test("real cross-build reader roots and registries contain zero refused shapes a
       graphClientRoots[file] = (graphClientRoots[file] ?? 0) + 1;
     }
   expect(graphClientRoots).toEqual({
-    "packages/graph-client/src/symbols.ts": 4,
-    "packages/graph-client/src/tokens.ts": 1,
+    "packages/graph-client/src/symbols.ts": 3,
     "packages/graph-client/src/snapshot.ts": 2,
   });
   for (const { name, schema } of roots) audit(schema, name);

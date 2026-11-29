@@ -7,12 +7,12 @@ import type {
 import {
   RelationsIndex,
   RelationsIndexBuilder,
-  importTarget,
   type RelationsIndex as Index,
 } from "../src/relations.ts";
+import { storedImport } from "./fixtures/relations-imports.ts";
 
 /*
- * `importTarget` on small hand-built indexes, through the builder that stores the imports. The real
+ * The imports a small hand-built index stores, through the builder that stores them. The real
  * engine's targets are read in relations-real.test.ts.
  */
 
@@ -111,65 +111,31 @@ const FIVE = [
   ["src/broken.ts", "./b", { kind: "file", path: path("src/b.ts") }],
 ] as const;
 
-// Why: each answer means something different to the imports-only rule; "unresolved" must be
-// only Graph's own answer, and every reason there is no answer must be told apart from it.
-test("importTarget gives each of Graph's five answers and every reason for none", async () => {
-  const index = await build(FIVE, {
-    partialFailures: [{ path: "src/broken.ts", codes: ["E_PARSE_ERROR"] }],
-  });
+const answer = (
+  kind: string,
+  target: string | null = null,
+  name: string | null = null,
+) => ({ kind, target, name });
+
+// Why: "unresolved" must be only Graph's own answer, and a specifier the file does not import has
+// no row at all.
+test("the index stores each of Graph's five answers by importing file and specifier", async () => {
+  const index = await build(FIVE);
   // The stored form round-trips through its schema.
   expect(RelationsIndex.parse(JSON.parse(JSON.stringify(index)))).toEqual(
     index,
   );
-  expect(importTarget(index, "src/a.ts", "./b")).toEqual({
-    kind: "file",
-    path: "src/b.ts",
-  });
-  expect(importTarget(index, "src/a.ts", "@scope/pkg/deep")).toEqual({
-    kind: "declared-package",
-    name: "@scope/pkg",
-    manifest: "package.json",
-  });
-  expect(importTarget(index, "src/a.ts", "node:fs")).toEqual({
-    kind: "builtin",
-  });
-  expect(importTarget(index, "src/a.ts", "./gone")).toEqual({
-    kind: "unresolved",
-  });
-  expect(importTarget(index, "pkg/mod.py", "yaml")).toEqual({
-    kind: "not-classified",
-  });
-  // A file that was read and has no such import: a mismatch, never "unresolved".
-  expect(importTarget(index, "src/b.ts", "./a")).toEqual({ kind: "not-found" });
-  expect(importTarget(index, "src/a.ts", "./B")).toEqual({ kind: "not-found" });
-  // Files the snapshot did not read, or read with a failure, as a slice's path coverage says.
-  expect(importTarget(index, "src/new.ts", "./b")).toEqual({
-    kind: "file-not-read",
-    reason: "no-file-record",
-    failures: [],
-  });
-  expect(importTarget(index, "vendor/lib/x.ts", "./b")).toEqual({
-    kind: "file-not-read",
-    reason: "under-gitlink",
-    failures: [],
-  });
-  expect(importTarget(index, "src/broken.ts", "./b")).toEqual({
-    kind: "file-not-read",
-    reason: "partial-failure",
-    failures: ["E_PARSE_ERROR"],
-  });
-  // A side that is a gap.
-  expect(
-    importTarget({ gap: "over-bound", tag: null }, "src/a.ts", "./b"),
-  ).toEqual({ kind: "side-not-read", gap: { gap: "over-bound", tag: null } });
-});
-
-// Why: an engine that does not classify must never read as one that found nothing.
-test("an index from an engine that does not classify answers classification-unavailable", async () => {
-  for (const importTargets of [{ status: "not-declared" } as const, undefined])
-    expect(
-      importTarget(await build([], { importTargets }), "src/a.ts", "./b"),
-    ).toEqual({ kind: "classification-unavailable" });
+  const at = (path: string, specifier: string) =>
+    storedImport(index, path, specifier);
+  expect(at("src/a.ts", "./b")).toEqual(answer("file", "src/b.ts"));
+  expect(at("src/a.ts", "@scope/pkg/deep")).toEqual(
+    answer("declared-package", "package.json", "@scope/pkg"),
+  );
+  expect(at("src/a.ts", "node:fs")).toEqual(answer("builtin"));
+  expect(at("src/a.ts", "./gone")).toEqual(answer("unresolved"));
+  expect(at("pkg/mod.py", "yaml")).toEqual(answer("not-classified"));
+  expect(at("src/b.ts", "./a")).toBeUndefined();
+  expect(at("src/a.ts", "./B")).toBeUndefined();
 });
 
 // Why: a specifier Graph classified twice for one file (two statements) is one fact.
@@ -179,13 +145,13 @@ test("a repeated specifier of one file keeps its first answer", async () => {
     ["src/a.ts", "./b", { kind: "unresolved" }],
   ]);
   expect(index.imports.path).toHaveLength(1);
-  expect(importTarget(index, "src/a.ts", "./b").kind).toBe("file");
+  expect(storedImport(index, "src/a.ts", "./b")?.kind).toBe("file");
 });
 
 // Why: a Python `from . import x` statement's specifier is `.` in the tokens record. The engine
 // classifies `.` itself (the package's `__init__.py`, or unresolved) on the relation of the first
 // imported name, beside `.x`, with its own kind; the index keeps both specifiers of that relation.
-test("a Python relative from-import answers for `.` and for its module, from one relation", async () => {
+test("a Python relative from-import stores `.` and its module, from one relation", async () => {
   const relative = async (dot: GraphImportTarget) => {
     const builder = new RelationsIndexBuilder();
     builder.file({
@@ -229,19 +195,15 @@ test("a Python relative from-import answers for `.` and for its module, from one
     path: path("pkg/__init__.py"),
   });
   expect(package_.imports.path).toHaveLength(2);
-  expect(importTarget(package_, "pkg/mod.py", ".")).toEqual({
-    kind: "file",
-    path: "pkg/__init__.py",
-  });
-  expect(importTarget(package_, "pkg/mod.py", ".x")).toEqual({
-    kind: "file",
-    path: "pkg/x.py",
-  });
+  expect(storedImport(package_, "pkg/mod.py", ".")).toEqual(
+    answer("file", "pkg/__init__.py"),
+  );
+  expect(storedImport(package_, "pkg/mod.py", ".x")).toEqual(
+    answer("file", "pkg/x.py"),
+  );
   expect(
-    importTarget(await relative({ kind: "unresolved" }), "pkg/mod.py", "."),
-  ).toEqual({ kind: "unresolved" });
-  // `..` was never imported here: a mismatch, not unresolved.
-  expect(importTarget(package_, "pkg/mod.py", "..")).toEqual({
-    kind: "not-found",
-  });
+    storedImport(await relative({ kind: "unresolved" }), "pkg/mod.py", "."),
+  ).toEqual(answer("unresolved"));
+  // `..` was never imported here: no row, not unresolved.
+  expect(storedImport(package_, "pkg/mod.py", "..")).toBeUndefined();
 });

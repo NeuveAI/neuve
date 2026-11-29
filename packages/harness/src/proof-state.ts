@@ -2,7 +2,7 @@ import { Checkpoints, Proofs } from "@neuve/records-core";
 import type { CheckpointState, ProofKind } from "@neuve/records-schema";
 
 /**
- * Proof state, set by code (11.16 to 11.21). An agent names which records a requirement rests on
+ * Proof state, set by code. An agent names which records a requirement rests on
  * and what kinds apply; it never sets a state or a coverage word. These functions are the only
  * writers of both, over the records the requirement names, their currency for the section's file
  * and the status of the pinned sources it rests on.

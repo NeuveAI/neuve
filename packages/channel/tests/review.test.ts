@@ -160,7 +160,6 @@ const refusalFixes = {
 	nothing_to_review: "Commit work first, or name another comparison base",
 	no_comparison_base: "Name the comparison base",
 	no_lane: "Ask for a branch review instead",
-	scope_mismatch: "Select this lane's scope",
 	pull_request_changed: "Refresh the pull request and ask again",
 	pull_request_unavailable: "Open the pull request's project on this host",
 	source_moved: "Ask again; the new head will be pinned",
@@ -219,7 +218,6 @@ const refusalCases: [RefusalReason, string[]][] = [
 			"A lane review requires its bound lane",
 		],
 	],
-	["scope_mismatch", ["The selected Linear scope belongs to another lane"]],
 	[
 		"pull_request_changed",
 		[
@@ -261,7 +259,6 @@ const refusalCases: [RefusalReason, string[]][] = [
 			"Records admitted a job without its run identity",
 			"External review context requires an explicit origin",
 			"External review context must belong to an explicitly selected item",
-			"This range already belongs to a cycle with different scope. Its selected scope cannot be replaced.",
 			"This range already belongs to a cycle with different external context. Its pinned source cannot be replaced.",
 		],
 	],

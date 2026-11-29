@@ -12,7 +12,6 @@ import {
   type SectionFact,
 } from "../section-facts.ts";
 import { sectionIdentities } from "../section-identity.ts";
-import { RuleDecision } from "../section-rule-decision.ts";
 import {
   asStructure,
   declarationCounterparts,
@@ -66,27 +65,6 @@ export const isGitlink = (hunks: ReadonlyArray<ManifestHunk>) =>
 
 /**
  * The reading's own recipe: change it whenever the plan or the rendered reading would change.
- * 2: one context row each side, unlabelled; a signature only where a changed row is on it; no
- * member list; one data block per file; each section's size counts its lines only.
- * 3: a context row is marked "="; a signature is shown where it differs from the other side's.
- * 4: a section may end with the caller and test rows its group was shown, and the legend says what
- * they are when the reading shows one (`readings/evidence.ts`).
- * 5: a caller or test row may be marked unconfirmed, and the legend says what that means.
- * 6: the legend says an unconfirmed row was matched by name only.
- * 7: where the rows' lines are not the calls' own, each row names the function that calls and the
- * legend says its line is that function's first line.
- * 8: a section that removes rows may carry pairing rows (`paired`, `readings/pairing.ts`): lines of
- * its declaration that name what a removed row named, each marked "paired" with its line number,
- * and the legend says what they are when the reading shows one.
- * 9: each caller and test row says what its line shows ("called here", "used here", or "called
- * from" and the calling function, with or without a line), and the legend says what each shown kind
- * is and, when a test row is shown, that a test naming the code proves nothing about what it
- * catches (`EVIDENCE_LEGEND`).
- * 10: a caller row from a file whose test status the reader could not settle is marked "may be a
- * test", and the legend says what that means when the reading shows one (`EVIDENCE_LEGEND`).
- * Version 10 also covers a submodule pointer section read in a group of its own (`isGitlink`):
- * both changes land in one release, so a stored reading misses once, not twice. Do not bump it
- * again for that.
  */
 export const READING_RECIPE = "neuve-reading-v10";
 
@@ -193,7 +171,7 @@ export const PlanSection = z.strictObject({
   characters: z.int().min(0),
   /**
    * Whether its span lost a symbol: a symbol of the base span with no match in the head span, by the
-   * sections lane's `symbols-removed` fact (`section-facts.ts`), read from the fact's value
+   * `symbols-removed` section fact (`section-facts.ts`), read from the fact's value
    * (`symbolRemovedOf`). Null when that is not known; never a default.
    */
   symbolRemoved: z.boolean().nullable(),
@@ -233,9 +211,9 @@ export type PlanSection = z.infer<typeof PlanSection>;
 
 /**
  * Why a section gets no reading. `excluded`: a lockfile or declared-generated file, which stays in
- * today's code-only batch. `unreadable`: no text (a binary file, a mode-only change). `too-large`:
- * its own reading is over `READING_TOO_LARGE`. `rule-decided`: a code rule decides it
- * (`ruleDecisionsOf`, given as `PlanInput.decided`), and the section says which (`decidedBy`).
+ * the code-only batch. `unreadable`: no text (a binary file, a mode-only change). `too-large`:
+ * its own reading is over `READING_TOO_LARGE`. `rule-decided`: no plan is made with it; a stored
+ * plan can hold it, and its section is decided as unreadable.
  */
 export const UnreadCause = z.enum([
   "excluded",
@@ -287,20 +265,13 @@ export const ReadingPlan = z.strictObject({
   sections: z.array(PlanSection),
   /** Reading groups over `sections`, in `readingGroups`' order (not by rank). */
   groups: z.array(PlanGroup),
-  /**
-   * The sections that are not read, in file order, each with its cause; a `rule-decided` one also
-   * with its decision (`decidedBy`), which no other section has.
-   */
+  /** The sections that are not read, in file order, each with its cause. */
   unread: z.array(
     PlanSection.extend({
       cause: UnreadCause,
-      decidedBy: RuleDecision.optional(),
-    }).refine(
-      (section) =>
-        (section.cause === "rule-decided") ===
-        (section.decidedBy !== undefined),
-      { message: "a section has a decision exactly when a rule decides it" },
-    ),
+      /** Ignored: a stored `rule-decided` section holds it. */
+      decidedBy: z.unknown().optional(),
+    }),
   ),
 });
 export type ReadingPlan = z.infer<typeof ReadingPlan>;
@@ -331,16 +302,10 @@ export interface PlanInput {
   readonly facts?: ReadonlyArray<ChangeFactInput> | undefined;
   /**
    * Effort by risk: `"by-risk"` packs the reading groups within each class (`readings/effort.ts`):
-   * the high-class sections' groups, then the medium-class sections'. Absent, the groups are exactly
-   * as before.
+   * the high-class sections' groups, then the medium-class sections'. Absent, the groups are not
+   * split by class.
    */
   readonly split?: "by-risk" | undefined;
-  /**
-   * The sections a code rule decides, by section identity key (`ruleDecisionsOf`): each is not
-   * read, with cause `rule-decided` and its decision, and is in no group. A lockfile or
-   * declared-generated file stays `excluded`. Absent, the plan is exactly as before.
-   */
-  readonly decided?: ReadonlyMap<string, RuleDecision> | undefined;
 }
 
 const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -357,7 +322,7 @@ const DECLARED_ORDER: ReadonlyArray<DeclaredSectionKind> = [
  * within a kind, a section that adds a public name (`publicSurface`) is above one that removes
  * lines (more removed rows than added ones, so a pure removal counts and a one-for-one replacement
  * does not), which is above one that does neither; more changed rows break the remaining ties. It is a
- * schedule order only: never recorded on a unit, never shown, and never a score (decision 10.22).
+ * schedule order only: never recorded on a unit, never shown, and never a score.
  */
 const rankOf = (
   declared: DeclaredSectionKind | null,
@@ -385,7 +350,7 @@ const hunkOrder = (a: ManifestHunk, b: ManifestHunk) =>
   byCodeUnits(a.hunkId, b.hunkId);
 
 /**
- * Whether a section's span lost a symbol, from the sections lane's facts' own values
+ * Whether a section's span lost a symbol, from the section facts' own values
  * (`section-facts.ts` writes `symbols-removed` for every section it gives facts for):
  * - `true`: `symbols-removed` names at least one symbol (a base-span symbol with no match in the
  *   head span, by kind, container, name and occurrence);
@@ -416,12 +381,12 @@ export const symbolRemovedOf = (
 type StoredSymbol = BlobStructure["spans"][number]["symbols"][number];
 
 /**
- * Where a section's removed rows are at the head (round 6d): each removed row it owns, pure or merged
+ * Where a section's removed rows are at the head: each removed row it owns, pure or merged
  * into a replacement block, attributed to a symbol of the base structure and found at the head.
  * - The row's base span: the span of the base structure holding its line (`spanIndexAt`).
  * - Its base symbol: among the span's symbols whose lines (Graph's `startLine`-`endLine`, both
  *   included) take in the row, the one with the fewest lines (all of them on a tie, each attributed
- *   alone). Where none takes it in, it is not attributed (round 6f), as a changed head line inside
+ *   alone). Where none takes it in, it is not attributed, as a changed head line inside
  *   no symbol keeps the gap.
  * - Its head span: the base span's counterpart (`declarationCounterparts`, the one rule the
  *   sections and their facts pair spans by). Its head symbol: the base symbol's match among the two
@@ -619,16 +584,13 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
       removes: count("old") > count("new"),
       rows: count("old") + count("new"),
     });
-    const decidedBy = input.decided?.get(identity.key);
     const cause: UnreadCause | null = excluded.has(section.path)
       ? "excluded"
-      : decidedBy !== undefined
-        ? "rule-decided"
-        : !text
-          ? "unreadable"
-          : characters > READING_TOO_LARGE
-            ? "too-large"
-            : null;
+      : !text
+        ? "unreadable"
+        : characters > READING_TOO_LARGE
+          ? "too-large"
+          : null;
     return {
       section: {
         ...shape,
@@ -654,7 +616,6 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
       },
       cause,
       gitlink: isGitlink(own),
-      decidedBy: cause === "rule-decided" ? decidedBy : undefined,
     };
   });
   drafts.sort(
@@ -730,17 +691,7 @@ export const planReadings = (input: PlanInput): ReadingPlan => {
     sections: read,
     groups,
     unread: drafts.flatMap((draft) =>
-      draft.cause === null
-        ? []
-        : [
-            {
-              ...draft.section,
-              cause: draft.cause,
-              ...(draft.decidedBy === undefined
-                ? {}
-                : { decidedBy: { ...draft.decidedBy } }),
-            },
-          ],
+      draft.cause === null ? [] : [{ ...draft.section, cause: draft.cause }],
     ),
   });
 };

@@ -1,4 +1,4 @@
-// Why: hookless jobs have no commit event. Graph retention must use their payloads,
+// Hookless jobs have no commit event. Graph retention must use their payloads,
 // including ranges, and forget finished preparation after the retention period.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -1,4 +1,4 @@
-// Why: a step's stage key names the effort it runs at, so its requests must carry that effort, not
+// A step's stage key names the effort it runs at, so its requests must carry that effort, not
 // the run route's. The provider is built by the attempt's own `bindingProvider`, from a binding and
 // from a binding a reopened run restored, and a local HTTP server reads the request bodies each
 // route actually received.
@@ -89,7 +89,7 @@ const send = async (
   return endpoint.received[0]!.body;
 };
 
-// Reason: the key and the wire must not disagree (OpenAI).
+// The key and the wire must not disagree (OpenAI).
 test("a high step on the medium OpenAI route sends high", async () => {
   expect(SOL_ROUTE.effort).toBe("medium");
   const token = tokenCommand(scratch, "step-effort");
@@ -104,7 +104,7 @@ test("a high step on the medium OpenAI route sends high", async () => {
   expect(body["reasoning"]).toEqual({ effort: "high", context: "all_turns" });
 });
 
-// Reason: the key and the wire must not disagree (Anthropic).
+// The key and the wire must not disagree (Anthropic).
 test("a high step on the medium Anthropic route sends high", async () => {
   expect(OPUS_ROUTE.effort).toBe("medium");
   const variable = "NEUVE_TEST_STEP_EFFORT_KEY";
@@ -164,7 +164,7 @@ const openRun = async (path: string, models: MutableModels) => {
   return { harness, models };
 };
 
-// Reason: a resumed process must send what the first one sent; this goes from the stored binding,
+// A resumed process must send what the first one sent; this goes from the stored binding,
 // through the routes' restore and the attempt's `bindingProvider`, to the request body.
 test("a reopened run's provider for a binding stored at high sends high", async () => {
   const path = join(scratch, "stored.sqlite");

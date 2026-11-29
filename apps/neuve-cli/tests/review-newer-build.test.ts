@@ -1,4 +1,4 @@
-// Why (8.19): `neuve review` from main on a range a newer build reviewed under its own job kind
+// Why: `neuve review` from main on a range a newer build reviewed under its own job kind
 // (`review.run@3`) must say what is true. After that run failed or ended with gaps it queues the
 // next generation as main's own job; while the newer build's job waits it says that build runs it;
 // once that build's run completed the review it says the range was already reviewed. Scratch

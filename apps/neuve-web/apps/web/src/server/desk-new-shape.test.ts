@@ -1,13 +1,13 @@
-// Why: the desk now reads a review through records-core's read model of both packet shapes
+// Why: the desk reads a review through records-core's read model of both packet shapes
 // (`readStanding`). A new-shape review must reach the overview, the unit page and the Reviews page
 // whole (every unit's lane, every one of a large unit's ranges, the pending count never counted as
 // waiting on a person, a unit no agent decided marked without its cause, the impact finding first,
 // the lane it rose from), and an old-shape review beside it must project exactly as the version 1
-// reader gave it, so nothing a person reads today moves. An old unit link must lead to the unit that
+// reader gave it. An old unit link must lead to the unit that
 // holds its work now (and nothing else), a unit's page must carry a row per section with the mark on
 // each one no agent decided, and a missing sections blob or judgements body must reach the page as a
 // limitation in a reader's words, never as a thrown read. These run the loads' Records reads on a
-// real temporary store seeded with the records lane's fixtures; git is replaced by hand-built
+// real temporary store seeded with records-core's review fixtures; git is replaced by hand-built
 // sources, since the fixtures' commits are not in any repository.
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -469,12 +469,12 @@ test("an old-shape review projects exactly as the version 1 reader gave it, and 
   expect(factsPage.load.data.unit.briefing).toEqual([
     { kind: "text", text: "The [guard](h1a2b3c4d) holds." },
   ])
-  // The version 1 readers return nothing for a new-shape cycle: the desk
-  // no longer reads through them, so it never half-reads one.
+  // The version 1 readers return nothing for a new-shape cycle, so the
+  // desk never half-reads one through them.
   expect(reads.newStanding).toBeUndefined()
   expect(reads.newExact).toBeUndefined()
   expect(reads.newRun).toBeUndefined()
-  // The new seam answers neutrally for every old-shape unit.
+  // The seam answers neutrally for every old-shape unit.
   for (const unit of reads.before.batches[0].units) {
     expect(LANE_FACTS.noAgentDecision(unit)).toBe(false)
     expect(LANE_FACTS.titledByCode(unit)).toBe(false)
@@ -671,7 +671,7 @@ test("a new-shape unit's page has a row per section the read model holds, markin
   // of it is lost.
   expect(told.briefing).not.toEqual([])
 
-  // Why: the unit's Facts are its parts' facts joined (now after a plain
+  // Why: the unit's Facts are its parts' facts joined (after a plain
   // sentence about the unit), so once every part says its own on its row, a
   // lead of the unit's Facts would say each twice. The lead keeps only what
   // the parts do not say, and is empty when that is nothing.
@@ -774,7 +774,7 @@ test("a missing sections blob or judgements body is a limitation on the page in 
     noAgentDecision: true,
   })
 
-  // An old-shape batch keeps today's gate: with no digest, a limitation
+  // An old-shape batch keeps its own gate: with no digest, a limitation
   // still gives it no briefing.
   const oldUnread = {
     ...loads.old,
@@ -898,7 +898,7 @@ test("an old link never leads to a unit the desk does not open", async () => {
   expect(load).not.toHaveProperty("successor")
 })
 
-// Why (12 November 2026, the owner's approval): a newer review of the same range replaces the
+// Why: a newer review of the same range replaces the
 // standing one only when it is whole, and the live reload that brings it must not move a reader off
 // the page they are on. Entering the page with a unit or batch that left the standing packet still
 // follows the work (the old link's rule); a reload of that page keeps it, read from the packet it was
@@ -955,7 +955,7 @@ test("a reload keeps a replaced unit or batch in place and says a newer review h
       }
     })
   )
-  // Entering: the old link's rule, unchanged.
+  // Entering: the old link's rule.
   if (!("missing" in reads.enteredFollowed))
     throw new Error("expected entering to follow the work")
   expect(
@@ -1019,7 +1019,7 @@ const laterLineage = (
     }
   )
 
-// Why (14.12, and the Undo records allows): a person's decision carried onto an unchanged unit is
+// Why: a person's decision carried onto an unchanged unit is
 // theirs on the unit page as on the overview, so the dock opens decided and its Undo retracts the
 // carried event itself; once undone, the unit waits on them in every place again. Run on a real
 // store, through the command the dock's Undo sends.
@@ -1091,7 +1091,7 @@ test("a carried decision is the person's on the unit page, and its Undo reopens 
   expect(after.overview).not.toHaveProperty("decided")
 })
 
-// Why (14.18): a lockfile or a generated file no agent read must never read as waiting on a person,
+// Why: a lockfile or a generated file no agent read must never read as waiting on a person,
 // nor as settled; it shows as not read with the rule that marked it, counted once on the overview.
 test("a lockfile no agent read shows as not read, counted once, and never waits on a person", async () => {
   const { location, fixture } = await seed({ review: { excluded: true } })
@@ -1141,7 +1141,7 @@ test("a lockfile no agent read shows as not read, counted once, and never waits 
   expect(overviewOf(a, "acme/docs-app")).not.toHaveProperty("notRead")
 })
 
-// Why (14.12): a changed unit shows each person's standing decision on its earlier version as
+// Why: a changed unit shows each person's standing decision on its earlier version as
 // made on an earlier version, closing nothing; an agent's is not a person's and is not shown.
 test("a changed unit shows a person's decision on its earlier version, and it closes nothing", async () => {
   const { location, old, fixture } = await seed()
@@ -1295,10 +1295,9 @@ test("a review published again in its cycle keeps the rise from the earlier revi
   )
 })
 
-// Why: Records' every per-unit note is the new shape's to show; a review in today's shape
-// (`packet.published@1`) must open its unit page with exactly the notes it showed before (what
-// Records could not carry), never the older publisher's notes, which no page showed.
-test("a review in today's shape shows on its unit page only the notes it showed before", async () => {
+// Why: Records' every per-unit note is the new shape's to show; a `packet.published@1` review must
+// open its unit page with only what Records could not carry, never the older publisher's notes.
+test("a packet.published@1 review shows on its unit page only what Records could not carry", async () => {
   const { location, old } = await seed()
   const scoped = old.telemetry.find(
     (event) =>
@@ -1378,7 +1377,7 @@ test("a whole-unit comment the person's fresh request for changes rests on shows
 })
 
 // Why: whether a successor opens decides the old link's redirect, the "Newer review" link and the
-// Reviews page, and is now answered from cheap reads (`opensAt`) instead of reading each later
+// Reviews page, and is answered from cheap reads (`opensAt`) instead of reading each later
 // review's packet whole (`opening`). The two must agree on every case the redirect tests cover:
 // units of both shapes, an excluded one, one of a replaced packet, one of a review with no range,
 // one no packet holds, and an ID Records has never seen.

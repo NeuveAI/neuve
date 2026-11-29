@@ -1,16 +1,12 @@
 // Why: the job queue's state lives in SQLite and outlives every process that touches it, so its
-// transitions are a contract between the CLI, hooks and successive workers (8.12). These tests pin
-// the transitions a later worker relies on and cannot observe going wrong: de-duplication, backoff
-// written to run_at, the final failed state with its cause, stall recovery with its limit, and the
-// migration that turns S1 job rows into dial-2 rows.
+// transitions are a contract between the CLI, hooks and successive workers. These tests pin the
+// transitions a later worker relies on and cannot observe going wrong: de-duplication, backoff
+// written to run_at, the final failed state with its cause, and stall recovery with its limit.
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import * as SqliteMigrator from "@effect/sql-sqlite-bun/SqliteMigrator";
-import { CommitRecorded, type JobKind } from "@neuve/records-schema";
-import { canonicalJson, JobQueue, Store } from "../src/index.ts";
-import { fingerprintOf } from "../src/codec.ts";
-import { MIGRATIONS_TABLE, migrations } from "../src/schema.ts";
+import type { JobKind } from "@neuve/records-schema";
+import { Admin, JobQueue, Store } from "../src/index.ts";
 import {
   commitEvent,
   freshLocation,
@@ -18,6 +14,7 @@ import {
   runFs,
   runOn,
 } from "./support.ts";
+import { claimWorkerLock, workerPathsFor } from "../src/worker-socket.ts";
 
 afterAll(removeTemporaryDirectories);
 
@@ -186,7 +183,7 @@ test("jobs left active by a dead worker go back to waiting, then fail past the s
   });
 });
 
-// Why: which job a slot takes next is read from JOB_POLICIES, not stored (10.31). A wrong order is
+// Why: which job a slot takes next is read from JOB_POLICIES, not stored. A wrong order is
 // silent: a review would wait behind a burst, or a burst would drain oldest commit first. This pins
 // priority across kinds, newest first for commit preparation, oldest first otherwise, and that a
 // slot never takes another slot's kind.
@@ -236,84 +233,6 @@ test("each slot takes its most urgent job: priority first, then the kind's order
     "prune:1",
   ]);
   expect(taken.interactive).toEqual(["review:1", "review:2"]);
-});
-
-test("migration 3 turns S1 job rows into dial-2 rows", async () => {
-  const location = freshLocation();
-  const events = ["1", "2", "3", "4"].map((digit) =>
-    CommitRecorded.parse(commitEvent(digit.repeat(40))),
-  );
-  // A store as S1 left it: only migration 1, with one queued and one succeeded job.
-  await runFs(
-    Effect.gen(function* () {
-      yield* SqliteMigrator.run({
-        loader: SqliteMigrator.fromRecord({
-          "1_initial": migrations["1_initial"],
-        }),
-        table: MIGRATIONS_TABLE,
-      });
-      const sql = yield* SqlClient;
-      for (const [index, event] of events.entries()) {
-        yield* sql`INSERT INTO events ${sql.insert({
-          id: event.id,
-          kind: event.kind,
-          idempotency_key: event.idempotencyKey,
-          fingerprint: fingerprintOf(event),
-          actor_id: event.actor,
-          occurred_at: event.occurredAt,
-          recorded_at: `2026-10-17T09:00:0${index + 1}.000Z`,
-          envelope: canonicalJson(event),
-        })}`;
-        yield* sql`INSERT INTO jobs ${sql.insert({
-          kind: "commit.prepare",
-          dedupe_key: `commit.prepare:${event.payload.oid}`,
-          event_id: event.id,
-          state: ["queued", "succeeded", "queued", "failed"][index],
-          not_before: index === 2 ? "2026-10-17T10:00:00.000Z" : null,
-          attempts: index === 3 ? 2 : 0,
-        })}`;
-      }
-    }).pipe(Effect.provide(Store.layer(location, { create: true }))),
-  );
-
-  const jobs = await runFs(
-    Effect.gen(function* () {
-      yield* Store.migrate;
-      const sql = yield* SqlClient;
-      return yield* sql`SELECT job_seq, state, run_at, attempts, stalls, enqueued_at, event_id,
-        last_error FROM jobs ORDER BY job_seq`;
-    }).pipe(Effect.provide(Store.layer(location, { create: false }))),
-  );
-  const row = (
-    index: number,
-    state: string,
-    fields: { runAt?: string; attempts?: number; lastError?: string } = {},
-  ) => ({
-    jobSeq: index + 1,
-    state,
-    runAt: fields.runAt ?? null,
-    attempts: fields.attempts ?? 0,
-    stalls: 0,
-    enqueuedAt: `2026-10-17T09:00:0${index + 1}.000Z`,
-    eventId: events[index]?.id,
-    lastError: fields.lastError ?? null,
-  });
-  expect(jobs).toEqual([
-    row(0, "waiting"),
-    row(1, "completed"),
-    // A queued job's not_before survives as a delayed job's run_at.
-    row(2, "delayed", { runAt: "2026-10-17T10:00:00.000Z" }),
-    // The failed state always carries a cause the queue can decode.
-    row(3, "failed", {
-      attempts: 2,
-      lastError: JSON.stringify({
-        tag: "Migrated",
-        message: "failed before the job queue kept causes",
-        attempt: 2,
-        at: "2026-10-17T09:00:04.000Z",
-      }),
-    }),
-  ]);
 });
 
 // Why: a WAL event may arrive before commit. The notification must wait for the in-flight writer,
@@ -377,4 +296,68 @@ test("a notice drain waits for the writer that raised its WAL event", async () =
       }
     }),
   );
+});
+
+// Why: a store keeps the jobs of a kind an upgrade removed; no worker of this build claims them,
+// so only a drop ends them. An older worker may still be running one, and it exits if its row ends
+// under it.
+test("a retired kind's job drops while waiting or delayed, and while active only once no worker holds the store", async () => {
+  const location = freshLocation();
+  const states = ["waiting", "delayed", "active"] as const;
+  const result = await runOn(
+    location,
+    Effect.provide(
+      Effect.gen(function* () {
+        const queue = yield* JobQueue.JobQueue;
+        const sql = yield* SqlClient;
+        const seqs: Array<number> = [];
+        for (const state of states) {
+          const { job } = yield* queue.enqueue({
+            kind: "worker.probe",
+            dedupeKey: `retired:${state}`,
+          });
+          yield* sql`UPDATE jobs SET kind = 'stack.fetch', state = ${state} WHERE job_seq = ${job.seq}`;
+          seqs.push(job.seq);
+        }
+        const [waiting, delayed, active] = seqs;
+        const open = yield* JobQueue.retiredJobs(states);
+        const whileHeld = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const paths = yield* workerPathsFor(location);
+            const lock = yield* claimWorkerLock(paths.lock);
+            yield* Effect.addFinalizer(() => Effect.sync(() => lock?.close()));
+            return {
+              dropped: [
+                yield* queue.drop(waiting!),
+                yield* queue.drop(delayed!),
+              ],
+              refused: yield* Effect.flip(queue.drop(active!)),
+            };
+          }),
+        );
+        const afterWorker = yield* queue.drop(active!);
+        const again = yield* Effect.flip(queue.drop(waiting!));
+        const checks = yield* Admin.fsck(location);
+        return { seqs, open, whileHeld, afterWorker, again, checks };
+      }),
+      JobQueue.layer,
+    ),
+  );
+  expect(result.open.map((job) => job.seq)).toEqual(result.seqs);
+  expect(result.whileHeld.dropped.map((job) => job.state)).toEqual([
+    "failed",
+    "failed",
+  ]);
+  expect(result.whileHeld.refused).toMatchObject({
+    _tag: "JobStateConflict",
+    state: "active",
+  });
+  expect(result.afterWorker.state).toBe("failed");
+  expect(result.again).toMatchObject({ _tag: "JobStateConflict" });
+  expect(
+    result.checks.find((check) => check.name.startsWith("jobs match")),
+  ).toMatchObject({
+    status: "ok",
+    detail: "0 jobs; 3 of kinds this build no longer runs, all ended",
+  });
 });

@@ -1,6 +1,5 @@
 import * as React from "react"
 import { atom, useAtomValueRawSync } from "jotai"
-import type { WritableAtom } from "jotai"
 import { atomWithStorage } from "jotai/utils"
 
 import type {
@@ -12,7 +11,7 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /**
- * Feedback in the review desk (vocabulary: Feedback; 10.100): the owner's
+ * Feedback in the review desk (vocabulary: Feedback): the owner's
  * answers on a unit, a finding, a context reference and a digest, recorded
  * in Records. It changes nothing in the review and shows only behind its
  * setting.
@@ -30,8 +29,6 @@ import type {
  * A correction is a new answer that supersedes the current one, so a form
  * always sends every scale it shows, starting from the current answer.
  */
-
-/* ── The setting ───────────────────────────────────────── */
 
 export interface FeedbackSetting {
   enabled: boolean
@@ -70,32 +67,13 @@ export const feedbackSettingAtom = atomWithStorage<FeedbackSetting>(
   cookieStorage
 )
 
-export type FeedbackSettingAtom = WritableAtom<
-  FeedbackSetting,
-  [FeedbackSetting],
-  void
->
-
-/**
- * Which setting atom a subtree reads: the cookie by default; the `/mock`
- * layout and stories provide their own, so they never touch the real one.
- */
-const FeedbackSettingAtomContext =
-  React.createContext<FeedbackSettingAtom>(feedbackSettingAtom)
-
-export const FeedbackSettingAtomProvider = FeedbackSettingAtomContext.Provider
-
-export function useFeedbackSettingAtom(): FeedbackSettingAtom {
-  return React.useContext(FeedbackSettingAtomContext)
-}
-
 /**
  * The setting, read through useSyncExternalStore: jotai 3's useAtomValue
  * misses the value atomWithStorage loads on mount (see useDeliverySettings).
  * A malformed stored value reads as off.
  */
 export function useFeedbackSetting(): FeedbackSetting {
-  const value: unknown = useAtomValueRawSync(useFeedbackSettingAtom())
+  const value: unknown = useAtomValueRawSync(feedbackSettingAtom)
   return typeof value === "object" &&
     value !== null &&
     "enabled" in value &&
@@ -103,8 +81,6 @@ export function useFeedbackSetting(): FeedbackSetting {
     ? { enabled: true }
     : OFF
 }
-
-/* ── The desk's data and sink ──────────────────────────── */
 
 export type FeedbackSink = (
   submission: FeedbackSubmission
@@ -131,8 +107,6 @@ export function useFeedbackTarget(
   if (!feedback || !sink) return undefined
   return pick(feedback)
 }
-
-/* ── What the reader is doing ──────────────────────────── */
 
 /** A form's chosen values by field name, before they are saved. */
 export type FeedbackDraft = Partial<Record<string, string>>

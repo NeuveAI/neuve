@@ -1,4 +1,4 @@
-// Why: an actual retry deleted a live producer's SQLite source. Exercise the native and disposal
+// A retry must never delete a live producer's SQLite source. Exercise the native and disposal
 // boundaries, including process death and the stable lock inode outside a recreated run folder.
 import { afterAll, expect, test } from "bun:test";
 import {

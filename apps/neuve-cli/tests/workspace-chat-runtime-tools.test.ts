@@ -12,7 +12,6 @@ import {
 import { CapturedStorage } from "../../../packages/harness/tests/chat-runtime/captured-storage.ts";
 import { expect, test } from "bun:test";
 import { Channel } from "@ace/channel";
-import { unavailablePlanning } from "@ace/channel/planning";
 import { channelOperations } from "@ace/channel/operations";
 import {
   MemoryStorage,
@@ -59,7 +58,11 @@ test("8: every channel tool description fits the upfront limit and pi owns valid
   models.setProvider(faux.provider);
   let unsubscribe: (() => void) | undefined;
   const operations = channelOperations({
-    planning: async () => unavailablePlanning(),
+    planning: async () => ({
+      kind: "failure",
+      reason: "unavailable",
+      message: "Linear planning is not connected on this host.",
+    }),
   });
   const disabled = async () => ({ text: "Disabled" });
   const channel = await Channel.open({
@@ -95,8 +98,8 @@ test("8: every channel tool description fits the upfront limit and pi owns valid
     log: () => {},
     extension: {
       ...operations.extension,
-      attach: async (harness, admission) => {
-        await operations.extension.attach?.(harness, admission);
+      attach: async (harness) => {
+        await operations.extension.attach?.(harness);
         unsubscribe = harness.subscribeCommits(({ changes }) => {
           for (const change of changes)
             if (change.type === "entry") committed.push(change.value);

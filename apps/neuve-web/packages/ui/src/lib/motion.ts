@@ -91,10 +91,9 @@ export const TIMING = {
   // delivery-choreography.ts) reads deliveryChildStagger (its step is half
   // of it, 27.5ms: the canvas's --ph-step fallback) and deliveryExit; the
   // morph is EASE.standard over TIMING.card, blocks fade over TIMING.hint, and
-  // SHARE holds its proportions. The rest are the round-4 storyboard's
-  // delays, retired from the code: canvas only (the Delivery,
-  // DeliverySettings and DialTitle boards still read them through
-  // tokens.css); remove each once no board does.
+  // SHARE holds its proportions. No app code reads the delays marked
+  // "canvas only"; the Delivery, DeliverySettings and DialTitle design boards
+  // read them through the canvas's tokens.css.
   deliveryLayer: 60, // canvas only: Explained layer opened
   deliveryGuided: 120, // canvas only: done-criteria card opened
   deliveryChildren: 100, // canvas only: children in an opening layer
@@ -104,7 +103,7 @@ export const TIMING = {
   deliveryMark: 220, // canvas only: met / not-met marks popped
   deliveryMarkStagger: 90, // canvas only: between marks
   deliveryVerdict: 620, // canvas only: suggested disposition rose, last
-  // Review identity (round 4.2): an agent comment pin's ring and raised antenna.
+  // Review identity: an agent comment pin's ring and raised antenna.
   pinRing: 140, // ring fades in; the antenna rises on SPRING.snappy
   pinRingExit: 100, // ring fades out, quicker than it arrived
   deliveryExit: 200, // the longest a leaving block's fade may run

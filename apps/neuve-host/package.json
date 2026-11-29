@@ -6,7 +6,7 @@
 	"scripts": {
 		"types": "tsgo --noEmit",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"test": "NEUVE_TEST_SUITE_TIMEOUT_MS=300000 bun ../../scripts/test-budget.ts --timeout 60000 ./tests"
+		"test": "bun ../../scripts/test-budget.ts --isolate --timeout 60000 ./tests"
 	},
 	"dependencies": {
 		"@ace/channel": "workspace:*",
@@ -27,10 +27,6 @@
 		"@types/ws": "8.18.2"
 	},
 	"exports": {
-		"./judgement-hooks": {
-			"types": "./.types/src/judgement-hooks.d.ts",
-			"default": "./src/judgement-hooks.ts"
-		},
 		"./protocol": {
 			"types": "./.types/src/protocol.d.ts",
 			"default": "./src/protocol.ts"
@@ -82,10 +78,6 @@
 		"./native-review": {
 			"types": "./.types/src/native-review.d.ts",
 			"default": "./src/native-review.ts"
-		},
-		"./parse": {
-			"types": "./.types/src/parse.d.ts",
-			"default": "./src/parse.ts"
 		},
 		"./app-gateway": {
 			"types": "./.types/src/app-gateway.d.ts",

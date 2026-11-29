@@ -1,4 +1,4 @@
-// Why: the append transaction is the only write path (D4, D6, D16). These cases pin its observable
+// Why: the append transaction is the only write path. These cases pin its observable
 // contract on a real SQLite file: retries are idempotent, a conflicting key rolls the whole batch back
 // (including its enqueued job), and a multi-unit event is one row plus index rows.
 import { afterAll, describe, expect, test } from "bun:test";
@@ -63,7 +63,12 @@ describe("append", () => {
     const changed = {
       ...disposition,
       id: mintUlid(),
-      payload: { verdict: "request-changes", reviewedHeadOid: "a".repeat(40) },
+      payload: {
+        verdict: "request-changes",
+        reviewedHeadOid: "a".repeat(40),
+        restsOn: [],
+        proof: [],
+      },
     };
 
     const failure = await runOn(
@@ -86,12 +91,12 @@ describe("append", () => {
     const { events, unitIds } = cycleEvents(16);
     await runOn(location, Log.append(events));
     const shared = events.find(
-      (event) => event.kind === "context.referenced@1",
+      (event) => event.kind === "context.referenced@2",
     )!;
 
     const [stored] = await runOn(
       location,
-      Log.history({ kind: "context.referenced@1" }),
+      Log.history({ kind: "context.referenced@2" }),
     );
     const forLastUnit = await runOn(
       location,
@@ -109,8 +114,8 @@ describe("append", () => {
     expect(stored?.event.id).toBe(shared.id);
     expect(rows[0]?.n).toBe(16);
     expect(forLastUnit.map((s) => s.event.kind)).toEqual([
-      "unit.recorded@1",
-      "context.referenced@1",
+      "unit.recorded@2",
+      "context.referenced@2",
     ]);
   });
 
@@ -138,9 +143,9 @@ describe("append", () => {
   });
 });
 
-// Why (S3 prerequisite b): the lane rules are enforced only at append (0009). An agent approval of a
-// human-required unit and a retraction by someone other than the author must be refused, while the
-// human approval and the author's own retraction go through.
+// Why: the lane rules are enforced only at append (architecture record 0009). An agent approval of
+// a human-required unit and a retraction by someone other than the author must be refused, while
+// the human approval and the author's own retraction go through.
 test("only a human approves human-required work, and only the author retracts", async () => {
   const location = freshLocation();
   const w = workflowEvents();
@@ -151,13 +156,15 @@ test("only a human approves human-required work, and only the author retracts", 
   );
   const unit = { cycleId: w.cycleId, unitIds: [w.unitId] };
   const agentApproval = envelope(
-    "disposition.recorded@1",
+    "disposition.recorded@2",
     "disposition:a-approve",
     agent,
     unit,
     {
       verdict: "approve",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     },
   );
   const foreignRetraction = envelope(
@@ -197,7 +204,7 @@ test("only a human approves human-required work, and only the author retracts", 
   expect(current.map((c) => c.eventId)).toEqual([d.humanApproval.id]);
 });
 
-// Why (4.13): whether a unit's needed dispositions are in is read against its current lane, and a
+// Why: whether a unit's needed dispositions are in is read against its current lane, and a
 // wrong answer silently closes human-required work on an agent's approval.
 test("dispositions are judged against the current lane; earlier agent approvals become context", async () => {
   const location = freshLocation();
@@ -205,24 +212,30 @@ test("dispositions are judged against the current lane; earlier agent approvals 
   const { registrations: r, structure: s } = w;
   const assess = (unitId: string, lane: string) =>
     envelope(
-      "assessment.recorded@1",
+      "assessment.recorded@3",
       `assessment:${unitId}:${lane}`,
       agent,
       { cycleId: w.cycleId, unitIds: [unitId] },
       {
         lane,
-        complexity: lane === "agentic" ? "low" : "high",
-        easeOfValidation: lane === "agentic" ? "easy" : "hard",
+        quadrant: `${lane === "agentic" ? "low" : "high"}-${lane === "agentic" ? "easy" : "hard"}`,
+        complexity: { level: lane === "agentic" ? "low" : "high", factors: [] },
+        easeOfValidation: {
+          level: lane === "agentic" ? "easy" : "hard",
+          requirements: [],
+        },
+        movement: [],
+        gaps: [],
         rationale: lane,
       },
     );
   const approve = (actorId: string, unitId: string) =>
     envelope(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       `disposition:${actorId.slice(0, 8)}:${unitId}`,
       actorId,
       { cycleId: w.cycleId, unitIds: [unitId] },
-      { verdict: "approve", reviewedHeadOid: headOid },
+      { verdict: "approve", reviewedHeadOid: headOid, restsOn: [], proof: [] },
     );
   const judged = (unitId: string) =>
     runOn(location, Dispositions.judge(unitId)).then((j) => ({
@@ -262,13 +275,22 @@ test("dispositions are judged against the current lane; earlier agent approvals 
     location,
     Log.append([
       envelope(
-        "unit.recorded@1",
+        "unit.recorded@2",
         `unit:${early}`,
         agent,
         { cycleId: w.cycleId, batchId: w.batchId, unitIds: [early] },
         {
           title: "Early",
-          ownedRanges: [{ path: "src/b.ts", startLine: 1, endLine: 2 }],
+          ownedRanges: [
+            {
+              kind: "lines",
+              side: "new",
+              path: "src/b.ts",
+              startLine: 1,
+              endLine: 2,
+            },
+          ],
+          grouping: { gapLines: 20 },
         },
       ),
       approve(agent, early),
@@ -297,8 +319,8 @@ test("dispositions are judged against the current lane; earlier agent approvals 
     closing: ["human"],
     context: [["agent", "approve", true]],
   });
-  // 10.100: a recorded unit the review never assessed reads as human-suggested, and the agent's
-  // approval on it applies; once it is assessed human-required, that approval is context (4.13).
+  // A recorded unit the review never assessed reads as human-suggested, and the agent's
+  // approval on it applies; once it is assessed human-required, that approval is context.
   expect(unassessed).toEqual({
     lane: "human-suggested",
     needs: "a-disposition",
@@ -315,9 +337,9 @@ test("dispositions are judged against the current lane; earlier agent approvals 
   });
 });
 
-// Why (S3 prerequisite c): a producer that retries a batch mints new IDs for every event, including the
-// ones its events link to, earlier or later in the batch. The retry must return the stored events
-// instead of a conflict.
+// Why: a producer that retries a batch mints new IDs for every event, including the ones its events
+// link to, earlier or later in the batch. The retry must return the stored events instead of a
+// conflict.
 test("a retried batch linked through freshly minted IDs returns the stored events", async () => {
   const location = freshLocation();
   const w = workflowEvents();
@@ -326,29 +348,33 @@ test("a retried batch linked through freshly minted IDs returns the stored event
   await runOn(location, Log.append([r.human, s.cycle, s.batch, s.unit]));
   const batch = () => {
     const approval = envelope(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       "retry:approval",
       human,
       unit,
       {
         verdict: "approve",
         reviewedHeadOid: headOid,
+        restsOn: [],
+        proof: [],
       },
     );
     const change = envelope(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       "retry:change",
       human,
       unit,
       {
         verdict: "request-changes",
         reviewedHeadOid: headOid,
+        restsOn: [],
+        proof: [],
       },
       { supersedes: approval.id, causedBy: approval.id },
     );
     // Links forward, to an event later in the same batch.
     const note = envelope(
-      "comment.recorded@1",
+      "comment.recorded@2",
       "retry:note",
       human,
       unit,
@@ -362,7 +388,7 @@ test("a retried batch linked through freshly minted IDs returns the stored event
   const retried = await runOn(location, Log.append(batch()));
   const [stored] = await runOn(
     location,
-    Log.history({ kind: "disposition.recorded@1", afterSeq: first[1]!.seq }),
+    Log.history({ kind: "disposition.recorded@2", afterSeq: first[1]!.seq }),
   );
 
   expect(retried).toEqual(first.map((r) => ({ ...r, status: "existing" })));

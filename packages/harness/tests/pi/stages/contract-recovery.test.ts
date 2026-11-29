@@ -1,4 +1,5 @@
-// Why: restart safety depends on the committed task and Records stores, including the window between an effect and its outcome.
+// Restart safety depends on the committed task and Records stores, including the window between an
+// effect and its outcome.
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord";
@@ -51,7 +52,7 @@ const accepted: Script = async (turn) => {
   await turn.invoke(call, turn.signal);
 };
 
-// Why: session-open failures happen before dispatch and must preserve the original attempt.
+// Session-open failures happen before dispatch and must preserve the original attempt.
 test("a transient session-open failure can explicitly resume before any dispatch", async () => {
   const w = await setup("open-resume", [
     async (turn) => {
@@ -89,7 +90,7 @@ test("a transient session-open failure can explicitly resume before any dispatch
   }
 });
 
-// Why: only the last message is uncertain, and preparing its retry must survive another crash.
+// Only the last message is uncertain, and preparing its retry must survive another crash.
 test("round 3 recovers only its last message once across a second reopen", async () => {
   let reachedCrash = () => {};
   const crashed = new Promise<void>((resolve) => {
@@ -349,7 +350,7 @@ for (const point of [
   });
 }
 
-// Why: a later assistant message proves the earlier result arrived, even mid-round.
+// A later assistant message proves the earlier result arrived, even mid-round.
 test("a saved message without calls adds no recovery text", async () => {
   let reached = () => {};
   const boundary = new Promise<void>((resolve) => {
@@ -408,7 +409,7 @@ test("a saved message without calls adds no recovery text", async () => {
   }
 });
 
-// Why: dispatch with no message and no call marker cannot have run any tool.
+// Dispatch with no message and no call marker cannot have run any tool.
 test("a dispatched turn with an empty ledger restarts the same round in a new session", async () => {
   let reached = () => {};
   const started = new Promise<void>((resolve) => {
@@ -444,7 +445,7 @@ test("a dispatched turn with an empty ledger restarts the same round in a new se
   }
 });
 
-// Why: a started marker means an effect may have run, so losing its safe point must fail closed.
+// A started marker means an effect may have run, so losing its safe point must fail closed.
 test("a started call without a safe point fails typed and retains its partial document", async () => {
   let reached = () => {};
   const started = new Promise<void>((resolve) => {
@@ -516,7 +517,7 @@ test("a started call without a safe point fails typed and retains its partial do
   }
 });
 
-// Why: changing the account's continuation identity must never fork an unrelated native session.
+// Changing the account's continuation identity must never fork an unrelated native session.
 test("continuation mismatch fails typed before any reopen", async () => {
   let reached = () => {};
   const started = new Promise<void>((resolve) => {
@@ -567,7 +568,7 @@ test("continuation mismatch fails typed before any reopen", async () => {
   }
 });
 
-// Why: policy must cover every contract tag and reason without changing the incumbent pi retry table.
+// Policy must cover every contract tag and reason without changing pi's own retry table.
 const failures: RuntimeFailure[] = [
   {
     _tag: "SignInRequired",
@@ -703,7 +704,7 @@ for (const tag of [
   });
 }
 
-// Why: a clean boundary resumes the existing session and preserves the continuation allowance.
+// A clean boundary resumes the existing session and preserves the continuation allowance.
 test("a clean close between rounds resumes without a fork", async () => {
   let reached = () => {};
   const boundary = new Promise<void>((resolve) => {
@@ -798,7 +799,7 @@ function trackedBudget() {
   };
 }
 
-// Why: every session exit must return the provider grant after its process scope closes.
+// Every session exit must return the provider grant after its process scope closes.
 for (const exit of [
   "accepted",
   "hold",
@@ -905,7 +906,7 @@ for (const exit of [
   });
 }
 
-// Why: an admission promise may grant after interruption; its permit must be joined and released once.
+// An admission promise may grant after interruption; its permit must be joined and released once.
 test("late cancellation releases the provider grant and leaves the run slot available", async () => {
   let deliver = (_: Grant) => {};
   let waiting = () => {};
@@ -962,7 +963,7 @@ test("late cancellation releases the provider grant and leaves the run slot avai
   expect(releases).toBe(2);
 });
 
-// Why: run-local admission must bound simultaneous contexts even when the provider admits more.
+// Run-local admission must bound simultaneous contexts even when the provider admits more.
 test("the run's contract contexts share one local session bound", async () => {
   const grants = trackedBudget();
   const slots = contractSessionSlots(grants.budget, 1, "shared-run");
@@ -995,7 +996,7 @@ test("the run's contract contexts share one local session bound", async () => {
   expect(grants.released()).toBe(2);
 });
 
-// Why: capabilities can fail before a contract document exists, and must use the same hold policy.
+// Capabilities can fail before a contract document exists, and must use the same hold policy.
 for (const failure of failures) {
   test(`capability lookup classifies ${failure._tag} ${"reason" in failure ? failure.reason : ""}`, async () => {
     const w = await setup(
@@ -1028,7 +1029,7 @@ for (const failure of failures) {
   });
 }
 
-// Why: provider limits during running advance to final; broken sessions close before a safe reopen.
+// Provider limits during running advance to final; broken sessions close before a safe reopen.
 for (const reason of ["turn-limit-reached", "context-overflow"] as const) {
   for (const disposition of ["reusable", "broken"] as const) {
     test(`${reason} in a ${disposition} session moves to final once`, async () => {
@@ -1067,7 +1068,7 @@ for (const reason of ["turn-limit-reached", "context-overflow"] as const) {
   }
 }
 
-// Why: resuming a held final round must preserve its mode and invalid-output allowance.
+// Resuming a held final round must preserve its mode and invalid-output allowance.
 test("an explicit account resume preserves final mode and the original cut-off", async () => {
   const w = await setup(
     "final-hold-resume",
@@ -1118,7 +1119,7 @@ test("an explicit account resume preserves final mode and the original cut-off",
   }
 });
 
-// Why: waiting on account recovery never extends the run or spends another request at its cut-off.
+// Waiting on account recovery never extends the run or spends another request at its cut-off.
 test("an account hold keeps the original cut-off without any automatic probe or reopen", async () => {
   const w = await setup("held-cutoff", [
     async () => ({
@@ -1141,7 +1142,7 @@ test("an account hold keeps the original cut-off without any automatic probe or 
   }
 });
 
-// Why: a runtime with internal retries requires explicit admission and a fresh probe even for overload.
+// A runtime with internal retries requires explicit admission and a fresh probe even for overload.
 test("a provider hold resumes explicitly from its saved point", async () => {
   const w = await setup("transient-resume", [
     async (turn) => {
@@ -1189,7 +1190,7 @@ test("a provider hold resumes explicitly from its saved point", async () => {
   }
 });
 
-// Why: an account failure during capability lookup can resume before any session or contract document existed.
+// An account failure during capability lookup can resume before any session or contract document existed.
 test("a capability hold can explicitly resume into contract setup", async () => {
   const w = await setup("capability-resume", [accepted]);
   w.fake.capabilityError(
@@ -1223,7 +1224,7 @@ test("a capability hold can explicitly resume into contract setup", async () => 
   }
 });
 
-// Why: a saved tool-result carrier already includes delivery, so recovery adds no text.
+// A saved tool-result carrier already includes delivery, so recovery adds no text.
 test("a carrier adds no recovery text and never repeats an uncommitted tool", async () => {
   const w = await setup(
     "unknown-with-carrier",

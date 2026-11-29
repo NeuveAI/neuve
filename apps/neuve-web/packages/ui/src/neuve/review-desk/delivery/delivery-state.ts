@@ -37,14 +37,14 @@ export const deliveryMoveAtom = atom<DeliveryMove | null>(null)
  * Where the reader was when they moved the dial: the diff's top in the
  * viewport, recorded only when they had scrolled into the diff. The diff
  * restores it after the layers above change, so the line they were reading
- * stays put (round-4.md: keep the topmost visible row anchored).
+ * stays put.
  */
 export const deliveryAnchorAtom = atom<{ unitId: string; top: number } | null>(
   null
 )
 
 /**
- * Round 7: the title's delivery glyph is out of view (scrolled out of the
+ * The title's delivery glyph is out of view (scrolled out of the
  * desk's column, or the page). While it is, the decision dock shows the same
  * glyph. One IntersectionObserver writes it: the title dial's own
  * (DeliveryTitleDial `onAway`, wired by DeliveryTitleGlyph).

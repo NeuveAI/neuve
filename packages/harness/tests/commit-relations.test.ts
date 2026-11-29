@@ -66,7 +66,7 @@ afterEach(async () => {
 const READINGS_ON = Option.some(
   Settings.parse({ version: 1, review: { sectionReadings: "probe" } }),
 );
-/** Readings are on by default; `review.sectionReadings: "off"` is the one way to turn them off. */
+/** A settings file naming the retired `review.sectionReadings: "off"`, which turns nothing off. */
 const READINGS_OFF = Option.some(
   Settings.parse({ version: 1, review: { sectionReadings: "off" } }),
 );
@@ -178,9 +178,8 @@ const relationLines = (lines: readonly string[]) =>
 
 const NOT_STORED_GAP = { gap: "over-bound", tag: NOT_STORED } as const;
 
-// Why: with the readings setting off, commit preparation must read and store nothing new, and log
-// nothing new: the same rule a review's request freezes readings by decides it. Readings are on by
-// default, so only `review.sectionReadings: "off"` turns the step off.
+// Why: commit preparation reads the relations of a branch commit and of its merge base with the
+// default branch, so a review of either finds them stored.
 test("a branch commit on top of a default-branch commit gets both read, the commit first", async () => {
   const s = setup();
   git(s.repository, "checkout", "-q", "-b", "feature");
@@ -364,7 +363,7 @@ test("a newer commit recorded during the commit's read stops the merge-base read
   );
 }, 120_000);
 
-// Why: with readings off, the step leaves no trace, its span included; with them on, one span.
+// Why: the step's run is one `harness.commit.relations` span in the run log.
 test("the step's span is emitted only when the step runs", async () => {
   const s = setup("trunk");
   const spans = async () => {
@@ -440,8 +439,8 @@ const joining = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
 
 /**
  * A budget host for the test, and the worker's own preparation child (`neuve worker
- * prepare-commit`) for `s.first`, with readings on and the fake engine as its Graph engine, its
- * relations read started and holding the key. Stopped as the worker stops it (SIGTERM).
+ * prepare-commit`) for `s.first`, with the fake engine as its Graph engine, its relations read
+ * started and holding the key. Stopped as the worker stops it (SIGTERM).
  */
 const childHolding = async (s: ReturnType<typeof setup>) => {
   const directory = join(s.root, "budget");
@@ -505,9 +504,8 @@ const childHolding = async (s: ReturnType<typeof setup>) => {
   return { child, line };
 };
 
-// Why: record 0016 — one run per key across processes. The step runs in the preparation child; a
-// review's round in the worker, another process, must join the read the child started, never run
-// a second engine.
+// Why: one run per key across processes. The step runs in the preparation child; a review's round
+// in the worker, another process, must join the read the child started, never run a second engine.
 test("a round in one process joins the read the preparation step started in another", async () => {
   const s = setup("trunk", "README.md");
   s.engine.mode("gated");

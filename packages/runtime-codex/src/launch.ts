@@ -1,6 +1,5 @@
 /**
- * How a Codex process is started for a session and what each turn is set to: the design's mode
- * table ([tools](../../../process/proposals/codex-runtime.md#tools-codex-keeps-its-own-and-neuves-are-served-beside-them)).
+ * How a Codex process is started for a session and what each turn is set to.
  * Codex's configuration is fixed when its process starts, so the two configurations below are two
  * processes: the person's own Codex, and a clean one for a read-only turn.
  */

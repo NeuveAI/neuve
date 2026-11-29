@@ -1,6 +1,6 @@
 # 0004: Persistence and range immutability
 
-Status: accepted, 16 October 2026; revised 28 October 2026 for the [pi execution boundary](0014-ace-style-pi-harness.md). Source: decisions [1.4, 2.7, 5.3–5.6, 5.8, Area 8, 11.10, 11.18, 11.22 and Area 12](../../process/decisions.md). The detailed Records design is in [the M2 proposal](../../process/proposals/m2-records.md).
+Status: accepted, 16 October 2026; revised 28 October 2026 for the [pi execution boundary](0014-ace-style-pi-harness.md). Source: decisions [1.4, 2.7, 5.3–5.6, 5.8, Area 8, 11.10, 11.18, 11.22 and Area 12](../../process/decisions.md).
 
 ## Context
 
@@ -8,7 +8,7 @@ The ledger grew to 13.7 GB. 2,571 full copies of the state made up 13.62 GB, aga
 
 ## Decision
 
-Persistence has two kinds, with filesystem and database abstractions under both. A third kind, the user-level cache of third-party stack sources, is outside Records and described in [0012](0012-stack-store.md).
+Persistence has two kinds, with filesystem and database abstractions under both.
 
 | Store | Holds | Identity |
 | --- | --- | --- |

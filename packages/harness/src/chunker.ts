@@ -25,7 +25,7 @@ export interface ChunkCapability {
   readonly id: "markdown-sections";
   readonly implementation: () => string;
   readonly reads: Readonly<Record<string, string>>;
-  /** Whether the capability reports identifiers at code positions (10.46), not just structure. */
+  /** Whether the capability reports identifiers at code positions, not just structure. */
   readonly codePositions: boolean;
 }
 
@@ -41,7 +41,7 @@ export const CAPABILITIES: ReadonlyArray<ChunkCapability> = [
 export type CapabilityId =
   ChunkCapability["id"] | "graph-symbols" | typeof WINDOW_RECIPE;
 
-/** Whether a stored chunking's capability declares identifiers at code positions (10.46). */
+/** Whether a stored chunking's capability declares identifiers at code positions. */
 export const declaresCodePositions = (value: string | ChunkedFile): boolean =>
   typeof value === "string"
     ? value === "graph-symbols"
@@ -72,7 +72,7 @@ export interface Chunk {
   readonly startLine: number;
   readonly endLine: number;
   readonly textSha256: string;
-  /** Identifiers at code positions in the chunk, where a parser read the file (10.46). */
+  /** Identifiers at code positions in the chunk, where a parser read the file. */
   readonly identifiers: ReadonlyArray<string>;
   /** Names of functions and methods declared inside the chunk, where a parser read the file. */
   readonly callables: ReadonlyArray<string>;

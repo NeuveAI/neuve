@@ -2,10 +2,6 @@ import { posix } from "node:path";
 import { z } from "zod";
 import { estimateTokens } from "./budget.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
-import {
-  ECOSYSTEM_CAPABILITIES,
-  UNREAD_LOCKFILES,
-} from "./stack/capability.ts";
 import { proximityUnits } from "./units.ts";
 import { DoneWhenId, type Frame } from "./frame.ts";
 
@@ -31,7 +27,7 @@ export const GeneratedJudgements = z
     "Your judgement on changed files that are generated (lockfiles, build output, snapshots) or that the repository declares generated but are not. Only files you judge; generated files leave the review-lines count.",
   );
 
-/** The change map: code's composition of what Understand submitted (or its fallback). */
+/** The change map at the packet boundary, composed by code from Frame and Map (`linkChangeMap`). */
 export const ChangeMap = z.strictObject({
   source: z.enum(["agent", "fallback", "mixed"]),
   summary: z.string(),
@@ -52,7 +48,6 @@ export const ChangeMap = z.strictObject({
           hunkIds: z.array(z.string()),
         }),
       ),
-      /** The Understand partition that proposed it, and the merge that joined it. */
       from: z.array(z.string()),
     }),
   ),
@@ -82,7 +77,6 @@ export const ChangeMap = z.strictObject({
       text: z.string(),
     }),
   ),
-  /** 9.27's review lines after Understand's judgement, and the files it moved. */
   reviewLines: z.strictObject({
     before: z.int().min(0),
     after: z.int().min(0),
@@ -112,8 +106,6 @@ export const ChangeMap = z.strictObject({
 });
 export type ChangeMap = z.infer<typeof ChangeMap>;
 
-// 2: the manifest's excluded line also names files Linguist's lists mark (decision 14.18), and
-// `excluded[].reason` gains `linguist-generated` and `linguist-vendored`.
 export const MAP_PROMPT_VERSION = 2;
 export const MAP_MANIFEST_TOKENS = 30_000;
 export const MAP_MAX_ENTRIES = 1_000;
@@ -245,15 +237,21 @@ export const renderMapManifest = (m: MapManifest) =>
     `Excluded: ${m.excluded.length} lockfiles, files the repository declares generated, and files GitHub Linguist's generated or vendored lists mark.`,
   ].join("\n");
 export const MAP_LOCKFILES = [
-  ...new Set([
-    ...ECOSYSTEM_CAPABILITIES.flatMap((c) => c.lockfiles),
-    ...UNREAD_LOCKFILES.map((l) => l.name),
-  ]),
-].sort();
+  "Cargo.lock",
+  "bun.lock",
+  "bun.lockb",
+  "go.sum",
+  "npm-shrinkwrap.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "poetry.lock",
+  "uv.lock",
+  "yarn.lock",
+];
 const lockfiles = new Set(MAP_LOCKFILES);
 /**
  * The suggestion that decides a file's exclusion, in precedence: a generated declaration of the
- * repository's own (no `standard`), then one of Linguist's lists (decision 14.18), generated before
+ * repository's own (no `standard`), then one of Linguist's lists, generated before
  * vendored; undefined when none.
  */
 const decidingSuggestion = (
@@ -272,8 +270,7 @@ const decidingSuggestion = (
  * Why Map's groups never hold a changed file, or undefined when they may. In precedence: a
  * lockfile of the ecosystems Neuve knows (by its name); a file the repository declares generated;
  * a file GitHub Linguist's generated, then vendored, list marks (the `linguist` reader's
- * suggestions, which carry `standard`). The one rule Map's manifest, the finders' checks and their
- * opening apply (find.ts, initial-context.ts). A mark never approves the file: it is not read by a
+ * suggestions, which carry `standard`). Map's manifest applies it. A mark never approves the file: it is not read by a
  * model and is disclosed with what fired (`buildMapManifest`'s `by`).
  */
 export const mapExclusion = (
@@ -310,7 +307,7 @@ export const buildMapManifest = (
   )) {
     const reason = mapExclusion(path, hunks);
     if (reason !== undefined) {
-      // A lockfile names the repository's own declaration where it has one, as before; a
+      // A lockfile names the repository's own declaration where it has one; a
       // Linguist mark never stands in for the lockfile name.
       const deciding = decidingSuggestion(hunks);
       const declaration =

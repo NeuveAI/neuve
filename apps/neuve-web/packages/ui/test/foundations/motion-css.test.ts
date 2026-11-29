@@ -8,15 +8,12 @@ import {
 } from "../../scripts/canvas-tokens"
 import { MOTION_CSS_PATH, renderMotionCss } from "../../scripts/motion-css"
 import { CSS_DELAYS, PAGE, TIMING } from "../../src/lib/motion"
-import allowlist from "./motion-literals.allowlist.json"
 import {
-  countLiterals,
   findUndefinedVariables,
   scanMotionLiterals,
   scanSource,
   undefinedVariables,
 } from "./motion-literals"
-import type { LiteralCounts } from "./motion-literals"
 
 const PACKAGE_ROOT = join(import.meta.dir, "../..")
 
@@ -90,36 +87,14 @@ describe("the canvas tokens.css (design-export)", () => {
 })
 
 describe("motion literals", () => {
-  // Every owner group merged ("$comment" is the file's note).
-  const allowed: LiteralCounts = Object.assign(
-    {},
-    ...Object.entries(allowlist)
-      .filter(([owner]) => !owner.startsWith("$"))
-      .map(([, files]) => files as LiteralCounts)
-  )
-  const found = scanMotionLiterals()
-  const counts = countLiterals(found)
-
-  test("no new literal motion outside lib/motion.ts and the allowlist", () => {
-    const added = found.filter(
-      ({ file, text }) =>
-        (counts[file]?.[text] ?? 0) > (allowed[file]?.[text] ?? 0)
-    )
+  test("no literal motion outside lib/motion.ts", () => {
     // Read a TIMING / EASE token instead (duration-surface-tone, ease-standard,
     // var(--nv-dur-*), EASE.out…): see styles/motion.css.
     expect(
-      added.map(({ file, line, text }) => `${file}:${line}  ${text}`)
+      scanMotionLiterals().map(
+        ({ file, line, text }) => `${file}:${line}  ${text}`
+      )
     ).toEqual([])
-  })
-
-  test("the allowlist only lists literals that still exist", () => {
-    const stale: Array<string> = []
-    for (const [file, byText] of Object.entries(allowed))
-      for (const [text, count] of Object.entries(byText)) {
-        const now = counts[file]?.[text] ?? 0
-        if (now < count) stale.push(`${file}  ${text}: ${count} → ${now}`)
-      }
-    expect(stale).toEqual([])
   })
 })
 

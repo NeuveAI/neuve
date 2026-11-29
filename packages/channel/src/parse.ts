@@ -64,7 +64,6 @@ const answerOp = z.strictObject({
 	return z.NEVER;
 });
 
-// Approval requests.
 export const ApprovalAnswerSchema = z.strictObject({
 	op: z.literal("approval-answer"),
 	chat,
@@ -113,7 +112,6 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		plan: z.string().min(1),
 		hash: z.string().regex(/^[a-f0-9]{64}$/),
 	}),
-	// Comments on a plan.
 	z.strictObject({
 		op: z.literal("plan-comment"),
 		chat,
@@ -141,7 +139,6 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		reply: z.string().min(1).optional(),
 	}),
 	z.strictObject({ op: z.literal("plan-comments-send"), chat, author, plan: z.string().min(1), requestId }),
-	// End of comments on a plan.
 	z.strictObject({
 		op: z.literal("react"),
 		chat,

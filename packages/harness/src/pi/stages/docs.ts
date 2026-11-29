@@ -6,7 +6,7 @@ import type { AgentKind } from "./contract-schema.ts";
 export { ToolState, AGENT_KINDS, AgentKind } from "./contract-schema.ts";
 
 /**
- * The review stages' durable state in pi's storage (0004, 0014). pi keeps every transcript entry
+ * The review stages' durable state in pi's storage. pi keeps every transcript entry
  * and task checkpoint; these documents keep what the stages' tools and tasks know beyond them, so a
  * resumed run finds it without replaying a model call or a tool call.
  */
@@ -105,7 +105,7 @@ export const ChildrenDoc = defineDoc<{ children: { [name: string]: number } }>({
 
 /**
  * The run's setup as Front settled it, which every later stage reads the range through. Its
- * external parts (the freshness check of the pinned sources, 11.18, and the stack freeze) were read
+ * external parts (the freshness check of the pinned sources and the stack freeze) were read
  * once; a resumed run, or a batch in another process, reads the same snapshot and pins.
  * `additions` records scope items captured before the snapshot freezes.
  */

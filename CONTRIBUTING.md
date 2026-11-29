@@ -48,25 +48,24 @@ The [architecture overview](architecture/README.md) explains how they fit togeth
 | [`packages/records-schema`](packages/records-schema), [`packages/records-core`](packages/records-core) | The system of records: its schemas, and the library over one SQLite file per repository |
 | [`packages/review-rules`](packages/review-rules) | The rules the harness and the web app share for what a review unit owns |
 | [`packages/graph-client`](packages/graph-client), [`packages/semantic-client`](packages/semantic-client) | The validated boundaries to Neuve Graph and to the semantic workers |
-| [`packages/runtime`](packages/runtime), [`packages/runtime-claude`](packages/runtime-claude), [`packages/runtime-codex`](packages/runtime-codex) | The account and runtime contracts, the runtime that runs reviews on a Claude subscription through Claude Code, and the client for Codex's app server that a Codex runtime is to be built on |
-| [`packages/evaluation`](packages/evaluation) | Evaluation cases and evaluators |
+| [`packages/runtime`](packages/runtime), [`packages/runtime-claude`](packages/runtime-claude), [`packages/runtime-codex`](packages/runtime-codex) | The account and runtime contracts, the runtime that runs reviews on a Claude subscription through Claude Code, and the runtime that drives Codex through its app server |
 | [`apps/website`](apps/website) | The neuve.ai site, which also serves the one-line installer from [`scripts/install.sh`](scripts/install.sh) |
 
 ## Check your change
 
-The contributor check is three commands, and it needs only Git and Bun 1.4.4. Pull-request CI runs the same checks on Linux, leaving out the cases that need macOS or the Neuve Graph engine:
+The contributor check is formatting, types and the tests of what you changed, and it needs only Git and Bun 1.4.4. Pull-request CI runs the formatting check, the typechecks and the full test suites on Linux, leaving out [the cases that need macOS](docs/ci-gates.md#cases-kept-off-linux):
 
 | Command | When |
 | --- | --- |
 | `bun run format` (CI runs `bun run format:check`) | Before every commit |
 | `bun run typecheck` | Before every push |
-| `bun run test` | Before every push; it runs every package's tests, one package at a time |
+| The tests of the areas you changed: [one package or one file](docs/development.md#run-tests) | Before every push. CI runs the full suites |
 
-Tests that need the Neuve Graph engine skip when it isn't built. To run them too, install Go 1.27 and build it with `bun run build:graph`. Neuve Graph lives in [its own repository](https://github.com/NeuveAI/neuve-graph), mounted at `apps/neuve-graph`, with its own Go tooling and guide. `bun run check` is the maintainers' full check; you don't need it.
+Tests that need the Neuve Graph engine skip when it isn't built. To run them too, install Go 1.27 and build it with `bun run build:graph`. Neuve Graph lives in [its own repository](https://github.com/NeuveAI/neuve-graph), mounted at `apps/neuve-graph`, with its own Go tooling and guide. `bun run check` is the maintainers' static check before installing a build from source; you don't need it.
 
 ## How review works
 
-Every change to Neuve, a maintainer's or yours, gets an independent reviewer who did not write it. The reviewer works from the change's goal and definition of done, not from the author's account, and follows the [adversarial review standard](process/adversarial-review-standard.md). Maintainers also run a Neuve review on each pull request's range, and the reviewer confirms or refutes each of Neuve's findings.
+Every change to Neuve, a maintainer's or yours, gets an independent reviewer who did not write it. The reviewer works from the change's goal and definition of done, not from the author's account, and follows the [adversarial review standard](process/adversarial-review-standard.md). Maintainers also run a Neuve review on each pull request's range, and the reviewer sends back the findings that hold up.
 
 | Finding | Effect |
 | --- | --- |

@@ -1,4 +1,4 @@
-// Why: proof state is set by code alone, in the order the shared rule gives (Missing, Out of date,
+// Proof state is set by code alone, in the order the shared rule gives (Missing, Out of date,
 // Conflicting, Proven, Thin), and static automation rests on it: only a Proven requirement is solid
 // coverage, which is what lets a low, easy section close on its checks.
 import { expect, test } from "bun:test";

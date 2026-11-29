@@ -8,15 +8,20 @@ import {
   noStructure,
   type BlobStructure,
 } from "../../src/sections.ts";
-import type { AssessJudgement } from "../../src/readings/answers.ts";
+import type {
+  AssessJudgement,
+  LaneReviewJudgement,
+} from "../../src/readings/answers.ts";
 import type {
   Claim,
   DecideInput,
   ExcludedReason,
   NotJudgedCause,
+  SectionEntry,
+  UndecidedCause,
+  UndecidedReading,
 } from "../../src/readings/decide.ts";
 import type { NamedProof } from "../../src/proof-state.ts";
-import type { Move } from "../../src/lane-rule.ts";
 
 export const oneBatchPlanMap = (manifest: {
   readonly key: string;
@@ -63,7 +68,7 @@ export const RECORDS: ReadonlyMap<string, NamedProof> = new Map([
   ["p2", { kind: "static-analysis", currency: "current" }],
 ]);
 
-/** An Assess judgement that rule 3 places in the given lane, for a section with relations shown. */
+/** An Assess judgement that rule 3 places in the given lane, for a section with no relations gap. */
 export const judgementFor = (lane: Lane): AssessJudgement => {
   const [complexity, ease, proof] = (
     {
@@ -90,14 +95,13 @@ export const inputFor = (options: {
   readonly review?: "approve" | "request-changes" | "unsure" | NotJudgedCause;
   readonly claims?: ReadonlyArray<Pick<Claim, "source" | "verify">>;
   readonly cap?: boolean;
-  readonly relations?: boolean;
+  /** The section's declared kind: a declared test file (the default) gets no relations gap. */
+  readonly declared?: "test" | "doc" | "generated" | null;
   readonly boundaries?: "structure" | "fallback";
   readonly removal?: boolean;
   readonly excluded?: ExcludedReason;
   /** The declaration or rule that fired, carried with `excluded`. */
   readonly excludedBy?: string;
-  /** The moves the section's kept findings give; none by default. */
-  readonly moves?: ReadonlyArray<Move>;
 }): DecideInput => {
   const assess = options.assess ?? "judged";
   const review = options.review ?? "approve";
@@ -115,16 +119,14 @@ export const inputFor = (options: {
     section: {
       key: "section-a",
       path: "a.ts",
-      declared: null,
+      declared: options.declared === undefined ? "test" : options.declared,
       boundaries: options.boundaries ?? "structure",
-      relations: options.relations ?? true,
       added: [{ path: "a.ts", line: 3, text: "const rows = [];" }],
       floorFacts: {
         removesDeclaration: options.removal ?? false,
         removesPublicName: false,
         effects: [],
       },
-      moves: options.moves ?? [],
       facts: { opaque: true },
     },
     assess:
@@ -1153,3 +1155,277 @@ export const ROW_FORM_EXPANDED = {
     },
   ],
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// Every outcome, as data
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Every outcome a section can have, as data, so a test walks each row. `assess` and `review` are
+ * the readings' outcomes (`judged`, a Lane review verdict, or a not-judged cause); `cap` whether the
+ * follow-on cap is reached. `lane` is `rule` where the lane rule sets it, `human-required` where a
+ * confirmed request for changes moves both axes or the section is undecided, null where it is not settled. `disposition` is `by-lane` where the verdict
+ * goes through `applyLane` on that lane, `none` where there is no verdict or the section is undecided
+ * (its unit then has no verdict).
+ */
+interface Outcome {
+  readonly state: string;
+  readonly assess: "judged" | NotJudgedCause;
+  readonly review: LaneReviewJudgement["verdict"] | NotJudgedCause;
+  readonly claims: ReadonlyArray<Pick<Claim, "source" | "verify">>;
+  readonly cap: boolean;
+  /** The map excluded the file; the readings given are then not read. */
+  readonly excluded?: ExcludedReason;
+  readonly settled: boolean;
+  readonly lane: "rule" | "human-required" | "human-suggested" | null;
+  readonly undecided: {
+    readonly cause: UndecidedCause;
+    readonly reading: UndecidedReading;
+  } | null;
+  readonly verdict: SectionEntry["verdict"];
+  readonly disposition: "by-lane" | "none";
+}
+
+const row = (
+  state: string,
+  readings: Pick<Outcome, "assess" | "review" | "claims"> & {
+    cap?: boolean;
+    excluded?: ExcludedReason;
+  },
+  result: Pick<Outcome, "lane" | "undecided" | "verdict">,
+): Outcome => ({
+  state,
+  assess: readings.assess,
+  review: readings.review,
+  claims: readings.claims,
+  cap: readings.cap ?? false,
+  ...(readings.excluded === undefined ? {} : { excluded: readings.excluded }),
+  settled: result.lane !== null,
+  ...result,
+  // An undecided section's unit has no verdict, even where a confirmed defect gives the section a
+  // request (`composeUnits`): it would also stand for what no agent judged.
+  disposition:
+    result.verdict === null || result.undecided !== null ? "none" : "by-lane",
+});
+
+const unconfirmed = { source: "lane-review", verify: "unconfirmed" } as const;
+const confirmed = { source: "lane-review", verify: "confirmed" } as const;
+const reviewRefuted = { source: "lane-review", verify: "refuted" } as const;
+
+export const OUTCOMES: ReadonlyArray<Outcome> = [
+  row(
+    "assessed; Lane review approves; no claim",
+    { assess: "judged", review: "approve", claims: [] },
+    { lane: "rule", undecided: null, verdict: "approve" },
+  ),
+  row(
+    "assessed; Lane review approves; a reviewer's claim refuted",
+    {
+      assess: "judged",
+      review: "approve",
+      claims: [{ source: "lane-review", verify: "refuted" }],
+    },
+    { lane: "rule", undecided: null, verdict: "approve" },
+  ),
+  row(
+    "assessed; Lane review requests changes on a confirmed defect",
+    { assess: "judged", review: "request-changes", claims: [confirmed] },
+    { lane: "human-required", undecided: null, verdict: "request-changes" },
+  ),
+  row(
+    "assessed; Lane review approves; a reviewer's defect confirmed",
+    { assess: "judged", review: "approve", claims: [confirmed] },
+    { lane: "human-required", undecided: null, verdict: "request-changes" },
+  ),
+  row(
+    "assessed; a request for changes whose every claim was refuted",
+    { assess: "judged", review: "request-changes", claims: [reviewRefuted] },
+    {
+      lane: "human-required",
+      undecided: { cause: "disagreed", reading: "verify" },
+      verdict: null,
+    },
+  ),
+  row(
+    "assessed; a request for changes with no claim",
+    { assess: "judged", review: "request-changes", claims: [] },
+    {
+      lane: "human-required",
+      undecided: { cause: "disagreed", reading: "verify" },
+      verdict: null,
+    },
+  ),
+  row(
+    "assessed; Lane review approves; a claim neither confirmed nor refuted",
+    { assess: "judged", review: "approve", claims: [unconfirmed] },
+    {
+      lane: "human-required",
+      undecided: { cause: "unconfirmed", reading: "verify" },
+      verdict: null,
+    },
+  ),
+  row(
+    "assessed; a confirmed defect beside a claim neither confirmed nor refuted",
+    {
+      assess: "judged",
+      review: "request-changes",
+      claims: [confirmed, unconfirmed],
+    },
+    {
+      lane: "human-required",
+      undecided: { cause: "unconfirmed", reading: "verify" },
+      verdict: "request-changes",
+    },
+  ),
+  row(
+    "assessed; Lane review unsure",
+    { assess: "judged", review: "unsure", claims: [] },
+    {
+      lane: "human-required",
+      undecided: { cause: "unsure", reading: "lane-review" },
+      verdict: null,
+    },
+  ),
+  row(
+    "assessed; Lane review unsure; a reviewer's defect confirmed",
+    { assess: "judged", review: "unsure", claims: [confirmed] },
+    {
+      lane: "human-required",
+      undecided: { cause: "unsure", reading: "lane-review" },
+      verdict: "request-changes",
+    },
+  ),
+  ...(["failed", "too-large"] as const).map((cause) =>
+    row(
+      `assessed; Lane review not judged (${cause})`,
+      { assess: "judged", review: cause, claims: [] },
+      {
+        lane: "human-required",
+        undecided: { cause, reading: "lane-review" },
+        verdict: null,
+      },
+    ),
+  ),
+  row(
+    "assessed; Lane review not reached at the follow-on cap",
+    { assess: "judged", review: "not-reached", claims: [], cap: true },
+    {
+      lane: "human-required",
+      undecided: { cause: "not-reached", reading: "lane-review" },
+      verdict: null,
+    },
+  ),
+  row(
+    "assessed; Lane review not judged; a reviewer's defect confirmed",
+    { assess: "judged", review: "failed", claims: [confirmed] },
+    {
+      lane: "human-required",
+      undecided: { cause: "failed", reading: "lane-review" },
+      verdict: "request-changes",
+    },
+  ),
+  ...(["failed", "too-large"] as const).map((cause) =>
+    row(
+      `Assess not judged (${cause}); Lane review approves`,
+      { assess: cause, review: "approve", claims: [] },
+      {
+        lane: "human-required",
+        undecided: { cause, reading: "assess" },
+        verdict: "approve",
+      },
+    ),
+  ),
+  row(
+    "Assess not reached at the follow-on cap; Lane review approves",
+    { assess: "not-reached", review: "approve", claims: [], cap: true },
+    {
+      lane: "human-required",
+      undecided: { cause: "not-reached", reading: "assess" },
+      verdict: "approve",
+    },
+  ),
+  row(
+    "Assess not judged; Lane review requests changes on a confirmed defect",
+    { assess: "failed", review: "request-changes", claims: [confirmed] },
+    {
+      lane: "human-required",
+      undecided: { cause: "failed", reading: "assess" },
+      verdict: "request-changes",
+    },
+  ),
+  row(
+    "neither reading judged it",
+    { assess: "failed", review: "failed", claims: [] },
+    {
+      lane: "human-required",
+      undecided: { cause: "failed", reading: "assess" },
+      verdict: null,
+    },
+  ),
+  row(
+    "Assess refused",
+    { assess: "refused", review: "approve", claims: [] },
+    { lane: null, undecided: null, verdict: null },
+  ),
+  row(
+    "Lane review refused",
+    { assess: "judged", review: "refused", claims: [] },
+    { lane: null, undecided: null, verdict: null },
+  ),
+  row(
+    "Assess not reached before the follow-on cap",
+    { assess: "not-reached", review: "approve", claims: [] },
+    { lane: null, undecided: null, verdict: null },
+  ),
+  row(
+    "Lane review not reached before the follow-on cap",
+    { assess: "judged", review: "not-reached", claims: [] },
+    { lane: null, undecided: null, verdict: null },
+  ),
+  row(
+    "assessed; Lane review approves; a claim's check not reached before the follow-on cap",
+    {
+      assess: "judged",
+      review: "approve",
+      claims: [{ source: "lane-review", verify: "not-reached" }],
+    },
+    { lane: null, undecided: null, verdict: null },
+  ),
+  row(
+    "assessed; a request for changes whose claim's check was not reached at the follow-on cap",
+    {
+      assess: "judged",
+      review: "request-changes",
+      claims: [{ source: "lane-review", verify: "not-reached" }],
+      cap: true,
+    },
+    {
+      lane: "human-required",
+      undecided: { cause: "not-reached", reading: "verify" },
+      verdict: null,
+    },
+  ),
+  ...(
+    [
+      "lockfile",
+      "declared-generated",
+      "linguist-generated",
+      "linguist-vendored",
+    ] as const
+  ).map((excluded) =>
+    row(
+      `excluded by the map (${excluded}): no reading, today's lane for such a file`,
+      { assess: "unreadable", review: "unreadable", claims: [], excluded },
+      { lane: "human-suggested", undecided: null, verdict: null },
+    ),
+  ),
+  row(
+    "nothing to read (unreadable)",
+    { assess: "unreadable", review: "unreadable", claims: [] },
+    {
+      lane: "human-required",
+      undecided: { cause: "unreadable", reading: "assess" },
+      verdict: null,
+    },
+  ),
+];

@@ -1,7 +1,7 @@
 /**
- * `bun run dev`: the one local-development command (decision 6.5,
- * architecture 0010). This file is its configuration: the services, their
- * ports, their environment and the build outputs they need.
+ * `bun run dev`: the one local-development command. This file is its
+ * configuration: the services, their ports, their environment and the build
+ * outputs they need.
  *
  * Preflight, before anything starts:
  * 1. Ownership is proven, never guessed. Each run records its launcher and the
@@ -13,9 +13,9 @@
  *    and command and is never stopped; the command refuses to start.
  *
  * The web BFF runs under Vite. There is no Records server: Records is a
- * library (decision 8.3), and the on-demand worker that processes queued jobs
- * arrives in M2 S4. The installed `~/.local` copies are never used. Each service runs in its own process group, and
- * Ctrl-C, SIGTERM or SIGHUP stops every group it started.
+ * library, and this command starts no worker for queued jobs. The installed
+ * `~/.local` copies are never used. Each service runs in its own process
+ * group, and Ctrl-C, SIGTERM or SIGHUP stops every group it started.
  */
 import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";

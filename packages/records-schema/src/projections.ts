@@ -39,7 +39,7 @@ export const ReviewOriginView = z.strictObject({
 
 /**
  * One actor. `alias` is three words from the fingerprint, or more when an earlier registration holds
- * the same three (D22); `registeredEventId` is the earliest registration, which decides who was first.
+ * the same three; `registeredEventId` is the earliest registration, which decides who was first.
  */
 export const ActorView = z.strictObject({
   actorId: ActorId,
@@ -61,7 +61,7 @@ export const ActorView = z.strictObject({
 /**
  * Activity counted per actor; `model` is the one reported by the actor's latest turn, session start or
  * turn summary. Token totals add up the actor's `turn.summarized` events; `summaries` counts them.
- * `commitsDeclared` counts the commits among `commits` linked only by a declared session ID (8.13).
+ * `commitsDeclared` counts the commits among `commits` linked only by a declared session ID.
  */
 export const ActorActivityView = z.strictObject({
   actorId: ActorId,
@@ -102,8 +102,8 @@ const flag = z.union([z.literal(0), z.literal(1)]);
 
 /**
  * Columns stay null until the event that sets them is projected, so arrival order never loses data.
- * Grouping comes from `unit.recorded@2` (10.70); quadrant, complexity and whether a gap touched
- * ease of validation from `assessment.recorded@2` (10.55). Version 1 events leave them null.
+ * Grouping comes from `unit.recorded@2`; quadrant, complexity and whether a gap touched
+ * ease of validation from `assessment.recorded@3`. Other versions leave them null.
  */
 export const UnitView = z.strictObject({
   unitId: Ulid,
@@ -126,8 +126,7 @@ export const UnitView = z.strictObject({
 /**
  * Every disposition. The current one for an actor on a unit in a cycle is the newest by ULID that no
  * event supersedes, so it does not depend on the order events were appended in. `restsOnCount` is
- * how many comments a request for changes names and `proofCount` how many proof records it names
- * (10.62, 10.69); both are null for version 1, which can name neither.
+ * how many comments a request for changes names and `proofCount` how many proof records it names.
  */
 export const DispositionView = z.strictObject({
   eventId: Ulid,
@@ -194,7 +193,7 @@ export const DeliveryView = z.strictObject({
   verdictWords: nullable(count),
 });
 
-/** One published packet; its manifest is the event's reference (8.7). */
+/** One published packet; its manifest is the event's reference. */
 export const PacketView = z.strictObject({
   eventId: Ulid,
   cycleId: Ulid,
@@ -214,7 +213,7 @@ export const GapView = z.strictObject({
   unitCount: count,
 });
 
-/** One stage's telemetry (10.32). Cost in micro-USD; cache writes are the 5-minute and 1-hour sum. */
+/** One stage's telemetry. Cost in micro-USD; cache writes are the 5-minute and 1-hour sum. */
 export const StageView = z.strictObject({
   eventId: Ulid,
   runId: z.string(),
@@ -230,7 +229,7 @@ export const StageView = z.strictObject({
   tokensCacheWrite: count,
   tokensCacheRead: count,
   tokensOutput: count,
-  /** Null when the run's route has no per-token price (the ChatGPT plan, 10.85). */
+  /** Null when the run's route has no per-token price, such as the ChatGPT plan. */
   costMicroUsd: nullable(count),
   turnsUsed: nullable(count),
   turnLimit: nullable(count),
@@ -240,7 +239,7 @@ export const StageView = z.strictObject({
 
 /**
  * One run, from its earliest receipt by ULID. Unit counts at 10, 20 and 40 lines are null until the
- * receipt carries them (10.70). Its stages and gaps are counted from their own projections.
+ * receipt carries them. Its stages and gaps are counted from their own projections.
  */
 export const RunView = z.strictObject({
   runId: z.string(),
@@ -252,7 +251,7 @@ export const RunView = z.strictObject({
   queueWaitMs: z.int(),
   modelCalls: count,
   retries: count,
-  /** Null when the run's route has no per-token price (the ChatGPT plan, 10.85). */
+  /** Null when the run's route has no per-token price, such as the ChatGPT plan. */
   costMicroUsd: nullable(count),
   tokensInput: count,
   tokensOutput: count,
@@ -262,7 +261,7 @@ export const RunView = z.strictObject({
 });
 
 /**
- * One feedback answer (FB1). The answer's scales and note stay in the event, read by `eventId`.
+ * One feedback answer. The answer's scales and note stay in the event, read by `eventId`.
  * A person's current answer on a target is the newest of theirs that no answer of theirs
  * supersedes; `supersedesEventId` is null for a first answer.
  */

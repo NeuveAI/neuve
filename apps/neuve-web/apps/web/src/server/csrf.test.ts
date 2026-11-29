@@ -1,6 +1,6 @@
-// Why: the desk's server functions record a person's approvals and comments with no sign-in (6.6),
+// Why: the desk's server functions record a person's approvals and comments with no sign-in,
 // so the CSRF middleware in src/start.ts and Vite's host allowlist are the only things that keep a
-// page on another site from recording one in the owner's name (M5 ID2). This starts the web app's
+// page on another site from recording one in the owner's name. This starts the web app's
 // dev server, as `bun run dev` does, and posts to the disposition command the way another site, a
 // script with no fetch metadata, and a rebinding host would, and checks each is refused before the
 // handler runs. A same-origin post gets past the middleware (its empty payload then fails

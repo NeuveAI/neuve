@@ -51,8 +51,6 @@ import type {
 /** The product's paper: background, type and ink. */
 export const PAPER = "bg-paper font-sans text-sm text-ink"
 
-/* ── Paper ────────────────────────────────────── */
-
 /** Padded paper canvas for component stories. */
 export const onPaper: Decorator = (Story) => (
   <div className={`min-h-svh p-8 ${PAPER}`}>
@@ -73,8 +71,6 @@ export const atDock: Decorator = (Story) => (
     <Story />
   </div>
 )
-
-/* ── In Ace's Review tab ───────────────────────────────── */
 
 /**
  * Ace's Review tab (shared/embedded.ts): full, the tab beside Ace's sidebar
@@ -121,8 +117,6 @@ export const inAcePage: Decorator = (Story) => {
   }, [])
   return <Story />
 }
-
-/* ── Chrome ────────────────────────────────────────────── */
 
 /** The app header for a desk's batch, optionally with a live status. */
 export function HeaderFrame({
@@ -171,8 +165,6 @@ export function RailFrame({
     </div>
   )
 }
-
-/* ── The margin's floating layers ──────────────────────── */
 
 /**
  * A floating layer at the margin's width: 300px, or 260px in the narrow
@@ -256,8 +248,6 @@ export function SheetFrame({
     </main>
   )
 }
-
-/* ── Files and lines ───────────────────────────────────── */
 
 const revokeFile = reviewDeskFixture.files[0]!
 
@@ -371,8 +361,6 @@ export function UnitColumnFrame({
     </div>
   )
 }
-
-/* ── Delivery ──────────────────────────────────────────── */
 
 function DockSeed({
   dock,

@@ -5,10 +5,10 @@ import type { ReviewStart } from "@workspace/ui/neuve/states/review-start"
 import { reviewStart, startReview } from "./start-review.server"
 
 /*
- * "Start a review" on the empty overview (M5 ST1–ST4): the overview loads
+ * "Start a review" on the empty overview: the overview loads
  * what it would review, or the review it started, and the press is a POST
- * server function behind the CSRF middleware in src/start.ts (ID2), recorded
- * as the person git names (ID1).
+ * server function behind the CSRF middleware in src/start.ts, recorded
+ * as the person git names.
  */
 
 const Oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)

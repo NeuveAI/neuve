@@ -37,9 +37,8 @@ import { routeTree } from "./routeTree.gen"
 
 /** Depth of a page: overview 0, a review unit 1, a commit's lineage 2. */
 function depth(pathname: string): number {
-  const path = pathname.replace(/^\/mock(?=\/|$)/, "") || "/"
-  if (path.startsWith("/changes/")) return 2
-  if (path.startsWith("/review/")) return 1
+  if (pathname.startsWith("/changes/")) return 2
+  if (pathname.startsWith("/review/")) return 1
   return 0
 }
 
@@ -68,7 +67,7 @@ export function getRouter() {
     routeTree,
     scrollRestoration: true,
     // The desk's own scroll container starts at the top of each unit,
-    // instead of inheriting the previous unit's position (round 3, item 10).
+    // instead of inheriting the previous unit's position.
     scrollToTopSelectors: ["[data-desk-scroll]"],
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

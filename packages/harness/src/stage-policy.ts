@@ -5,8 +5,8 @@ export const cutoffReached = (now: number, cutoffAt: number): boolean =>
   now >= cutoffAt;
 
 export const cutoffNotes = {
-  skipped: "not started: the run reached its cut-off (10.42)",
-  held: "interrupted at the run's cut-off (10.42) while held by a stub setting",
+  skipped: "not started: the run reached its cut-off",
+  held: "interrupted at the run's cut-off while held by a stub setting",
 } as const;
 
 type StartPolicy =

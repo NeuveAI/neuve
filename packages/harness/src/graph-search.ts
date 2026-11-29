@@ -61,26 +61,25 @@ import { reorderByKind } from "./retriever.ts";
 import { METRICS, secondsBetween, recordLate, spanClock } from "./telemetry.ts";
 
 /**
- * Graph's semantic query behind the retriever port (10.89): the question goes unchanged through
- * `@neuve/graph-client`, the one validated boundary to Neuve Graph, to the fork (9.62) reading a
- * complete full-profile snapshot of the range's base commit, as the benchmark's G-fork arm and H3's
- * Graph input did (`packages/evaluation/src/retrieval-bench/graph.ts`). Only `query` is used: no
- * relationship plan and no structural lookup (10.10). Results are normalised observations only;
+ * Graph's semantic query behind the retriever port: the question goes unchanged through
+ * `@neuve/graph-client`, the one validated boundary to Neuve Graph, to the fork reading a complete
+ * full-profile snapshot of the range's base commit. Only `query` is used: no relationship plan and
+ * no structural lookup. Results are normalised observations only;
  * nothing here parses a Graph receipt.
  *
  * Graph reads a private clone of the repository (`git clone --shared --no-checkout` under the
  * store's `graph/` folder: objects through alternates, no files checked out), because the engine
  * indexes the commit at HEAD and preparing moves that clone's HEAD, never the repository's. It runs
- * under 6.10's bounds: one Graph process at a time (a query or a preparation), `git grep` and the engine at two threads each, one
+ * under these bounds: one Graph call at a time in this process (a query or a preparation), or two
+ * while the shared Graph service answers, `git grep` and the engine at two threads each, one
  * preparation at a time per clone, and every query aborted at its deadline.
  */
 
 export const GRAPH_LIMITS = { maxContextBytes: 8 * 1024 * 1024 } as const;
-/** A preparation past this is aborted (bench preparations took 2-66 s idle, 171 s at load 45). */
+/** A preparation past this is aborted. */
 export const GRAPH_PREPARE_DEADLINE_MS = 300_000;
 /**
- * Politeness (6.10): one Graph process at a time, as the M3 proposal's isolation and bounded-CPU
- * default ruled (10.77, section 3.8), with `git grep` and the Go engine at two threads each (the
+ * Politeness: one Graph process at a time, with `git grep` and the Go engine at two threads each (the
  * engine's cap is graph-client's `GRAPH_ENGINE_GO_MAX_PROCS`, one value for every Neuve process).
  */
 export const GRAPH_POLITE = {
@@ -92,7 +91,7 @@ export const GRAPH_POLITE = {
    */
   serviceReads: 2,
   grepThreads: 2,
-  /** The engine and its `git grep` run at nice 10, as every heavy subprocess does (section 3.8). */
+  /** The engine and its `git grep` run at nice 10, as every heavy subprocess does. */
   niceness: 10,
 } as const;
 
@@ -125,7 +124,7 @@ export class GraphUnavailable extends Error {
 /**
  * The engine's slots in this process: one Graph call at a time (`GRAPH_POLITE.queries`), or as
  * many as the shared service runs reads at once while it answers (`GRAPH_POLITE.serviceReads`), as
- * the last call found it. A queue with two classes (architecture record 0013): when a slot frees,
+ * the last call found it. A queue with two classes: when a slot frees,
  * the oldest waiting search that a caller is still waiting on goes first, then the oldest of the
  * rest. Each waiter's class is read when a slot frees, so a search its callers stopped waiting on
  * falls back, and one an agent asks for again moves up. A base's preparation is waited on exactly
@@ -169,7 +168,6 @@ const observeService = (answered: boolean | undefined) => {
 /**
  * Entry admission happens before taking the shared slot, which is released on every exit.
  * Launches inside this admitted Graph work are not re-gated when a later review starts.
- * Graph per-launch admission is a follow-up requiring release/reacquire of the slot and clone lock.
  */
 const withSlot =
   (urgent: () => boolean) =>
@@ -209,7 +207,7 @@ const withSlot =
         ),
       ),
     );
-/** The Graph slot for other engine callers in this process, which take the same slot (record 0013). */
+/** The Graph slot for other engine callers in this process, which take the same slot. */
 export const withGraphSlot = withSlot;
 /** The slots, for tests of their order and capacity only. */
 export const slotsForTests = {
@@ -807,7 +805,7 @@ const bestChunk = (
 
 /**
  * Graph's results as the port's search results at the base tree: the region Graph returned, with
- * the 10.45 metadata of the shared chunk it overlaps most, and the callables Graph names inside it.
+ * the metadata of the shared chunk it overlaps most, and the callables Graph names inside it.
  * Graph ranks without a score, so `score` is 1 ÷ rank. A region outside the base tree is dropped
  * and counted.
  */
@@ -921,7 +919,7 @@ export const GRAPH_SEARCH_SPAN = "harness.graph.search";
  * The waits for the base (`GRAPH_PREPARE_DEADLINE_MS` bounds its preparation) and for the slot are
  * not counted, so a search queued behind others is never cut off before it runs. Its callers wait
  * less (each retriever's `waitMs`) and leave it running, so an answer nobody waited for is still
- * kept (architecture record 0013).
+ * kept.
  */
 export const GRAPH_SEARCH_DEADLINE_MS = 120_000;
 
@@ -1328,7 +1326,7 @@ export const graphRetriever = (
         gaps.push(
           `Graph dropped ${observation.budget.resultsDroppedByBudget} result(s) by its context budget`,
         );
-      // Kinds only reorder (10.45); the rank is the position shown, the score Graph's own order.
+      // Kinds only reorder; the rank is the position shown, the score Graph's own order.
       const ordered = reorderByKind(results, query.kinds)
         .slice(0, query.limit)
         .map((result, position) => ({

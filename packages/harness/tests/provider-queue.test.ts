@@ -25,7 +25,8 @@ const readingsComplete = (run: Outcome) => {
   expect(readings.every((c) => c.ended !== undefined)).toBe(true);
 };
 
-// Why: starvation in either direction is the defect this lane removes.
+// Neither band starves the other: turns never wait behind readings, and readings keep their share
+// and all finish.
 test("300 readings beside four finders at 8 slots: turns never wait behind readings, readings keep their share and all finish", async () => {
   const run = await simulate({
     slots: 8,
@@ -48,7 +49,7 @@ test("300 readings beside four finders at 8 slots: turns never wait behind readi
   }
 });
 
-// Why: the bound must hold without the linger.
+// The bound must hold without the linger.
 test("with no linger a continuation waits only for the next slot no earlier turn takes", async () => {
   const run = await simulate({
     slots: 8,
@@ -61,7 +62,7 @@ test("with no linger a continuation waits only for the next slot no earlier turn
   readingsComplete(run);
 });
 
-// Why: 12.37, one review's backlog must not block another's first step; its readings wait for its reserve.
+// One review's backlog must not block another's first step; its readings wait for its reserve.
 test("a second owner's first call takes the next free slot, then the two owners share the slots", async () => {
   const budget = new Scheduler(8, 8, 8, undefined, Date.now, false, {
     lingerMs: 0,
@@ -113,7 +114,7 @@ test("a second owner's first call takes the next free slot, then the two owners 
   for (const grant of held.keys()) await grant.release();
 });
 
-// Why: riskiest first is the product rule; readings may arrive at any time with any rank, and a
+// Riskiest first is the product rule; readings may arrive at any time with any rank, and a
 // started reading's follow-up keeps its conversation and the provider's prompt cache warm.
 test("an owner's readings come out follow-ups first, then by rank, higher first, then by arrival", async () => {
   let now = 0;
@@ -155,7 +156,7 @@ test("an owner's readings come out follow-ups first, then by rank, higher first,
   ]);
 });
 
-// Why: the readings' share must never be the only slot, or a finder waits behind every reading.
+// The readings' share must never be the only slot, or a finder waits behind every reading.
 test("at a limit of 1 with readings queued, a continuation takes the next free slot", async () => {
   const budget = new Scheduler(8, 8, 1, undefined, Date.now, false, {
     lingerMs: 0,
@@ -259,7 +260,8 @@ const queueReadings = (
     run.ask(`${owner} reading ${n}`, reading(owner, count - n));
 };
 
-// Why: the readings now ask at 3 s; without this the chain waits most of a reading.
+// Readings may ask before Frame and Map do; without the reserve an owner keeps before its first
+// turn, Frame and Map would wait most of a reading.
 test("readings that ask first leave the reserve free, and Frame and Map asking after them are granted at once", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -276,7 +278,7 @@ test("readings that ask first leave the reserve free, and Frame and Map asking a
   await run.endAll();
 });
 
-// Why: the two orders must not differ.
+// The two orders must not differ.
 test("readings first, then Frame and Map: when Frame ends before any reading, three finders' first turns are granted at once", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -298,7 +300,7 @@ test("readings first, then Frame and Map: when Frame ends before any reading, th
   await run.endAll();
 });
 
-// Why: the reserve must not idle slots for a run with no steps.
+// The reserve must not idle slots for a run with no steps.
 test("a run that only has readings holds every slot once its first reading has ended", async () => {
   const run = slots(8);
   queueReadings(run, "run-1", 20);
@@ -311,7 +313,7 @@ test("a run that only has readings holds every slot once its first reading has e
   await run.endAll();
 });
 
-// Why: the burst the reserve is sized for.
+// The burst the reserve is sized for.
 test("with a lease and Map in flight readings leave three slots free, and three of four finders asking when Frame ends are granted at once", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -338,7 +340,7 @@ test("with a lease and Map in flight readings leave three slots free, and three 
   await run.endAll();
 });
 
-// Why: a chat's turn must not cap a review's readings.
+// A chat's turn must not cap a review's readings.
 test("an owner without a lease reserves nothing while its turn is in flight", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -353,7 +355,7 @@ test("an owner without a lease reserves nothing while its turn is in flight", as
   await run.endAll();
 });
 
-// Why: no starvation either way was the first design's guarantee.
+// No starvation either way.
 test("the readings' quarter survives the reserve", async () => {
   const run = slots(8);
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -393,7 +395,7 @@ test("the readings' quarter survives the reserve", async () => {
   }
 });
 
-// Why: steps follow each other with a commit between them.
+// Steps follow each other with a commit between them.
 test("when a review's only step in flight ends, its next steps asking inside the linger are granted at once", async () => {
   const run = slots(8, { lingerMs: 2_000 });
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -415,7 +417,7 @@ test("when a review's only step in flight ends, its next steps asking inside the
   await run.endAll();
 });
 
-// Why: the hold must end by itself.
+// The hold must end by itself.
 test("after the linger with no new step, the readings take every slot with no other event", async () => {
   const run = slots(8, { lingerMs: 2_000 });
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -432,7 +434,7 @@ test("after the linger with no new step, the readings take every slot with no ot
   await run.endAll();
 });
 
-// Why: a held review that still has an owner entry must keep its reserve once, not twice.
+// A held review that still has an owner entry must keep its reserve once, not twice.
 test("a review inside its hold with readings in flight keeps its reserve once", async () => {
   const run = slots(16, { lingerMs: 2_000 });
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -455,7 +457,7 @@ test("a review inside its hold with readings in flight keeps its reserve once", 
   await run.endAll();
 });
 
-// Why: a lost wake-up would leave readings waiting beside free slots.
+// A lost wake-up would leave readings waiting beside free slots.
 test("the hold's lapse wakes the queue when another owner's turn took the lingering slot first", async () => {
   const run = slots(8, { lingerMs: 2_000 });
   const lease = await run.budget.activate(ACCOUNT, "run-1");
@@ -476,7 +478,7 @@ test("the hold's lapse wakes the queue when another owner's turn took the linger
   await run.endAll();
 });
 
-// Why: the reserve must end by itself.
+// The reserve must end by itself.
 test("a closed lease ends the reserve at once, mid-step or during the hold", async () => {
   const closing = slots(8);
   const lease = await closing.budget.activate(ACCOUNT, "run-1");

@@ -11,7 +11,7 @@ import {
   Store,
   storeLocationIn,
 } from "@neuve/records-core";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import {
   openAdmissionLog,
   openRunLog,
@@ -22,7 +22,6 @@ import { Settings, telemetryMode, tracerLayer } from "../src/settings.ts";
 import { withAttemptMetrics } from "../src/telemetry.ts";
 import { startLogSpan } from "../src/log-span.ts";
 import { openHybridLog, withHybridLog } from "../src/commit-hybrid.ts";
-import { stackJobLog } from "../src/stack/handler.ts";
 import { modelCallCounts } from "../src/receipt.ts";
 import { JOURNAL_FILE, openCaptureJournal } from "../src/pi/capture/journal.ts";
 
@@ -120,7 +119,7 @@ for (const enabled of [false, true]) {
           const tracer = yield* Effect.tracer;
           expect(tracer === Tracer.nativeTracer).toBe(!enabled);
           yield* Store.prepareForWrite;
-          return yield* rangeManifest(
+          return yield* frontManifest(
             repository,
             { baseOid: base, headOid: head },
             defaultManifestSettings(1_000_000),
@@ -171,7 +170,7 @@ for (const enabled of [false, true]) {
           observations.some(
             (record) =>
               record.type === "metric" &&
-              record["name"] === "harness.leads.hunk.duration",
+              record["name"] === "harness.precompute.item.duration",
           ),
         ).toBe(true);
         expect(
@@ -201,12 +200,11 @@ for (const enabled of [false, true]) {
   }, 60_000);
 }
 
-test("off gates admission, hybrid and stack writers before telemetry can reach disk", async () => {
+test("off gates admission and hybrid writers before telemetry can reach disk", async () => {
   const location = storeLocationIn(join(root, "other-logs"));
   const logs = [
     openAdmissionLog(location, "request", false),
     openHybridLog(location.directory, "commit", false),
-    stackJobLog(location, "fetch", 1, false),
   ];
   for (const log of logs) {
     log.write({ type: "run.started" });

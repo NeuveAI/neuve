@@ -3,9 +3,9 @@ import { SqlClient } from "effect/sql/SqlClient";
 import {
   FEEDBACK_TARGET_KINDS,
   FeedbackAnswerV2,
-  type OwnedRange,
   type RecordEvent,
 } from "@neuve/records-schema";
+import { anchorWithinOwned } from "@neuve/review-rules";
 import { BlobStore } from "./blobs.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { dispositionRows } from "./carried-relations.ts";
@@ -14,15 +14,16 @@ import { humanFingerprint, normalizeEmail } from "./identity.ts";
 import { mintUlid } from "./ids.ts";
 import { append, get } from "./log.ts";
 import { currentFeedback } from "./rules.ts";
-import { unitRanges } from "./unit-ranges.ts";
+import { isUnitEvent, unitRanges } from "./unit-ranges.ts";
 
 /**
- * A person's review work on a published packet (M5 §1.3, ID1): record a disposition, retract it, and
- * record a review comment on a unit's owned lines. Each command takes the person as git names them
- * (10.5), registers them as a human actor (idempotent, so once), and appends in one transaction, so
- * the append transaction's workflow rules decide as they do for every writer: only a registered
- * human approves human-required work, and only a disposition's author replaces or retracts it.
- * Callers (the web app's BFF) decide nothing else. Identity is attribution, not access (0009).
+ * A person's review work on a published packet: record a disposition, retract it, and record a
+ * review comment on a unit's owned lines. Each command takes the person as git names them,
+ * registers them as a human actor (idempotent, so once), and appends in one transaction, so the
+ * append transaction's workflow rules decide as they do for every writer: only a registered human
+ * approves human-required work, and only a disposition's author replaces or retracts it. Callers
+ * (the web app's BFF) decide nothing else. Identity is attribution, not access (architecture record
+ * 0009).
  */
 
 /** The person acting, as git names them: `user.email` and, when set, `user.name`. */
@@ -56,7 +57,7 @@ export interface Anchor {
 
 /**
  * A new review comment: its text and, when it is about particular lines, the owned lines it is
- * anchored to. Without an anchor it is on the whole unit (10.102).
+ * anchored to. Without an anchor it is on the whole unit.
  */
 export interface NewComment {
   readonly body: string;
@@ -95,7 +96,7 @@ const registration = (person: Person) =>
     };
   });
 
-/** The recorded unit a command acts on: its cycle, the cycle's head and its owned ranges. */
+/** The recorded unit a command acts on: its cycle, the cycle's head and its recording. */
 const recordedUnit = (unitId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -119,22 +120,10 @@ const recordedUnit = (unitId: string) =>
         reason: "unknown-unit",
         message: `Records holds no review unit ${unitId} in a review cycle`,
       });
-    const event = recorded.value.event;
-    const ranges: ReadonlyArray<HeldRange> =
-      event.kind === "unit.recorded@2"
-        ? event.payload.ownedRanges
-        : event.kind === "unit.recorded@1"
-          ? event.payload.ownedRanges.map((range) => ({
-              kind: "lines" as const,
-              side: undefined,
-              ...range,
-            }))
-          : [];
     return {
       cycleId: row.cycleId,
       headOid: row.headOid,
-      ranges,
-      event,
+      event: recorded.value.event,
     };
   });
 
@@ -144,16 +133,10 @@ const recordedUnit = (unitId: string) =>
  * caller gave none, or the blob cannot be read, the comment is refused rather than anchored to
  * lines nobody could check; a comment on the whole unit needs neither.
  */
-const anchorRanges = (
-  unitId: string,
-  unit: {
-    readonly ranges: ReadonlyArray<HeldRange>;
-    readonly event: RecordEvent;
-  },
-) =>
+const anchorRanges = (unitId: string, event: RecordEvent) =>
   Effect.gen(function* () {
-    const event = unit.event;
-    if (event.kind !== "unit.recorded@3") return unit.ranges;
+    if (!isUnitEvent(event)) return [];
+    if (event.kind === "unit.recorded@2") return event.payload.ownedRanges;
     const blobs = yield* Effect.serviceOption(BlobStore);
     const read = Option.isNone(blobs)
       ? undefined
@@ -166,29 +149,6 @@ const anchorRanges = (
       message: `The lines unit ${unitId} owns could not be read (${read === undefined ? "no blob store was given" : read.issue}), so a comment can't be anchored to lines of it; comment on the whole unit instead`,
     });
   });
-
-/** A comment anchors only to lines the unit owns (vocabulary: Review comment, Owned range). */
-/** An owned range; a version 1 unit's ranges carry no side, and match either. */
-type HeldRange =
-  | OwnedRange
-  | {
-      readonly kind: "lines";
-      readonly side: undefined;
-      readonly path: string;
-      readonly startLine: number;
-      readonly endLine: number;
-    };
-
-const ownsAnchor = (ranges: ReadonlyArray<HeldRange>, anchor: Anchor) =>
-  anchor.endLine >= anchor.startLine &&
-  ranges.some(
-    (range) =>
-      range.path === anchor.path &&
-      (range.side === undefined || range.side === anchor.side) &&
-      (range.kind === "whole-nontext" ||
-        (anchor.startLine >= range.startLine &&
-          anchor.endLine <= range.endLine)),
-  );
 
 const outsideOwned = (anchor: Anchor, unitId: string) =>
   `${anchor.path} ${anchor.side} ${anchor.startLine}-${anchor.endLine} is not a line unit ${unitId} owns`;
@@ -237,9 +197,9 @@ const appended = (events: ReadonlyArray<Record<string, unknown>>) =>
 
 /**
  * Records a person's disposition on a unit's owned work in its cycle: an approval, or a request for
- * changes resting on the comments it names and the new comments it records first (10.69). It
+ * changes resting on the comments it names and the new comments it records first. It
  * replaces the person's own current disposition on the unit, if any. On human-required work the
- * append transaction refuses an approval unless the actor is a registered human (4.5).
+ * append transaction refuses an approval unless the actor is a registered human.
  */
 export const recordDisposition = (input: {
   readonly person: Person;
@@ -272,9 +232,14 @@ export const recordDisposition = (input: {
       });
     // Read the unit's lines only when a comment names lines: an approval needs no blob store.
     const anchored = comments.some((comment) => comment.anchor !== undefined);
-    const ranges = anchored ? yield* anchorRanges(input.unitId, unit) : [];
+    const ranges = anchored
+      ? yield* anchorRanges(input.unitId, unit.event)
+      : [];
     for (const comment of comments)
-      if (comment.anchor !== undefined && !ownsAnchor(ranges, comment.anchor))
+      if (
+        comment.anchor !== undefined &&
+        !anchorWithinOwned(ranges, comment.anchor)
+      )
         return yield* new HumanCommandRefused({
           reason: "anchor-outside-owned-lines",
           message: outsideOwned(comment.anchor, input.unitId),
@@ -333,8 +298,7 @@ export const retractDisposition = (input: {
     const target = Option.getOrUndefined(held)?.event;
     if (
       target === undefined ||
-      (target.kind !== "disposition.recorded@1" &&
-        target.kind !== "disposition.recorded@2" &&
+      (target.kind !== "disposition.recorded@2" &&
         target.kind !== "disposition.carried@1")
     )
       return yield* new HumanCommandRefused({
@@ -383,7 +347,7 @@ export const retractDisposition = (input: {
 
 /**
  * Records a person's review comment on lines the unit owns, or on the whole unit when it names no
- * lines (10.102); informational until a disposition rests on it.
+ * lines; informational until a disposition rests on it.
  */
 export const recordComment = (input: {
   readonly person: Person;
@@ -396,7 +360,7 @@ export const recordComment = (input: {
     const anchor = input.comment.anchor;
     if (
       anchor !== undefined &&
-      !ownsAnchor(yield* anchorRanges(input.unitId, unit), anchor)
+      !anchorWithinOwned(yield* anchorRanges(input.unitId, unit.event), anchor)
     )
       return yield* new HumanCommandRefused({
         reason: "anchor-outside-owned-lines",
@@ -421,13 +385,13 @@ export const recordComment = (input: {
   );
 
 /**
- * Records a person's feedback (vocabulary: Feedback; M5 FB1–FB4): one answer on the sheet's scales
- * on a unit, a finding, a context reference or a digest, named by its event ID, with whether the
- * harness's call was visible. It is attributed to the target's own cycle, batch and units. A second
- * answer on the same target is a correction: it supersedes the person's current answer, so the
- * first answer and the final one are both kept. Feedback is never a disposition and changes nothing
- * in the review (FB3): this appends only the registration and one `feedback.recorded@2`, whose
- * answer on a reference may carry the note's rubric and the harness's grade the person saw (10.107).
+ * Records a person's feedback (vocabulary: Feedback): one answer on the sheet's scales on a unit, a
+ * finding, a context reference or a digest, named by its event ID, with whether the harness's call
+ * was visible. It is attributed to the target's own cycle, batch and units. A second answer on the
+ * same target is a correction: it supersedes the person's current answer, so the first answer and
+ * the final one are both kept. Feedback is never a disposition and changes nothing in the review:
+ * this appends only the registration and one `feedback.recorded@2`, whose answer on a reference may
+ * carry the note's rubric and the harness's grade the person saw.
  *
  * Not idempotent across calls: each call mints a fresh event ID and keys the event by it, so a
  * retried or double submit records a second answer, which supersedes the first as a correction.
@@ -496,7 +460,7 @@ export const recordFeedback = (input: {
 
 /**
  * Clears the repository's default review list ("Clear"), or undoes the latest clear (`restore`),
- * as the person git names (10.5). Nothing is deleted: the repository's latest such event decides
+ * as the person git names. Nothing is deleted: the repository's latest such event decides
  * what "Waiting on you" holds (`ReviewList.cleared`). Each call is a new event, so a repeat is a
  * later clear.
  */

@@ -1,4 +1,4 @@
-// Why: token figures are cost records that outlive the transcripts (8.10), and nothing downstream can
+// Why: token figures are cost records that outlive the transcripts, and nothing downstream can
 // tell a miscount or a lost segment from a real one. These cases pin that capture segments tile a
 // transcript exactly (no line lost or counted twice, a half-written line deferred to the next
 // segment), that a re-run reuses the stored blob, summary and event, and how each harness's usage is
@@ -489,7 +489,7 @@ test("a capture that cannot succeed fails at once; subagent transcripts must sit
   ]);
 });
 
-// Why (8.15): a session whose start the hooks missed may still be captured, but only from its own
+// Why: a session whose start the hooks missed may still be captured, but only from its own
 // Claude Code transcript in this repository's project folder. A looser check would copy another
 // session's prompts into the store, silently.
 test("without a recorded start, only the session's own Claude Code transcript in this repository is captured", async () => {

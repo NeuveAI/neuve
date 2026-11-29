@@ -17,15 +17,13 @@ import { ReviewDeliverySection } from "@workspace/ui/neuve/settings/review-deliv
 import { FeedbackSection } from "@workspace/ui/neuve/settings/feedback-section"
 
 export interface SettingsScreenProps {
-  /** The workspace's languages (provider data; a fixture today). */
+  /** The workspace's languages; the app passes the sample list. */
   languages: ReadonlyArray<DeliveryLanguageInfo>
   /** The list is sample data, not languages the workspace reported. */
   sampleLanguages: boolean
   /** Stories: the row the preview starts on (the workspace default otherwise). */
   initialPreview?: PreviewTarget
   accounts?: readonly AccountStatus[]
-  /** Fixture routes never follow the live stream. */
-  fixtureAccounts?: boolean
 }
 
 const NO_AGENTS = { agents: [], configured: [], connections: {} }
@@ -43,19 +41,18 @@ function Hydrate({
 
 /**
  * Workspace settings: "Review delivery", then "Feedback" (the owner's
- * instrument, 10.100); the section list above the content links both. The setting is the
- * one the contract provides (`useDeliverySettingsAtom`): the real setting by
- * default, the sample under the `/mock` layout and in stories.
+ * instrument); the section list above the content links both. The setting is
+ * the one the contract provides (`useDeliverySettingsAtom`): the real setting
+ * by default, a story's own in stories.
  */
 export function SettingsScreen({
   languages,
   sampleLanguages,
   initialPreview,
   accounts = [],
-  fixtureAccounts = false,
 }: SettingsScreenProps) {
   const pushed = useAtomValue(accountsAtom)
-  const shownAccounts = fixtureAccounts ? accounts : (pushed ?? accounts)
+  const shownAccounts = pushed ?? accounts
   return (
     <Provider>
       <MotionConfig reducedMotion="user">

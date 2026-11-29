@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────
- * ANIMATION STORYBOARD — Lane bar (Polish.dc.html, round 3)
+ * ANIMATION STORYBOARD — Lane bar (Polish.dc.html)
  *
  *  rest    a thin bar of solid lane colours, every lane at full strength;
  *          the legend below names each lane with its glyph and count

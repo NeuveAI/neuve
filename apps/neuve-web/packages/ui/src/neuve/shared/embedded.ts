@@ -1,5 +1,5 @@
 /**
- * Embedded mode: the review app shown in Ace's Review tab (decision 12.16).
+ * Embedded mode: the review app shown in Ace's Review tab.
  *
  * Ace serves the review app under its own origin and frames it; the same app
  * also runs on its own address, where nothing here changes it. Embedded is
@@ -9,7 +9,7 @@
  * from it, so server and client markup stay identical.
  *
  * Messages with Ace go through `postMessage` on the shared origin, each
- * tagged `{ source: "neuve-review" }` (Ace with Neuve contract, section 5):
+ * tagged `{ source: "neuve-review" }`:
  *
  *   Ace → app   theme      { type: "theme", theme: "light" | "dark" }
  *   app → Ace   escape     Escape with nothing left to close

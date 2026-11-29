@@ -1,9 +1,9 @@
-// Why: a client closing the connection (a reload, a navigation, a closed tab) printed an unhandled
-// 500 with a whole AbortError to the server log, because Start stops the work by throwing the
-// signal's reason and its h3 layer logs any plain error it is handed. The boundary is the server
-// entry's wrapper around a handler built with Start's own `requestHandler`, the same h3 layer that
-// logged it. These check that an abort still stops the work, ends without a rejection or a log, and
-// that a genuine failure still logs and answers 500.
+// Why: a client closing the connection (a reload, a navigation, a closed tab) must not print an
+// unhandled 500 with a whole AbortError to the server log, which it would because Start stops the
+// work by throwing the signal's reason and its h3 layer logs any plain error it is handed. The
+// boundary is the server entry's wrapper around a handler built with Start's own `requestHandler`,
+// the same h3 layer that logs it. These check that an abort still stops the work, ends without a
+// rejection or a log, and that a genuine failure still logs and answers 500.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import type { Mock } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"

@@ -1,9 +1,7 @@
-import { captureOutlineSource } from "./graph-outline.ts";
 import { readData } from "@neuve/records-core";
 import { Clock, type Duration, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
-  CycleScopeSource,
   ExternalReviewSourceSchema,
   ReviewOriginSchema,
   GitOid,
@@ -34,6 +32,7 @@ import {
   defaultConfig,
   runKeyFor,
   PipelineConfig,
+  precomputeSettings,
   routeOwnsLoop,
   sectionsConfig,
   type SectionsConfig,
@@ -42,10 +41,9 @@ import {
 } from "./config.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
-import { readIntegrations, type Integrations } from "./integrations.ts";
 import { z } from "zod";
 import { git, resolveCommit } from "./git.ts";
-import type { RetrieverConfig } from "./retriever.ts";
+import { hybridSearchFor } from "./readings/found.ts";
 import {
   ClaudeRouteConfig,
   OPUS_ROUTE,
@@ -53,13 +51,11 @@ import {
   routeByName,
   type RouteConfig,
 } from "./route.ts";
-import { stackToolsConfig } from "./stack/frozen-state.ts";
-import type { StackToolsConfig } from "./stack/settings.ts";
 import {
-  resolveSearch,
-  type LeadsChoice,
+  graphConfigFor,
+  hybridConfigFor,
+  requireHybrid,
   searchRuntimeFrom,
-  type SearchConfig,
 } from "./search-config.ts";
 import {
   readSettings,
@@ -81,7 +77,7 @@ import {
 } from "@neuve/runtime";
 
 /**
- * A review request as `neuve review <range>` makes it (10.13, proposal §1): the range resolved to
+ * A review request as `neuve review <range>` makes it: the range resolved to
  * OIDs, the configuration and route frozen, the run key computed, the cycle joined or opened, and
  * the generation that keeps a request after a failed run from joining the failed job.
  */
@@ -141,7 +137,7 @@ export const resolveNamedRoute = (
   });
 
 /**
- * Claude Opus on a Claude subscription account, through Claude Code (12.59), at the settings'
+ * Claude Opus on a Claude subscription account, through Claude Code, at the settings'
  * effort and per-kind step efforts: what `--route <account>` and `review.route: "claude"` freeze.
  */
 export const claudeRoute = (
@@ -179,7 +175,7 @@ const builtInClaude = (() => {
 
 /**
  * The route the user's settings name (`review.route`), else the Anthropic route, at the settings'
- * effort: what `neuve review` freezes when no `--route` is given (10.85). `claude` is the built-in
+ * effort: what `neuve review` freezes when no `--route` is given. `claude` is the built-in
  * account's Claude route, built from the static default with no account-store read, so it is the
  * route `--route claude` resolves to. The web app passes it to `requestReview`, so a request from
  * the desk freezes the same route, configuration and run key as one from the CLI.
@@ -196,7 +192,7 @@ export const readingsConfig = (
   settings: Option.Option<Settings>,
 ): ReadingsConfig => {
   const review = Option.getOrUndefined(settings)?.review;
-  return withRuleSkips(review ?? {}, {
+  return {
     mode: "probe",
     bounds: { ...DEFAULT_READING_BOUNDS },
     recipe: READING_RECIPE_SCOPE_AND_TESTS,
@@ -204,20 +200,8 @@ export const readingsConfig = (
     ...(review?.sectionReadingsEffort === "by-risk"
       ? { effort: "by-risk" as const }
       : {}),
-  });
+  };
 };
-
-/**
- * A readings block with rule skips frozen in when the settings set them, for any mode's block, so
- * a later mode carries them with no edit here. Not set: the block as given, the same object.
- */
-export const withRuleSkips = (
-  review: Pick<NonNullable<Settings["review"]>, "sectionReadingsRuleSkips">,
-  block: ReadingsConfig,
-): ReadingsConfig =>
-  review.sectionReadingsRuleSkips === true
-    ? { ...block, ruleSkips: true }
-    : block;
 
 /** Parses `<base>..<head>`; a single revision means `<revision>^..<revision>`. */
 export const parseRange = (text: string) => {
@@ -228,7 +212,7 @@ export const parseRange = (text: string) => {
 };
 
 /**
- * Who asks for a review. The request never resolves its caller (ST1): the CLI resolves the agent
+ * Who asks for a review. The request never resolves its caller: the CLI resolves the agent
  * session it runs in and falls back to the human git names; the web app always passes the human git
  * names (ID1).
  */
@@ -245,7 +229,7 @@ export type Requester =
       readonly actorId: string;
       readonly sessionId?: string | undefined;
     }
-  /** A person, registered as a human actor by the request (10.5). */
+  /** A person, registered as a human actor by the request. */
   | {
       readonly _tag: "Human";
       readonly email: string;
@@ -319,44 +303,30 @@ export type ReviewOptions = {
   readonly branchCheckout?: string | undefined;
   readonly branch?: string | undefined;
   readonly range: string;
-  readonly scopeSource?: CycleScopeSource | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
-  readonly scopeIntegrations?: Integrations | undefined;
-  /** Who asks; the caller resolves it (ST1). */
+  /** Who asks; the caller resolves it. */
   readonly requester: Requester;
   readonly stub?: StubSettings | undefined;
-  /** The route the run is frozen with (10.85); the Anthropic route when absent. */
+  /** The route the run is frozen with; the Anthropic route when absent. */
   readonly route?: RouteConfig | undefined;
   /**
-   * The search tools and leads retriever the run is frozen with (10.89); from the user's settings
-   * (`search`) when absent, and BM25 only when those name none.
+   * Show the readings and claim checks excerpts from the range's prepared hybrid search results
+   * (`neuve review --hybrid-search`). Off unless set. Not read with a `frozenConfig`.
    */
-  readonly search?:
-    | {
-        readonly tools?: SearchConfig | undefined;
-        readonly leads?: RetrieverConfig | undefined;
-      }
-    | undefined;
-  /**
-   * The leads retriever this review asks for over the settings' choice (`neuve review --leads`):
-   * keyword leads, or hybrid leads read stored (10.119). Ignored when `search` is given.
-   */
-  readonly leads?: LeadsChoice | undefined;
-  /** The stack tools the run is frozen with; from the user's settings (`stack.tools`) when absent. */
-  readonly stack?: StackToolsConfig | undefined;
+  readonly hybridSearch?: boolean | undefined;
   /**
    * Responsibility sections the run is frozen with; from the user's settings
-   * (`review.responsibilitySections`, on unless false or the readings' off switch) when absent.
+   * (`review.responsibilitySections`, on unless false) when absent.
    */
   readonly sections?: SectionsConfig | undefined;
   /**
    * The run's lifetime; from the user's settings (`review.deadline`) when not given, and 10 minutes
-   * when those name none or it is given as undefined. Read here, as the stack settings are, so the
-   * CLI and the desk freeze the same one.
+   * when those name none or it is given as undefined. Read here so the CLI and the desk
+   * freeze the same one.
    */
   readonly deadline?: Duration.Duration | undefined;
-  /** The section readings; from the user's settings (`review.sectionReadings`) when absent. */
+  /** The section readings; from the user's settings (`readingsConfig`) when absent. */
   readonly readings?: ReadingsConfig | undefined;
 };
 
@@ -364,46 +334,16 @@ export type ReviewOptions = {
 export const prepareReviewConfig = (
   options: Pick<
     ReviewOptions,
-    | "location"
-    | "search"
-    | "leads"
-    | "stack"
-    | "sections"
-    | "deadline"
-    | "stub"
-    | "route"
-    | "runtimes"
+    "sections" | "deadline" | "stub" | "route" | "runtimes"
   > &
     Partial<Pick<ReviewOptions, "readings">>,
 ) =>
   Effect.gen(function* () {
-    const search =
-      options.search ??
-      (yield* Effect.suspend(() => {
-        const settings = readSettings();
-        return Effect.map(
-          resolveSearch(
-            searchRuntimeFrom(settings, options.location.directory),
-            settings,
-            options.leads,
-          ),
-          ({ search: tools, leads }) => ({ tools, leads }),
-        );
-      }));
-    // The stack tools (11.15, ST2): frozen into the config only when the user's settings turn them
-    // on, so a run with them off keeps its key.
-    const stack =
-      "stack" in options
-        ? options.stack
-        : stackToolsConfig(
-            yield* Effect.sync(() => readSettings()),
-            captureOutlineSource(),
-          );
     const deadline =
       "deadline" in options
         ? options.deadline
         : reviewDeadline(yield* Effect.sync(() => readSettings()));
-    // Responsibility sections (10.109): frozen unless the user's settings turn them off, so a run
+    // Responsibility sections: frozen unless the user's settings turn them off, so a run
     // with them off keeps its key.
     const sections =
       "sections" in options
@@ -413,21 +353,13 @@ export const prepareReviewConfig = (
               yield* Effect.sync(() => readSettings()),
             ),
           );
-    // The section readings (NEU-148): frozen unless the user's settings turn them off.
+    // The section readings: the options' block, else the one the user's settings give.
     const readings =
       "readings" in options
         ? options.readings
         : readingsConfig(yield* Effect.sync(() => readSettings()));
     const config = PipelineConfig.parse(
-      defaultConfig(
-        options.stub,
-        options.route,
-        search,
-        stack,
-        deadline,
-        sections,
-        readings,
-      ),
+      defaultConfig(options.stub, options.route, deadline, sections, readings),
     );
     if (options.runtimes !== undefined)
       yield* routeOwnsLoop(config.route, options.runtimes);
@@ -536,8 +468,9 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
     return undefined;
   });
 
-const reviewRequestIntent = (origin?: ReviewOrigin, scope?: CycleScopeSource) =>
-  `neuve-review-intent:${sha256Hex(canonicalJson({ origin: origin ?? null, scope: scope ?? null }))}`;
+/** Review requests are recorded with this hash as their correlation ID and matched by it, so the hashed shape, `scope` included, must not change. */
+const reviewRequestIntent = (origin?: ReviewOrigin) =>
+  `neuve-review-intent:${sha256Hex(canonicalJson({ origin: origin ?? null, scope: null }))}`;
 
 export const commandLineReviewIntent = reviewRequestIntent();
 export const commandLineReviewRole = "command-line-review";
@@ -557,6 +490,26 @@ export const reviewCommitCount = (
       z.coerce.number().int().nonnegative().parse(output.trim()),
     ),
   );
+
+/** What a request with hybrid search freezes: this machine's search and the range's results. */
+const frozenHybridSearch = (
+  options: ReviewOptions,
+  range: Range,
+  config: PipelineConfig,
+) =>
+  Effect.gen(function* () {
+    const settings = yield* Effect.sync(() => readSettings());
+    const hybrid = yield* requireHybrid(
+      searchRuntimeFrom(settings, options.location.directory),
+    );
+    return yield* hybridSearchFor({
+      repository: options.repository,
+      range,
+      rangeText: options.range,
+      settings: precomputeSettings(config),
+      retriever: hybridConfigFor(hybrid, yield* graphConfigFor(hybrid.graph)),
+    });
+  });
 
 export const requestReview = (options: ReviewOptions) =>
   Effect.gen(function* () {
@@ -594,17 +547,10 @@ export const requestReview = (options: ReviewOptions) =>
           ),
         )
       : undefined;
-    const selected =
-      options.scopeSource === undefined
-        ? undefined
-        : CycleScopeSource.parse(options.scopeSource);
-    if (
-      options.branch !== undefined &&
-      (selected !== undefined || contextIdentity !== undefined)
-    )
+    if (options.branch !== undefined && contextIdentity !== undefined)
       return yield* Effect.fail(
         new Error(
-          "A review with its own ticket or sources opens its own cycle, so omit --branch.",
+          "A review with its own sources opens its own cycle, so omit --branch.",
         ),
       );
     const { base, head } = parseRange(options.range);
@@ -619,10 +565,22 @@ export const requestReview = (options: ReviewOptions) =>
     };
     const { localPlan: _localPlan, ...preparedConfig } = options.frozenConfig
       ? PipelineConfig.parse(options.frozenConfig)
-      : {
-          ...(yield* prepareReviewConfig(options)),
-          ...(contextIdentity ? { externalContext: contextIdentity } : {}),
-        };
+      : yield* Effect.gen(function* () {
+          const config = yield* prepareReviewConfig(options);
+          return {
+            ...config,
+            ...(contextIdentity ? { externalContext: contextIdentity } : {}),
+            ...(options.hybridSearch
+              ? {
+                  hybridSearch: yield* frozenHybridSearch(
+                    options,
+                    range,
+                    config,
+                  ),
+                }
+              : {}),
+          };
+        });
     if (options.frozenConfig !== undefined && options.runtimes !== undefined)
       yield* routeOwnsLoop(preparedConfig.route, options.runtimes);
     if (preparedConfig.externalContext !== contextIdentity)
@@ -634,7 +592,7 @@ export const requestReview = (options: ReviewOptions) =>
       options.requestId === undefined
         ? mintUlid()
         : Ulid.parse(options.requestId);
-    const intent = reviewRequestIntent(origin, selected);
+    const intent = reviewRequestIntent(origin);
     const sql = yield* SqlClient;
     const store = yield* Computations.ComputationStore;
     const blobs = yield* Blobs.BlobStore;
@@ -643,9 +601,7 @@ export const requestReview = (options: ReviewOptions) =>
         ? Option.none()
         : yield* Log.get(requestId);
     const branchSelection =
-      Option.isNone(recorded) &&
-      selected === undefined &&
-      contextIdentity === undefined
+      Option.isNone(recorded) && contextIdentity === undefined
         ? yield* Effect.gen(function* () {
             const tips = yield* localBranches(
               options.repository,
@@ -760,26 +716,6 @@ export const requestReview = (options: ReviewOptions) =>
             ...(association ? { association } : {}),
           } satisfies ReviewRequest;
         }
-        if (selected) {
-          const integrations = options.scopeIntegrations || readIntegrations();
-          const server =
-            integrations.status === "configured"
-              ? integrations.file.servers[selected.server]
-              : undefined;
-          if (!server?.fetch || !server.tools.includes(server.fetch.tool))
-            throw new Error(
-              "The selected scope has no configured read-only fetch operation",
-            );
-          if (
-            server.fetch.keyPrefixes &&
-            !server.fetch.keyPrefixes.some((prefix) =>
-              selected.item.startsWith(`${prefix}-`),
-            )
-          )
-            throw new Error(
-              "The selected issue does not belong to this configured scope source",
-            );
-        }
         const cycle = yield* selectReviewCycle(range, branchSelection);
         const cycleId = cycle?.cycleId ?? mintUlid();
         const joined = cycle?.bound === true;
@@ -814,29 +750,11 @@ export const requestReview = (options: ReviewOptions) =>
                 : undefined,
             );
         // Otherwise every ended job of this key (failed, or completed with gaps after a timeout)
-        // is an earlier generation, and the request starts or joins the next one (10.42). A newer
+        // is an earlier generation, and the request starts or joins the next one. A newer
         // build's job of the key (`review.run@2`) counts too, so a request after its run ended
-        // starts the next generation instead of joining the ended job (8.19).
+        // starts the next generation instead of joining the ended job.
         const ended = yield* JobQueue.endedWithPrefix(prefix);
         const generation = complete?.generation ?? ended;
-        const selections =
-          selected && joined
-            ? yield* Log.history({
-                kind: "cycle.scope-selected@1",
-                cycleId,
-                limit: 2,
-              })
-            : [];
-        if (selected && joined) {
-          const existing = selections[0]?.event;
-          if (
-            existing?.kind !== "cycle.scope-selected@1" ||
-            canonicalJson(existing.payload) !== canonicalJson(selected)
-          )
-            throw new Error(
-              "This range already belongs to a cycle with different scope. Its selected scope cannot be replaced.",
-            );
-        }
         const occurredAt = new Date(
           yield* Clock.currentTimeMillis,
         ).toISOString();
@@ -889,16 +807,6 @@ export const requestReview = (options: ReviewOptions) =>
             })),
           });
         }
-        if (!joined && selected)
-          events.push({
-            id: mintUlid(),
-            kind: "cycle.scope-selected@1",
-            idempotencyKey: `cycle.scope-selected:${cycleId}`,
-            actor,
-            occurredAt,
-            attribution: { cycleId, range },
-            payload: selected,
-          });
         // Bind a read-opened cycle with a second opening event so older readers can see its head.
         if (!joined)
           events.push({

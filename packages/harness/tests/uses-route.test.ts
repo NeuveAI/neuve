@@ -1,11 +1,11 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: `uses` now lets the tree's search index pick the files git greps (10.108). The answer must
-// stay git's own, byte for byte: the index lowercases, splits identifiers, leaves out binary,
-// non-UTF-8, over-size and symlinked files, and knows nothing of `.gitattributes`, so a candidate
-// set that missed one of those, or a filter that dropped a file git keeps, would change what agents
-// see with no other sign. This compares each lookup through the index with the same lookup forced
-// to scan the whole tree (a `*` path), over a repository holding those cases, and checks the
-// lookup's span names its route.
+// Why: `uses` lets the tree's search index pick the files git greps. The answer must stay git's
+// own, byte for byte: the index lowercases, splits identifiers, leaves out binary, non-UTF-8,
+// over-size and symlinked files, and knows nothing of `.gitattributes`, so a candidate set that
+// missed one of those, or a filter that dropped a file git keeps, would change what agents see with
+// no other sign. This compares each lookup through the index with the same lookup forced to scan
+// the whole tree (a `*` path), over a repository holding those cases, and checks the lookup's span
+// names its route.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -25,7 +25,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { capResult } from "../src/toolkit.ts";
 
@@ -140,7 +140,7 @@ test("uses through the index answers as a whole-tree git grep does, and its span
   const location = storeLocationIn(join(directory, "store"));
   const answers = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -162,7 +162,6 @@ test("uses through the index answers as a whole-tree git grep does, and its span
           Blobs.BlobStore | Computations.ComputationStore
         >(),
         handles: new L.HandleRegistry(),
-        searchFrequency: new Map(),
       };
       const tool = L.usesTool(ctx);
       const uses = (params: Record<string, unknown>) =>
@@ -257,7 +256,7 @@ test("a lookup the index cannot answer exactly scans the tree and says why", asy
   const location = storeLocationIn(join(directory, "store-fallback"));
   const text = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -279,7 +278,6 @@ test("a lookup the index cannot answer exactly scans the tree and says why", asy
           Blobs.BlobStore | Computations.ComputationStore
         >(),
         handles: new L.HandleRegistry(),
-        searchFrequency: new Map(),
       };
       const tool = L.usesTool(ctx);
       const outcome = yield* tool.handle(

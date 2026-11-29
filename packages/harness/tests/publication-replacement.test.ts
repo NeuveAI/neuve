@@ -118,7 +118,7 @@ for (const namespace of ["shared-indexes-v4", "shared-outlines-v4"] as const)
     }
   });
 
-// C5: the parent adapts the failed child's connection to the real host; disk work runs in the child.
+// The parent adapts the failed child's connection to the real host; disk work runs in the child.
 test("one same-key takeover recovers an interrupted install and delivers to both joined callers", async () => {
   const root = mkdtempSync(join(tmpdir(), "publication-takeover-")),
     prior = process.env.NEUVE_BUDGET_DIRECTORY;

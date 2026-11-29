@@ -1,10 +1,10 @@
-// Why (11.16-11.18): a checkpoint's proof state is the reader's only view of whether a requirement
-// is proven, and nothing else re-derives it. A wrong order (Proven over Out of date, Out of date over
-// Missing), a currency taken from a stale stored value instead of git at the read, an anchor index
-// read off the wrong owned range, or a source that could not be checked read as current would each
-// show a requirement as proven when it is not. The first case pins the rule's order at its
-// boundaries; the second reads checkpoints the way the desk does, from Records and real git history
-// in which a record's commit was rebased away and a file changed after another record.
+// Why: a checkpoint's proof state is the reader's only view of whether a requirement is proven, and
+// nothing else re-derives it. A wrong order (Proven over Out of date, Out of date over Missing), a
+// currency taken from a stale stored value instead of git at the read, an anchor index read off the
+// wrong owned range, or a source that could not be checked read as current would each show a
+// requirement as proven when it is not. The first case pins the rule's order at its boundaries; the
+// second reads checkpoints the way the desk does, from Records and real git history in which a
+// record's commit was rebased away and a file changed after another record.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,7 +75,7 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
       ],
     }).state,
   ).toBe("out-of-date");
-  // Records that disagree are Conflicting (11.19), which is unmet, ahead of Proven.
+  // Records that disagree are Conflicting, which is unmet, ahead of Proven.
   const conflicting = state({ records: both }, { agree: false });
   expect(conflicting.state).toBe("conflicting");
   expect(Checkpoints.stateNote(conflicting)).toBe(
@@ -83,7 +83,7 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
   );
   expect(Checkpoints.isUnmet("conflicting")).toBe(true);
   expect(Checkpoints.isUnmet("thin")).toBe(false);
-  // Proven needs a current test run wherever a test can check the behaviour (11.20).
+  // Proven needs a current test run wherever a test can check the behaviour.
   const screenshotAndLogs = [
     { kind: "screenshot" as const, currency: current },
     { kind: "log" as const, currency: current },
@@ -244,12 +244,9 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
     sources: [],
     ...extra,
   });
-  const assessment = (
-    kind: "assessment.recorded@2" | "assessment.recorded@3",
-    requirements: ReadonlyArray<unknown>,
-  ) =>
+  const assessment = (requirements: ReadonlyArray<unknown>) =>
     ({
-      kind,
+      kind: "assessment.recorded@3",
       payload: { easeOfValidation: { level: "easy", requirements } },
     }) as unknown as Of<"assessment.recorded@3">;
   const pin = (
@@ -284,7 +281,7 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
           pins: [pin("S1", "unchecked"), pin("S2", "current")],
           check: checker,
         });
-      const v3 = assessment("assessment.recorded@3", [
+      const v3 = assessment([
         requirement([testRun, screenshot], { anchors: [0, 1, 2] }),
         requirement([testRun, screenshot, amended]),
         requirement([], { anchors: [] }),
@@ -298,25 +295,11 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
         // b.ts changed in C, after both records' commit B.
         owningB: yield* read(v3, ["b.ts"], check),
         noRepository: yield* read(v3, ["a.ts"], undefined),
-        v2: yield* read(
-          assessment("assessment.recorded@2", [
-            {
-              ...requirement([testRun, screenshot]),
-              coverage: "solid",
-              kinds: undefined,
-              agree: undefined,
-              anchors: undefined,
-              sources: undefined,
-            },
-          ]),
-          ["a.ts"],
-          check,
-        ),
         ids: { testRun, screenshot, amended },
       };
     }).pipe(Effect.provide(Blobs.layer(location))),
   );
-  const { owningA, owningB, noRepository, v2, ids } = result;
+  const { owningA, owningB, noRepository, ids } = result;
   expect(owningA.checkpoints.map((c) => c.proof)).toEqual([
     "proven",
     "out-of-date",
@@ -352,9 +335,6 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
   expect(noRepository.proofCurrency[ids.testRun]).toEqual({
     status: "unchecked",
   });
-  // Before anchors were recorded: none to show, and the assessed coverage stands in for kinds.
-  expect(v2.checkpoints[0]!.anchors).toBeNull();
-  expect(v2.checkpoints[0]!.proof).toBe("proven");
   // The plain-text rule: no record IDs, hashes or decision numbers in what the reader sees.
   for (const checkpoint of [...owningA.checkpoints, ...owningB.checkpoints])
     expect(checkpoint.note).not.toMatch(
@@ -365,9 +345,9 @@ test("checkpoints read now: currency from git at the packet's head, anchors from
   );
 });
 
-// Why: the units stage stores each record's currency as `describeCurrency`'s words and Assemble reads
-// them back. Reworded text would read as unchecked (Out of date) everywhere, silently; this pins that
-// every currency survives the trip.
+// Why: the harness stores each record's currency as `describeCurrency`'s words and reads them back
+// with `currencyFromDescription`. Reworded text would read as unchecked (Out of date) everywhere,
+// silently; this pins that every currency survives the trip.
 test("every currency's words read back as the same status and reason", () => {
   const currencies: ReadonlyArray<Proofs.Currency> = [
     { status: "current" },

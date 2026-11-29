@@ -39,7 +39,6 @@ import {
 } from "./config.ts";
 import { GIT_HOOKS, TRAILER_HOOK } from "./git-hooks.ts";
 import { Identity } from "@neuve/records-core/capture";
-import { setupStack } from "../stack-cli.ts";
 import { nameDiagnosticPath, repositoryRoot } from "../records-cli.ts";
 import { CLI_VERSION } from "../cli-version.ts";
 import { commandScreen, shown, type Mark, type Screen } from "../terminal.ts";
@@ -52,7 +51,7 @@ const missingText = (finding: Finding) =>
 
 export const SETUP_HOOKS_HELP = `Usage:
   neuve setup hooks [--repo <path>] [--agents claude-code,codex|none] [--command <executable>]
-    [--session-trailer] [--claude-settings <path>] [--codex-hooks <path>] [--no-stack] [--dry-run]
+    [--session-trailer] [--claude-settings <path>] [--codex-hooks <path>] [--dry-run]
 
 Enables capture in one repository: git post-commit and post-rewrite hooks in its hooks directory,
 <git common directory>/neuve/capture.json, and agent hooks in the user's configuration (default
@@ -64,9 +63,7 @@ Hooks only write the spool; the worker ingests it.
 
   --command          What hooks run (default: this neuve, as it was invoked).
   --session-trailer  Opt in to a Neuve-Session commit trailer (prepare-commit-msg). Off by default;
-                     refused in the Neuve repository, which forbids attribution trailers.
-  --no-stack         Do not set up stack sources (neuve setup stack), which this runs at its end;
-                     the choice is kept in <git common directory>/neuve/stack.json.`;
+                     refused in the Neuve repository, which forbids attribution trailers.`;
 
 /*
  * What reading a hook file guarantees (an agent's hook file, or a Git hook), for `setup hooks` and
@@ -125,7 +122,7 @@ const HOOK_TIMEOUT_SECONDS = 10;
 const compiled = () => Bun.main.startsWith("/$bunfs/");
 
 /**
- * One bundle per user, beside the user-level repository registry (8.6), because the agent hooks that
+ * One bundle per user, beside the user-level repository registry, because the agent hooks that
  * run it are per user too; the git hooks of every set-up repository share it.
  */
 const hookBundlePath = () =>
@@ -683,8 +680,6 @@ export const runSetupHooks = async (
   options: {
     /** For tests: the agent programs found, in place of looking on this machine. */
     readonly programs?: () => Promise<ReadonlyArray<Finding>>;
-    /** For tests: the stack store, in place of the user's cache. */
-    readonly stackStore?: string;
   } = {},
 ): Promise<number> => {
   const { values } = parseArgs({
@@ -698,7 +693,6 @@ export const runSetupHooks = async (
       "claude-settings": { type: "string" },
       "codex-hooks": { type: "string" },
       "dry-run": { type: "boolean" },
-      "no-stack": { type: "boolean" },
       help: { type: "boolean" },
     },
   });
@@ -815,17 +809,6 @@ export const runSetupHooks = async (
   for (const line of notFound)
     await screen.step(line.mark, line.label, line.text);
   if (hooked.includes("codex")) await screen.detail([CODEX_HOOK_TRUST]);
-  // Stack sources (11.15): their own lines, so what is fetched and its caps are named.
-  const [first = "", ...rest] = await setupStack({
-    root,
-    dryRun,
-    ...(values["no-stack"] === true ? { off: "--no-stack" as const } : {}),
-    ...(options.stackStore === undefined
-      ? {}
-      : { storeRoot: options.stackStore }),
-  });
-  await screen.step(mark, "Stack sources", first);
-  await screen.detail(rest.map((line) => line.trim()));
   return 0;
 };
 
@@ -986,7 +969,7 @@ export const defaultHookFile = (harness: AgentHarness, home = homedir()) =>
  * and working, as far as Neuve can tell; `why` is then a note), `update` (Neuve's own, and setup
  * hooks would change it: it doesn't work, or is incomplete or malformed), `missing` (Neuve's part
  * isn't there) or `unreadable` (a file Neuve shares with the person that it can't parse or won't
- * touch; `why` is the sentence setup hooks stops with). There is no "needs removing" yet.
+ * touch; `why` is the sentence setup hooks stops with). There is no "needs removing".
  */
 export interface CapturePart {
   readonly path: string;

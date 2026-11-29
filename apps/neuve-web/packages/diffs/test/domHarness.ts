@@ -1,9 +1,8 @@
+// Modified by Neuve AI in 2026: remove the CodeView helpers and platform detection reset. See NOTICE.md.
+
 import { JSDOM } from 'jsdom';
 
-import type { CodeView } from '../src/components/CodeView';
 import { clearRenderQueue } from '../src/managers/UniversalRenderingManager';
-import type { CodeViewItem, FileContents } from '../src/types';
-import { resetPlatformDetection } from '../src/utils/platform';
 
 export interface InstallDomNavigatorOptions {
   maxTouchPoints?: number;
@@ -12,12 +11,7 @@ export interface InstallDomNavigatorOptions {
 }
 
 export interface InstallDomOptions {
-  /**
-   * Overrides applied to the jsdom navigator clone. Used by mobile-Safari
-   * detection tests; note that CodeView's MOBILE_SAFARI constant is evaluated
-   * once at module load, so tests that need it re-evaluated must re-import the
-   * module with a cache-busting query (see CodeView.pointerEvents.test.ts).
-   */
+  /** Overrides applied to the jsdom navigator clone. */
   navigator?: InstallDomNavigatorOptions;
 }
 
@@ -263,10 +257,6 @@ export function installDom(options: InstallDomOptions = {}): DomHandle {
     configurable: true,
     value: navigator,
   });
-  // Platform detection memoizes on first call; reset it so it re-runs against
-  // the navigator just installed above rather than a value an earlier test
-  // cached under a different platform.
-  resetPlatformDetection();
 
   return {
     window: dom.window,
@@ -379,35 +369,4 @@ export async function waitFor(
 
 export function dispatchScroll(root: HTMLElement): void {
   root.dispatchEvent(new window.Event('scroll'));
-}
-
-export function makeFile(name: string, lineCount = 20): FileContents {
-  return {
-    name,
-    contents: Array.from(
-      { length: lineCount },
-      (_, index) => `line ${index + 1}`
-    ).join('\n'),
-  };
-}
-
-export function makeFileItem(
-  id: string,
-  lineCount = 20
-): CodeViewItem<undefined> {
-  return {
-    id,
-    type: 'file',
-    file: makeFile(`${id}.ts`, lineCount),
-  };
-}
-
-// Pushes items into the viewer and flushes the rAF-scheduled render pass.
-export async function renderItems<LAnnotation, Caret>(
-  viewer: CodeView<LAnnotation, Caret>,
-  items: readonly CodeViewItem<LAnnotation>[]
-): Promise<void> {
-  viewer.setItems(items);
-  viewer.render(true);
-  await wait(0);
 }

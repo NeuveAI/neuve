@@ -262,6 +262,32 @@ test("another process receives the recorded attempt failure", async () => {
   }
 }, 60_000);
 
+// Why: a crash inside a held computation must settle its holder, with no unhandled rejection, and
+// release the key to its waiter.
+test("a crash inside a held computation settles and its waiter is answered", async () => {
+  const s = await setup();
+  try {
+    const holder = s.spawn({ defect: true });
+    await holder.wait("run");
+    const waiter = s.spawn();
+    await waiter.wait("role", "waiter");
+    holder.send("run");
+    expect((await holder.wait("failed")).tag).toBe("Defect");
+    expect(await holder.child.exited).toBe(0);
+    expect(holder.events.filter((e) => e.event === "unhandled")).toEqual([]);
+    const failure = await waiter.wait("failed");
+    expect(failure._tag).toBe("SharedAttemptFailed");
+    expect(failure.tag).toBe("Defect");
+    expect(failure.message).toBe("fixture defect");
+    expect(await waiter.child.exited).toBe(0);
+    expect(waiter.events.some((e) => e.event === "run")).toBe(false);
+    expect(s.attempts()).toEqual([{ outcome: "failed", tag: "Defect" }]);
+    expect(s.count()).toBe(1);
+  } finally {
+    await s.close();
+  }
+}, 60_000);
+
 // Why: ownership ends on connection death and the takeover abandons only that dead attempt.
 test("SIGKILL holder lets its waiter abandon and recompute", async () => {
   const s = await setup();
@@ -477,80 +503,6 @@ for (const failed of [false, true])
     }
   }, 60_000);
 
-// Why: batch inference must begin inside each held key so another process never encodes its chunks.
-test("two benchmark processes encode each chunk once while retaining batches", async () => {
-  const s = await setup();
-  try {
-    const chunks = await Effect.runPromise(
-      Blobs.BlobStore.use((blobs) =>
-        Effect.forEach(["one", "two", "three"], (text) =>
-          Effect.map(
-            blobs.put({
-              bytes: new TextEncoder().encode(text),
-              mediaType: "text/plain",
-              retention: "durable",
-            }),
-            (row) => row.blob.hash,
-          ),
-        ),
-      ).pipe(
-        Effect.provide(Blobs.layer(s.location)),
-        Effect.provide(Store.layer(s.location, { create: false })),
-        Effect.provide(BunFileSystem.layer),
-      ),
-    );
-    const env = {
-      NEUVE_DENSE_TEST: JSON.stringify({
-        repository: s.repository,
-        executions: s.executions,
-        chunks,
-      }),
-    };
-    const holder = s.spawn({}, s.repository, env, "shared-dense-process.ts");
-    await holder.wait("encode");
-    const waiter = s.spawn(
-      {},
-      s.alias,
-      {
-        ...env,
-        NEUVE_DENSE_TEST: JSON.stringify({
-          repository: s.alias,
-          executions: s.executions,
-          chunks,
-        }),
-      },
-      "shared-dense-process.ts",
-    );
-    await waiter.wait("role", "waiter");
-    holder.send("run");
-    waiter.send("run");
-    const results = await Promise.all([
-      holder.wait("result"),
-      waiter.wait("result"),
-    ]);
-    const { MODELS } =
-      await import("../../evaluation/src/retrieval-bench/models.ts");
-    const expected = ["one", "two", "three"].map((value, index) => {
-      const text = MODELS.E0.format.document(`${index}.ts`, value);
-      const vector = Float32Array.from(
-        { length: MODELS.E0.dimensions },
-        (_, i) => ((text.charCodeAt(i % text.length) + i) % 127) / 8,
-      );
-      return Buffer.from(vector.buffer).toString("hex");
-    });
-    for (const result of results) expect(result.vectors).toEqual(expected);
-    const batches = readFileSync(s.executions, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => z.array(z.string()).parse(JSON.parse(line)));
-    expect(batches.flat()).toHaveLength(3);
-    expect(new Set(batches.flat()).size).toBe(3);
-    expect(batches.some((batch) => batch.length > 1)).toBe(true);
-  } finally {
-    await s.close();
-  }
-}, 60_000);
-
 const enqueue = async (s: Awaited<ReturnType<typeof setup>>) =>
   Effect.runPromise(
     JobQueue.JobQueue.use((queue) =>
@@ -602,36 +554,6 @@ for (const failed of [false, true])
       await s.close();
     }
   }, 60_000);
-
-// Why: a worker built before lifetime locks must retain ownership while its listener accepts.
-test("a reachable old worker without a lifetime lock refuses takeover", async () => {
-  const s = await setup(false);
-  try {
-    const job = await enqueue(s);
-    const old = s.spawn(
-      {},
-      s.repository,
-      {},
-      "shared-legacy-worker-process.ts",
-    );
-    await old.wait("ready");
-    const path = join(s.location.directory, "worker.sock");
-    expect(existsSync(`${path}.sqlite`)).toBe(false);
-    const contender = s.spawn({}, s.repository, {}, "shared-job-process.ts");
-    expect(
-      (await Promise.race([contender.wait("exit"), contender.wait("run")]))
-        .event,
-    ).toBe("exit");
-    const stored = await inspectJob(s, job.job.seq);
-    if (stored._tag === "Some") expect(stored.value.state).toBe("waiting");
-    else throw new Error("missing job");
-    expect(await Effect.runPromise(Worker.reachWorker(path, "status"))).toEqual(
-      { _tag: "Answered", reply: "legacy" },
-    );
-  } finally {
-    await s.close();
-  }
-}, 60_000);
 
 // Why: macOS refuses connections to a full live backlog; only kernel lock release permits takeover.
 test.skipIf(process.platform !== "darwin")(
@@ -811,7 +733,8 @@ for (const failed of [false, true])
     }
   }, 60_000);
 
-// Why: a stopped worker retains one pending follower connection past the former handshake deadline.
+// Why: while its worker is stopped, a follower keeps its one connection and subscription and
+// does not reconnect.
 test("a review follower keeps one subscription while its worker is stopped", async () => {
   const s = await setup(false);
   const peers: ReturnType<typeof createConnection>[] = [];
@@ -857,7 +780,8 @@ test("a review follower keeps one subscription while its worker is stopped", asy
     void followed.catch(() => {});
     await subscribing.promise;
     const connected = connections;
-    // A bounded observation crosses the old 2-second timer; counts prove there is no reconnect.
+    // A 4.5-second observation while the worker is stopped; the counts prove the follower does not
+    // reconnect.
     await new Promise((resolve) => setTimeout(resolve, 4_500));
     expect(attempts).toBe(1);
     expect(connections).toBe(connected);

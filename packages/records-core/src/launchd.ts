@@ -4,7 +4,7 @@ import { Data, Effect } from "effect";
 import { FileSystem } from "effect/FileSystem";
 
 /**
- * The macOS launchd user agent (6.9, D19): it runs `neuve worker sweep` at login and every five
+ * The macOS launchd user agent: it runs `neuve worker sweep` at login and every five
  * minutes, so queued work is picked up even when no hook fires. It is installed and removed only by
  * explicit commands, never as a side effect.
  */

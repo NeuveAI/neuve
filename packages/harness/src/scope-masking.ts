@@ -2,7 +2,7 @@ import type { IdentifierClass } from "./integrations.ts";
 import { maskText } from "./masking.ts";
 
 /**
- * Identifier masking for scope captures (10.8, 10.24), with no per-system code: every value the
+ * Identifier masking for scope captures, with no per-system code: every value the
  * source's own response marks as an identifier (the fields the user's integration file names, with
  * what each holds) is masked, then other occurrences of the shapes actually fetched. A key's shape
  * is learned from the keys fetched and keeps its literal prefix: fetching `NEU-13` masks

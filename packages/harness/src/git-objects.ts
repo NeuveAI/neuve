@@ -9,9 +9,9 @@ import {
 } from "./git.ts";
 
 /**
- * Git object reads for Precompute (proposal §5.2, 10.34): trees, blobs, merge bases, commit texts
+ * Git object reads for Precompute: trees, blobs, merge bases, commit texts
  * and diffs, always at object IDs, never the working tree, so untracked and ignored files never
- * enter a review. Every process runs at nice 10 like the harness's other git reads (6.10).
+ * enter a review. Every process runs at nice 10 like the harness's other git reads.
  */
 
 /** One entry of a recursive tree listing. */
@@ -65,7 +65,7 @@ export const emptyTree = (repository: string) =>
 export const mergeBase = (repository: string, base: string, head: string) =>
   Effect.map(git(repository, ["merge-base", base, head]), (out) => out.trim());
 
-/** One commit's text, as commit or PR text is weak scope (9.13). */
+/** One commit's text, as commit or PR text is weak scope. */
 export interface CommitText {
   readonly oid: string;
   readonly subject: string;
@@ -94,7 +94,7 @@ export const commitTexts = (repository: string, base: string, head: string) =>
         }),
   );
 
-/** At most this many bytes of blob content are read into memory per group (6.10). */
+/** At most this many bytes of blob content are read into memory per group. */
 export const READ_GROUP_BYTES = 16 * 1024 * 1024;
 
 /**

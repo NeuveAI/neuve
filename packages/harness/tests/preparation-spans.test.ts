@@ -1,8 +1,8 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: Preparation's sub-steps are spans now (10.97), and a reader of a slow review's preparation
+// Preparation's sub-steps are spans, and a reader of a slow review's preparation
 // (the attribution report, an OTLP viewer) places each step by its parent span. A step whose span
 // opened under the wrong parent, or none, reads as Neuve's own untimed time, and nothing else would
-// show it; the per-hunk leads timings are metrics, which must be recorded. This computes a real
+// show it; the per-item timings are metrics, which must be recorded. This computes a real
 // range's manifest over a small repository through the run log's tracer and checks the tree.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import {
   Store,
   storeLocationIn,
 } from "@neuve/records-core";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { writeMetrics } from "../src/telemetry.ts";
 
@@ -60,7 +60,7 @@ const source = (changes: Record<number, string>) =>
       `export const value${index + 1} = computeValue(${index + 1});`,
   ).join("\n") + "\n";
 
-test("the manifest's sub-steps are spans nested under it, with counts, and the leads timings are metrics", async () => {
+test("the manifest's sub-steps are spans nested under it, with counts, and the item timings are metrics", async () => {
   Bun.spawnSync(["git", "init", "-q", repository]);
   const base = commit("values", source({}));
   const head = commit(
@@ -83,7 +83,7 @@ test("the manifest's sub-steps are spans nested under it, with counts, and the l
   await Effect.runPromise(
     Effect.andThen(
       Store.prepareForWrite,
-      rangeManifest(
+      frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -123,38 +123,6 @@ test("the manifest's sub-steps are spans nested under it, with counts, and the l
   expect(manifest["attributes"]).toMatchObject({
     "harness.computation.status": "computed",
   });
-  // The leads are their own computation, with their own steps, after the manifest (NEU-148).
-  const leads = byName("harness.leads");
-  expect(childrenOf(leads)).toEqual([
-    "harness.leads.lookup",
-    "harness.leads.tree-index",
-    "harness.leads.retriever",
-    "harness.leads.round",
-    "harness.leads.assembly",
-  ]);
-  expect(leads["attributes"]).toMatchObject({
-    "harness.computation.status": "computed",
-    "harness.retriever": "bm25",
-  });
-  // The shared run stays under its preparation step, and the actual build under that run.
-  const shared = spans.find(
-    (span) =>
-      span["name"] === "harness.index.shared" &&
-      span["parentSpanId"] === byName("harness.leads.tree-index")["spanId"],
-  )!;
-  expect(shared).toBeDefined();
-  const index = spans.find(
-    (span) =>
-      span["name"] === "harness.index.tree" &&
-      span["parentSpanId"] === shared["spanId"],
-  )!;
-  expect(index).toBeDefined();
-  expect(childrenOf(index)).toEqual([
-    "harness.index.list",
-    "harness.index.chunk",
-    "harness.index.declarations",
-    "harness.index.postings",
-  ]);
   const attributes = (name: string) =>
     byName(name)["attributes"] as Record<string, unknown>;
   expect(attributes("harness.precompute.range-diff")).toEqual({
@@ -162,19 +130,11 @@ test("the manifest's sub-steps are spans nested under it, with counts, and the l
   });
   const hunks = attributes("harness.precompute.hunks")["harness.hunks"];
   expect(hunks).toBe(2);
-  expect(attributes("harness.leads.round")).toEqual({
-    "harness.retriever": "bm25",
-    "harness.hunks": 2,
-    "harness.from_store": 0,
-  });
   // The step ends where its last sub-step does, not before.
   const end = (span: RunLogRecord) =>
     Date.parse(String(span["start"])) + (span["durationMs"] as number);
   expect(end(manifest)).toBeGreaterThanOrEqual(
     end(byName("harness.precompute.assembly")) - 1,
-  );
-  expect(end(leads)).toBeGreaterThanOrEqual(
-    end(byName("harness.leads.assembly")) - 1,
   );
 
   const metrics: Array<RunLogRecord> = [];
@@ -182,21 +142,9 @@ test("the manifest's sub-steps are spans nested under it, with counts, and the l
     { path: "", write: (record) => metrics.push(record), read: () => [] },
     registry,
   );
-  const count = (name: string) =>
-    metrics
-      .filter((record) => record["name"] === name)
-      .map((record) => ({
-        attributes: record["attributes"],
-        count: (record["state"] as { count: number }).count,
-      }));
-  expect(count("harness.leads.hunk.duration")).toEqual([
-    { attributes: { "harness.retriever": "bm25", unit: "s" }, count: 2 },
-  ]);
   expect(
-    count("harness.leads.search.duration").every(
-      (entry) =>
-        (entry.attributes as Record<string, string>)["harness.retriever"] ===
-          "bm25" && entry.count >= 2,
+    metrics.some(
+      (record) => record["name"] === "harness.precompute.item.duration",
     ),
   ).toBe(true);
   // Counts and labels only: no source text in a span.

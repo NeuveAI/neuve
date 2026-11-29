@@ -1,8 +1,8 @@
-// Why (H4): Records is now the source of truth for the run receipt (10.32), so two failures would
-// be silent: a receipt too large for the 64 KB payload cap that fails every Publish (and so the
-// job), and a replayed Publish whose new timings conflict with the receipt already recorded. This
-// pins that a large receipt goes by reference and reads back whole, that a small one stays inline,
-// and that a replay keeps the first receipt instead of failing.
+// Why: Records is the source of truth for the run receipt, so two failures would be silent: a
+// receipt too large for the 64 KB payload cap that fails every Publish (and so the job), and a
+// replayed Publish whose new timings conflict with the receipt already recorded. This pins that a
+// large receipt goes by reference and reads back whole, that a small one stays inline, and that a
+// replay keeps the first receipt instead of failing.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -131,10 +131,9 @@ test("a receipt past the payload cap goes by reference and reads back whole; a s
   expect(smallRead!.receipt).toEqual(small);
 });
 
-// Why (10.95): a timed-out run over a large range disclosed 320 gaps. Its payload went by reference
-// for size, but the lists blob was written unchecked and read back against the inline cap of 256,
-// so the run could not be shown. Lists past an inline cap now go to the blob even when the payload
-// would fit, and the blob reads back whole.
+// Why: a run over a large range can disclose hundreds of gaps, past the receipt's inline cap of
+// 256. Lists past an inline cap go to the blob even when the payload would fit, and the blob reads
+// back whole, so the run can still be shown.
 test("lists past the event's inline caps go by reference and read back whole", async () => {
   const runId = mintUlid();
   const receipt = {
@@ -182,9 +181,9 @@ test("a replayed Publish keeps the receipt already recorded", async () => {
   ).toEqual(["appended", "kept-earlier", "kept-earlier"]);
 });
 
-// Why (10.85): the OpenAI route's receipt names the Neuve sign-in instead of a key variable and has
-// no USD cost. Records must hold both as they are (exactly one credential named; cost null, never
-// 0) through the event, its projection and the printed receipt, or a plan run reads as free.
+// Why: the OpenAI route's receipt names the Neuve sign-in instead of a key variable and has no USD
+// cost. Records must hold both as they are (exactly one credential named; cost null, never 0)
+// through the event, its projection and the printed receipt, or a plan run reads as free.
 test("an OpenAI-route receipt records the sign-in and an unknown cost, never 0 USD", async () => {
   const runId = mintUlid();
   const receipt = receiptFor(
@@ -326,7 +325,7 @@ test("receipt reports observed provider limits and the recovery floor instead of
   expect(formatReceipt(receipt)).toContain("recovery floor used");
 });
 
-// The reported defect crosses the log and the exact receipt path used by review show.
+// This crosses the log and the exact receipt path `review show` uses.
 test("a newer run.completed route reads through the log and receipt without changing stored bytes", async () => {
   const { SqlClient } = await import("effect/sql/SqlClient");
   const { fingerprintOf } = await import("../../records-core/src/codec.ts");
@@ -404,8 +403,8 @@ test("a receipt consumes a newer run log record with additive fields", () => {
 });
 
 // An unused Verify: one its finder started when the finding was recorded, for a claim the finder's
-// final list does not hold (finder-task.ts). It is no stage of the review, but its own `stage` row
-// is in the run log and its calls are in the totals.
+// final list does not hold. It is no stage of the review, but its own `stage` row is in the run log
+// and its calls are in the totals.
 const unusedFixture = (() => {
   const call = (
     agent: string,
@@ -470,20 +469,20 @@ const unusedFixture = (() => {
 })();
 
 const NO_BATCH =
-  "unit counts at 10, 20 and 40 lines (10.70): no batch was assembled in this run";
+  "unit counts at 10, 20 and 40 lines: no batch was assembled in this run";
 
-/** The evaluation's rule (`packages/evaluation` `executionOf`): every listed stage done. */
+/** Every listed stage done. */
 const everyRowDone = (receipt: ReturnType<typeof buildReceipt>) =>
   receipt.stages.every(
     (row) => row.status === "computed" || row.status === "reused",
   );
 
-// Why: 497ec87e listed an unused Verify as a row of `stages`. Readers treat every row as a stage of
-// the review, so an unused Verify cut off at the deadline turned a completed run "partial" for the
-// evaluation and left it out of token ratios. The rule: an unused Verify never changes how a run
-// ends, for any reader. So `stages` is exactly the review's stages, interrupted or computed, and
-// outcome, timeout and disclosures are those of the review alone; the receipt says once, in
-// `notMeasured`, how many Verify steps ran unused and how many model calls of the totals are theirs.
+// Why: readers treat every row of `stages` as a stage of the review, so an unused Verify cut off at
+// the deadline would turn a completed run "partial" for the evaluation and leave it out of token
+// ratios. The rule: an unused Verify never changes how a run ends, for any reader. So `stages` is
+// exactly the review's stages, interrupted or computed, and outcome, timeout and disclosures are
+// those of the review alone; the receipt says once, in `notMeasured`, how many Verify steps ran
+// unused and how many model calls of the totals are theirs.
 for (const [status, finishReason, attempts] of [
   ["interrupted", "aborted", " (failed attempts: 0, aborted: 1)"],
   ["computed", "toolUse", ""],
@@ -496,7 +495,7 @@ for (const [status, finishReason, attempts] of [
       status,
       wallMs: 50_000,
       ...(status === "interrupted"
-        ? { note: "interrupted at the run's cut-off (10.42)" }
+        ? { note: "interrupted at the run's cut-off" }
         : { key: "2".repeat(64) }),
     };
     const records: RunLogRecord[] = [
@@ -594,7 +593,7 @@ test("the stage rows' model calls plus the unused Verifies' count equal the tota
 
 // Why: nothing else may move. A run whose Verifies were all used has no note, and the stage rows
 // of its used Verifies change nothing in the receipt; `notMeasured` is exactly what it was.
-test("a run without an unused Verify has the receipt it had before", () => {
+test("a run without an unused Verify has no note, and its used Verifies' stage rows change nothing", () => {
   const { review, receiptOf, reviewRecords } = unusedFixture;
   const receipt = receiptOf(reviewRecords);
   expect(receipt.notMeasured).toEqual({ unitCounts: NO_BATCH });

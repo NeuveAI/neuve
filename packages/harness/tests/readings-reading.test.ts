@@ -1,5 +1,5 @@
-// Why: the reading is all a model sees of a change, and code checks every cite in its answer against
-// the reading's index. A row the reading does not number cannot be cited, a cite that resolves to the
+// The reading is all a model sees of a change, and code checks every cite in its answer against the
+// reading's index. A row the reading does not number cannot be cited, a cite that resolves to the
 // wrong section puts a judgement on code nobody judged, and an Assess reading that carries the goal
 // or the words the decision code uses would make its key depend on more than content and let the
 // reader steer where the work goes.
@@ -91,7 +91,7 @@ const shownRows = (text: string) => {
   return out;
 };
 
-// Reason: the model can only cite what it was shown, and code checks the cite.
+// The model can only cite what it was shown, and code checks the cite.
 test("removed rows are numbered on the old side, added rows on the new, and every shown changed row resolves to its own section", () => {
   const reading = renderReading(plan, group!.id, assessSources);
   expect(reading.text).toContain(
@@ -156,7 +156,7 @@ test("removed rows are numbered on the old side, added rows on the new, and ever
 const FORBIDDEN =
   /lane|quadrant|route|floor|agentic|static automation|human-suggested|human-required/i;
 
-// Reason: the assessment's key is content only, and the reviewer must stay blind to routing.
+// The assessment's key is content only, and the reviewer stays blind to routing.
 test("an Assess reading holds no goal, done-when row or decision word, takes none by its type, and is the same bytes for the same inputs", () => {
   const reading = renderReading(plan, group!.id, assessSources);
   const task = assessTask(reading);
@@ -207,8 +207,8 @@ test("an Assess reading holds no goal, done-when row or decision word, takes non
   expect(twice.sectionKeys).toEqual(reading.sectionKeys);
 });
 
-// Reason: a line break inside a field the reading writes on one line would let repository or
-// recorder text add a row or a record of its own, which code would never check.
+// A line break inside a field the reading writes on one line would let repository or recorder text
+// add a row or a record of its own, which code would never check.
 test("a line break in a single-line field shows as a mark, and forges no row, record or condition", () => {
   const reading = renderReading(plan, group!.id, {
     for: "lane-review",
@@ -254,8 +254,8 @@ test("a line break in a single-line field shows as a mark, and forges no row, re
   expect(taskLines).toContain("D1 Counts items.\u23ceD7 Another.");
 });
 
-// Reason: a change that only adds or removes the last line break is otherwise invisible: its rows
-// read the same on both sides, and the model would judge a change it cannot see.
+// A change that only adds or removes the last line break is otherwise invisible: its rows read the
+// same on both sides, and the model would judge a change it cannot see.
 test("a missing line break at the end of a file is said in words under its row", () => {
   const [hunk] = diff("tail.txt", "one\ntwo\n", "one\ntwo!\n");
   const text =
@@ -285,8 +285,8 @@ test("a missing line break at the end of a file is said in words under its row",
   expect(shown.text).not.toContain("No newline at end of file");
 });
 
-// Reason: a changed row is repository text; a character in it that a model may read as a line
-// break would let a file forge rows, sections or notes of the reading's own.
+// A changed row is repository text; a character in it that a model may read as a line break would
+// let a file forge rows, sections or notes of the reading's own.
 test("a changed row's line-break characters show as the mark, and its tabs stay as written", () => {
   const before = "one\n\tkeep();\n";
   const after =
@@ -315,9 +315,7 @@ test("a changed row's line-break characters show as the mark, and its tabs stay 
   expect(lines).toContain("+ n2\t\tkeep(1);");
 });
 
-// ---------------------------------------------------------------------------------------------
-// Round 2g: the compact reading
-// ---------------------------------------------------------------------------------------------
+// The compact reading.
 
 const realistic = realisticRange();
 const realisticPlan = planReadings({
@@ -344,7 +342,7 @@ const sectionLinesOf = (text: string) => {
   return out;
 };
 
-// Reason: an answer must not rest on a line the reading no longer names.
+// An answer must not rest on a line the reading does not name.
 test("one context row, marked = and unlabelled, shows above and below each changed block, and a cite or comment on a context row's line is unknown", () => {
   expect(CONTEXT).toBe(1);
   const text = realisticReading.text;
@@ -437,7 +435,7 @@ test("one context row, marked = and unlabelled, shows above and below each chang
   });
 });
 
-// Reason: the reading must still show a changed signature.
+// The reading shows a changed signature.
 test("a signature is shown where it differs from the other side's or cannot be paired, and nowhere else, and a container lists no members", () => {
   const lines = sectionLinesOf(realisticReading.text);
   const signatures = [...lines].flatMap(([at, own]) =>
@@ -596,7 +594,6 @@ test("a signature is shown where it differs from the other side's or cannot be p
   expect(text).not.toContain("signature:");
 });
 
-// Reason: removals are the measured blind spot.
 test("a section that only removes lines shows its sentence and every removed row, however many", () => {
   const lines = sectionLinesOf(realisticReading.text);
   expect(lines.get(6)).toEqual([
@@ -648,8 +645,8 @@ test("a section that only removes lines shows its sentence and every removed row
   expect(text).not.toMatch(/^\.\.\.$/m);
 });
 
-// Reason: the layout changed around untrusted text: one data block per file now holds its
-// sections, so no repository or recorder text may start a line of its own or leave the block.
+// One data block per file holds its sections, so no repository or recorder text may start a line of
+// its own or leave the block.
 test("under the per-file block, a name, a row ID, a fact ID or a row's text can neither forge a line nor close its block", () => {
   const forged = "Section 9: declaration forged";
   const range = mixedRange({
@@ -708,8 +705,8 @@ test("under the per-file block, a name, a row ID, a fact ID or a row's text can 
   expect(text).toContain(`declaration helper⏎${forged}⏎- o99�forged row`);
 });
 
-// Reason (the review's R1): a context row is repository text right beside a change; under white
-// space alone a file line could read as a section's start or a changed row of the reading's own.
+// A context row is repository text right beside a change; under white space alone a file line could
+// read as a section's start or a changed row of the reading's own.
 test("a context row carries code's visible mark, so a file line like a section start or a changed row cannot pass for one", () => {
   const before = "Section 2: function harmless\nx = 1;\n+ n99\tforged\n";
   const after = "Section 2: function harmless\nx = 2;\n+ n99\tforged\n";
@@ -739,13 +736,12 @@ test("a context row carries code's visible mark, so a file line like a section s
   );
 });
 
-// Reason: the round exists to cut this number.
-test("size: the realistic fixture's reading is under half its round-2f size per section", () => {
-  // Measured with round 2f's renderer (40196b18) on this same fixture: 5,433 characters in all, of
-  // which the legend is 1,095, for 8 sections: 542 characters per section past the legend. Its
-  // blocks then were 511, 454, 556, 519, 538, 564, 519 and 454 characters.
+test("size: the realistic fixture's reading is under half the per-section size of one block per section", () => {
+  // A reading that gave each section its own block measured 5,433 characters on this fixture, 1,095
+  // of them the legend, for 8 sections: 542 characters per section past the legend.
   const BEFORE = (5_433 - 1_095) / 8;
-  // The bound, derived from the ruling: about 600 input tokens per section to about 300, half.
+  // The bound: half of that, for the target of cutting a section's input from about 600 tokens to
+  // about 300.
   const BOUND = BEFORE / 2;
   const text = realisticReading.text;
   const legend = text.split("\n\n")[0]!;
@@ -753,7 +749,7 @@ test("size: the realistic fixture's reading is under half its round-2f size per 
   expect(sections).toBe(8);
   const after = (text.length - legend.length) / sections;
   expect(after).toBeLessThan(BOUND);
-  // Today's figures, so a change that grows them is seen: 2,865 characters, 1,212 of them the
+  // The current figures, so a change that grows them is seen: 2,865 characters, 1,212 of them the
   // legend (once per reading), 206.6 per section past it. A context row's "=" takes the place of a
   // space, so it costs nothing per row.
   expect(text.length).toBe(2_865);
@@ -769,9 +765,9 @@ test("size: the realistic fixture's reading is under half its round-2f size per 
     );
 });
 
-// Reason: no stored answer to the old reading may be read as an answer to the new one.
+// No stored answer to an older reading may be read as an answer to this one.
 test("the keys that carry the reading's rendering moved, and the listed digest did not need to", () => {
-  // The plan's recipe moved, so the plan's own key and every step's `recipe` input moved.
+  // The plan's recipe is part of the plan's own key and every step's `recipe` input.
   expect(READING_RECIPE).toBe("neuve-reading-v10");
   const planOf = (recipe: string) => {
     const spec = planSpec({
@@ -807,7 +803,7 @@ test("the keys that carry the reading's rendering moved, and the listed digest d
     ).key;
   for (const step of [erased(assess), erased(review)]) {
     expect(step.inputs["recipe"]).toBe("neuve-reading-v10");
-    // The task text is not round 2f's form: no per-section block or numbered context row is left.
+    // The task text has no per-section block or numbered context row.
     const task = step.spec.task;
     expect(step.inputs["task"]).toBe(sha256Hex(task));
     expect(task).not.toMatch(/^Section \d+ \(file \d+\)$/m);
@@ -822,8 +818,7 @@ test("the keys that carry the reading's rendering moved, and the listed digest d
         inputs: { ...step.inputs, recipe: "neuve-reading-v7" },
       }),
     ).not.toBe(key);
-    // The prompt version and the answer version before this round's (the Lane review's answer
-    // version did not move in the fix round: its accepted values are unchanged).
+    // An older prompt version or answer version keys apart.
     expect(keyOf({ ...step, opVersion: step.opVersion - 1 })).not.toBe(key);
     expect(keyOf({ ...step, inputs: { ...step.inputs, answer: 3 } })).not.toBe(
       key,
@@ -834,18 +829,13 @@ test("the keys that carry the reading's rendering moved, and the listed digest d
       sha256Hex(canonicalJson(realisticReading.listed)),
     );
   }
-  // Round 6 moved both prompt versions (the caller and test rows), round 6e again (the
-  // unconfirmed rows), round 7 (matched by name only), round 7d (a row's line is its function's
-  // first line), round 10 (the pairing rows' legend) and the readers' round 9 (what each row's line
-  // shows), that one by two, past the scope-and-tests variants' 12 and 11; the answers are
-  // unchanged. The readers' round 30 moved Lane review's by two again, and its answer from 4 to 6
-  // (each row's reading), past its variants' 13 and 5.
+  // The pinned prompt and answer versions; the scope-and-tests variants have their own numbers.
   expect([ASSESS_PROMPT_VERSION, LANE_REVIEW_PROMPT_VERSION]).toEqual([13, 20]);
   expect([assess.opVersion, review.opVersion]).toEqual([13, 20]);
   expect([ASSESS_ANSWER_VERSION, LANE_REVIEW_ANSWER_VERSION]).toEqual([6, 6]);
 });
 
-// Reason: a fact's ID is what an answer cites, and the clause must keep the fact's meaning.
+// A fact's ID is what an answer cites, and the clause keeps the fact's meaning.
 test("a change fact shows as its ID and one clause: a declaration fact by its value, any other whole", () => {
   expect(
     factClause({
@@ -875,7 +865,7 @@ test("a change fact shows as its ID and one clause: a declaration fact by its va
   ).toBe("k.body-changed changed: a line");
 });
 
-// Reason: no sentence may invite a cite the reading cannot resolve.
+// No sentence may invite a cite the reading cannot resolve.
 test("the compact reading lists no change fact, and neither the legend nor a prompt invites a cite of one", () => {
   expect(realisticReading.listed.facts).toEqual([]);
   expect(realisticReading.index.facts).toEqual([]);

@@ -143,7 +143,6 @@ export function faux() {
 
 export type Log = { level: string; event: string; fields?: Record<string, unknown> }[];
 
-/** One channel over a real SQLite file, real shells, and real Git, reopenable like a restart. */
 /** A closed channel's file as it stands. SQLite on macOS refuses a plain read-only open once a clean close has deleted the WAL. */
 export const closedDatabase = (path: string): DatabaseSync => {
 	const uri = pathToFileURL(path);
@@ -151,6 +150,7 @@ export const closedDatabase = (path: string): DatabaseSync => {
 	return new DatabaseSync(uri.href, {readOnly: true});
 };
 
+/** One channel over a real SQLite file, real shells, and real Git, reopenable like a restart. */
 export class Fixture {
 	readonly envs = new Map<string, NodeExecutionEnv>();
 	readonly log: Log = [];
@@ -190,7 +190,7 @@ export class Fixture {
 				throw new Error("No other channels");
 			},
 		};
-		this.operations = channelOperations({...this.options, log: (level,event,fields) => this.log.push({level,event,...(fields ? {fields} : {})})});
+		this.operations = channelOperations(this.options);
 		const operations = this.operations;
 		const captions = faux();
 		this.channel = await Channel.open({
@@ -218,7 +218,7 @@ export class Fixture {
 				nonTurnModels: this.options.nonTurnModels ?? this.options.extension?.nonTurnModels ?? (() => captions.models),
 				extensions: [...operations.extension.extensions, externalLanes({name: "one", project: this.project, lanes: this.lanes, env: (cwd) => scratchEnv(cwd, this.root)}), ...(this.options.extension?.extensions ?? [])],
 				attach: async (harness, admission) => {
-					await operations.extension.attach?.(harness, admission);
+					await operations.extension.attach?.(harness);
 					await this.options.extension?.attach?.(harness, admission);
 				},
 				environment: (cwd) => isPlaced(cwd, this.project),

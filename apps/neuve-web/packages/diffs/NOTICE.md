@@ -16,12 +16,16 @@ the same Apache-2.0 license.
 The comparison uses all tracked files in upstream `packages/diffs/` at the
 commit above, plus four files from upstream `apps/demo/src/mocks/` mapped to
 `test/fixtures/`: `fileOld.txt`, `fileNew.txt`, `diff.patch` and
-`fileConflictLarge.txt`. The four fixtures are byte-identical to upstream,
-so they carry no added notice. `LICENSE.md` is also byte-identical.
+`fileConflictLarge.txt`. The three fixtures still kept are byte-identical to
+upstream, so they carry no added notice. `LICENSE.md` is also byte-identical.
 Generated files and installed dependencies are outside this inventory.
 
-The comparison found 310 identical files, 28 modified files, 8 files added
-by Neuve and 73 upstream files omitted from this copy.
+The comparison found 138 identical files, 46 modified files, 8 files added
+by Neuve and 227 upstream files omitted from this copy. Two of the omitted
+test files continue, cut down to the cases the review desk runs, under new
+names: `test/editorWorkerPool.test.ts` as `test/workerDiffRendering.test.ts`
+and `test/virtualizedEditorViewport.test.ts` as `test/FileDiff.codeScroll.test.ts`.
+Both are listed with the modified files.
 
 ## Modified files
 
@@ -32,36 +36,56 @@ and Markdown uses an HTML comment. `package.json` keeps valid JSON with the
 notice in its first `_comment` field, since JSON does not support comments.
 Existing upstream attribution and license text remain unchanged.
 
-| File                                           | Change                                                                         |
-| ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| `README.md`                                    | Document the fork and workspace commands.                                      |
-| `package.json`                                 | Adapt workspace exports, dependencies and scripts.                             |
-| `src/components/FileDiff.ts`                   | Add overlay annotations, presentation controls and skeleton rows.              |
-| `src/components/VirtualizedFileDiff.ts`        | Position overlay annotations in virtualized diffs.                             |
-| `src/components/web-components.ts`             | Add a placeholder slot before rendering.                                       |
-| `src/highlighter/languages/constants.ts`       | Remove the replaced language promise map.                                      |
-| `src/highlighter/languages/resolveLanguage.ts` | Share language loading through SharedWork.                                     |
-| `src/highlighter/shared_highlighter.ts`        | Handle disposal during highlighter loading.                                    |
-| `src/index.ts`                                 | Export the annotation overlay manager.                                         |
-| `src/managers/InteractionManager.ts`           | Add accessible expansion, commentable lines and controlled keyboard selection. |
-| `src/renderers/DiffHunksRenderer.ts`           | Add ranged review gutters, folds and gap controls.                             |
-| `src/style.css`                                | Style overlays, skeletons and ranged review rows.                              |
-| `src/types.ts`                                 | Add overlay annotation and ranged review options.                              |
-| `src/utils/areDiffLineAnnotationsEqual.ts`     | Compare annotation ids and anchor slots.                                       |
-| `src/utils/areOptionsEqual.ts`                 | Import file options without React.                                             |
-| `src/utils/createSeparator.ts`                 | Add accessible expansion and hidden line ranges.                               |
-| `src/utils/getDiffHunksRendererOptions.ts`     | Forward ranged review options.                                                 |
-| `src/utils/hast_utils.ts`                      | Render dual line numbers in unified gutters.                                   |
-| `test/CodeView.collapsed.test.ts`              | Preload themes and dispose the highlighter.                                    |
-| `test/CodeView.headerFooter.test.ts`           | Preload themes before CodeView assertions.                                     |
-| `test/CodeView.partialHydration.test.ts`       | Preload themes before hydration assertions.                                    |
-| `test/CodeView.rangeScroll.test.ts`            | Preload themes before scrolling assertions.                                    |
-| `test/DiffHunksRender.test.ts`                 | Check the renamed unchanged-lines label.                                       |
-| `test/editorApplyEdits.test.ts`                | Preload highlighting before editable-content assertions.                       |
-| `test/mocks.ts`                                | Load the relocated demo fixtures.                                              |
-| `test/parseMergeConflictDiffFromFile.test.ts`  | Load the relocated conflict fixture.                                           |
-| `test/sharedHighlighter.test.ts`               | Cover disposal during language loading.                                        |
-| `tsconfig.json`                                | Configure standalone workspace typechecking.                                   |
+| File                                                | Change                                                                                                                                                     |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`                                         | Document the fork and workspace commands.                                                                                                                  |
+| `package.json`                                      | Adapt workspace exports, dependencies and scripts.                                                                                                         |
+| `src/components/FileDiff.ts`                        | Add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check.                         |
+| `src/components/VirtualizedFileDiff.ts`             | Position overlay annotations in virtualized diffs; remove the code editor and CodeView integration and the members only CodeView read.                     |
+| `src/components/VirtulizerDevelopment.d.ts`         | Remove the CodeView instance type.                                                                                                                         |
+| `src/components/web-components.ts`                  | Add a placeholder slot before rendering.                                                                                                                   |
+| `src/constants.ts`                                  | Remove the CodeView layout, scroll and file metrics defaults.                                                                                              |
+| `src/highlighter/languages/constants.ts`            | Remove the replaced language promise map.                                                                                                                  |
+| `src/highlighter/languages/resolveLanguage.ts`      | Share language loading through SharedWork.                                                                                                                 |
+| `src/highlighter/shared_highlighter.ts`             | Handle disposal during highlighter loading.                                                                                                                |
+| `src/index.ts`                                      | Export the annotation overlay manager; remove the code editor integration.                                                                                 |
+| `src/managers/InteractionManager.ts`                | Add accessible expansion, commentable lines and controlled keyboard selection; remove the code editor integration.                                         |
+| `src/renderers/DiffHunksRenderer.ts`                | Add ranged review gutters, folds and gap controls; remove the code editor integration.                                                                     |
+| `src/style.css`                                     | Style overlays, skeletons and ranged review rows; remove the code editor active-line and merge conflict rules.                                             |
+| `src/types.ts`                                      | Add overlay annotation and ranged review options; remove the code editor and CodeView types.                                                               |
+| `src/utils/areDiffLineAnnotationsEqual.ts`          | Compare annotation ids and anchor slots.                                                                                                                   |
+| `src/utils/areOptionsEqual.ts`                      | Import file options without React; remove the code editor and CodeView options.                                                                            |
+| `src/utils/createSeparator.ts`                      | Add accessible expansion and hidden line ranges.                                                                                                           |
+| `src/utils/getDiffHunksRendererOptions.ts`          | Forward ranged review options.                                                                                                                             |
+| `src/utils/hast_utils.ts`                           | Render dual line numbers in unified gutters.                                                                                                               |
+| `src/utils/virtualDiffLayout.ts`                    | Remove the code editor's nearest-renderable-line lookup.                                                                                                   |
+| `src/worker/WorkerPoolManager.ts`                   | Remove the unused cache eviction methods.                                                                                                                  |
+| `test/DiffHunksRender.test.ts`                      | Check the renamed unchanged-lines label.                                                                                                                   |
+| `test/FileDiff.codeScroll.test.ts`                  | Keep the FileDiff rendering and code column scroll cases of test/virtualizedEditorViewport.test.ts.                                                        |
+| `test/FileDiff.headerSlots.test.ts`                 | Remove the code editor tests.                                                                                                                              |
+| `test/FileDiff.partialHydration.test.ts`            | Remove the code editor tests.                                                                                                                              |
+| `test/FileDiff.rerenderInputs.test.ts`              | Remove the code editor tests.                                                                                                                              |
+| `test/FileDiff.workerRendering.test.ts`             | Remove the File half of the worker fallback case.                                                                                                          |
+| `test/InjectedRowHooks.test.ts`                     | Remove the merge conflict renderer case.                                                                                                                   |
+| `test/InteractionManager.gutterUtility.test.ts`     | Remove the code editor active-line tests.                                                                                                                  |
+| `test/README.md`                                    | Remove the sections about the code editor, CodeView, merge conflicts, SSR and shiki-stream.                                                                |
+| `test/VirtualizedFileDiff.partialHydration.test.ts` | Remove the code editor and CodeView tests; lay out through render() now that the CodeView layout pass is removed, except one case that uses prepareLayout. |
+| `test/Virtualizer.offscreenPlaceholder.test.ts`     | Remove the VirtualizedFile and code editor prediction cases.                                                                                               |
+| `test/WorkerPoolManager.test.ts`                    | Register custom languages through RegisteredCustomLanguages now that registerCustomLanguage is removed.                                                    |
+| `test/domHarness.ts`                                | Remove the CodeView helpers and platform detection reset.                                                                                                  |
+| `test/hydration.test.ts`                            | Remove the File, VirtualizedFile and UnresolvedFile cases.                                                                                                 |
+| `test/isAdditionLineRenderable.test.ts`             | Remove the code editor's nearest-renderable-line cases.                                                                                                    |
+| `test/languageAttachment.test.ts`                   | Register custom languages through RegisteredCustomLanguages now that registerCustomLanguage is removed.                                                    |
+| `test/mocks.ts`                                     | Load the relocated demo fixtures.                                                                                                                          |
+| `test/onPostRenderPhase.test.ts`                    | Remove the File, UnresolvedFile and CodeView cases.                                                                                                        |
+| `test/sharedHighlighter.test.ts`                    | Cover disposal during language loading.                                                                                                                    |
+| `test/sparseLayoutCheckpoints.test.ts`              | Remove the VirtualizedFile cases; lay out through render() now that the CodeView layout pass is removed; drop the CodeView scroll anchor assertion.        |
+| `test/testUtils.ts`                                 | Add prepareLayout, which replaces the removed CodeView layout pass in layout tests.                                                                        |
+| `test/themeTypeUpdates.test.ts`                     | Remove the File and CodeView cases.                                                                                                                        |
+| `test/virtualFileMetricsPadding.test.ts`            | Remove the VirtualizedFile cases; lay out through render() now that the CodeView layout pass is removed.                                                   |
+| `test/virtualizedFileDiffEstimatedHeights.test.ts`  | Remove the code editor and CodeView tests; prepare layout without CodeView; read height and render ranges without CodeView accessors.                      |
+| `test/workerDiffRendering.test.ts`                  | Keep the diff worker rendering cases of test/editorWorkerPool.test.ts.                                                                                     |
+| `tsconfig.json`                                     | Configure standalone workspace typechecking.                                                                                                               |
 
 ## Files added by Neuve
 
@@ -80,10 +104,17 @@ headers to them.
 
 ## What was removed
 
-The following 73 upstream files are omitted. Neuve's React binding lives in
+The following 227 upstream files are omitted. Neuve's React binding lives in
 `packages/ui` and keeps its state in jotai; this copy keeps the vanilla DOM
 and web component implementation. The build uses Bun rather than the
-upstream pnpm, moon and tsdown setup.
+upstream pnpm, moon and tsdown setup. The copy also keeps only what the
+review desk runs: `FileDiff`, `VirtualizedFileDiff`, `Virtualizer`, the
+patch and file parsers, the highlighter and its worker pool. Upstream's code
+editor, multi-file `CodeView`, single-file `File` and `VirtualizedFile`
+viewers, merge-conflict tooling, streaming tokenizer and their tests are
+removed, as is the code editor integration inside `FileDiff`,
+`VirtualizedFileDiff`, `DiffHunksRenderer` and `InteractionManager`. A later
+sync from upstream skips these files.
 
 ### React bindings (21 files)
 
@@ -170,6 +201,169 @@ upstream pnpm, moon and tsdown setup.
 - `test/reactPartialHydration.test.ts`.
 - `tsdown.config.ts`.
 
+### Code editor (24 files)
+
+- `src/editor/EditStateManager.ts`.
+- `src/editor/cloneRetainedDiffSessionSnapshot.ts`.
+- `src/editor/command.ts`.
+- `src/editor/editPrediction.ts`.
+- `src/editor/editStack.ts`.
+- `src/editor/editor.css`.
+- `src/editor/editor.ts`.
+- `src/editor/languages.ts`.
+- `src/editor/lineAnnotations.ts`.
+- `src/editor/marker.ts`.
+- `src/editor/matchBrackets.ts`.
+- `src/editor/pieceTable.ts`.
+- `src/editor/platform.ts`.
+- `src/editor/popover.ts`.
+- `src/editor/searchPanel.ts`.
+- `src/editor/selection.ts`.
+- `src/editor/selectionAction.ts`.
+- `src/editor/sprite.ts`.
+- `src/editor/textDocument.ts`.
+- `src/editor/textDocumentChangeTransaction.ts`.
+- `src/editor/textMeasure.ts`.
+- `src/editor/tokenizer.ts`.
+- `src/editor/types.ts`.
+- `src/editor/utils.ts`.
+
+### Viewers, merge conflicts and streaming (46 files)
+
+- `src/components/CodeView.ts`.
+- `src/components/File.ts`.
+- `src/components/FileStream.ts`.
+- `src/components/UnresolvedFile.ts`.
+- `src/components/VirtualizedFile.ts`.
+- `src/edit/index.ts`.
+- `src/highlighter/languages/registerCustomLanguage.ts`.
+- `src/renderers/FileRenderer.ts`.
+- `src/renderers/UnresolvedFileHunksRenderer.ts`.
+- `src/shiki-stream/index.ts`.
+- `src/shiki-stream/stream.ts`.
+- `src/shiki-stream/tokenizer.ts`.
+- `src/shiki-stream/types.ts`.
+- `src/utils/annotationHelpers.ts`.
+- `src/utils/applyLineTextWithNewline.ts`.
+- `src/utils/areFileTargetsEqual.ts`.
+- `src/utils/areLineAnnotationsEqual.ts`.
+- `src/utils/areManagedSnapshotsEqual.ts`.
+- `src/utils/areMergeConflictActionsEqual.ts`.
+- `src/utils/areWorkerStatsEqual.ts`.
+- `src/utils/createCodeViewHeaderFooterHostElement.ts`.
+- `src/utils/createRowNodes.ts`.
+- `src/utils/createSpanNodeFromToken.ts`.
+- `src/utils/createStyleElement.ts`.
+- `src/utils/diffAcceptRejectHunk.ts`.
+- `src/utils/editSessionAnnotations.ts`.
+- `src/utils/editSessionHunks.ts`.
+- `src/utils/getFileRendererOptions.ts`.
+- `src/utils/getLineEndingType.ts`.
+- `src/utils/getMergeConflictActionSlotName.ts`.
+- `src/utils/getMergeConflictLineTypes.ts`.
+- `src/utils/getSingularPatch.ts`.
+- `src/utils/guardWebKitScrollDuringRebuild.ts`.
+- `src/utils/lineAnnotationIdentity.ts`.
+- `src/utils/normalizeDiffResolution.ts`.
+- `src/utils/parseLineType.ts`.
+- `src/utils/parseMergeConflictDiffFromFile.ts`.
+- `src/utils/platform.ts`.
+- `src/utils/prefersReducedMotion.ts`.
+- `src/utils/resolveConflict.ts`.
+- `src/utils/resolveRegion.ts`.
+- `src/utils/roundToDevicePixel.ts`.
+- `src/utils/setLanguageOverride.ts`.
+- `src/utils/trimPatchContext.ts`.
+- `src/utils/updateDiffHunks.ts`.
+- `src/worker/worker-portable.ts`.
+
+### Their tests and fixtures (84 files)
+
+- `test/CodeView.collapsed.test.ts`.
+- `test/CodeView.diffIndicators.test.ts`.
+- `test/CodeView.edit.test.ts`.
+- `test/CodeView.editHighlightCache.test.ts`.
+- `test/CodeView.editPrediction.test.ts`.
+- `test/CodeView.elementPooling.test.ts`.
+- `test/CodeView.headerFooter.test.ts`.
+- `test/CodeView.highlighterReady.test.ts`.
+- `test/CodeView.interactionOptions.test.ts`.
+- `test/CodeView.optionPrototype.test.ts`.
+- `test/CodeView.partialHydration.test.ts`.
+- `test/CodeView.pointerEvents.test.ts`.
+- `test/CodeView.rangeScroll.test.ts`.
+- `test/CodeView.removeItem.test.ts`.
+- `test/CodeView.scrollAnchoring.test.ts`.
+- `test/CodeView.updateItemId.test.ts`.
+- `test/CodeView.workerPoolReady.test.ts`.
+- `test/CodeView.workerRendering.test.ts`.
+- `test/DiffHunksRenderer.editHighlightCache.test.ts`.
+- `test/DiffHunksRendererRecompute.test.ts`.
+- `test/File.editSessionOwnership.test.ts`.
+- `test/File.headerSlots.test.ts`.
+- `test/File.partialRender.test.ts`.
+- `test/FileDiff.editSessionOwnership.test.ts`.
+- `test/FileDiff.unifiedEditSeparators.test.ts`.
+- `test/FileRenderer.ast.test.ts`.
+- `test/FileRenderer.test.ts`.
+- `test/UnresolvedFile.sequentialResolve.test.ts`.
+- `test/VirtualizedFile.fileSwap.test.ts`.
+- `test/VirtualizedFile.setVisibility.test.ts`.
+- `test/__snapshots__/FileRenderer.test.ts.snap`.
+- `test/__snapshots__/parseMergeConflictDiffFromFile.test.ts.snap`.
+- `test/__snapshots__/trimPatchContext.test.ts.snap`.
+- `test/advancedStickySpecs.test.ts`.
+- `test/annotationHelpers.test.ts`.
+- `test/diffAcceptRejectHunk.test.ts`.
+- `test/editSessionHunks.test.ts`.
+- `test/editStateManager.test.ts`.
+- `test/editorActiveLineHighlight.test.ts`.
+- `test/editorApplyEdits.test.ts`.
+- `test/editorBracketMatch.test.ts`.
+- `test/editorCarets.test.ts`.
+- `test/editorClipboard.test.ts`.
+- `test/editorCollapsedEdit.test.ts`.
+- `test/editorCommand.test.ts`.
+- `test/editorComment.test.ts`.
+- `test/editorComposition.test.ts`.
+- `test/editorDiffActiveLineHighlight.test.ts`.
+- `test/editorDiffEmptyDocument.test.ts`.
+- `test/editorDisplayOptionResync.test.ts`.
+- `test/editorEditStack.test.ts`.
+- `test/editorFoldNavigation.test.ts`.
+- `test/editorLineAnnotations.test.ts`.
+- `test/editorMarkerPopover.test.ts`.
+- `test/editorPieceTable.test.ts`.
+- `test/editorPoolTheme.test.ts`.
+- `test/editorPopover.test.ts`.
+- `test/editorPrediction.test.ts`.
+- `test/editorPredictionLayout.test.ts`.
+- `test/editorPublicApi.test.ts`.
+- `test/editorRecycle.test.ts`.
+- `test/editorRenderUpdateLifecycle.test.ts`.
+- `test/editorSearchPanel.test.ts`.
+- `test/editorSelection.test.ts`.
+- `test/editorSelectionAction.test.ts`.
+- `test/editorState.test.ts`.
+- `test/editorTestUtils.ts`.
+- `test/editorTextDocument.test.ts`.
+- `test/editorTextMeasure.test.ts`.
+- `test/editorTokenizer.test.ts`.
+- `test/editorVirtualizedEdit.test.ts`.
+- `test/editorVirtualizedReveal.test.ts`.
+- `test/editorWorkerPool.test.ts`.
+- `test/editorWrapCaretPosition.test.ts`.
+- `test/fixtures/fileConflictLarge.txt`.
+- `test/getMergeConflictLineTypes.test.ts`.
+- `test/parseMergeConflictDiffFromFile.test.ts`.
+- `test/trim.patch`.
+- `test/trimPatchContext.test.ts`.
+- `test/updateDiffHunks.test.ts`.
+- `test/virtualizedApplyDocumentChange.test.ts`.
+- `test/virtualizedColdStartEdit.test.ts`.
+- `test/virtualizedEditorViewport.test.ts`.
+- `test/virtualizedFileLayout.test.ts`.
+
 ## Build and tooling
 
 - pnpm + moon + tsdown → bun. The package is consumed as TypeScript
@@ -208,7 +402,7 @@ comments also describe some of the changes inside the implementation.
    - `src/style.css`: overlay layer styles (geometry via
      `--diffs-overlay-*` custom properties, L0 underline, expanded and
      active anchor rings, reduced-motion fallbacks).
-   - Sticky expanded content (round 2): the expanded item runs from its
+   - Sticky expanded content: the expanded item runs from its
      anchor to the host bottom (`--diffs-overlay-item-top`, set by the
      manager) so a host can make its card `position: sticky` and cap it at
      the viewport; the item is stacked at its pin-row height, and only
@@ -222,7 +416,7 @@ comments also describe some of the changes inside the implementation.
    `test/DiffHunksRender.test.ts` keeps its "0 unmodified lines" negative
    check and adds "0 unchanged lines", since item 4 renames the separator
    wording and the upstream check alone could no longer fail.
-4. **Ranged review presentation** (round 3, 2026-10-06).
+4. **Ranged review presentation.**
    - `unifiedLineNumbers: 'both'`: the unified gutter shows the old and the
      new line number side by side (`src/utils/hast_utils.ts`
      `createGutterItem`, `src/renderers/DiffHunksRenderer.ts`).
@@ -252,7 +446,7 @@ comments also describe some of the changes inside the implementation.
      (`--diffs-overlay-land`).
    - `HunkFold.row: false`: the read-only decoration without a fold row, for
      virtualized renders (the virtual layout cannot estimate a host row).
-   - Separator label (review round 2): "N unchanged lines" instead of
+   - Separator label: "N unchanged lines" instead of
      "unmodified", and `data-hidden-range` ("L12–30") on the count with the
      new-side lines still hidden, computed in `processDiffResult` from the
      hunk and its expansion region (leading gaps open from both ends, the
@@ -261,7 +455,7 @@ comments also describe some of the changes inside the implementation.
      row, but plain-file separators keep Pierre's directional controls while
      owned-range gap rows (host-rendered) have one control that opens 20
      lines downward. That difference is accepted.
-5. **Commentable lines** (round 6, 2026-10-16). A new
+5. **Commentable lines.** A new
    `isLineCommentable(point)` option (`src/managers/InteractionManager.ts`,
    passed through `pluckInteractionOptions`) says which lines can take a
    comment. When it is set:
@@ -280,7 +474,7 @@ comments also describe some of the changes inside the implementation.
      order, up to the target row;
    - ↑/↓ still move focus between every line.
      Unset, behaviour is unchanged. `test/commentableLines.test.ts` covers it.
-6. **Keyboard selection with a controlled host** (round 6, 2026-10-16), in
+6. **Keyboard selection with a controlled host**, in
    `src/managers/InteractionManager.ts`:
    - Shift+↑/↓ extends from a kept keyboard anchor (set by Space or the
      first extension, kept while it is still an end of the selection), not
@@ -300,13 +494,13 @@ comments also describe some of the changes inside the implementation.
    `src/highlighter/shared_highlighter.ts` detaches an instance before
    disposal and restarts callers whose instance was disposed during loading;
    `test/sharedHighlighter.test.ts` adds the disposal regression case.
-8. **Test isolation and fixture paths.** The four modified `CodeView` tests
-   preload their themes. `test/editorApplyEdits.test.ts` preloads its themes
-   and language before asserting editable content, instead of polling for
-   it. `test/mocks.ts` and `test/parseMergeConflictDiffFromFile.test.ts`
-   read the identical demo data from `test/fixtures/` in this package.
+8. **Test isolation and fixture paths.** `test/mocks.ts` reads the identical
+   demo data from `test/fixtures/` in this package.
+9. **Removed code the desk never runs.** See "What was removed". Kept tests
+   that covered both kept and removed components lose only the removed
+   components' cases; layout tests that used `CodeView`'s layout pass as
+   setup call `prepareLayout` in `test/testUtils.ts`.
 
 ## Not verified
 
-- The overlay layer inside `CodeView` (multi-file virtualized lists), edit
-  sessions with overlay annotations, and split view with the overlay.
+- Split view with the overlay layer.

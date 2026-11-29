@@ -104,7 +104,6 @@ for (const kind of ["query", "graph"] as const)
                     if (kind === "query") {
                       const workers = yield* hybridWorkers({
                         runtime: {
-                          prepare: true,
                           device: "cpu",
                           models: 2,
                           e0,

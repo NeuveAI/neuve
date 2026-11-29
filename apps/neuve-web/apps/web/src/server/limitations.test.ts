@@ -1,9 +1,8 @@
-// Why (the owner, 23 October 2026): the harness now writes every reader-facing limitation without
-// internal codes (packages/harness/src/reader-text.ts), but the BFF added lines of its own to the
-// batch's "Recorded limitations": "Records holds no lane for b1.u3, so it is in no lane here" and
-// "review of b1.u3 could not be read: its citations do not decode (citations.b1.r3: Invalid
-// input)". They name the storage layer, a unit by its local ID, and decoder text a reader can't act
-// on. Nothing else catches it: every check passes and the line reads fine to whoever wrote it. This
+// Why: the harness writes every reader-facing limitation without internal codes
+// (packages/harness/src/reader-text.ts), and the BFF adds lines of its own to the batch's
+// "Recorded limitations". Those must not name the storage layer, a unit by its local ID ("b1.u3"),
+// or decoder text ("citations.b1.r3: Invalid input") a reader can't act on. Nothing else catches
+// it: every check passes and the line reads fine to whoever wrote it. This
 // builds an overview from a packet holding what records-core discloses when stored content does
 // not read (shaped as its read model writes it), plus a unit Records holds no lane for, and fails on
 // any internal ID, decoder text or storage name in the limitations. The patterns are the harness
@@ -70,7 +69,7 @@ const unit = (
   disposition: undefined,
   judgement: judgement(local, lane),
   citations: CITATIONS,
-  // Records gives every unit its checkpoints (11.16).
+  // Records gives every unit its checkpoints.
   checkpoints: [],
   proofCurrency: {},
 })
@@ -160,7 +159,7 @@ const limitationsOf = (
   return data.contextualBriefing?.limitations ?? []
 }
 
-test("the guard sees the lines the BFF used to write", () => {
+test("the guard finds the internal IDs in a lane gap's and an unreadable review's words", () => {
   expect(
     internalIdsIn("Records holds no lane for b1.u3, so it is in no lane here")
   ).not.toEqual([])

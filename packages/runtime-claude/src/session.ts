@@ -323,7 +323,6 @@ export const openClaudeSession = (
     let models: ReadonlyArray<RuntimeModel> | undefined;
     const limits = new Map<string, ReturnType<typeof modelLimits>>();
     let modelSwitch: Fiber.Fiber<void, TurnFailed> | undefined;
-    let discardedSteers = 0;
     const ignoredTypes = new Set<string>();
     const timeoutMs = config.interruptTimeoutMs ?? 10_000;
     const now = () => new Date().toISOString();
@@ -741,7 +740,6 @@ export const openClaudeSession = (
         }
         if (outcome?.endTurn === true) {
           turn.endTurn = true;
-          discardedSteers += turn.heldSteers.length;
           turn.heldSteers.length = 0;
         }
         turn.calls.delete(callId);
@@ -1964,15 +1962,11 @@ export const openClaudeSession = (
           usageBaseline: ReadonlyMap<string, Readonly<CallUsage>>;
         }>
       >;
-      readonly diagnostics: Effect.Effect<
-        Readonly<{ discardedSteers: number }>
-      >;
     } = {
       get nativeSessionId() {
         return sessionId;
       },
       events: Stream.fromQueue(queue),
-      diagnostics: state(Effect.sync(() => ({ discardedSteers }))),
       continuation: state(
         Effect.sync(() => ({
           sessionId,

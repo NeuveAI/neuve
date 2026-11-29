@@ -66,8 +66,6 @@ const SWAP = {
   exit: { duration: ms(TIMING.cardExit), ease: EASE.emphasizedAccelerate },
 } as const
 
-/* ── Scales (the sheet's, FB2) ─────────────────────────── */
-
 interface ScaleOption {
   value: string
   label: string
@@ -189,7 +187,7 @@ const DIGEST_SCALES: ReadonlyArray<Scale> = [
 ]
 
 /**
- * The note's rubric on a reference (10.107): five optional rows, one per
+ * The note's rubric on a reference: five optional rows, one per
  * complaint. The saved answer reads each row in lower case after the grade.
  */
 const yesNo = (
@@ -390,8 +388,6 @@ function sayReferenceSummary(answer: FeedbackAnswer): string {
   )
   return sayAnswer(answer, off) || (answer.note ? "Noted" : "Rated")
 }
-
-/* ── Form parts ────────────────────────────────────────── */
 
 const FOCUS =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus focus-visible:outline-solid"
@@ -726,8 +722,6 @@ function FeedbackBody({
   )
 }
 
-/* ── In a card: a finding, a context reference ─────────── */
-
 /** The card section that holds a control, under a hairline. */
 function CardSection({ children }: { children: React.ReactNode }) {
   return (
@@ -757,8 +751,6 @@ export function FindingFeedback({ commentId }: { commentId: string }) {
     </CardSection>
   )
 }
-
-/* ── As a layer: the unit's call, a reference, a digest ── */
 
 const TRIGGER = cn(
   "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-0 bg-transparent px-2 font-sans text-xs text-ink-muted transition-colors duration-surface-tone ease-standard hover:bg-raised hover:text-ink aria-expanded:bg-raised aria-expanded:text-ink motion-reduce:transition-none pointer-coarse:h-11",
@@ -993,7 +985,7 @@ function useReferenceTarget(markerKey: string): ReferenceTarget | undefined {
 }
 
 /**
- * Feedback on a context reference (10.107), from "Give feedback" on its
+ * Feedback on a context reference, from "Give feedback" on its
  * card: the grade (the harness's marked on its option), the grade it sits
  * between, the note's rubric and a note. ⌘↵ or Save records it and closes
  * the layer; the chip then shows a check. `F` opens it from the card

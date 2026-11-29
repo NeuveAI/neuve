@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────
- * ANIMATION STORYBOARD — Delivery dial in the title (DialTitle.dc.html, B)
+ * ANIMATION STORYBOARD — Delivery dial in the title (DialTitle.dc.html)
  *
  * Four ticks after the desk title show the stop; pressing them opens the
  * dial. With room after the glyph it floats beside the title; without, it
@@ -12,7 +12,7 @@
  *          no press compress.
  *  change  the thumb springs (SPRING.snappy); the ticks follow at once,
  *          filling left to right or emptying right to left (`barDelay`
- *          apart; 0 until the chain is approved)
+ *          apart; 0 by default, and the desk passes `BAR_CHAIN`)
  *
  * Beside (floating, the shadcn Popover):
  *  open    the dial grows from the glyph: scale SCALE.collapse → 1 around
@@ -133,8 +133,6 @@ const FLOW = {
   ),
 }
 
-/* ─── What follows the title: FLIP, transform only ────────────────────── */
-
 /**
  * The region whose content the inline dial pushes: the caller's `flow`
  * (the desk passes its scroll column), or else the title's nearest
@@ -221,8 +219,6 @@ function slide(
   })
 }
 
-/* ─── The glyph ───────────────────────────────────────────────────────── */
-
 /**
  * A popup trigger, so no press compress (globals.css `press`): the dial is
  * anchored to it, and a compress would shift a floating dial.
@@ -237,7 +233,7 @@ const TRIGGER = cn(
   // TICKS_ON_RAISED with each variant, so Tailwind sees the classes).
   "not-aria-expanded:hover:bg-raised not-aria-expanded:hover:text-ink-2 not-aria-expanded:focus-visible:bg-raised not-aria-expanded:focus-visible:text-ink-2",
   "not-aria-expanded:hover:[--tick-hollow:var(--nv-muted)] not-aria-expanded:focus-visible:[--tick-hollow:var(--nv-muted)]",
-  // Open, a step further, so it never reads as rest or hover (round 7):
+  // Open, a step further, so it never reads as rest or hover:
   // raised-2 with a 1px line edge, ink ticks, hollow ticks outlined in
   // ink-2 (3:1 or better on raised-2).
   "aria-expanded:bg-raised-2 aria-expanded:text-ink aria-expanded:shadow-[inset_0_0_0_1px_var(--nv-line)] aria-expanded:[--tick-hollow:var(--nv-ink-2)]",
@@ -268,7 +264,7 @@ export interface DeliveryTitleDialProps {
    */
   flow?: React.RefObject<HTMLElement | null>
   /**
-   * Round 7: called when the glyph goes out of view and when it comes back
+   * Called when the glyph goes out of view and when it comes back
    * (it is observed against the viewport, so the desk's scroll column and
    * the page both clip it). Going out, an open dial closes; when focus was
    * in it, `focus` says so (and whether it showed the ring), so the caller
@@ -417,7 +413,7 @@ export function DeliveryTitleDial({
     return () => observer.disconnect()
   }, [open, place, flow, onAway, setOpen, setTip])
 
-  // Round 7: the glyph out of view (scrolled out of the desk's column, or of
+  // The glyph out of view (scrolled out of the desk's column, or of
   // the page: the viewport root sees both clips) moves the delivery glyph to
   // the dock. Going out closes an open dial, in either placement; focus that
   // was in it lands on this glyph for now, quietly, and the caller hands it

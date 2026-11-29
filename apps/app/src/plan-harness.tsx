@@ -248,7 +248,7 @@ function Live() {
 }
 
 
-// Comments on the plan. A stand-in for the channel keeps them as the contract says: anchored to the
+// A stand-in for the channel keeps the plan's comments as the contract says: anchored to the
 // version they were made on and placed on the current one by the shared rule.
 
 const REVISED = TEXT

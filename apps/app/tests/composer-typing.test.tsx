@@ -25,9 +25,9 @@ const { createRoot } = await import("react-dom/client");
 const { ChatComposer } = await import("@ace/ui");
 type Handle = import("@ace/ui").ChatComposerHandle;
 
-// Why: each keystroke commits at once. When the composer's drop target re-subscribed on every render,
-// its teardown left another render pending after each keystroke, and a fast typist's fifty-first
-// character threw React's "Maximum update depth exceeded".
+// Why: each keystroke commits at once. A drop target that re-subscribes on every render leaves
+// another render pending after each keystroke, and a fast typist's fifty-first character throws
+// React's "Maximum update depth exceeded".
 test("typing a long message quickly commits every keystroke without an update loop", async () => {
 	const element = document.createElement("div");
 	document.body.append(element);

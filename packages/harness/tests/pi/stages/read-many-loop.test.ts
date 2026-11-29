@@ -1,5 +1,5 @@
-// Why: this runs read_many through the agent loop, wrapped as a finder would wrap it (a
-// recording read, under a reading budget). The budget line names this tool's own cap, the cap
+// This runs read_many through the agent loop, wrapped as a reading wraps it (under a reading
+// budget). The budget line names this tool's own cap, the cap
 // still holds on the wrapped spec, the `tool.call` row measures the larger result without calling
 // it near the cap, and the row and the tool-call span carry counts and names only, never the
 // repository's text.
@@ -18,14 +18,14 @@ import {
   estimateTokens,
 } from "../../../src/budget.ts";
 import { readingBudget } from "../../../src/readings/tool-budget.ts";
-const READING_CHARS = 200_000;
 import { captureOutlineSource } from "../../../src/graph-outline.ts";
 import * as L from "../../../src/lookups.ts";
 import {
   defaultManifestSettings,
-  rangeManifest,
+  frontManifest,
 } from "../../../src/manifest.ts";
 import { settled, toolResults, world } from "./fixture.ts";
+const READING_CHARS = 200_000;
 
 const repository = mkdtempSync(join(tmpdir(), "read-many-loop-"));
 afterAll(() => rmSync(repository, { recursive: true, force: true }));
@@ -94,7 +94,7 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
           ],
           READING_CHARS,
         );
-        return [L.logTool(ctx), L.treeTool(ctx), ...budget.tools];
+        return [L.readTool(ctx), L.outlineTool(ctx), ...budget.tools];
       },
     },
   );
@@ -103,7 +103,7 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
   > = run.ctx.records;
   built = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -122,7 +122,6 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
         commits: yield* L.rangeCommits(repository, manifest),
         snapshot: undefined,
         records,
-        searchFrequency: new Map(),
       };
     }).pipe(Effect.provide(records)),
   );
@@ -130,9 +129,13 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
     () =>
       fauxAssistantMessage(
         [
-          fauxToolCall("log", {}, { id: "log-default" }),
-          fauxToolCall("tree", {}, { id: "tree-default" }),
-          fauxToolCall("log", { format: "full" }, { id: "log-invalid" }),
+          fauxToolCall("read", { path: "a.ts" }, { id: "read-default" }),
+          fauxToolCall("outline", { path: "a.ts" }, { id: "outline-default" }),
+          fauxToolCall(
+            "read",
+            { path: "a.ts", rev: "full" },
+            { id: "read-invalid" },
+          ),
           fauxToolCall("read_many", {
             entries: [{ path: "a.ts", startLine: "2", lines: [1, 2] }],
           }),
@@ -159,16 +162,15 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
   }
   await run.ctx.log.flush?.();
 
-  const [log, tree, invalid, badRead, answer] = toolResults(
+  const [read, outline, invalid, badRead, answer] = toolResults(
     run.sent[1]!.messages,
   );
-  expect(log).toMatchObject({ name: "log", error: false });
-  expect(log?.text).toMatch(/[a-f0-9]{8} change/);
-  expect(tree).toMatchObject({ name: "tree", error: false });
-  expect(tree?.text).toContain("a.ts 10 B");
-  expect(invalid).toMatchObject({ name: "log", error: true });
+  expect(read).toMatchObject({ name: "read", error: false });
+  expect(read?.text).toContain("three");
+  expect(outline).toMatchObject({ name: "outline", error: false });
+  expect(invalid).toMatchObject({ name: "read", error: true });
   expect(invalid?.text).toStartWith(
-    'log format accepts "oneline" or "message" and received "full".',
+    'read rev accepts "head" or "base" and received "full".',
   );
   expect(badRead?.text).toContain(
     'read_many entries[0].startLine takes an integer (from 1) and received "2".',
@@ -177,12 +179,12 @@ test("read_many through the agent loop: its own cap on the wrapped spec, its bud
     'read_many entries[0] accepts only the keys "handle", "path", "rev", "startLine", "endLine", "diff", "hunk", "fromHunk", "page" and received unknown key "lines".',
   );
   expect(
-    run.ctx.log.read().filter((row) => row["callId"] === "log-invalid"),
+    run.ctx.log.read().filter((row) => row["callId"] === "read-invalid"),
   ).toEqual([]);
   expect(
     run.ctx.log
       .read()
-      .filter((row) => row["callId"] === "log-default")
+      .filter((row) => row["callId"] === "read-default")
       .map((row) => row.type),
   ).toEqual(["tool.started", "tool.call"]);
   const line =

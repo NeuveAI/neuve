@@ -39,37 +39,7 @@ export {
   isGraphCallable,
   SYMBOL_BATCH_BYTES,
   SYMBOL_BATCH_FILES,
-  SYMBOL_FILE_TOKENS_BYTES,
-  SYMBOL_TOKENS_BATCH_BYTES,
 } from "./symbols.ts";
-export {
-  GRAPH_IMPORT_BINDINGS_FEATURE,
-  GRAPH_INDENTATION_SIGNIFICANT_FEATURE,
-  GRAPH_LEAF_FLAGS,
-  GRAPH_TOKEN_DIRECTIVES_FEATURE,
-  GRAPH_TOKENS_FEATURE,
-  TOKENS_OUTPUT_LIMIT,
-  graphGapAfterLast,
-  graphGapBefore,
-  graphImportStatementsAt,
-  graphLeafAncestors,
-  graphLeafFlags,
-  graphLeafOpens,
-  graphLeafPosition,
-  graphLeafType,
-  graphLeavesTouchingLines,
-} from "./tokens.ts";
-export type {
-  GraphFileImports,
-  GraphFileTokens,
-  GraphGap,
-  GraphImportBinding,
-  GraphImportStatement,
-  GraphLeafFlags,
-  GraphLeafRow,
-  GraphTokenCoverage,
-  GraphTokensUnavailableReason,
-} from "./tokens.ts";
 import {
   CompactSnapshotDecoder,
   GRAPH_CALL_SITE_LINES,
@@ -122,13 +92,11 @@ import {
 } from "./git-read-qualification.ts";
 export {
   GitReadRefusal,
-  GitReadNonBlobEntry,
   preflightLocalGitRead,
   qualifyLocalGitRead,
   runQualifiedGit,
   gitReadText,
   recheckLocalGitRead,
-  readQualifiedGitBlob,
   assessLocalGitEnvironment,
   prepareLocalGitRead,
   describeGitReadAssessment,
@@ -144,7 +112,6 @@ export type {
   GitReadRun,
   GitReadReceipt,
   GitReadObservation,
-  RecognizedNonBlobGitEntry,
 } from "./git-read-qualification.ts";
 export {
   resolveQualifiedCommitSourceView,
@@ -446,7 +413,7 @@ const commandUsage = (
   };
 };
 
-/** The engine's thread cap (6.10's polite CPU), one value for every Neuve process. */
+/** The engine's thread cap, so its CPU use stays bounded; one value for every Neuve process. */
 export const GRAPH_ENGINE_GO_MAX_PROCS = 2;
 
 /** Where the engine finds git: the usual system and package-manager folders, in every process. */
@@ -1688,7 +1655,6 @@ export const readGraphSymbols = async (
         { ...input, signal, concurrency },
         {
           provider: frozen.provider,
-          featureLanguages: frozen.featureLanguages,
           init: async (repo, batchSignal) => {
             successfulText(
               await command(
@@ -1700,7 +1666,7 @@ export const readGraphSymbols = async (
               "Symbols repository initialization",
             );
           },
-          run: async (repo, outlines, batchSignal, tokens) =>
+          run: async (repo, outlines, batchSignal) =>
             successfulOutput(
               await command(
                 [
@@ -1714,7 +1680,6 @@ export const readGraphSymbols = async (
                   "--profile",
                   "syntax-only",
                   ...(outlines ? ["--outline"] : []),
-                  ...(tokens ? ["--tokens"] : []),
                 ],
                 repo,
                 "symbols",

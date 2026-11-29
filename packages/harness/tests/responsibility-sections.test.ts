@@ -1,10 +1,10 @@
-// Why: responsibility sections (10.109) are one switch, `review.responsibilitySections`, on by
-// default; the readings' off switch (`review.sectionReadings: "off"`) gives the review before the
-// readings, where it was off unless true. Off, a review must have exactly the configuration, run
-// key, stage keys and published units it had before the switch existed; on, a run must never share a key with one without, and the fill must
-// cut units at the file's own functions while each changed line keeps exactly the owner the review
-// rules give it; and a Graph that cannot be read, or a structure read that fails, must leave the
-// review to complete with one section per hunk and the gap counted. Each test states its reason.
+// Why: responsibility sections are one switch, `review.responsibilitySections`, on unless it is
+// false; the retired `review.sectionReadings` changes nothing. Off, a review has
+// exactly the configuration, run key, stage keys and published units of a review without sections;
+// on, a run never shares a key with one without, and the fill cuts units at the file's own
+// functions while each changed line keeps exactly the owner the review rules give it; and a Graph
+// that cannot be read, or a structure read that fails, leaves the review to complete with one
+// section per hunk and the gap counted. Each test states its reason.
 import { afterAll, expect, test } from "bun:test";
 import {
   existsSync,
@@ -54,7 +54,7 @@ import {
 import {
   RangeManifest,
   defaultManifestSettings,
-  rangeManifest,
+  frontManifest,
 } from "../src/manifest.ts";
 import {
   RunContext,
@@ -109,15 +109,11 @@ const prepared = (
   writeFileSync(
     script,
     `import { Effect } from ${JSON.stringify(Bun.resolveSync("effect", import.meta.dir))};
-import { storeLocationIn } from ${JSON.stringify(Bun.resolveSync("@neuve/records-core", import.meta.dir))};
 import { prepareReviewConfig } from ${JSON.stringify(join(import.meta.dir, "../src/request.ts"))};
 const extra = ${JSON.stringify("sections" in extra ? { sections: extra.sections ?? null } : {})};
 const config = Effect.runSync(
   prepareReviewConfig({
-    location: storeLocationIn(${JSON.stringify(join(home, "store"))}),
     // Explicit, so only the sections and the readings come from the settings file.
-    search: {},
-    stack: undefined,
     deadline: undefined,
     ...("sections" in extra ? { sections: extra.sections ?? undefined } : {}),
   }),
@@ -176,7 +172,7 @@ test("with the setting on, the block holds the recipes, parses, and the run key 
   ).toBe(on);
 });
 
-test("old section reading settings freeze the current review without changing its key", () => {
+test("retired section reading settings freeze the current review without changing its key", () => {
   const current = prepared(undefined);
   const legacy = prepared({
     version: 1,
@@ -462,14 +458,7 @@ test("with the block absent, fill reads no structure and stores exactly the batc
   expect(
     await keyIn(
       "off-on",
-      defaultConfig(
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        sectionsConfig(true),
-      ),
+      defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
     ),
   ).not.toBe(value.key);
 }, 120_000);
@@ -563,7 +552,7 @@ const reviewInputs = (
   range: { readonly baseOid: string; readonly headOid: string },
 ) =>
   Effect.gen(function* () {
-    const manifest = yield* rangeManifest(
+    const manifest = yield* frontManifest(
       repository,
       range,
       defaultManifestSettings(1_000_000),
@@ -641,14 +630,7 @@ test.skipIf(graph.skip)(
         const on = yield* contextOf(
           location,
           repository,
-          defaultConfig(
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            sectionsConfig(true),
-          ),
+          defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
           records,
           range,
         );
@@ -775,14 +757,7 @@ test.skipIf(graph.skip)(
         const on = yield* contextOf(
           location,
           repository,
-          defaultConfig(
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            sectionsConfig(true),
-          ),
+          defaultConfig(undefined, undefined, undefined, sectionsConfig(true)),
           [],
           range,
         );
@@ -822,8 +797,6 @@ test("with Graph unavailable, or the structure read failing, fill completes with
       Effect.gen(function* () {
         const inputs = yield* reviewInputs(repository, range);
         const config = defaultConfig(
-          undefined,
-          undefined,
           undefined,
           undefined,
           undefined,

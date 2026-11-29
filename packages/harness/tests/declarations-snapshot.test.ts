@@ -54,8 +54,8 @@ const answers = (declarations: unknown) => {
   );
 };
 
-// Why: since `undecided` and `asked` joined the declarations result, every tree-index publication
-// failed on the snapshot's strict schema (`unrecognized_keys`), and a copy without them would read
+// Why: the snapshot's strict schema must take `undecided` and `asked`, or every tree-index
+// publication fails on it (`unrecognized_keys`), and a copy without them would read
 // undecided and unasked paths as not-test; a copy must answer as the builder does, through both the
 // publication and the snapshot file, and the builder's own call must succeed.
 // These cases read declarations from the built Graph engine; without it every structure is

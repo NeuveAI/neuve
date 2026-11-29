@@ -863,7 +863,8 @@ export class ChatRuntimeBridge {
       }
       if (!this.bind(live, gen)) return;
       // A runtime that resumes only between turns: a clean continuation resumes in place and gets
-      // the inputs as today; anything else gets the hand-over of what its session does not hold.
+      // the inputs as a turn's message (`given`); anything else gets the hand-over of what its
+      // session does not hold.
       const message =
         !route.capabilities.resumeInTurn && !inPlace
           ? handOver(gen.messages, target ? checkpointIndex : -1)
@@ -2341,7 +2342,7 @@ export class ChatRuntimeBridge {
 
 /**
  * What a session on a runtime that resumes only between turns is sent after anything but a clean
- * continuation: exactly today's size-limited hand-over of what it does not hold, everything after
+ * continuation: exactly the size-limited hand-over of what it does not hold, everything after
  * `fork` (-1 for a new session), with nothing exempt from the budget. The live instruction is, as
  * always, the user messages after the last assistant message. When the handed-over part ends in an
  * interrupted turn (an assistant message after the last finished reply), the model is told that
@@ -2388,11 +2389,11 @@ function given(messages: Context["messages"]) {
       : userContent([message]),
   );
 }
-// The registry forwards nativeSessionId as a getter (ruling 11a); read it live, never copy it.
+// The registry forwards nativeSessionId as a getter; read it live, never copy it.
 function nativeId(session: RuntimeSession): string {
   return session.nativeSessionId;
 }
-// The tool-result carrier checkpoint (ruling 11b) takes precedence over the last message's.
+// The tool-result carrier checkpoint takes precedence over the last message's.
 function turnResumePoint(
   event: Extract<RuntimeEvent, { type: "turn.finished" }>,
 ): string | undefined {

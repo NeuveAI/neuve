@@ -1,9 +1,9 @@
 // Why: the web app's Reviews page lists every review of a repository, ten at a time, from this one
 // read. These pin what the owner sees (newest run first, each review's state and its packet of
 // record's batches in the manifest's order, a request that started nothing left out) and what keeps
-// the page cheap as reviews accumulate: pages that never repeat a review, and one manifest blob read
-// per review, never the whole packet. Since 10.127 a unit counts as decided once any person decided it
-// (the page tracks no viewer's own share), so an agent's disposition must not count; feedback counts
+// the page cheap as reviews accumulate: pages that never repeat a review, and one manifest blob
+// read per review, never the whole packet. A unit counts as decided once any person decided it (the
+// page tracks no viewer's own share), so an agent's disposition must not count; feedback counts
 // whoever gave it.
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Layer, Option } from "effect";
@@ -82,15 +82,22 @@ const cycle = (
       ),
       ...batch.units.flatMap(({ unitId, lane }, index) => {
         const unit = envelope(
-          "unit.recorded@1",
+          "unit.recorded@2",
           `unit:${unitId}`,
           agent,
           { cycleId, batchId: batch.batchId, unitIds: [unitId] },
           {
             title: `Unit ${index}`,
             ownedRanges: [
-              { path: `src/${index}.ts`, startLine: 1, endLine: 9 },
+              {
+                kind: "lines",
+                side: "new",
+                path: `src/${index}.ts`,
+                startLine: 1,
+                endLine: 9,
+              },
             ],
+            grouping: { gapLines: 20 },
           },
         );
         unitEvents.set(unitId, unit.id);
@@ -99,14 +106,17 @@ const cycle = (
           : [
               unit,
               envelope(
-                "assessment.recorded@1",
+                "assessment.recorded@3",
                 `assessment:${unitId}`,
                 agent,
                 { cycleId, unitIds: [unitId] },
                 {
                   lane,
-                  complexity: "low",
-                  easeOfValidation: "easy",
+                  quadrant: "low-easy",
+                  complexity: { level: "low", factors: [] },
+                  easeOfValidation: { level: "easy", requirements: [] },
+                  movement: [],
+                  gaps: [],
                   rationale: "Fixture",
                 },
               ),
@@ -507,13 +517,15 @@ test("decided reads every person's standing decision, never an agent's; feedback
       // ...and then only an agent decided it.
       yield* Log.append([
         envelope(
-          "disposition.recorded@1",
+          "disposition.recorded@2",
           `disposition:agent:${u2}`,
           agent,
           { cycleId: a.cycleId, unitIds: [u2!] },
           {
             verdict: "request-changes",
             reviewedHeadOid: sha256Hex("a:head").slice(0, 40),
+            restsOn: [],
+            proof: [],
           },
         ),
       ]);
@@ -527,13 +539,15 @@ test("decided reads every person's standing decision, never an agent's; feedback
       // An agent's later disposition on u3 leaves the person's decision standing.
       yield* Log.append([
         envelope(
-          "disposition.recorded@1",
+          "disposition.recorded@2",
           `disposition:agent:${u3}`,
           agent,
           { cycleId: a.cycleId, unitIds: [u3] },
           {
             verdict: "request-changes",
             reviewedHeadOid: sha256Hex("a:head").slice(0, 40),
+            restsOn: [],
+            proof: [],
           },
         ),
       ]);
@@ -590,7 +604,7 @@ test("decided reads every person's standing decision, never an agent's; feedback
   expect([...read.feedback].sort()).toEqual([a.cycleId, b.cycleId].sort());
 });
 
-// Why (22 November 2026, NEU-460): "Clear" on the Reviews page is a person's event, never a deletion,
+// Why: "Clear" on the Reviews page is a person's event, never a deletion,
 // and the repository's latest clear or its undo decides the default list. The event must pass the
 // log's strict parse as appended, and the read must follow the latest one: a clear's time, then
 // nothing once undone, then a later clear's time.

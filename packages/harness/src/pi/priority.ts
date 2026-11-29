@@ -38,7 +38,7 @@ export const reviewPriority = (
     : {
         class: "interactive",
         stage: order[stage],
-        // The socket protocol retains this position literal until its separate migration.
+        // The socket protocol names Frame and Map's position `understand`.
         position:
           stage === "frame" || stage === "map"
             ? "understand"

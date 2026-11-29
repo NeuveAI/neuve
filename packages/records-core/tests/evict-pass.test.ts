@@ -1,10 +1,10 @@
-// Why (design `records-evictable-outputs`): eviction deletes stored outputs, so each of its rules
-// fails silently if wrong. Taking the newest instead of the oldest, going past the cap, leaving a
-// row, attempt, blob, file or mark behind, taking the bytes another key still names, taking an
-// output a caller was just told about, or answering a reader with corruption instead of a miss,
-// all still read as a working store. These pin each, with the rerun under shared work (record
-// 0016), an interrupted removal finished by the next pass with fsck clean throughout, the stats by
-// kind, and the two places eviction runs: after a store, and in the daily retention job.
+// Why: eviction deletes stored outputs, so each of its rules fails silently if wrong. Taking the
+// newest instead of the oldest, going past the cap, leaving a row, attempt, blob, file or mark
+// behind, taking the bytes another key still names, taking an output a caller was just told about,
+// or answering a reader with corruption instead of a miss, all still read as a working store. These
+// pin each, with the rerun under shared work, an interrupted removal finished by the
+// next pass with fsck clean throughout, the stats by kind, and the two places eviction runs: after
+// a store, and in the daily retention job.
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { Deferred, Effect, Fiber, Layer } from "effect";
@@ -403,7 +403,7 @@ test("a reader holding the row when its blob is evicted gets a miss and computes
       // Between this run's row read and its blob read, the eviction commits and removes the file.
       before.next = Effect.asVoid(evict(OP));
       const raced = yield* store.run(specOf(OP, "raced"), outputOf("second"));
-      // An undeclared kind's file gone under its row: what it read as before this change.
+      // An undeclared kind's file gone under its row reads as corruption, not a miss.
       before.next = Effect.sync(() =>
         rmSync(Blobs.blobPath(location, durable.computation.outputHash)),
       );

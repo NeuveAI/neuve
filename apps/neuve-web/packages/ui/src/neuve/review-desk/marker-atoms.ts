@@ -7,15 +7,15 @@ import {
 } from "@workspace/ui/neuve/review-desk/atoms"
 
 /**
- * Round 3 margin state (context-markers.md). A line with several items
- * shows one pin; clicking it opens the line's list, and choosing one opens
- * that item's card through `openMarkerAtom` as before.
+ * Margin line lists (context-markers.md). A line with several items shows
+ * one pin; clicking it opens the line's list, and choosing one opens that
+ * item's card through `openMarkerAtom`.
  *
- * Opening any card or the composer must clear the list. The actions here
- * and the briefing do; the openers in atoms.ts (toggleMarker, openCitation,
- * openComposer, selectLines, closeExpanded) are to set `openLineAtom` to null
- * too (requested of its owner). This module reads atoms.ts only inside write
- * functions, so the two modules may import each other.
+ * Opening any card or the composer must clear the list. The actions here, the
+ * briefing and the openers in atoms.ts (toggleMarker, openCitation,
+ * openComposer, selectLines, closeExpanded) set `openLineAtom` to null. This
+ * module reads atoms.ts only inside write functions, so the two modules may
+ * import each other.
  */
 
 /** A margin line across the desk: its file and its group id (`side:line`). */

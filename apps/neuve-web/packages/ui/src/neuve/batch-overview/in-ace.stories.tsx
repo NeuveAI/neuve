@@ -14,7 +14,7 @@ import {
 } from "@workspace/ui/neuve/story-kit/frames"
 
 /**
- * The batch overview in Ace's Review tab (decision 12.16): the header gives
+ * The batch overview in Ace's Review tab: the header gives
  * way to one thin row, project / branch and commit, and the page is
  * otherwise the overview on its own address ("Screens/Batch overview").
  */

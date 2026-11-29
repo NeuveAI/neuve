@@ -50,19 +50,19 @@ import {
 import type { RunLog } from "./run-log.ts";
 
 /**
- * Publish (proposal §10; 10.73, PU1–PU6, 10.69, 10.83): appends the packet to Records from the
- * stored outputs, so later information never rewrites it (5.5, 8.7). Per confirmed batch, one append
- * transaction: the batch, its units (`unit.recorded@2`, owned ranges without the hunk IDs Assemble
- * kept), context references, assessments, the delivery content (digest, Facts, Briefed, Explained,
- * Guided, each a computation the event references, PU3), then the findings as comments and last the
- * dispositions that rest on them (§10.2 with the H4 review's order: comments before dispositions,
- * which the append rule checks). Then the run's gaps, the promotion of every cited proof artefact to
- * durable (slice H4b), and last the manifest (a durable content-addressed blob) named by one
+ * Publish: appends the packet to Records from the
+ * stored outputs, so later information never rewrites it. Per confirmed batch, one append
+ * transaction: the batch, its units (`unit.recorded@2`, owned ranges without the hunk IDs the
+ * assembled units keep), context references, assessments, the delivery content (digest, Facts,
+ * Briefed, Explained, Guided, each a computation the event references), then the findings as
+ * comments and last the dispositions that rest on them (comments before dispositions, which the
+ * append rule checks). Then the run's gaps, the promotion of every cited
+ * proof artefact to durable, and last the manifest (a durable content-addressed blob) named by one
  * `packet.published@1`. IDs are ULIDs at the run's start time derived from the run and each event's
- * key, so a replayed Publish appends nothing new and payloads that cite another event's ID match.
- * A unit that owns nothing is not recorded as a unit: no disposition could cover it (vocabulary:
- * owned range), so Publish discloses it instead (the H7 review's carried point; an owner call).
- * The run folder is deleted afterwards, by the handler's cleanup, once the workflow has returned.
+ * key, so a replayed Publish appends nothing new and payloads that cite another event's ID match. A
+ * unit that owns nothing is not recorded as a unit: no disposition could cover it (vocabulary:
+ * owned range), so Publish discloses it instead. The run folder is deleted afterwards, by the
+ * handler's cleanup, once the workflow has returned.
  */
 
 export interface PublishContext {
@@ -94,10 +94,10 @@ export interface PublishCandidate {
 }
 
 export interface PublishInputs {
-  /** Kept findings, including any Link could not place on a unit (12.41). */
+  /** Kept findings, including any Link could not place on a unit. */
   readonly findings?: ReadonlyArray<string> | undefined;
   readonly candidates: ReadonlyArray<PublishCandidate>;
-  /** Every stage record so far, for whether the packet is complete (12.41). */
+  /** Every stage record so far, for whether the packet is complete. */
   readonly stages: ReadonlyArray<StageRecord>;
   readonly sources: {
     readonly manifest: string | null;
@@ -105,10 +105,10 @@ export interface PublishInputs {
     readonly scope: string | null;
   };
   readonly strongestStratum: string;
-  /** Why nothing was assembled, when Assemble never started. */
+  /** Why nothing was assembled: the review reached Publish from Precompute or Front, before Map. */
   readonly reason?: string | undefined;
   /**
-   * What moved since the cycle's external sources were read (11.18), in the reader's words, from
+   * What moved since the cycle's external sources were read, in the reader's words, from
    * the run's freshness check; `cause` stays in the run log.
    */
   readonly disclosures?:
@@ -120,7 +120,7 @@ export interface PublishInputs {
     | undefined;
 }
 
-/** The run's clock is far ahead of this one: IDs minted from it could pin later records (§10.2). */
+/** The run's clock is far ahead of this one: IDs minted from it could pin later records. */
 export class PublishClockRefused extends Data.TaggedError(
   "PublishClockRefused",
 )<{
@@ -130,13 +130,8 @@ export class PublishClockRefused extends Data.TaggedError(
 
 /**
  * Publish's version: delivery content is a computation keyed by its inputs and this version, so a
- * change to what Publish writes for the same inputs (2: Guided rows for units no review reached;
- * 3: unit-scoped rows, static closure and the digest's obligation statuses, 10.87; 4: the Guided
- * stop's code-written sentences without internal handles or decision numbers; 5: checkpoints, with
- * each requirement's proof state and its reader's note on the Guided rows, 11.16;
- * 6: verified finding links, no approvals or carried writes, and batch-level gaps; 7: completeness
- * from stages and batch ownership rather than unreviewed units, and finding fates, 12.41)
- * is a new computation, never the stored content of an earlier version.
+ * change to what Publish writes for the same inputs is a new computation, never the stored content
+ * of an earlier version.
  */
 export const PUBLISH_VERSION = 7;
 
@@ -193,7 +188,7 @@ const readOutput = <O>(key: string, parse: (value: unknown) => O) =>
     );
   });
 
-/** Stores one delivery stop's content as a computation and returns its key (PU3). */
+/** Stores one delivery stop's content as a computation and returns its key. */
 const content = (inputs: Record<string, string>, value: unknown) =>
   Effect.gen(function* () {
     const store = yield* Computations.ComputationStore;
@@ -234,7 +229,6 @@ const EVENT_WORDS: Readonly<Record<string, string>> = {
   "batch.recorded@1": "the batch's record",
   "unit.recorded@2": "a unit",
   "context.referenced@2": "a context reference",
-  "assessment.recorded@2": "a unit's assessment",
   "assessment.recorded@3": "a unit's assessment",
   "delivery.recorded@1": "a briefing or review stop",
   "comment.recorded@2": "a review comment",
@@ -247,8 +241,6 @@ const referenceName = (
   snapshot: ScopeSnapshot | undefined,
 ) => {
   const source = reference.source;
-  if (source.origin === "stack")
-    return `${source.stack.name} ${source.stack.version}, ${source.path}`;
   if (source.origin !== "scope") return source.path;
   const held = snapshot?.sources.find((s) => s.id === source.sourceId);
   const section = held?.sections.find((s) => s.id === source.sectionId);
@@ -276,8 +268,8 @@ const referenceName = (
 };
 
 /**
- * A unit's owned ranges as its `unit.recorded@2` holds them, in order, each beside Assemble's range
- * it came from: a checkpoint's anchors are indices into this list (11.17).
+ * A unit's owned ranges as its `unit.recorded@2` holds them, in order, each beside the assembled
+ * unit's range it came from: a checkpoint's anchors are indices into this list.
  */
 const recordedRanges = (unit: AssembledUnit) =>
   unit.ownedRanges
@@ -288,7 +280,7 @@ const recordedRanges = (unit: AssembledUnit) =>
     })
     .slice(0, 1_024);
 
-/** A requirement's anchors as indices into its unit's recorded owned ranges (11.17). */
+/** A requirement's anchors as indices into its unit's recorded owned ranges. */
 const anchorIndices = (
   anchors: AssembledUnit["assessment"]["validation"]["requirements"][number]["anchors"],
   recorded: ReturnType<typeof recordedRanges>,
@@ -308,12 +300,12 @@ const anchorIndices = (
   ),
 ];
 
-/** The Guided stop's content for one unit (10.67): rows, outside items, the review and, on human-required work, the suggestion. */
+/** The Guided stop's content for one unit: rows, outside items, the review and, on human-required work, the suggestion. */
 const guidedContent = (options: {
   readonly unit: AssembledUnit;
   readonly stored: LinkedReview | undefined;
   /**
-   * The rows code fills when no review is stored (§9.3: the criteria code can fill, at
+   * The rows code fills when no review is stored (the criteria code can fill, at
    * no-evidence), from the change map's obligations; a stored review carries its own.
    */
   readonly basis: GuidedBasis | undefined;
@@ -336,7 +328,7 @@ const guidedContent = (options: {
       },
     ]),
   );
-  // 10.87: on a unit static automation closed, the rows it was closed on are the rows whose
+  // On a unit static automation closed, the rows it was closed on are the rows whose
   // validation requirements are all solid; the others are not required by this unit.
   const statically = lane === "static-automation";
   const rows = (basis?.rows ?? []).map((row) => {
@@ -351,7 +343,7 @@ const guidedContent = (options: {
       text: row.text,
       basis: row.basis,
       sectionId: row.sectionId,
-      /** A row's status is this unit's (10.87); the batch digest holds its status across units. */
+      /** A row's status is this unit's; the batch digest holds its status across units. */
       scope: "this unit" as const,
       required: !statically || solid,
       ...(statically ? { closedOn: solid } : {}),
@@ -360,8 +352,9 @@ const guidedContent = (options: {
         judged?.does ??
         "No verified finding establishes this condition's outcome for this unit.",
       evidence: judged?.evidence ?? [],
-      // 11.1: Assemble rated every requirement of the row solid, yet the review found it not met
-      // or saw no evidence: the sources disagree, and the stop says so rather than showing it silently.
+      // The unit's coverage rates every requirement of the row solid, yet the review found it not
+      // met or saw no evidence: the sources disagree, and the stop says so rather than showing it
+      // silently.
       ...(solid && judged !== undefined && judged.status !== "met"
         ? {
             disagreement: `The assessment rated this row's proof solid, but the review found it ${judged.status === "not-met" ? "not met" : "without evidence"}`,
@@ -396,11 +389,11 @@ const guidedContent = (options: {
             verdict: review.verdict,
             message: review.message,
             uncited: stored!.uncited,
-            // 10.86: an approval beside a not-met row with no cited defect records no disposition.
+            // An approval beside a not-met row with no cited defect records no disposition.
             withheld: stored!.withheld === true,
             gaps: review.gaps,
           },
-    // A suggestion only on human-required units (10.67); not a disposition until a person sends it.
+    // A suggestion only on human-required units; not a disposition until a person sends it.
     suggestion:
       lane === "human-required" && review !== null && stored?.withheld !== true
         ? {
@@ -445,7 +438,6 @@ const CLASS: Readonly<Record<string, number>> = {
   "batch.recorded@1": 1,
   "unit.recorded@2": 2,
   "context.referenced@2": 3,
-  "assessment.recorded@2": 4,
   "assessment.recorded@3": 4,
   "delivery.recorded@1": 5,
   "comment.recorded@2": 6,
@@ -490,8 +482,8 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         retryable: false,
       });
     const run = ctx.runId;
-    // Positions are the cycle and the run's computation key (§10.2), never the run: a later
-    // generation of the same request (after a timeout, 10.42) appends only what the earlier packet
+    // Positions are the cycle and the run's computation key, never the run: a later
+    // generation of the same request (after a timeout) appends only what the earlier packet
     // lacks, under the same batch and unit IDs, so a cycle never holds two sets of units.
     const namespace = `review:${ctx.cycleId}:${ctx.runKey}:`;
     const store = yield* Computations.ComputationStore;
@@ -528,7 +520,10 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         .map(([key, id]) => ({ key, id }))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     };
-    /** The Dispose computation a recorded Guided stop was written from, as its content's inputs name it. */
+    /**
+     * The stored Dispose computation an older run's Guided stop was written from, as its content's
+     * inputs name it.
+     */
     const disposeOf = (eventId: string) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient;
@@ -665,7 +660,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
       });
     }
 
-    // The change map, for the Guided rows of units no review reached (§9.3).
+    // The change map, for the Guided rows of units no review reached.
     const changeMap =
       inputs.sources.changeMap === null
         ? undefined
@@ -847,7 +842,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         const units = assembled.units.filter(
           (unit) => unit.batchId === batch.id && unitIds.has(unit.id),
         );
-        // Units: owned ranges as Records holds them, without Assemble's hunk IDs (H7 review).
+        // Units: owned ranges as Records holds them, without the assembled units' hunk IDs.
         for (const unit of units) {
           const ownedRanges = recordedRanges(unit).map((kept) => kept.parsed);
           const built = event(
@@ -881,7 +876,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           unitEvents.set(unit.id, built.id);
           events.push(built);
         }
-        // Context references (0006's contract as M3 fills it). Those Publish can't record as
+        // Context references (record 0006's contract). Those Publish can't record as
         // references are disclosed once per reason for the batch, by their sources' names.
         const unpublished = new Map<UnpublishedReason, Array<string>>();
         for (const reference of assembled.references) {
@@ -952,7 +947,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           const anchored = a.validation.requirements
             .slice(0, 8)
             .map((r) => anchorIndices(r.anchors, recorded));
-          // 11.17: a checkpoint that reaches no owned line is anchored to its unit as a whole and
+          // A checkpoint that reaches no owned line is anchored to its unit as a whole and
           // shows in the briefing only, which the reader is told.
           const whole = a.validation.requirements
             .slice(0, 8)
@@ -967,7 +962,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
               ),
               unitIds: [unitIds.get(unit.id)!],
             });
-          // 11.20: where no test can check a requirement, the agent's reason is said to the reader.
+          // Where no test can check a requirement, the agent's reason is said to the reader.
           const untestable = a.validation.requirements.filter(
             (r) => r.untested !== "",
           );
@@ -981,7 +976,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
               ),
               unitIds: [unitIds.get(unit.id)!],
             });
-          // 11.18: what moved since the proof was recorded, said plainly for each unit.
+          // What moved since the proof was recorded, said plainly for each unit.
           const outOfDate = a.validation.requirements.filter(
             (r) => r.proofState === "out-of-date",
           );
@@ -995,8 +990,9 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
               ),
               unitIds: [unitIds.get(unit.id)!],
             });
-          // Within the event's caps, the first gap on each axis is kept, so 10.55's count (a gap
-          // on ease of validation) never depends on how many complexity gaps came first.
+          // Within the event's caps, the first gap on each axis is kept, so the count of units with
+          // high complexity and a gap on ease of validation never depends on how many complexity
+          // gaps came first.
           const firstOf = (axis: string) =>
             a.gaps.findIndex((g) => g.axis === axis);
           const keep = new Set(
@@ -1049,7 +1045,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
                     .map((r) => ({
                       requirement: clipText(r.requirement, 300),
                       // The basis first, so the cut to six never drops the scope item a
-                      // checkpoint sits under on the desk (11.23).
+                      // checkpoint sits under on the desk.
                       cites: citations(
                         [...(r.basis === "" ? [] : [r.basis]), ...r.cites],
                         6,
@@ -1103,7 +1099,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           );
           counts.assessments += 1;
         }
-        // Each obligation's status on every unit whose Guided stop holds it, for the digest (10.87).
+        // Each obligation's status on every unit whose Guided stop holds it, for the digest.
         const acrossUnits = new Map<
           string,
           {
@@ -1188,7 +1184,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             disposal?.key == null
               ? `missing:${unit.id}`
               : `computation:${disposal.key}`;
-          // The review: recorded once per unit and cycle and never regenerated (4.7, 4.11). When an
+          // The review: recorded once per unit and cycle and never regenerated. When an
           // earlier generation of this request already recorded one, it stands and this one is not
           // appended; a generation reviewing a unit the earlier one left without a review fills it.
           // Only earlier generations' Guided stops count, never one this run minted on an earlier
@@ -1443,7 +1439,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
             events: unitReviewEvents.map((e) => ({ key: e.base, id: e.id })),
           });
         }
-        // The batch digest, with each obligation's overall status across its units (10.87), then
+        // The batch digest, with each obligation's overall status across its units, then
         // the comments before the dispositions that rest on them (the append rule checks it).
         const obligations = [...acrossUnits].map(([row, entry]) => {
           const required = entry.units.filter((u) => u.required);
@@ -1549,11 +1545,11 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           })),
         });
       }
-      // Under 12.41, untouched units deliberately have no review. They do not affect packet
+      // Untouched units have no review. They do not affect packet
       // completeness; whether they need dispositions remains an open owner decision.
     }
 
-    // The run's gaps (2.5): one record each, attributed to Publish and to their units.
+    // The run's gaps: one record each, attributed to Publish and to their units.
     let gapSequence = 0;
     const gapEvents = gaps.map((gap) => ({
       id: stableUlid(
@@ -1594,7 +1590,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
           ...(gap.cause === undefined ? {} : { cause: gap.cause }),
         });
 
-    // Every proof artefact the packet cites becomes durable: re-reviews reuse it (4.7, 10.68).
+    // Every proof artefact the packet cites becomes durable: re-reviews reuse it.
     const promotions = yield* Proofs.promoteCited(
       [...citedProofs].filter((id) => ULID.test(id)),
     );
@@ -1609,7 +1605,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
       stableUlid(ctx.startedAt, CLASS["packet.published@1"]! * 256, packetKey);
     const superseded = yield* previousPacket(ctx.cycleId, packetId);
 
-    // The manifest, last (PU2): a durable content-addressed blob named by packet.published@1.
+    // The manifest, last: a durable content-addressed blob named by packet.published@1.
     const manifest = {
       version: PUBLISH_VERSION,
       run: {
@@ -1653,7 +1649,7 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
     };
     const [packetStatus] = yield* appendTelemetry(ctx.log, [packet]);
 
-    // Which units already have their needed dispositions (Dispositions.judge, §10.2).
+    // Which units already have their needed dispositions (Dispositions.judge).
     const closure: Record<string, number> = {};
     for (const unitId of publishedUnits) {
       const judged = yield* Dispositions.judge(unitId);
@@ -1690,7 +1686,7 @@ const previousPacket = (cycleId: string, before: string) =>
   });
 
 /**
- * One batch's events in one append transaction (PU1). Should Records refuse the batch (an event
+ * One batch's events in one append transaction. Should Records refuse the batch (an event
  * held with other content, or one it refuses), it is appended event by event instead: an event
  * held with other content keeps the stored one, whose ID the manifest names; a refused event has
  * no ID in the manifest and is disclosed; the packet is marked incomplete (`fellBack`).
@@ -1777,8 +1773,7 @@ const appendBatch = (
   });
 
 /** Why Publish can't record a context reference as `context.referenced@2`. */
-export type UnpublishedReason =
-  "no-unit" | "scope" | "stack" | "revision" | "anchor";
+export type UnpublishedReason = "no-unit" | "scope" | "revision" | "anchor";
 
 /** The reason `referenceEvent` records no event for a reference, or undefined when it records one. */
 export const unpublishedReason = (
@@ -1788,7 +1783,6 @@ export const unpublishedReason = (
   if (!reference.unitIds.some((id) => unitIds.has(id))) return "no-unit";
   const source = reference.source;
   if (source.origin === "scope") return "scope";
-  if (source.origin === "stack") return "stack";
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.revision))
     return "revision";
   return reference.anchors[0] === undefined ? "anchor" : undefined;
@@ -1810,8 +1804,6 @@ const unpublishedLine = (
       return names.length === 1
         ? `A scope source cited as context, ${names[0]}, was read but isn't shown beside the code, nor its note on why it applies and what to check before deciding.`
         : `${names.length} scope sources cited as context were read but aren't shown beside the code, ${lost}: ${list}.`;
-    case "stack":
-      return `${names.length} part(s) of the libraries this change uses were read as context but aren't shown beside the code yet, ${lost}: ${list}.`;
     case "revision":
       return `${names.length} context source(s) were read at a revision that isn't a commit, so they aren't shown beside the code, ${lost}: ${list}.`;
     case "anchor":
@@ -1835,9 +1827,6 @@ export const referenceEvent = (
   if (ids.length === 0) return undefined;
   const source = reference.source;
   if (source.origin === "scope") return undefined;
-  // A stack source (11.15) is no git object of the repository and nothing committed, so it is not
-  // published as a reference; how stack provenance appears in published references is open (SC9).
-  if (source.origin === "stack") return undefined;
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.revision))
     return undefined;
   const provenance = {
@@ -1903,7 +1892,7 @@ export const referenceEvent = (
   };
 };
 
-/** Publish's own stage telemetry (10.32): its stage record, as every stage's is recorded. */
+/** Publish's own stage telemetry: its stage record, as every stage's is recorded. */
 export const recordPublishStage = (
   ctx: PublishContext,
   record: StageRecord,
@@ -1941,5 +1930,5 @@ export const publishNote = (summary: PublishSummary) =>
       .join(", ") || "none"
   }${summary.manifest === null ? "" : `; manifest blob ${summary.manifest.slice(0, 12)}`}`;
 
-/** Helpers the new publisher (`publish-sections.ts`) reuses unchanged. */
+/** Helpers `publishSettled` (`publish-sections.ts`) reuses unchanged. */
 export { content as deliveryContent, eventHash, keyedIds };

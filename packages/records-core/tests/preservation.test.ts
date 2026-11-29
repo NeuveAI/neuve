@@ -4,7 +4,8 @@ import { z } from "zod";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Registry, Sessions, JobQueue } from "../src/index.ts";
@@ -1229,7 +1230,7 @@ test("modifiers retain fallback and absent-value semantics during an unrelated r
   });
 });
 
-// F29: operands that do not constrain a location cannot veto its additive repair.
+// Operands that do not constrain a location cannot veto its additive repair.
 test("mixed intersection operands repair nested additions at the occurrence they describe", () => {
   const leaf = z.strictObject({ used: z.number() });
   const left = z.strictObject({ child: leaf });
@@ -1305,7 +1306,7 @@ test("intersection union and discriminated union candidates keep declared keys a
   }
 });
 
-// F30: output declarations and rejections never erase a corrupt known input.
+// Output declarations and rejections never erase a corrupt known input.
 test("pipe input ownership protects known optional fields in strict and loose input modes", () => {
   for (const input of [
     z.strictObject({ used: z.number(), known: z.number().optional() }),

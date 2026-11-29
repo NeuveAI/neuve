@@ -1,8 +1,8 @@
-// Why: the silent failures the impact map and its check found, read over a hand-built new-shape
-// cycle beside an old-shape one in the same store: a unit with no lines (over 1,024 ranges, held
-// in a blob), an assessment read as none, gaps of an earlier publication shown as current, unit
-// citations that resolve to nothing, and an old unit link that reads as unknown. The old readers
-// must return nothing for the new shape and exactly what they returned before for the old one.
+// Why: silent failures, read over a hand-built new-shape cycle beside an old-shape one in the same
+// store: a unit with no lines (over 1,024 ranges, held in a blob), an assessment read as none, gaps
+// of an earlier publication shown as current, unit citations that resolve to nothing, and an old
+// unit link that reads as unknown. The old readers must return nothing for the new shape and read
+// the old one unchanged.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { UNDECIDED_GAP_PREFIX } from "@neuve/records-schema";
@@ -203,7 +203,7 @@ test("the standing packet of a new-shape cycle reads whole: every range, joined 
       applied: "human-suggested",
     },
   });
-  // Round 3: a section's own content is joined as the blob holds it, and a section whose blob
+  // A section's own content is joined as the blob holds it, and a section whose blob
   // entry has none has no content key, so the desk never guesses a briefing from titles. The side
   // its lines are on reads where the blob gives it, and a blob entry written before it still reads.
   expect(large.sections[0]?.content).toEqual({
@@ -217,7 +217,7 @@ test("the standing packet of a new-shape cycle reads whole: every range, joined 
     },
   });
   expect("content" in large.sections[1]!).toBe(false);
-  // What the floors read is returned unchanged, so the lanes eval can run them again.
+  // What the floors read is returned unchanged, so the floors can be run again on it.
   expect(large.sections[0]?.floorInputs).toEqual({
     facts: {
       removesDeclaration: false,
@@ -274,7 +274,7 @@ test("the standing packet of a new-shape cycle reads whole: every range, joined 
     lane: { applied: "human-required" },
   });
   expect("content" in small.sections[0]!).toBe(false);
-  // Round 3: the unit's one not-decided gap is returned attributed to that unit, with its kind
+  // The unit's one not-decided gap is returned attributed to that unit, with its kind
   // the shared prefix and the cause, by which readers hide it from a person.
   const undecided = packet.gaps.filter((gap) =>
     gap.payload.kind.startsWith(UNDECIDED_GAP_PREFIX),
@@ -340,7 +340,7 @@ test("each packet's gaps are its manifest's, and a gap Records does not hold is 
   expect(read.first?.batches).toHaveLength(1);
 });
 
-test("a run's own packet is its newest; the version 1 readers read nothing of the new shape and the old shape exactly as before", async () => {
+test("a run's own packet is its newest; the version 1 readers read nothing of the new shape and the old shape unchanged", async () => {
   const { location, fixture, old, oldPacket } = await bothShapes();
   const read = await runOn(
     location,
@@ -442,7 +442,7 @@ test("checkpoints come from each section's requirements with their line anchors 
   expect(packet.batches[1]!.units[0]!.checkpoints).toEqual([]);
 });
 
-test("stats read the new-shape cycle's pending and undecided counts, its manifest's gaps and its sections' 10.55 case", async () => {
+test("stats read the new-shape cycle's pending and undecided counts, its manifest's gaps and its high-complexity sections with a gap on ease of validation", async () => {
   const { location, fixture, old } = await bothShapes();
   const read = await runOn(
     location,

@@ -21,9 +21,9 @@ import {
 } from "./search-index.ts";
 
 /**
- * Hunks with their enclosing symbols and their queries (proposal §5.2), for one commit at
- * `commit.prepare` and for a range at the review request: the same code, so a commit's hunk and the
- * range's hunk carry the same text and query when they are the same change (PC13's reuse rule).
+ * Hunks with their enclosing symbols and their queries, for one commit at `commit.prepare` and for
+ * a range at the review request: the same code, so a commit's hunk and the range's hunk carry the
+ * same text and query when they are the same change.
  */
 
 /** The benchmark's Q1 recipe: path, enclosing symbol, the hunk with its three context lines. */

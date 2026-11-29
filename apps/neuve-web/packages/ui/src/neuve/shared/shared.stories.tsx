@@ -62,7 +62,7 @@ export const SegmentedControl: Story = {
 }
 
 /**
- * The one disclosure style (round 3): a 40px chevron row, the chevron turns
+ * The one disclosure style: a 40px chevron row, the chevron turns
  * 90° in 200ms, label and count chip; the content rises in. Native
  * <details>, so find-in-page opens it.
  */

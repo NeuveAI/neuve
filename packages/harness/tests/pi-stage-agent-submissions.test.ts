@@ -1,9 +1,8 @@
-// Why: an answer the schema refused was recorded as clean, so a run could not explain its second
-// model calls. A step's result now says what the step answered to each of its answers at the time,
-// as recorded with each answer: refused by the schema, refused by the checks, advised, or
-// accepted. Each case says what it guards. The production agent step runs on a real pi harness
-// over SQLite (`pi/stages/fixture.ts`) and, for the contract engine, the fake runtime of
-// `pi/stages/contract-fixture.ts`.
+// A step's result says what the step answered to each of its answers at the time, as recorded with
+// each answer: refused by the schema, refused by the checks, advised, or accepted, so a run can
+// explain its second model calls. Each case says what it guards. The production agent step runs on
+// a real pi harness over SQLite (`pi/stages/fixture.ts`) and, for the contract engine, the fake
+// runtime of `pi/stages/contract-fixture.ts`.
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
@@ -233,9 +232,8 @@ test("resume: a step taken up again in a fresh process gives the same list as on
 });
 
 // Guards that nothing else changes: a step whose composition ignores the list (the fixture's own)
-// stores the output, summary and stage record it stored before, with no list in any of them or in
-// the run log.
-test("a composition that ignores the list stores and records exactly what it did before", async () => {
+// stores its output, summary and stage record with no list in any of them or in the run log.
+test("a composition that ignores the list stores and records no list", async () => {
   const run = await world("submissions-unchanged");
   run.script.push(submitting(null, "submit-1"), submitting(5, "submit-2"));
   const opened = await run.open();
@@ -264,7 +262,7 @@ test("a composition that ignores the list stores and records exactly what it did
       status: "submitted",
       output: { answer: 5 },
     });
-    // The summary's fields as the step stored them before the list existed, in the same order.
+    // The summary's fields, with no list among them, in this order.
     expect(Object.keys(stored?.["summary"] ?? {})).toEqual([
       "agent",
       "stage",
@@ -503,8 +501,8 @@ test("a resumed final phase with a check that reads tool state lists the refusal
   }
 });
 
-// Guards an older stored conversation: an answer stored without a label (as a build before the
-// label stored it) still reads, the step goes on, and that call has no entry in the list.
+// Guards a stored conversation whose answer has no label: it still reads, the step goes on, and
+// that call has no entry in the list.
 test("an answer stored without a label reads, and that call has no entry", async () => {
   const { run, seen } = await recorded("submissions-older-doc");
   let release: () => void = () => {};
@@ -523,7 +521,7 @@ test("an answer stored without a label reads, and that call has no entry", async
   const id = await run.start(first);
   await first.harness.resume();
   await closing;
-  // What an older build stored for the call: its text and whether it ended the round only.
+  // A stored answer without a label: its text and whether it ended the round only.
   const conversationId = await agentConversation(first.harness);
   const stored = await first.harness.commit(async (tx) => {
     const doc = await tx.doc(AgentContextDoc, conversationId);

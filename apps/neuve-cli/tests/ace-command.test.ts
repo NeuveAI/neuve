@@ -2,12 +2,6 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { runAceReviewCommand } from "../src/ace-review-command.ts";
-
-test("the Neuve proxy leaves original Ace commands to the original CLI", async () => {
-  for (const command of ["new", "tabs", "directory", "key", "backup", "serve"])
-    expect(await runAceReviewCommand([command])).toBeUndefined();
-});
 
 test("the complete Ace CLI help and Neuve review flags remain reachable", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ace-command-"));

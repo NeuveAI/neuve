@@ -16,18 +16,16 @@ import { NoStore, readRecords, repository } from "./records.server"
 import { requestFromWeb } from "./review-request.server"
 
 /**
- * "Start a review" on the empty overview (M5 ST1–ST4, 10.103). Before the
- * press the overview shows what it will review and on which route (ST2): a
- * feature branch against its base, or the branch the repository works on
- * directly (main) against its remote-tracking copy (origin/main). The press
- * relays to the harness's request through its subpath as the person git
- * names (ST1, `requestFromWeb`), then wakes a worker that is already running.
- * It never starts one: the owner starts the worker from a shell that holds
- * the route's sign-in (ST4), and the running state says when none runs or
- * when the running one lacks the sign-in (ST3).
+ * "Start a review" on the empty overview. Before the press the overview
+ * shows what it will review and on which route: a feature branch against its
+ * base, or the branch the repository works on directly (main) against its
+ * remote-tracking copy (origin/main). The press relays to the harness's
+ * request through its subpath as the person git names (`requestFromWeb`),
+ * then wakes a worker that is already running. It never starts one: the
+ * owner starts the worker from a shell that holds the route's sign-in, and
+ * the running state says when none runs or when the running one lacks the
+ * sign-in.
  */
-
-/* ── What the press reviews (ST2, 10.103) ──────────────────── */
 
 const git = async (at: string, args: ReadonlyArray<string>) => {
   const { code, out } = await run(at, args)
@@ -38,7 +36,7 @@ const exists = async (at: string, ref: string) =>
   (await git(at, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !==
   undefined
 
-/** The route the request freezes (the user's settings, 10.85), as `provider/model`. */
+/** The route the request freezes (the user's settings), as `provider/model`. */
 const routeName = () => {
   const route = settingsRoute()
   return `${route.provider}/${route.model}`
@@ -131,8 +129,6 @@ export async function branchPreview(): Promise<Preview> {
     preview: { branch, base, headOid, mergeBase, ahead, route: routeName() },
   }
 }
-
-/* ── The running state (ST3) ───────────────────────────────── */
 
 /** A worker answers on the repository's socket. */
 const workerLive = (location: StoreLocation) =>
@@ -237,8 +233,6 @@ export async function reviewStart(): Promise<ReviewStart> {
     ...(found.failure === undefined ? {} : { failure: found.failure }),
   }
 }
-
-/* ── The press (ST1, ST4) ──────────────────────────────────── */
 
 /**
  * Requests the review of the shown range (its merge base to its head) as the

@@ -89,7 +89,7 @@ const changeDuringRead = (
 };
 
 for (const marker of ["absent", "empty"] as const) {
-  test(`F2: main's unmarked claim refuses with ${marker} marker table and no listener`, async () => {
+  test(`main's unmarked claim refuses with ${marker} marker table and no listener`, async () => {
     const { location } = await setup(marker);
     const result = await Effect.runPromise(
       Effect.result(
@@ -101,7 +101,7 @@ for (const marker of ["absent", "empty"] as const) {
       expect(result.failure._tag).toBe("OlderWorkerHeld");
   });
   for (const listening of [false, true])
-    test(`F2: changed read with ${marker} marker and ${listening ? "legacy" : "absent"} listener refuses despite contender lock`, async () => {
+    test(`changed read with ${marker} marker and ${listening ? "legacy" : "absent"} listener refuses despite contender lock`, async () => {
       const { location, path } = await setup(marker);
       const commands = listening ? listen(path, "legacy") : [];
       const lock = await Effect.runPromise(
@@ -140,7 +140,7 @@ for (const marker of ["absent", "empty"] as const) {
     });
 }
 
-test("F2: changed read can wake a status-confirmed accepted current claim", async () => {
+test("changed read can wake a status-confirmed accepted current claim", async () => {
   const { location, path, at } = await setup("current");
   const commands = listen(
     path,
@@ -208,7 +208,7 @@ const tree = (directory: string): unknown =>
       ];
     });
 for (const long of [false, true])
-  test(`F3: read-only legacy diagnosis preserves a 0400 lifetime file and creates nothing, ${long ? "long" : "short"} path`, async () => {
+  test(`read-only legacy diagnosis preserves a 0400 lifetime file and creates nothing, ${long ? "long" : "short"} path`, async () => {
     const { location } = await setup("none");
     const selected = long
       ? { ...location, directory: join(location.directory, "long".repeat(45)) }

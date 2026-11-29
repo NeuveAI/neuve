@@ -1,11 +1,10 @@
-// Why (NEU-148): two model readings will judge each changed section of a review. The review task
+// Two model readings judge each changed section of a review. The review task
 // gives them one optional hook. Their plan reads only what exists when Precompute ends (the range
 // manifest's key and the front task's ID), so the review creates a plan task in the commit that
 // creates the front task; that task runs the readings' `prepare` beside Frame and Map and creates
 // the reading tasks, owned by the review, in its own commit. Nothing waits for it but Link: the
-// review waits for it beside the finders, then on the readings it named, and hands their outcomes
-// to the readings' collector before Link. The finders are started by the front task when Frame
-// lands (slice B), as the stand-in below does. These tests drive the real review task and the real
+// review waits for it beside the front task, then on the readings it named, and hands their
+// outcomes to the readings' collector before Link. These tests drive the real review task and the real
 // plan task on a real pi Harness with minimal native child tasks in the stage port's shape, as
 // `pi-host.test.ts` does (the shape test's fixture builds its own port and cannot take one).
 import { expect, test } from "bun:test";
@@ -29,7 +28,6 @@ import {
   type ReviewStagesPort,
 } from "../src/pi/review-task.ts";
 import type { FrontInput, FrontResult } from "../src/pi/stages/front-task.ts";
-import type { LeadsInput, LeadsResult } from "../src/pi/stages/leads-task.ts";
 import type {
   RelationsInput,
   RelationsResult,
@@ -62,9 +60,7 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 const FALLBACK_REASON = "the frame is unavailable";
 
-// The front task starts the finders when Frame lands (NEU-148 slice B), owned by the review, and
-// returns them: this stand-in does so in its one commit, under the same start rule, reading `clock`
-// for the time, and then writes the one `review.schedule` row as the front task does. `before` runs
+// A stand-in for the front task, ending in its one commit with a Frame and a Map. `before` runs
 // as it starts; `atEnd` inside its terminal commit; `fallback` ends it without a Frame or a Map.
 const frontTask = (
   clock: (now: number) => number,
@@ -76,7 +72,6 @@ const frontTask = (
     /** It ends failed, as a front task whose step failed does. */
     readonly fails?: boolean;
     readonly ended?: () => void;
-    /** How each finder ends, by lens; a lens not named completes with its findings. */
   },
 ) =>
   defineTask<FrontInput, { phase: "run" }, FrontResult>({
@@ -140,32 +135,7 @@ const frontTask = (
         context,
       ),
   });
-const leads = defineTask<LeadsInput, { phase: "run" }, LeadsResult>({
-  name: "test.leads",
-  version: 1,
-  initial: () => ({ phase: "run" }),
-  phases: {
-    run: (_task, runtime, context) =>
-      runtime.commit(
-        () => ({
-          status: "terminal",
-          outcome: {
-            status: "completed",
-            result: { status: "stored", key: "leads-key" },
-          },
-        }),
-        context,
-      ),
-  },
-  abort: (_task, runtime, context) =>
-    runtime.commit(
-      () => ({
-        status: "terminal",
-        outcome: { status: "aborted", reason: "stopped" },
-      }),
-      context,
-    ),
-});
+
 /**
  * A stand-in for the relations task: held until `released` (or its abort), then stored. It writes
  * `relations.end` as it ends and `relations.aborted` when pi aborts it.
@@ -288,11 +258,9 @@ type Seen = {
   /** Open review and plan transactions when `prepare` was called and when it resolved. */
   readonly open: Array<number>;
   readonly prepared: Array<Parameters<Readings["prepare"]>[0]>;
-  /** The deadline each finder was created with, in creation order (read from their inputs). */
   /** How many reading tasks existed in the front task's terminal commit. */
   readingsAtFrontEnd?: number;
   published?: PublishInput;
-  /** The finders' results Link received. */
   /** When Link started, in true time. */
   linkAt?: number;
   /** The review's status as the relations stand-in was released, after Publish's commit. */
@@ -308,8 +276,8 @@ const runReview = async (options: {
   /**
    * How `prepare` behaves past its usual few milliseconds:
    * - `throws`, `throwsSync`: rejects, or throws before returning a promise;
-   * - `slow`: succeeds only once Fill (or, after a fallback, Publish) has started, so after Frame,
-   *   the finders' start and Map;
+   * - `slow`: succeeds only once Fill (or, after a fallback, Publish) has started, so after Frame
+   *   and Map;
    * - `held`: honours its signal, and is held until it aborts;
    * - `ignores`: ignores its signal and never settles;
    * - `stops`: stops the review, then honours its signal;
@@ -324,16 +292,14 @@ const runReview = async (options: {
     | "stops"
     | "stopsBeforeCommit";
   /**
-   * The front task reads the clock as this long before the cut-off, so the start rule lets the
-   * finders start although the cut-off is near and two runs start them at the same moment relative
-   * to it; the review's phases read true time.
+   * The time the front task's clock reads, this long before the cut-off; the review's phases read
+   * true time.
    */
   readonly frontAtMsBeforeCutoff?: number;
   /** The front task waits (up to 5 s) for the plan's commit before its own. */
   readonly frontWaitsForPlan?: boolean;
   /** The front task ends without a Frame or a Map. */
   readonly frontFallback?: boolean;
-  /** How each finder ends, by lens; a lens not named completes with its findings. */
   /** The front task ends failed. */
   readonly frontFails?: boolean;
   /**
@@ -580,7 +546,6 @@ const runReview = async (options: {
   const plan = observe(readingsPlanTask(log, readings), "plan");
   const port: ReviewStagesPort = {
     front: childOf(front),
-    leads: childOf(leads),
     ...(options.relations ? { relations: childOf(relations) } : {}),
     precompute: async () => ({
       record: record("precompute", "precompute"),
@@ -616,7 +581,7 @@ const runReview = async (options: {
   registry.install(
     defineExtension({
       name: "test.stages",
-      tasks: [front, leads, relations, reading, plan],
+      tasks: [front, relations, reading, plan],
     }),
   );
   registry.install(reviewExtension(task));
@@ -696,8 +661,8 @@ const states = (run: Run) =>
     .map((commit) => ({ phase: commit.phase, state: commit.state }));
 /** The same with the plan's ID taken out of each checkpoint. */
 /**
- * What a port-absent run publishes, with the one line a review with the readings on adds when no
- * reading ran (round 18: no drop is silent).
+ * What a port-absent run publishes, with the one line a review with a readings port adds when no
+ * reading ran (no drop is silent).
  */
 const withNoReadings = (absent: Run) => ({
   ...absent.seen.published!,
@@ -729,7 +694,7 @@ const outcomeOf = (r: Collected["readings"][number]) => r.outcome;
 const kind = (run: Run, name: string) =>
   run.tasks.filter((t) => t.kind === name);
 
-// The run's fixed values, as the review task without the hook (f1ed6458) commits them.
+// The run's fixed values, as the review task without the hook commits them.
 const PRE = record("precompute", "precompute");
 const FRAME = record("frame", "frame");
 const FILL = record("link", "link.fill");
@@ -744,10 +709,9 @@ const KEYS = {
   mapKey: "map-key",
   manifestKey: "manifest-key",
 };
-// Task IDs on a fresh store without the port: the front is 7, the leads 8, the finders 9 to 12.
-// With it, the plan is 9, created in the same commit, and the finders and readings follow in the
-// order the front task's and the plan's commits land.
-const PLAN = 9;
+// Task IDs on a fresh store: the front is 7 and, with the port, the plan 8, created in the same
+// commit; the readings follow.
+const PLAN = 8;
 
 const THREE: ReadonlyArray<ReadingEnd> = [
   "completed",
@@ -769,8 +733,7 @@ const readingsOf = (run: Run) =>
     task: t.id,
   }));
 /**
- * The review's commits up to Link's wait, without the plan's ID and with each finder named by its
- * place, not its task ID (the plan's ID shifts them).
+ * The review's commits up to Link's wait, without the plan's ID.
  */
 const upToLinkWait = (run: Run) => {
   const finders = kind(run, "test.finder").map((t) => t.id);
@@ -788,20 +751,7 @@ const before = (run: Run, first: string, then: string) => {
   expect(b).toBeGreaterThan(a);
 };
 
-// Why: the hook must cost nothing when it is off. These values are what the same run commits on
-// f1ed6458, before the hook existed (this test was run there, unchanged, and passed). Since
-// 5c783b7d no checkpoint names the leads task and Link goes to Publish at once (`running`). With
-// the port absent no plan task is created, so every task ID is today's.
-
-// Why: the readings' plan starts when its inputs exist, in Precompute's commit beside the front
-// task, so it never waits for Frame or Map; the review waits for it only before Link, beside the
-// finders, then on the readings it named, and collects them without a poll in creation order.
-
-// Why: the readings exist before the front task ends. The front task here waits for the plan's
-// commit before its own (up to 5 s); had the plan waited for the front task, its commit would find
-// no reading.
-
-// Why: a failed reading must never fail the review; the collector records it as not judged.
+// A failed reading must never fail the review; the collector records it as not judged.
 test("a failed and a faulted reading still complete and publish the review, with the collector's records", async () => {
   const run = await runReview({
     readings: ["failed", "faulted", "completed"],
@@ -833,7 +783,7 @@ test("a failed and a faulted reading still complete and publish the review, with
     record("verify", "read.r2", "skipped"),
     record("verify", "read.r3"),
   ];
-  // The collector's records come after the finders' and before Link's.
+  // The collector's records come before Link's.
   expect(run.outcome).toEqual({
     status: "completed",
     result: {
@@ -849,9 +799,9 @@ test("a failed and a faulted reading still complete and publish the review, with
   ]);
 }, 30_000);
 
-// Why: replay safety, in the shape test's pattern. A review phase or the plan task replayed after
+// Replay safety, in the shape test's pattern. A review phase or the plan task replayed after
 // its commit's change ran (and the commit did not land) creates each task once, in the commit that
-// lands: one plan, one front task, four finders, three readings, collected once. Only a replayed
+// lands: one plan, one front task, three readings, collected once. Only a replayed
 // plan prepares again, with its own row and span; a replayed review phase never plans.
 for (const replay of ["precompute", "front", "fill", "link", "plan"] as const)
   test(`replaying ${replay === "plan" ? "the plan task" : `the ${replay} phase`} creates each reading once`, async () => {
@@ -883,12 +833,9 @@ for (const replay of ["precompute", "front", "fill", "link", "plan"] as const)
     ).toEqual(["completed", "completed", "completed"]);
   }, 30_000);
 
-// Why: the finders' start rule no longer gates the readings. When too little time is left for the
-// finders, the readings exist anyway, Link waits for their plan and them, and the collector runs.
-
-// Why: an optional port must not be able to fail a review. A `prepare` that throws, as a rejected
+// An optional port must not be able to fail a review. A `prepare` that throws, as a rejected
 // promise or before it returns one, leaves the review publishing exactly what a port-absent run
-// publishes, every finder's candidate included and the line that no reading ran, with no reading
+// publishes, with the line that no reading ran, with no reading
 // and one row saying it failed.
 for (const mode of ["throws", "throwsSync"] as const)
   test(`a prepare that ${mode === "throws" ? "rejects" : "throws at once"}: the review publishes as without the port, with no reading`, async () => {
@@ -915,7 +862,7 @@ for (const mode of ["throws", "throwsSync"] as const)
         type: "readings.prepare",
         taskId: reviewOf(run),
         status: "failed",
-        // The failure's kind, never its text (round 22): a thrown Error says `Error`.
+        // The failure's kind, never its text: a thrown Error says `Error`.
         tag: "Error",
         durationMs: expect.any(Number),
       },
@@ -923,10 +870,10 @@ for (const mode of ["throws", "throwsSync"] as const)
     expect(prepareSpans(run).map((s) => s["status"])).toEqual(["error"]);
   }, 30_000);
 
-// cut-off): a `prepare` held until its signal aborts, or one deaf to it that never settles, ends the
-// plan at that bound without readings, and Link follows then, not at the cut-off. The review
-// publishes what a port-absent run publishes, with the line that no reading ran. The run's cut-off is
-// 76 s away, so the bound comes in about a second.
+// The plan has its own bound, well before the cut-off: a `prepare` held until its signal aborts, or
+// one deaf to it that never settles, ends the plan at that bound without readings, and Link follows
+// then, not at the cut-off. The review publishes what a port-absent run publishes, with the line
+// that no reading ran. The run's cut-off is 76 s away, so the bound comes in about a second.
 for (const mode of ["held", "ignores"] as const)
   test(`a prepare that is ${mode === "held" ? "held to its bound" : "deaf to its signal"} ends the plan at its bound, without readings`, async () => {
     const options = { cutoffAfterMs: 76_000, frontAtMsBeforeCutoff: 200_000 };
@@ -953,7 +900,7 @@ for (const mode of ["held", "ignores"] as const)
     expect(run.endedAt).toBeLessThan(run.cutoffAt - 60_000);
   }, 30_000);
 
-// Why: going on without readings must not swallow a real stop. A stop while `prepare` runs aborts
+// Going on without readings must not swallow a real stop. A stop while `prepare` runs aborts
 // the plan with the review: aborted, nothing published, no reading, the span ended once, and no
 // `readings.prepare` row (the row says how a `prepare` ended for the review; this one ended with it).
 test("a stop during prepare still stops the review", async () => {
@@ -976,7 +923,7 @@ test("a stop during prepare still stops the review", async () => {
   expect(prepareSpans(run).map((s) => s["status"])).toEqual(["error"]);
 }, 30_000);
 
-// Why: a stop after `prepare` returned and before the plan's commit stops the review, creates no
+// A stop after `prepare` returned and before the plan's commit stops the review, creates no
 // reading, and ends the span once, as it ended (`ok`).
 test("a stop after prepare returned and before the plan's commit still stops the review", async () => {
   const run = await runReview({
@@ -995,7 +942,7 @@ test("a stop after prepare returned and before the plan's commit still stops the
   expect(prepareSpans(run).map((s) => s["status"])).toEqual(["ok"]);
 }, 30_000);
 
-// Why: a stop while the readings run, and while the review waits, stops the review and every
+// A stop while the readings run, and while the review waits, stops the review and every
 // reading it owns: no unowned work, nothing published, no hang.
 test("a stop while the readings run stops the review and its readings", async () => {
   const run = await runReview({
@@ -1023,15 +970,9 @@ test("when Frame falls back, no reading starts and the review publishes its fall
   expect(kind(run, "test.reading")).toEqual([]);
 }, 30_000);
 
-// Why: a finding must reach the readings' decision exactly as it reaches Link. With one finder
-// completed (its unused Verify included), one aborted at the cut-off with no result (the review
-// fills in its entry) and one skipped, the collector gets the very list Link gets, in its order.
-// The readings are created by their plan; `collect` runs in Link's invocation after it waited on
-// them, with the same finders' list that invocation hands Link.
-
-// Why (NEU-148 WP11): the relations task is started in Precompute's commit beside the leads and
+// The relations task is started in Precompute's commit beside the front and
 // nothing in the review waits for it. Held until Publish's commit has landed, it moves none of
-// Frame, the finders' start, Map, Link or Publish: the review's commits up to Link's wait, the
+// Frame, Map, Link or Publish: the review's commits up to Link's wait, the
 // schedule and what it publishes are a run's without it. The review owns it, so the review stays
 // `completing` after Publish and becomes terminal only once it ends.
 test("a held relations task delays nothing before Publish, and the review ends only after it", async () => {
@@ -1044,16 +985,15 @@ test("a held relations task delays nothing before Publish, and the review ends o
   expect(pre).toHaveLength(1);
   expect(pre[0]!.created).toEqual([
     { kind: "test.front", id: 7 },
-    { kind: "test.leads", id: 8 },
-    { kind: "test.relations", id: 9 },
+    { kind: "test.relations", id: 8 },
   ]);
-  // No checkpoint or wait names it: the commits are a run's without it, the finders by place.
+  // No checkpoint or wait names it: the commits are a run's without it.
   expect(upToLinkWait(run)).toEqual(upToLinkWait(absent));
   expect(states(run).map((s) => s.phase)).toEqual(
     states(absent).map((s) => s.phase),
   );
   for (const { state } of states(run))
-    expect((state?.["on"] as number[] | undefined) ?? []).not.toContain(9);
+    expect((state?.["on"] as number[] | undefined) ?? []).not.toContain(8);
   expect(run.seen.published).toEqual(absent.seen.published);
   // Its input row names the manifest alone.
   expect(
@@ -1063,7 +1003,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   ).toEqual([
     {
       type: "task.inputs",
-      taskId: 9,
+      taskId: 8,
       owner: review,
       kind: "relations",
       inputs: { manifest: "computation:manifest-key" },
@@ -1075,7 +1015,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   before(run, "relations.end", "review.terminal");
   expect(kind(run, "test.relations")).toEqual([
     expect.objectContaining({
-      id: 9,
+      id: 8,
       owner: review,
       status: "terminal",
       outcome: { status: "completed", result: { status: "stored" } },
@@ -1083,7 +1023,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   ]);
 }, 30_000);
 
-// Why: the review stays `completing` until the relations task ends, also on the path where Frame
+// The review stays `completing` until the relations task ends, also on the path where Frame
 // falls back and the review goes to Publish from the front phase.
 test("when Frame falls back, a held relations task changes nothing published, and the review ends after it", async () => {
   const absent = await runReview({ frontFallback: true });
@@ -1096,7 +1036,7 @@ test("when Frame falls back, a held relations task changes nothing published, an
   before(run, "relations.end", "review.terminal");
 }, 30_000);
 
-// Why: a review whose front task fails is failed, and pi aborts the work it owns first: the held
+// A review whose front task fails is failed, and pi aborts the work it owns first: the held
 // relations task is aborted, not left running, and the review still ends.
 test("when the front task fails, pi aborts the relations task and the review fails", async () => {
   const absent = await runReview({ frontFails: true });

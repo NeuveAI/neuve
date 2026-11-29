@@ -1,8 +1,7 @@
 /**
- * The phased delivery choreography (the jig's proposal): one morph per
- * change on a monotonic curve, leaving blocks out before it (less the
- * overlap), arriving blocks from a share of its travel; the app's default
- * stays today's choreography.
+ * The phased delivery choreography: one morph per change on a monotonic
+ * curve, leaving blocks out before it (less the overlap), arriving blocks
+ * from a share of its travel.
  */
 import { describe, expect, test } from "bun:test"
 import { cubicBezier } from "motion/react"

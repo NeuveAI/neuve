@@ -1,7 +1,6 @@
 import type { Declarations } from "./declarations.ts";
 import {
   CALL_FAMILIES,
-  IMPORT_TARGET_KINDS,
   MATCH_CLASSES,
   SITE_SHOWS,
   SUPPORT_CLASSES,
@@ -9,14 +8,13 @@ import {
   matchClassOf,
   type CallFamily,
   type MatchClass,
-  type RelationsGap,
   type RelationsIndex,
   type RelationsSide,
   type SupportClass,
 } from "./relations-index.ts";
 
 /**
- * A relation slice per changed symbol at each side of a range (NEU-148 WP11): pure and
+ * A relation slice per changed symbol at each side of a range: pure and
  * deterministic, no I/O and no clock. The lookups a slice reads are built once per index object and
  * shared, sealed, by every later call on it (`sideView`); they never change what a call returns. A subject is what the caller reviews as one thing (a section
  * or a hunk); its `old` ranges join the base index and its `new` ranges the head index, by path and
@@ -40,14 +38,13 @@ import {
 /**
  * What every slice says Graph's relations may not show, whatever the read covered: places where an
  * edge may be missing, or where the edge there is no evidence. Each key, as measured on the real
- * engine (the shared fixture `tests/fixtures/relations-real-fixture.ts`, engines `d592b44` and
- * `6082ab4`, and the measures report `neu-148/reports/graph-relations-measures.md`):
+ * engine (the shared fixture `tests/fixtures/relations-real-fixture.ts`):
  * - `jsx-element-use`: a component used as a JSX element gets no call edge.
  * - `function-used-as-value`: a function passed by name as a call argument (`xs.map(double)`) DOES
  *   get an edge, matched as the call would be, and its site shows `reference` on an engine that
  *   declares call lines. Every other use as a value gets none: assigned, returned, held in an array
  *   or object literal, a JSX attribute (`onClick={handler}`), or an argument after a string literal
- *   (`test("case", handler)`). Before call lines this key was `function-passed-by-name`.
+ *   (`test("case", handler)`).
  * - `call-through-namespace`: a call through a namespace object may get no edge.
  * - `go-method-through-receiver`: a Go method called through a receiver gets an edge matched
  *   `receiver-type` in its own file and only `name-only` from another package, which is no
@@ -78,7 +75,7 @@ export const COUNTERPART_RULE =
  * The one member whose callers include the constructions Graph records on its container (`new X()`
  * is a `CONSTRUCTS` edge into the class): a member named exactly `constructor`, in TypeScript or
  * JavaScript. So narrow because a relation is used only where its trust was measured, and only this
- * case was (3 of 3 in the measures report). Any other member reads no container constructions.
+ * case was. Any other member reads no container constructions.
  */
 export const CONSTRUCTOR_READING = {
   name: "constructor",
@@ -574,94 +571,6 @@ const pathCoverage = (
       failures: [...failures],
     },
   };
-};
-
-/**
- * Where one import of one file resolves at a side's commit, as Graph classified it. The five
- * targets are Graph's answers (`unresolved`: Graph looked and found nothing). The rest say why
- * there is no answer: the side was not read; the engine that built the index does not classify;
- * the importing file is not in the snapshot or Graph reported a failure for it (its path coverage,
- * as a slice gives it); or the file was read and has no import with that specifier, a mismatch
- * the caller must see and never read as unresolved.
- */
-export type ImportTargetAnswer =
-  | Readonly<{ kind: "file"; path: string }>
-  | Readonly<{
-      kind: "declared-package";
-      name: string | null;
-      manifest: string;
-    }>
-  | Readonly<{ kind: "builtin" }>
-  | Readonly<{ kind: "unresolved" }>
-  | Readonly<{ kind: "not-classified" }>
-  | Readonly<{ kind: "side-not-read"; gap: RelationsGap }>
-  | Readonly<{ kind: "classification-unavailable" }>
-  | Readonly<{
-      kind: "file-not-read";
-      reason:
-        | "under-gitlink"
-        | "go-build-excluded"
-        | "no-file-record"
-        | "partial-failure";
-      failures: readonly string[];
-    }>
-  | Readonly<{ kind: "not-found" }>;
-
-/** An index's imports by file and specifier, with its path coverage; built once per index. */
-class ImportView extends PathView {
-  readonly imports = new Map<string, number>();
-
-  constructor(index: RelationsIndex) {
-    super(index);
-    index.imports.path.forEach((path, at) => {
-      const key = `${this.text(path)}\0${this.text(index.imports.specifier[at] ?? 0)}`;
-      if (!this.imports.has(key)) this.imports.set(key, at);
-    });
-  }
-}
-const importViews = new WeakMap<RelationsIndex, ImportView>();
-
-export const importTarget = (
-  side: RelationsSide,
-  path: string,
-  specifier: string,
-): ImportTargetAnswer => {
-  if (isRelationsGap(side))
-    return { kind: "side-not-read", gap: { gap: side.gap, tag: side.tag } };
-  if (side.coverage.importTargets?.status !== "classified")
-    return { kind: "classification-unavailable" };
-  let view = importViews.get(side);
-  if (view === undefined) {
-    view = new ImportView(side);
-    importViews.set(side, view);
-  }
-  const coverage = pathCoverage(view, path).snapshot;
-  if (coverage.kind === "not-in-snapshot")
-    return { kind: "file-not-read", reason: coverage.reason, failures: [] };
-  if (coverage.kind === "read" && !coverage.parsed)
-    return {
-      kind: "file-not-read",
-      reason: "partial-failure",
-      failures: coverage.failures,
-    };
-  const at = view.imports.get(`${path}\0${specifier}`);
-  if (at === undefined) return { kind: "not-found" };
-  const imports = side.imports;
-  const kind = IMPORT_TARGET_KINDS[imports.kind[at] ?? 0] ?? "not-classified";
-  const target = view.text(imports.target[at] ?? 0);
-  const name = imports.name[at] ?? -1;
-  switch (kind) {
-    case "file":
-      return { kind, path: target };
-    case "declared-package":
-      return {
-        kind,
-        name: name === -1 ? null : view.text(name),
-        manifest: target,
-      };
-    default:
-      return { kind };
-  }
 };
 
 /** The rows that may count as evidence: every one not matched by name only. */

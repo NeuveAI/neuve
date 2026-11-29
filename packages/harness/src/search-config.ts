@@ -10,7 +10,6 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { Effect, Option } from "effect";
-import { z } from "zod";
 import { observeGraphProvider } from "@neuve/graph-client";
 import {
   BASE_REVISION,
@@ -23,40 +22,20 @@ import type { GraphRuntime } from "./graph-search.ts";
 import { BENCH_R_IDENTITY } from "./hybrid.ts";
 import {
   DEFAULT_RETRIEVER,
-  E0Config,
-  GraphConfig,
+  type E0Config,
+  type GraphConfig,
   type HybridConfig,
-  type RetrieverConfig,
 } from "./retriever.ts";
 import type { Settings } from "./settings.ts";
 
-/**
- * Investigate's search tools beyond BM25 (10.89) and the retriever its leads come from: what a run
- * is frozen with (`SearchConfig`, in the request and the run key) and what the worker needs on this
- * machine to serve them (`SearchRuntime`, from the user's settings, never keyed). A request resolves
- * both from the settings; the worker resolves the runtime again from the same settings and refuses
- * nothing silently: a tool whose runtime is missing answers with a disclosed gap.
- */
+/** What hybrid search needs on this machine, from the user's settings (`search.hybrid`). */
 
-/**
- * How long a review waits on Graph at a time (architecture record 0013): one `graph_search` call,
- * or the review's whole round of lead searches, the waits for a slot and the base's preparation
- * included. Past it the search keeps running and keeps its answer (`GRAPH_SEARCH_DEADLINE_MS`), and
- * the review moves on with a disclosed gap or the keyword search's leads. Set low enough that Graph
- * never sets a review's pace; tuned from the fallback rate and Graph's timings.
- */
+/** How long a relations round waits on Graph at a time; the read keeps running past it. */
 export const GRAPH_DEADLINE_MS = 20_000;
 /** Graph's pool depth, as the benchmark's G-fork arm and H3's Graph input. */
 export const GRAPH_TOP_K = 50;
 
-export const SearchConfig = z.strictObject({
-  graph: GraphConfig.nullable(),
-  e0: E0Config.nullable(),
-  graphDeadlineMs: z.int().min(1_000).max(600_000),
-});
-export type SearchConfig = z.infer<typeof SearchConfig>;
-
-/** E0 as 9.61 chose it and the benchmark encoded it (arms.dev.json `models.E0`). */
+/** E0 as the benchmark encoded it (arms.dev.json `models.E0`). */
 export const E0_RETRIEVER: E0Config = {
   id: "e0",
   model: {
@@ -80,8 +59,6 @@ export const E0_RETRIEVER: E0Config = {
 
 /** What hybrid leads need here (settings `search.hybrid`), apart from the agents' search tools. */
 export interface HybridRuntime {
-  /** Commit-time model work is on (10.118); off unless the settings say so. */
-  readonly prepare: boolean;
   readonly device: "cpu" | "mps";
   /** E0's encoder: chunk vectors on `device`, query vectors on the CPU. */
   readonly e0: E0Runtime;
@@ -101,22 +78,10 @@ export interface HybridRuntime {
 }
 
 export interface SearchRuntime {
-  readonly graph?: GraphRuntime | undefined;
-  readonly e0?: E0Runtime | undefined;
   readonly hybrid?: HybridRuntime | undefined;
-  /** Frozen leads files by SHA-256. */
-  readonly frozen: ReadonlyMap<string, string>;
-  /** Why a configured tool has no runtime here, by tool. */
-  readonly problems: Readonly<Record<string, string>>;
+  /** Why hybrid search has no runtime here. */
+  readonly problem?: string | undefined;
 }
-
-let current: SearchRuntime = { frozen: new Map(), problems: {} };
-
-/** The worker's search runtime, set once at start from the user's settings. */
-export const setSearchRuntime = (runtime: SearchRuntime) => {
-  current = runtime;
-};
-export const searchRuntime = () => current;
 
 const executable = (path: string) => {
   try {
@@ -207,38 +172,7 @@ export const searchRuntimeFrom = (
   },
 ): SearchRuntime => {
   const search = Option.getOrUndefined(settings)?.search;
-  const problems: Record<string, string> = {};
-  let graph: GraphRuntime | undefined;
-  if (search?.graph !== undefined) {
-    try {
-      const path =
-        search.graph.executable ?? discoverSearchGraphBinary(discovery);
-      if (isAbsolute(path) && executable(path))
-        graph = {
-          executable: path,
-          workDirectory: join(storeDirectory, "graph"),
-        };
-      else problems["graph_search"] = `no Graph engine at ${path}`;
-    } catch (error) {
-      problems["graph_search"] = String(error);
-    }
-  }
-  let e0: E0Runtime | undefined;
-  if (search?.e0 !== undefined) {
-    const worker = search.e0.worker ?? semanticWorker();
-    const paths = [
-      search.e0.python,
-      search.e0.snapshot,
-      search.e0.vectorStore,
-      worker ?? "",
-    ];
-    if (worker === undefined)
-      problems["semantic_search"] = "no semantic-client worker script found";
-    else if (!paths.every(isAbsolute))
-      problems["semantic_search"] =
-        "the E0 python, snapshot, vector store and worker must be absolute paths";
-    else e0 = { ...search.e0, worker };
-  }
+  let problem: string | undefined;
   let hybrid: HybridRuntime | undefined;
   if (search?.hybrid !== undefined) {
     const setup = search.hybrid;
@@ -249,24 +183,27 @@ export const searchRuntimeFrom = (
     try {
       engine = setup.graph?.executable ?? discoverSearchGraphBinary(discovery);
     } catch (error) {
-      problems["hybrid"] = String(error);
+      problem = String(error);
     }
     const paths = [setup.python, setup.e0.snapshot, setup.reranker.snapshot];
     if (engine !== undefined) {
       if (reranker === undefined || encoder === undefined)
-        problems["hybrid"] = "no semantic-client worker scripts found";
+        problem = "no semantic-client worker scripts found";
       else if (![...paths, engine, reranker, encoder].every(isAbsolute))
-        problems["hybrid"] =
+        problem =
           "the hybrid Python, snapshots, Graph engine and workers must be absolute paths";
-      else if (!executable(engine))
-        problems["hybrid"] = `no Graph engine at ${engine}`;
+      else if (!executable(engine)) problem = `no Graph engine at ${engine}`;
+      else if (!executable(setup.python))
+        problem = `no Python at ${setup.python} (search.hybrid.python)`;
+      else if (!existsSync(setup.e0.snapshot))
+        problem = `no embedding model at ${setup.e0.snapshot} (search.hybrid.e0.snapshot)`;
+      else if (!existsSync(setup.reranker.snapshot))
+        problem = `no reranker model at ${setup.reranker.snapshot} (search.hybrid.reranker.snapshot)`;
       else if (!sameFile(reranker, RERANKER_WORKER_SHA256))
-        problems["hybrid"] =
-          `the reranker worker at ${reranker} is not the one this build expects`;
+        problem = `the reranker worker at ${reranker} is not the one this build expects`;
       else
         try {
           hybrid = {
-            prepare: setup.prepare === true,
             device: setup.device,
             models: setup.models ?? 1,
             limits: {
@@ -277,8 +214,6 @@ export const searchRuntimeFrom = (
               python: setup.python,
               snapshot: setup.e0.snapshot,
               worker: encoder,
-              // Hybrid's chunk vectors live in the repository's own store (hybrid-vectors.ts).
-              vectorStore: storeDirectory,
             },
             graph: {
               executable: engine,
@@ -291,21 +226,11 @@ export const searchRuntimeFrom = (
             },
           };
         } catch (error) {
-          problems["hybrid"] =
-            `the reranker worker is unreadable: ${String(error)}`;
+          problem = `the reranker worker is unreadable: ${String(error)}`;
         }
     }
   }
-  const frozen = new Map<string, string>();
-  const leads = search?.leads;
-  if (leads !== undefined && typeof leads === "object")
-    try {
-      frozen.set(sha256File(leads.frozen.file), leads.frozen.file);
-    } catch (error) {
-      problems["leads"] =
-        `the frozen leads file is unreadable: ${String(error)}`;
-    }
-  return { graph, e0, hybrid, frozen, problems };
+  return { hybrid, problem };
 };
 
 /** The Graph engine's identity, as its provider reports it through graph-client. */
@@ -325,8 +250,18 @@ export const graphConfigFor = (runtime: GraphRuntime) =>
     }),
   );
 
+/** The hybrid setup, or what this machine is missing for it. */
+export const requireHybrid = (runtime: SearchRuntime) =>
+  runtime.hybrid === undefined
+    ? Effect.fail(
+        new Error(
+          `hybrid search is not set up on this machine (${runtime.problem ?? "no search.hybrid in your Neuve settings"})`,
+        ),
+      )
+    : Effect.succeed(runtime.hybrid);
+
 /**
- * Hybrid leads as the runtime serves them (9.61, 10.117): BM25, E0 over chunk vectors encoded on
+ * Hybrid leads as the runtime serves them: BM25, E0 over chunk vectors encoded on
  * this machine (the benchmark's contract, this device), Graph's pool answer, the benchmark's
  * fusion settings and the reranker on this device.
  */
@@ -374,71 +309,3 @@ export const hybridConfigFor = (
     depth: 50,
   },
 });
-
-/** A leads choice the request names over the settings' (`neuve review --leads`). */
-export type LeadsChoice = "bm25" | "hybrid";
-
-/**
- * What a request is frozen with: the search tools its runtime can serve, and the leads retriever
- * (BM25 unless the settings name another). A leads choice the runtime cannot serve fails the
- * request, so no run silently falls back to BM25 under another name.
- */
-export const resolveSearch = (
-  runtime: SearchRuntime,
-  settings: Option.Option<Settings>,
-  override?: LeadsChoice | undefined,
-) =>
-  Effect.gen(function* () {
-    const choice = Option.getOrUndefined(settings)?.search;
-    const graph =
-      runtime.graph === undefined ? null : yield* graphConfigFor(runtime.graph);
-    const e0 = runtime.e0 === undefined ? null : E0_RETRIEVER;
-    const search: SearchConfig | undefined =
-      graph === null && e0 === null
-        ? undefined
-        : {
-            graph,
-            e0,
-            graphDeadlineMs: GRAPH_DEADLINE_MS,
-          };
-    const leadsChoice = override ?? choice?.leads ?? "bm25";
-    let leads: RetrieverConfig = DEFAULT_RETRIEVER;
-    if (typeof leadsChoice === "object") {
-      const sha = [...runtime.frozen.entries()].find(
-        ([, path]) => path === leadsChoice.frozen.file,
-      )?.[0];
-      if (sha === undefined)
-        return yield* Effect.fail(
-          new Error(
-            runtime.problems["leads"] ?? "the frozen leads file is unreadable",
-          ),
-        );
-      leads = {
-        id: "frozen",
-        candidate: leadsChoice.frozen.candidate,
-        sha256: sha,
-        fallback: DEFAULT_RETRIEVER,
-      };
-    } else if (leadsChoice === "hybrid") {
-      if (runtime.hybrid === undefined)
-        return yield* Effect.fail(
-          new Error(
-            `hybrid leads are not set up on this machine${runtime.problems["hybrid"] === undefined ? " (no search.hybrid in the Neuve settings)" : ` (${runtime.problems["hybrid"]})`}`,
-          ),
-        );
-      leads = hybridConfigFor(
-        runtime.hybrid,
-        yield* graphConfigFor(runtime.hybrid.graph),
-      );
-    } else if (leadsChoice !== "bm25") {
-      const chosen = leadsChoice === "graph" ? graph : e0;
-      if (chosen === null)
-        return yield* Effect.fail(
-          new Error(
-            `the settings take leads from ${leadsChoice}, which this machine cannot serve${Object.keys(runtime.problems).length === 0 ? "" : ` (${Object.values(runtime.problems).join("; ")})`}`,
-          ),
-        );
-      leads = chosen;
-    }
-    return { search, leads };
-  });

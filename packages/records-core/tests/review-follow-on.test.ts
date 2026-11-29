@@ -120,11 +120,6 @@ test("the follow-on and its jobs are appended while request n's run is active", 
       dedupeKey: `review.run:${runKey}:1`,
       state: "waiting",
     },
-    {
-      kind: "stack.fetch",
-      dedupeKey: `stack.fetch:review:${runKey}:1`,
-      state: "waiting",
-    },
   ]);
   expect((await jobsOf(location, asked.id))[0]?.state).toBe("active");
   expect(await runOn(location, ReviewProgress.cycleRunGoing(cycleId))).toBe(
@@ -349,7 +344,7 @@ const refusedAsk = async (
 };
 
 test("a request whose run is not going is refused, even when its next generation is taken", async () => {
-  // Why (the reviewer's probe): after n completed, a person's request took generation n + 1 with
+  // Why: after n completed, a person's request took generation n + 1 with
   // its own job. A follow-on of n would join that job and nothing of its own would run, so the ask
   // must fail and append nothing rather than answer `Requested`.
   const { location, cycleId, runKey, asked } = await requested();

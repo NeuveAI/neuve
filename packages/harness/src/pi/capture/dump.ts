@@ -18,7 +18,7 @@ import {
 } from "./types.ts";
 
 /**
- * The session dump's files (10.148, review parity §7): `run.json`, one `sessions/<id>.json` per pi
+ * The session dump's files: `run.json`, one `sessions/<id>.json` per pi
  * conversation (root and task-owned children alike), `calls/unjoined.json` for calls no stored turn
  * answers, each artifact under `artifacts/<n>` (its original beside it as `artifacts/<n>.original`),
  * pi's native SQLite backup as `native/pi.sqlite` and the capture journal's exact bytes as
@@ -282,7 +282,7 @@ export const GapCode = z.enum([
   "run-start-missing",
   "run-start-conflict",
   "run-end-missing",
-  /** A scored run's requests asked for reasoning summaries (10.10). */
+  /** A scored run's requests asked for reasoning summaries. */
   "scored-with-summaries",
   "session-unbound",
   /** A scored or reading run's conversation bound without the stage or agent it belongs to. */

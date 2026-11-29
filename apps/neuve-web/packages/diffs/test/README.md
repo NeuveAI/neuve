@@ -1,3 +1,5 @@
+<!-- Modified by Neuve AI in 2026: remove the sections about the code editor, CodeView, merge conflicts, SSR and shiki-stream. See NOTICE.md. -->
+
 # @pierre/diffs tests
 
 Run from this package directory:
@@ -13,11 +15,9 @@ AGENT=1 bun test
 - Shared assertion/projection helpers live in `testUtils.ts`. Prefer asserting
   behavioral projections (`projectColumn`, `rowDigests`, `hunkDigest`,
   `annotationProjection`) over snapshotting whole render results.
-- Snapshot policy: `FileRenderer.test.ts` holds the suite's single full-fidelity
-  highlighted-AST snapshot (the token/style canary). Every other snapshot should
-  be a compact projection of just the behavior its test owns, small enough to
-  review line by line. When a snapshot fails, read the diff — do not reflexively
-  `bun test -u`.
+- Snapshot policy: every snapshot should be a compact projection of just the
+  behavior its test owns, small enough to review line by line. When a snapshot
+  fails, read the diff — do not reflexively `bun test -u`.
 - `test.failing(...)` marks a **known bug**: the test encodes the _correct_
   expected behavior and currently fails. When the bug is fixed, `bun test` will
   report the test as unexpectedly passing — remove the `.failing` modifier then.
@@ -26,19 +26,6 @@ AGENT=1 bun test
   against; those tests pin _our_ behavior and document the difference — they are
   decisions, not bugs. `KNOWN BUG:` comments accompany every `test.failing` with
   the root cause.
-
-## Provenance
-
-A set of behavioral scenarios in this suite was derived by auditing the test
-suites of other open-source editors — microsoft/vscode @
-`86f5a62f058e3905f74a9fa65d04b2f3b533408e`, CodeMirror 6
-(`state@9c801279cb83011e6f92af778f4443406e8f1200`,
-`commands@5b9bac974f2c4af3e20b045adef949667872ecad`), and
-atom/text-buffer@`b1f093269b175ce6cc9728c7a4d50ca75bb031b6` +
-atom/superstring@`6732087fac04cd68d14e93d4f83f246879200ab5` (all MIT) — as
-behavioral rewrites with original names, fixtures, helpers, and granularity; no
-code was copied. Future derivations must use permissively-licensed sources only
-and follow the same rewrite discipline.
 
 ## Known coverage gaps (confirmed by the 2026-06 test audit)
 
@@ -50,9 +37,6 @@ order. If you touch one of these areas, consider adding the missing coverage:
   `setRenderOptions`, error fallback freeing the worker, init-failure fallback
   to the shared highlighter. Only the terminate-during-initialize paths are
   tested.
-- **SSR → hydrate round trip** (`src/ssr/preloadDiffs.ts`): none of the five
-  preload entry points is imported by any test, and `hydrate()` never runs
-  against real prerendered HTML (hydration.test.ts uses purpose-built fakes).
 - **ScrollSyncManager**: split-diff horizontal scroll synchronization.
 - **Virtualizer / ReducedVirtualizer** (`src/managers/`): the real scroll
   window, visibility, and height-reconciliation anchoring (component tests stub
@@ -61,9 +45,6 @@ order. If you touch one of these areas, consider adding the missing coverage:
   shift-click extension, single-line unselect.
 - **getFiletypeFromFileName**: filename → language detection and the custom
   extension registry.
-- **shiki-stream** (`src/shiki-stream/`): publicly exported streaming tokenizer
-  with chunk-boundary/grammar-state logic, zero tests.
-- **UnresolvedFile** merge-conflict click-to-resolve wiring.
 - **Interaction option updates, disable direction**: only the enable direction
   of `setOptions` interaction toggles is covered.
 - **getMeasuredScrollbarGutter**: the namesake measurement function of the
@@ -71,34 +52,4 @@ order. If you touch one of these areas, consider adding the missing coverage:
 - **createFileHeaderElement**: diff metadata counts and change-type rendering
   branches.
 - **DOM virtualization buffers** (`data-virtualizer-buffer`): created by
-  File/FileDiff `applyBuffers` on live DOM; no test asserts them anywhere.
-- **Forward word-delete family** (delete-word-right, delete-word-start-right)
-  and **deleteInsideWord** — no equivalent commands exist yet.
-- **Line-join whitespace collapsing** — a "join lines" command that collapses
-  the whitespace at the join point is not implemented.
-- **Forward transpose at end-of-line** — transposing characters across a line
-  break in the forward direction has no implementation.
-- **CJK visual-column vertical movement** — vertical caret movement does not
-  preserve the visual column across full-width CJK characters (requires canvas
-  text-measure stubbing to test properly).
-- **Preferred line-ending override** — no setter/option lets a host force an
-  LF/CRLF policy for inserted text; line ending is a derived getter only.
-- **Range-scoped search** — search params have no range field; selection-scoped
-  find/replace is not possible today.
-- **Multi-line pattern search** — the piece-table search rejects patterns
-  containing line breaks; matching across line breaks is unsupported.
-- **Transactions, checkpoints, and retroactive change grouping** — no
-  `transact()`/nested-transaction/abort API, no checkpoint/revert-to-checkpoint
-  concept, and no public API to retroactively merge the last N history entries;
-  history grouping today is purely geometric typing-coalescing plus an
-  undo-boundary marker.
-- **Edit-tracking markers with invalidation strategies** — markers are
-  render-only today; there is no remapping of marker positions through edits
-  with configurable invalidation strategies.
-- **Soft-wrap continuation-row hanging indent** — wrapped continuation rows do
-  not support a hanging indent.
-- **Time-based undo grouping** — undo coalescing is geometry-based with no clock
-  input; a `newGroupDelay`-style time window is a policy decision, not
-  implemented.
-- **IME composition deferrals** — IME/composition interaction with editing and
-  undo-coalescing is deferred and not covered.
+  FileDiff `applyBuffers` on live DOM; no test asserts them anywhere.

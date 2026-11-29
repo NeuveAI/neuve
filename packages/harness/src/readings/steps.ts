@@ -87,11 +87,7 @@ export const READING_RETRIES = 1;
 /**
  * The version of what code stores for a reading step around its answer (`AssessStored`,
  * `LaneReviewStored`): one of both steps' key inputs (`stored`), so an output stored under an older
- * meaning is never reused as this one. Before it was an input, the stored form was version 1.
- * 2: `problems.first` counts the answers the schema refused before the checks judged one.
- * 3: it names the review and run that produced it (`by`), so a later review that reuses it records
- * the judgement as carried from them. It lands with the recipe's version 10, so a stored reading
- * misses once for both.
+ * meaning is never reused as this one.
  */
 export const READING_STORED_VERSION = 3;
 
@@ -344,11 +340,11 @@ const composeWith =
 /**
  * The Assess step of one reading group. With scope and tests on (`scopeAndTests`), the reading must
  * have been rendered with it too; the step then holds the answer to `AssessTestedAnswer` and runs
- * on its own system prompt, prompt version, recipe and answer version, so it keys apart. Off, the
- * step is exactly as before.
+ * on its own system prompt, prompt version, recipe and answer version, so it keys apart. Off, it
+ * runs on the base ones.
  */
 export const assessStep = (p: {
-  /** The scheduler's reading stage; `"verify"` until it exists. */
+  /** The scheduler stage the step runs under (`"verify"` for the readings). */
   readonly stage: AgentStage;
   readonly reading: Reading<"assess">;
   /** Scope and tests (`ReadingsConfig.scopeAndTests`): absent or false, the base step. */
@@ -417,7 +413,7 @@ export const assessStep = (p: {
 
 /** The Lane review step of one reading group. */
 export const laneReviewStep = (p: {
-  /** The scheduler's reading stage; `"verify"` until it exists. */
+  /** The scheduler stage the step runs under (`"verify"` for the readings). */
   readonly stage: AgentStage;
   readonly reading: Reading<"lane-review">;
   readonly goal: LaneReviewGoal;
@@ -435,7 +431,7 @@ export const laneReviewStep = (p: {
   /**
    * Scope and tests (`ReadingsConfig.scopeAndTests`): the reading must have been rendered with it
    * too; the step holds the answer to `LaneReviewScopedAnswer` and runs on its own system prompt,
-   * prompt version, recipe and answer version. Absent or false, the step is exactly as before.
+   * prompt version, recipe and answer version. Absent or false, it runs on the base ones.
    */
   readonly scopeAndTests?: boolean | undefined;
   /** The review this step runs in, stored with its output (`ReadingProducer`). */

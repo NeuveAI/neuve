@@ -1,11 +1,10 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
-// Why (NEU-148 WP6, round 11): the content study found that the readings miss a change the goal
-// never asked for, and a behaviour change no test exercises, because neither reading is asked (22 of
-// 24 misses on the high passes). Both questions are built behind one setting, off by default
-// (`review.sectionReadingsScopeAndTests`): Lane review is asked whether a section's change was asked
-// for, and Assess which shown test rows exercise each requirement (`testedBy`). By the owner's ruling
-// of 13 November a recognised test is a hint, never evidence: no code reads `testedBy` to decide. Each
-// test names the result it pins and why.
+// Lane review is asked whether a section's change was asked for, and Assess which shown test rows
+// exercise each requirement (`testedBy`), on every review a new request freezes: the retired
+// setting `review.sectionReadingsScopeAndTests` changes nothing. Only a configuration frozen by an
+// older request lacks scope and tests; below, "on" is a configuration with `scopeAndTests` and
+// "off" one without. A recognised test is a hint, never evidence: no code reads `testedBy` to
+// decide. Each test names the result it pins and why.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -23,12 +22,14 @@ import {
   Computations,
   Store,
   mintUlid,
+  readData,
   storeLocationIn,
 } from "@neuve/records-core";
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
 import {
   PipelineConfig,
   defaultConfig,
+  runKeyFor,
   type ReadingsConfig,
 } from "../src/config.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
@@ -46,7 +47,7 @@ import { stageRunner } from "../src/pi/stages/services.ts";
 import { DEFAULT_READING_BOUNDS } from "../src/reading-groups.ts";
 import { readingsConfig } from "../src/request.ts";
 import { zeroUsage } from "../src/route.ts";
-import type { Settings } from "../src/settings.ts";
+import { Settings } from "../src/settings.ts";
 import {
   AssessAnswer,
   AssessTestedAnswer,
@@ -198,10 +199,8 @@ const settingsOf = (review: NonNullable<Settings["review"]>) =>
   Option.some<Settings>({ version: 1, review });
 
 /**
- * The readings block the parent commit froze for `sectionReadings: "probe"`, written out whole. The
- * readers' round 9 moved the readings' recipe (each row says what its line shows), and round 13
- * again (a caller row from an undecided file is marked), so the parent here is that round's block:
- * the setting still moves nothing of it.
+ * The readings block an older request froze, before scope and tests, written out whole: the current
+ * block is it with the scope-and-tests recipe and `scopeAndTests` set.
  */
 const PARENT_BLOCK: ReadingsConfig = {
   mode: "probe",
@@ -214,26 +213,56 @@ const RANGE = {
   headOid: "2".repeat(40),
 };
 
-// ---------------------------------------------------------------------------------------------
-// 1. Off: nothing moves
-// ---------------------------------------------------------------------------------------------
-
-// Reason: it is measured before any default moves.
+// No setting turns scope and tests off: every value gives the current block. The plan takes no
+// part of it, and a reading without it is the older block's.
 test("every setting admits comprehensive readings while historical answers and plans still parse", () => {
   const current = readingsConfig(Option.none());
   for (const settings of [
     settingsOf({ sectionReadings: "off" }),
     settingsOf({ sectionReadingsScopeAndTests: false }),
     settingsOf({ sectionReadingsScopeAndTests: true }),
+    Option.some(
+      Settings.parse({
+        version: 1,
+        review: { sectionReadingsRuleSkips: true },
+      }),
+    ),
   ])
     expect(readingsConfig(settings)).toEqual(current);
+  // A run in flight can hold a stored plan with a section planned as rule-decided.
+  const decidedBy = {
+    rule: "generated",
+    version: 6,
+    judgement: "k.rule:generated",
+    statement: "s",
+    limit: null,
+  };
+  expect(
+    readData(ReadingPlan, {
+      ...plan,
+      unread: [{ ...plan.sections[0]!, cause: "rule-decided", decidedBy }],
+    }).unread.map((section) => section.cause),
+  ).toEqual(["rule-decided"]);
+  // A request in the store can hold rule skips in its frozen configuration; its run keys with them.
+  const config = defaultConfig(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    current,
+  );
+  const frozen = PipelineConfig.parse({
+    ...config,
+    readings: { ...current, ruleSkips: true },
+  });
+  expect(runKeyFor(RANGE, frozen)).not.toBe(runKeyFor(RANGE, config));
   expect(current).toEqual({
     ...PARENT_BLOCK,
     recipe: READING_RECIPE_SCOPE_AND_TESTS,
     scopeAndTests: true,
   });
 
-  // The plan takes no part of the setting: its key's inputs hold the parent's recipe either way.
+  // The plan takes no part of scope and tests: its key's inputs hold `READING_RECIPE` either way.
   expect(
     (
       planSpec({
@@ -246,7 +275,7 @@ test("every setting admits comprehensive readings while historical answers and p
   ).toBe(READING_RECIPE);
   expect(READING_RECIPE).toBe("neuve-reading-v10");
 
-  // Every group's readings and steps: false is absent, and absent is the parent's constants.
+  // Every group's readings and steps: false is absent, and absent is the base steps' constants.
   for (const group of plan.groups) {
     for (const kind of [
       "assess",
@@ -281,7 +310,6 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         assess,
         {
-          // The readers' round 9 moved it from 11, past the variant's 12.
           opVersion: 13,
           answer: 6,
           system: assessSystem,
@@ -365,9 +393,10 @@ const repositoryOf = () => {
   return { repository, range: { baseOid: base, headOid: head } };
 };
 
-// Reason: it is measured before any default moves; on a real range too.
+// On a real range, a block frozen without scope and tests and the current one store the same plan,
+// and the Assess step without it is the plain Assess step.
 test.skipIf(graph.skip)(
-  "on a real range, the stored plan is the same with the setting on or off, and readingStep's Assess step with it off is the parent's step over the same reading",
+  "on a real range, the stored plan is the same on and off, and readingStep's Assess step off is the plain Assess step over the same reading",
   async () => {
     graph.require();
     const { repository, range } = repositoryOf();
@@ -431,7 +460,7 @@ test.skipIf(graph.skip)(
         manifest: manifest.value,
       }),
     );
-    // The plan does not take the setting: with it on, the same key.
+    // The plan does not take scope and tests: on, the same key.
     expect(
       await run.on(
         storePlan(ctx.on, {
@@ -495,7 +524,7 @@ test.skipIf(graph.skip)(
       expect(keyOf(onStep, ctx.on.config)).not.toBe(
         keyOf(parent, ctx.on.config),
       );
-      // Lane review's reading of the real group: off, the parent's; on, each file is marked
+      // Lane review's reading of the real group: off, the plain reading; on, each file is marked
       // uncovered (no row was given) and the other group's file is named.
       const lane = (scopeAndTests?: boolean) =>
         renderReading(stored, group.id, {
@@ -515,9 +544,7 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// ---------------------------------------------------------------------------------------------
-// 2. On, Lane review: scope
-// ---------------------------------------------------------------------------------------------
+// On, Lane review: scope.
 
 /** The text of one file's block in a reading: the part that holds its path line. */
 const blockOf = (text: string, path: string) =>
@@ -548,8 +575,8 @@ const manyFiles = (count: number) => {
   };
 };
 
-// Reason: the out-of-scope misses were "not asked".
-test("on, Lane review's reading marks each file no done-when row covers, names the change's other files within the bound, and an answer naming a section not asked for is accepted, counted and decided as unsure is today", () => {
+// Lane review is asked whether each section's change was asked for.
+test("on, Lane review's reading marks each file no done-when row covers, names the change's other files within the bound, and an answer naming a section not asked for is accepted, counted and decided as an unsure section is", () => {
   const off = renderReading(plan, src.id, {
     for: "lane-review",
     ...sources,
@@ -575,8 +602,8 @@ test("on, Lane review's reading marks each file no done-when row covers, names t
   expect(others).toEqual([]);
   expect(on.text).not.toContain(SCOPE_LEGEND.others);
   expect(on.text).not.toContain("Other files of this change");
-  // Nothing else of the reading moves: with the added lines taken out, its lines are the parent's
-  // (a data block's tag hashes its body, so the tag lines are left out of both).
+  // Nothing else of the reading moves: with the added lines taken out, its lines are the plain
+  // reading's (a data block's tag hashes its body, so the tag lines are left out of both).
   const lines = (text: string) =>
     text
       .split("\n")
@@ -670,7 +697,7 @@ test("on, Lane review's reading marks each file no done-when row covers, names t
   expect(mine.verdict).toBe("unsure");
   expect(mine.notAsked).toBe(true);
   expect(judged.filter((j) => j.judgement.notAsked === true)).toHaveLength(1);
-  // Decided where unsure lands today: the same decision as an unsure section with no reason.
+  // Decided where unsure lands: the same decision as an unsure section with no reason.
   const decided = decideSection({
     ...inputFor({ review: "unsure" }),
     review: { judged: true, judgement: mine },
@@ -697,8 +724,9 @@ test("on, Lane review's reading marks each file no done-when row covers, names t
   expect(repaired.sections.a).toEqual(approved.sections.a);
 });
 
-// Reason: the gates lane must list which sections lane review marked not asked for, and the store
-// holds no list of a reading's section keys in order; a re-read numbers its sections among its own.
+// A Lane review row lists which sections Lane review marked not asked for by their identity keys,
+// since the store holds no list of a reading's section keys in order; a re-read numbers its
+// sections among its own.
 test("on, a Lane review row names the sections not asked for by their identity keys, on a read and on a re-read numbered among its own sections; off, the field is absent", () => {
   const testKey = plan.sections.find(
     (s) => s.path === "src/parse.test.ts",
@@ -763,9 +791,7 @@ test("on, a Lane review row names the sections not asked for by their identity k
   expect(rowOf([testKey], { scopeAndTests: true }, "claim").fields).toEqual({});
 });
 
-// ---------------------------------------------------------------------------------------------
-// 3. On, Assess: testedBy is checked like every cite, and decides nothing
-// ---------------------------------------------------------------------------------------------
+// On, Assess: testedBy is checked like every cite, and decides nothing.
 
 const assessReading = (scopeAndTests?: boolean) =>
   renderReading(plan, src.id, {
@@ -814,8 +840,8 @@ const testedAnswer = (
   };
 };
 
-// Reason: the missing-test misses were "not asked"; and by the owner's ruling a shown test is a
-// hint, never evidence, so code must decide the same whatever `testedBy` says.
+// Assess is asked which test rows exercise each requirement, and a shown test is a hint, never
+// evidence, so code decides the same whatever `testedBy` says.
 test("on, Assess's testedBy citing a shown test row is accepted, one citing any other row is refused, and the same answer with testedBy empty or filled gives the same decision, gaps and lane", () => {
   const reading = assessReading(true);
   expect(reading.text).toContain(SCOPE_LEGEND.tests);
@@ -910,10 +936,10 @@ test("on, Assess's testedBy citing a shown test row is accepted, one citing any 
   for (const [at, judged] of withTests.entries()) {
     const other = withoutTests[at]!;
     for (const review of ["approve", "unsure"] as const)
-      for (const relations of [true, false]) {
+      for (const declared of ["test", null] as const) {
         const decide = (judgement: typeof judged.judgement) =>
           decideSection({
-            ...inputFor({ review, relations }),
+            ...inputFor({ review, declared }),
             assess: { judged: true, judgement },
           });
         const a = decide(judged.judgement);
@@ -961,12 +987,10 @@ test("on, Assess's testedBy citing a shown test row is accepted, one citing any 
   }
 });
 
-// ---------------------------------------------------------------------------------------------
-// 4. No gap or lane rule reads testedBy or test rows
-// ---------------------------------------------------------------------------------------------
+// No gap or lane rule reads testedBy or test rows.
 
-// Reason: by the owner's ruling, a test's presence must never lift a gap, lower a lane or settle
-// anything; this pins it on the lane rule's own code, not on what the readings happen to send it.
+// A test's presence never lifts a gap, lowers a lane or settles anything; this pins it on the lane
+// rule's own code, not on what the readings happen to send it.
 test("the lane rule and the decision code never read testedBy, the not-asked list or a shown test row, and give the same lane whatever they say", () => {
   const root = join(import.meta.dir, "../src");
   for (const file of [
@@ -1038,14 +1062,12 @@ test("the lane rule and the decision code never read testedBy, the not-asked lis
   expect(recordedLane(withTested, [])).toEqual(recordedLane(entry, []));
 });
 
-// ---------------------------------------------------------------------------------------------
-// 5. Neither prompt names the lane, the lane rule, or what an answer changes
-// ---------------------------------------------------------------------------------------------
+// Neither prompt names the lane, the lane rule, or what an answer changes.
 
 const FORBIDDEN =
   /lane|quadrant|route|routing|floor|agentic|static automation|human-suggested|human-required|who reviews|sent to a person|escalat/i;
 
-// Reason: the readings must not steer by it.
+// The readings must not steer by it.
 test("on, neither prompt nor reading shows the lane, the lane rule, or that an answer changes who reviews, and Assess sees no goal or done-when row", () => {
   const assess = assessReading(true);
   const review = renderReading(plan, src.id, {
@@ -1092,7 +1114,6 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.assess.opVersion,
     on.assess.inputs["answer"],
     on.assess.inputs["recipe"],
-    // The readers' round 9 moved the variants from 12 and 11, with their base prompts.
   ]).toEqual([14, 7, READING_RECIPE_SCOPE_AND_TESTS]);
   expect([
     on.review.opVersion,

@@ -6,19 +6,11 @@ import {
   RERANKER_WORKER_SHA256,
   WORKER_SHA256,
   fingerprintBaseIdentity,
-  fingerprintBaseRole,
   formatSemanticInput,
-  matchesDeclaredVectorPair,
-  qualifySupportedBaseEvidencePair,
-  qualifySupportedBasePair,
   scorePool,
   SemanticClient,
-  validateRegisteredBasePairRef,
-  validateRecordedBaseVector,
-  validateSupportedBasePair,
   type BaseIdentity,
   type Encoded,
-  type RegisteredBasePairRef,
 } from "../src/index.ts";
 const workerPath = fileURLToPath(new URL("../src/worker.py", import.meta.url));
 
@@ -79,17 +71,17 @@ function vector(
 }
 
 describe("semantic input and pool boundary", () => {
-  test("decodes retained BASE vectors only after pinned identity and value checks", () => {
+  test("refuses a candidate BASE vector that fails its pinned identity or value checks", () => {
+    const query = vector("code-query", 0);
     const original = vector("document", 0);
-    const stored: unknown = JSON.parse(JSON.stringify(original));
-    expect(validateRecordedBaseVector(stored)).toEqual(original);
-    const refused: unknown[] = [
-      null,
-      { ...original, kind: "tuned-vector" },
-      { ...original, role: "unknown-role" },
+    const refused: Encoded[] = [
+      { ...original, kind: "tuned-vector" as "base-vector" },
       { ...original, formattedSha256: "not-a-sha" },
       { ...original, encoderFingerprint: "f".repeat(64) },
-      { ...original, identity: { ...identity, revision: "changed" } },
+      {
+        ...original,
+        identity: { ...identity, revision: "changed" as typeof BASE_REVISION },
+      },
       {
         ...original,
         identity: { ...identity, tokenizerSha256: "f".repeat(64) },
@@ -100,138 +92,19 @@ describe("semantic input and pool boundary", () => {
       { ...original, values: [1] },
       { ...original, values: [Number.NaN, ...original.values.slice(1)] },
       { ...original, values: [2, ...original.values.slice(1)] },
-      { ...original, values: ["1", ...original.values.slice(1)] },
-      { ...original, unrecorded: "extra" },
     ];
+    const score = (encoded: Encoded) =>
+      scorePool({
+        query,
+        candidates: [{ occurrenceId: "one", reference: "source", encoded }],
+        limit: 1,
+      });
+    expect(score(original).kind).toBe("ranked");
     for (const candidate of refused)
-      expect(validateRecordedBaseVector(candidate)).toBeNull();
-  });
-
-  test("derives only product-supported BASE role pairs from pinned observations", () => {
-    const observedDocument = vector("document", 0);
-    const code = qualifySupportedBasePair({
-      observedDocument,
-      queryRole: "code-query",
-    });
-    const document = qualifySupportedBasePair({
-      observedDocument,
-      queryRole: "document-query",
-    });
-    expect(code.kind).toBe("supported-base-pair");
-    expect(document.kind).toBe("supported-base-pair");
-    if (code.kind === "refusal" || document.kind === "refusal") return;
-    expect(code.pairId).not.toBe(document.pairId);
-    expect(code.queryRoleFingerprint).not.toBe(document.queryRoleFingerprint);
-    expect(code.documentRoleFingerprint).toBe(document.documentRoleFingerprint);
-    expect(code.queryRoleFingerprint).toBe(
-      fingerprintBaseRole(identity, "code-query"),
-    );
-    expect(code.documentRoleFingerprint).toBe(
-      fingerprintBaseRole(identity, "document"),
-    );
-    expect(validateSupportedBasePair(code)).toEqual(code);
-    expect(
-      validateSupportedBasePair({ ...code, pairId: "f".repeat(64) }),
-    ).toBeNull();
-    expect(
-      validateSupportedBasePair({
-        ...code,
-        documentRoleFingerprint: "f".repeat(64),
-      }),
-    ).toBeNull();
-    expect(
-      validateSupportedBasePair({
-        ...code,
-        compatibilityBasis: "caller-says-compatible",
-      }),
-    ).toBeNull();
-    expect(
-      validateSupportedBasePair({
-        ...code,
-        queryRole: "classification",
-      }),
-    ).toBeNull();
-    const registered: RegisteredBasePairRef = {
-      kind: "records-registered-base-pair",
-      artifactId: "synthetic-records-pair-artifact",
-      recordId: "synthetic-records-pair-event",
-      pair: code,
-    };
-    expect(validateRegisteredBasePairRef(registered)).toEqual(registered);
-    expect(
-      validateRegisteredBasePairRef({
-        ...registered,
-        pair: { ...code, pairId: "f".repeat(64) },
-      }),
-    ).toBeNull();
-    expect(
-      qualifySupportedBasePair({
-        observedDocument: vector("classification", 0),
-        queryRole: "code-query",
-      }),
-    ).toEqual({
-      kind: "refusal",
-      reason: "unqualified-base-document-observation",
-    });
-    const evidence = qualifySupportedBaseEvidencePair(
-      vector("classification", 0),
-    );
-    expect(evidence.kind).toBe("supported-base-pair");
-    if (evidence.kind !== "refusal") {
-      expect(evidence.operation).toBe("evidence-role");
-      expect(evidence.queryRole).toBe("classification");
-      expect(evidence.documentRole).toBe("classification");
-      expect(evidence.pairId).not.toBe(code.pairId);
-    }
-  });
-
-  test("checks a synthetic unequal pair mechanically without authorizing it", () => {
-    const declaration = {
-      queryRole: "code-query" as const,
-      documentRole: "document" as const,
-      queryRoleFingerprint: "synthetic-query-fingerprint",
-      documentRoleFingerprint: "synthetic-document-fingerprint",
-      dimension: 3,
-      normalization: "synthetic-l2-unit",
-    };
-    const query = {
-      role: "code-query" as const,
-      fingerprint: "synthetic-query-fingerprint",
-      dimension: 3,
-      normalization: "synthetic-l2-unit",
-    };
-    const document = {
-      role: "document" as const,
-      fingerprint: "synthetic-document-fingerprint",
-      dimension: 3,
-      normalization: "synthetic-l2-unit",
-    };
-    expect(matchesDeclaredVectorPair(declaration, query, document)).toBe(true);
-    expect(
-      matchesDeclaredVectorPair(declaration, query, {
-        ...document,
-        fingerprint: query.fingerprint,
-      }),
-    ).toBe(false);
-    expect(
-      matchesDeclaredVectorPair(declaration, query, {
-        ...document,
-        dimension: 4,
-      }),
-    ).toBe(false);
-    expect(
-      matchesDeclaredVectorPair(declaration, query, {
-        ...document,
-        normalization: "different-normalization",
-      }),
-    ).toBe(false);
-    expect(
-      matchesDeclaredVectorPair(
-        declaration,
-        { ...query, role: "document-query" },
-        document,
-      ),
-    ).toBe(false);
+      expect(score(candidate)).toEqual({
+        kind: "refusal",
+        reason: "invalid-candidate-vector",
+      });
   });
 
   test("uses the documented asymmetric and symmetric text recipes", () => {

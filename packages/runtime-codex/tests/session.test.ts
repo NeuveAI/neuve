@@ -324,7 +324,7 @@ for (const status of [401, 403] as const) {
   });
 }
 
-// A plain HTTP 401 on Codex's own login keeps main's outcome: ruling 17.19 covers Neuve's sign-in only.
+// A plain HTTP 401 on Codex's own login is an ordinary failure: only Neuve's own sign-in can be a refused account.
 test("a terminal HTTP 401 on Codex's own login is not a refused account", async () => {
   const fake = codex();
   await run(fake, (session, read) =>
@@ -1210,7 +1210,7 @@ describe("the mode table", () => {
   });
 
   // The probe that reads the person's own exclude list must not set it, or it reads back its own
-  // flag and the person's list is lost (the reviewer's finding; the fake answers from the flags).
+  // flag and the person's list is lost (the fake answers from the flags).
   test("the token is in Codex's environment only, never on its command line; OpenAI's key is removed", async () => {
     const fake = codex();
     await run(
@@ -2034,8 +2034,7 @@ describe("cancelling a turn", () => {
   });
 });
 
-// Why: each of these was a planted fault the first tests let through.
-describe("what the first tests missed", () => {
+describe("a clean session's settings, skills, approvals, long commands and the person's servers", () => {
   test("the clean session switches off web search and bundled skills, and keeps the person's exclude list", async () => {
     const fake = codex();
     await run(fake, () =>
@@ -2543,10 +2542,9 @@ describe("what the first tests missed", () => {
   });
 });
 
-// Why: the third round of defects in one place, the hand-over from one process to the next (the
-// session's states in PROTOCOL.md). A process becomes current only once checked and with the thread
-// loaded; after every wait the session and the turn are re-checked; every process is closed at the
-// end. Each test is one of the outer reviewer's reproductions, now asserted.
+// Why: the hand-over from one process to the next (the session's states in PROTOCOL.md). A process
+// becomes current only once checked and with the thread loaded; after every wait the session and
+// the turn are re-checked; every process is closed at the end.
 describe("handing the session from one process to the next", () => {
   test("a read-only start abandoned in its clean check leaves no unchecked process current", async () => {
     // Processes: 0 reads the settings, 1 is clean, 2 the person's own, 3 reads them again, 4 is
@@ -2685,8 +2683,7 @@ describe("handing the session from one process to the next", () => {
   });
 });
 
-// Why: faults planted in round three that no test caught; each is pinned here.
-describe("what the planted faults showed", () => {
+describe("the session's guards against a broken version, the person's servers, another turn's completion and Codex's question tool", () => {
   test("a version marked broken is refused, with the reason in the log", async () => {
     const fake = codex();
     const logs: string[] = [];
@@ -2845,10 +2842,9 @@ describe("what the planted faults showed", () => {
   });
 });
 
-// Why: round four of the hand-over, from the runtime slice's review. Each test fails on the code
-// before it: a process that died after its last answer was made current; a refused resume of a
-// thread whose first turn was cut short silently started a new thread.
-describe("the hand-over, round four", () => {
+// Why: a process that dies after its last answer must never be made current, and a refused resume
+// of a thread whose first turn was cut short must fail rather than silently start a new thread.
+describe("the hand-over when a process dies, a resume is refused, or the session is interrupted or closed", () => {
   test("a process that dies after its last answer is never made current, and the session goes on", async () => {
     // Processes: 0 reads the settings, 1 is clean, 2 the person's own, which answers the resume
     // and then dies before it is made current.

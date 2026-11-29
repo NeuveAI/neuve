@@ -7,16 +7,16 @@ import { TOOL_RESULT_TOKENS } from "./budget.ts";
 import { dataBlock } from "./data-block.ts";
 import { READ_ONLY, defineTool, type ToolSpec } from "./toolkit.ts";
 
-/** The one set of masking patterns, for the recording surfaces in the CLI and MCP server (10.5). */
+/** The one set of masking patterns, for the recording surfaces in the CLI and MCP server. */
 export { maskText } from "./masking.ts";
 
 /**
- * The proof readers for Assemble and Dispose (proposal §8.4, §9.2; slice H4b): a `proofs` pager over
+ * The proof readers behind `neuve proof reader`: a `proofs` pager over
  * the range's proof records and a `proof(id)` reader of one record and its text artefact. Both read
- * Records only, never the working tree (10.34), and stay within the 3,000-token tool-result cap by
+ * Records only, never the working tree, and stay within the 3,000-token tool-result cap by
  * paging at about 4 bytes per token, as the other tools do. Each record shows its recorder, so the
- * implementer's own proof can be weighed with 10.63's skepticism, and, when the unit's owned paths
- * are given, whether it is current for the unit (11.10): a stale record is disclosed, never forged.
+ * implementer's own proof can be weighed with skepticism, and, when the unit's owned paths
+ * are given, whether it is current for the unit: a stale record is disclosed, never forged.
  */
 
 const PAGE_BYTES = TOOL_RESULT_TOKENS * 4 - 400;
@@ -231,9 +231,3 @@ export const proofTool = (options: ProofToolsOptions): ToolSpec<unknown> =>
         Effect.catch((error) => Effect.succeed(failed(error))),
       ),
   });
-
-/** Both readers, for a stage's toolkit. */
-export const proofReaders = (options: ProofToolsOptions) => [
-  proofsTool(options),
-  proofTool(options),
-];

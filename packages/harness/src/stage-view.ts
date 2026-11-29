@@ -12,7 +12,7 @@ import {
   VerifyStored,
 } from "./historical-find.ts";
 
-/** Count summaries for the new stages. Old published packets still use the packet reader. */
+/** Count summaries of the stages' stored outputs; the packet reader reads a published packet. */
 const outputOf = (key: string) =>
   Effect.gen(function* () {
     const held = yield* (yield* Computations.ComputationStore).lookup(key);
@@ -72,7 +72,7 @@ export const runStageOutputs = (runId: string) =>
         return outputs.get(key);
       });
     // Fail open: a lens none of whose Verifies matches its final list (its claims keyed under
-    // another Frame key than the one this reads, say) prints its verdicts as before.
+    // another Frame key than the one this reads, say) prints every one of its verdicts.
     const matched = new Set<string>();
     for (const { agent, key } of stages) {
       const lens = /^verify\.([^.]+)\./.exec(agent)?.[1];
@@ -100,7 +100,7 @@ export const runStageOutputs = (runId: string) =>
             `Map: ${held.data.groups.length} groups, ${held.data.excluded.length} excluded files, ${held.data.gaps.length} gaps.`,
           );
       } else if (agent.startsWith("find.")) {
-        // Find's own output; one stored before groups moved to dedupe carries a group per finding.
+        // Find's own output; an older stored one (`FindStored`) carries a group per finding.
         const current = safeRead(FindOutput, stored);
         const held = current.success ? current : safeRead(FindStored, stored);
         if (held.success)

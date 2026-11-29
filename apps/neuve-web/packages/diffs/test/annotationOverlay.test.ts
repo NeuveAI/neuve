@@ -775,8 +775,8 @@ describe('range highlight', () => {
     }
   });
 
-  // NEUVE FORK, NEU-444: a highlighted range fades as one box — one animation
-  // on the code root, not one per row — and lines it leaves stay tagged, under
+  // NEUVE FORK: a highlighted range fades as one box, one animation on the
+  // code root rather than one per row, and lines it leaves stay tagged, under
   // the current tint, only until that fade ends. The animation is stubbed: the
   // DOM harness has none, and what matters here is which fades start and what
   // the rows carry meanwhile.

@@ -3,7 +3,7 @@ import { reviewPriority } from "../src/pi/priority.ts";
 import { routeByName, StepEffort, stepEffortOf } from "../src/route.ts";
 
 // Why: the briefing's calls must wait in the readings band at their group's rank, never as a
-// review's own step, or they would take the turn reserve's slots and pass the finders.
+// review's own step, or they would take the turn reserve's slots and pass the review's own turns.
 test("a briefing call waits in the readings band at its rank, after lane review by stage", () => {
   expect(reviewPriority("brief", false, 7)).toEqual({
     class: "interactive",

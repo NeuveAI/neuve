@@ -100,7 +100,7 @@ test("the actual Effect guard skips at equality but reuses stored work and compo
   );
   run.ctx.startedAt = now - run.ctx.config.budgets.cutoffMs;
   const deadline = cutoffAt(run.ctx);
-  // A run frozen with the older 15-second margin still reserves today's publication window.
+  // A run frozen with the older 15-second margin still reserves the current publication window.
   run.ctx.config.budgets.cutoffMs = 585_000;
   expect(cutoffAt(run.ctx)).toBe(deadline);
   const execute = <A, E>(effect: Effect.Effect<A, E>) =>

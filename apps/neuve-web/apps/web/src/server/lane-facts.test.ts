@@ -3,8 +3,8 @@
 // is shown only when the earlier lane was lower; batches still to publish must reach the overview
 // and the Reviews page without ever counting as waiting on a person, and the header says a review
 // stopped short only when no run of it is going or queued; and what a batch removes,
-// disables or narrows leads its briefing and a unit's facts and findings. The records behind these
-// are not built yet, so the projection reads them through one seam (`lane-facts.ts`); these tests
+// disables or narrows leads its briefing and a unit's facts and findings. The projection reads
+// these through one seam (`lane-facts.ts`); these tests
 // pass synthetic answers at the projection's boundary.
 import { expect, test } from "bun:test"
 import type { ReviewList } from "@neuve/records-core"

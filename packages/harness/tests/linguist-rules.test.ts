@@ -1160,7 +1160,7 @@ test("above the cap, a rule both views agree on gives its mark", () => {
   });
 });
 
-test("at or under the cap a blob is read once, as before", () => {
+test("at or under the cap a blob is read once", () => {
   // Why: the two views are the same bytes there, so nothing may change.
   const under = `${fill(CAP - 100)}${SOURCE_MAP}\n`;
   expect(under.length).toBeLessThan(CAP);

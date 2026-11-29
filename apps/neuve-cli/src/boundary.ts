@@ -415,7 +415,3 @@ export const parseQueryInvocation = (
     },
   };
 };
-
-export const parseQueryRequest = (
-  args: readonly string[],
-): QueryInvocation["request"] => parseQueryInvocation(args).request;

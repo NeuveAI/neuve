@@ -12,7 +12,7 @@ export const INSTALLER = fileURLToPath(
   new URL("../../../../scripts/install.sh", import.meta.url),
 );
 
-/** True when the script names no release of its own (scripts/release/release.ts fills this line). */
+/** True when the script names no release of its own (scripts/release/stamp.ts fills this line). */
 export const unstamped = (script: string) => /^shipped_version=$/m.test(script);
 
 /** Copies the installer into dist/ as install.sh. */

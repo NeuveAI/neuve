@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { mock } from "bun:test";
 
 // Intercept only in this child. The parent replaces the generation while stdin
-// holds the exact filesystem call that used to mutate a shared name.
+// holds the exact filesystem call that would mutate a shared name.
 const home = process.argv[2];
 const operation = process.argv[3];
 if (home === undefined || (operation !== "drop" && operation !== "state"))

@@ -30,7 +30,7 @@ const describe = (error: unknown) =>
     : String(error);
 
 /**
- * The launchd sweep (D19): for every registered repository with spooled events, queued jobs this
+ * The launchd sweep: for every registered repository with spooled events, queued jobs this
  * build can run, or raw captures past retention that no prune job covers, run the starter.
  * Repositories with nothing to do get no worker.
  */

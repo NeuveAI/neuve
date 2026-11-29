@@ -23,24 +23,22 @@ import {
   stageCapabilitiesMissing,
   type AnyRouteConfig,
 } from "./route.ts";
-import type { RetrieverConfig } from "./retriever.ts";
-import { GRAPH_DEADLINE_MS, SearchConfig } from "./search-config.ts";
+import { HybridSearch } from "./readings/found.ts";
 import { BLOB_STRUCTURE_RECIPE, SECTIONS_RECIPE } from "./sections.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
-import { StackToolsConfig } from "./stack/settings.ts";
 
 /** A new fixed review shape gets a new run key, including for an unfinished older request. */
 export const PIPELINE_VERSION = 13;
 
 /**
- * Development settings for slice H1's stub stages, recorded in the configuration and printed on its
- * receipt. They exist so the runtime's limits can be shown on real runs: holding a stage to reach
- * the 10-minute cut-off, and a lower turn limit to reach the final generation. They go away with the
- * stubs. Every setting that can change an answer (the turn limit, and anything stubbed later) is in
- * the run key and every agent step's key (`keyedStub`), so a real run never reuses a stub's answer;
- * the hold changes only when a stage starts or commits, never what it answers, so it is in no key and
- * a held run and its release are one review.
+ * Development settings for stub stages, recorded in the configuration and printed on its receipt.
+ * They let a real run show the runtime's limits: holding a stage to reach the 10-minute cut-off,
+ * and a lower turn limit to reach the final generation. Every setting that can change an answer
+ * (the turn limit, and anything stubbed later) is in the run key and every agent step's key
+ * (`keyedStub`), so a real run never reuses a stub's answer; the hold changes only when a stage
+ * starts or commits, never what it answers, so it is in no key and a held run and its release are
+ * one review.
  */
 export const StubSettings = z.strictObject({
   hold: z
@@ -69,7 +67,7 @@ export const keyedStub = (stub: StubSettings | undefined) => {
 };
 
 /**
- * What a review request freezes about responsibility sections (10.109): present unless the user's
+ * What a review request freezes about responsibility sections: present unless the user's
  * settings turn them off (`review.responsibilitySections`), so a run with them off keeps its key. The
  * recipes are in it because the units are cut by both, so a recipe change is a new run.
  */
@@ -123,26 +121,20 @@ export const PipelineConfig = z.strictObject({
   }),
   stub: StubSettings.optional(),
   /**
-   * Precompute's settings (slice H5): the retriever (BM25 until M4's winner, XC18), the allowance
-   * share and floor (9.17, 9.23) and the route's window. Optional so requests frozen before H5 still
-   * parse; those runs use the defaults.
+   * Precompute's settings: the retriever, the allowance share and floor, and the route's window.
+   * Optional so older frozen requests still parse; those runs use the defaults.
    */
   precompute: ManifestSettings.optional(),
+  /** No request freezes it; a stored one may hold it, and its run keys with it. */
+  search: z.unknown().optional(),
+  /** Hybrid search, only in a run asked for with it (`--hybrid-search`); absent, it is off. */
+  hybridSearch: HybridSearch.optional(),
+  /** No request freezes it; a stored one may hold it, and its run keys with it. */
+  stack: z.unknown().optional(),
   /**
-   * Investigate's search tools beyond BM25 (10.89): Graph's semantic query, E0 and, when the user's
-   * settings ask, their fusion, each with the identities its answers depend on. Absent: BM25 only,
-   * and the run keeps the key it had before.
-   */
-  search: SearchConfig.optional(),
-  /**
-   * The stack tools (11.15, ST2), present only when the user's settings turn them on (`stack.tools`).
-   * Absent: no stack tools, no frozen stack state, and the run keeps the key it had before ST2.
-   */
-  stack: StackToolsConfig.optional(),
-  /**
-   * Responsibility sections in the units stage's fill (10.109), present unless the user's settings
+   * Responsibility sections in the units stage's fill, present unless the user's settings
    * turn them off (`review.responsibilitySections`). Absent: each file's hunks are one section
-   * each, and the run keeps the key it had before.
+   * each, and the block adds nothing to the run key.
    */
   sections: SectionsConfig.optional(),
   /** Section reading configuration. Historical requests may omit the block. */
@@ -158,21 +150,18 @@ export const PipelineConfig = z.strictObject({
       /** Effort by risk (`review.sectionReadingsEffort`): present only when the settings set it. */
       effort: z.literal("by-risk").optional(),
       /**
-       * Scope and tests (`review.sectionReadingsScopeAndTests`): present only when the settings set
-       * it, beside the readings' own recipe for it (`READING_RECIPE_SCOPE_AND_TESTS`). Lane review is
-       * asked whether a change was asked for, and Assess which shown tests exercise a requirement.
+       * Scope and tests: every new request freezes it (`readingsConfig`, `defaultConfig`), beside
+       * the readings' own recipe for it (`READING_RECIPE_SCOPE_AND_TESTS`); only an older frozen
+       * configuration lacks it. Lane review is asked whether a change was asked for, and Assess
+       * which shown tests exercise a requirement.
        */
       scopeAndTests: z.literal(true).optional(),
       /**
-       * Ignored (round 13): the lift is no switch, and no request freezes this any more
-       * (`readingsConfig`). Still parsed so a configuration frozen before is not refused; cleanup
-       * deletes it.
+       * Ignored: the lift is no switch, and no request freezes this (`readingsConfig`). Parsed so
+       * an older frozen configuration is not refused.
        */
       callsLiftGap: z.literal(true).optional(),
-      /**
-       * Rule skips (`review.sectionReadingsRuleSkips`): present only when the settings set it. A
-       * section a code rule decides is planned unread (`rule-decided`) and gets no model reading.
-       */
+      /** Ignored: no request freezes it; a stored one may hold it, and its run keys with it. */
       ruleSkips: z.literal(true).optional(),
     })
     .optional(),
@@ -225,11 +214,6 @@ const turnLimits = { frame: 1, map: 1, verify: 1 } satisfies Record<
 export const defaultConfig = (
   stub?: StubSettings,
   route: RouteConfig = OPUS_ROUTE,
-  search?: {
-    readonly tools?: SearchConfig | undefined;
-    readonly leads?: RetrieverConfig | undefined;
-  },
-  stack?: StackToolsConfig,
   /**
    * The run's lifetime (`review.deadline`); the 10-minute default when absent. It is in the budgets,
    * so in the run key: a run with more time can produce what a shorter one could not. Agent stages
@@ -263,16 +247,7 @@ export const defaultConfig = (
       cutoffMs: Duration.toMillis(runCutoff(lifetime)),
     },
     ...(Object.keys(activeStub).length === 0 ? {} : { stub: activeStub }),
-    precompute: {
-      ...defaultManifestSettings(route.window),
-      ...(search?.leads === undefined ? {} : { retriever: search.leads }),
-      // Graph's lead round waits as long as a review waits on Graph at a time (0013).
-      ...(search?.leads?.id === "graph"
-        ? { graphWaitMs: search.tools?.graphDeadlineMs ?? GRAPH_DEADLINE_MS }
-        : {}),
-    },
-    ...(search?.tools === undefined ? {} : { search: search.tools }),
-    ...(stack === undefined ? {} : { stack }),
+    precompute: defaultManifestSettings(route.window),
     ...(sections === undefined ? {} : { sections }),
     readings: {
       mode: "probe",
@@ -306,7 +281,7 @@ export const publishedConfig = (config: PipelineConfig): unknown =>
   JSON.parse(JSON.stringify({ ...config, route: keyedRoute(config.route) }));
 
 /**
- * The run's computation key (proposal §1): the range's OIDs (never its branch name), the pipeline
+ * The run's computation key: the range's OIDs (never its branch name), the pipeline
  * version, the configuration and the route. It is the `review.run` job's key, with the generation.
  */
 export const runSpec = (
@@ -325,6 +300,9 @@ export const runSpec = (
         ? {}
         : { precompute: config.precompute }),
       ...(config.search === undefined ? {} : { search: config.search }),
+      ...(config.hybridSearch === undefined
+        ? {}
+        : { hybridSearch: config.hybridSearch }),
       ...(config.stack === undefined ? {} : { stack: config.stack }),
       ...(config.sections === undefined ? {} : { sections: config.sections }),
       ...(config.readings === undefined ? {} : { readings: config.readings }),
@@ -345,7 +323,7 @@ export const runKeyFor = (range: Range, config: PipelineConfig) =>
 /**
  * What a complete run stores under its run key (the `review.run` computation): which job and
  * generation produced it. Only a run that published every stage stores it, so a timed-out run is
- * retried as a new generation that reuses every stored stage (10.42).
+ * retried as a new generation that reuses every stored stage.
  */
 export const CompletedRun = z.strictObject({
   runId: z.string().min(1),

@@ -21,6 +21,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Formatter,
   Layer,
   Logger,
   Option,
@@ -62,7 +63,6 @@ import {
   HybridModels as HarnessHybridModels,
   Relations as HarnessRelations,
   Scope as HarnessScope,
-  Stack as HarnessStack,
 } from "@neuve/harness";
 import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
@@ -75,7 +75,6 @@ import {
 } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 import { prepareWorkerStore, warnIfPaused } from "./installed-copy.ts";
-import { runStackFetchChild, runStackIndexChild } from "./stack-cli.ts";
 import { CLI_VERSION } from "./cli-version.ts";
 
 export const WORKER_HELP = `Usage:
@@ -109,7 +108,9 @@ export const JOBS_HELP = `Usage:
   neuve jobs inspect <id> [--json] [--repo <path>]
               Show one job with its payload, timestamps and last error cause.
   neuve jobs drop <id> [--json] [--repo <path>]
-              End a waiting or delayed job as failed with cause Dropped. Active jobs are refused.
+              End a waiting or delayed job as failed with cause Dropped. An active job's worker
+              is asked to abort it; for a kind this build no longer runs, run neuve worker stop
+              first.
   neuve jobs enqueue <kind> [payload-json] [--key <dedupe-key>] [--no-start] [--json] [--repo <path>]
               Enqueue a job and start the worker. A second enqueue with the same key returns the
               existing job. Kinds: ${JobKind.options.join(", ")}.
@@ -158,13 +159,29 @@ const timing = (job: JobQueue.Job, now: number) => {
   }
 };
 
+const retiredNote = (job: JobQueue.RetiredJob) => {
+  const gone = "This build no longer runs this kind.";
+  const drop = `neuve jobs drop ${job.seq}`;
+  switch (job.state) {
+    case "completed":
+    case "failed":
+      return gone;
+    case "active":
+      return `${gone} Run neuve worker stop, then ${drop}.`;
+    case "waiting":
+    case "delayed":
+      return `${gone} Drop it with ${drop}.`;
+  }
+};
+
 const formatJobs = (
   jobs: ReadonlyArray<JobQueue.Job>,
   notes: ReadonlyMap<number, string> = new Map(),
+  retired: ReadonlyArray<JobQueue.RetiredJob> = [],
 ) => {
-  if (jobs.length === 0) return "No jobs.";
+  if (jobs.length === 0 && retired.length === 0) return "No jobs.";
   const now = Date.now();
-  const rows = jobs.map((job) => [
+  const known = jobs.map((job) => [
     String(job.seq),
     job.kind,
     JOB_POLICIES[job.kind].slot,
@@ -178,6 +195,21 @@ const formatJobs = (
       : `${job.lastError.tag}: ${job.lastError.message}`,
     notes.get(job.seq) ?? "",
   ]);
+  const rows = [
+    ...known,
+    ...retired.map((job) => [
+      String(job.seq),
+      job.kind,
+      "-",
+      "-",
+      job.state,
+      "-",
+      "-",
+      "-",
+      "",
+      retiredNote(job),
+    ]),
+  ].sort((a, b) => Number(a[0]) - Number(b[0]));
   const header = [
     "ID",
     "KIND",
@@ -255,7 +287,7 @@ const isRefused = (value: unknown): value is { readonly refused: string } =>
 
 /**
  * What `neuve jobs` says about review jobs: the range each one reviews, and why a waiting one waits
- * when the running worker lacks its route's credential (10.17).
+ * when the running worker lacks its route's credential.
  */
 const reviewNotes = (repository: string, jobs: ReadonlyArray<JobQueue.Job>) =>
   Effect.gen(function* () {
@@ -343,7 +375,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         .min(1)
         .max(10_000)
         .parse(values.limit ?? 100);
-      const { jobs, notes } = await execute(
+      const { jobs, notes, retired } = await execute(
         withQueue(
           repository,
           "read",
@@ -351,23 +383,30 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
             const jobs = yield* JobQueue.JobQueue.use((queue) =>
               queue.list({ states, limit }),
             );
-            return { jobs, notes: yield* reviewNotes(repository, jobs) };
+            return {
+              jobs,
+              notes: yield* reviewNotes(repository, jobs),
+              retired: (yield* JobQueue.retiredJobs(states)).slice(0, limit),
+            };
           }),
         ),
       );
       await write(
         json
           ? JSON.stringify(
-              jobs.map((job) => ({
-                ...job,
-                slot: JOB_POLICIES[job.kind].slot,
-                priority: JOB_POLICIES[job.kind].priority,
-                ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
-              })),
+              [
+                ...jobs.map((job) => ({
+                  ...job,
+                  slot: JOB_POLICIES[job.kind].slot,
+                  priority: JOB_POLICIES[job.kind].priority,
+                  ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
+                })),
+                ...retired.map((job) => ({ ...job, note: retiredNote(job) })),
+              ].sort((a, b) => a.seq - b.seq),
               null,
               2,
             )
-          : formatJobs(jobs, notes),
+          : formatJobs(jobs, notes, retired),
       );
       return 0;
     }
@@ -384,10 +423,22 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         const newer = await execute(
           withQueue(repository, "read", JobQueue.newerJob({ seq })),
         );
+        const retired = (
+          await execute(
+            withQueue(
+              repository,
+              "read",
+              JobQueue.retiredJobs(JobState.options),
+            ),
+          )
+        ).find((row) => row.seq === seq);
         return refuse({
-          refused: Option.isSome(newer)
-            ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the newer build that queued it.`
-            : "That job ID has no job in this store.",
+          refused:
+            retired !== undefined
+              ? `The job is ${retired.kind} (${retired.state}). ${retiredNote(retired)}`
+              : Option.isSome(newer)
+                ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the build that queued it.`
+                : "That job ID has no job in this store.",
         });
       }
       await write(
@@ -415,6 +466,15 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         ),
       );
       if (isRefused(dropped)) {
+        const retired = (
+          await execute(
+            withQueue(repository, "read", JobQueue.retiredJobs(["active"])),
+          )
+        ).find((row) => row.seq === seq);
+        if (retired !== undefined)
+          return refuse({
+            refused: `The job is ${retired.kind} (active). ${retiredNote(retired)}`,
+          });
         // An active job: the worker aborts its attempt, which ends dropped (never retried).
         const active = await executeQueue(
           withQueue(
@@ -462,15 +522,19 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         );
         return 0;
       }
-      // A dropped review abandons its run: its run folder goes (proposal §1).
-      const abandoned = isReviewRun(dropped.kind)
-        ? await execute(
-            Effect.gen(function* () {
-              const location = yield* resolveStoreLocation(repository);
-              return yield* HarnessHandler.abandonDroppedRun(location, dropped);
-            }).pipe(Effect.provide(BunFileSystem.layer)),
-          )
-        : undefined;
+      // A dropped review abandons its run: its run folder goes.
+      const abandoned =
+        "dedupeKey" in dropped && isReviewRun(dropped.kind)
+          ? await execute(
+              Effect.gen(function* () {
+                const location = yield* resolveStoreLocation(repository);
+                return yield* HarnessHandler.abandonDroppedRun(
+                  location,
+                  dropped,
+                );
+              }).pipe(Effect.provide(BunFileSystem.layer)),
+            )
+          : undefined;
       await write(
         json
           ? JSON.stringify(
@@ -582,14 +646,26 @@ const logLine = (date: Date, level: string, message: string) => {
   }
 };
 
-/** One line per log entry: time, worker PID, level, message. */
+/**
+ * One line per log entry: time, worker PID, level, message. A string part of the message is printed
+ * as it is, any other with its fields.
+ */
 const workerLogger = Logger.make((options) => {
-  logLine(options.date, options.logLevel, String(options.message));
+  const parts = Array.isArray(options.message)
+    ? options.message
+    : [options.message];
+  logLine(
+    options.date,
+    options.logLevel,
+    parts
+      .map((part) => (typeof part === "string" ? part : Formatter.format(part)))
+      .join(" "),
+  );
 });
 
 /**
  * `neuve worker prepare-commit` (not in the help: the worker runs it): one commit's preparation in
- * a child process of the worker, at nice 10, over the same store (10.20, 6.10).
+ * a child process of the worker, at nice 10, over the same store.
  */
 const prepareCommitChild = (
   repository: string,
@@ -767,12 +843,12 @@ const runForeground = (
       ),
     );
     // Each review job runs only where its route's credential is available: the key variable for
-    // the Anthropic route, the Neuve sign-in for the OpenAI route; otherwise it is held (10.17).
+    // the Anthropic route, the Neuve sign-in for the OpenAI route; otherwise it is held.
     const review = HarnessHandler.workerHandlers({ location, repository });
     yield* Effect.logInfo(
       "review.run jobs are admitted per job: each runs only when this worker has its route's credential (values not read)",
     );
-    // Precompute's background work (10.20, 10.53): commit preparation and the cycle's scope fetch.
+    // Precompute's background work: commit preparation and the cycle's scope fetch.
     // Neither needs a model key, so every worker runs them.
     const precompute = {
       "commit.prepare": HarnessCommitPrepare.commitPrepareHandler({
@@ -784,30 +860,19 @@ const runForeground = (
         location,
         command: Starter.currentCliCommand(),
       }),
-      // Hybrid leads (10.118): only while search.hybrid.prepare is on; behind the gate.
+      // Hybrid leads: only while search.hybrid.prepare is on; behind the gate.
       "commit.hybrid": HarnessCommitHybrid.commitHybridHandler({
         repository,
         storeDirectory: location.directory,
         workers: HarnessHybridModels.hybridWorkers,
       }),
       "scope.fetch": HarnessScope.scopeFetchHandler({ repository, location }),
-      // Stack sources (11.15): fetch and index in children at nice 10, behind the gate.
-      "stack.fetch": HarnessStack.stackFetchHandler({
-        repository,
-        location,
-        command: Starter.currentCliCommand(),
-      }),
-      "stack.index": HarnessStack.stackIndexHandler({
-        repository,
-        location,
-        command: Starter.currentCliCommand(),
-      }),
     };
     return yield* Effect.andThen(
       prepareWorkerStore(location),
       // Once this worker holds the socket and has recovered stalled jobs, it records whether it can
       // run review jobs and sweeps the run folders of review jobs that ended without it. The daily
-      // prune also sweeps run folders (8.10).
+      // prune also sweeps run folders.
       Worker.run({
         location,
         build: Starter.currentWorkerBuild(),
@@ -842,7 +907,8 @@ const runForeground = (
           HarnessRelations.relationsReadsInFlight,
           (searches, relations) => searches + relations,
         ),
-        // The Graph cache keeps the queue's and the active branches' bases (10.115).
+        // While hybrid preparation is on, the Graph cache keeps the queue's and the active
+        // branches' bases.
         eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
         admit: HarnessHandler.admitReview(location),
       }).pipe(
@@ -883,7 +949,7 @@ const describeSlotJob = (job: Worker.SlotJob | null | undefined) =>
 
 /**
  * The status lines for the worker's jobs: one per slot, or, from a worker on a build before the two
- * slots (10.31), its single current job. A worker that did not answer shows none.
+ * slots, its single current job. A worker that did not answer shows none.
  */
 const slotLines = (live: unknown): ReadonlyArray<string> => {
   if (typeof live !== "object" || live === null) return ["jobs           -"];
@@ -1020,12 +1086,6 @@ export const runWorkerCli = async (
           .array(z.string().regex(/^[0-9a-f]{40,64}$/))
           .parse(values.parent ?? []),
       });
-    case "stack-fetch":
-      guardChild();
-      return runStackFetchChild(values.input);
-    case "stack-index":
-      guardChild();
-      return runStackIndexChild(values.input);
     case "run": {
       const idleSeconds = z.coerce
         .number()
@@ -1189,7 +1249,6 @@ export const runWorkerCli = async (
     }
     case "stop": {
       const location = await execute(selectedLocation());
-      // A worker of an older build is stopped on its legacy socket in the store.
       const found = await execute(Worker.reachStoreWorker(location));
       const deadline = AbortSignal.timeout(10_000);
       let reach: Worker.Reach = found.reach;

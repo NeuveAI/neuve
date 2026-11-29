@@ -1,4 +1,4 @@
-import { preserveUnknown } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { readData } from "@neuve/records-core";
 import { scopedLogSpan, startLogSpan } from "../../log-span.ts";
 import { copyJson, type Context } from "@earendil-works/chord";
@@ -78,7 +78,7 @@ import {
 import type { StageRunner, StageServices } from "./services.ts";
 
 /**
- * Neuve's agent tools as pi tool registrations (0014), one extension per agent kind. An agent's
+ * Neuve's agent tools as pi tool registrations, one extension per agent kind. An agent's
  * conversation selects its kind's extension and names the tools it offers, in order; the extension
  * is the same for every agent of the kind, so a reopened run installs it before it resumes and
  * finds every conversation's tools whatever runs first.
@@ -101,8 +101,8 @@ import type { StageRunner, StageServices } from "./services.ts";
  * - **Children.** An answer may ask for a child task of another task (`ChildRequest`, such as the
  *   a child that checks a recorded claim): it starts in the commit that stores the
  *   answer, named in its owner's `ChildrenDoc`, so it starts once (`startChild`).
- * - **Answer.** The text with the budget line (turn, cap, allowance use) under the 3,000-token cap,
- *   as before. A call that ends the context's tool use (its submission accepted, its chances used
+ * - **Answer.** The text with the budget line (turn, cap, allowance use) under the 3,000-token cap.
+ *   A call that ends the context's tool use (its submission accepted, its chances used
  *   up, the turn limit or the context ceiling reached) asks pi to end the run (`terminate`); the
  *   agent step task then decides what follows.
  */
@@ -297,11 +297,11 @@ export const conversationEntries = async (
 export interface ResolvedAgent {
   readonly deadline?: number | undefined;
   readonly step: AgentStep<unknown, unknown>;
-  /** The stage's vent tool (2.15, 8.8), offered after the context's own tools. */
+  /** The stage's vent tool, offered after the context's own tools. */
   readonly vent: ToolSpec<unknown>;
   /**
-   * Keeps what a call of a tool reaching outside the run changed of the run's own state (the scope
-   * additions of Understand's proxied reads, 10.53), in the commit that records the call.
+   * Keeps what a call of a tool reaching outside the run changed of the run's own state, in the
+   * commit that records the call.
    */
   readonly recordExternal?: ((tx: Tx) => Promise<void>) | undefined;
 }
@@ -349,7 +349,7 @@ export interface KindTools {
 export const stageOfKind = (kind: AgentKind): AgentStage =>
   kind === "scope-change"
     ? "frame"
-    : // The readings run as Verify does (NEU-148); the receipt's stages stay the four.
+    : // The readings run as Verify does; the receipt's stages stay the four.
       kind === "assess" ||
         kind === "lane-review" ||
         kind === "verify-claim" ||
@@ -473,7 +473,7 @@ const registration = (
                     ? Effect.void
                     : Effect.annotateCurrentSpan("error.type", done.error),
                 ),
-                // One span per call (10.97), with the GenAI tool attributes; never its input or
+                // One span per call, with the GenAI tool attributes; never its input or
                 // result.
                 Effect.withSpan(TOOL_CALL_SPAN, {
                   attributes: {
@@ -491,7 +491,7 @@ const registration = (
         type: "tool.call",
         ...call,
         argsHash: sha256Hex(canonicalJson(copyJson(raw ?? null))).slice(0, 16),
-        // UN9's estimate of the result before the budget line; the answer, line included, is held
+        // The estimate of the result before the budget line; the answer, line included, is held
         // to the 3,000-token cap, or to the larger cap its tool declares (`ResultCap`).
         resultBytes: Buffer.byteLength(outcome.text),
         resultTokensEstimate: estimateTokens(Buffer.byteLength(outcome.text)),
@@ -578,7 +578,7 @@ const registration = (
         }
       }
 
-      // The reminder at 85% of the turn limit (§3.4) joins the run after this round's results, as
+      // The reminder at 85% of the turn limit joins the run after this round's results, as
       // the next request's first message; once per context.
       if (!terminate && turn >= Math.floor(agent.turnLimit * REMINDER_SHARE)) {
         const own = await api.conversation(api.conversationId, context);
@@ -598,7 +598,7 @@ const registration = (
 };
 
 /**
- * Whether a tool round ends the context's tool use (§3.4): a submission accepted, more than two
+ * Whether a tool round ends the context's tool use: a submission accepted, more than two
  * that failed, the turn limit or the context ceiling reached. `facts` run through the round's
  * assistant entry; submissions are judged from the model's own arguments, so the answer is the
  * same whichever call of the round asks, and before or after the calls ran.
@@ -651,7 +651,7 @@ export const CHILD_STARTED_SPAN = "harness.child.started";
 
 /**
  * Starts the child a call's answer asks for, in the commit that records the answer: created and
- * named in its owner's `ChildrenDoc` together, so that name is the child's one run (0016) and a
+ * named in its owner's `ChildrenDoc` together, so that name is the child's one run and a
  * call rerun after a crash, which finds its answer, starts nothing. An owner that takes no new work
  * (terminal, completing or abort-marked) gets no child: what it composes decides without one.
  * Returns the task started, or undefined when the name was held or the owner took none.
@@ -693,7 +693,7 @@ const answer = (applied: AppliedCall): ToolExecutionResult => ({
 });
 
 /**
- * The submit tool's answer (§3.4, §8.4): code's checks, then its advice once per context, then
+ * The submit tool's answer: code's checks, then its advice once per context, then
  * acceptance. The context's earlier submissions say whether the advice was already given.
  */
 export const submitted = <O>(
@@ -725,7 +725,7 @@ export const submitted = <O>(
 /**
  * One agent kind's extension: the system prompt of each conversation as its one untagged section,
  * exactly as the stage wrote it; one registration per declared tool; and the hook that records each
- * model call in the run log for the receipt (10.32).
+ * model call in the run log for the receipt.
  */
 export const kindExtension = (
   kind: AgentKind,
@@ -962,7 +962,7 @@ export const kindExtension = (
           );
           modelCall(
             tools,
-            // The briefing's calls are labelled by their kind on this row only (round 27), so the
+            // The briefing's calls are labelled by their kind on this row only, so the
             // receipt and the benchmark count them apart; the stage itself stays Verify's.
             kind === "brief" ? "brief" : stage,
             agent,

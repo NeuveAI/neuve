@@ -94,7 +94,7 @@ const keyOf = <O, S>(
   Computations.computationKey(agentStageSpec(defaultConfig(), step.spec, step))
     .key;
 
-// Reason: carried assessments rest on this.
+// Carried assessments rest on this.
 test("the Assess key holds only what was read; the Lane review key also holds the goal", () => {
   const base = build();
   const assess = assessOf(base);
@@ -282,7 +282,7 @@ const result = <O>(
   modelCalls: status === "backstop" ? 0 : 1,
 });
 
-// Reason: a failed reading must end as "not judged", never as an approval.
+// A failed reading must end as "not judged", never as an approval.
 test("a backstop leaves every section not judged, and an answer missing one section leaves exactly that one", () => {
   const base = build();
   const assess = assessOf(base);
@@ -378,10 +378,10 @@ test("a backstop leaves every section not judged, and an answer missing one sect
   );
 });
 
-// Reason: an Assess answer sent back with no turn left went to the structured final answer, which
-// the first probe run lost to a refused request; the extra turn lets the corrected answer come again
-// through the submit tool. Its cost must be known: the turn limits and retries are in the step's key
-// (as every step's are), and the worst case of model calls follows from them.
+// An Assess answer sent back with no turn left would go to the structured final answer; the extra
+// turn lets the corrected answer come again through the submit tool. Its cost must be known: the
+// turn limits and retries are in the step's key (as every step's are), and the worst case of model
+// calls follows from them.
 test("Assess has two turns and Lane review four, one retry each, in their keys; the worst case is four and six calls", () => {
   const base = build();
   const assess = assessOf(base);
@@ -416,9 +416,9 @@ test("Assess has two turns and Lane review four, one retry each, in their keys; 
   }
 });
 
-// Reason: the probe could not say why an answer was sent back. The step's stored output keeps the
-// counts per class of what its checks found in the first answer, in the answer the reading gave
-// last and in the answer as code repaired it; no cite and no text of the answer.
+// The step's stored output keeps the counts per class of what its checks found in the first answer,
+// in the answer the reading gave last and in the answer as code repaired it; no cite and no text of
+// the answer.
 test("a sent-back answer's problem classes are stored as counts, with no cite or text", () => {
   const base = build();
   const assess = assessOf(base);
@@ -454,7 +454,7 @@ test("a sent-back answer's problem classes are stored as counts, with no cite or
     classes: [cls(numbers)],
   };
   expect(assess.spec.check!(corrected)).toEqual([]);
-  // An unknown cite alone is dropped and counted, never sent back (round 2f): it costs no turn.
+  // An unknown cite alone is dropped and counted, never sent back: it costs no turn.
   expect(
     assess.spec.check!({
       ...corrected,
@@ -505,10 +505,10 @@ test("a sent-back answer's problem classes are stored as counts, with no cite or
   });
 });
 
-// Reason (round 2h): the `added` effect leaves the model's list without breaking what is stored. A
-// stored Assess value of the older version whose answer gives an impact entry `added` still reads
-// and is judged, and the entry decides nothing: the floors read only a removal, disabling or
-// narrowing, so the lane, verdict and unit are the ones the same judgement has without it.
+// The `added` effect leaves the model's list without breaking what is stored. A stored Assess value
+// of the older version whose answer gives an impact entry `added` still reads and is judged, and
+// the entry decides nothing: the floors read only a removal, disabling or narrowing, so the lane,
+// verdict and unit are the ones the same judgement has without it.
 test("a stored Assess value of the older version with an `added` impact entry still reads, and the entry changes no decision", () => {
   const base = build();
   const assess = assessOf(base);
@@ -578,9 +578,8 @@ test("a stored Assess value of the older version with an `added` impact entry st
     }
 });
 
-// Reason (readers round 14): the reading budget its tools are given decides how much text a Lane
-// review is shown, so it is in the step's key: a changed budget is a new step, never a stored
-// answer read under another budget.
+// The reading budget its tools are given decides how much text a Lane review is shown, so it is in
+// the step's key: a changed budget is a new step, never a stored answer read under another budget.
 test("the Lane review key holds its reading budget", () => {
   const built = build();
   const step = (readingChars?: number) =>

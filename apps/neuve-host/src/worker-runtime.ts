@@ -9,7 +9,7 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
@@ -22,7 +22,7 @@ import type { Planning } from "@ace/channel/planning";
 import type { Review } from "@ace/channel/review";
 import { config, configure, CONFIG_VARIABLE, GIT_LOCAL, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
-import { planExplore, planFileAccess, readBranch } from "./plan-git";
+import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
 import { secretName } from "./plugin-manifest";
@@ -220,7 +220,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 	try {
 		const models = await setup.models(worker, options.models);
 		const additional = await setup.extensions?.(worker);
-		const operations = channelOperations({log: options.log,
+		const operations = channelOperations({
 			...(setup.review ? {review: await setup.review(worker)} : {}),
 			...(setup.planning ? {planning: await setup.planning(worker)} : {}),
 		});
@@ -229,7 +229,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			...operations.extension,
 			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {
-				await operations.extension.attach?.(harness, admission);
+				await operations.extension.attach?.(harness);
 				await additional?.attach?.(harness, admission);
 			},
 			...(setup.tool ? {tool: (tool: ToolRegistration) => setup.tool!(worker, tool)} : {}),
@@ -271,10 +271,6 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 }
 
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
-function below(root: string, path: string): string | undefined {
-	const name = relative(root, path);
-	return name === ".." || name.startsWith(`..${sep}`) || isAbsolute(name) ? undefined : name;
-}
 
 export function planScopeRead(
 	project: string,

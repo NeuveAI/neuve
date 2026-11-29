@@ -2,7 +2,7 @@ import { refuseReview } from "@ace/channel/review-protocol";
 import { reviewFeedFailure } from "./review-protocol";
 import { reviewRefusal } from "@ace/channel/review-protocol";
 import { rememberReviewNotification, reviewHasNewCommits } from "./review";
-import { PlanningConnectionsSchema, PlanningStateSchema } from "@ace/channel/planning";
+import { PlanningStateSchema } from "@ace/channel/planning";
 import { RequestSchema } from "@ace/channel/parse";
 import { ExtensionRequestSchema, HOST_ONLY } from "@ace/channel/operations";
 import type { HostOptions } from "./host";
@@ -39,7 +39,7 @@ export async function dispatchGateway(
 			requireOwner();
 			if (HOST_ONLY.has(extension.data.op)) throw new Error("Only the host records a review association");
 			owned(request.channel);
-			return (await connection(request.channel)).request("author" in extension.data ? {...extension.data, author: client.user} : extension.data);
+			return (await connection(request.channel)).request(extension.data);
 		}
 		return native({...request, request: RequestSchema.parse(request.request)});
 	}
@@ -69,7 +69,7 @@ export async function dispatchGateway(
 		}
 		return assigned ?? value;
 	}
-	if (nativeOperations.has(request.op)) return native(parseNativeHostRequest(request));
+	if (NativeOperations.has(request.op)) return native(NativeHostRequestSchema.parse(request));
 	requireOwner();
 	switch (request.op) {
 		case "review-prepare": {
@@ -122,8 +122,6 @@ export async function dispatchGateway(
 			if (!options.reviewRequests || !signal) throw new Error("Native Neuve review requests are unavailable on this host");
 			return options.reviewRequests(catalog.read(request.channel).project, request.channel, request.after, signal);
 		}
-		case "planning-connections":
-			return PlanningConnectionsSchema.parse(await options.planningConnections?.() || { connections: [], status: "unavailable", message: "Linear planning is not configured on this host." });
 		case "reviews": {
 			if (request.item !== undefined) {
 				await reviewProjects.validateRepository(request.project);
@@ -165,7 +163,7 @@ export async function dispatchGateway(
 			const value = await handoff(request.channel, request.chat, target, request.items);
 			log("info", "review.handoff", { trace, channel: value.channel, chat: value.chat, project: value.project, lane: value.lane, base: value.base, head: value.head, origin: value.origin, sources: value.externalSources?.map(source => ({ item: source.item, version: source.version, complete: source.complete })) });
 			const receipt = acceptedReceipt(await options.review(value));
-			await target.request({ op: "planning-reviewed", chat: value.chat, source: value.source || null, review: { reference: receipt.reference, base: value.base, head: value.head } });
+			await target.request({ op: "planning-reviewed", chat: value.chat, review: { reference: receipt.reference, base: value.base, head: value.head } });
 			if (value.origin?.kind === "channel") await target.request({ op: "review-origin-set", chat: value.chat, items: value.origin.items });
 			return receipt;
 		}
@@ -174,8 +172,7 @@ export async function dispatchGateway(
 }
 
 import { z } from "zod";
-import { NativeOperations, parseNativeHostRequest } from "./native-request";
-const nativeOperations = NativeOperations;
+import { NativeHostRequestSchema, NativeOperations } from "./parse";
 const CreatedRecord = z.object({id: z.string().regex(/^[0-9a-f]{16}$/)});
 
 function acceptedReceipt(receipt: ReviewReceipt): ReviewReceipt {

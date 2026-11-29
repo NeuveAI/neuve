@@ -1,7 +1,7 @@
-// Why (25 October 2026): the Reviews page is the only place left to start a review. When the
-// newest review failed it must offer Start again even if no review ever finished (the store's only
-// review failed), and it must never ask git whether the branch moved when there is nothing to
-// compare with. The page's stories skip the loader, so this pins the decision itself.
+// Why: the Reviews page is the one place to start a review. When the newest review failed it must
+// offer Start again even if no review ever finished (the store's only review failed), and it must
+// never ask git whether the branch moved when there is nothing to compare with. The page's stories
+// skip the loader, so this pins the decision itself.
 import { expect, test } from "bun:test"
 import type { ReviewStart } from "@workspace/ui/neuve/states/review-start"
 

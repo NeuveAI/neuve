@@ -1,9 +1,9 @@
-// Why: a cold tree index read its size groups one after another, so each group's outline read
-// waited for the previous group's chunk computations. Groups now overlap, at most two at once. These
-// tests hold `blobChunks` to what it was: the same index and keys, a failure that fails the whole
-// build and stops every other group, a degraded group that is never stored or kept as good, and,
-// under an inherited CPU grant, never more CPU than the grant, with a group that runs alone given
-// all of it, also for an outline read that asks for permits after its group was stopped.
+// A cold tree index reads its size groups at most two at once, so a group's outline read does not
+// wait for the previous group's chunk computations. These tests hold `blobChunks` to the serial
+// build's result: the same index and keys, a failure that fails the whole build and stops every
+// other group, a degraded group that is never stored or kept as good, and, under an inherited CPU
+// grant, never more CPU than the grant, with a group that runs alone given all of it, also for an
+// outline read that asks for permits after its group was stopped.
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -171,10 +171,8 @@ const text = (seed: number, bytes: number, heading: boolean) => {
   return lines.join("").slice(0, bytes);
 };
 
-// Why: the identity pin was a constant taken on `b20e2341`, a digest of the whole index, so it
-// moved whenever an unrelated part of the index did (the declarations gained `undecided` and
-// `asked`). The serial build is now taken in the test: under an inherited grant of one permit the
-// groups run one at a time (`cpuConcurrency` gives 1), in group order, which is the serial build.
+// The serial build is taken in the test: under an inherited grant of one permit the groups run one
+// at a time (`cpuConcurrency` gives 1), in group order, which is the serial build.
 test("a tree index over several size groups is the one the serial build gave, and stays degraded", async () => {
   const repository = join(root, "identity-repo");
   mkdirSync(repository);
@@ -668,8 +666,8 @@ const spendingGraph = (
   };
 };
 
-// Why: a build with one size group (a small commit's preparation, the common case) gave its one
-// group only part of the grant, so Graph ran on fewer workers than the job was given.
+// A build with one size group (a small commit's preparation, the common case) gives its one group
+// the whole grant, so Graph runs on every worker the job was given.
 for (const permits of [1, 2, 3, 4, 5])
   test(`under an inherited grant of ${permits} a lone group's read is given the whole grant`, async () => {
     const restore = freshBudget(`lone-${permits}`);
@@ -695,8 +693,8 @@ for (const permits of [1, 2, 3, 4, 5])
     }
   }, 30_000);
 
-// Why: the last group, once every other group has finished, runs alone, so it must be given the
-// whole grant; the groups overlapping each other still share it, so the grant is never passed.
+// The last group, once every other group has finished, runs alone, so it is given the whole grant;
+// the groups overlapping each other still share it, so the grant is never passed.
 for (const permits of [1, 2, 3, 4, 5])
   test(`under an inherited grant of ${permits} a last group reading alone is given the whole grant`, async () => {
     const restore = freshBudget(`last-${permits}`);
@@ -821,7 +819,7 @@ const preparingGraph = () => {
 };
 
 /**
- * A second caller of the same outline read (record 0016): it subscribes to the running read, so
+ * A second caller of the same outline read: it subscribes to the running read, so
  * that read keeps going when its group is stopped. `settled` resolves once the read has ended.
  */
 const subscribe = async (files: Parameters<typeof readOutlines>[0]) => {
@@ -834,10 +832,9 @@ const subscribe = async (files: Parameters<typeof readOutlines>[0]) => {
   return { settled };
 };
 
-// Why: a group's share was fixed only when its read first asked for permits, after Graph's
-// preparation, and counted the groups not finished. A read kept running by another subscriber after
-// the build was interrupted then found no group unfinished and was given 1024 Graph workers, whatever
-// the grant. An interrupted group keeps counting, so its late read takes its share and no more.
+// A read kept running by another subscriber after the build was interrupted asks for permits only
+// after Graph's preparation, when every group may already have ended. An interrupted group keeps
+// counting, so its late read takes its share of the grant and no more.
 for (const groups of [["ts"], ["md", "ts"]] as const)
   for (const permits of [1, 2, 3, 4, 5])
     test(`under an inherited grant of ${permits} a read that asks for permits after its build of ${groups.length} group(s) was interrupted is given its share`, async () => {
@@ -854,8 +851,9 @@ for (const groups of [["ts"], ["md", "ts"]] as const)
             inheritedGrant(permits),
           ),
         );
-        // Two groups prepare at once. A one-permit grant runs them one at a time, so there the first
-        // group reads and ends as usual, and the second is the one interrupted while preparing.
+        // Two groups prepare at once. A one-permit grant runs them one at a time, so there the
+        // first group reads and ends uninterrupted, and the second is the one interrupted while
+        // preparing.
         const late =
           groups.length === 2 && permits === 1
             ? [2]
@@ -890,11 +888,10 @@ for (const groups of [["ts"], ["md", "ts"]] as const)
       }
     }, 30_000);
 
-// Why: when a group's count dropped as it failed, the group beside it could, before it was
-// interrupted, take the whole grant beside the failed group's share, and once both had ended its
-// late read took 1024. A failed group keeps counting, so the other group's read, kept running by a
-// subscriber, takes half and no more, whether it asks as the first group fails or after the build
-// has returned. A one-permit grant runs the groups one at a time, so it has no such case.
+// A failed group keeps counting, so the other group's read, kept running by a subscriber, takes
+// half and no more, whether it asks as the first group fails or after the build has returned; it
+// never takes the whole grant beside the failed group's share. A one-permit grant runs the groups
+// one at a time, so it has no such case.
 for (const asks of ["as the first group fails", "after the build returned"])
   for (const permits of [2, 3, 4, 5])
     test(`under an inherited grant of ${permits} a group failing leaves the other group's read its half when it asks ${asks}`, async () => {

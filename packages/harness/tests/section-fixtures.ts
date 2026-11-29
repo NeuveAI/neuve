@@ -46,7 +46,7 @@ export const manifestHunk = (
     }
   }
   // One cast, here only: the object names every field sections, identity and facts read, and
-  // leaves out the hunk's leads, which are leaving the manifest hunk and which none of them reads.
+  // leaves out the hunk's leads, which none of them reads.
   return {
     hunkId: `h${sha256Hex(`${fields.oldPath ?? fields.path}\0${fields.path}\0${fields.text}`).slice(0, 15)}`,
     contentKey: hunkContentKey({ path: fields.path, text: fields.text }),
@@ -157,7 +157,7 @@ export const diff = (
 /**
  * The fixture `sectionsOf` without structures is held to: replacements, pure removals, a renamed
  * file, an added file, a binary file, a mode change, and a hunk the review rules account
- * differently. Written once; the expected output was computed from `sections.ts` at `a96fc634`.
+ * differently.
  */
 export const unchangedFixture = (): ReadonlyArray<ManifestHunk> => [
   ...diff(

@@ -20,7 +20,7 @@ import { localRecordsChanges, onRecordsChanged } from "./records-changes.server"
 import type { RecordsChanges } from "./records-changes.server"
 
 /**
- * Web events (M5 LV1). One server-sent event stream per tab carries Records' mark: the log's
+ * Web events. One server-sent event stream per tab carries Records' mark: the log's
  * position counting only the event kinds a person's screens show (`ReviewProgress.reviewSequence`:
  * packets, dispositions, comments, feedback, stage completions; not agent turns), and a stamp of
  * the review jobs, which change without appending an event (a worker claiming the job, a worker

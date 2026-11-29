@@ -1,8 +1,8 @@
-// Why (8.19): a newer build may run a range's review under its own job kind (`review.run@3`) with
-// the key main's request would use. A request after that run ended must start the next generation,
-// exactly as after main's own ended run, never join the ended job; it joins the newer build's job
-// only while that job is queued, or once its run completed the review. The ended count is read by
-// dedupe key and state, so it never decodes the newer build's rows.
+// Why: a newer build may run a range's review under its own job kind (`review.run@3`) with the key
+// main's request would use. A request after that run ended must start the next generation, exactly
+// as after main's own ended run, never join the ended job; it joins the newer build's job only
+// while that job is queued, or once its run completed the review. The ended count is read by dedupe
+// key and state, so it never decodes the newer build's rows.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,8 +53,6 @@ const again = (state: Ended, kind = "review.run@3") => {
       repository,
       range: "HEAD~1..HEAD",
       requester: { _tag: "Unresolved" },
-      search: {},
-      stack: undefined,
     });
   return Effect.runPromise(
     Effect.gen(function* () {

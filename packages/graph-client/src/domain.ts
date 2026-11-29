@@ -887,8 +887,9 @@ export type GraphInspectionEvidence = Readonly<{
   onTemporaryView?: (registration: GraphTemporaryViewRegistration) => void;
   temporaryParent?: string;
   /**
-   * Scheduling priority for the engine and Git commands this boundary starts (6.10's bounded CPU:
-   * the harness passes 10). Their own children, such as the engine's `git grep`, inherit it.
+   * Scheduling priority for the engine and Git commands this boundary starts, so Graph's CPU work
+   * yields to other processes on a shared machine (the harness passes 10). Their own children,
+   * such as the engine's `git grep`, inherit it.
    * Unset leaves the caller's priority.
    */
   niceness?: number;

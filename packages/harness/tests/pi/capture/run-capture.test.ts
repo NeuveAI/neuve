@@ -1,6 +1,6 @@
 import { encodeManifest } from "../../../src/pi/capture/archive.ts";
-// Why: the session dump is the dataset hill climbs and evaluations read (10.148, NEU-54), and
-// record 0004 makes it the only copy of a review run's pi state once the run folder goes. These run
+// Why: the session dump is the dataset hill climbs and evaluations read, and record 0004 makes it
+// the only copy of a review run's pi state once the run folder goes. These run
 // a real pi Harness on its SQLite storage at the run folder's `pi.sqlite`, through a route that
 // emits capture where the provider does, and check what crosses each boundary: the removal that
 // captures before it deletes, the raw capture in Records, and the dataset folder copied from it.
@@ -935,10 +935,10 @@ const Desk = defineExtension({
   ],
 });
 
-// D1 and R1: masking ran over every string of the finished dump, so a declared identifier equal to
-// part of a structural token (`scored`, `ended`, `sessions/`, `artifacts/`, `captured`) left a capture
-// no reader accepts, and removal then deleted the run folder behind it; and a raw function-call
-// `arguments` string with an escaped newline before an email lost its escape and stopped parsing.
+// Masking reaches only content: a declared identifier equal to part of a structural token
+// (`scored`, `ended`, `sessions/`, `artifacts/`, `captured`) must not leave a capture no reader
+// accepts, since removal would then delete the run folder behind it; and a raw function-call
+// `arguments` string with an escaped newline before an email keeps its escape and still parses.
 test("declared identifiers matching the dump's own tokens mask only content, and the capture stays readable before its folder goes", async () => {
   const RUN = "01RUNCAPTURE0000000000000F";
   const declared = ["scored", "end", "ses", "art", "red"];

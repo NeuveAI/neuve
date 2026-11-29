@@ -1,4 +1,4 @@
-// Why: a local capture refusal crosses an SDK that can report it as a connection error.
+// A local capture refusal crosses an SDK that can report it as a connection error.
 import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Effect } from "effect";

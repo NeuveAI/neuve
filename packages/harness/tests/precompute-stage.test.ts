@@ -1,5 +1,5 @@
 import { reviewPrecomputeActive } from "../src/code-work.ts";
-// Why: the pi boundary must return completed code facts across cycles, and must
+// The pi boundary must return completed code facts across cycles, and must
 // settle at its own deadline even when its caller has not aborted the task.
 import { expect, test } from "bun:test";
 import { Effect, Context, Layer, Scope, Exit } from "effect";
@@ -95,7 +95,7 @@ test("two precompute cycles share code facts while keeping separate scope snapsh
   }
 });
 
-// Why: a repeated review of the same range reuses the stage's stored output, and must still retry
+// A repeated review of the same range reuses the stage's stored output, and must still retry
 // Graph for the tree indexes a previous review in this process kept degraded.
 test("a reused precompute still forgets this process's degraded tree indexes", async () => {
   const { w, services } = await setup("precompute-forgets-degraded");
@@ -202,7 +202,7 @@ test("stageRunner and precomputeStage admit real review pools at Understand prio
   try {
     const result = await reviewStages(services).precompute();
     expect(result.facts?.output.hunks).toBe(1);
-    // Precompute's own pool; the leads' pools run in the leads task now, not here (NEU-148).
+    // Precompute's own pool; the leads' pools run in the leads task, not here.
     expect(
       requests.some((request) => request.owner === "precompute.hunks"),
     ).toBe(true);

@@ -295,8 +295,8 @@ test("500 claims begun in one tick against a live host all connect", async () =>
 });
 
 // Reason: a host pause must not turn into duplicated work. On a Unix socket `connect` fires
-// once the kernel queues a connection, so releasing there let a paused host's accept queue
-// overflow (372 floors of 500 at a 40 ms pause); a slot now lasts until the host answers.
+// once the kernel queues a connection, so releasing there lets a paused host's accept queue
+// overflow (372 floors of 500 at a 40 ms pause); a slot lasts until the host answers.
 test("500 claims begun while the host's event loop is blocked for 40 ms all connect", async () => {
   const host = await childHost();
   const transport = sharedWorkSocket({ directory: host.directory });
@@ -631,8 +631,9 @@ test("a host that never answers gives the unreachable floor after 2 seconds and 
   expect(claimSlots(host.path)).toEqual({ held: 0, waiting: 0 });
 });
 
-// Reason: the disclosed exception in 0016 must keep working. With no host, every claim is the
-// unreachable floor well before the 2-second connecting timeout, and no slot is left held.
+// Reason: the unreachable floor, shared work's disclosed exception, must keep working. With no
+// host, every claim is the unreachable floor well before the 2-second connecting timeout, and no
+// slot is left held.
 test("an absent host gives every claim the unreachable floor promptly", async () => {
   const directory = scratch();
   const path = join(directory, "budget.sock");

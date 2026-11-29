@@ -5,12 +5,12 @@ import { BlobStore } from "./blobs.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
- * Evictable outputs (design `records-evictable-outputs`, migration 20). A producer declares a kind
- * recomputable with a byte cap; Records then evicts that kind's oldest stored outputs while their
- * bytes, each blob once, exceed the cap. Eviction removes the computation row, the attempts of its
- * key and, when nothing else names it, the output blob, so every reader in every build sees "never
- * computed" and computes again under the same key (record 0016). The store's triggers refuse any
- * other delete: an output an event names, or one a model produced, is never evicted.
+ * Evictable outputs (migration 20). A producer declares a kind recomputable with a byte cap;
+ * Records then evicts that kind's oldest stored outputs while their bytes, each blob once, exceed
+ * the cap. Eviction removes the computation row, the attempts of its key and, when nothing else
+ * names it, the output blob, so every reader in every build sees "never computed" and computes
+ * again under the same key, as one shared run. The store's triggers refuse any other delete: an output
+ * an event names, or one a model produced, is never evicted.
  */
 
 /** An output stored this recently is never evicted, so a caller just told "done" always finds it. */
@@ -43,7 +43,7 @@ export class InvalidKindDeclaration extends Data.TaggedError(
 
 /**
  * Records refuses to make a kind recomputable when one of its stored outputs must stay durable:
- * a model produced it (its attempt holds a model or usage, decision 12.45), or an event names it.
+ * a model produced it (its attempt holds a model or usage), or an event names it.
  */
 export class KindNotRecomputable extends Data.TaggedError(
   "KindNotRecomputable",

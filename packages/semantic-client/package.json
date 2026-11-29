@@ -5,9 +5,7 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./runtime-inspection": "./src/runtime-inspection.ts",
-    "./source-index": "./src/source-index.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
     "effect": "4.0.0"

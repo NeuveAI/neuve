@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { context, fixture, until } from "./fixture.ts";
 
-// Ruling 27 requires replay before all uncertain input, regardless of whether the runtime accepted a steer.
+// After Stop, a fresh session replays all uncertain input once, whether or not the runtime accepted
+// a steer.
 test("Stop after an accepted steer gives it once in a fresh session without a completed base", async () => {
   let calls = 0;
   const gate = Promise.withResolvers<void>();
@@ -54,7 +55,7 @@ test("Stop after an accepted steer gives it once in a fresh session without a co
     // With no completed turn before the first input, a fresh session excludes all uncertain native history.
     expect(fork).toEqual({ kind: "new" });
     const sent = JSON.stringify(run.fake.requests.at(-1)?.input);
-    // 23(b): the committed steer must not be duplicated in Claude's context.
+    // The committed steer must not be duplicated in Claude's context.
     expect(sent.match(/held steer/g)).toHaveLength(1);
     expect(sent.match(/first input/g)).toHaveLength(1);
   } finally {

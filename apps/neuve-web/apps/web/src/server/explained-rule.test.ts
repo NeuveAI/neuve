@@ -1,6 +1,6 @@
-// Why: the readers lane writes Briefed and Explained per section, and a redesigned unit has none of
-// its own. The projection decides which stops the dial offers (`deliveryStopsOf`), and the desk
-// draws a stop by its own rule (`explainedShows`, and the one-section Briefed). When the two
+// Why: the harness's readings write Briefed and Explained per section, and a redesigned unit has
+// none of its own. The projection decides which stops the dial offers (`deliveryStopsOf`), and the
+// desk draws a stop by its own rule (`explainedShows`, and the one-section Briefed). When the two
 // disagree, the dial offers a mode that shows nothing new: Explained offered from one section while
 // the desk drew only the unit's own, or Briefed offered on a one-section unit while the desk showed
 // its Facts. These pin both sides on the projection's own output: one section, every section, some
@@ -197,7 +197,7 @@ describe("Explained per section: the stops and the desk agree", () => {
     expect(drawn(desk)).toBeUndefined()
   })
 
-  test("an old-shape unit: only its own Explained counts, as before", () => {
+  test("an old-shape unit: only its own Explained counts", () => {
     // Assembled sections, no key: the desk's rows are its Briefed split by
     // title and carry no Explained, so a section's alone must offer none.
     const assembled = (id: string) => ({

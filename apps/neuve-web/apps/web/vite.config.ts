@@ -5,7 +5,7 @@ import viteReact from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 
 /**
- * The loopback names the BFF answers to (ID2). The dev server refuses any
+ * The loopback names the BFF answers to. The dev server refuses any
  * other Host header, so a page on another name that resolves to 127.0.0.1
  * (DNS rebinding) cannot reach the server functions or read their answers.
  */
@@ -13,7 +13,7 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1"]
 
 /**
  * Workspace packages the server loads from their own package instead of
- * bundling them (M5 S3). `@neuve/harness` finds the parser and the
+ * bundling them. `@neuve/harness` finds the parser and the
  * semantic-client worker beside its own sources (`createRequire(import.meta
  * .url)`), so bundling it would change what a review request freezes and its
  * run key. Records' packages stay external with it, so the server holds one

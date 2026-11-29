@@ -3,8 +3,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { config, inside } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { git } from "./projects";
-export { git, list, checkout } from "./projects";
-export { project as repository } from "./github";
 export function validatePath(value: string): void {
 	let parent = resolve(value);
 	const suffix: string[] = [];

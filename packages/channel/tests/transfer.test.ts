@@ -22,7 +22,7 @@ test("full native archive retains durable documents, child history and admission
 		const {submission} = await source.request<{submission: number}>({op: "ask", author: OWNER, text: "delegate", model: MODEL, requestId: "archive-request"});
 		expect(await source.request({op: "wait", submission})).toBe("done");
 		await source.request({op: "review-origin-set", items: [item]});
-		await source.request({op: "planning-reviewed", chat: 1, source: null, review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
+		await source.request({op: "planning-reviewed", chat: 1, review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
 		const before = await source.channel.info();
 		expect(before.chats).toHaveLength(2);
 		const seed = await source.channel.export();
@@ -45,12 +45,12 @@ test("full native archive retains durable documents, child history and admission
 		await target.open();
 		expect((await target.channel.info()).chats).toHaveLength(2);
 		expect(await target.request({op: "review-origin"})).toEqual([item]);
-		expect(await target.request({op: "planning-state"})).toEqual({selection: null, review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
+		expect(await target.request({op: "planning-state"})).toEqual({review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
 		expect(await target.request({op: "ask", author: OWNER, text: "delegate", model: MODEL, requestId: "archive-request"})).toEqual({submission});
 		await seeded.channel.import(seed);
 		expect((await seeded.channel.info()).chats).toHaveLength(1);
 		expect(await seeded.request({op: "review-origin"})).toEqual([]);
-		expect(await seeded.request({op: "planning-state"})).toEqual({selection: null, review: null});
+		expect(await seeded.request({op: "planning-state"})).toEqual({review: null});
 	} finally { await target.dispose(); await seeded.dispose(); await source.dispose(); }
 });
 

@@ -1,4 +1,4 @@
-// Why: settings, environment, and both binary layouts must select the same engine for Graph and hybrid.
+// Why: settings, environment, and both binary layouts must select the engine hybrid search runs.
 import { afterAll, expect, test } from "bun:test";
 import {
   accessSync,
@@ -33,12 +33,11 @@ const configured = (explicit?: string) =>
     Settings.parse({
       version: 1,
       search: {
-        graph: explicit === undefined ? {} : { executable: explicit },
         hybrid: {
           device: "cpu",
-          python: "/python",
-          e0: { snapshot: "/e0", worker: "/encoder.py" },
-          reranker: { snapshot: "/reranker", worker: reranker },
+          python: "/bin/sh",
+          e0: { snapshot: root, worker: "/encoder.py" },
+          reranker: { snapshot: root, worker: reranker },
           ...(explicit === undefined
             ? {}
             : { graph: { executable: explicit } }),
@@ -53,7 +52,7 @@ for (const scenario of [
   "installed",
   "workspace",
 ] as const)
-  test(`Graph and hybrid discovery prefer ${scenario}`, () => {
+  test(`Hybrid search's Graph discovery prefers ${scenario}`, () => {
     const directory = join(root, scenario);
     const cli = file(join(directory, "apps/neuve-cli/dist/neuve"));
     const linked = join(directory, "neuve-link");
@@ -78,9 +77,8 @@ for (const scenario of [
       explicit ??
       override ??
       (scenario === "workspace" ? workspace : installed);
-    expect(runtime.graph?.executable).toBe(expected);
     expect(runtime.hybrid?.graph.executable).toBe(expected);
-    expect(runtime.problems).toEqual({});
+    expect(runtime.problem).toBeUndefined();
   });
 
 /** As the rule decides it: a file the current user can run. */
@@ -123,28 +121,20 @@ for (const scenario of [
       (scenario === "missing" || scenario === "non-executable") &&
       runnable(source)
     ) {
-      expect(runtime.graph?.executable).toBe(source);
-      expect(runtime.problems.graph_search).toBeUndefined();
+      expect(runtime.hybrid?.graph.executable).toBe(source);
       return;
     }
-    expect(runtime.graph).toBeUndefined();
     expect(runtime.hybrid).toBeUndefined();
-    for (const problem of [
-      runtime.problems.graph_search,
-      runtime.problems.hybrid,
-    ]) {
-      expect(problem).toContain(
-        scenario === "explicit"
-          ? "no Graph engine at"
-          : scenario === "environment"
-            ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file."
-            : "Neuve Graph binary is unavailable",
-      );
-      // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
-      if (scenario === "environment") expect(problem).not.toContain(missing);
-      else
-        expect(problem).toContain(
-          scenario === "explicit" ? missing : installed,
-        );
-    }
+    const problem = runtime.problem;
+    expect(problem).toContain(
+      scenario === "explicit"
+        ? "no Graph engine at"
+        : scenario === "environment"
+          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file."
+          : "Neuve Graph binary is unavailable",
+    );
+    // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
+    if (scenario === "environment") expect(problem).not.toContain(missing);
+    else
+      expect(problem).toContain(scenario === "explicit" ? missing : installed);
   });

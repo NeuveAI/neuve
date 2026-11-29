@@ -37,7 +37,7 @@ import {
   type Scratch,
   type TinyRelease,
 } from "./release-fixture.ts";
-import { stampInstaller } from "../../scripts/release/release.ts";
+import { stampInstaller } from "../../scripts/release/stamp.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
 
 const TOKEN = "ghp_fakeTokenForTheReleaseTests0123456789";
@@ -227,7 +227,7 @@ const expectNoToken = async (
   for (const request of seen) expect(request.url).not.toContain(token);
 };
 
-// The token route reads GitHub's answers with plutil, which only macOS has (NEU-375).
+// The token route reads GitHub's answers with plutil, which only macOS has.
 describe.skipIf(process.platform !== "darwin")("the token route", () => {
   // A user's ~/.curlrc can turn on verbose output or a trace file, which would hold the request
   // headers, the token among them. The installer's curl must not read it.
@@ -556,7 +556,7 @@ describe("the public route", () => {
     }
   });
 
-  // Review F2: Codespaces set GITHUB_TOKEN, and neuve upgrade passes the environment on. On Linux
+  // Codespaces set GITHUB_TOKEN, and neuve upgrade passes the environment on. On Linux
   // the token route can't run (it reads GitHub's answers with plutil), so a token there must fall
   // through to the public download, never stop the install. Linux is stood up here with stubs.
   test("on Linux a token in the environment falls through to the public download", async () => {
@@ -601,7 +601,7 @@ describe("the public route", () => {
 });
 
 // The installer offers the agent skills through neuve itself and never writes a coding agent's
-// configuration. (The background worker's launchd agent or systemd timer, decision 13.14, is
+// configuration. (The background worker's launchd agent or systemd timer is
 // neuve's own and is set up through `neuve worker install-agent`; --no-agent skips it.)
 test("the installer never writes an agent's configuration itself", async () => {
   const text = await readFile(

@@ -9,8 +9,9 @@ import type { ReviewLane } from "@workspace/ui/neuve/types"
  * read them) or a `packet.published@2` (`ReadBatch`, `ReadUnit`: a unit's
  * lines in its sections blob, its sections joined with their judgements,
  * agents' comments at `comment.recorded@3`, its lineage). Title and owned
- * ranges read alike in both (the read model resolves a `unit.recorded@3`'s
- * ranges into today's form), and so does the lane (`judgement.lane`).
+ * ranges read alike in both (the read model reads a `unit.recorded@3`'s
+ * ranges from its sections blob, through records-core's `unitRanges`, as
+ * it reads every version's), and so does the lane (`judgement.lane`).
  * What differs is read in two files: here (the lane facts below, and
  * `readSections` / `isChain`), and in the projection, where `deskSections`
  * gives both shapes' sections one form, `citesOf` reads a version 4
@@ -164,7 +165,7 @@ const LANE_ORDER: ReadonlyArray<ReviewLane> = [
   "static-automation",
 ]
 
-/** The effects the desk leads with (13.19); `changed` and `added` keep their place. */
+/** The effects the desk leads with; `changed` and `added` keep their place. */
 const REMOVAL: ReadonlySet<string> = new Set([
   "removed",
   "disabled",

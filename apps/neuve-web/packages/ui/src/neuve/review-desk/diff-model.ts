@@ -1,3 +1,4 @@
+import { textLines } from "@neuve/review-rules/comment-anchor"
 import {
   DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
   hydratePartialDiff,
@@ -129,7 +130,7 @@ export function displayRows(
 ): Array<DisplayRow> {
   const cached = displayRowsCache.get(fileDiff)
   if (cached) return cached
-  const newText = file.newContents.split("\n")
+  const newText = textLines(file.newContents)
   if (newText.at(-1) === "") newText.pop()
   const rows: Array<DisplayRow> = []
   let oldLine = 1
@@ -327,8 +328,6 @@ export function ownsSelection(file: DiffFile, range: LineRange): boolean {
   )
 }
 
-/* ── Owned ranges (round 3, Ranges.dc.html) ─────────────────────────── */
-
 /** Who a run of changed lines belongs to. */
 export type RunOwner =
   /** `section`: which of the unit's separate changes the run belongs to. */
@@ -375,7 +374,7 @@ export interface RangedView {
 }
 
 /**
- * One of the unit's separate changes (10.109) as it shows: a row above its
+ * One of the unit's separate changes as it shows: a row above its
  * first run holds its title, where it stands and the steps to the others.
  */
 export interface RangedSection {
@@ -755,8 +754,6 @@ function stretchesOf(
   close(false)
   return stretches
 }
-
-/* ── A stretch as it shows (owned ranges) ───────────────────────────── */
 
 /**
  * Gaps at or below Pierre's collapsedContextThreshold render inline, so they

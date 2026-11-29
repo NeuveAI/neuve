@@ -322,7 +322,7 @@ test("a file change shows each change it carries, and says when it carries none"
 });
 
 // Why: Codex sends an added file's whole content where a diff would be. Shown under made-up
-// headers it read as a broken patch; it must reach the diff view as the hunk that adds each line.
+// headers it reads as a broken patch; it must reach the diff view as the hunk that adds each line.
 test("an added file sent as its content shows as added lines in the diff view", () => {
 	const shown = view(probe("Added file sent as its content"));
 	const patch = shown.changes[0]!.patch;

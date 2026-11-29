@@ -1,4 +1,3 @@
-import { captureOutlineSource } from "../../graph-outline.ts";
 import { CrossBatchClaim } from "../../readings/answers.ts";
 import { readData } from "@neuve/records-core";
 import { copyJson, type Context } from "@earendil-works/chord";
@@ -23,8 +22,6 @@ import {
   type RangeView,
 } from "../../pipeline.ts";
 import { snapshotByKey } from "../../scope.ts";
-import { readSettings } from "../../settings.ts";
-import { freezeStackRun, runStackSettings } from "../../stack/frozen-state.ts";
 import type { ToolSpec } from "../../toolkit.ts";
 import { ChangeMap } from "../../review-map.ts";
 import { candidateObligations, commitsByPath } from "../../scope-text.ts";
@@ -42,7 +39,7 @@ import { readingStep } from "./reading-task.ts";
 import { briefingAgent } from "./briefing-task.ts";
 
 /**
- * What the review's tasks know of their run in one process, rebuilt from durable state (0014): the
+ * What the review's tasks know of their run in one process, rebuilt from durable state: the
  * run's setup in `RunSetupDoc`, each step's parameters in its task input and the stored outputs
  * they name. Every preparation is deterministic from those, so a reopened run, or a task another
  * phase reached first, prepares the same agent; the process only caches what it built.
@@ -51,7 +48,7 @@ import { briefingAgent } from "./briefing-task.ts";
 /** The run's setup as Front settled it: what every later stage reads the range through. */
 export const RunSetup = z.strictObject({
   precompute: z.string(),
-  /** The snapshot every later stage reads: the cycle's, or this run's refresh (11.18). */
+  /** The snapshot every later stage reads: the cycle's, or this run's refresh. */
   scopeKey: z.string().nullable(),
   refreshKey: z.string().nullable(),
   pins: z.array(SourcePin),
@@ -96,7 +93,7 @@ export const KindParams = {
       }),
     }),
   }),
-  // The section readings (NEU-148): a group of the stored plan, its rank for the scheduler, and for
+  // The section readings: a group of the stored plan, its rank for the scheduler, and for
   // a re-read the sections to read; a claim's check names the stored Lane review answer it is in.
   // Each carries the effort it runs at (`effort`) and the relation evidence it is shown (`evidence`).
   assess: z.strictObject({
@@ -133,7 +130,7 @@ export const KindParams = {
     effort: ReadingStepEffort,
     evidence: ReadingEvidence,
   }),
-  // The briefing (NEU-148 round 27, `briefing-task.ts`): a part of a reading group's sections in one
+  // The briefing (`briefing-task.ts`): a part of a reading group's sections in one
   // batch, or the batch's digest, over the stored Assess outputs named (`assess`) and, for a digest,
   // the groups' stored relation evidence. The rank is its group's, for the scheduler.
   brief: z.strictObject({
@@ -259,42 +256,6 @@ export const stageRun = (
     return readData(RunSetup, copyJson(doc.setup));
   };
 
-  /** The stack tools' frozen state, while they are on (11.15); the gap is written once per run. */
-  const stackOf = async (signal: AbortSignal | undefined) => {
-    const config = ctx.config.stack;
-    if (config === undefined) return undefined;
-    const stack = await run(
-      freezeStackRun({
-        source: captureOutlineSource(),
-        repository: ctx.repository,
-        storeDirectory: ctx.location.directory,
-        cycleId: ctx.cycleId,
-        range: ctx.range,
-        config,
-        settings: runStackSettings(readSettings()),
-      }),
-      signal,
-    );
-    if (
-      stack.state === undefined &&
-      !ctx.log
-        .read()
-        .some(
-          (entry) =>
-            entry.type === "gap" && entry["kind"] === "stack-unavailable",
-        )
-    )
-      ctx.log.write({
-        type: "gap",
-        stage: "frame",
-        kind: "stack-unavailable",
-        detail:
-          "The sources of the libraries this change uses couldn't be read, so context from them is missing.",
-        cause: stack.unavailable ?? "unknown",
-      });
-    return stack;
-  };
-
   const viewOf: StageRun["view"] = (from, signal) =>
     views(JSON.stringify([from.precompute, from.setup ?? null]), async () => {
       const stored = await factsOf(from.precompute, signal);
@@ -322,16 +283,13 @@ export const stageRun = (
             byPath: yield* commitsByPath(manifest, (args) =>
               git(ctx.repository, args),
             ),
-            searchFrequency: new Map<string, Set<string>>(),
           };
         }),
         signal,
       );
-      const stack = await stackOf(signal);
       const setup = from.setup;
       return {
         ...built,
-        ...(stack === undefined ? {} : { stack }),
         ...(setup === undefined
           ? {}
           : {

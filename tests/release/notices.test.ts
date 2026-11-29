@@ -125,7 +125,7 @@ test("a truncated licence matches no template: cut at the end, in the middle, or
 
 /**
  * Every template's SHA-256, kept by hand and apart from the fetch: the SPDX ones were each fetched
- * again on 14 November from spdx/license-list-data at the commit source.json records, read and
+ * again from spdx/license-list-data at the commit source.json records, read and
  * compared; the local ones are this repository's own variants (licence-templates/local/README.md).
  * A template that changes, or a fetch that stores an error page, fails here.
  */
@@ -292,7 +292,6 @@ test("each stored npm text is the one fetched upstream and carries its whole lic
     ["@earendil-works/chord@1.0.0", "MIT"],
     ["@earendil-works/pi-ai@1.0.0", "MIT"],
     ["@earendil-works/pi-durable@1.0.0", "MIT"],
-    ["@sigstore/verify@4.1.2", "Apache-2.0"],
     ["standardwebhooks@1.1.1", "MIT"],
   ] as const) {
     const source = JSON.parse(
@@ -929,7 +928,7 @@ test("Bun's MPL-2.0 crates are each named with a version, a commit and an MPL-2.
 
 /**
  * Runs a copy of the refresh tool over a copy of the stored manifest, against a local server for
- * raw files and a `git` that can't reach anything, so no case leaves this Mac.
+ * raw files and a `git` that can't reach anything, so no case leaves the machine.
  */
 const refresh = async (only: string, licenseMd?: string) => {
   const folder = await scratchDirectory("neuve-refresh-");

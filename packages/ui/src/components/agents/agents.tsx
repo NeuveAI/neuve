@@ -29,7 +29,7 @@ export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> =
 /** A subagent's `done` is the answer its call returned, so it keeps the success tone. */
 export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
 
-export function AgentStateIcon({ state }: { state: AgentLineView["state"] }) {
+function AgentStateIcon({ state }: { state: AgentLineView["state"] }) {
 	const [Icon, color] = AGENT_STATE_ICONS[state];
 	return (
 		<span className="inline-flex shrink-0" role="img" aria-label={state}>

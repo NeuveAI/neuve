@@ -109,7 +109,7 @@ export function ReviewDeliverySection({
   languages,
   sampleLanguages,
 }: {
-  /** The workspace's languages (provider data; a fixture today). */
+  /** The workspace's languages; the app passes the sample list. */
   languages: ReadonlyArray<DeliveryLanguageInfo>
   /** The list is sample data, not languages the workspace reported. */
   sampleLanguages: boolean

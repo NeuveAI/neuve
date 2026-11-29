@@ -1,7 +1,7 @@
-// Why (the owner, on the checkout unit's page): "No '(human required)' label on the title. It's
-// already clear that it's in the human required track." The harness writes the label after the
-// file's name when a file has more than one unit, and stored titles keep it. The desk shows a
-// title without it, from one rule in the projection that every surface reads (`shownTitles`).
+// Why: the desk shows a unit's title without its lane label, such as "(human required)", since it
+// already says the lane. The harness writes the label after the file's name when a file has more
+// than one unit, and stored titles keep it. The desk drops it by one rule in the projection that
+// every surface reads (`shownTitles`).
 // The rule must remove only the unit's own lane right after its file's name, leave every other
 // parenthesis and every title with no label as stored, and never make two units of a batch share
 // a title they did not share before: the label is how two units of one file were told apart.

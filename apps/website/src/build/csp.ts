@@ -32,7 +32,7 @@ export function csp(html: string): string {
     "form-action 'none'",
     "frame-ancestors 'none'",
     // No script writes HTML strings, so no Trusted Types policy is needed;
-    // browsers without Trusted Types ignore these two (modern-web-guidance: security).
+    // browsers without Trusted Types ignore these two.
     "require-trusted-types-for 'script'",
     "trusted-types 'none'",
   ].join("; ");

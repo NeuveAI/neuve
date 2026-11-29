@@ -1,26 +1,8 @@
-import { Effect } from "effect";
 import { z } from "zod";
-import { Computations, canonicalJson, sha256Hex } from "@neuve/records-core";
-import {
-  blobStructures,
-  hunkBlobEntries,
-  structuresByBlob,
-} from "./blob-structure.ts";
-import { cpuWork } from "./budget/cpu.ts";
-import type { OutlineSource } from "./graph-outline.ts";
-import { hunkContentKey } from "./hunks.ts";
+import { canonicalJson } from "@neuve/records-core";
 import type { ManifestHunk } from "./manifest.ts";
-import { decodeJson } from "./search-index.ts";
+import { sectionIdentities, type SectionIdentity } from "./section-identity.ts";
 import {
-  SECTION_IDENTITY_RECIPE,
-  sectionIdentities,
-  type SectionIdentity,
-  type SectionIdentityParts,
-} from "./section-identity.ts";
-import {
-  BLOB_STRUCTURE_RECIPE,
-  SECTIONS_RECIPE,
-  StructureReason,
   asStructure,
   codePoints,
   declarationCounterparts,
@@ -31,11 +13,10 @@ import {
   type Section,
   type Structure,
 } from "./sections.ts";
-import { repositoryOwner } from "./budget/owner.ts";
 
 /**
  * Change facts per section: what happened to a section's declaration, read from the hunks, the
- * stored structures of both blobs and the repository's declarations. Facts are evidence (10.22):
+ * stored structures of both blobs and the repository's declarations. Facts are evidence:
  * nothing here scores, ranks or weighs them, and none is folded into another. Each fact names the
  * stored fields it was read from (`evidence`), and a fact that cannot be told from what is stored
  * says so (`value` null, with `reason`) and is never given a default.
@@ -82,12 +63,8 @@ import { repositoryOwner } from "./budget/owner.ts";
  * for class and function expressions inside a declaration, and symbols for constants, fields and
  * re-exports.
  *
- * Pure and synchronous, except `storedSectionFacts`, which reads the structures and stores the
- * result under `harness.section-facts@1`.
+ * Pure and synchronous.
  */
-/** 2: public names are no longer facts; the stored structure lost its default-export mark. */
-export const SECTION_FACTS_RECIPE = "neuve-section-facts-v2";
-
 export const SectionFactName = z.enum([
   "declaration",
   "old-side-only",
@@ -213,7 +190,7 @@ const ownedRows = (section: Section, hunk: ManifestHunk) => {
 
 /**
  * The symbols of two spans matched by kind, container, name and occurrence in Graph's order.
- * Exported for the readers' evidence check; a change to this rule changes `SECTION_FACTS_RECIPE`.
+ * Exported for the readings' evidence check.
  */
 export const matchSymbols = (
   base: ReadonlyArray<StoredSymbol>,
@@ -907,157 +884,7 @@ const canonicalHunks = (hunks: ReadonlyArray<ManifestHunk>) => {
   );
 };
 
-/** The text hunks' blobs, each once, in code-unit order. */
-const blobsOf = (hunks: ReadonlyArray<ManifestHunk>) =>
-  [
-    ...new Set(
-      hunks.flatMap((hunk) =>
-        hunk.kind === "text"
-          ? [hunk.oldOid, hunk.newOid].filter(
-              (oid): oid is string => oid !== null,
-            )
-          : [],
-      ),
-    ),
-  ].sort(byCodeUnits);
-
-/**
- * The key of a set of hunks' section facts: exactly what the computation reads. Each hunk's id (its
- * paths and full text), content key, kind, paths, blobs, status, modes, owned ranges and declared
- * kinds; each text blob's structure as a SHA-256 of its canonical JSON (so a blob whose structure
- * changes, from a structure with none such as `conflicting-paths` or a retryable outcome to a cut,
- * gives another key), or null where the map given has none (a direct caller's map; through
- * `storedSectionFacts` every text blob has one); and the recipes of
- * sections, the stored structure, identity and these facts. Hunks and blobs are sorted, so the order
- * they are given in does not move the key.
- */
-export const sectionFactsSpec = (
-  hunks: ReadonlyArray<ManifestHunk>,
-  structures: ReadonlyMap<string, BlobStructure>,
-): Computations.ComputationSpec => {
-  const ordered = canonicalHunks(hunks);
-  return {
-    op: "harness.section-facts",
-    opVersion: 1,
-    inputs: {
-      hunks: [...ordered]
-        .sort((a, b) => byCodeUnits(a.hunkId, b.hunkId))
-        .map((hunk) => ({
-          hunkId: hunk.hunkId,
-          contentKey: hunk.contentKey ?? hunkContentKey(hunk),
-          kind: hunk.kind,
-          path: hunk.path,
-          oldPath: hunk.oldPath,
-          newPath: hunk.newPath,
-          oldBlob: hunk.oldOid === null ? null : `git-blob:${hunk.oldOid}`,
-          newBlob: hunk.newOid === null ? null : `git-blob:${hunk.newOid}`,
-          status: hunk.status,
-          oldMode: hunk.oldMode,
-          newMode: hunk.newMode,
-          ownedRanges: hunk.ownedRanges.map((range) => ({
-            side: range.side,
-            startLine: range.startLine,
-            lineCount: range.lineCount,
-          })),
-          declared: [...new Set(hunk.declared.map((entry) => entry.kind))].sort(
-            byCodeUnits,
-          ),
-          // Only where Linguist's lists mark the file, so every other key is what it was: the
-          // `declared-kind` statement words the repository's kinds and Linguist's lists apart.
-          ...(hunk.declared.some((entry) => entry.standard !== undefined)
-            ? { declaredBy: declaredBy([hunk]) }
-            : {}),
-        })),
-      structures: blobsOf(ordered).map((blob) => {
-        const structure = structures.get(blob);
-        return [
-          `git-blob:${blob}`,
-          structure === undefined ? null : sha256Hex(canonicalJson(structure)),
-        ];
-      }),
-    },
-    config: {
-      recipe: SECTION_FACTS_RECIPE,
-      sections: SECTIONS_RECIPE,
-      blobStructure: BLOB_STRUCTURE_RECIPE,
-      identity: SECTION_IDENTITY_RECIPE,
-    },
-  };
-};
-
-const StoredRange = z.strictObject({
-  hunkId: z.string(),
-  side: z.enum(["old", "new"]),
-  startLine: z.int().min(0),
-  lineCount: z.int().min(0),
-});
-
-const StoredSection = z.strictObject({
-  key: z.string(),
-  path: z.string(),
-  name: z.string().nullable(),
-  kind: z.enum([
-    "imports",
-    "declaration",
-    "statement",
-    "member",
-    "heading",
-    "head",
-    "tail",
-    "hunk",
-    "nontext",
-  ]),
-  basis: z.enum([
-    "graph-symbols",
-    "markdown-sections",
-    ...StructureReason.options,
-    "undeclared",
-    "rules",
-    "nontext",
-  ]),
-  hunkIds: z.array(z.string()),
-  ranges: z.array(StoredRange),
-  first: z.number(),
-});
-
-const StoredIdentity = z.strictObject({
-  section: z.string(),
-  key: z.string(),
-  parts: z.strictObject({
-    path: z.string(),
-    side: z.enum(["new", "old", "none"]),
-    kind: StoredSection.shape.kind,
-    name: z.string().nullable(),
-    spanSha256: z.string().nullable(),
-    counterpartSha256: z.string().nullable(),
-    hunkContentKeys: z.array(z.string()),
-    changeSha256: z.string(),
-    ordinal: z.int().min(1),
-  }),
-  where: z.strictObject({ startLine: z.int(), endLine: z.int() }).nullable(),
-  renamedFrom: z.string().nullable(),
-});
-
-// The stored identity names exactly `SectionIdentityParts`'s fields; the compiler holds it both ways.
-type SameKeys<A, B> = [keyof A] extends [keyof B]
-  ? [keyof B] extends [keyof A]
-    ? true
-    : false
-  : false;
-const identityPartsStored: SameKeys<
-  z.infer<typeof StoredIdentity>["parts"],
-  SectionIdentityParts
-> = true;
-void identityPartsStored;
-
-/** What `harness.section-facts@1` stores: the sections, their identities and their facts. */
-export const SectionFactsOutput = z.strictObject({
-  sections: z.array(StoredSection),
-  identities: z.array(StoredIdentity),
-  facts: z.array(SectionFact),
-});
-export type SectionFactsOutput = z.infer<typeof SectionFactsOutput>;
-
+/** The sections of a set of hunks, with their identities and facts. */
 export interface SectionFactsResult {
   readonly sections: ReadonlyArray<Section>;
   readonly identities: ReadonlyMap<string, SectionIdentity>;
@@ -1087,104 +914,3 @@ export const computeSectionFacts = (
     facts: sectionFactsOf(sections, identities, byId, structures),
   };
 };
-
-const encodeOutput = (result: SectionFactsResult): SectionFactsOutput => ({
-  sections: result.sections.map((section) => ({
-    key: section.key,
-    path: section.path,
-    name: section.name ?? null,
-    kind: section.kind,
-    basis: section.basis,
-    hunkIds: [...section.hunkIds],
-    ranges: section.ranges.map((range) => ({ ...range })),
-    first: section.first,
-  })),
-  identities: [...result.identities].map(([section, identity]) => ({
-    section,
-    key: identity.key,
-    parts: {
-      ...identity.parts,
-      hunkContentKeys: [...identity.parts.hunkContentKeys],
-    },
-    where: identity.where,
-    renamedFrom: identity.renamedFrom,
-  })),
-  facts: [...result.facts],
-});
-
-const decodeOutput = (output: SectionFactsOutput): SectionFactsResult => ({
-  sections: output.sections.map((section): Section => ({
-    ...section,
-    name: section.name ?? undefined,
-  })),
-  identities: new Map(
-    output.identities.map(({ section, ...identity }) => [section, identity]),
-  ),
-  facts: output.facts,
-});
-
-/**
- * The section facts of a manifest's hunks, stored as `harness.section-facts@1` under
- * `sectionFactsSpec`. Each text hunk's blobs' structures are read through `blobStructures` (stored,
- * or read from Graph once and stored); a blob read under two paths with different structures is
- * given none. Sections, identities and facts are computed off the event loop, once per key. Not
- * wired into any stage.
- */
-export const storedSectionFacts = (
-  repository: string,
-  hunks: ReadonlyArray<ManifestHunk>,
-  source: OutlineSource,
-) =>
-  Effect.gen(function* () {
-    const store = yield* Computations.ComputationStore;
-    const entries = hunkBlobEntries(hunks);
-    const read = yield* blobStructures(
-      repository,
-      [...entries.values()],
-      source,
-    );
-    // Joining and hashing structures is CPU work: one job, off the event loop. A blob read under two
-    // paths with different structures is given, with none (`conflicting-paths`).
-    const { byBlob, conflicting, spec } = yield* cpuWork(
-      repositoryOwner(repository),
-      Effect.sync(() => {
-        const joined = structuresByBlob(entries.values(), read.structures);
-        return {
-          byBlob: joined.byBlob,
-          conflicting: joined.conflicting,
-          spec: sectionFactsSpec(hunks, joined.byBlob),
-        };
-      }),
-    );
-    const result = yield* store.run(
-      spec,
-      cpuWork(
-        repositoryOwner(repository),
-        Effect.sync(() => ({
-          bytes: new TextEncoder().encode(
-            JSON.stringify(encodeOutput(computeSectionFacts(hunks, byBlob))),
-          ),
-          mediaType: "application/json",
-        })),
-      ),
-    );
-    const output = yield* cpuWork(
-      repositoryOwner(repository),
-      Effect.sync(() =>
-        decodeOutput(decodeJson(result.output, SectionFactsOutput)),
-      ),
-    );
-    yield* Effect.annotateCurrentSpan({
-      "harness.section_facts.status": result.status,
-      "harness.section_facts.sections": output.sections.length,
-      "harness.section_facts.facts": output.facts.length,
-      "harness.section_facts.structures": byBlob.size,
-      "harness.section_facts.conflicting": conflicting,
-    });
-    return {
-      ...output,
-      key: Computations.computationKey(spec).key,
-      status: result.status,
-      structures: read.counts,
-    };
-  }).pipe(Effect.withSpan("harness.section-facts"));

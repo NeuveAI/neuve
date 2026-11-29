@@ -4,11 +4,8 @@ Design sources for the Neuve web UI ([`apps/neuve-web`](../../apps/neuve-web)).
 
 The design system is the Figma file [Design System](https://www.figma.com/design/Ye2zTyk0LbcwufrAKv3HAS/Design-System); [design-system.md](design-system.md) describes it. design.pen (kept in the private archive) was retired on 2026-10-23 ([decision 10.105](../../process/decisions.md#area-10-harness-m3-18-october-2026)).
 
-Start with the [design handover](HANDOVER.md): where each surface lives and stands, the design ethos, the user's directions, the working rules and the open items.
-
 | Path | What it is |
 | --- | --- |
-| [HANDOVER.md](HANDOVER.md) | The design handover of 2026-10-17, written while the Pen was the design system. |
 | [design-export/](design-export/) | Repo copy of the Claude design canvas: the prototyping source of truth. `.dc.html` artboards plus `canvas.json` (layout and the motion storyboard note). They need the canvas runtime to render. |
 | [context-markers.md](context-markers.md) | Contextual marker identity (accepted 2026-10-06): kinds, icons, families, states and grouping rules for pins, previews, cards and citation chips. |
 | design.pen (kept in the private archive) | The Pen, which held the design system until it was retired on 2026-10-23. Kept as a record and no longer edited. |

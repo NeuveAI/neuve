@@ -6,17 +6,12 @@ import { setPriority } from "node:os";
 import { Clock, Context, Data, Effect } from "effect";
 import { z } from "zod";
 import { Worker, type StoreLocation } from "@neuve/records-core";
-import {
-  closeCeiling,
-  withProgressWatchdog,
-  joinedScan,
-  NO_PROGRESS_REASON,
-} from "./watchdog.ts";
+import { closeCeiling, withProgressWatchdog, joinedScan } from "./watchdog.ts";
 import {
   scanMemoryGrant,
   readMachineInspectionInputs,
 } from "./inspection-pool.ts";
-import { publicCloseReason, PublicRefusal } from "./close-diagnostic.ts";
+import { PublicRefusal } from "./close-diagnostic.ts";
 import { CaptureScanBasis, type CaptureFiled } from "@neuve/records-schema";
 
 const Count = z.int().nonnegative().max(Number.MAX_SAFE_INTEGER);

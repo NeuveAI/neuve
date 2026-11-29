@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 /**
- * A review job the running worker holds because this process lacks its route's credential (10.17),
+ * A review job the running worker holds because this process lacks its route's credential,
  * kept beside the store so `neuve jobs`, `neuve review` and the web app can say why it waits. It
  * names the route and where its credential comes from, never a value. The worker's admission writes
  * it (`handler.ts`); this module is the one definition every reader imports, through the

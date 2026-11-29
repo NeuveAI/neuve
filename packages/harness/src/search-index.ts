@@ -27,10 +27,10 @@ import {
   rm,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { withFileLock } from "@neuve/records-core/file-lock";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { CodeWork, codeCheckpoint, codeOwnerAlive } from "./code-work.ts";
-import { withStoreLock } from "./stack/store.ts";
 import { createHash } from "node:crypto";
 import { Cause, Effect, Exit, Option } from "effect";
 import { z } from "zod";
@@ -82,17 +82,17 @@ import {
 } from "./sections.ts";
 
 /**
- * Precompute's search index (10.25, proposal §4 and §5.2): BM25 over the product chunker's chunks,
+ * Precompute's search index: BM25 over the product chunker's chunks,
  * with the benchmark's parameters (k1 1.2, b 0.75, path plus body, identifier parts), and the
- * identifier index of 10.46. Everything is read from git objects at the tree's revision (10.34).
+ * identifier index. Everything is read from git objects at the tree's revision.
  *
  * The cache is per blob: each blob's chunks, symbols and code-position identifiers are one
  * computation keyed by its OID and the chunker recipe, so a commit prepares only its changed blobs
- * and every tree that shares a blob reuses it (PC13, PC15). A tree's index is assembled from those
+ * and every tree that shares a blob reuses it. A tree's index is assembled from those
  * computations and the blobs' text, and kept in memory for the trees in use; nothing per tree is
  * stored, so a burst of commits never stores a copy of the repository per commit.
  *
- * The product index keeps only safety bounds (proposal §5.2): non-blobs and submodule links,
+ * The product index keeps only safety bounds: non-blobs and submodule links,
  * symlinks, binary content and files over 1 MiB are left out, each counted by reason. Generated,
  * test and documentation files are indexed like any other; their declared kinds are metadata.
  */
@@ -136,7 +136,7 @@ export const terms = (text: string): Array<string> => {
   return out;
 };
 
-/** Word-like tokens, where no parser gives code positions (10.46): letters first, three or more. */
+/** Word-like tokens, where no parser gives code positions: letters first, three or more. */
 export const wordTokens = (text: string) =>
   new Set(text.match(/[A-Za-z_][A-Za-z0-9_]{2,}/g) ?? []);
 
@@ -282,7 +282,7 @@ export const storedOutput = <T>(
  * Each immutable key's stored output bytes and their hash, read once for a batch, preserving the
  * caller's order and duplicate keys; undefined where never computed (or its bytes are gone).
  * An output of a recomputable kind evicted between the row read and the blob read is a miss too;
- * a missing or corrupt blob of any other kind fails the batch as before.
+ * a missing or corrupt blob of any other kind fails the batch.
  */
 export const storedBytes = (
   specs: ReadonlyArray<Computations.ComputationSpec>,
@@ -546,7 +546,7 @@ export const blobChunks = (
             : [];
         });
         // Both sides of a modified file share a path: each outline read holds a path at most once. A
-        // path Graph refuses is kept out of every read, so it no longer fails its whole batch.
+        // path Graph refuses is kept out of every read, so it never fails its whole batch.
         const contexts = new Map<(typeof group)[number], GraphChunkContext>();
         let first: OutlineBatch | undefined;
         for (const batch of uniquePathBatches(
@@ -691,7 +691,7 @@ export const blobChunks = (
     // or interruption in one group interrupts the others, so the build fails or is interrupted as a
     // whole and none of its own work is left running, only a shared read that another caller waits
     // on. The per-item times (`chunks.compute`, `structure.store`) stay one item's wall time, which
-    // can now include waiting for CPU behind the other group, as it already could behind its own
+    // can include waiting for CPU behind the other group, as it can behind its own
     // batch; nothing sums them per group, and `harness.index.chunk` stays the pass's wall time.
     const configured = yield* Effect.serviceOption(CpuWork);
     const overlapped = yield* cpuConcurrency(OVERLAPPED_GROUPS);
@@ -786,7 +786,7 @@ export interface TreeIndex {
     string,
     { docs: Uint32Array; tfs: Uint32Array }
   >;
-  /** Chunk frequency of each identifier, for specificity (10.46). */
+  /** Chunk frequency of each identifier, for specificity. */
   readonly identifierFrequency: ReadonlyMap<string, number>;
   /** An identifier is specific when it appears in at most this many chunks: √N, between 3 and 200. */
   readonly specificThreshold: number;
@@ -859,7 +859,7 @@ export const chunkIdentifiers = (chunk: IndexedChunk, text: string) =>
     ? new Set(chunk.parsedIdentifiers)
     : wordTokens(text);
 
-/** Up to 8 specific identifiers of a chunk, rarest first (10.46). */
+/** Up to 8 specific identifiers of a chunk, rarest first. */
 export const specificIdentifiers = (
   index: TreeIndex,
   identifiers: Iterable<string>,
@@ -924,7 +924,7 @@ const keepRead = (cacheKey: string, index: TreeIndex) => {
  * Precompute calls it first, so each review retries once instead of on every call.
  *
  * It only empties part of this process's result cache: no shared work, publication, snapshot or
- * key is touched, and a build already running is joined as before. It is synchronous and cannot
+ * key is touched, and a build already running is joined. It is synchronous and cannot
  * throw: it walks a map of indexes this module built and reads each chunk's `fallback` string.
  *
  * Two reviews in one process may overlap: the second's start drops a degraded index the first still
@@ -944,7 +944,7 @@ export const forgetDegradedIndexes = (): void => {
  * between reviews.
  *
  * What stays: an index a caller already holds lives until that caller lets go; a build already
- * running is joined as before, gives its callers its result and caches it when it ends; no shared
+ * running is joined, gives its callers its result and caches it when it ends; no shared
  * work, publication, snapshot or key is touched. The cache is emptied in one step, so no caller
  * meets a half-dropped entry. It is synchronous and cannot throw.
  */
@@ -971,7 +971,7 @@ const buildTreeIndex = (
       return { index: held, cached: true };
     }
     const started = Date.now();
-    // The build's steps are spans under `harness.index.tree` (10.97).
+    // The build's steps are spans under `harness.index.tree`.
     const entries = yield* step("harness.index.list", lsTree(repository, tree));
     const excluded: Record<string, number> = {};
     const indexed: Array<TreeEntry> = [];
@@ -1274,7 +1274,7 @@ const materializeTreeIndex = (
           } finally {
             await rm(temporary, { force: true });
           }
-          await withStoreLock(join(root, "eviction"), async () => {
+          await withFileLock(join(root, "eviction", "lock"), async () => {
             const names = await readdir(root);
             for (const name of names) {
               const temporary =
@@ -1329,7 +1329,7 @@ const treeBuilds = new SharedWork<TreeResult, TreeFailure>();
 
 /**
  * The index a builder made but could not publish, by the failure it recorded for subscribers (the
- * graph lane's shape for outlines, `graph-outline.ts` at 4dfea775). Subscribers in this process
+ * shape `graph-outline.ts` uses for outlines). Subscribers in this process
  * await the same run and receive that failure object; they share the index with the builder
  * instead, since no publication stands between them. Other processes read the recorded failure.
  */

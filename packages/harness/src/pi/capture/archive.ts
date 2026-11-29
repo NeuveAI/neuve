@@ -1,7 +1,6 @@
 import { safeRead } from "@neuve/records-schema";
 import type { ScanFailureKind } from "./scan-failure.ts";
 import { CaptureMarked } from "@neuve/records-schema";
-import { ARTIFACT_TEXT_POLICY } from "./representation.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {

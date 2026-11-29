@@ -1,14 +1,10 @@
-// Why: the web events replaced a one-second read of Records' mark with push, and a push that loses
+// Why: the web events push Records' mark, and a push that loses
 // a change, reads without one, names the wrong review, or hangs after a failure would leave a
 // person reading a stale review with nothing to tell them. These check the stream at its boundary,
 // the SSE response the page reads: first with a fake watch and reader, where each trigger is under
 // the test's control, then on real stores with the desk's watch (records-core's), where the writer
 // is this process or another one. The page's side, whether a change reloads the page on screen, is
 // a pure function checked for each route shape.
-//
-// Removed with the interim watcher: the retry loop that wrote the held review jobs again until the
-// re-armed watch on harness/ reported it, and `proveLive`, which touched the database until the
-// watch said anything; records-core's watch is live when it says so.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -793,10 +789,13 @@ const publication = (
         grouping: { gapLines: 20 },
       }
     ),
-    event("assessment.recorded@1", `assessment:${unitId}`, on, {
+    event("assessment.recorded@3", `assessment:${unitId}`, on, {
       lane: "human-suggested",
-      complexity: "low",
-      easeOfValidation: "easy",
+      quadrant: "low-easy",
+      complexity: { level: "low", factors: [] },
+      easeOfValidation: { level: "easy", requirements: [] },
+      movement: [],
+      gaps: [],
       rationale: "As the test asks.",
     }),
     ...(from
@@ -833,9 +832,11 @@ const publication = (
       }
     ),
     ...unit,
-    event("disposition.recorded@1", `disposition:${unitId}`, on, {
+    event("disposition.recorded@2", `disposition:${unitId}`, on, {
       verdict: "request-changes",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     }),
   ]
   const manifest = canonicalJson({
@@ -877,9 +878,11 @@ const publication = (
   })
   // A later decision in the review, after its packet.
   const decided = () =>
-    event("disposition.recorded@1", `later:${mintUlid()}`, on, {
+    event("disposition.recorded@2", `later:${mintUlid()}`, on, {
       verdict: "approve",
       reviewedHeadOid: headOid,
+      restsOn: [],
+      proof: [],
     })
   return { cycleId, unitId, batch, manifest, packet, decided }
 }
@@ -920,10 +923,10 @@ const pageOf = (cycleId: string) => [
   },
 ]
 
-// Why: a later head of a branch is another review, so a page of the older one never reloaded for
-// it and never showed "Newer review" until reloaded by hand (found on the first real reviews).
-// The first mark after the later review's packet must name the older review, and nothing about
-// another review, or a later review's events without a packet, may reload the older page.
+// Why: a later head of a branch is another review, and a page of the older one must reload for it
+// and show "Newer review" without a reload by hand. The first mark after the later review's
+// packet must name the older review, and nothing about another review, or a later review's events
+// without a packet, may reload the older page.
 test("an open page of an older review is told by the first mark after a later review publishes, and by nothing else", async () => {
   await repository("taken-over")
   const older = publication("1111111")

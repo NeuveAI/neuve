@@ -39,28 +39,22 @@ const digest = (text: string) =>
  * shared pool would let queries keep a re-declaring holder from reaching the host
  * inside its window, and a second caller would run the same work.
  *
- * The sizes leave room on the socket's accept queue (128 on macOS) for the budget
- * client in `packages/harness/src/budget/local.ts`, which connects to the same
- * socket. Its own gate, built on the scheduler lane's branch, allows at most 33
- * unaccepted connections per process; until that gate lands, the budget client's
- * connections are unbounded and this arithmetic does not hold. With it, shared work
- * holds 16 + 8 = 24, so one process has at most 24 + 33 = 57 unaccepted, and two
- * processes stalled by the same host pause 114, under 128. Three processes in one
- * stall can still overflow, which is accepted.
+ * The sizes leave room on the socket's accept queue (128 on macOS) for the budget client in
+ * `packages/harness/src/budget/local.ts`, which connects to the same socket. Its own gate allows at
+ * most 33 unaccepted connections per process. Shared work holds 16 + 8 = 24, so one process has at
+ * most 24 + 33 = 57 unaccepted, and two processes stalled by the same host pause 114, under 128.
+ * Three processes in one stall can still overflow, which is accepted.
  *
- * The failure is total once the queue fills. Measured on this Mac on 12 November
- * 2026, with the host paused for 300 ms: with two pools of 32 and 100 other
- * connections already queued, 472 of 500 claims were floors. At these sizes, with
- * 500 claims and 200 queries, there were no floors with 100 other connections
+ * The failure is total once the queue fills. Measured on macOS, with the host paused for 300 ms:
+ * with two pools of 32 and 100 other connections already queued, 472 of 500 claims were floors. At
+ * these sizes, with 500 claims and 200 queries, there were no floors with 100 other connections
  * already queued (24 + 100 = 124), and with 110 the queue overflowed.
  *
- * Claims are answered at once, so 16 claim slots cost nothing measurable: 500 claims
- * in one tick took 29–65 ms with 32 slots and 31–53 ms with 16 (this Mac, same day).
- * The smaller pool does lengthen the wait on a hung host, which fills its queue by
- * 16 abandoned claims per 2-second timer: measured the same day, 300 claims against
- * a host hung for 30 seconds gave 16 floors every 2 seconds and the last 188 at 16
- * seconds, so callers learn it is unreachable after up to about 16 seconds (it was
- * about 2). */
+ * Claims are answered at once, so 16 claim slots cost nothing measurable: 500 claims in one tick
+ * took 29–65 ms with 32 slots and 31–53 ms with 16 (macOS). The smaller pool does lengthen the wait
+ * on a hung host, which fills its queue by 16 abandoned claims per 2-second timer: 300 claims
+ * against a host hung for 30 seconds gave 16 floors every 2 seconds and the last 188 at 16 seconds,
+ * so callers learn it is unreachable after up to about 16 seconds rather than about 2. */
 export const SHARED_WORK_CLAIM_POOL = "shared-work-claim";
 export const SHARED_WORK_CLAIM_SLOTS = 16;
 export const SHARED_WORK_QUERY_POOL = "shared-work-query";

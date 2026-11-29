@@ -1,5 +1,5 @@
 /*
- * Neuve's look over Ace (decision 12.15).
+ * Neuve's look over Ace.
  *
  * The app imports this sheet right after Ace's own (`@ace/ui/css`). It only re-points Ace's
  * variables to Neuve's design system and retimes Ace's moments on Neuve's motion tokens, so no
@@ -87,7 +87,7 @@
 }
 
 /*
- * Ace's variables on Neuve's palette. Paper and ink neutrals; primary actions are ink (12.17).
+ * Ace's variables on Neuve's palette. Paper and ink neutrals; primary actions are ink.
  * Ace's accent does five jobs (active glyphs, unread pills, mention text, menu highlight, added
  * lines), so it takes Neuve's green rather than gold, which would paint additions gold. Gold
  * stays for focus, selection and the landing tint. Merged purple and the agent tones stay Ace's:
@@ -320,7 +320,7 @@
  *              pulse on the 1100ms working cycle
  *
  * Transform and opacity only. Reduced motion: Ace's own rule makes every
- * animation and transition instant; press no longer compresses, and the
+ * animation and transition instant; press does not compress, and the
  * looping working cues stand still.
  * ───────────────────────────────────────────────────────── */
 

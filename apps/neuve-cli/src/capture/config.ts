@@ -15,7 +15,7 @@ export const CaptureConfig = z.strictObject({
   hookCommand: z.array(z.string().min(1)).min(1),
   gitHooks: z.array(z.string().min(1)),
   agents: z.array(z.enum(Identity.AGENT_HARNESSES)),
-  /** Opt-in `Neuve-Session` commit trailer; off by default and refused in this repository (8.1). */
+  /** Opt-in `Neuve-Session` commit trailer; off by default and refused in this repository. */
   sessionTrailer: z.boolean(),
 });
 export type CaptureConfig = z.infer<typeof CaptureConfig>;

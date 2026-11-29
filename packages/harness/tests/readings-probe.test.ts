@@ -1,12 +1,9 @@
-// Why (NEU-148, the probe): the section readings run inside every review unless the user's settings
-// turn them off (`review.sectionReadings: "off"`), and they only record what they produced. These
-// hold three boundaries: with the off switch nothing about a review changes (configuration, run
-// key, stage keys, no port);
-// the readers' reading tasks are created at once, in the review's commit, each once; and the
-// collector decides every planned section by the deciding code, forms units from settled sections
-// only, and writes run-log rows that carry no model text.
+// The section readings run inside every review, and they only record what they produced. These
+// hold two boundaries: the reading tasks are created at once, in the review's commit, each once;
+// and the collector decides every planned section by the deciding code, forms units from settled
+// sections only, and writes run-log rows that carry no model text.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -80,13 +77,6 @@ import {
 import { renderReading } from "../src/readings/reading.ts";
 import { EVIDENCE_RECIPE } from "../src/readings/evidence.ts";
 import {
-  decisionsIn,
-  finderSections,
-  replayDecision,
-  replayRun,
-  runLogsOf,
-} from "../src/readings/replay-hold.ts";
-import {
   AssessStored,
   LaneReviewStored,
   assessStep,
@@ -106,14 +96,6 @@ const RANGE = {
   baseOid: "1".repeat(40),
   headOid: "2".repeat(40),
 };
-
-/**
- * The run key of `defaultConfig()` over `RANGE` on this branch's base, before the probe existed
- * (computed there): a run without the setting must keep it.
- */
-const BASE_RUN_KEY =
-  // Re-pinned (round 25): the pipeline version moved from 11 to 12.
-  "eb644e039b6bd267141e4fac4fd924486e3867fc70fdc0a37ce2a046631c5419";
 
 /** Where every world stores the Frame its readings are collected with: one key for all. */
 const FRAME_SPEC: Computations.ComputationSpec = {
@@ -340,14 +322,12 @@ const world = async (name: string, config = defaultConfig()) => {
     );
     return { harness, port: readingsPort(services, task, readings) };
   };
-  // The Frame collect reads for each unit's Guided rows (round 25).
+  // The Frame collect reads for each unit's Guided rows.
   await storeAt(FRAME_SPEC, frame);
   return { ctx, run, rows, services, store, storeAt, open };
 };
 
-// Reason: off must cost nothing and change nothing.
-
-/** The readings fixture still gives each hunk the `leads` the manifest no longer holds. */
+/** The readings fixture still gives each hunk the `leads` the manifest does not hold. */
 const withoutLeads = (hunks: ReturnType<typeof mixedRange>["hunks"]) =>
   hunks.map((hunk) => {
     const { leads: _leads, ...rest } = hunk as typeof hunk & {
@@ -394,7 +374,7 @@ const threeGroups = (): ReadingPlan => {
   };
 };
 
-// Reason: no release loop and no duplicate reading.
+// No release loop and no duplicate reading.
 test("prepare plans before the commit and create makes every reading task of a three-group plan in it, by rank with Assess first, each once", async () => {
   const run = await world("create");
   const range = mixedRange();
@@ -504,9 +484,9 @@ test("prepare plans before the commit and create makes every reading task of a t
   ).toEqual([]);
   await harness.close(context);
 
-  // Reason: the review task calls `create` unguarded inside its own commit, so a value that is not
-  // what `prepare` hands over, or a task that cannot be created, must leave no reading and one row
-  // that says where, never throw and never carry the error's words.
+  // The review task calls `create` unguarded inside its own commit, so a value that is not what
+  // `prepare` hands over, or a task that cannot be created, leaves no reading and one row that says
+  // where, never throws and never carries the error's words.
   const broken = {
     doc: async () => ({ plan: null, unavailable: null, tasks: {} }),
     createTask: async () => {
@@ -525,10 +505,6 @@ test("prepare plans before the commit and create makes every reading task of a t
   ]);
   expect(JSON.stringify(failures)).not.toContain("BROKEN-MARK");
 }, 30_000);
-
-// Reason: the review still calls `prepare` with the Frame and Map keys, and the timeline lane will
-// call it with the front task instead, before either exists; both forms must work, give the same
-// plan, and a replayed `create` must find the same tasks under either.
 
 const result = <O>(output: O): AgentResult<O> => ({
   agent: "reading.test",
@@ -559,7 +535,7 @@ const MARKS = {
   gap: "GAP-MARK the parser's callers were not shown",
 };
 
-// Reason: the probe's numbers come from these rows, and model content must not leave the run.
+// The probe's numbers come from these rows, and model content must not leave the run.
 test("collect decides every planned section as the deciding code does, forms units from settled sections only, and writes one model-free row per section", async () => {
   const run = await world("collect");
   const range = mixedRange();
@@ -575,7 +551,7 @@ test("collect decides every planned section as the deciding code does, forms uni
   expect(A).toBeDefined();
   expect(B).toBeDefined();
   const planKey = await run.store("test.readings-plan", plan);
-  // The readings fixture still gives each hunk the `leads` the manifest no longer holds.
+  // The readings fixture still gives each hunk the `leads` the manifest does not hold.
   const manifestHunks = range.hunks.map((hunk) => {
     const { leads: _leads, ...rest } = hunk as typeof hunk & {
       leads?: unknown;
@@ -936,8 +912,8 @@ test("collect decides every planned section as the deciding code does, forms uni
       cause: "not-reached",
       reading: "assess",
     });
-  // Too large to read and unreadable: settled, undecided, human-required with that cause.
-  // Excluded: settled with no reading, in today's lane for such a file, in the generated batch.
+  // Too large to read and unreadable: settled, undecided, human-required with that cause. Excluded:
+  // settled with no reading, human-suggested.
   for (const unread of plan.unread)
     expect(row(unread.key)).toMatchObject(
       unread.cause === "excluded"
@@ -968,10 +944,10 @@ test("collect decides every planned section as the deciding code does, forms uni
       ),
   );
 
-  // Reason (round 2g): another lane scores runs from these rows. Each settled section's row
-  // carries its entry reduced to what the lane rule reads, and the trail on the row is that rule
-  // run again on it; an excluded file carries the map's reason. No text of any kind: the
-  // requirement's words and the lean's reason are empty strings, read only into a note no row has.
+  // Each settled section's row carries its entry reduced to what the lane rule reads, so a stored
+  // lane can be recomputed from the row, and the trail on the row is that rule run again on it; an
+  // excluded file carries the map's reason. No text of any kind: the requirement's words and the
+  // lean's reason are empty strings, read only into a note no row has.
   const trail = (value: ReturnType<typeof recordedLane>) => ({
     judged: value.judged,
     surfaced: value.surfaced,
@@ -1034,14 +1010,14 @@ test("collect decides every planned section as the deciding code does, forms uni
     },
     lane: { floors: [] },
   });
-  // Reason (round 2h): another lane scores "the lane by the model's levels alone" from these rows,
-  // so each gap names whether code wrote it, as a closed label: code's own kind, else `model`,
-  // never the reading's words. Leaving code's gaps out of a row's entry and running the rule again
-  // gives the lane the section has without them: the first section keeps human-suggested, by the
-  // reading's own gap; the second (high and easy, the reading saying no person is needed) goes to
-  // agentic, as `laneOf` gives such an assessment with no gap. The second requests changes on a
-  // confirmed defect, so under lane rule 5 its stored lane is human-required by the verdict's moves
-  // (14.34); the levels-alone lane leaves those moves out with code's gaps.
+  // So that the lane by the model's levels alone can be recomputed from these rows, each gap names
+  // whether code wrote it, as a closed label: code's own kind, else `model`, never the reading's
+  // words. Leaving code's gaps out of a row's entry and running the rule again gives the lane the
+  // section has without them: the first section keeps human-suggested, by the reading's own gap;
+  // the second (high and easy, the reading saying no person is needed) goes to agentic, as `laneOf`
+  // gives such an assessment with no gap. The second requests changes on a confirmed defect, so its
+  // stored lane is human-required by the verdict's moves; the levels-alone lane leaves those moves
+  // out with code's gaps.
   const withoutCode = (key: string) => {
     const entry = row(key)["entry"] as {
       assess: {
@@ -1098,8 +1074,8 @@ test("collect decides every planned section as the deciding code does, forms uni
     },
   });
   // Nothing but numbers, identifiers and closed labels in an entry: every string is a cite, a
-  // move's finding comment ID or confirmed claim's key (a Lane review claim's is a SHA-256, cited by
-  // the moves a confirmed request for changes gives, 14.34), a label of the rule's closed sets, or
+  // move's finding comment ID or confirmed claim's key (a Lane review claim's is a SHA-256, cited
+  // by the moves a confirmed request for changes gives), a label of the rule's closed sets, or
   // empty.
   const strings = (value: unknown): Array<string> =>
     typeof value === "string"
@@ -1112,12 +1088,12 @@ test("collect decides every planned section as the deciding code does, forms uni
   for (const entry of sections)
     for (const text of strings(entry["entry"]))
       expect(text).toMatch(
-        /^(|low|high|easy|hard|missing|shallow|solid|agentic|human-suggested|human-required|static-automation|complexity|ease-of-validation|model|relations-unavailable|structure-unavailable|lockfile|declared-generated|failed|not-reached|too-large|unreadable|refused|unsure|unconfirmed|disagreed|removal|kept-finding|confirmed-request-changes|toward-human|[a-z-]+\.\d+|f\.[0-9a-f]{64}|[0-9a-f]{64}|[^\s]+:(new|old):\d+-\d+|[0-9A-HJKMNP-TV-Z]{26})$/,
+        /^(|low|high|easy|hard|missing|shallow|solid|agentic|human-suggested|human-required|static-automation|complexity|ease-of-validation|model|relations-unavailable|structure-unavailable|lockfile|declared-generated|failed|not-reached|too-large|unreadable|refused|unsure|unconfirmed|disagreed|removal|confirmed-request-changes|toward-human|[a-z-]+\.\d+|f\.[0-9a-f]{64}|[0-9a-f]{64}|[^\s]+:(new|old):\d+-\d+|[0-9A-HJKMNP-TV-Z]{26})$/,
       );
 
-  // Reason (round 2g): "time to the first settled batch" is computed from these. A settled batch
-  // says when its last reading or claim check ended: the latest completion of their stored
-  // computations; one not settled, or one whose sections no reading read, says null.
+  // "Time to the first settled batch" is computed from these. A settled batch says when its last
+  // reading or claim check ended: the latest completion of their stored computations; one not
+  // settled, or one whose sections no reading read, says null.
   const completedAt = await run.run(
     Effect.gen(function* () {
       const computations = yield* Computations.ComputationStore;
@@ -1133,8 +1109,8 @@ test("collect decides every planned section as the deciding code does, forms uni
   expect(batchOf("m1")["settledAt"]).toBe(latest!);
   expect(batchOf("m2")["settledAt"]).toBeNull();
   expect(batchOf("generated")["settledAt"]).toBeNull();
-  // Reason (the review's N3): a reused step keeps an earlier run's time, so the batch says how many
-  // of its steps were reused. m1's claim check was; m2 and the generated batch have none.
+  // A reused step keeps an earlier run's time, so the batch says how many of its steps were reused.
+  // m1's claim check was; m2 and the generated batch have none.
   expect(batchOf("m1")["reused"]).toBe(1);
   expect(batchOf("m2")["reused"]).toBe(0);
   expect(batchOf("generated")["reused"]).toBe(0);
@@ -1196,10 +1172,9 @@ test("collect decides every planned section as the deciding code does, forms uni
         ? entry.decision.entry!.floorInputs
         : null,
     );
-  // Section 1 removes a declaration: code writes its `removed` impact entry from the plan's facts
-  // (the model no longer does), so the floor rule reads it; the removal floor is off, so no lane moves.
-  // It also carries the finder's kept risk about code (14.28), a move on complexity the row's entry
-  // carries whole; its relations gap already holds it at human-suggested, and no floor reads it.
+  // Section 1 removes a declaration: code writes its `removed` impact entry from the plan's facts,
+  // so the floor rule reads it; the removal floor is off, so no lane moves, and the entry records
+  // no move.
   expect(row(keys[0]!)["floorInputs"]).toEqual({
     facts: {
       removesDeclaration: false,
@@ -1262,11 +1237,11 @@ test("collect decides every planned section as the deciding code does, forms uni
   // The Lane review's answer passed its checks the first time.
   expect(calls[4]!["problems"]).toEqual({ first: {}, given: {}, repaired: {} });
 
-  // Reason (round 2f): the probe reports output tokens per section, the split between reasoning and
-  // answer, and how often a reading was unremarkable, from these numbers alone. Assess wrote two
-  // classes over four sections, two of them outside the larger class; the Lane review's largest
-  // verdict list holds two of four; a route that reports no reasoning gives null, never 0; a call
-  // that did not run, or the claim check, has no class numbers.
+  // The probe reports output tokens per section, the split between reasoning and answer, and how
+  // often a reading was unremarkable, from these numbers alone. Assess wrote two classes over four
+  // sections, two of them outside the larger class; the Lane review's largest verdict list holds
+  // two of four; a route that reports no reasoning gives null, never 0; a call that did not run, or
+  // the claim check, has no class numbers.
   expect(calls[2]).toMatchObject({
     sections: 4,
     outputTokens: 240,
@@ -1289,9 +1264,9 @@ test("collect decides every planned section as the deciding code does, forms uni
       outside: null,
     });
   expect(calls[5]).toMatchObject({ classes: null, outside: null });
-  // Reason (round 2g): the call's own input and cached-input counts, as the route reported them;
-  // null where no call ran, and for a record that carries no usage (the claim check here).
-  // The three input fields together are all the call's input (the fix round's D2).
+  // The call's own input and cached-input counts, as the route reported them; null where no call
+  // ran, and for a record that carries no usage (the claim check here). The three input fields
+  // together are all the call's input.
   expect(calls[2]).toMatchObject({
     inputTokens: 1_200,
     cachedInputTokens: 300,
@@ -1328,9 +1303,9 @@ test("collect decides every planned section as the deciding code does, forms uni
   const requesting = unitRows.find((u) =>
     (u["sections"] as Array<string>).includes(keys[1]!),
   )!;
-  // Under lane rule 5 the confirmed request for changes is human-required (14.34), so it shares one
-  // unit per file and lane with the undecided (unsure) section of the same file: the unit has no
-  // verdict while a section is undecided, and its comment is still shown.
+  // The confirmed request for changes is human-required, so it shares one unit per file and lane
+  // with the undecided (unsure) section of the same file: the unit has no verdict while a section
+  // is undecided, and its comment is still shown.
   expect(requesting).toMatchObject({
     lane: "human-required",
     verdict: null,
@@ -1345,8 +1320,8 @@ test("collect decides every planned section as the deciding code does, forms uni
     for (const key of unit["sections"] as Array<string>)
       expect(settledRows).toContain(key);
 
-  // No model text in any row the readings wrote, the new fields of this round included (a batch's
-  // readiness and failed checks, the decision's batch and finding counts, a finder's claim).
+  // No model text in any row the readings wrote, including a batch's readiness and failed checks
+  // and the decision's batch and finding counts.
   const written = JSON.stringify(
     run.rows.filter((r) => r.type.startsWith("reading")),
   );
@@ -1368,7 +1343,7 @@ test("collect decides every planned section as the deciding code does, forms uni
     batches: { total: 3, ready: 2 },
   });
   // The comment bodies are carried only in the stored decision, for the publisher: the Lane
-  // review's comment and the finder's, on the first section's unit.
+  // review's comment, on the first section's unit.
   const forPublisher = await settledOf(run.services, decided["key"] as string);
   expect(forPublisher.totals).toEqual({
     batches: 3,
@@ -1413,9 +1388,9 @@ test("collect decides every planned section as the deciding code does, forms uni
   ]);
 }, 30_000);
 
-// Reason (round 6): the rows must say what each section was shown of its callers and tests, in
-// each of the four states, as closed labels and counts only, and a section's gap may go only where
-// both readings of its group were shown one stored decision.
+// The rows say what each section was shown of its callers and tests, in each of the four states, as
+// closed labels and counts only, and a section's gap may go only where both readings of its group
+// were shown one stored decision.
 test("the rows name each section's relation evidence in all four states, each call's evidence rows and the totals, with no path, name or source text; a group whose readings were shown two decisions keeps every gap", async () => {
   const MARK = {
     path: "EVIDENCE-PATH-MARK.ts",
@@ -1431,8 +1406,8 @@ test("the rows name each section's relation evidence in all four states, each ca
     /** The first section's caller row unconfirmed, though the decision still says `shown`. */
     forged = false,
     /**
-     * The old switch (`callsLiftGap`) in the run's configuration, as a configuration frozen before
-     * round 13 holds it: ignored, so the decision's `shown` stands either way.
+     * The retired switch (`callsLiftGap`) in the run's configuration, as an older frozen
+     * configuration holds it: ignored, so the decision's `shown` stands either way.
      */
     config = false,
   ) => {
@@ -1637,7 +1612,7 @@ test("the rows name each section's relation evidence in all four states, each ca
       relationRows: sectionRow(key)["relationRows"],
     })),
   ).toEqual([
-    // The hold (round 22): the section the evidence shows whole is recorded `partial`.
+    // The hold: the section the evidence shows whole is recorded `partial`.
     {
       relations: "partial",
       relationRows: {
@@ -1728,8 +1703,8 @@ test("the rows name each section's relation evidence in all four states, each ca
   const two = await collectOnce("evidence-rows-apart", false, "over-cap");
   expect(two.sectionRow(two.keys[0]!)["relations"]).toBe("partial");
   expect(two.gapped(two.keys[0]!)).toBe(true);
-  // A hand-made decision that says `shown` on an unconfirmed caller row (round 6f): the stored form
-  // refuses it, so the group reads as shown nothing, and the section keeps its gap.
+  // A hand-made decision that says `shown` on an unconfirmed caller row: the stored form refuses
+  // it, so the group reads as shown nothing, and the section keeps its gap.
   const forged = await collectOnce(
     "evidence-rows-forged",
     true,
@@ -1749,8 +1724,8 @@ test("the rows name each section's relation evidence in all four states, each ca
     )["over-cap"],
   ).toBe(1);
 
-  // Round 13: the lift is no switch. A run whose configuration still carries the old switch (frozen
-  // before this round) collects the same: under the hold (round 22), the first section keeps its gap.
+  // The lift is no switch. A run whose configuration still carries the retired switch collects the
+  // same: under the hold, the first section keeps its gap.
   const frozen = await collectOnce(
     "evidence-rows-old-switch",
     true,
@@ -1762,12 +1737,13 @@ test("the rows name each section's relation evidence in all four states, each ca
   expect(frozen.gapped(frozen.keys[0]!)).toBe(true);
 }, 30_000);
 
-// Reason (round 20): a person reads why the callers are missing. When the group's readings waited
-// on the head gate and it ended at its cut-off before the head's relations were stored, the gap says
-// they were still being computed (or not started); a failed gate,
-// one that had the head, a decision that read the head and a review with no gate read as before.
-// The kind stays `relations-unavailable`, so whatever counts gaps by kind counts the same.
-test("the relations gap a person reads names how the head gate ended: still being computed, not started, published or stopped; a failed gate, no gate and a read decision read as before, under the same kind", async () => {
+// A person reads why the callers are missing. When the group's readings waited on the head gate and
+// it ended at its cut-off before the head's relations were stored, the gap says they were still
+// being computed (or not started); a review published or stopped first says that. A failed gate,
+// one that had the head and a review with no gate read as unavailable, and a decision that read
+// the head says the section's own state. The kind stays `relations-unavailable`, so whatever counts
+// gaps by kind counts the same.
+test("the relations gap a person reads names how the head gate ended: still being computed, not started, published or stopped; a failed gate and no gate read as unavailable, and a read decision says the section's own state, under the same kind", async () => {
   const gapsOf = async (
     name: string,
     outcome: "read" | "not-stored",
@@ -2005,7 +1981,7 @@ test("the relations gap a person reads names how the head gate ended: still bein
       UNAVAILABLE,
     ],
     // A decision that read the head says the section's own state (here no caller shows how it is
-    // used), whatever the gate's end (round 23).
+    // used), whatever the gate's end.
     [
       "read",
       "read",
@@ -2027,11 +2003,8 @@ test("the relations gap a person reads names how the head gate ended: still bein
   }
 }, 60_000);
 
-// Reason (round 22): the gates score the lift and the hold from one set of runs, with no model call,
-// so the hold's replay must read what a review stored and give, through the production lane code,
-// the published lane (the lift) and the lane with the relations gap held where the lift took it.
 /**
- * Plant 203's shape, collected as a review collects it: a group of four sections, all low and easy
+ * The hold's shape, collected as a review collects it: a group of four sections, all low and easy
  * and approved, the first shown whole by a trusted call from a file that is not a test, with no kept
  * finding. Returns the world, the plan, the group's section keys and the keys stored.
  */
@@ -2169,104 +2142,10 @@ const liftShaped = async (name: string) => {
   return { run, plan, A, keys, manifestKey, evidenceKey, sources };
 };
 
-test("the hold's replay reads a stored review and gives each section's published lane, the same lane recomputed, and the lane with the relations gap held where its evidence was shown", async () => {
-  const { run, keys, manifestKey } = await liftShaped("replay-hold");
-  // The run log as the review writes it, under the store's run logs.
-  const logs = join(run.ctx.location.directory, "run-logs");
-  mkdirSync(logs, { recursive: true });
-  writeFileSync(
-    join(logs, `${run.ctx.runId}.jsonl`),
-    [
-      { type: "run.started", runId: run.ctx.runId, runKey: run.ctx.runKey },
-      ...run.rows,
-    ]
-      .map((row) => JSON.stringify(row))
-      .join("\n") + "\n",
-  );
-  const [selected] = runLogsOf(logs, { run: run.ctx.runId });
-  expect(runLogsOf(logs, { cycle: run.ctx.runKey })).toEqual([selected!]);
-  const replayed = replayRun({
-    database: run.ctx.location.database,
-    directory: run.ctx.location.directory,
-    runLog: selected!.path,
-    manifestKey,
-  })!;
-  const decision = run.rows.find((row) => row.type === "readings.decision")!;
-  expect(replayed.decision).toBe(String(decision["key"]));
-  const sectionRows = run.rows.filter(
-    (row) =>
-      row.type === "reading.section" && row["decision"] === decision["key"],
-  );
-  // One replayed section per stored one; the recomputed lane is the published one everywhere.
-  expect(replayed.sections.map((s) => s.key).sort()).toEqual(
-    sectionRows.map((row) => String(row["section"])).sort(),
-  );
-  for (const section of replayed.sections) {
-    const row = sectionRows.find((r) => r["section"] === section.key)!;
-    const published =
-      (row["lane"] as { applied: string } | null)?.applied ?? null;
-    expect([section.key, section.published]).toEqual([section.key, published]);
-    // The product is lane rule 5: its columns recompute the published lane from the stored moves,
-    // which a rule 5 decision holds, the verdict's among them (14.34).
-    if (section.published !== null)
-      expect([
-        section.key,
-        section.confirmedLift,
-        section.confirmedHold,
-      ]).toEqual([section.key, published, published]);
-    // Rule 4's columns differ only where a confirmed request for changes moved the section.
-    if (section.verdictMoves.length === 0)
-      expect([section.key, section.matrixLift, section.matrixHold]).toEqual([
-        section.key,
-        section.confirmedLift,
-        section.confirmedHold,
-      ]);
-    expect(section.movesFrom).toBe("stored");
-    expect(section.verdictMovesFrom).toBe("stored");
-  }
-  expect(replayed.notes).toEqual([]);
-  // The product holds the gap now (round 22): no row says `shown`, so the section the evidence shows
-  // whole is published with a person, and the hold changes nothing anywhere.
-  const lifted = replayed.sections.find((s) => s.key === keys[0])!;
-  expect(lifted).toMatchObject({
-    shown: false,
-    published: "human-suggested",
-    lift: "human-suggested",
-    hold: "human-suggested",
-    matrixLift: "human-suggested",
-    matrixHold: "human-suggested",
-    keptFinding: false,
-  });
-  for (const section of replayed.sections) {
-    expect(section.shown).toBe(false);
-    expect([section.key, section.hold]).toEqual([section.key, section.lift]);
-  }
-  // With no run log (a copied database), the shown sections derived from the entries give the same.
-  expect(decisionsIn(run.ctx.location.database).map((d) => d.key)).toEqual([
-    replayed.decision,
-  ]);
-  expect(
-    replayDecision({
-      database: run.ctx.location.database,
-      directory: run.ctx.location.directory,
-      decisionKey: replayed.decision,
-      manifestKey,
-    }),
-  ).toEqual(replayed.sections);
-  // A decision stored before the finding floor names its kept findings by their comments.
-  expect([
-    ...finderSections([
-      { units: [], comments: [[{ source: "finder", section: "s1" }]] },
-      { comments: [{ source: "lane-review", section: "s2" }] },
-    ]),
-  ]).toEqual(["s1"]);
-}, 60_000);
-
-// Reason (round 22, the hold): gates' decisive check lost plant 203 to the lift, which took a low,
-// easy, approved section with a trusted caller row and no kept finding to an agent. Held, it stays
-// with a person, its relations gap kept in true words (the callers were read), while its readings
-// still see the caller rows.
-test("plant 203's shape, a trusted not-test caller row shown and no kept finding, stays human-suggested with approve and the relations gap kept in true words, while its reading still shows the caller rows", async () => {
+// The hold: a low, easy, approved section with a trusted caller row and no kept finding stays with
+// a person, its relations gap kept in true words (the callers were read), while its readings still
+// see the caller rows.
+test("a low, easy, approved section with a trusted not-test caller row shown and no kept finding stays human-suggested with approve and the relations gap kept in true words, while its reading still shows the caller rows", async () => {
   const { run, plan, A, keys, evidenceKey, sources } =
     await liftShaped("hold-203");
   const decision = run.rows.find((row) => row.type === "readings.decision")!;
@@ -2328,8 +2207,8 @@ test("plant 203's shape, a trusted not-test caller row shown and no kept finding
   );
 }, 60_000);
 
-// Reason: a replayed Link phase must give the same answer and the same rows once, and a reading
-// that failed must never read as a timed-out review (a skipped or interrupted record does).
+// A replayed Link phase gives the same answer and the same rows once, and a reading that failed
+// never reads as a timed-out review (a skipped or interrupted record does).
 test("collect twice on the same outcomes gives the same answer and writes its rows once; only a stopped reading adds a cut-short record", async () => {
   const run = await world("collect-twice");
   const range = mixedRange();
@@ -2420,8 +2299,8 @@ test("collect twice on the same outcomes gives the same answer and writes its ro
   await harness.close(context);
 }, 30_000);
 
-// Reason: record 0016: no read is shared in flight between callers, so one caller's abort never
-// fails another's preparation.
+// No read is shared in flight between callers, so one caller's abort never fails another's
+// preparation.
 test("two callers of the same read: the first one's abort leaves the second with its value", async () => {
   const run = await world("two-callers");
   const plan = threeGroups();
@@ -2437,8 +2316,8 @@ test("two callers of the same read: the first one's abort leaves the second with
   expect(await readPlan(run.ctx, run.run, key)).toEqual(plan);
 }, 30_000);
 
-// Reason: record 0016: one run per key, every other caller subscribes, and one caller's abort never
-// fails another; the work stops only when no caller still wants it.
+// One run per key, every other caller subscribes, and one caller's abort never fails another; the
+// work stops only when no caller still wants it.
 test("concurrent callers of one read make one run; an aborted caller leaves the rest their value; the run stops only when no caller wants it", async () => {
   const run = await world("shared-reads");
   let runs = 0;
@@ -2517,14 +2396,11 @@ test("concurrent callers of one read make one run; an aborted caller leaves the 
   expect(runs).toBe(1);
 }, 30_000);
 
-// Reason: only a finding Verify kept may weigh on a section, and a kept finding that cannot be read
-// must never be skipped silently, since a section would then read as clear of it.
-
-// Reason (round 2h): one confirmed check must not leave a second section that rests on the same
-// claim marked as disagreeing with it. A Lane review that writes the same defect (same words, one
-// anchor overlapping both sections' lines) on two sections and requests changes on both makes one
-// claim, checked once (record 0016); its outcome must reach both sections, their rows and their
-// units, whether the two sections share a unit or not, and whatever the check decided.
+// One confirmed check must not leave a second section that rests on the same claim marked as
+// disagreeing with it. A Lane review that writes the same defect (same words, one anchor
+// overlapping both sections' lines) on two sections and requests changes on both makes one claim,
+// checked once; its outcome reaches both sections, their rows and their units, whether the two
+// sections share a unit or not, and whatever the check decided.
 const sharedClaim = async (
   name: string,
   options: {
@@ -2815,10 +2691,10 @@ test("a claim on two sections in one unit, its one check refuted: both follow th
   ).toEqual([["defect", false, false]]);
 }, 30_000);
 
-// Reason (14.34): count is assessed apart, high and hard, and helper low and easy, which under lane
-// rule 4 put them in different units. A confirmed request for changes now moves both axes, so both
-// are human-required, and one unit per file and lane holds both: a confirmed claim shared by two
-// sections of one file never spans two units any more. Its request rests on the claim once.
+// count is assessed apart, high and hard, and helper low and easy. A confirmed request for changes
+// moves both axes, so both are human-required, and one unit per file and lane holds both: a
+// confirmed claim shared by two sections of one file never spans two units. Its request rests on
+// the claim once.
 test("a claim on two sections assessed apart, its one check confirmed: both are human-required, so one unit holds both and rests its request on it", async () => {
   const { claim, helper, count, row, unitOf } = await sharedClaim(
     "shared-claim-apart",
@@ -2876,9 +2752,9 @@ test("a claim on two sections whose one check failed or was not reached: both se
     });
 }, 30_000);
 
-// Reason: the readings' plan creates the readings in its own terminal commit, and the runtime
-// refuses a task under an owner that is finishing only when that commit is assembled, which would
-// fail the whole commit. `create` must make none, write its row, and let the commit land.
+// The readings' plan creates the readings in its own terminal commit, and the runtime refuses a
+// task under an owner that is finishing only when that commit is assembled, which would fail the
+// whole commit. `create` makes none, writes its row, and lets the commit land.
 test("create makes no reading and writes its row when the owner is completing or terminal, where the runtime would refuse the task at commit", async () => {
   const run = await world("owner-finishing");
   const range = mixedRange();
@@ -3077,8 +2953,8 @@ const riskRows = async (byRisk: boolean, effort: RouteEffort = "low") => {
   return { run, plan, prepared };
 };
 
-// Reason: a run at any effort must be scorable against the rule, and the rows must say the effort
-// each call was decided at; closed labels, booleans and counts only, never text.
+// A run at any effort must be scorable against the rule, and the rows say the effort each call was
+// decided at; closed labels, booleans and counts only, never text.
 test("the rows name each call's effort and why, each section's facts and the plan's classes, with effort by risk on and off", async () => {
   const on = await riskRows(true);
   const off = await riskRows(false);
@@ -3204,9 +3080,9 @@ test("the rows name each call's effort and why, each section's facts and the pla
     }
 }, 30_000);
 
-// Reason: the effort decided must be the effort recorded: on a high route with nothing set, Assess
-// and Lane review are listed and recorded at medium, the claim check at the route's high; effort by
-// risk keeps its fixed levels.
+// The effort decided is the effort recorded: on a high route with nothing set, Assess and Lane
+// review are listed and recorded at medium, the claim check at the route's high; effort by risk
+// keeps its fixed levels.
 test("on a high route, the rows name Assess and Lane review at medium and the claim check at high; by risk, the levels are as on any route", async () => {
   const off = await riskRows(false, "high");
   const on = await riskRows(true, "high");
@@ -3250,10 +3126,10 @@ test("on a high route, the rows name Assess and Lane review at medium and the cl
   ]);
 }, 30_000);
 
-// Reason: the record must say when a judgement was carried. A reading another review stored and
-// this one found again by its key is carried from that review and run; one this review stored (on
-// an earlier run of it, which shares the run key) is fresh. The producer is stored with the output
-// and is not part of the key, so both reviews' steps find the same stored reading.
+// The record says when a judgement was carried. A reading another review stored and this one found
+// again by its key is carried from that review and run; one this review stored (on an earlier run
+// of it, which shares the run key) is fresh. The producer is stored with the output and is not part
+// of the key, so both reviews' steps find the same stored reading.
 test("a reading another review stored and this one reused is recorded as carried from that review and run, one this review stored is fresh, and the run's judgement ledger counts both", async () => {
   const run = await world("carried");
   const range = mixedRange();
@@ -3654,9 +3530,9 @@ const lineageWorld = async (
   return { earlier, thisRun, assess, review, reading, collect };
 };
 
-// Reason (round 17, review finding B1): the ledger sums its rows' saved time, and one carried
-// reading serves every section of its group, so a group's time must count once, not once per
-// section. Each carried computation counts once, Assess and Lane review alike (finding N1).
+// The ledger sums its rows' saved time, and one carried reading serves every section of its group,
+// so a group's time counts once, not once per section. Each carried computation counts once, Assess
+// and Lane review alike.
 test("a carried 25-section group records each carried reading's time once in the ledger, Assess and Lane review alike", async () => {
   const files = Array.from(
     { length: 25 },
@@ -3710,8 +3586,8 @@ test("a carried 25-section group records each carried reading's time once in the
   expect(counts.savedSeconds).toBe(timed[0]!.savedMs / 1000);
 }, 30_000);
 
-// Reason (Neuve's review of round 17): the lineage must hold for a reused Lane review as for a reused
-// Assess, and a section this review read again is this review's judgement, not the earlier one's.
+// The lineage holds for a reused Lane review as for a reused Assess, and a section this review read
+// again is this review's judgement, not the earlier one's.
 test("only a reused Lane review makes its sections carried from it; a section this review re-read over a carried Assess is fresh, its neighbours carried", async () => {
   const range = mixedRange();
   const plan = planReadings({

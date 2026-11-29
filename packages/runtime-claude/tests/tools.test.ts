@@ -33,7 +33,7 @@ const definition: ToolDefinition = {
     }),
 };
 
-test("round 2 MCP metadata, lossless schemas, raw invalid input and both parallel call-id routes", async () => {
+test("MCP metadata, lossless schemas, raw invalid input and both parallel call-id routes", async () => {
   handled.length = 0;
   const ids: string[] = [];
   let faults = 0;
@@ -136,7 +136,7 @@ test("round 2 MCP metadata, lossless schemas, raw invalid input and both paralle
   }
 });
 
-test("round 2 PreToolUse stamps only Neuve input without changing the public schema", async () => {
+test("PreToolUse stamps only Neuve input without changing the public schema", async () => {
   const server = toolServer([definition], async () => ({ content: [] }));
   const stampToolUseId = server.stampToolUseId;
   const base = {

@@ -5,6 +5,7 @@ import type {
   ReviewOrigin,
 } from "@neuve/records-schema"
 import { Checkpoints } from "@neuve/records-core"
+import { anchorWithinOwned, pathOfSide, textLines } from "@neuve/review-rules"
 import type { PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
@@ -72,14 +73,14 @@ import type {
 } from "./lane-facts"
 
 /**
- * The BFF's projection (M5 RD4, 1.7): Records' standing packet, as
+ * The BFF's projection: Records' standing packet, as
  * records-core's read model returns it (`readStanding`, either packet
  * shape), mapped onto the screens' existing shapes. It maps names and shapes
  * only. Which packet stands, what a local ID points to, a unit's lane and
  * closure and whose verdict stands all come from the read model; git
  * supplies the file contents. Every item keeps the Records event ID it came
  * from (a marker's key is its reference's event ID, a comment record's ID is
- * its comment's), so later slices attach to it. Where the two packet shapes
+ * its comment's). Where the two packet shapes
  * differ it reads them through `lane-facts.ts` and `deskSections`.
  *
  * Pure: the page loads (desk.server.ts) and the Storybook fixture's
@@ -110,7 +111,7 @@ const citesOf = (checkpoint: Checkpoint): ReadonlyArray<Cite> =>
   )
 
 /**
- * A unit's separate changes (10.109) in one form for both shapes: the
+ * A unit's separate changes in one form for both shapes: the
  * assembled batch's sections for a `packet.published@1` unit, with their own
  * content where it keeps it, or a `unit.recorded@3`'s sections by key. The
  * desk names a section by this ID.
@@ -126,7 +127,7 @@ export interface DeskSection {
 
 export const deskSections = (unit: Unit): ReadonlyArray<DeskSection> => {
   // A new-shape unit's in line order (`readSections`); an old-shape unit's
-  // in the order Assemble wrote them.
+  // in their stored order.
   const read = readSections(unit)
   if (read.length > 0)
     return read.map((section) => ({
@@ -181,21 +182,29 @@ export interface HunkHeader {
   readonly newLines: number
 }
 
-/** Git's hunks of listed units' files, by old and by new path: what a hunk count reads. */
+/** A changed file's paths as git's diff gives them. */
+export interface FilePaths {
+  readonly oldPath: string | null
+  readonly newPath: string | null
+}
+
+/** Git's files that listed units own lines in, by old and by new path, with their hunks. */
 export type HunkHeaders = Readonly<
-  Partial<Record<string, ReadonlyArray<HunkHeader>>>
+  Partial<
+    Record<string, FilePaths & { readonly hunks: ReadonlyArray<HunkHeader> }>
+  >
 >
 
-/** What git holds for a unit's files and its references' cited lines (tracked work only, 10.34). */
+/** What git holds for a unit's files and its references' cited lines (tracked work only). */
 export interface Sources {
   readonly mergeBase: string
   readonly head: string
   /** By old and by new path. */
   readonly files: Readonly<Partial<Record<string, SourceFile>>>
   /**
-   * Git's hunks of every file the batch's listed units own lines in (the
-   * rail's), so each unit's count is read as the open unit's is. Absent, the
-   * open unit's `files` are the only ones read.
+   * Git's hunks of every file the batch's units own lines in, so each unit's
+   * files and hunks are counted as the open unit's are. Absent, the open
+   * unit's `files` are the only ones read.
    */
   readonly hunks?: HunkHeaders
   /** A cited blob's lines, by blob OID. */
@@ -227,7 +236,7 @@ export interface HumanWork {
   readonly comments: ReadonlyArray<CommentEvent>
   /** The log's sequence when this was read: the comments' snapshot. */
   readonly sequence: number
-  /** People's standing decisions on earlier versions of the unit on screen (14.12). */
+  /** People's standing decisions on earlier versions of the unit on screen. */
   readonly earlier?: ReadonlyArray<EarlierWork>
   /**
    * A person's fresh decision standing on the unit on screen, as Records
@@ -251,7 +260,7 @@ export interface EarlierWork {
  * People's current dispositions on the batch's units, as records-core's
  * `judge` reads them (closing or held as context). The one rule for whether a
  * person has decided a unit, for the desk and the overview alike: a retracted
- * disposition, or one from an earlier cycle, is not current there (4.13).
+ * disposition, or one from an earlier cycle, is not current there.
  */
 export const humanDispositions = (
   units: ReadonlyArray<Unit>
@@ -389,11 +398,9 @@ export interface PacketContext {
    * (it does only while batches are pending).
    */
   readonly runGoing?: boolean
-  /** Git's hunks of the batch's listed units' files, when the load read them (`hunkCount`). */
+  /** Git's hunks of the batch's units' files, when the load read them (`unitFiles`). */
   readonly hunks?: HunkHeaders
 }
-
-/* ── Names ─────────────────────────────────────────────── */
 
 const LANE: Record<Lane, ReviewLane> = {
   "static-automation": "static-automation",
@@ -481,7 +488,7 @@ const sideOf = (side: string): DiffSide =>
 
 /**
  * A unit's current lane as records-core's judgement reads it (a unit the
- * review never assessed already reads as human-suggested there, 10.100).
+ * review never assessed already reads as human-suggested there).
  * Records gives no lane only for a unit it holds no record of: such a unit
  * is in no lane here either.
  */
@@ -658,9 +665,9 @@ export const reviewerOf = (person: Person): Reviewer => ({
 })
 
 /**
- * The agent whose review a unit carries. Records names it by actor; the
- * agents control stays empty in M5 (open point 8), so the review mark draws
- * it from this identity alone.
+ * The agent whose review a unit carries. Records names it by actor and the
+ * agents control is empty, so the review mark draws it from this identity
+ * alone.
  */
 const agentReviewer = (
   actor: string,
@@ -697,8 +704,6 @@ const EMPTY_AGENTS: AgentRegistry = {
   configured: [],
   connections: {},
 }
-
-/* ── Citations ─────────────────────────────────────────── */
 
 type Resolution = NonNullable<PublishedPackets.CitedId["resolution"]>
 
@@ -769,7 +774,7 @@ const hunkMarker = (
   const file = sources?.files[resolution.path]
   const contents =
     range.side === "deletions" ? file?.oldContents : file?.newContents
-  const lines = (contents ?? "").split("\n")
+  const lines = textLines(contents ?? "")
   const code = lines.slice(range.start - 1, range.end).map((text, offset) => ({
     number: range.start + offset,
     text,
@@ -817,9 +822,8 @@ const hunkMarker = (
 }
 
 /**
- * A joined unit's briefing by change (10.109), for the merged briefing the
- * owner approved on 25 October: Assemble writes a lead, then one paragraph
- * per section that opens with the section's title and ": ". Matched against
+ * A joined unit's briefing by change, for the merged briefing: a lead, then
+ * one paragraph per section that opens with the section's title and ": ". Matched against
  * the packet's own section titles, in their order; a briefing of any other
  * shape stays whole.
  */
@@ -856,8 +860,8 @@ export const briefingBySection = (
 
 /**
  * A joined unit's briefing by change: the lead, and each section's claim with
- * its own content where the packet keeps it (pipeline 10: the claim is its
- * Briefed, else its Facts, as Assemble writes the unit's). Older packets fall
+ * its own content where the packet keeps it (the claim is its
+ * Briefed, else its Facts, as the unit's briefing has it). Older packets fall
  * back to the split by title, and any other shape stays whole.
  */
 export const joinedBriefing = (
@@ -976,7 +980,7 @@ const phraseWords = (text: string) =>
 /**
  * Explained as the reader sees it: the harness's prose as plain text, a
  * link read as its phrase and no local ID shown. Before and After stay
- * plain (the readers' rule); a phrase there that lands on something on
+ * plain (the readings' rule); a phrase there that lands on something on
  * this desk is kept in `links`, for the change's "↳" line.
  */
 const explainedText = (
@@ -1006,8 +1010,8 @@ const explainedText = (
 }
 
 /**
- * A section's own Facts, Briefed and Explained (pipeline 10), in the unit
- * content's shapes. Packets assembled before it have none.
+ * A section's own Facts, Briefed and Explained, in the unit content's
+ * shapes. Older packets have none.
  */
 export type SectionContent = NonNullable<
   PublishedPackets.Sections[number]["content"]
@@ -1097,17 +1101,21 @@ const linkedSegments = (
     }
     const { phrase, id } = piece
     const resolution = found.get(id)
-    if (resolution?.kind === "hunk" && targets.paths.has(resolution.path)) {
+    const filePath =
+      resolution?.kind === "hunk"
+        ? shownPath(targets.sources?.files, resolution.path)
+        : ""
+    if (resolution?.kind === "hunk" && targets.paths.has(filePath)) {
       const range = hunkRange(resolution)
       if (range) {
         segments.push({
           kind: "phrase",
           text: phrase,
-          target: { kind: "lines", filePath: resolution.path, range },
+          target: { kind: "lines", filePath, range },
         })
         // It lands on its first range; a pin over any of its ranges counts.
         const pin = phrasePin(
-          resolution.path,
+          filePath,
           hunkLines(resolution, range.side),
           targets
         )
@@ -1252,8 +1260,6 @@ export const withoutLocalIds = (text: string) =>
         : whole
     })
     .replace(/\s+([.,;:])/g, "$1")
-
-/* ── The BFF's own limitations ─────────────────────────── */
 
 const STOP_NAME = {
   facts: "Facts",
@@ -1427,7 +1433,7 @@ const carriedGapsOf = (
 /**
  * Every note Records writes about one unit, for that unit's page: each gap
  * of the batch that names it, in Records' words, each once. Why no agent
- * decided a section (the `undecided-` kinds) is never shown (14.4): the
+ * decided a section (the `undecided-` kinds) is never shown: the
  * unit's "No agent decision in this run" says all a reader needs.
  */
 const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
@@ -1441,8 +1447,6 @@ const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
       .map((gap) => namedAsShown(batch, gap.payload.detail, gapUnits(gap)))
   ),
 ]
-
-/* ── References → markers ──────────────────────────────── */
 
 /** Lines a unit owns, by path and side. */
 const ownedLines = (unit: Unit) =>
@@ -1460,21 +1464,13 @@ const detailOf = (
 /**
  * Where a reference's pin goes on this unit: the first of its anchors on
  * lines the unit owns (`owned`), else the anchor Records holds. Only an
- * owned anchor gives a comment on the marker its lines (10.102).
+ * owned anchor gives a comment on the marker its lines.
  */
 const anchorFor = (unit: Unit, event: Reference) => {
-  const owned = ownedLines(unit)
+  const owned = unit.recorded?.payload.ownedRanges ?? []
   const detail = detailOf(unit, event.id)
   const candidates = [...(detail?.anchors ?? []), event.payload.anchor]
-  const inOwned = candidates.find((anchor) =>
-    owned.some(
-      (range) =>
-        range.path === anchor.path &&
-        range.side === anchor.side &&
-        anchor.startLine >= range.startLine &&
-        anchor.endLine <= range.endLine
-    )
-  )
+  const inOwned = candidates.find((anchor) => anchorWithinOwned(owned, anchor))
   return inOwned === undefined
     ? { anchor: event.payload.anchor, owned: false }
     : { anchor: inOwned, owned: true }
@@ -1640,8 +1636,6 @@ export const referenceMarker = (
   }
 }
 
-/* ── Diff ──────────────────────────────────────────────── */
-
 const patchOf = (file: SourceFile) => {
   const oldName = file.oldPath === null ? "/dev/null" : `a/${file.oldPath}`
   const newName = file.newPath === null ? "/dev/null" : `b/${file.newPath}`
@@ -1694,12 +1688,15 @@ export const diffFile = (
   const file = sources.files[path]
   if (!file) return undefined
   const changed = changedLines(file)
-  const oldLines = file.oldContents.split("\n")
-  const newLines = file.newContents.split("\n")
+  const oldLines = textLines(file.oldContents)
+  const newLines = textLines(file.newContents)
+  const oldPath = pathOfSide(file, "old")
+  const inFile = (range: { path: string; side: "old" | "new" }) =>
+    range.path === pathOfSide(file, range.side)
   const owned: Array<OwnedChangedSource> = []
   let exact = true
   for (const range of unit.recorded?.payload.ownedRanges ?? []) {
-    if (range.path !== path || range.kind !== "lines") continue
+    if (range.kind !== "lines" || !inFile(range)) continue
     const set = range.side === "old" ? changed.old : changed.new
     const all = range.side === "old" ? oldLines : newLines
     for (let line = range.startLine; line <= range.endLine; line++)
@@ -1721,7 +1718,7 @@ export const diffFile = (
       // leaves out (its pin names the lane).
       const laneWords = laneWordsOf(batch, other)
       return ownedLines(other)
-        .filter((range) => range.path === path)
+        .filter(inFile)
         .map((range) => ({
           unitId: other.unitId,
           title: titleOf(batch, other),
@@ -1732,13 +1729,13 @@ export const diffFile = (
           lineCount: range.endLine - range.startLine + 1,
         }))
     })
-  // The unit's separate changes (10.109), each with the lines it owns here.
+  // The unit's separate changes, each with the lines it owns here.
   const sections = deskSections(unit)
     .map((section) => ({
       id: section.id,
       title: section.title,
       ranges: section.ownedRanges.flatMap((range) =>
-        range.kind === "lines" && range.path === path
+        range.kind === "lines" && inFile(range)
           ? [
               {
                 side: range.side,
@@ -1754,6 +1751,7 @@ export const diffFile = (
   const deletions = file.hunks.reduce((sum, hunk) => sum + hunk.deleted, 0)
   return {
     path,
+    ...(oldPath === path ? {} : { oldPath }),
     patch: patchOf(file),
     additions,
     deletions,
@@ -1782,15 +1780,28 @@ const unitPaths = (unit: Unit) => [
   ...new Set((unit.recorded?.payload.ownedRanges ?? []).map((r) => r.path)),
 ]
 
-/** The hunks a hunk count reads: the listed units' files git read, else the open unit's. */
+/**
+ * The path the desk shows a recorded path's file under: a renamed file shows
+ * once, under its new path, though its removed lines are recorded under the
+ * old one (`pathOfSide`). A path git's files don't name stands as it is.
+ */
+const shownPath = (
+  files: Readonly<Partial<Record<string, FilePaths>>> | undefined,
+  path: string
+) => {
+  const file = files?.[path]
+  return file ? pathOfSide(file, "new") : path
+}
+
+/** The files a unit owns lines in, each once, by the path the desk shows. */
+const unitFiles = (
+  unit: Unit,
+  files: Readonly<Partial<Record<string, FilePaths>>> | undefined
+) => [...new Set(unitPaths(unit).map((path) => shownPath(files, path)))]
+
+/** The hunks a count reads: the batch's units' files git read, else the open unit's. */
 const headersOf = (sources: Sources): HunkHeaders =>
-  sources.hunks ??
-  Object.fromEntries(
-    Object.entries(sources.files).map(([path, file]) => [
-      path,
-      file?.hunks ?? [],
-    ])
-  )
+  sources.hunks ?? sources.files
 
 /**
  * How many of git's hunks the unit's owned lines fall in: the one rule for a
@@ -1798,13 +1809,14 @@ const headersOf = (sources: Sources): HunkHeaders =>
  * git's hunks (a load that read none), the files it owns lines in.
  */
 const hunkCount = (unit: Unit, hunks: HunkHeaders | undefined) => {
-  if (!hunks) return unitPaths(unit).length
+  const files = unitFiles(unit, hunks)
+  if (!hunks) return files.length
   let count = 0
-  for (const path of unitPaths(unit)) {
-    const inFile = hunks[path]
+  for (const path of files) {
+    const inFile = hunks[path]?.hunks
     if (!inFile) continue
     const owned = (unit.recorded?.payload.ownedRanges ?? []).filter(
-      (range) => range.path === path
+      (range) => shownPath(hunks, range.path) === path
     )
     count += inFile.filter((hunk) =>
       owned.some((range) =>
@@ -1818,10 +1830,8 @@ const hunkCount = (unit: Unit, hunks: HunkHeaders | undefined) => {
       )
     ).length
   }
-  return Math.max(count, unitPaths(unit).length > 0 ? 1 : 0)
+  return Math.max(count, files.length > 0 ? 1 : 0)
 }
-
-/* ── Comments ──────────────────────────────────────────── */
 
 const commentRecord = (
   event: CommentEvent,
@@ -1833,11 +1843,10 @@ const commentRecord = (
   const anchor = event.payload.anchor
   if (!anchor) return undefined
   const file = sources?.files[anchor.path]
-  if (!file) return undefined
+  if (!file || file.binary) return undefined
   const side = sideOf(anchor.side)
   const contents = side === "deletions" ? file.oldContents : file.newContents
-  const lines = contents
-    .split("\n")
+  const lines = textLines(contents)
     .slice(anchor.startLine - 1, anchor.endLine)
     .map((text, offset) => ({
       side,
@@ -1851,7 +1860,7 @@ const commentRecord = (
     unitId: unit.unitId,
     revision,
     anchor: {
-      filePath: anchor.path,
+      filePath: file.path,
       range: { start: anchor.startLine, end: anchor.endLine, side },
       hunk: hunkAt(file, side, anchor.startLine),
       lines,
@@ -1879,7 +1888,7 @@ const carriedLabel = (from: { readonly head: string }) =>
 export const CARRIED_SUGGESTION = "Carried from an earlier review."
 
 /**
- * Where each of a unit's comments shows (10.102): on its lines when git's
+ * Where each of a unit's comments shows: on its lines when git's
  * diff here holds them (a comment record), else on the change it names (an
  * agent's comment with `section` and no lines, while the unit's changes are
  * rows), else on the whole unit under its briefing. Every comment shows
@@ -1987,8 +1996,6 @@ const placeComments = (input: {
   return { records, whole, bySection }
 }
 
-/* ── Delivery ──────────────────────────────────────────── */
-
 const CRITERION_STATUS: Record<string, DeliveryCriterionStatus> = {
   met: "met",
   "not-met": "not-met",
@@ -2049,8 +2056,8 @@ const evidenceOf = (
   })
 
 /**
- * A Guided row's proof state and the agent's reading, as the readers lane
- * writes them on the row (records keeps the row a loose object). Only
+ * A Guided row's proof state and the agent's reading, as the harness's
+ * readings write them on the row (records keeps the row a loose object). Only
  * "missing" is a proof state the desk shows. A reading needs words; its
  * text loses its local IDs and its cites resolve as `evidence` does, as
  * their own list. An older row has neither, and gives nothing.
@@ -2187,7 +2194,6 @@ const deliveryOf = (
   const checkpoints = guidedCheckpoints(
     unit,
     guided?.rows ?? [],
-    found,
     targets.sources
   )
   const criteria: Array<DeliveryCriterion> = [
@@ -2218,7 +2224,7 @@ const deliveryOf = (
   return {
     stops: deliveryStopsOf(unit.content, rows),
     facts: factsSegments(facts, found, targets, revision),
-    // Explained as the harness wrote it (10.60), in the briefing.
+    // Explained as the harness wrote it, in the briefing.
     ...(explained
       ? { explained: explainedText(explained, found, targets) }
       : {}),
@@ -2251,8 +2257,6 @@ const deliveryOf = (
       : {}),
   }
 }
-
-/* ── Attribution and lanes ─────────────────────────────── */
 
 /**
  * A proof line, opening the note or a paragraph of it: Publish's older
@@ -2336,13 +2340,19 @@ const attributionOf = (
  * no owned ranges to name it by. A unit whose title code wrote (the seam's
  * `titledByCode`) is named this way too.
  */
-const untitledOf = (unit: Unit, facts: LaneFacts): LaneUnit["untitled"] => {
+const untitledOf = (
+  unit: Unit,
+  facts: LaneFacts,
+  hunks: HunkHeaders | undefined
+): LaneUnit["untitled"] => {
   if ((unit.judgement.assessed && !facts.titledByCode(unit)) || !unit.recorded)
     return undefined
   const ranges = unit.recorded.payload.ownedRanges
-  const files = unitPaths(unit).map((path): UntitledFile => {
+  const files = unitFiles(unit, hunks).map((path): UntitledFile => {
     const lines = ranges.flatMap((range) =>
-      range.kind === "lines" && range.path === path ? [range] : []
+      range.kind === "lines" && shownPath(hunks, range.path) === path
+        ? [range]
+        : []
     )
     const added = lines.filter((range) => range.side !== "old")
     return {
@@ -2361,10 +2371,11 @@ const laneUnit = (
   lane: Exclude<ReviewLane, "human-required">,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders | undefined,
   human: Pick<HumanWork, "people" | "viewer"> | undefined
 ): LaneUnit => {
   const disposition = unit.disposition
-  const untitled = untitledOf(unit, facts)
+  const untitled = untitledOf(unit, facts, hunks)
   const { raisedFrom } = unitLaneFacts(unit, lane, facts)
   const named = {
     id: unit.unitId,
@@ -2408,6 +2419,7 @@ const elsewhereOf = (
   batch: Batch,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders | undefined,
   /** People's names and the viewer, for a person's decision on a row; none without people's work. */
   human?: Pick<HumanWork, "people" | "viewer">
 ): Array<ElsewhereLane> =>
@@ -2422,7 +2434,7 @@ const elsewhereOf = (
         label: RAIL_LABEL[lane],
         count: units.length,
         units: units.map((unit) =>
-          laneUnit(batch, unit, lane, agents, facts, human)
+          laneUnit(batch, unit, lane, agents, facts, hunks, human)
         ),
       }
     }
@@ -2437,6 +2449,7 @@ const notReadOf = (
   batch: Batch,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders,
   human?: Pick<HumanWork, "people" | "viewer">
 ): Array<LaneUnit & { lane: ReviewLane }> =>
   batch.units.flatMap((unit) => {
@@ -2451,7 +2464,7 @@ const notReadOf = (
     const laneWords = laneWordsOf(batch, unit)
     return [
       {
-        ...laneUnit(batch, unit, lane, agents, facts, human),
+        ...laneUnit(batch, unit, lane, agents, facts, hunks, human),
         ...(laneWords ? { laneWords } : {}),
         lane,
       },
@@ -2477,7 +2490,7 @@ const railUnits = (
   batch.units
     .filter((unit) => laneOf(unit) === "human-required")
     .map((unit) => {
-      const untitled = untitledOf(unit, facts)
+      const untitled = untitledOf(unit, facts, hunks)
       const decision = personDecision(unit, facts)
       return {
         id: unit.unitId,
@@ -2512,15 +2525,18 @@ export const deskBatchContext = (
   revision: context.range.headOid,
   batchId: context.batch.batchId,
   batchTitle: context.batch.recorded?.payload.title ?? context.batch.local,
-  elsewhere: elsewhereOf(context.batch, batchReviewers(context.batch), facts),
+  elsewhere: elsewhereOf(
+    context.batch,
+    batchReviewers(context.batch),
+    facts,
+    context.hunks
+  ),
   agents: EMPTY_AGENTS,
 })
 
-/* ── Overview ──────────────────────────────────────────── */
-
 /**
- * Whether a checkpoint (a unit's validation requirement, 10.110) is unmet:
- * Missing, Out of date or Conflicting (11.19), as Records decides it, so
+ * Whether a checkpoint (a unit's validation requirement) is unmet:
+ * Missing, Out of date or Conflicting, as Records decides it, so
  * the overview's count and the unit page agree. Thin is not unmet.
  */
 export const isUnmetCheckpoint = (
@@ -2572,8 +2588,8 @@ const OBLIGATION_STATUS: Partial<
 }
 
 /**
- * The digest's obligations (10.87) as the overview lists them, each unit by
- * its title. A digest written before them has none. The overall status is
+ * The digest's obligations as the overview lists them, each unit by its
+ * title. An older digest has none. The overall status is
  * code's word: met, not met, no evidence, or "met on n of m units"; any
  * other is left out rather than guessed at. A unit the batch doesn't hold
  * is left out: it has no title to give.
@@ -2650,7 +2666,7 @@ export const overviewData = (
     : []
   // What to check, too: each ticket item across the batch's units, by code.
   const obligations = digestObligationsOf(batch)
-  // What the batch removes, disables or narrows leads (13.19): each
+  // What the batch removes, disables or narrows leads: each
   // finding's sentence, linking to the unit it is on.
   const removed = facts
     .removedSegments(batch)
@@ -2747,7 +2763,7 @@ export const overviewData = (
   const overviewUnits: Array<OverviewUnit> = units.flatMap((unit) => {
     const lane = laneOf(unit)
     if (lane === undefined) return []
-    const untitled = untitledOf(unit, facts)
+    const untitled = untitledOf(unit, facts, context.hunks)
     const excluded = facts.excluded(unit)
     const entry = {
       id: unit.unitId,
@@ -2812,19 +2828,18 @@ export const overviewData = (
         reference.payload.markerKind === "conflict" ||
         reference.payload.markerKind === "decision-signal"
     )
-    const untitled = untitledOf(unit, facts)
+    const untitled = untitledOf(unit, facts, context.hunks)
     return {
       id: unit.unitId,
       title: titleOf(batch, unit),
       ...(untitled ? { untitled } : {}),
       ...unitLaneFacts(unit, "human-required", facts),
       ...(conflict ? { signal: { text: "Context conflicts" } } : {}),
-      files: unitPaths(unit).length,
+      files: unitFiles(unit, context.hunks).length,
       hunks: hunkCount(unit, context.hunks),
       markers: unit.references.length,
     }
   })
-  // A unit's requirements are its checkpoints (10.110).
   const checkpoints: Record<string, UnitCheckpoints> = Object.fromEntries(
     units.flatMap((unit) => {
       const all = unit.checkpoints
@@ -2906,8 +2921,6 @@ export const agentRequestsChanges = (unit: Unit): boolean => {
   return [...keys].some((key) => said(key).verdict === "request-changes")
 }
 
-/* ── Checkpoints (10.110, 11.16, 11.17) ────────────────── */
-
 /** Lines on one side of one file, merged where they overlap or touch. */
 const mergedLines = (
   anchors: ReadonlyArray<{ path: string; range: LineRange }>
@@ -2936,83 +2949,8 @@ const mergedLines = (
   return merged
 }
 
-/**
- * The owned lines a requirement's citations reach (11.17): a cited
- * reference's anchor on owned lines (by its event, or by its local ID), and
- * the lines of a cited hunk that this unit owns, on the new side unless it
- * owns only removed lines there (a hunk can be split between units, so every
- * range of it counts). Overlapping lines merge, so a checkpoint marks a line
- * once. A hunk's local ID resolves only when the unit's content cites it
- * too, so a requirement may reach no line and is then anchored to its unit
- * as a whole.
- */
-const checkpointAnchors = (
-  unit: Unit,
-  cites: ReadonlyArray<Cite>,
-  found: Map<string, Resolution>
-): Array<{ path: string; range: LineRange }> => {
-  const owned = ownedLines(unit)
-  const anchors: Array<{ path: string; range: LineRange }> = []
-  const reference = (eventId: string) => {
-    const event = unit.references.find((candidate) => candidate.id === eventId)
-    if (!event) return
-    const { anchor, owned: inOwned } = anchorFor(unit, event)
-    if (inOwned)
-      anchors.push({
-        path: anchor.path,
-        range: {
-          start: anchor.startLine,
-          end: anchor.endLine,
-          side: sideOf(anchor.side),
-        },
-      })
-  }
-  const ownedOf = (
-    resolution: Extract<Resolution, { kind: "hunk" }>,
-    side: "old" | "new"
-  ) =>
-    resolution.ranges.flatMap((lines) =>
-      lines.side !== side ||
-      lines.startLine === undefined ||
-      lines.endLine === undefined
-        ? []
-        : owned.flatMap((range) => {
-            if (range.path !== resolution.path || range.side !== side) return []
-            const start = Math.max(range.startLine, lines.startLine!)
-            const end = Math.min(range.endLine, lines.endLine!)
-            return start <= end
-              ? [
-                  {
-                    path: range.path,
-                    range: { start, end, side: sideOf(side) },
-                  },
-                ]
-              : []
-          })
-    )
-  for (const cite of cites) {
-    if (cite.ref !== undefined && cite.ref.startsWith("event:")) {
-      reference(cite.ref.slice("event:".length))
-      continue
-    }
-    const resolution =
-      cite.entry === undefined ? undefined : found.get(cite.entry)
-    if (resolution?.kind === "reference") reference(resolution.eventId)
-    if (resolution?.kind !== "hunk") continue
-    const added = ownedOf(resolution, "new")
-    anchors.push(...(added.length > 0 ? added : ownedOf(resolution, "old")))
-  }
-  return mergedLines(anchors)
-}
-
 /** Records' owned lines (old or new side) as the diff's range. */
-const recordsLines = (
-  anchor: Checkpoints.Checkpoint["anchors"] extends ReadonlyArray<
-    infer A
-  > | null
-    ? A
-    : never
-) => ({
+const recordsLines = (anchor: Checkpoints.Checkpoint["anchors"][number]) => ({
   path: anchor.path,
   range: {
     start: anchor.startLine,
@@ -3027,32 +2965,19 @@ const checkpointKey = (
   checkpoint: Pick<Checkpoints.Checkpoint, "number">
 ) => `checkpoint:${unit.unitId}:${checkpoint.number}`
 
-/**
- * The lines a checkpoint is anchored to: Records' (11.17), or, for an
- * assessment recorded before anchors were (`anchors` null), placed from its
- * citations. Empty when it is anchored to its unit as a whole.
- */
-const checkpointLines = (
-  unit: Unit,
-  checkpoint: Checkpoint,
-  found: Map<string, Resolution>
-) =>
-  checkpoint.anchors === null
-    ? checkpointAnchors(unit, citesOf(checkpoint), found)
-    : mergedLines(checkpoint.anchors.map(recordsLines))
+/** The lines a checkpoint is anchored to; empty when it is anchored to its unit as a whole. */
+const checkpointLines = (checkpoint: Checkpoint) =>
+  mergedLines(checkpoint.anchors.map(recordsLines))
 
 /**
- * The unit's checkpoints as Records gives them (11.16-11.21), as markers:
+ * The unit's checkpoints as Records gives them, as markers:
  * one per line a checkpoint is anchored to (so each line's pin, tint and
  * card are its own), or a single marker with no anchor for one anchored to
  * its unit as a whole. Records sets the state and its note at this read;
- * the desk never derives them. Only a checkpoint whose assessment was
- * recorded before anchors were (`anchors` null) has its lines placed here,
- * from its citations.
+ * the desk never derives them.
  */
 export const checkpointsOf = (
-  unit: Unit,
-  found: Map<string, Resolution>
+  unit: Unit
 ): Array<{
   marker: ContextualMarker
   anchor?: { path: string; range: LineRange }
@@ -3095,7 +3020,7 @@ export const checkpointsOf = (
       }
     }
     const key = checkpointKey(unit, checkpoint)
-    const anchors = checkpointLines(unit, checkpoint, found)
+    const anchors = checkpointLines(checkpoint)
     if (anchors.length === 0) return [{ marker: marker(key, undefined) }]
     return anchors.map((anchor, line) => ({
       marker: marker(line === 0 ? key : `${key}:${line + 1}`, anchor),
@@ -3106,8 +3031,8 @@ export const checkpointsOf = (
 /**
  * The guided row a checkpoint's citations point at, for Guided content that
  * names no row's requirements (stored before rows carried them): the cited
- * obligation that is one of the rows. Publish now puts the basis first among
- * a requirement's citations and earlier packets put it last, so the first
+ * obligation that is one of the rows. Publish puts the basis first among
+ * a requirement's citations and older packets put it last, so the first
  * citation counts when it names a row, else the last that does. A guess:
  * a basis that is no row while a row is cited lands under that row, and a
  * basis the six-citation cut dropped leaves it with none.
@@ -3126,7 +3051,7 @@ const citedRow = (
 /**
  * A requirement as the assessment event holds it: Publish spaces out
  * control characters, cuts it to 300 characters and trims it (`clipText`),
- * while the Guided rows keep the requirement as Assemble wrote it.
+ * while the Guided rows keep the requirement as stored.
  */
 const asRecorded = (text: string) => {
   let out = ""
@@ -3147,9 +3072,9 @@ type GuidedRowRequirements = {
 }
 
 /**
- * Which guided row each checkpoint rests on (11.23), by its number. Records
+ * Which guided row each checkpoint rests on, by its number. Records
  * stores the link: each Guided row lists the requirements whose basis it is
- * (Dispose's `guidedBasis`), and a requirement with no row as its basis is
+ * (the harness's `guidedBasis`), and a requirement with no row as its basis is
  * implied by the change and is listed under none. A checkpoint sits under
  * the row that lists its requirement; one no row lists has no row. Where
  * two rows list the same words, the row its citations point at decides,
@@ -3184,7 +3109,7 @@ const checkpointRows = (
 }
 
 /**
- * The unit's checkpoints for Guided (11.23), each under the row its
+ * The unit's checkpoints for Guided, each under the row its
  * requirement rests on (`checkpointRows`), or left with none. State, note
  * and number pass through as Records gives them, with Records' unmet rule;
  * where it sits is its first line, as a pin that opens those lines, or
@@ -3193,7 +3118,6 @@ const checkpointRows = (
 export const guidedCheckpoints = (
   unit: Unit,
   rows: ReadonlyArray<GuidedRowRequirements>,
-  found: Map<string, Resolution>,
   sources: Sources | undefined
 ): {
   byRow: Map<string, Array<DeliveryCheckpoint>>
@@ -3203,7 +3127,7 @@ export const guidedCheckpoints = (
   const byRow = new Map<string, Array<DeliveryCheckpoint>>()
   const unattached: Array<DeliveryCheckpoint> = []
   for (const checkpoint of unit.checkpoints) {
-    const first = checkpointLines(unit, checkpoint, found).at(0)
+    const first = checkpointLines(checkpoint).at(0)
     const entry: DeliveryCheckpoint = {
       number: checkpoint.number,
       requirement: withoutLocalIds(checkpoint.requirement),
@@ -3233,7 +3157,7 @@ const linesPin = (
   const excerpt =
     contents === undefined
       ? []
-      : contents.split("\n").slice(anchor.range.start - 1, anchor.range.end)
+      : textLines(contents).slice(anchor.range.start - 1, anchor.range.end)
   return {
     kind: "source",
     label: anchor.path.split("/").at(-1) ?? anchor.path,
@@ -3242,8 +3166,6 @@ const linesPin = (
     ...(excerpt.length > 0 ? { excerpt } : {}),
   }
 }
-
-/* ── Desk ──────────────────────────────────────────────── */
 
 export const deskData = (
   context: PacketContext,
@@ -3265,7 +3187,8 @@ export const deskData = (
   for (const reference of unit.references) {
     markers[reference.id] = referenceMarker(unit, reference, titles, sources)
     const { anchor, owned } = anchorFor(unit, reference)
-    const list = anchorsByPath.get(anchor.path) ?? []
+    const path = shownPath(sources.files, anchor.path)
+    const list = anchorsByPath.get(path) ?? []
     const side = sideOf(anchor.side)
     list.push({
       markerKey: reference.id,
@@ -3276,22 +3199,23 @@ export const deskData = (
         ? { range: { start: anchor.startLine, end: anchor.endLine, side } }
         : {}),
     })
-    anchorsByPath.set(anchor.path, list)
+    anchorsByPath.set(path, list)
   }
   const found = resolutions(unit.citations)
-  for (const { marker, anchor } of checkpointsOf(unit, found)) {
+  for (const { marker, anchor } of checkpointsOf(unit)) {
     markers[marker.key] = marker
     if (!anchor) continue
-    const list = anchorsByPath.get(anchor.path) ?? []
+    const path = shownPath(sources.files, anchor.path)
+    const list = anchorsByPath.get(path) ?? []
     list.push({
       markerKey: marker.key,
       side: anchor.range.side,
       lineNumber: anchor.range.start,
       range: anchor.range,
     })
-    anchorsByPath.set(anchor.path, list)
+    anchorsByPath.set(path, list)
   }
-  const files = unitPaths(unit).flatMap((path) => {
+  const files = unitFiles(unit, sources.files).flatMap((path) => {
     const file = diffFile(
       path,
       unit,
@@ -3322,7 +3246,7 @@ export const deskData = (
   // A new-shape unit's rows are its sections as the read model holds them,
   // in its order, whatever its Briefed looks like: each claims its own
   // content, else its paragraph of a Briefed split by title. An old-shape
-  // unit's rows are its Briefed split by section, as before.
+  // unit's rows are its Briefed split by section.
   const claims = new Map(
     (bySection?.sections ?? []).map((section) => [section.id, section])
   )
@@ -3375,7 +3299,7 @@ export const deskData = (
   // What an agent suggests for each change it decided, on its row: only on
   // human-required work of several changes, where a person decides and the
   // rows are drawn. A unit no agent decided has none; a unit of one change
-  // keeps its suggestion at the unit, as before.
+  // keeps its suggestion at the unit.
   const suggested =
     lane === "human-required" && !unitFacts.noAgentDecision && rows.length > 1
       ? sectionReviewsOf(unit)
@@ -3472,7 +3396,7 @@ export const deskData = (
         ? linkedSegments(oneBriefed, found, targets)
         : leadFacts
           ? // A new-shape unit's Facts read as its Briefed would, links
-            // resolved and no local ID shown; an old-shape unit's as before.
+            // resolved and no local ID shown; an old-shape unit's as written.
             isNewShape(unit)
             ? linkedSegments(leadFacts, found, targets)
             : [{ kind: "text" as const, text: leadFacts }]
@@ -3502,8 +3426,8 @@ export const deskData = (
   // Records wrote about it (what it could not carry, withheld or cut).
   const notes = [
     linesNote(context.packet, batch, unit),
-    // A review in today's shape (`packet.published@1`) shows what it
-    // showed before: what Records could not carry onto the unit.
+    // A `packet.published@1` review shows only what Records could not carry
+    // onto the unit.
     ...(isChain(context.packet)
       ? unitGapsOf(context.packet, batch, unit.unitId)
       : carriedGapsOf(context.packet, batch, [unit.unitId])),
@@ -3563,9 +3487,9 @@ export const deskData = (
   // whichever rail group lists it.
   const group = inLane.map((other) => other.unitId)
   const attribution = attributionOf(unit, revision, agents, human, facts)
-  const notRead = notReadOf(batch, agents, facts, human)
+  const notRead = notReadOf(batch, agents, facts, headersOf(sources), human)
   // Each person's decision on an earlier version of a changed unit, as a
-  // quiet note: it closes nothing and counts for nothing (14.12).
+  // quiet note: it closes nothing and counts for nothing.
   const earlierDecisions = (human.earlier ?? []).map((work) => {
     const review = personReviewOf(
       { eventId: "", actorId: work.actorId, verdict: work.verdict },
@@ -3621,7 +3545,7 @@ export const deskData = (
     },
     railUnits: rail,
     ...(carried.length > 0 ? { carriedUnits: carried } : {}),
-    elsewhere: elsewhereOf(batch, agents, facts, human),
+    elsewhere: elsewhereOf(batch, agents, facts, headersOf(sources), human),
     ...(notRead.length > 0 ? { notReadUnits: notRead } : {}),
     batchUnits: batchUnits(batch),
     agents: EMPTY_AGENTS,
@@ -3714,9 +3638,9 @@ const sectionSayings = (unit: Unit) => {
 
 /**
  * Each decided section's own review, by key: its verdict and its words
- * ("Checked: …"), as written. Only a section with both: a
- * review written before sections had words of their own gives none, and
- * the desk shows that unit as before.
+ * ("Checked: …"), as written. Only a section with both: an older review
+ * whose sections have no words of their own gives none, and the desk shows
+ * that unit without them.
  */
 export const sectionReviewsOf = (
   unit: Unit
@@ -3744,7 +3668,7 @@ export const sectionReviewsOf = (
  * for the rest: a line led by the title of a section that has its own note
  * says that note again and is left out, so a reason is never shown twice.
  * So is a line whose reason is a section's own note word for word, whatever
- * leads it: the readers sometimes lead it with a place ("neuve-graph at
+ * leads it: the readings sometimes lead it with a place ("neuve-graph at
  * line 1: …") rather than the section's title.
  *
  * - A section's own note goes to its row when it is one of `rows` (the
@@ -3776,7 +3700,7 @@ export const undecidedNotesOf = (
   const whole: Array<string> = []
   const bySection = new Map<string, Array<string>>()
   const sayings = sectionSayings(unit)
-  // The readers write `guided.notes` beside the sections' own notes: a line
+  // The readings write `guided.notes` beside the sections' own notes: a line
   // led by the title of a section that has its own says that note again, as
   // does a line whose reason is one of those notes, whatever leads it.
   const ownTitles: Array<string> = []

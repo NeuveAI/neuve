@@ -22,7 +22,7 @@ export const loadHome = createServerFn({ method: "GET" })
 
 /**
  * "Clear" on the default list, or its undo: a POST behind the CSRF
- * middleware in src/start.ts (ID2).
+ * middleware in src/start.ts.
  */
 export const requestClear = createServerFn({ method: "POST" })
   .validator(z.strictObject({ restore: z.boolean() }))

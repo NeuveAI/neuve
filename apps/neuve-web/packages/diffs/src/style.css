@@ -1,4 +1,4 @@
-/* Modified by Neuve AI in 2026: style overlays, skeletons and ranged review rows. See NOTICE.md. */
+/* Modified by Neuve AI in 2026: style overlays, skeletons and ranged review rows; remove the code editor active-line and merge conflict rules. See NOTICE.md. */
 
 @layer base, theme, rendered, unsafe;
 
@@ -43,7 +43,6 @@
     --diffs-fg-number-override
     --diffs-fg-number-addition-override
     --diffs-fg-number-deletion-override
-    --diffs-fg-conflict-marker-override
 
     --diffs-deletion-color-override
     --diffs-addition-color-override
@@ -56,13 +55,6 @@
     --diffs-bg-addition-override
     --diffs-bg-addition-number-override
     --diffs-bg-addition-emphasis-override
-
-    --conflict-bg-current-override
-    --conflict-bg-current-number-override
-    --conflict-bg-current-header-override
-    --conflict-bg-incoming-override
-    --conflict-bg-incoming-number-override
-    --conflict-bg-incoming-header-override
 
     // Line Selection Color Overrides (for enableLineSelection)
     --diffs-selection-color-override
@@ -131,10 +123,6 @@
         color-mix(in lab, var(--diffs-fg) 65%, var(--diffs-bg)),
         color-mix(in lab, var(--diffs-fg) 65%, var(--diffs-bg))
       )
-    );
-    --diffs-fg-conflict-marker: var(
-      --diffs-fg-conflict-marker-override,
-      var(--diffs-fg-number)
     );
 
     --diffs-deletion-base: var(
@@ -339,8 +327,6 @@
   [data-column-number],
   [data-line-annotation],
   [data-no-newline],
-  [data-merge-conflict],
-  [data-merge-conflict-actions],
   [data-editor-overlay] {
     /* Pre-fill css variables for appropriate up-mixing */
     --diffs-computed-decoration-bg: var(--diffs-bg);
@@ -400,56 +386,6 @@
   [data-gutter-buffer='annotation'] {
     --diffs-annotation-bg: var(--diffs-bg-context);
     --diffs-computed-decoration-bg: var(--diffs-annotation-bg);
-    --diffs-hover-mix-target: var(--diffs-computed-editor-active-line-bg);
-  }
-
-  [data-merge-conflict-actions],
-  [data-gutter-buffer='merge-conflict-action'],
-  [data-gutter-buffer='merge-conflict-marker-base'],
-  [data-gutter-buffer='merge-conflict-marker-separator'],
-  [data-merge-conflict='marker-base'],
-  [data-merge-conflict='marker-separator'] {
-    --diffs-computed-decoration-bg: var(--diffs-bg-context);
-    --diffs-hover-mix-target: var(--diffs-computed-editor-active-line-bg);
-  }
-
-  [data-gutter-buffer='merge-conflict-marker-start'],
-  [data-merge-conflict='marker-start'] {
-    --diffs-computed-decoration-bg: light-dark(
-      color-mix(
-        in lab,
-        var(--diffs-bg) 78%,
-        var(--conflict-bg-current-header-override, var(--diffs-addition-base))
-      ),
-      color-mix(
-        in lab,
-        var(--diffs-bg) 68%,
-        var(--conflict-bg-current-header-override, var(--diffs-addition-base))
-      )
-    );
-    --diffs-hover-mix-target: var(--diffs-computed-editor-active-line-bg);
-  }
-
-  [data-gutter-buffer='merge-conflict-marker-end'],
-  [data-merge-conflict='marker-end'] {
-    --diffs-computed-decoration-bg: light-dark(
-      color-mix(
-        in lab,
-        var(--diffs-bg) 78%,
-        var(--conflict-bg-incoming-header-override, var(--diffs-modified-base))
-      ),
-      color-mix(
-        in lab,
-        var(--diffs-bg) 68%,
-        var(--conflict-bg-incoming-header-override, var(--diffs-modified-base))
-      )
-    );
-    --diffs-hover-mix-target: var(--diffs-computed-editor-active-line-bg);
-  }
-
-  [data-has-merge-conflict] [data-line-annotation],
-  [data-has-merge-conflict] [data-gutter-buffer='annotation'] {
-    --diffs-computed-decoration-bg: var(--diffs-bg);
     --diffs-hover-mix-target: var(--diffs-computed-editor-active-line-bg);
   }
 
@@ -539,69 +475,6 @@
           )
         );
       }
-
-      &[data-merge-conflict='current'] {
-        --diffs-diff-line-mix-target: var(
-          --conflict-bg-current-override,
-          var(--diffs-addition-base)
-        );
-        --diffs-hover-mix-target: var(--diffs-diff-line-mix-target);
-
-        &:where([data-gutter-buffer], [data-column-number]) {
-          color: var(
-            --diffs-fg-number-addition-override,
-            var(--diffs-addition-base)
-          );
-
-          --diffs-diff-line-mix-target: var(
-            --conflict-bg-current-number-override,
-            var(--diffs-addition-base)
-          );
-        }
-
-        --diffs-computed-diff-line-bg: light-dark(
-          color-mix(
-            in lab,
-            var(--diffs-computed-decoration-bg) var(--mix-light),
-            var(--diffs-diff-line-mix-target)
-          ),
-          color-mix(
-            in lab,
-            var(--diffs-computed-decoration-bg) var(--mix-dark),
-            var(--diffs-diff-line-mix-target)
-          )
-        );
-      }
-
-      &[data-merge-conflict='incoming'] {
-        --diffs-diff-line-mix-target: var(
-          --conflict-bg-incoming-override,
-          var(--diffs-modified-base)
-        );
-        --diffs-hover-mix-target: var(--diffs-diff-line-mix-target);
-
-        &:where([data-gutter-buffer], [data-column-number]) {
-          color: var(--diffs-modified-base);
-
-          --diffs-diff-line-mix-target: var(
-            --conflict-bg-incoming-number-override,
-            var(--diffs-modified-base)
-          );
-        }
-
-        --diffs-computed-diff-line-bg: light-dark(
-          color-mix(
-            in lab,
-            var(--diffs-computed-decoration-bg) var(--mix-light),
-            var(--diffs-diff-line-mix-target)
-          ),
-          color-mix(
-            in lab,
-            var(--diffs-computed-decoration-bg) var(--mix-dark),
-            var(--diffs-diff-line-mix-target)
-          )
-        );
-      }
     }
   }
 
@@ -612,8 +485,6 @@
   [data-column-number],
   [data-line],
   [data-line-annotation],
-  [data-merge-conflict],
-  [data-merge-conflict-actions],
   [data-no-newline],
   [data-editor-overlay] {
     --diffs-selection-mix-target: var(
@@ -626,8 +497,6 @@
     &:where(
         [data-line],
         [data-line-annotation],
-        [data-merge-conflict],
-        [data-merge-conflict-actions],
         [data-no-newline]
       )[data-selected-line] {
       --mix-selection-light: 82%;
@@ -637,7 +506,7 @@
 
     &:where(
       [data-gutter-buffer][data-selected-line],
-      [data-column-number]:is([data-selected-line], [data-editor-active-line])
+      [data-column-number][data-selected-line]
     ) {
       --mix-selection-light: 75%;
       --mix-selection-dark: 60%;
@@ -682,26 +551,12 @@
     }
   }
 
-  /* The editor's active line sits above selection, but hover remains the final
-   * line-background treatment. */
-  [data-line][data-editor-active-line],
-  [data-column-number][data-editor-active-line] {
-    --diffs-computed-editor-active-line-bg: color-mix(
-      in lab,
-      var(--diffs-computed-selected-line-bg)
-        var(--diffs-editor-active-line-source-mix, 100%),
-      var(--diffs-selection-emphasis-mix-target)
-    );
-  }
-
   @media (pointer: fine) {
     [data-line][data-hovered],
     [data-gutter-buffer][data-hovered],
     [data-column-number][data-hovered],
     [data-line-annotation][data-hovered],
     [data-no-newline][data-hovered],
-    [data-merge-conflict][data-hovered],
-    [data-merge-conflict-actions][data-hovered],
     [data-editor-overlay][data-hovered] {
       --diffs-computed-hovered-line-bg: light-dark(
         color-mix(
@@ -719,7 +574,7 @@
   }
 
   [data-gutter-buffer][data-selected-line],
-  [data-column-number]:is([data-selected-line], [data-editor-active-line]) {
+  [data-column-number][data-selected-line] {
     color: var(--diffs-selection-number-fg);
   }
 
@@ -1308,10 +1163,6 @@
     z-index: 2;
   }
 
-  [data-merge-conflict-actions] {
-    z-index: 2;
-  }
-
   [data-separator='custom'] {
     display: grid;
     grid-template-columns: subgrid;
@@ -1494,84 +1345,6 @@
     background-color: var(--diffs-bg-deletion-emphasis);
   }
 
-  [data-merge-conflict='marker-start'],
-  [data-merge-conflict='marker-base'],
-  [data-merge-conflict='marker-separator'],
-  [data-merge-conflict='marker-end'] {
-    padding-left: 1ch;
-    color: var(--diffs-fg);
-  }
-
-  [data-merge-conflict='marker-start'],
-  [data-merge-conflict='marker-end'] {
-    display: flex;
-    align-items: center;
-
-    &::after {
-      color: var(--diffs-fg-conflict-marker);
-      font-style: normal;
-      font-size: 0.75rem;
-      line-height: 1.25rem;
-      padding-left: 1ch;
-      font-family: var(
-        --diffs-header-font-family,
-        var(--diffs-header-font-fallback)
-      );
-    }
-  }
-
-  [data-merge-conflict='marker-start']::after {
-    content: '(Current Change)';
-  }
-
-  [data-merge-conflict='marker-end']::after {
-    content: '(Incoming Change)';
-  }
-
-  [data-merge-conflict-actions-content] {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding-inline: 0.5rem;
-    min-height: 1.75rem;
-    font-family: var(
-      --diffs-header-font-family,
-      var(--diffs-header-font-fallback)
-    );
-    font-size: 0.75rem;
-    line-height: 1.2;
-    color: var(--diffs-fg);
-  }
-
-  [data-merge-conflict-action] {
-    appearance: none;
-    border: 0;
-    background: transparent;
-    color: var(--diffs-fg-number);
-    font: inherit;
-    font-style: normal;
-    cursor: pointer;
-    padding: 0;
-  }
-
-  [data-merge-conflict-action]:hover {
-    color: var(--diffs-fg);
-  }
-
-  [data-merge-conflict-action='current']:hover {
-    color: var(--diffs-addition-base);
-  }
-
-  [data-merge-conflict-action='incoming']:hover {
-    color: var(--diffs-modified-base);
-  }
-
-  [data-merge-conflict-action-separator] {
-    color: var(--diffs-fg-number);
-    opacity: 0.6;
-    user-select: none;
-  }
-
   /* Default Header Styles */
   /* --------------------- */
   [data-diffs-header='default'] {
@@ -1676,12 +1449,6 @@
   /* Sticky positioning has a composite costs, so we should _only_ pay it if we
    * need to */
   [data-overflow='scroll'] [data-annotation-content] {
-    position: sticky;
-    width: var(--diffs-column-content-width, auto);
-    left: var(--diffs-column-number-width, 0);
-  }
-
-  [data-overflow='scroll'] [data-merge-conflict-actions-content] {
     position: sticky;
     width: var(--diffs-column-content-width, auto);
     left: var(--diffs-column-number-width, 0);
@@ -2123,7 +1890,7 @@
       var(--diffs-overlay-expanded-ring, var(--diffs-modified-base));
   }
 
-  /* Keyboard access to hunk expansion (upstream buttons were pointer-only). */
+  /* Keyboard access to hunk expansion (upstream's buttons are pointer-only). */
   [data-expand-button]:focus-visible {
     outline: 2px solid var(--diffs-focus-ring, var(--diffs-modified-base));
     outline-offset: -2px;

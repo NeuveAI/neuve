@@ -542,7 +542,7 @@ test("the actual stub hold records its phase name", async () => {
   }
 });
 
-// Why (readers round 14): the test hold is a first run's timing seam only. A follow-on's request
+// The test hold is a first run's timing seam only. A follow-on's request
 // copies its request's payload, hold included, so the run's configuration drops the hold past
 // generation 0 (`runConfig`): a held first run is cut at its cut-off, and its follow-on, under the
 // same keys, runs the same step unheld and completes.
@@ -605,7 +605,7 @@ test("a held first run is cut at its cut-off; its follow-on runs the step unheld
   expect(runConfig(plain, 3)).toBe(plain);
 });
 
-// Why: per-step retry limits must stop the native tool round and the final-generation policy
+// Per-step retry limits must stop the native tool round and the final-generation policy
 // at the same boundary. A smaller retry setting must survive the shared agent type erasure.
 test("a step can disable invalid-submission retries", async () => {
   const run = await world("zero-retries");
@@ -669,7 +669,8 @@ test("one retry also bounds invalid final-generation answers", async () => {
   }
 });
 
-// Why: pi otherwise continues tool calls inside its generation without returning to the step.
+// Without a deadline check between tool turns, pi would continue tool calls inside its generation
+// without returning to the step.
 test("a deadline reached between tool turns enters the final generation with timeout", async () => {
   const run = await world("step-deadline", 11);
   run.script.push(() =>
@@ -694,7 +695,7 @@ test("a deadline reached between tool turns enters the final generation with tim
   }
 });
 
-// Why: interrupted outputs have an envelope, while code stages store their value directly.
+// Interrupted outputs have an envelope, while code stages store their value directly.
 test("outputOf reads computed, reused and interrupted outputs and ignores missing work", async () => {
   const run = await world("output-of");
   try {
@@ -740,7 +741,7 @@ test("outputOf reads computed, reused and interrupted outputs and ignores missin
   }
 });
 
-// Why: old frozen requests must still parse after the task graph changes its stage registry.
+// Old frozen requests must still parse after the task graph changes its stage registry.
 test("old optional turn-limit keys decode while the new stages use their defaults", () => {
   const current = defaultConfig();
   expect(current.budgets.turnLimits).toEqual({
@@ -770,7 +771,7 @@ test("old optional turn-limit keys decode while the new stages use their default
   ]).toEqual([1, 1, 1]);
 });
 
-// Why: the front task's durable children must get their own contract deadlines automatically.
+// The front task's durable children must get their own contract deadlines automatically.
 test("frame and map step inputs freeze their deadline when created", () => {
   const before = Date.now();
   const frame = stepInput("frame", {}, before + 550_000);
@@ -787,7 +788,7 @@ test("frame and map step inputs freeze their deadline when created", () => {
   expect(stepInput("frame", {}, before + 550_000, 44).deadline).toBe(44);
 });
 
-// Why: a crash after emitting a duration but before the terminal commit replays finalization.
+// A crash after emitting a duration but before the terminal commit replays finalization.
 test("replayed agent finalization writes its stage span only once", async () => {
   const run = await world("replay-finalize");
   run.policy.replayFinalize = true;
@@ -863,7 +864,7 @@ test("stored scope-change params prepare with additive keys and still require kn
   }
 });
 
-// Reason: a step's requests follow its effort only if the agent step task hands that effort to the
+// A step's requests follow its effort only if the agent step task hands that effort to the
 // conversation's route binding, from the step's own `effort` or from its kind in `route.stepEffort`.
 test("the agent step binds its conversation at the step's own effort, else its kind's", async () => {
   const boundAt = async (

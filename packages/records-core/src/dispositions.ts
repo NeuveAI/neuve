@@ -28,7 +28,7 @@ export const liveDisposition = (alias: string, before?: string) => {
   const bound = before === undefined ? "" : ` AND e.seq < ${before}`;
   return `NOT EXISTS (SELECT 1 FROM projection_supersessions s CROSS JOIN events e ON e.id = s.by_event_id
     WHERE s.target_id = ${alias}.event_id AND e.actor_id = ${alias}.actor_id
-    AND e.kind IN ('disposition.recorded@1', 'disposition.recorded@2', 'disposition.retracted@1')${bound})
+    AND e.kind IN ('disposition.recorded@2', 'disposition.retracted@1')${bound})
     AND NOT EXISTS (SELECT 1 FROM event_units u CROSS JOIN events e ON e.seq = u.event_seq
       WHERE u.unit_id = ${alias}.unit_id AND e.kind = 'disposition.carried@1' AND e.actor_id = ${alias}.actor_id
       AND json_extract(e.envelope, '$.causation.supersedes') = ${alias}.event_id${bound})`;
@@ -186,11 +186,10 @@ export interface JudgedDisposition extends DispositionView {
 }
 
 /**
- * What a unit's current lane needs before its dispositions are in (4.11, 4.13): nothing on static
- * automation, a disposition by any reviewer on agentic and human-suggested work, a human's on
- * human-required work. A recorded unit the review never assessed reads as human-suggested (4.4,
- * 10.42, 10.100), so it needs a disposition too; `an-assessment` is left only for a unit Records
- * holds no record of.
+ * What a unit's current lane needs before its dispositions are in: nothing on static automation, a
+ * disposition by any reviewer on agentic and human-suggested work, a human's on human-required
+ * work. A recorded unit the review never assessed reads as human-suggested, so it needs a
+ * disposition too; `an-assessment` is left only for a unit Records holds no record of.
  */
 export type Needs =
   "no-disposition" | "a-disposition" | "a-human-disposition" | "an-assessment";
@@ -198,7 +197,7 @@ export type Needs =
 export interface UnitJudgement {
   readonly unitId: string;
   readonly cycleId: string | null;
-  /** The current lane: human-suggested for a recorded unit the review never assessed (10.100). */
+  /** The current lane: human-suggested for a recorded unit the review never assessed. */
   readonly lane: Lane | null;
   readonly assessmentEventId: string | null;
   /** Whether Records holds an assessment for the unit; when it does not, the lane is read, not assessed. */
@@ -211,15 +210,15 @@ export interface UnitJudgement {
   /**
    * Current dispositions that do not close the unit under its current lane and reach its human
    * reviewer as context: on human-required work, every disposition not given by a human, including
-   * approvals given before the unit was assessed or reassessed. They stay in the log as history;
-   * there is no separate "no longer counts" state (4.13). On a unit Records holds no record of,
+   * approvals given before the unit was assessed or reassessed. They stay in the log;
+   * there is no separate "no longer counts" state. On a unit Records holds no record of,
    * every disposition. On a recorded unit never assessed, none: it reads as human-suggested and the
-   * agent's disposition applies (10.100 narrows 4.13 there).
+   * agent's disposition applies.
    */
   readonly context: ReadonlyArray<JudgedDisposition>;
   /**
    * The disposition whose verdict stands, among those that close the unit: a person's current
-   * disposition overrides an agent's (vocabulary: Decision dock, Agree; M5 RD6), and the newest
+   * disposition overrides an agent's (vocabulary: Decision dock, Agree), and the newest
    * stands among several of the same kind. Null while nothing closes the unit by a disposition.
    */
   readonly standing: JudgedDisposition | null;
@@ -233,7 +232,7 @@ const LANE_NEEDS: Record<Lane, Needs> = {
 };
 
 /**
- * Judges a unit's current dispositions against its current lane (4.13). Pure, so the rule reads in
+ * Judges a unit's current dispositions against its current lane. Pure, so the rule reads in
  * one place: earlier dispositions are never rewritten, only read differently when the lane changes.
  */
 export const judgeDispositions = (
@@ -248,7 +247,6 @@ export const judgeDispositions = (
   dispositions: ReadonlyArray<JudgedDisposition>,
 ): UnitJudgement => {
   const { recorded = true, ...identity } = unit;
-  // 4.4, 10.42, 10.100: a recorded unit the review never assessed reads as human-suggested.
   const lane = unit.lane ?? (recorded ? ("human-suggested" as const) : null);
   const needs = lane === null ? "an-assessment" : LANE_NEEDS[lane];
   const counts = (disposition: JudgedDisposition) => {
@@ -288,7 +286,7 @@ export const judgeDispositions = (
 };
 
 /**
- * Whether a unit's needed dispositions are in under its current lane assessment (4.11, 4.13), with
+ * Whether a unit's needed dispositions are in under its current lane assessment, with
  * the dispositions that close it and those that reach the human reviewer as context. Only current
  * dispositions count: a retracted one or one its author replaced is history. Read-side only: the
  * append-time rule (only a registered human approves a unit that is human-required when the approval

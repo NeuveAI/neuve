@@ -1,4 +1,5 @@
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import type { AuthorityCloseFailure } from "./pi/capture/authority-close.ts";
 import { readLegacyReceiptCapture } from "./pi/capture/export.ts";
 import { readRawManifest } from "./pi/capture/raw.ts";
@@ -7,11 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { PrivateInspection } from "./pi/capture/private-inspection.ts";
-import {
-  credentialGuards,
-  openManagedCredentialInspection,
-  privateInspectionDirectory,
-} from "./pi/capture/safety.ts";
+import { privateInspectionDirectory } from "./pi/capture/safety.ts";
 import {
   BACKGROUND_CONTEXT,
   withAbortSignal,
@@ -49,8 +46,8 @@ import {
 import { captureFileLimit, DEFAULT_LIMITS } from "./pi/capture/types.ts";
 
 /**
- * A run's folder, `.git/neuve/runs/<run-id>/` (10.14, proposal §1): beside Records' local state and
- * outside the working tree, invisible to agents, whose tools read only git objects (2.16). It holds
+ * A run's folder, `.git/neuve/runs/<run-id>/`: beside Records' local state and
+ * outside the working tree, invisible to agents, whose tools read only git objects. It holds
  * pi's database (`pi.sqlite` with its sidecars) and the capture journal (`capture/`). The whole
  * folder is deleted when the run ends and when
  * its job fails for the last time, after its pi state is captured (record 0004), and when it is
@@ -305,8 +302,6 @@ export const exportOnClose =
         input.mode,
       );
     });
-
-export type ExportOnClose = ReturnType<typeof exportOnClose>;
 
 /**
  * Captures a closed run's pi state into a restricted raw capture (record 0004): pi's database,

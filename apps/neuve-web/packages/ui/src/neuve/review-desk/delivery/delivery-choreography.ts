@@ -2,7 +2,7 @@
  * ANIMATION STORYBOARD — Review delivery (the phased choreography)
  *
  * The desk's and the settings preview's motion between delivery stops,
- * matching the canvas (DialTitle.dc.html, r16b). The "Jigs / Delivery
+ * matching the canvas (DialTitle.dc.html). The "Jigs / Delivery
  * choreography" story tunes these values live on the real desk.
  *
  * One height movement per change. Layers never animate their own size: a
@@ -111,7 +111,7 @@ export const MORPH_CURVES = {
 
 /**
  * How opaque the last leaving block may still be when the morph starts
- * (canvas r16b: at most 30%): the SHARE token.
+ * (at most 30%): the SHARE token.
  */
 export const MORPH_START_OPACITY = SHARE.morphStartOpacity
 
@@ -119,7 +119,7 @@ export const MORPH_START_OPACITY = SHARE.morphStartOpacity
  * Ms the morph starts before the last leaving block is out, derived from the
  * exit fade's curve: emphasized accelerate over `exit` ms reaches
  * MORPH_START_OPACITY at 91% of its duration, so 13ms before its end over
- * TIMING.hint (canvas r16b).
+ * TIMING.hint.
  */
 export function morphOverlap(exit: number, opacity = MORPH_START_OPACITY) {
   const [x1, y1, x2, y2] = EASE.emphasizedAccelerate
@@ -135,7 +135,7 @@ export function morphOverlap(exit: number, opacity = MORPH_START_OPACITY) {
 export const MORPH_OVERLAP = morphOverlap(TIMING.hint)
 
 /**
- * The canvas defaults (DialTitle.dc.html phDefaults, r16b): the morph on
+ * The canvas defaults (DialTitle.dc.html phDefaults): the morph on
  * EASE.standard over TIMING.card, arriving blocks from 75% of it, one step of
  * TIMING.deliveryChildStagger / 2 (27.5ms, the canvas's fallback for its
  * proposed --nv-dur-stagger-tight), a 2px rise (OFFSET.hint), exits fade only.
@@ -166,8 +166,6 @@ export const DeliveryChoreographyAtomProvider = ChoreographyAtomContext.Provider
 export function usePhased(): PhasedParams {
   return useAtomValueRawSync(React.useContext(ChoreographyAtomContext))
 }
-
-/* ─── The leave timeline (ms from the change) ─────────────────────────── */
 
 /** One block's exit: the content duration, never longer than the exit token. */
 export function blockExit(params: PhasedParams) {

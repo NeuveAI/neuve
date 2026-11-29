@@ -1,5 +1,5 @@
 /**
- * Briefing paragraphs (round 5): in the "paragraphs" layout phrases and
+ * Briefing paragraphs: in the "paragraphs" layout phrases and
  * chips stay inside their paragraph, so a linked sentence is one sentence.
  */
 import { describe, expect, test } from "bun:test"

@@ -69,10 +69,11 @@ import {
  * an interrupted install left (`install.pending.json`) names its bytes. Every install holds
  * `install-lock.sqlite`, a lock the system releases when its process ends, however it ends.
  *
- * Installing is its own mode (12.24): nothing else writes the shared copy under `~/.local`. An
+ * Installing is its own mode: nothing else writes the shared copy under `~/.local`. An
  * install there runs every guard in `planInstall` and refuses unless all pass: not in check mode,
  * a clean tree on an integration branch, an installed copy built from a strict ancestor of HEAD (or
- * none yet), and a passing `bun run check` on this exact commit. `--dry-run` prints that plan and
+ * none yet), and passing static checks (`bun run check`; tests run in CI) on this exact commit.
+ * `--dry-run` prints that plan and
  * writes nothing. `--prefix` or `NEUVE_INSTALL_PREFIX` names a scratch prefix, which skips the branch,
  * ancestry and receipt guards so a lane can install a private copy; the shared prefix never does.
  */
@@ -367,7 +368,7 @@ const WORKSPACE_RECORDS: InstalledRecords = {
 
 /**
  * Refuses to replace a copy whose manifest records a higher Records schema or writer than the build
- * being installed (8.19): that copy is a newer build's, and the stores it upgraded need it. There is
+ * being installed: that copy is a newer build's, and the stores it upgraded need it. There is
  * no override.
  */
 export const refuseDowngrade = (
@@ -755,7 +756,7 @@ export const planInstall = async (
       typeof receipt !== "string",
       typeof receipt === "string"
         ? receipt
-        : `\`bun run check\` passed on ${receipt.commit.slice(0, 10)} at ${receipt.at}`,
+        : `\`bun run check\` static checks passed on ${receipt.commit.slice(0, 10)} at ${receipt.at}; tests run in CI`,
     );
   }
   const graph = join(input.workspaceRoot, "apps/neuve-graph/entire-graph");

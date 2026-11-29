@@ -29,6 +29,7 @@ const config = z
     executions: z.string(),
     mode: z.enum(["compute", "clone", "recover", "prepare"]).default("compute"),
     failed: z.boolean().default(false),
+    defect: z.boolean().default(false),
     pause: z.boolean().default(true),
     inside: z.boolean().default(false),
     keyedPool: z.boolean().default(false),
@@ -40,6 +41,7 @@ const config = z
   .parse(JSON.parse(process.env.NEUVE_SHARED_TEST ?? "{}"));
 const emit = (event: string, fields: object = {}) =>
   console.info(JSON.stringify({ event, ...fields }));
+process.on("unhandledRejection", () => emit("unhandled"));
 const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
 const gate = (name: string) => {
   let held = gates.get(name);
@@ -173,6 +175,7 @@ const program = Effect.gen(function* () {
       appendFileSync(config.executions, "run\n");
       emit("run");
       if (config.pause) yield* Effect.promise(() => gate("run"));
+      if (config.defect) return yield* Effect.die(new Error("fixture defect"));
       if (config.failed)
         return yield* Effect.fail({
           _tag: "FixtureFailed",

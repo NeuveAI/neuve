@@ -71,7 +71,7 @@ const refusal =
     );
 
 describe("the Anthropic route's free count", () => {
-  test("sends the incumbent payload to count_tokens with the route's key alone, and keeps the call as artifacts, not model events", async () => {
+  test("sends the request's payload to count_tokens with the route's key alone, and keeps the call as artifacts, not model events", async () => {
     process.env[VARIABLE] = KEY;
     const captured: Array<CaptureEvent> = [];
     endpoint.respond(() =>

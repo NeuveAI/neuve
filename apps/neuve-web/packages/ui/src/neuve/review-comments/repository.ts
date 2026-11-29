@@ -12,10 +12,10 @@ import type {
  * Where inline review comments live.
  *
  * The interface is a set of jotai atoms so components read and write records
- * the same way regardless of the backing store. Today's implementations are
- * local (browser storage, or memory for stories and tests). A BFF-backed
- * implementation can provide the same atoms on top of server state (for
- * example jotai-tanstack-query) without touching the Review desk.
+ * the same way regardless of the backing store. The implementations here are
+ * local: browser storage, or memory. The live desk uses a memory one that it
+ * fills from the records the route loads; the BFF's commands write each
+ * comment to Records.
  */
 export interface ReviewCommentRepository {
   /** Every record this store knows about, oldest first. */
@@ -89,7 +89,7 @@ function repositoryOver(
 }
 
 /**
- * Stored records, validated one by one: a record that no longer matches the
+ * Stored records, validated one by one: a record that does not match the
  * schema is dropped (and reported) without taking the valid ones with it, so
  * the next save never writes over them.
  */
@@ -106,13 +106,10 @@ export function validStoredRecords(value: unknown, fallback: Records): Records {
 /**
  * Browser-local repository backed by `atomWithStorage` (localStorage).
  * Stored data is validated on read, record by record; anything that does
- * not match the record schema is ignored rather than trusted. `seed` is
- * what a key that was never written holds (the /mock sample comments); a
- * list the reader emptied stays empty.
+ * not match the record schema is ignored rather than trusted.
  */
 export function createLocalReviewCommentRepository(
-  key: string = REVIEW_COMMENTS_STORAGE_KEY,
-  seed: Records = []
+  key: string = REVIEW_COMMENTS_STORAGE_KEY
 ): ReviewCommentRepository {
   // Default JSON storage: localStorage when it exists (never on the server).
   const json = createJSONStorage<Records>()
@@ -125,9 +122,9 @@ export function createLocalReviewCommentRepository(
       )
     },
   }
-  // getOnInit stays false: server render and first client render agree (the
-  // seed), then the stored records arrive when the atom mounts.
-  const storeAtom = atomWithStorage<Records>(key, seed, storage)
+  // getOnInit stays false: server render and first client render agree (no
+  // records), then the stored records arrive when the atom mounts.
+  const storeAtom = atomWithStorage<Records>(key, [], storage)
   return repositoryOver(
     atom(
       (get) => get(storeAtom),

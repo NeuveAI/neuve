@@ -1,8 +1,9 @@
-// Why (10.109, the merged briefing of 25 October): the desk shows a joined unit's changes as rows,
-// each with its own claim. Assemble writes the briefing as a lead, then a paragraph per section that
-// opens with its title; the projection splits it only when every paragraph matches the packet's
-// sections in order, since a wrong split would give a change another change's claim. Any other shape
-// (a unit assembled before sections, an edited briefing, a title that does not match) stays whole.
+// Why: the desk shows a joined unit's changes as rows,
+// each with its own claim. An older packet's joined unit briefing is a lead, then a paragraph per
+// section that opens with its title; the projection splits it only when every paragraph matches the
+// packet's sections in order, since a wrong split would give a change another change's claim. Any
+// other shape (a unit assembled before sections, an edited briefing, a title that does not match)
+// stays whole.
 import { describe, expect, test } from "bun:test"
 
 import { briefingBySection, joinedBriefing } from "./projection"
@@ -130,7 +131,7 @@ describe("joinedBriefing", () => {
     ]
     const joined = joinedBriefing(text, kept)
     expect(joined?.lead).toBe("The holder creates processes on demand.")
-    // A change without Briefed reads its Facts, as Assemble writes the unit's.
+    // A change without Briefed reads its Facts, as the unit's briefing does.
     expect(joined?.sections.map((section) => section.claim)).toEqual([
       "Own claim one.",
       "Facts of nothing.",

@@ -16,6 +16,6 @@ export function confirmClose(base: string, pid: number): void {
 }
 
 // The filing bound reads no journal or database, so an observation failure cannot skip shutdown.
-export const workerCloseTimeout = (_base?: string): number => runtimeHooks().worker?.close
+export const workerCloseTimeout = (): number => runtimeHooks().worker?.close
   ? Math.max(runtimeHooks().workerCloseTimeoutMs ?? 10_000, FILING_TIMEOUT_MS + FILING_DRAIN_MS)
   : runtimeHooks().workerCloseTimeoutMs ?? 10_000;

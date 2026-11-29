@@ -45,7 +45,7 @@ export type AgentRouteBinding = {
    */
   readonly effort?: RouteEffort;
   readonly mode: AgentRouteMode;
-  /** A section reading's scheduling advice (NEU-148); absent for every other conversation. */
+  /** A section reading's scheduling advice; absent for every other conversation. */
   readonly reading?: AgentReading;
 };
 

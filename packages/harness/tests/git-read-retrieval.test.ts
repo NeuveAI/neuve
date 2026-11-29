@@ -15,11 +15,6 @@ import {
   fakeExecutable,
   removeRoots,
 } from "../../graph-client/tests/graph-client-support.ts";
-import {
-  frozenResults,
-  frozenRetriever,
-  type FrozenRow,
-} from "../src/frozen.ts";
 import { graphRetriever } from "../src/graph-search.ts";
 import { GitReadSession } from "@neuve/graph-client/git-read-session";
 import {
@@ -28,7 +23,6 @@ import {
 } from "../src/git-read-snapshot.ts";
 import { describeHunks, type HunkRecord } from "../src/hunks.ts";
 import { diffTrees, parseDiff } from "../src/git-objects.ts";
-import { DEFAULT_RETRIEVER, bm25Retriever } from "../src/retriever.ts";
 import { graphConfigFor } from "../src/search-config.ts";
 import { INDEX_BOUNDS, treeIndex } from "../src/search-index.ts";
 
@@ -79,84 +73,6 @@ const fixture = () => {
   );
   return { root, command, commit, tree, oid, removeBlob, layer };
 };
-
-// Why: a listed object unavailable without lazy fetching must disclose unreadable text, including fallback leads.
-test("frozen retrieval distinguishes unreadable text from paths absent from the base", async () => {
-  const f = fixture();
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const { index } = yield* treeIndex(
-        f.root,
-        f.tree,
-        captureOutlineSource(),
-      );
-      f.removeBlob();
-      const hunk = (yield* describeHunks(
-        f.root,
-        parseDiff(
-          `diff --git a/other.custom b/other.custom\nindex ${f.command("rev-parse", "HEAD:other.custom")}..${f.command("rev-parse", "HEAD:other.custom")} 100644\n--- a/other.custom\n+++ b/other.custom\n@@ -1 +1 @@\n-other text\n+other text\n`,
-        ),
-        captureOutlineSource(),
-      ))[0];
-      if (hunk === undefined || hunk.query === null)
-        throw new Error("Missing test hunk");
-      const row: FrozenRow = {
-        caseId: `fixture:${f.commit}..${f.commit}`,
-        path: hunk.path,
-        diffText: hunk.text,
-        regions: [["source.custom", 1, 2, null, "code", 1, 1]],
-      };
-      const config = {
-        id: "frozen",
-        candidate: "fixture",
-        sha256: "a".repeat(64),
-        fallback: DEFAULT_RETRIEVER,
-      } as const;
-      const leads = (regions: FrozenRow["regions"]) =>
-        frozenRetriever(
-          f.root,
-          index,
-          config,
-          [{ ...row, regions }],
-          bm25Retriever(f.root, index),
-          5,
-          { mergeBase: f.commit, headOid: f.commit },
-          [hunk],
-        ).leadsFor?.(hunk) ?? Effect.die("Missing leadsFor");
-      yield* withGitReadSnapshot(
-        f.root,
-        INDEX_BOUNDS.maxFileBytes,
-      )(
-        Effect.gen(function* () {
-          expect(
-            yield* frozenResults(
-              f.root,
-              index,
-              row,
-              "fixture",
-              hunk.query?.sha256 ?? "",
-              5,
-            ),
-          ).toMatchObject({ results: [], skipped: 1, unreadable: 1 });
-          expect(yield* leads(row.regions)).toEqual({
-            note: "1 region(s) of fixture's row are in the base tree, but their text could not be read and they were skipped; these are bm25's leads",
-          });
-          const mixed = yield* leads([
-            ...row.regions,
-            ["absent.custom", 1, 1, null, "code", 1, 1],
-            ["other.custom", 1, 1, null, "code", 1, 1],
-          ]);
-          expect(mixed?.results?.map((result) => result.identity.path)).toEqual(
-            ["other.custom"],
-          );
-          expect(mixed?.note).toBe(
-            "1 region(s) of fixture's row were not in the base tree and were skipped; 1 region(s) of fixture's row are in the base tree, but their text could not be read and they were skipped",
-          );
-        }),
-      );
-    }).pipe(Effect.provide(f.layer)),
-  );
-});
 
 // Why: a successful Graph answer can name a listed blob the snapshot cannot read, without claiming that path is absent.
 test("Graph retrieval discloses a listed blob whose text is unavailable", async () => {
@@ -370,7 +286,7 @@ test("describeHunks keeps the captured hunk and query data when a shared symlink
   }
 }, 30000);
 
-// Main at 95e5710e captured this exact blob fixture; Graph replaces only the parser capability and language labels.
+// A captured blob fixture; Graph replaces only the parser capability and language labels.
 const MAIN_STRADDLING_HUNKS: ReadonlyArray<HunkRecord> = [
   {
     path: "aaa.txt",

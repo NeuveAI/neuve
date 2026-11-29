@@ -1,4 +1,5 @@
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { xdgPath } from "@neuve/records-core/xdg-path";
 import { OPENAI_BASE_URL } from "./provider-urls.ts";
@@ -25,7 +26,7 @@ import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 /**
- * The Neuve sign-in for the OpenAI route (10.85): OpenAI's official "Sign in with ChatGPT" for
+ * The Neuve sign-in for the OpenAI route: OpenAI's official "Sign in with ChatGPT" for
  * local open-source tools, so the run spends the owner's ChatGPT plan through
  * `https://api.openai.com/v1`. The protocol follows OpenAI's documentation
  * (developers.openai.com/siwc/token-sharing-open-source/sign-in and /profiles-and-sessions):
@@ -46,7 +47,7 @@ import { z } from "zod";
  * environment of a session whose program has answered as Codex. Errors name OAuth error codes
  * and HTTP statuses, never token text, and `status` reports the account and expiry only.
  *
- * Cloud machines (10.129) share one sign-in through a single refresher. Refresh tokens rotate and
+ * Cloud machines share one sign-in through a single refresher. Refresh tokens rotate and
  * this module's lock serialises refreshes only within one filesystem, so machines that each held the
  * sign-in would spend one another's refresh token. Instead one process owns the sign-in folder and
  * runs every refresh (`neuve auth lease openai` prints it a usable access token), and each review
@@ -139,7 +140,7 @@ export const signInFileFix = (error: unknown): string | undefined =>
     ? error.message
     : undefined;
 
-/** Names the sign-in's folder itself, such as one on a cloud machine's mounted volume (10.129). */
+/** Names the sign-in's folder itself, such as one on a cloud machine's mounted volume. */
 export const AUTH_DIRECTORY_VARIABLE = "NEUVE_OPENAI_AUTH_DIR";
 
 /**
@@ -1194,8 +1195,6 @@ export const signInProblem = (options: AuthOptions = {}) => {
 /** Whether a sign-in with plan usage is on file, or a token command can be run (`signInProblem`). */
 export const signedIn = (options: AuthOptions = {}) =>
   signInProblem(options) === undefined;
-
-// Leases (10.129)
 
 /** Names the program a machine with no sign-in runs for an access token. */
 export const TOKEN_COMMAND_VARIABLE = "NEUVE_OPENAI_TOKEN_COMMAND";

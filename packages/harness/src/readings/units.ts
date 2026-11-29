@@ -12,7 +12,7 @@ import {
 /**
  * Units from decided sections, their verdicts and dispositions, and the order a unit's comments are
  * shown in. Within one batch, a file's settled sections that share an applied lane are one unit,
- * always (round 32, the owner's ruling): a file splits into units only across lanes, never between
+ * always: a file splits into units only across lanes, never between
  * its decided and its undecided sections. Nothing is folded, since each section already carries its
  * own lane. A unit with an undecided section has no verdict; its Guided stop says each section's
  * own (`guidedOf`).

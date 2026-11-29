@@ -11,12 +11,6 @@ export const PlanningDoc = defineDoc<{ chats: Record<string, PlanningState> }>({
 	scope: "session",
 	initial: () => ({ chats: {} }),
 });
-export const emptyPlanningState = (): PlanningState => ({ selection: null, review: null });
-export const unavailablePlanning = (): PlanningResult => ({
-	kind: "failure",
-	reason: "unavailable",
-	message: "Linear planning is not connected on this host.",
-});
 
 export function planning(execute: Planning): Extension {
 	const connection = Type.String({ minLength: 1, maxLength: 256 });

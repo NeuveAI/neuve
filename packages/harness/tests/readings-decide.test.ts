@@ -1,19 +1,14 @@
-// Why: one section's decision is pure code over recorded values, and three things must hold.
-// 1. Every row of the outcome table gives its lane, undecided cause and disposition: no outcome may
-//    be undefined, and a failure of any kind must end with a person, never with an approval.
-// 3. `recordedLane` over a stored entry returns the entry's lane, including where code added a gap
-//    and where the section is undecided with and without an assessment: the lanes eval recomputes
-//    stored lanes and refuses a run that differs.
-// 8. A reading not judged or refused never produces an approval on any lane, and a refused section
-//    is not settled: the owner's ruling on quota and failure.
+// One section's decision is pure code over recorded values. Every row of the outcome table gives
+// its lane, undecided cause and disposition: no outcome may be undefined, and a failure of any kind
+// ends with a person, never with an approval. `recordedLane` over a stored entry and the section's
+// added lines returns the entry's lane, including where code added a gap and where the section is
+// undecided with and without an assessment, so a stored lane can be recomputed from what was
+// stored. A reading not judged or refused never produces an approval on any lane, and a refused
+// section is not settled.
 import { expect, test } from "bun:test";
 import { applyLane } from "../src/disposition.ts";
 import { floorsOf, recordedLane, type Move } from "../src/lane-rule.ts";
-import {
-  decideSection,
-  OUTCOMES,
-  type DecideInput,
-} from "../src/readings/decide.ts";
+import { decideSection, type DecideInput } from "../src/readings/decide.ts";
 import {
   EvidenceOutcome,
   HeadGateStatus,
@@ -21,7 +16,7 @@ import {
   relationsGapCause,
 } from "../src/readings/evidence.ts";
 import { batchSettled, composeUnits } from "../src/readings/units.ts";
-import { inputFor, LANES } from "./fixtures/readings.ts";
+import { inputFor, LANES, OUTCOMES } from "./fixtures/readings.ts";
 
 test("every row of the outcome table gives its lane, undecided cause and disposition", () => {
   expect(OUTCOMES.length).toBeGreaterThan(15);
@@ -80,7 +75,7 @@ test("recordedLane over a stored entry gives the entry's lane", () => {
     // Decided, in each lane.
     ...LANES.map((lane) => inputFor({ lane })),
     // Code added the relation gap: a low, easy section goes to human-suggested.
-    inputFor({ lane: "static-automation", relations: false }),
+    inputFor({ lane: "static-automation", declared: null }),
     // Code added the structure gap.
     inputFor({ lane: "agentic", boundaries: "fallback" }),
     // The removal floor raised it.
@@ -89,7 +84,7 @@ test("recordedLane over a stored entry gives the entry's lane", () => {
     inputFor({ lane: "agentic", review: "unsure" }),
     // Undecided without one.
     inputFor({ assess: "failed" }),
-    // An excluded file: no assessment, not undecided, today's lane for such a file.
+    // An excluded file: no assessment, not undecided, the lane for such a file (human-suggested).
     inputFor({ excluded: "lockfile" }),
   ];
   const applied: Array<string> = [];
@@ -136,7 +131,7 @@ test("recordedLane over a stored entry gives the entry's lane", () => {
   });
   expect(excluded.entry.undecided).toBeUndefined();
   const gapped = decideSection(
-    inputFor({ lane: "static-automation", relations: false }),
+    inputFor({ lane: "static-automation", declared: null }),
   );
   if (!gapped.settled) throw new Error("expected a settled section");
   expect(gapped.entry.assess?.gaps.map((gap) => gap.kind)).toEqual([
@@ -190,10 +185,9 @@ test("a reading not judged or refused never yields an approval, and a refused se
           }
 });
 
-// Reason (round 23): under the hold every code section keeps the relations gap, so its words must
-// say what the read found. The owner's batch told 27 sections whose callers were read that they were
-// "not available". Each state of a decision that read the head has its own words; only a head the
-// decision did not find stored (or no decision) is "not available", which is then true.
+// Under the hold every code section keeps the relations gap, so its words say what the read found.
+// Each state of a decision that read the head has its own words; only a head the decision did not
+// find stored (or no decision) is "not available", which is then true.
 test("the relations gap names what the read found: each state its own words, a read decision never 'not available', and a head not stored still 'not available'", () => {
   const NOT_AVAILABLE =
     "The callers and tests of this code were not available, so how it is used could not be checked.";
@@ -203,7 +197,7 @@ test("the relations gap names what the read found: each state its own words, a r
     state: RelationsShown,
     file?: { readonly gitlink: boolean },
   ) => {
-    const input = inputFor({ relations: false });
+    const input = inputFor({ declared: null });
     const out = decideSection({
       ...input,
       section: {
@@ -284,9 +278,7 @@ test("the relations gap names what the read found: each state its own words, a r
   expect(words(undefined, "not-read")).toBe(NOT_AVAILABLE);
 });
 
-// ---------------------------------------------------------------------------------------------
-// Lane rule 5 (14.34): a confirmed request for changes also makes validation hard
-// ---------------------------------------------------------------------------------------------
+// A confirmed request for changes also makes validation hard.
 
 /** `inputFor` with Assess's levels set, and the claims' IDs kept as given. */
 const withLevels = (
@@ -315,7 +307,7 @@ const settledEntry = (input: DecideInput) => {
   return decision.entry;
 };
 
-/** The two moves a request for changes resting on these confirmed claims gives (14.34, both axes). */
+/** The two moves a request for changes resting on these confirmed claims gives (both axes). */
 const verdictMoves = (cites: ReadonlyArray<string>): Array<Move> =>
   (["complexity", "ease-of-validation"] as const).map((axis) => ({
     signal: "confirmed-request-changes",
@@ -324,77 +316,47 @@ const verdictMoves = (cites: ReadonlyArray<string>): Array<Move> =>
     cites,
   }));
 
-// Reason (14.34, plant 101): a request for changes resting on Verify-confirmed claims moves both
-// axes, from either source of confirmed claim: a kept finder defect, or a Lane review defect claim
-// Verify confirmed. With easy validation and high complexity the section is human-required, where
-// rule 4 left it human-suggested (a kept finding) or agentic (none); the moves cite the claims the
-// request rests on, and the stored entry recomputes to its own lane.
-test("a confirmed request for changes with easy validation and high complexity is human-required, from a finder's or a Lane review's confirmed claim", () => {
-  const kept = {
-    signal: "kept-finding",
-    axis: "complexity",
-    direction: "toward-human",
-    cites: ["claim-0"],
-  } as const;
-  for (const [claims, review, moves] of [
-    // Plant 101's shape: kept finder defects about code, Lane review requesting changes too.
-    [
-      [
-        { source: "lane-review", verify: "confirmed" },
-        { source: "lane-review", verify: "confirmed" },
-      ],
-      "request-changes",
-      [kept],
-    ],
-    // A Lane review's defect claims alone, Verify-confirmed, no finder finding kept.
-    [
-      [
-        { source: "lane-review", verify: "confirmed" },
-        { source: "lane-review", verify: "confirmed" },
-        { source: "lane-review", verify: "confirmed" },
-      ],
-      "request-changes",
-      [],
-    ],
-  ] as const) {
-    const input = withLevels(
-      inputFor({ lane: "agentic", review, claims, moves }),
-      "high",
-      "easy",
-    );
-    const entry = settledEntry(input);
-    expect(entry.verdict).toBe("request-changes");
-    expect(entry.assess!.movement).toEqual([
-      ...moves,
-      ...verdictMoves(claims.map((_, i) => `claim-${i}`)),
-    ]);
-    expect(entry.restsOn).toEqual(claims.map((_, i) => `claim-${i}`));
-    expect(entry.lane).toEqual({
-      judged: "human-required",
-      surfaced: "human-required",
-      floors: [],
-      applied: "human-required",
-    });
-    expect(recordedLane(entry, input.section.added).applied).toBe(
-      "human-required",
-    );
-    const [unit] = composeUnits([
-      { path: "a.ts", order: 0, decision: decideSection(input) },
-    ]);
-    expect(unit).toMatchObject({
-      lane: "human-required",
-      disposition: "request-changes",
-    });
-  }
+// A request for changes resting on Verify-confirmed claims moves both axes. With easy validation
+// and high complexity the section is human-required; the moves cite the claims the request rests
+// on, and the stored entry recomputes to its own lane.
+test("a confirmed request for changes with easy validation and high complexity is human-required", () => {
+  const claims = [
+    { source: "lane-review", verify: "confirmed" },
+    { source: "lane-review", verify: "confirmed" },
+    { source: "lane-review", verify: "confirmed" },
+  ] as const;
+  const input = withLevels(
+    inputFor({ lane: "agentic", review: "request-changes", claims }),
+    "high",
+    "easy",
+  );
+  const entry = settledEntry(input);
+  expect(entry.verdict).toBe("request-changes");
+  expect(entry.assess!.movement).toEqual(
+    verdictMoves(claims.map((_, i) => `claim-${i}`)),
+  );
+  expect(entry.restsOn).toEqual(claims.map((_, i) => `claim-${i}`));
+  expect(entry.lane).toEqual({
+    judged: "human-required",
+    surfaced: "human-required",
+    floors: [],
+    applied: "human-required",
+  });
+  expect(recordedLane(entry, input.section.added).applied).toBe(
+    "human-required",
+  );
+  const [unit] = composeUnits([
+    { path: "a.ts", order: 0, decision: decideSection(input) },
+  ]);
+  expect(unit).toMatchObject({
+    lane: "human-required",
+    disposition: "request-changes",
+  });
 });
 
-// Reason (14.34, both axes; the release lane's clean-account run): a change to a test file had three
-// planted bugs, the Lane review requested changes on three defect claims Verify confirmed, no finder
-// finding was kept, and Assess called it low and easy; rule 4 published it human-suggested, so the
-// batch counted no unit needing a person. Rule 5 raises both axes, so a confirmed request for
-// changes is human-required at low complexity too: on Lane review claims alone, and with kept
-// finder defects about tests (which already moved validation under rule 4, and still do).
-test("a confirmed request for changes with low complexity is human-required: three Lane review claims on a test file, or kept finder defects about tests", () => {
+// A request for changes on three Verify-confirmed claims about a test file Assess called low and
+// easy raises both axes, so it is human-required at low complexity too.
+test("a confirmed request for changes with low complexity is human-required: three Lane review claims on a test file", () => {
   const testFile = (input: DecideInput): DecideInput => ({
     ...input,
     section: { ...input.section, path: "a.test.ts", declared: "test" },
@@ -412,7 +374,7 @@ test("a confirmed request for changes with low complexity is human-required: thr
             lane: "agentic",
             review: "request-changes",
             claims: three,
-            relations: false,
+            declared: null,
           }),
           complexity,
           "easy",
@@ -432,58 +394,12 @@ test("a confirmed request for changes with low complexity is human-required: thr
       applied: "human-required",
     });
   }
-  // Kept finder defects about tests: rule 4's move on validation, kept, and rule 5's two after it.
-  const keptTests = (id: string) =>
-    ({
-      signal: "kept-finding",
-      axis: "ease-of-validation",
-      direction: "toward-human",
-      cites: [id],
-    }) as const;
-  const finder = settledEntry(
-    testFile(
-      withLevels(
-        inputFor({
-          lane: "agentic",
-          review: "approve",
-          claims: [
-            { source: "lane-review", verify: "confirmed" },
-            { source: "lane-review", verify: "confirmed" },
-          ],
-          moves: [keptTests("claim-0"), keptTests("claim-1")],
-        }),
-        "low",
-        "easy",
-      ),
-    ),
-  );
-  expect(finder.assess!.movement).toEqual([
-    keptTests("claim-0"),
-    keptTests("claim-1"),
-    ...verdictMoves(["claim-0", "claim-1"]),
-  ]);
-  expect(finder.lane.applied).toBe("human-required");
-  // Under rule 4 (the kept findings' moves alone) the same section was low and hard: suggested.
-  expect(
-    recordedLane(
-      {
-        ...finder,
-        assess: {
-          ...finder.assess!,
-          movement: finder.assess!.movement.filter(
-            (move) => move.signal === "kept-finding",
-          ),
-        },
-      },
-      [],
-    ).applied,
-  ).toBe("human-suggested");
 });
 
-// Reason (14.34): only a confirmed claim makes a request for changes the move rests on. A claim
-// Verify refuted leaves an approval standing; one it neither confirmed nor refuted, or a request
-// whose every claim was refuted, leaves the section undecided (14.4). None gives the move, and an
-// approval with no claim gives none either.
+// Only a confirmed claim makes a request for changes the move rests on. A claim Verify refuted
+// leaves an approval standing; one it neither confirmed nor refuted, or a request whose every claim
+// was refuted, leaves the section undecided. None gives the move, and an approval with no claim
+// gives none either.
 test("an unconfirmed or refuted claim, and an approval, give no verdict move", () => {
   for (const [review, claims, verdict] of [
     ["approve", [{ source: "lane-review", verify: "refuted" }], "approve"],
@@ -502,16 +418,15 @@ test("an unconfirmed or refuted claim, and an approval, give no verdict move", (
       verdict,
     });
     expect(entry.assess!.movement).toEqual([]);
-    // Decided and approved: rule 4's lane, high and easy with no lean, agentic. Undecided: required.
+    // Decided and approved: high and easy with no lean, agentic. Undecided: required.
     expect(entry.lane.applied).toBe(
       entry.undecided === undefined ? "agentic" : "human-required",
     );
   }
 });
 
-// Reason (14.4): an undecided section is human-required whatever it holds, and its entry must be
-// what rule 4 stored: a confirmed request beside an unconfirmed claim, or under an unsure Lane
-// review, gets no verdict move.
+// An undecided section is human-required whatever it holds: a confirmed request beside an
+// unconfirmed claim, or under an unsure Lane review, gets no verdict move.
 test("an undecided section is unchanged: no verdict move, human-required", () => {
   for (const [review, claims] of [
     [

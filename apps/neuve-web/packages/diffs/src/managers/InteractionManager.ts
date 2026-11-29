@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: add accessible expansion, commentable lines and controlled keyboard selection. See NOTICE.md.
+// Modified by Neuve AI in 2026: add accessible expansion, commentable lines and controlled keyboard selection; remove the code editor integration. See NOTICE.md.
 
 import { toHtml } from 'hast-util-to-html';
 
@@ -64,11 +64,6 @@ export interface SelectionWriteOptions {
   lineNumberOnly?: boolean;
 }
 
-interface EditorActiveLineWriteOptions {
-  lineNumberOnly?: boolean;
-  side?: SelectionSide;
-}
-
 export type GetLineIndexUtility = (
   lineNumber: number,
   side?: SelectionSide
@@ -127,16 +122,9 @@ interface LineRenderState {
   lineNumberOnly: boolean;
 }
 
-interface SelectionRenderState {
-  selectedLines: LineRenderState;
-  editorActiveLine: LineRenderState;
-}
-
 interface LineRenderColumn {
   content: HTMLElement;
   gutter: HTMLElement;
-  renderEditorActiveLine: boolean;
-  renderSelectedLines: boolean;
 }
 
 interface ResolvedLineTarget<TMode extends InteractionManagerMode> {
@@ -302,14 +290,8 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
   private selectedRange: SelectedLineRange | null = null;
   private selectedRangeHighlightSide: SelectionSide | undefined;
   private selectedRangeLineNumberOnly = false;
-  // Editor caret highlights are retained separately so selected lines and the
-  // cursor line can render without overwriting each other.
-  private editorActiveLine: number | null = null;
-  private editorActiveLineSide: SelectionSide | undefined;
-  private editorLineNumberOnly = false;
   private proposedSelectedRange: SelectedLineRange | null | undefined;
   private renderedSelectedLinesState: LineRenderState | undefined;
-  private renderedEditorActiveLineState: LineRenderState | undefined;
   private selectionAnchor: SelectionPoint | undefined;
   private pointerSession: PointerSession = { mode: 'idle' };
 
@@ -384,14 +366,10 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
 
   setSelectionDirty(): void {
     this.renderedSelectedLinesState = undefined;
-    this.renderedEditorActiveLineState = undefined;
   }
 
   isSelectionDirty(): boolean {
-    return (
-      this.renderedSelectedLinesState === undefined ||
-      this.renderedEditorActiveLineState === undefined
-    );
+    return this.renderedSelectedLinesState === undefined;
   }
 
   setSelection(
@@ -424,25 +402,6 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
     if (isRangeChange && options?.notify !== false) {
       this.notifySelectionCommitted(range);
     }
-  }
-
-  // Update the editor caret decoration without changing selected lines,
-  // callbacks, or gutter utility placement.
-  setEditorActiveLine(
-    lineNumber: number | null,
-    { lineNumberOnly = false, side }: EditorActiveLineWriteOptions = {}
-  ): void {
-    const isLineChange = lineNumber !== this.editorActiveLine;
-    const isStyleChange =
-      side !== this.editorActiveLineSide ||
-      lineNumberOnly !== this.editorLineNumberOnly;
-    if (!this.isSelectionDirty() && !isLineChange && !isStyleChange) {
-      return;
-    }
-    this.editorActiveLine = lineNumber;
-    this.editorActiveLineSide = side;
-    this.editorLineNumberOnly = lineNumberOnly;
-    this.renderSelection();
   }
 
   getSelection(): SelectedLineRange | null {
@@ -624,8 +583,8 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
 
   // NEUVE FORK: the anchor for a Shift+Arrow from `focus`. The keyboard's
   // anchor while it is still an end of the selection; else the end opposite
-  // the focused line (upstream took `start`, which a normalised echo turns
-  // into the top line, so extending upward shrank the range); else, with
+  // the focused line (not `start`, which a normalised echo turns into the
+  // top line, so extending upward would shrink the range); else, with
   // no selection, the focused line.
   private extensionAnchor(
     current: SelectedLineRange | null,
@@ -2054,27 +2013,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
       : undefined;
   }
 
-  // Resolve selected lines and the editor active line together while their DOM
-  // attributes retain independent rendered snapshots.
-  private getSelectionRenderState(): SelectionRenderState {
+  private getSelectedLinesRenderState(): LineRenderState {
     return {
-      selectedLines: {
-        range: this.selectedRange,
-        highlightSide: this.selectedRangeHighlightSide,
-        lineNumberOnly: this.selectedRangeLineNumberOnly,
-      },
-      editorActiveLine: {
-        range:
-          this.editorActiveLine == null
-            ? null
-            : {
-                start: this.editorActiveLine,
-                end: this.editorActiveLine,
-                side: this.editorActiveLineSide,
-              },
-        highlightSide: this.editorActiveLineSide,
-        lineNumberOnly: this.editorLineNumberOnly,
-      },
+      range: this.selectedRange,
+      highlightSide: this.selectedRangeHighlightSide,
+      lineNumberOnly: this.selectedRangeLineNumberOnly,
     };
   }
 
@@ -2083,8 +2026,7 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
   // dirty.
   private resolveLineRenderRange(
     state: LineRenderState,
-    split: boolean,
-    source: 'selected-lines' | 'editor-active-line'
+    split: boolean
   ): { start: number; end: number } | undefined {
     if (state.range == null) {
       return undefined;
@@ -2093,24 +2035,19 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
     if (rowRange == null) {
       console.error({ rowRange, range: state.range });
       throw new Error(
-        `InteractionManager.renderSelection: No valid ${source} rowRange`
+        'InteractionManager.renderSelection: No valid selected-lines rowRange'
       );
     }
     return rowRange;
   }
 
   // Validate every code column that will receive changed attributes before
-  // clearing either channel's previous rendering.
+  // clearing the previous rendering.
   private getLineRenderColumns(
-    selectedLines: LineRenderState | undefined,
-    selectedRowRange: { start: number; end: number } | undefined,
-    editorActiveLine: LineRenderState | undefined,
-    editorRowRange: { start: number; end: number } | undefined
+    selectedLines: LineRenderState,
+    selectedRowRange: { start: number; end: number } | undefined
   ): LineRenderColumn[] {
-    if (
-      this.pre == null ||
-      (selectedRowRange == null && editorRowRange == null)
-    ) {
+    if (this.pre == null || selectedRowRange == null) {
       return [];
     }
 
@@ -2132,18 +2069,10 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
           ? 'additions'
           : undefined;
       const renderSelectedLines =
-        selectedLines != null &&
-        selectedRowRange != null &&
-        (selectedLines.highlightSide == null ||
-          side == null ||
-          selectedLines.highlightSide === side);
-      const renderEditorActiveLine =
-        editorActiveLine != null &&
-        editorRowRange != null &&
-        (editorActiveLine.highlightSide == null ||
-          side == null ||
-          editorActiveLine.highlightSide === side);
-      if (!renderSelectedLines && !renderEditorActiveLine) {
+        selectedLines.highlightSide == null ||
+        side == null ||
+        selectedLines.highlightSide === side;
+      if (!renderSelectedLines) {
         continue;
       }
 
@@ -2161,79 +2090,36 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
           'InteractionManager.renderSelection: gutter and content children dont match, something is wrong'
         );
       }
-      columns.push({
-        content,
-        gutter,
-        renderEditorActiveLine,
-        renderSelectedLines,
-      });
+      columns.push({ content, gutter });
     }
     return columns;
   }
 
   private renderSelection = (): void => {
     dequeueRender(this.renderSelection);
-    const renderState = this.getSelectionRenderState();
+    const selectedLines = this.getSelectedLinesRenderState();
     if (this.pre == null) {
       return;
     }
-    const { editorActiveLine, selectedLines } = renderState;
-    const selectedLinesChanged = !areLineRenderStatesEqual(
-      this.renderedSelectedLinesState,
-      selectedLines
-    );
-    const editorActiveLineChanged = !areLineRenderStatesEqual(
-      this.renderedEditorActiveLineState,
-      editorActiveLine
-    );
-    if (!selectedLinesChanged && !editorActiveLineChanged) {
+    if (
+      areLineRenderStatesEqual(this.renderedSelectedLinesState, selectedLines)
+    ) {
       return;
     }
 
-    // A changed channel remains explicitly dirty until its DOM update finishes,
-    // which lets an identical write retry after a transient render failure.
-    if (selectedLinesChanged) {
-      this.renderedSelectedLinesState = undefined;
-    }
-    if (editorActiveLineChanged) {
-      this.renderedEditorActiveLineState = undefined;
-    }
+    // A changed selection remains explicitly dirty until its DOM update
+    // finishes, which lets an identical write retry after a transient render
+    // failure.
+    this.renderedSelectedLinesState = undefined;
 
     const split = this.pre.getAttribute('data-diff-type') === 'split';
-    const selectedRowRange = !selectedLinesChanged
-      ? undefined
-      : this.resolveLineRenderRange(selectedLines, split, 'selected-lines');
-    const editorRowRange = !editorActiveLineChanged
-      ? undefined
-      : this.resolveLineRenderRange(
-          editorActiveLine,
-          split,
-          'editor-active-line'
-        );
-    const columns = this.getLineRenderColumns(
-      selectedLinesChanged ? selectedLines : undefined,
-      selectedRowRange,
-      editorActiveLineChanged ? editorActiveLine : undefined,
-      editorRowRange
-    );
+    const selectedRowRange = this.resolveLineRenderRange(selectedLines, split);
+    const columns = this.getLineRenderColumns(selectedLines, selectedRowRange);
     const selectedLinesComplete =
-      selectedLines.range == null ||
-      columns.some((column) => column.renderSelectedLines);
-    const editorActiveLineComplete =
-      editorActiveLine.range == null ||
-      columns.some((column) => column.renderEditorActiveLine);
+      selectedLines.range == null || columns.length > 0;
 
-    if (selectedLinesChanged) {
-      for (const element of this.pre.querySelectorAll('[data-selected-line]')) {
-        element.removeAttribute('data-selected-line');
-      }
-    }
-    if (editorActiveLineChanged) {
-      for (const element of this.pre.querySelectorAll(
-        '[data-editor-active-line]'
-      )) {
-        element.removeAttribute('data-editor-active-line');
-      }
+    for (const element of this.pre.querySelectorAll('[data-selected-line]')) {
+      element.removeAttribute('data-selected-line');
     }
 
     const selectedFirst =
@@ -2245,14 +2131,9 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
         ? undefined
         : Math.max(selectedRowRange.start, selectedRowRange.end);
     const selectedIsSingle = selectedFirst === selectedLast;
-    const editorLineIndex = editorRowRange?.start;
     for (const column of columns) {
-      const { content, gutter, renderEditorActiveLine, renderSelectedLines } =
-        column;
-      const finalLineIndex = Math.max(
-        renderSelectedLines ? (selectedLast ?? -Infinity) : -Infinity,
-        renderEditorActiveLine ? (editorLineIndex ?? -Infinity) : -Infinity
-      );
+      const { content, gutter } = column;
+      const finalLineIndex = selectedLast ?? -Infinity;
       const len = content.children.length;
       for (let i = 0; i < len; i++) {
         const contentElement = content.children[i];
@@ -2272,7 +2153,6 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
           continue;
         }
         if (
-          renderSelectedLines &&
           selectedFirst != null &&
           selectedLast != null &&
           lineIndex >= selectedFirst &&
@@ -2319,20 +2199,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
             }
           }
         }
-        if (renderEditorActiveLine && lineIndex === editorLineIndex) {
-          gutterElement.setAttribute('data-editor-active-line', '');
-          if (!editorActiveLine.lineNumberOnly) {
-            contentElement.setAttribute('data-editor-active-line', '');
-          }
-        }
       }
     }
 
-    if (selectedLinesChanged && selectedLinesComplete) {
+    if (selectedLinesComplete) {
       this.renderedSelectedLinesState = selectedLines;
-    }
-    if (editorActiveLineChanged && editorActiveLineComplete) {
-      this.renderedEditorActiveLineState = editorActiveLine;
     }
   };
 

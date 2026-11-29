@@ -117,15 +117,18 @@ test("a person's command replaces their carried decision by name, even with the 
 /** The unit made human-required, so only a person's decision closes it. */
 const humanRequired = (cycleId: string, unitId: string) => ({
   id: mintUlid(),
-  kind: "assessment.recorded@1",
+  kind: "assessment.recorded@3",
   idempotencyKey: `test:assess:${unitId}`,
   actor: agent,
   occurredAt: new Date().toISOString(),
   attribution: { cycleId, unitIds: [unitId] },
   payload: {
     lane: "human-required",
-    complexity: "high",
-    easeOfValidation: "hard",
+    quadrant: "high-hard",
+    complexity: { level: "high", factors: [] },
+    easeOfValidation: { level: "hard", requirements: [] },
+    movement: [],
+    gaps: [],
     rationale: "Hard to validate.",
   },
 });

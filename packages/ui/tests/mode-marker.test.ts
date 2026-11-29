@@ -48,8 +48,8 @@ test("a restored draft moves no mode", () => {
 	for (const mode of ["chat", "ace"]) expect(nextMode(modes, mode, { kind: "restore" })).toBe(mode);
 });
 
-// Why: Chat and the agent's mode must otherwise keep today's behaviour exactly.
-test("Chat and the agent's mode move as before", () => {
+// Why: each draft, Escape, ! and recalled message must lead to exactly the mode pinned here.
+test("drafts, Escape, ! and recalled messages move between Chat and the agent's mode", () => {
 	expect(nextMode(modes, "chat", causes["a draft with the agent's mention"]!)).toBe("ace");
 	expect(nextMode(modes, "ace", causes["a draft without it"]!)).toBe("chat");
 	expect(nextMode(modes, "ace", causes["a draft with the agent's mention"]!)).toBe("ace");

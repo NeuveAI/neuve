@@ -1,20 +1,16 @@
-// Why (M5 S5): feedback is the owner's instrument for the climbs, and three things must hold for
+// Why: feedback is the owner's instrument for the climbs, and three things must hold for
 // its answers to be worth reading back. Decoding: the desk writes and the climbs read answers on the
 // sheet's scales through one schema, so a shape the sheet never had (a unit's scale on a finding, an
 // in-between grade beside itself, an empty answer, no record of whether the harness's call was
 // visible) must be refused, and a stored answer must decode back. Never a disposition: feedback
 // that appended as a disposition, or superseded one, would let feedback close or reopen a unit,
-// which 10.100 rules out (it changes nothing in the review). Supersession: a correction is a new
+// and feedback changes nothing in the review. Supersession: a correction is a new
 // answer, never an edit, so the read must give the first answer and the latest one, in any append
 // order, and refuse a correction that forks the chain or corrects another person's answer.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import {
-  FeedbackAnswer,
-  FeedbackAnswerV2,
-  RecordEvent,
-} from "@neuve/records-schema";
+import { FeedbackAnswerV2, RecordEvent } from "@neuve/records-schema";
 import {
   Admin,
   Dispositions,
@@ -144,16 +140,16 @@ test("feedback answers decode on the sheet's scales and nothing else", async () 
     },
   };
   for (const answer of accepted)
-    expect(FeedbackAnswer.safeParse(answer).success).toBe(true);
+    expect(FeedbackAnswerV2.safeParse(answer).success).toBe(true);
   const refusedNames = Object.entries(refused)
-    .filter(([, answer]) => FeedbackAnswer.safeParse(answer).success)
+    .filter(([, answer]) => FeedbackAnswerV2.safeParse(answer).success)
     .map(([name]) => name);
   expect(refusedNames).toEqual([]);
 
   // The event: feedback carries no references (its note is inline and durable), and its kind is
   // its own, so a disposition kind never decodes a feedback payload.
   const event = envelope(
-    "feedback.recorded@1",
+    "feedback.recorded@2",
     "feedback:decode",
     human,
     { cycleId: mintUlid() },
@@ -321,7 +317,7 @@ test("feedback never appends as a disposition and never moves a lane, a closure 
       Effect.flip(
         Log.append([
           envelope(
-            "feedback.recorded@1",
+            "feedback.recorded@2",
             "feedback:retracts",
             ownerId,
             unitOn(u2),
@@ -333,7 +329,7 @@ test("feedback never appends as a disposition and never moves a lane, a closure 
       Effect.flip(
         Log.append([
           envelope(
-            "feedback.recorded@1",
+            "feedback.recorded@2",
             "feedback:sets-aside",
             ownerId,
             unitOn(u2),
@@ -363,7 +359,7 @@ test("feedback never appends as a disposition and never moves a lane, a closure 
       Effect.flip(
         Log.append([
           envelope(
-            "feedback.recorded@1",
+            "feedback.recorded@2",
             "feedback:wrong-unit",
             ownerId,
             unitOn(u2),
@@ -477,7 +473,7 @@ test("a correction supersedes the person's current answer, and the read gives th
     Effect.flip(
       Log.append([
         envelope(
-          "feedback.recorded@1",
+          "feedback.recorded@2",
           key,
           ownerId,
           reference.attribution as Record<string, unknown>,
@@ -561,14 +557,11 @@ test("a correction supersedes the person's current answer, and the read gives th
   expect(reread).toEqual(read);
 });
 
-// Why (10.107): feedback on a context reference gains the note's rubric and the harness's grade as
-// a second version of the answer. Version 1's answer is strict, so an older reader would refuse new
-// fields: the rubric must live only in version 2, and version 1 answers must still decode and
-// export, with every rubric row blank. The climbs count the rubric's rows, so an unanswered row
-// must export as null and never as yes; the harness's grade is what the card showed, never an
-// answer of its own, and is recorded only when it was visible. And like every feedback answer, a
-// rubric changes nothing in the review.
-test("version 2 carries the reference rubric and the harness's grade; version 1 still decodes", () => {
+// Why: a context reference's feedback carries the note's rubric and the harness's grade. The climbs
+// count the rubric's rows, so an unanswered row must export as null and never as yes; the harness's
+// grade is what the card showed, never an answer of its own, and is recorded only when it was
+// visible. And like every feedback answer, a rubric changes nothing in the review.
+test("a reference answer carries the rubric and the harness's grade, each row optional", () => {
   const target = mintUlid();
   const rubric = {
     on: "reference",
@@ -591,13 +584,13 @@ test("version 2 carries the reference rubric and the harness's grade; version 1 
       harnessCallVisible: false,
       tiedToLines: "no",
     },
-    "a version 1 answer": {
+    "a grade with no rubric row": {
       on: "reference",
       target,
       harnessCallVisible: true,
       grade: "irrelevant",
     },
-    "another target's answer, as in version 1": {
+    "another target's answer": {
       on: "digest",
       target,
       harnessCallVisible: true,
@@ -643,45 +636,6 @@ test("version 2 carries the reference rubric and the harness's grade; version 1 
     .map(([name]) => name);
   expect(wronglyRefused).toEqual([]);
   expect(wronglyAccepted).toEqual([]);
-  // Version 1 stays as it was: it refuses the rubric, so the rubric is only ever version 2.
-  expect(FeedbackAnswer.safeParse(rubric).success).toBe(false);
-  // Both event versions decode from the log; each version takes its own answer.
-  const attribution = { cycleId: mintUlid() };
-  const v1 = envelope(
-    "feedback.recorded@1",
-    "feedback:v1",
-    human,
-    attribution,
-    {
-      on: "reference",
-      target,
-      harnessCallVisible: false,
-      grade: "useful",
-    },
-  );
-  expect(RecordEvent.safeParse(v1).success).toBe(true);
-  expect(
-    RecordEvent.safeParse(
-      envelope(
-        "feedback.recorded@2",
-        "feedback:v2",
-        human,
-        attribution,
-        rubric,
-      ),
-    ).success,
-  ).toBe(true);
-  expect(
-    RecordEvent.safeParse(
-      envelope(
-        "feedback.recorded@1",
-        "feedback:v1-rubric",
-        human,
-        attribution,
-        rubric,
-      ),
-    ).success,
-  ).toBe(false);
 });
 
 test("the export puts the rubric and the harness's grade beside the owner's grade; blank rows stay null", async () => {
@@ -694,12 +648,12 @@ test("the export puts the rubric and the harness's grade beside the owner's grad
     Effect.all([judged(u2), judged(u3), reviewState]),
   );
   const kindsBefore = await runOn(location, kindsAppended);
-  const current = fixture.structure.find(
-    (e) => e.kind === "context.referenced@2",
-  )!;
-  const older = fixture.structure.find(
-    (e) => e.kind === "context.referenced@1",
-  )!;
+  const reference = (n: number) =>
+    fixture.structure.find(
+      (e) => e.idempotencyKey === `context:${fixture.cycleId}:${n}`,
+    )!;
+  const current = reference(2);
+  const unrubricked = reference(1);
 
   // A desk answer: the grade, three of the five rows, and the harness's grade it showed. The
   // reference has no check, so its row is never asked and stays blank.
@@ -739,18 +693,18 @@ test("the export puts the rubric and the harness's grade beside the owner's grad
       },
     }),
   );
-  // An answer the desk recorded before the rubric, as version 1.
+  // An answer with no rubric row.
   await runOn(
     location,
     Log.append([
       envelope(
-        "feedback.recorded@1",
-        "feedback:before-the-rubric",
+        "feedback.recorded@2",
+        "feedback:no-rubric",
         ownerId,
-        older.attribution as Record<string, unknown>,
+        unrubricked.attribution as Record<string, unknown>,
         {
           on: "reference",
-          target: older.id,
+          target: unrubricked.id,
           harnessCallVisible: true,
           grade: "irrelevant",
         },
@@ -808,8 +762,8 @@ test("the export puts the rubric and the harness's grade beside the owner's grad
     finalNote: "The stance is wrong.",
     finalHarnessCallVisible: true,
   });
-  // The older answer reads with the rubric blank, and no harness's grade was recorded with it.
-  expect(answers[`reference:${older.id}`]).toMatchObject({
+  // It reads with the rubric blank, and no harness's grade was recorded with it.
+  expect(answers[`reference:${unrubricked.id}`]).toMatchObject({
     first: "irrelevant",
     firstRubric: {
       saysWhy: null,
@@ -830,6 +784,6 @@ test("the export puts the rubric and the harness's grade beside the owner's grad
     "actor.registered@1",
     "feedback.recorded@2",
     "feedback.recorded@2",
-    "feedback.recorded@1",
+    "feedback.recorded@2",
   ]);
 });

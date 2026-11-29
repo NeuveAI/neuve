@@ -27,7 +27,7 @@ import { enqueueTelemetry, type RunLog } from "../run-log.ts";
 import type { ReviewRunInput } from "./contracts.ts";
 import { definePolicyTask as defineTask } from "./failure-policy.ts";
 import type { FrontInput, FrontResult } from "./stages/front-task.ts";
-import type { LeadsInput, LeadsResult } from "./stages/leads-task.ts";
+import type { IndexInput } from "./stages/index-task.ts";
 import type {
   ReadingsPlanInput,
   ReadingsPlanResult,
@@ -81,7 +81,7 @@ export type PublishGap = {
   readonly detail: string;
   readonly cause?: string | undefined;
 };
-/** One batch of the review as its waiter knows it (NEU-148, the publish phase). */
+/** One batch of the review as its waiter knows it (the publish phase). */
 export type ReviewBatch = {
   /** `batchKeyOf(paths)`: the batch's key, which names its waiter. */
   readonly key: string;
@@ -138,11 +138,12 @@ type Read = Awaited<
 >;
 export interface ReviewStagesPort {
   readonly front: StartChild<FrontInput, FrontResult>;
-  readonly leads?: StartChild<LeadsInput, LeadsResult>;
-  /** The range's commits' relations, which no step waits for (NEU-148); given only with readings on. */
+  /** The head tree's index, which no step waits for. */
+  readonly index?: StartChild<IndexInput, null>;
+  /** The range's commits' relations, which no step waits for; given only with readings on. */
   readonly relations?: StartChild<RelationsInput, RelationsResult>;
   /**
-   * The head gate the readings wait on (NEU-148 round 20, `headGateOf`): the head's relations to the
+   * The head gate the readings wait on (`headGateOf`): the head's relations to the
    * readings' bound. Given with `relations`, created in the same commit.
    */
   readonly headGate?: StartChild<RelationsInput, RelationsResult>;
@@ -177,11 +178,11 @@ export interface ReviewStagesPort {
    */
   readonly readingsPlan?: StartChild<ReadingsPlanInput, ReadingsPlanResult>;
   /**
-   * The publish phase (NEU-148, WP8), given only when the run's frozen configuration has the
+   * The publish phase, given only when the run's frozen configuration has the
    * readings: one waiter per batch (`pi/stages/batch-waiter-task.ts`), the call to records'
    * `publishSettled`, and the ask for the follow-on run. The review publishes through them only
-   * when the readings port also gives `batches` and `settle`; otherwise it publishes as before
-   * (`publish`). A run publishes through one of the two, never both.
+   * when the readings port also gives `batches` and `settle`; otherwise it publishes through
+   * `publish`. A run publishes through one of the two, never both.
    */
   readonly batchWaiter?: StartChild<BatchWaiterInput, BatchWaiterResult>;
   /**
@@ -215,7 +216,7 @@ export interface ReviewStagesPort {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly followOn?: (signal?: AbortSignal) => Promise<FollowOnAnswer>;
-  /** The model readings of the changed sections (NEU-148); absent, the review has none. */
+  /** The model readings of the changed sections; absent, the review has none. */
   readonly readings?: {
     readonly prepare: (
       input: Omit<ReadingsPrepareInput, "front"> & {
@@ -334,7 +335,7 @@ type Publishing = {
    */
   readonly final?: boolean;
   /**
-   * The readings' plan task ended cut at its cut-off, with no plan: the readers' stand-in plan's
+   * The readings' plan task ended cut at its cut-off, with no plan: the readings' stand-in plan's
    * sections are then not reached, never failed. Fixed when the batches were made: every call's.
    */
   readonly planCut?: true;
@@ -515,7 +516,7 @@ let reviewsRunning = 0;
  *
  * Where the count can stay up: a host that closes while its review waits (an interrupted or held
  * claim) runs no phase that could see it, and a phase that returns without progress is faulted by
- * pi after it returned. Then the caches stay held until the process exits, as before this count.
+ * pi after it returned. Then the caches stay held until the process exits.
  * A read of the task that fails after a phase counts the review as ended; if it still runs, its
  * next phase counts it again, and the release in between only costs a rebuild.
  */
@@ -649,7 +650,7 @@ export const reviewTask = (
       inputs: read,
     });
   /**
-   * To Publish, at once: it never waits for the leads task. The review's outcome, once Publish
+   * To Publish, at once: it never waits for the relations task. The review's outcome, once Publish
    * commits it, holds as `completing` while that task, which the review owns, still runs, and the
    * review becomes terminal when it ends (pi-durable, "Finishing").
    */
@@ -822,7 +823,7 @@ export const reviewTask = (
     version: REVIEW_TASK_VERSION,
     initial: () => ({ phase: "precompute" }),
     // An older live review starts again from Precompute; every stage it completed is keyed, so what
-    // the new shape still reads is reused, and what moved is computed again once.
+    // the current shape still reads is reused, and what moved is computed again once.
     migrate: (input) => ({
       input: input as unknown as ReviewTaskInput,
       checkpoint: { phase: "precompute" },
@@ -902,7 +903,7 @@ export const reviewTask = (
           );
         const created: {
           front?: TaskId<FrontResult>;
-          leads?: TaskId<LeadsResult>;
+          index?: TaskId<null>;
           relations?: TaskId<RelationsResult>;
           headGate?: TaskId<RelationsResult>;
           plan?: TaskId<ReadingsPlanResult>;
@@ -914,21 +915,19 @@ export const reviewTask = (
               { cutoffAt: task.input.cutoffAt, precompute: facts.key },
               runtime.taskId,
             );
-            // The leads only of a manifest Precompute enriched: a coverage-only one has no queries.
-            // Nothing in the review waits for this child or reads its outcome; the review owns it,
-            // so its own outcome holds as `completing` until the child ends.
-            const leads =
-              prepared.facts === undefined || stages.leads === undefined
+            // Neither is waited for or read: the review owns them, so its own outcome holds as
+            // `completing` until they end.
+            const index =
+              stages.index === undefined
                 ? undefined
-                : await stages.leads(
+                : await stages.index(
                     tx,
                     {
-                      manifest: prepared.facts.output.manifest,
+                      manifest: facts.output.manifest,
                       cutoffAt: task.input.cutoffAt,
                     },
                     runtime.taskId,
                   );
-            // Like the leads: never waited for or read, held by the review's `completing`.
             const relations =
               stages.relations === undefined
                 ? undefined
@@ -968,7 +967,7 @@ export const reviewTask = (
                     runtime.taskId,
                   );
             created.front = front;
-            if (leads !== undefined) created.leads = leads;
+            if (index !== undefined) created.index = index;
             if (relations !== undefined) created.relations = relations;
             if (headGate !== undefined) created.headGate = headGate;
             if (plan !== undefined) created.plan = plan;
@@ -991,8 +990,8 @@ export const reviewTask = (
         inputs(runtime, created.front, "front", {
           precompute: `computation:${facts.key}`,
         });
-        if (created.leads !== undefined)
-          inputs(runtime, created.leads, "leads", {
+        if (created.index !== undefined)
+          inputs(runtime, created.index, "index", {
             manifest: `computation:${facts.output.manifest}`,
           });
         if (created.relations !== undefined)
@@ -1120,7 +1119,7 @@ export const reviewTask = (
             plan?.status ??
             (planned?.status === "aborted" ? "stopped" : "failed");
           // A plan that failed, or was cut at its cut-off, goes on from the plan that stands in for
-          // it, where the readers can make its batches. Failed, its sections settle as the
+          // it, where the readings can make its batches. Failed, its sections settle as the
           // person's. Cut off, they are not reached, as a reading cut off is: every batch waits, the
           // ending call asks for the follow-on, which plans again, and a run with no successor
           // settles them as human-required, cause `not-reached`. A stopped plan stops no run on its
@@ -1254,7 +1253,7 @@ export const reviewTask = (
                 name: r.name,
                 outcome: ended[index],
               })),
-              // Only a cut plan says so, so the input is as before otherwise.
+              // Only a cut plan says so; no other input carries it.
               ...(at.publishing?.planCut === true ? { planCut: true } : {}),
             },
             runtime,
@@ -1463,7 +1462,7 @@ export const reviewTask = (
                 },
                 runtime.signal,
               );
-        // With the leads task still running this outcome holds as `completing` (see `toPublish`).
+        // With the relations task still running this outcome holds as `completing` (see `toPublish`).
         await commit(runtime, "publish", "terminal", () =>
           runtime.commit(async (tx) => {
             // The packet is stored: the relations task stops reads nobody here needs any more.
@@ -1502,4 +1501,3 @@ export const reviewTask = (
 export const reviewExtension = (
   task: ReturnType<typeof reviewTask>,
 ): Extension => defineExtension({ name: REVIEW_TASK, tasks: [task] });
-export type ReviewTask = ReturnType<typeof reviewTask>;

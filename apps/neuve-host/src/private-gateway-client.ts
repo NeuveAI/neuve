@@ -14,7 +14,6 @@ import type {
 	HostFrame,
 	HostRequest,
 	Listing,
-	Hello,
 	People,
 	Presence,
 	TeamAsk,
@@ -139,7 +138,6 @@ export class GatewayClient {
 		});
 	}
 
-	hello?: Hello;
 	people: People = {};
 	presence: Record<string, Presence[]> = {};
 	asks: TeamAsk[] = [];
@@ -152,7 +150,6 @@ export class GatewayClient {
 			this.stalled = false;
 			this.#emit();
 		}
-		if ("hello" in frame) { this.hello = frame.hello; return this.#emit(); }
 		if ("people" in frame) { this.people = frame.people; return this.#emit(); }
 		if ("presence" in frame) { this.presence = frame.presence; return this.#emit(); }
 		if ("asks" in frame) { this.asks = frame.asks; return this.#emit(); }

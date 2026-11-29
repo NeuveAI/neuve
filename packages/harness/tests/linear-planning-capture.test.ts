@@ -10,7 +10,7 @@ import { IntegrationServer } from "../src/integrations";
 import { openCaptureJournal } from "../src/pi/capture/journal";
 import { exportSnapshot } from "../src/session-dump";
 
-test("UI and native model planning reads reach journal and restricted export with safe failed outcomes", async () => {
+test("native model planning reads reach journal and restricted export with safe failed outcomes", async () => {
   const directory = await scratch();
   const runId = "planning-capture";
   const source = join(directory, "channel");
@@ -75,36 +75,34 @@ test("UI and native model planning reads reach journal and restricted export wit
       "planning_issue",
       "planning_dependencies",
     ]);
-    await fixture.request({
-      op: "planning-read",
-      request: { op: "issue", connection: "linear", issue: "NEU-59" },
-    });
-    await fixture.request({
-      op: "planning-read",
-      request: { op: "issue", connection: "missing", issue: "NEU-59" },
-    });
-    await fixture.request({
-      op: "planning-read",
-      request: { op: "issue", connection: "linear", issue: "fail" },
-    });
+    const reads = [
+      { connection: "linear", issue: "NEU-59", failed: false },
+      { connection: "missing", issue: "NEU-59", failed: true },
+      { connection: "linear", issue: "fail", failed: true },
+      { connection: "linear", issue: "NEU-59", failed: false },
+    ];
     fixture.script(
-      fauxAssistantMessage(
-        fauxToolCall(
-          "planning_issue",
-          { connection: "linear", issue: "NEU-59" },
-          { id: "planning-call" },
+      ...reads.map(({ connection, issue }, index) =>
+        fauxAssistantMessage(
+          fauxToolCall(
+            "planning_issue",
+            { connection, issue },
+            { id: `planning-call-${index}` },
+          ),
+          { stopReason: "toolUse" },
         ),
-        { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("done"),
     );
     const watch = await fixture.watch();
     await fixture.request({ op: "ask", author: OWNER, text: "Read scope" });
-    const result = await watch.until(
-      "result",
-      (event) => event.call === "planning-call",
-    );
-    expect(result.error).not.toBe(true);
+    for (const [index, { failed }] of reads.entries()) {
+      const result = await watch.until(
+        "result",
+        (event) => event.call === `planning-call-${index}`,
+      );
+      expect(result.error === true).toBe(failed);
+    }
     await watch.until("reply", (event) => event.text === "done");
     await watch.stop();
     await client.close();

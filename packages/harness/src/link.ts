@@ -131,7 +131,7 @@ const batchInputs = (
 
 /**
  * The structure of each text hunk's old and new blob, by blob object ID, for the units stage to cut
- * sections at (10.109). Read once per fill, from the structures Precompute stored; `blobStructures`
+ * sections at. Read once per fill, from the structures Precompute stored; `blobStructures`
  * reads Graph only for a blob whose structure is not stored. A blob with no structure keeps its
  * file's hunks one section each. A failed read never fails the fill: it leaves every blob without a
  * structure, and the gap is counted on the span and in the run log.
@@ -308,7 +308,8 @@ export const fill = (
       repository: ctx.repository,
       headOid: ctx.range.headOid,
     });
-    // Only with responsibility sections on: off, nothing is read and the inputs are as before.
+    // Only with responsibility sections on; without them nothing is read and the inputs hold no
+    // structures.
     const structures =
       ctx.config.sections === undefined
         ? undefined

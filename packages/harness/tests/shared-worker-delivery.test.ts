@@ -1,11 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-  mkdirSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -18,8 +12,6 @@ import {
   JobQueue,
   Starter,
   JOB_POLICIES,
-  Blobs,
-  SCHEMA_VERSION,
 } from "@neuve/records-core";
 import { z } from "zod";
 import { createConnection } from "node:net";
@@ -638,158 +630,6 @@ test("worker stop waits on its command connection and returns the active job to 
   }
 }, 60_000);
 
-// Why: a worker of the build before the socket moved listens inside the store. This build's CLI
-// must find it there and stop it there, and this build's worker must stay off the store until then.
-test("this build finds and stops an older build's worker on the legacy socket", async () => {
-  const s = await setup();
-  try {
-    const job = await enqueue(s);
-    const older = s.spawn(
-      {},
-      s.repository,
-      {},
-      "previous-build-worker-process.ts",
-    );
-    await older.wait("ready");
-    const legacy = join(s.location.directory, "worker.sock");
-    const status = await cli(s, "status");
-    expect(status.code, status.stderr).toBe(0);
-    expect(status.stdout).toContain(
-      `Worker pid ${older.child.pid} holds ${legacy}.`,
-    );
-    const contender = s.spawn();
-    expect(
-      (await Promise.race([contender.wait("exit"), contender.wait("run")]))
-        .event,
-    ).toBe("exit");
-    expect(Option.getOrThrow(await inspect(s, job.job.seq)).state).toBe(
-      "waiting",
-    );
-    const stopped = await cli(s, "stop");
-    expect(stopped.code, stopped.stderr).toBe(0);
-    expect(stopped.stdout).toContain("Worker stopped.");
-    expect(await older.child.exited).toBe(0);
-    expect(existsSync(legacy)).toBe(false);
-    const next = s.spawn();
-    await next.wait("run");
-    expect(
-      existsSync(await Effect.runPromise(Worker.socketPathFor(s.location))),
-    ).toBe(true);
-    expect(existsSync(legacy)).toBe(false);
-  } finally {
-    await s.close();
-  }
-}, 60_000);
-
-// Why: migrating to the current schema must preserve an older claim written before the lifetime-lock marker existed.
-test("a schema 18 older worker stays held while the current build migrates its store and recovers safely", async () => {
-  const s = await setup(false);
-  try {
-    const first = s.spawn(
-      { schema18: true },
-      s.repository,
-      {},
-      "older-worker-process.ts",
-    );
-    await first.wait("run");
-    const before = s.db();
-    try {
-      expect(
-        before
-          .query("SELECT max(migration_id) AS version FROM records_migrations")
-          .get(),
-      ).toEqual({ version: 18 });
-      expect(before.query("PRAGMA journal_mode").get()).toEqual({
-        journal_mode: "wal",
-      });
-      expect(
-        before
-          .query("SELECT 1 FROM sqlite_master WHERE name='worker_lock_claim'")
-          .get(),
-      ).toBeNull();
-    } finally {
-      before.close();
-    }
-    const liveRecovery = await cli(s, "recover");
-    expect(liveRecovery.code).toBe(1);
-    expect(liveRecovery.stdout).toContain("Records is still open");
-    // Status opens Records through the real CLI migration path while the older connection lives.
-    const status = await cli(s, "status");
-    expect(status.code, status.stderr).toBe(1);
-    expect(status.stdout).toContain("held by an older worker");
-    expect(first.child.exitCode).toBeNull();
-    const migrated = s.db();
-    try {
-      // Every migration from the marker's (19) to the current schema ran under the live claim.
-      expect(
-        migrated
-          .query(
-            "SELECT migration_id AS id FROM records_migrations WHERE migration_id > 18 ORDER BY migration_id",
-          )
-          .all(),
-      ).toEqual(
-        Array.from({ length: SCHEMA_VERSION - 18 }, (_, index) => ({
-          id: 19 + index,
-        })),
-      );
-      expect(
-        migrated
-          .query("SELECT max(migration_id) AS version FROM records_migrations")
-          .get(),
-      ).toEqual({ version: SCHEMA_VERSION });
-      expect(migrated.query("SELECT id FROM worker_lock_claim").all()).toEqual(
-        [],
-      );
-      expect(
-        migrated.query("SELECT pid FROM worker_state WHERE id=1").get(),
-      ).toEqual({ pid: first.child.pid });
-    } finally {
-      migrated.close();
-    }
-    expect(
-      await Effect.runPromise(Worker.hasLegacyWorkerClaim(s.location)),
-    ).toBe(true);
-    expect((await cli(s, "recover")).stdout).toContain("Records is still open");
-    const liveContender = s.spawn();
-    expect((await liveContender.wait("exit")).event).toBe("exit");
-    expect(Option.getOrThrow(await inspect(s, 1))).toMatchObject({
-      state: "active",
-      attempts: 1,
-      stalls: 0,
-    });
-    await first.stop();
-    // Until explicit recovery, the dead older worker's claim still holds a current worker off its job.
-    const deadContender = s.spawn();
-    expect(
-      (
-        await Promise.race([
-          deadContender.wait("exit"),
-          deadContender.wait("run"),
-        ])
-      ).event,
-    ).toBe("exit");
-    expect(Option.getOrThrow(await inspect(s, 1))).toMatchObject({
-      state: "active",
-      attempts: 1,
-      stalls: 0,
-    });
-    expect((await cli(s, "start")).stderr).toContain("held by an older worker");
-    expect((await cli(s, "recover")).code).toBe(0);
-    const next = s.spawn();
-    await next.wait("run");
-    expect(Option.getOrThrow(await inspect(s, 1))).toMatchObject({
-      state: "active",
-      attempts: 2,
-      stalls: 1,
-    });
-    expect(
-      await Effect.runPromise(Worker.hasLegacyWorkerClaim(s.location)),
-    ).toBe(false);
-  } finally {
-    await s.close();
-  }
-}, 60_000);
-
 const within = async <A>(promise: Promise<A>) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -866,56 +706,6 @@ for (const mode of ["older-sql", "commit-kill"] as const) {
     },
     60_000,
   );
-}
-
-// Why: cancelling the last subscriber must stop inference, settle cleanup and produce no unhandled rejection.
-for (const mode of ["cancel", "failure", "defect"] as const) {
-  // Why: every batch exit must settle its resources and produce no unhandled rejection.
-  test(`benchmark ${mode === "cancel" ? "last subscriber cancellation" : mode} settles batch cleanup`, async () => {
-    const { hostBudget } = await import("../src/budget/local.ts");
-    const s = await setup();
-    const host = await hostBudget({
-      directory: s.directory,
-      threads: 2,
-      fixed: 4,
-    });
-    await host?.claims.ready;
-    try {
-      const chunk = await Effect.runPromise(
-        Blobs.BlobStore.use((blobs) =>
-          blobs.put({
-            bytes: new TextEncoder().encode("one"),
-            mediaType: "text/plain",
-            retention: "durable",
-          }),
-        ).pipe(
-          Effect.provide(Blobs.layer(s.location)),
-          Effect.provide(Store.layer(s.location, { create: false })),
-          Effect.provide(BunFileSystem.layer),
-        ),
-      );
-      const child = s.spawn(
-        { chunks: [chunk.blob.hash], mode },
-        s.repository,
-        {},
-        "shared-dense-cancel.ts",
-      );
-      await child.wait("encode");
-      if (mode === "cancel") {
-        child.send("cancel");
-        await child.wait("encoder-stopped");
-      }
-      await child.wait(mode);
-      expect(await within(child.wait("settled"))).toEqual({ event: "settled" });
-      expect(await child.child.exited).toBe(0);
-      expect(
-        child.events.filter((event) => event.event === "unhandled"),
-      ).toEqual([]);
-    } finally {
-      await s.close();
-      await host?.close();
-    }
-  }, 60_000);
 }
 
 // Why: an empty outbox must cause no database write and no further drain without another event.

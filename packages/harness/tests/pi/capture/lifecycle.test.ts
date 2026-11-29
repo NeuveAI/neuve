@@ -599,8 +599,9 @@ const unopened: OpenNativeStorage = async () => {
   throw new Error("removal reopened pi's database");
 };
 
-// R3: removal accepted any receipt of the run, so a held close's, an ended close's of a run with no
-// run.end, or one from before a reopen deleted the database the next claim resumes from.
+// Removal must not accept just any receipt of the run: a held close's, an ended close's of a run
+// with no run.end, or one from before a reopen would delete the database the next claim resumes
+// from.
 test("a held, open, forged or stale receipt never removes the folder a run resumes from; the final ended receipt does without reopening pi", async () => {
   const { location, run, claim, readCapturedDump, resumable } = lab();
   const RUN = "01LIFECYCLERECEIPTS0000000";
@@ -737,8 +738,8 @@ test("a held, open, forged or stale receipt never removes the folder a run resum
   // Alone 2.17-3.58 s, 6.16 s in its file, and 2 of 5 runs over 5 s at load 26; 10x slowest seen; SQLite and capture I/O under load.
 }, 65_000);
 
-// D1 follow-on: removal stored a capture without reading it back, so a capture Records cannot
-// return whole still let the folder, pi's only exact state, be deleted.
+// Removal reads its stored capture back: a capture Records cannot return whole must not let the
+// folder, pi's only exact state, be deleted.
 test("a capture Records cannot read back whole never removes the folder, by receipt or by the removal's own capture", async () => {
   const { location, run, claim } = lab();
   const RUN = "01LIFECYCLEREADBACK0000000";

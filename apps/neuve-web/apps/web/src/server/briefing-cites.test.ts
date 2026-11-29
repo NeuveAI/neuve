@@ -1,10 +1,10 @@
-// Why: the readers lane now writes each section's Briefed, and the unit's lead, as sentences whose
-// phrases link the hunk where a claim can be seen, and leaves the marker to the desk: a phrase over
-// lines that carry an unmet checkpoint, a conflict or a same-batch reference must be followed by that
-// pin's chip, or the reader never sees that the claim rests on a missing proof or another unit's
-// change. Only the projection can tell, because only it holds both the citation's lines and the
+// Why: the harness's readings write each section's Briefed, and the unit's lead, as sentences
+// whose phrases link the hunk where a claim can be seen, and leave the marker to the desk: a phrase
+// over lines that carry an unmet checkpoint, a conflict or a same-batch reference must be followed
+// by that pin's chip, or the reader never sees that the claim rests on a missing proof or another
+// unit's change. Only the projection can tell, because only it holds both the citation's lines and the
 // margin's anchors. These run a packet built as a redesigned one is through `deskData`, with the
-// citations resolved as Records resolves them from its commit 6c10cb3b (a hunk of a section that
+// citations resolved as Records resolves them (a hunk of a section that
 // holds one hunk to that section's lines; a hunk of a section with several stays `not-published`),
 // and pin: the unit's own Briefed leads and is never said again as a row; each phrase gets the chip
 // of the first pin over its lines (by line, a tie by kind), never a proven checkpoint's and none
@@ -18,7 +18,7 @@
 // per line, and a phrase over any of them counts as its one checkpoint's), while a phrase citing the
 // marker itself keeps its chip; a row no agent decided
 // draws its "No agent decision" line, so its phrases take no chip. No link markup ever shows: a `[`
-// that opens no complete link (the readers' cut, "… are [delegated…") reads without the bracket, a
+// that opens no complete link (the readings' cut, "… are [delegated…") reads without the bracket, a
 // link the parser cannot read or cut just after its phrase reads as its words, in the lead, the
 // rows, Explained and the overview digest; code's brackets and a running "[x]" stay. Phrase-level cites (`h<hex>@<start>-<end>`) come
 // resolved as the hunk narrowed to those lines; each phrase lands on its own lines and only the one
@@ -85,7 +85,9 @@ const ownedOf = (section: (typeof SECTIONS)[number]) => ({
   endLine: section.end,
 })
 
-/** A section as records-core reads one from the unit's blob, its content as the readers write it. */
+/**
+ * A section as records-core reads one from the unit's blob, its content as the readings write it.
+ */
 const sectionOf = (
   section: (typeof SECTIONS)[number],
   content: { briefed?: string; explained?: Explained } = {}
@@ -108,7 +110,7 @@ const sectionOf = (
 })
 
 /**
- * The batch's cited IDs as Records at 6c10cb3b resolves them (`resolverFor`'s `ownResolution`): a
+ * The batch's cited IDs as Records resolves them (`resolverFor`'s `ownResolution`): a
  * hunk every citing section cites alone resolves to that section's file and owned ranges; a hunk of
  * a section whose Facts cite several stays `not-published`, with its reason.
  */
@@ -149,7 +151,7 @@ const citations = () => {
   }
 }
 
-/** A checkpoint as Records reads it, anchored on owned lines (11.17). */
+/** A checkpoint as Records reads it, anchored on owned lines. */
 const checkpoint = (
   number: number,
   proof: string,
@@ -229,7 +231,7 @@ const unit = (
     sections: sections.map((section) =>
       sectionOf(section, options.content?.[section.key])
     ),
-    // Code's same-batch reference on locate's lines (readers' 3.5).
+    // Code's same-batch reference on locate's lines.
     references: [
       reference(SAME_BATCH, "same-batch", 33),
       ...(options.references ?? []),
@@ -340,7 +342,7 @@ const sameBatchChip = {
   ariaLabel: `Same batch, ${PATH}`,
 } satisfies BriefingSegment
 
-/** The unit lead as the readers write it: one paragraph, hunk-linked phrases. */
+/** The unit lead as the readings write it: one paragraph, hunk-linked phrases. */
 const LEAD = `Opening a project [now probes the cache first](${H.A}) and [locating one reuses the shared lookup](${H.B}). [Checkout keeps its old retry](${H.C}), and [stale entries are dropped](${H.D1}).`
 
 /** The chips a briefing carries, by marker key. */
@@ -432,7 +434,7 @@ describe("the unit lead and its cited phrases", () => {
     })
   })
 
-  test("without a Briefed of the unit's own, the lead and rows are as before", () => {
+  test("without a Briefed of the unit's own, the lead comes from the unit's Facts and each row keeps its Briefed", () => {
     const desk = deskOf(
       unit({
         content: {
@@ -498,7 +500,7 @@ describe("the unit lead and its cited phrases", () => {
 
   test("a hunk split between sections: a pin over any of its ranges on its side chips, and it lands on its first", () => {
     // Records resolves a hunk every citing section cites alone to all of those sections' lines
-    // (`ownResolution` at 6c10cb3b): here checkout's 50-54, then a second range.
+    // (`ownResolution`): here checkout's 50-54, then a second range.
     const split = (
       second: { side: string; startLine: number; endLine: number },
       conflict?: ReturnType<typeof reference>
@@ -866,7 +868,7 @@ describe("no link markup", () => {
   test("a [ that opens no complete link reads without the bracket, in the lead, a row and Explained", () => {
     const desk = deskOf(
       unit({
-        // The readers' cut, as the second release showed it.
+        // The readings' cut.
         briefed: `Checkout [keeps its old retry](${H.C}). The same-key requirements are [delegated…`,
         content: {
           // A stray [ before a complete link: the link is its own last [ on.

@@ -1,4 +1,5 @@
-// Why: loop-owning stages must preserve stage policy and durable tool ordering without a model or Claude process.
+// Loop-owning stages must preserve stage policy and durable tool ordering without a model or Claude
+// process.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -177,7 +178,7 @@ for (const result of [
           await turn.message();
         },
         async (turn) => {
-          expect(turn.final).toBe(false); // A text-only round receives today's continuation first.
+          expect(turn.final).toBe(false); // A text-only round receives the continuation first.
           expect(turn.prompt).toContain("[harness: open items]");
           await turn.message();
         },
@@ -490,7 +491,7 @@ function untilAborted(signal: AbortSignal) {
   });
 }
 
-// Why: stopping the owner must close the session even when no tool or runtime event arrives.
+// Stopping the owner must close the session even when no tool or runtime event arrives.
 test("owner abort closes an in-flight session and releases a message-barrier waiter", async () => {
   let started = () => {};
   const ready = new Promise<void>((resolve) => {
@@ -520,7 +521,7 @@ test("owner abort closes an in-flight session and releases a message-barrier wai
   }
 });
 
-// Why: refusal retries must remain final turns and retain today's prompt and allowance.
+// A refusal retry stays a final turn: it gets the refusal prompt and keeps the turn allowance.
 test("a refused final output gets the existing refusal prompt, then can succeed", async () => {
   const w = await setup(
     "final-retry",
@@ -550,7 +551,7 @@ test("a refused final output gets the existing refusal prompt, then can succeed"
   }
 });
 
-// Why: a reminder must survive result clipping and only be delivered once per context.
+// A reminder must survive result clipping and only be delivered once per context.
 test("the 85-percent reminder is appended once to an eligible tool result", async () => {
   const w = await setup(
     "reminder",
@@ -597,7 +598,7 @@ test("the 85-percent reminder is appended once to an eligible tool result", asyn
   }
 });
 
-// Why: a dead stream or a failed final outcome must close the same scope as a successful turn.
+// A dead stream or a failed final outcome must close the same scope as a successful turn.
 for (const failure of ["stream-ended", "final-provider"] as const) {
   test(`${failure} cannot leave a contract session open`, async () => {
     const scripts: Script[] =
@@ -647,7 +648,7 @@ for (const failure of ["stream-ended", "final-provider"] as const) {
   });
 }
 
-// Why: a native refusal is a completed stage turn, not a zero-turn transport failure.
+// A native refusal is a completed stage turn, not a zero-turn transport failure.
 test("a native refusal counts as a message and continues with the existing prompt", async () => {
   const w = await setup("refusal", [
     async (turn) => {
@@ -673,7 +674,7 @@ test("a native refusal counts as a message and continues with the existing promp
   }
 });
 
-// Why: the effect must see its started marker, and a duplicate callback must return the committed result.
+// The effect must see its started marker, and a duplicate callback must return the committed result.
 test("started and completed tool markers surround a single stateful effect", async () => {
   const w = await setup(
     "started-marker",
@@ -735,7 +736,7 @@ test("started and completed tool markers surround a single stateful effect", asy
   }
 });
 
-// Why: endTurn permits runtimes to cancel uninvoked siblings without invalidating an accepted submit.
+// EndTurn permits runtimes to cancel uninvoked siblings without invalidating an accepted submit.
 test("cancelled siblings after an accepted submission remain ineligible", async () => {
   let acceptedOutput: unknown;
   const w = await setup(
@@ -780,7 +781,7 @@ test("cancelled siblings after an accepted submission remain ineligible", async 
   }
 });
 
-// Why: an explicit runtime cancellation must release the ordered handler barrier before turn end.
+// An explicit runtime cancellation must release the ordered handler barrier before turn end.
 test("an errored settlement releases a later sibling waiting on an observed call", async () => {
   const w = await setup("settled-barrier", [
     async (turn) => {
@@ -810,7 +811,7 @@ test("an errored settlement releases a later sibling waiting on an observed call
   }
 });
 
-// Why: the runtime can publish a held cancellation before collecting the call's message.
+// The runtime can publish a held cancellation before collecting the call's message.
 for (const status of ["completed", "interrupted", "failed"] as const) {
   test(`a cancelled announcement's message preserves the ${status} turn`, async () => {
     const outcome: TurnOutcome =
@@ -920,7 +921,7 @@ for (const status of ["completed", "interrupted", "failed"] as const) {
   });
 }
 
-// Why: announcements must not authorize effects or accept malformed runtime identities and settlements.
+// Announcements must not authorize effects or accept malformed runtime identities and settlements.
 for (const scenario of [
   "successful",
   "undeclared",
@@ -989,7 +990,7 @@ for (const scenario of [
   });
 }
 
-// Why: an announcement is durable before acknowledgement, but only a finished message permits execution.
+// An announcement is durable before acknowledgement, but only a finished message permits execution.
 test("an announced call waits for its finished message and then follows the existing path", async () => {
   const published = Promise.withResolvers<void>();
   const w = await setup(
@@ -1053,7 +1054,7 @@ test("an announced call waits for its finished message and then follows the exis
   }
 });
 
-// Why: older persisted rounds have no announcements and must keep their saved point and call ledger.
+// Older persisted rounds have no announcements and must keep their saved point and call ledger.
 test("historical stage documents default to no announced calls", async () => {
   const w = await setup("historical-announcements", [accept]);
   try {
@@ -1072,7 +1073,7 @@ test("historical stage documents default to no announced calls", async () => {
   }
 });
 
-// Why: only an errored settlement of an observed or announced call can cancel it without a committed outcome.
+// Only an errored settlement of an observed or announced call can cancel it without a committed outcome.
 for (const status of ["observed", "started", "unknown"] as const) {
   test(`${status} call with an invalid tool settlement stays a protocol error`, async () => {
     const w = await setup(
@@ -1121,7 +1122,7 @@ for (const status of ["observed", "started", "unknown"] as const) {
   });
 }
 
-// Why: absent an explicit settlement, only policy-ended messages and final-turn calls may be cancelled.
+// Absent an explicit settlement, only policy-ended messages and final-turn calls may be cancelled.
 for (const finalTurn of [false, true]) {
   test(`undelivered calls in a ${finalTurn ? "final" : "non-ending"} message`, async () => {
     const script: Script = async (turn) => {
@@ -1177,7 +1178,7 @@ for (const finalTurn of [false, true]) {
   });
 }
 
-// Why: a failed terminal event or dead stream must release handlers waiting for missing earlier calls, before cutoff.
+// A failed terminal event or dead stream must release handlers waiting for missing earlier calls, before cutoff.
 for (const failure of ["terminal", "dead-stream"] as const) {
   test(`${failure} releases an undelivered handler and preserves the failure`, async () => {
     let released = false;
@@ -1251,7 +1252,7 @@ for (const failure of ["terminal", "dead-stream"] as const) {
   });
 }
 
-// Why: neither unexpected provider prose nor an incidental message on a typed failure may reach durable task, capture or log records.
+// Neither unexpected provider prose nor an incidental message on a typed failure may reach durable task, capture or log records.
 for (const known of [false, true]) {
   test(`${known ? "typed" : "unexpected"} runtime errors retain only safe failure fields`, async () => {
     const marker = "SYNTHETIC_PROVIDER_SECRET_7f3";
@@ -1315,7 +1316,7 @@ for (const known of [false, true]) {
   });
 }
 
-// Why: streaming deltas must not turn the recovery document into a per-token write log, and the run log
+// Streaming deltas must not turn the recovery document into a per-token write log, and the run log
 // holds no prompt bodies or tool content, so streamed text is dropped and inputs are hashed.
 test("text deltas cause no SQLite document writes, and the run log keeps only their metadata", async () => {
   const writes: number[] = [];
@@ -1428,7 +1429,7 @@ test("text deltas cause no SQLite document writes, and the run log keeps only th
   expect(writes[1]).toBe(writes[0]);
 });
 
-// Why: the next recovery round needs durable counters and decisions, while pre-fix documents must still parse.
+// The next recovery round needs durable counters and decisions, while documents without them must still parse.
 test("loop state and physical attempts are persisted with backward-compatible defaults", async () => {
   const w = await setup(
     "loop-state",
@@ -1483,7 +1484,7 @@ test("loop state and physical attempts are persisted with backward-compatible de
   }
 });
 
-// Why: a schema error quotes an unrecognized submitted key, so a backstop gap logs no cause, as pi's does;
+// A schema error quotes an unrecognized submitted key, so a backstop gap logs no cause, as pi's does;
 // only repaired output, whose schema parsed, keeps its check messages.
 for (const path of ["submissions", "final"] as const) {
   test(`a ${path} backstop logs its gap without a cause that could quote submitted keys`, async () => {

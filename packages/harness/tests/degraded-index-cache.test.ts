@@ -1,6 +1,6 @@
-// Why: a tree index with retryable Graph fallbacks was kept nowhere, so every finder call rebuilt it
-// and re-read Graph for every blob. It must be built once per review, still disclose its fallbacks,
-// never outlive the process's review, and be retried when the next review starts.
+// Why: if a tree index with retryable Graph fallbacks were kept nowhere, every lookup would rebuild
+// it and read Graph again for every blob. It must be built once per review, still disclose its
+// fallbacks, never outlive the process's review, and be retried when the next review starts.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -103,7 +103,7 @@ const snapshotFile = (revision: string, source: OutlineSource) =>
       .digest("hex")}.index`,
   );
 
-// The regression: a review's repeated finder calls rebuilt the same degraded tree each time.
+// A review's repeated lookups build the same degraded tree once.
 test("a degraded index is built once in a process and served from the cache after", async () => {
   const head = tree("once.ts", "export const once = 1;\n");
   const source = unavailable("absent-once");
@@ -204,7 +204,7 @@ test("a degraded index writes no snapshot and is not returned by an unreferenced
   }
 }, 30_000);
 
-// `partial` is fixed by the blobs and the chunker recipe, so it no longer makes an index degraded.
+// `partial` is fixed by the blobs and the chunker recipe, so it does not make an index degraded.
 test("a snapshot with a partial path and no retryable chunk is served", async () => {
   const { deserialize, serialize } = await import("node:v8");
   const { readFileSync, writeFileSync } = await import("node:fs");
@@ -275,7 +275,7 @@ test.skipIf(!graphInstalled)(
       computed: 0,
       reused: 1,
     });
-    // Healthy now: kept in the cache and the snapshot, and forgetting no longer drops it.
+    // Healthy now: kept in the cache and the snapshot, and forgetting does not drop it.
     expect(existsSync(snapshotFile(head, captureOutlineSource()))).toBe(true);
     forgetDegradedIndexes();
     const third = await run(

@@ -41,13 +41,13 @@ import {
 export { narrowedCite, type HunkRange };
 
 /**
- * The briefing step (NEU-148 round 27, `design/readers-briefings.md`): the model-written Briefed,
- * Explained and batch digest, written after a reading group's Assess, from the plan, code's Facts,
- * Assess's text (with each requirement's hunks and tests), the group's confirmed links to the batch's
- * other sections, the Frame and the Map only. Round 27b (`design/readers-briefing-rubric.md`): it
+ * The briefing step: the model-written Briefed, Explained and batch digest, written after a reading
+ * group's Assess, from the plan, code's Facts, Assess's text (with each requirement's hunks and
+ * tests), the group's confirmed links to the batch's other sections, the Frame and the Map only. It
  * writes behaviour and its consequences, never a list of files, links every claim to its hunk, writes
- * Briefed for every section, and a lead for each file with several sections in the call. It judges nothing: it is never shown a lane, a
- * verdict, a Lane review, a finding, a comment, a unit or a proof state, and it writes no verdict.
+ * Briefed for every section, and a lead for each file with several sections in the call. It judges
+ * nothing: it is never shown a lane, a verdict, a Lane review, a finding, a comment, a unit or a
+ * proof state, and it writes no verdict.
  *
  * - **Parts.** One call writes a reading group's sections that fall in one batch together, at most
  *   `BRIEFING_PART_BOUND` of them, a file's sections in one part unless the file alone has more
@@ -73,28 +73,19 @@ export { narrowedCite, type HunkRange };
 /** At most this many sections in one call: a first value, tuned later from the measuring run. */
 export const BRIEFING_PART_BOUND = 8;
 export const BRIEFING_TURNS = 2;
-/**
- * 1: the first briefing prompt. 2 (round 27b): behaviour, never files; every claim linked to its
- * hunk; Briefed for every section; a lead for each file with several sections.
- */
 export const BRIEFING_PROMPT_VERSION = 3;
-/**
- * 1: the first digest prompt. 2 (round 27b): the behaviour and evidence rules added. 3: the evidence
- * rule cites the lines of a hunk (`h…@82-84`).
- */
 export const DIGEST_PROMPT_VERSION = 3;
 /**
- * 1: the first answer form (`BriefingAnswer`): one submit tool for every briefing step, since an
- * agent kind's tool declarations are frozen by its first step. 2: `briefed` required on every
- * section, and `leads`.
+ * The answer form (`BriefingAnswer`): one submit tool for every briefing step, since an agent
+ * kind's tool declarations are frozen by its first step.
  */
 export const BRIEFING_ANSWER_VERSION = 3;
-/** 1: the first stored form (`BriefingStored`). 2: `leads` in the repaired answer. */
+/** The stored form (`BriefingStored`). */
 export const BRIEFING_STORED_VERSION = 3;
 /** The briefing's recipe: its own version, over the readings' reading text it renders. */
 export const BRIEFING_RECIPE = `neuve-briefing-v3+${READING_RECIPE}`;
 
-/** The bounds code clips to, in characters (10.139): Briefed, each side of Explained, the digest. */
+/** The bounds code clips to, in characters: Briefed, each side of Explained, the digest. */
 export const BRIEFED_CHARS = 500;
 /** A file's lead, in code points (`LEAD_POINTS`, records' bound on a unit's lead). */
 export const LEAD_CHARS = LEAD_POINTS;
@@ -559,7 +550,7 @@ export interface PartMaterial {
   readonly digest: boolean;
   /** The part's sections in part order (`BriefingPart.sections`), as the key holds them. */
   readonly keys: ReadonlyArray<string>;
-  /** Every section of the part, sorted: each is asked for Briefed (round 27b). */
+  /** Every section of the part, sorted: each is asked for Briefed. */
   readonly asked: ReadonlyArray<string>;
 }
 
@@ -813,9 +804,8 @@ const NEUTRAL =
   "You describe; you never judge. Do not say whether the change is correct, safe, ready, approved or needs changes, and do not say who should review it or how.";
 
 /**
- * The briefing's rubric: the design's 3.2 text (`design/readers-briefing-rubric.md`, prompt version
- * 2), with the coordinator's round 27b rulings (version 3): every claim linked to the narrowest lines
- * of its hunk (`h…@82-84`), and a behaviour title for every section and every lead.
+ * The briefing's rubric: every claim linked to the narrowest lines of its hunk (`h…@82-84`), and a
+ * behaviour title for every section and every lead.
  */
 export const briefingSystem = `You write the briefing a reviewer reads before the code: what each numbered section changes in how the product or system behaves, and what follows from it. You describe; you never judge. Do not say whether the change is correct, safe, ready, approved or needs changes, and do not say who should review it or how.
 
@@ -1727,7 +1717,7 @@ export const BriefingStored = z.strictObject({
   batch: z.string().min(1),
   /** Identity keys in the key's order: a part's sections, or the digest's batch's read sections. */
   sections: z.array(z.string()),
-  /** Every section of a part: each is asked for Briefed (round 27b). */
+  /** Every section of a part: each is asked for Briefed. */
   asked: z.array(z.string()),
   /** The sections the repaired answer leaves unanswered (no Explained, or no Briefed). */
   unanswered: z.array(z.string()),

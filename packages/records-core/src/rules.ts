@@ -6,14 +6,14 @@ import { WorkflowRuleViolation } from "./errors.ts";
 
 /**
  * Review-workflow rules checked inside the append transaction, against the projections as they stand
- * after every earlier event in the same transaction (5.5's "checked in the append transaction").
+ * after every earlier event in the same transaction.
  *
- * - Only a human records an approval on a unit whose current lane is human-required (4.5, 0009). An
- *   approval appended before the unit became human-required is kept; whether it still closes the unit
- *   is judged on read against the current lane (`Dispositions.judge`, 4.13).
+ * - Only a human records an approval on a unit whose current lane is human-required (architecture
+ *   record 0009). An approval appended before the unit became human-required is kept; whether it
+ *   still closes the unit is judged on read against the current lane (`Dispositions.judge`).
  * - A disposition that supersedes another, and every retraction, must name a disposition already in the
  *   log by the same author on the same unit and cycle: only the author retracts or replaces it.
- * - Every comment a request for changes rests on (`disposition.recorded@2`, 10.69) must be a comment
+ * - Every comment a request for changes rests on (`disposition.recorded@2`) must be a comment
  *   already in the log on the same unit and cycle. Publish appends comments before dispositions.
  * - Feedback (`checkFeedbackRules`) is recorded only by a registered human, on a target of the kind
  *   it names with the target's own attribution, and corrects only that person's current answer on
@@ -64,13 +64,9 @@ export const checkWorkflowRules = (event: RecordEvent) =>
         });
       return;
     }
-    if (
-      event.kind === "feedback.recorded@1" ||
-      event.kind === "feedback.recorded@2"
-    )
+    if (event.kind === "feedback.recorded@2")
       return yield* checkFeedbackRules(event);
     if (
-      event.kind !== "disposition.recorded@1" &&
       event.kind !== "disposition.recorded@2" &&
       event.kind !== "disposition.carried@1" &&
       event.kind !== "disposition.retracted@1"
@@ -83,8 +79,7 @@ export const checkWorkflowRules = (event: RecordEvent) =>
       new WorkflowRuleViolation({ eventId: event.id, rule, message });
 
     if (
-      (event.kind === "disposition.recorded@1" ||
-        event.kind === "disposition.recorded@2" ||
+      (event.kind === "disposition.recorded@2" ||
         event.kind === "disposition.carried@1") &&
       event.payload.verdict === "approve"
     ) {
@@ -174,16 +169,13 @@ export const currentFeedback = (actorId: string, targetEventId: string) =>
   });
 
 /**
- * Feedback's rules (FB1, FB3). Feedback changes nothing in the review, and these keep it that way:
+ * Feedback's rules. Feedback changes nothing in the review, and these keep it that way:
  * the only link it may carry is to the same person's current answer on the same target, so its
  * supersession can never retract a disposition or set aside a packet. One current answer per person
  * and target: a second answer must supersede the first, so first and final stay one chain.
  */
 const checkFeedbackRules = (
-  event: Extract<
-    RecordEvent,
-    { kind: "feedback.recorded@1" | "feedback.recorded@2" }
-  >,
+  event: Extract<RecordEvent, { kind: "feedback.recorded@2" }>,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

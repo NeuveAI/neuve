@@ -23,10 +23,10 @@ import type { DeskBatchContext } from "@workspace/ui/neuve/types"
 /**
  * No review batch yet. On the batch overview it offers "Start a review": a
  * button whose handler asks the assigned harness to register a batch (the
- * backend wires it; the mock pages use a stand-in). Elsewhere (desk,
+ * backend wires it). Elsewhere (desk,
  * lineage) it only says why there is nothing to show.
  *
- * With `start` (the live overview, M5 ST2–ST4) it shows the branch it will
+ * With `start` (the live overview) it shows the branch it will
  * review against its base before the press, a refusal or the last review's
  * failure in the button's failed state, and the running state while a
  * requested review works.
@@ -152,7 +152,7 @@ export function UnknownUnitEmpty({
 
 /**
  * `/changes/<sha>` that names no registered revision and is not the
- * submitted branch's observed head (round 3, item 16): a plain not-found,
+ * submitted branch's observed head: a plain not-found,
  * never the route's validation pattern.
  */
 export function UnknownCommitEmpty({

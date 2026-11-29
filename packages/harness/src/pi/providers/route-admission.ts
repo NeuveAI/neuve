@@ -1,4 +1,4 @@
-import { preserveUnknown } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { readData } from "@neuve/records-core";
 import { createHash, randomUUID } from "node:crypto";
 import {

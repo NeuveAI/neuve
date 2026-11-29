@@ -1,4 +1,4 @@
-// Why (8.19): during the pi transition a newer build writes to the same store as main's installed
+// Why: during the pi transition a newer build writes to the same store as main's installed
 // copy, adding event kinds, a job kind (`review.run@3`), tables and migrations main does not know.
 // Main must keep working there: every read that walks the log or the queue skips those rows and
 // leaves them as they are, its worker never claims or recovers the newer build's jobs, and migrate
@@ -262,7 +262,7 @@ test("main's worker never claims or recovers the newer build's review jobs", asy
         for (;;) {
           const job = yield* q.take([
             "review.run@2",
-            "stack.fetch",
+            "commit.prepare",
             "scope.fetch",
           ]);
           if (Option.isNone(job)) break;
@@ -278,6 +278,16 @@ test("main's worker never claims or recovers the newer build's review jobs", asy
     1,
   );
   expect(taken.claimed).not.toContain("review.run@3");
+  for (const { jobSeq } of before.jobs as Array<{ jobSeq: number }>) {
+    const refused = await runOn(
+      store.location,
+      Effect.flip(withQueue((q) => q.drop(jobSeq))),
+    );
+    expect(refused).toMatchObject({
+      _tag: "JobHeldByNewerBuild",
+      kind: "review.run@3",
+    });
+  }
   expect(await newerRows(store.location)).toEqual(before);
 });
 
@@ -484,7 +494,7 @@ test("skipping newer kinds never hides corrupt rows", async () => {
   // Alone 0.83-0.93 s; 10x slowest, at least 30 s; SQLite and capture I/O under load.
 }, 30_000);
 
-// Why (8.19): a hand enqueue whose key a newer build's job holds must name that job instead of
+// Why: a hand enqueue whose key a newer build's job holds must name that job instead of
 // reporting the store as corrupt, and the ended count a request takes its generation from must see
 // the newer build's ended jobs without decoding them.
 test("a hand enqueue names the newer build's job, and ended runs count whatever their kind", async () => {

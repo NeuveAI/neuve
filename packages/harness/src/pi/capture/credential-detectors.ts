@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { inspect } from "node:util";
-import type { Json } from "./types.ts";
 import { z } from "zod";
 import {
   artifactRepresentation,

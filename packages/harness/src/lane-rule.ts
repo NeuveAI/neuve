@@ -1,8 +1,8 @@
 import type { AssembledUnit } from "@neuve/records-schema";
 
 /**
- * The lane rule, apart from Assemble so the lanes evals can recompute a published unit's lane from
- * its recorded assessment alone (10.137): it reads only the assessment, never the pipeline.
+ * The lane rule: a section's lane from its recorded assessment alone. It reads only the assessment,
+ * never the pipeline.
  */
 
 /** A lane, from least to most cautious (`LANE_ORDER`). */
@@ -12,13 +12,11 @@ type LaneName = AssembledUnit["assessment"]["lane"];
 export type Axis = "complexity" | "ease-of-validation";
 
 /**
- * A move on the matrix (decision 14.28): one signal that raises one axis one step toward a person,
- * with the IDs it cites. On two levels one step is the top level, so a move makes complexity high
- * or validation hard, and never lowers either. Two signals: a finder's finding that Verify kept,
- * placed on the section (`kept-finding`, cited by the finding's comment ID, `movesOf`), and a
- * request for changes resting on Verify-confirmed claims (`confirmed-request-changes`, 14.34, cited
- * by those claims' IDs, `confirmedMoveOf`), on both axes. The blast radius is
- * recorded and moves nothing until it is measured (14.22).
+ * A move on the matrix: one signal that raises one axis one step toward a person, with the IDs it
+ * cites. On two levels one step is the top level, so a move makes complexity high or validation
+ * hard, and never lowers either. The one signal is a request for changes resting on
+ * Verify-confirmed claims (`confirmed-request-changes`, cited by those claims' IDs,
+ * `confirmedMoveOf`), on both axes. The blast radius is recorded and moves nothing.
  */
 export interface Move {
   readonly signal: MoveSignal;
@@ -28,67 +26,13 @@ export interface Move {
 }
 
 /** The signals a move may carry (`Move.signal`). */
-export type MoveSignal = "kept-finding" | "confirmed-request-changes";
-
-/** A finding's kind and what it is about, as Find stores them (`FindingKind`, `FindingAbout`). */
-export type FindingKindName = "defect" | "risk" | "question" | "pattern-note";
-export type FindingAboutName = "code" | "tests" | "proof";
+export type MoveSignal = "confirmed-request-changes";
 
 /**
- * The axis each kept finding moves, by kind and what it is about (14.28). A finding about code
- * claims something about what the change does or reaches: complexity. One about tests or proof
- * claims the proof does not establish correctness (10.63, 11.10): ease of validation. A pattern
- * note moves nothing (9.10: it may deserve a comment without requiring action).
- */
-export const FINDING_MOVES: Readonly<
-  Record<FindingKindName, Readonly<Record<FindingAboutName, Axis | null>>>
-> = {
-  defect: {
-    code: "complexity",
-    tests: "ease-of-validation",
-    proof: "ease-of-validation",
-  },
-  risk: {
-    code: "complexity",
-    tests: "ease-of-validation",
-    proof: "ease-of-validation",
-  },
-  question: {
-    code: "complexity",
-    tests: "ease-of-validation",
-    proof: "ease-of-validation",
-  },
-  "pattern-note": { code: null, tests: null, proof: null },
-};
-
-/** The moves a section's kept findings give, one per finding that moves an axis, in the order given. */
-export const movesOf = (
-  findings: ReadonlyArray<{
-    /** The finding's comment ID (`findingCommentId`). */
-    readonly id: string;
-    readonly kind: FindingKindName;
-    readonly about: FindingAboutName;
-  }>,
-): Array<Move> =>
-  findings.flatMap((finding) => {
-    const axis = FINDING_MOVES[finding.kind][finding.about];
-    return axis === null
-      ? []
-      : [
-          {
-            signal: "kept-finding" as const,
-            axis,
-            direction: "toward-human" as const,
-            cites: [finding.id],
-          },
-        ];
-  });
-
-/**
- * The axes a confirmed request for changes moves, one move each (decision 14.34, both axes): it
+ * The axes a confirmed request for changes moves, one move each: it
  * raises complexity to high and makes validation hard, so such a section is high and hard,
  * human-required, at any level Assess gave ("lands in 'needs a person' every time"). Matrix moves,
- * not a floor: each cites the confirmed claims, cited evidence on its axis for 10.9. The one list
+ * not a floor: each cites the confirmed claims, cited evidence on its axis. The one list
  * `confirmedMoveOf` gives, `readMove` accepts and `laneOf`'s note reads.
  */
 export const CONFIRMED_AXES: ReadonlyArray<Axis> = [
@@ -97,15 +41,12 @@ export const CONFIRMED_AXES: ReadonlyArray<Axis> = [
 ];
 
 /**
- * The moves a section's standing verdict gives (decision 14.34, lane rule 5): a request for changes
- * that rests on at least one Verify-confirmed claim (a kept finder defect, or a Lane review defect
- * claim Verify confirmed: the verdict's `restsOn`) raises the section's complexity and makes it hard
+ * The moves a section's standing verdict gives: a request for changes that rests on at least one
+ * Verify-confirmed claim (the verdict's `restsOn`) raises the section's complexity and makes it hard
  * to validate (`CONFIRMED_AXES`), since once a defect is confirmed its fix must be validated again.
- * Each move is cited by those claims' IDs, which count as cited evidence for 10.9 as any move's do,
- * so a gap cannot lower the section. They are moves besides the kept findings' own, which still move
- * their axis as before. An approval, no verdict, or a request resting on no confirmed claim gives
- * none; the caller gives none to an undecided section (14.4), which is human-required whatever it
- * holds.
+ * Each move is cited by those claims' IDs, which count as cited evidence, so a gap cannot lower the
+ * section. An approval, no verdict, or a request resting on no confirmed claim gives none; the
+ * caller gives none to an undecided section, which is human-required whatever it holds.
  */
 export const confirmedMoveOf = (
   verdict: "approve" | "request-changes" | null,
@@ -121,9 +62,9 @@ export const confirmedMoveOf = (
     : [];
 
 /**
- * The matrix (4.2, 10.82, 10.55, 10.9, 4.4), quadrant to lane, as the one table `laneOf` reads:
- * - low and easy: static automation when every validation requirement is solid, else agentic
- *   (10.82, which supersedes 10.4): `by-proof`;
+ * The matrix, quadrant to lane, as the one table `laneOf` reads:
+ * - low and easy: static automation when every validation requirement is solid, else agentic:
+ *   `by-proof`;
  * - low and hard: human-suggested;
  * - high and easy: agentic only when the reading did not ask for a person and no move raised the
  *   section, else human-suggested: `by-lean`;
@@ -145,12 +86,8 @@ const readMove = (value: unknown): Move => {
   if (
     move === null ||
     typeof move !== "object" ||
-    (move.signal !== "kept-finding" &&
-      move.signal !== "confirmed-request-changes") ||
-    (move.axis !== "complexity" && move.axis !== "ease-of-validation") ||
-    // A confirmed request for changes moves only the axes 14.34 gives it (`CONFIRMED_AXES`).
-    (move.signal === "confirmed-request-changes" &&
-      !CONFIRMED_AXES.includes(move.axis)) ||
+    move.signal !== "confirmed-request-changes" ||
+    !CONFIRMED_AXES.includes(move.axis as Axis) ||
     move.direction !== "toward-human" ||
     !Array.isArray(move.cites) ||
     !move.cites.every((cite) => typeof cite === "string")
@@ -162,12 +99,12 @@ const readMove = (value: unknown): Move => {
 };
 
 /**
- * Quadrant to lane through `MATRIX`, with the gap rules (4.4, 10.9, 10.55). Each axis is the
+ * Quadrant to lane through `MATRIX`, with the gap rules. Each axis is the
  * reading's level, raised by the moves (`movement`): complexity is high when the reading says so or
  * any move is on it, validation hard likewise. A move's cites count as cited evidence on its axis
- * (10.9). High and easy follows the lean, and any move voids an agentic answer there: the reading
- * never saw the finding. A gap sends the section to human-suggested, except that one cited on both
- * axes as high and hard stays human-required (10.9). With no moves this is lane rule 3's `laneOf`.
+ * High and easy follows the lean; no move reaches it, since a confirmed request for changes
+ * moves both axes (`CONFIRMED_AXES`). A gap sends the section to human-suggested, except that one cited on both
+ * axes as high and hard stays human-required. With no moves this is lane rule 3's `laneOf`.
  */
 export const laneOf = (assessment: {
   readonly complexity: {
@@ -219,22 +156,20 @@ export const laneOf = (assessment: {
     if (assessment.validation.requirements.length > 0 && open.length === 0) {
       lane = "static-automation";
       note =
-        "low and easy, every validation requirement solid (two or more current kinds agree): static automation (10.82)";
+        "low and easy, every validation requirement solid (two or more current kinds agree): static automation";
     } else {
       lane = "agentic";
-      note = `low and easy: agentic; static automation needs every validation requirement solid, and ${open.length === 0 ? "no requirement is stated" : open.map((r) => `"${r.requirement.slice(0, 80)}" is ${r.coverage}`).join("; ")} (10.82)`;
+      note = `low and easy: agentic; static automation needs every validation requirement solid, and ${open.length === 0 ? "no requirement is stated" : open.map((r) => `"${r.requirement.slice(0, 80)}" is ${r.coverage}`).join("; ")}`;
     }
   } else if (cell === "by-lean") {
     lane =
-      assessment.lean?.lane === "human-suggested" || moves.length > 0
+      assessment.lean?.lane === "human-suggested"
         ? "human-suggested"
         : "agentic";
     note =
       assessment.lean?.lane === "human-suggested"
         ? `high complexity, easy to validate: human-suggested, as the lean asks (${assessment.lean.reason})`
-        : lane === "human-suggested"
-          ? "high complexity, easy to validate: human-suggested, since the reading never saw the kept finding (14.28)"
-          : "high complexity, easy to validate: agentic";
+        : "high complexity, easy to validate: agentic";
   } else {
     lane = cell;
     note =
@@ -242,23 +177,20 @@ export const laneOf = (assessment: {
         ? "low complexity, hard to validate: human-suggested"
         : "high complexity, hard to validate: human-required";
   }
-  const kept = moves.filter((move) => move.signal === "kept-finding");
-  if (kept.length > 0)
-    note += `; ${[...new Set(kept.map((move) => move.axis))].map((axis) => (axis === "complexity" ? "a kept finding about the code raises its complexity" : "a kept finding about its tests or proof makes it hard to validate")).join(", and ")} (14.28)`;
   const verdictAxes = new Set(
     moves
       .filter((move) => move.signal === "confirmed-request-changes")
       .map((move) => move.axis),
   );
   if (verdictAxes.size > 0)
-    note += `; a confirmed defect ${[...(verdictAxes.has("complexity") ? ["raises its complexity"] : []), ...(verdictAxes.has("ease-of-validation") ? ["makes it hard to validate"] : [])].join(" and ")}, since its fix must be validated again (14.34)`;
+    note += `; a confirmed defect ${[...(verdictAxes.has("complexity") ? ["raises its complexity"] : []), ...(verdictAxes.has("ease-of-validation") ? ["makes it hard to validate"] : [])].join(" and ")}, since its fix must be validated again`;
   if (assessment.gaps.length > 0) {
     if (quadrant === "high-hard" && citedComplexity && citedValidation) {
       note +=
-        "; its gaps cannot lower it, since cited evidence places it high and hard (10.9)";
+        "; its gaps cannot lower it, since cited evidence places it high and hard";
     } else {
       lane = "human-suggested";
-      note += `; a gap on ${[...new Set(assessment.gaps.map((gap) => gap.axis))].join(" and ")} sends it to human-suggested (4.4)`;
+      note += `; a gap on ${[...new Set(assessment.gaps.map((gap) => gap.axis))].join(" and ")} sends it to human-suggested`;
     }
   }
   const highComplexityValidationGap =
@@ -267,7 +199,7 @@ export const laneOf = (assessment: {
     citedComplexity &&
     validationGap;
   if (highComplexityValidationGap)
-    note += "; evidence of high complexity with a validation gap (10.55)";
+    note += "; evidence of high complexity with a validation gap";
   return { quadrant, lane, note, highComplexityValidationGap };
 };
 
@@ -677,10 +609,10 @@ const raised = (
     : lane;
 
 /**
- * The lane rule's version, as the eval sets that measure runs record it: 1, `laneOf` alone; 2
- * (10.140), then the public-surface raise; 3, per section: `laneOf`, then the public-surface raise,
- * then the code risk floors (`sectionLane`); 4 (14.28), rule 3 with each section's stored moves read by
- * `laneOf` and no `finding` floor. With no moves, rule 4 gives rule 3's lane. 5 (14.34), rule 4 with
+ * The lane rule's version, as the eval sets that measure runs record it: 1, `laneOf` alone; 2,
+ * then the public-surface raise; 3, per section: `laneOf`, then the public-surface raise, then the
+ * code risk floors (`sectionLane`); 4, rule 3 with each section's stored moves read by `laneOf` and
+ * no `finding` floor. With no moves, rule 4 gives rule 3's lane. 5, rule 4 with
  * a confirmed request for changes also moving both axes, to high complexity and hard validation
  * (`confirmedMoveOf`), stored with the section's other moves. With no confirmed request for changes, rule 5 gives rule 4's lane and
  * note.
@@ -688,10 +620,10 @@ const raised = (
 export const LANE_RULE_VERSION = 5;
 
 /**
- * The public-surface raise (10.140, kept from the lanes climb's round 1): a unit an agent or
+ * The public-surface raise: a unit an agent or
  * automation would take that adds a public name, flag, environment variable or option goes to a
  * person, suggested. It never lowers a lane. The composition applies it to each section after
- * `laneOf`, and the lanes evals with the same function, so what was measured is what runs.
+ * `laneOf`, and a stored lane can be recomputed with this same function.
  */
 export const withPublicSurface = (
   lane: AssembledUnit["assessment"]["lane"],
@@ -701,9 +633,7 @@ export const withPublicSurface = (
   return { lane: raised(lane, hits), hits };
 };
 
-// ---------------------------------------------------------------------------------------------
-// Lane rules 3 to 5: one section at a time, from its recorded values
-// ---------------------------------------------------------------------------------------------
+// Lane rules 3 to 5: one section at a time, from its recorded values.
 
 /** The lanes from least to most cautious: a later lane sends more of the work to a person. */
 export const LANE_ORDER: ReadonlyArray<LaneName> = [
@@ -725,8 +655,7 @@ export interface Floor {
 
 /**
  * The code facts the floors read, as small and structural as the rule needs: whether the section
- * removes a declaration or a public name, and the effects its impact entries name. (Facts stored
- * under rule 3 may also hold `keptFinding`, which rule 4 reads as a move instead.)
+ * removes a declaration or a public name, and the effects its impact entries name.
  */
 export interface FloorFacts {
   readonly removesDeclaration: boolean;
@@ -736,7 +665,7 @@ export interface FloorFacts {
   >;
 }
 
-/** Which floors are on. Each is off until the lanes eval measures it. */
+/** Which floors are on. The review turns none on (`readings/settled.ts`). */
 export interface FloorOptions {
   readonly removal?: boolean | undefined;
 }
@@ -744,8 +673,7 @@ export interface FloorOptions {
 /**
  * The floors that apply to a section, from code facts. One rule, `removal`, off unless
  * `options.removal`: a section that removes a declaration or a public name, or that something it
- * changes is removed, disabled or narrowed, holds at least human-suggested. (Rule 3's `finding`
- * floor is gone: under rule 4 a kept finding is a move on the matrix, read by `laneOf`.)
+ * changes is removed, disabled or narrowed, holds at least human-suggested.
  */
 export const floorsOf = (
   facts: FloorFacts,
@@ -764,11 +692,10 @@ export const floorsOf = (
     ? [{ rule: "removal" as const, to: "human-suggested" as const }]
     : [];
 
-/** A recorded floor's reason in a reader's words; a floor an older build recorded keeps its own. */
+/** A recorded floor's reason in a reader's words. */
 const FLOOR_WORDS: Readonly<Record<string, string>> = {
   removal:
     "it removes, disables or narrows existing behaviour, so a person is suggested",
-  finding: "a finder's finding on this change is kept, so a person looks at it",
 };
 
 /**
@@ -828,7 +755,7 @@ export interface RecordedEntry {
   } | null;
   readonly lane: { readonly floors: ReadonlyArray<Floor> };
   readonly undecided?: { readonly cause: string } | undefined;
-  /** A lockfile or declared-generated file: no reading is made, as today's code-only batch has none. */
+  /** A lockfile or declared-generated file: no reading is made, as the code-only batch has none. */
   readonly excluded?: { readonly reason: string } | undefined;
 }
 
@@ -837,7 +764,7 @@ export interface RecordedEntry {
  * values, its stored moves included, except that an undecided entry is human-required whatever else it holds. `judged` and
  * `surfaced` are still computed where there is an assessment, and null where there is none (no
  * floor raised anything then). An entry with no assessment is undecided (human-required) or an
- * excluded file (human-suggested, as today's review gives a lockfile or a declared-generated file);
+ * excluded file (human-suggested, as the review gives a lockfile or a declared-generated file);
  * one that is neither has no lane, and is an error. A stored entry's `lane` always equals this
  * trail's `judged`, `surfaced`, `floors` and `applied`.
  */
@@ -888,7 +815,7 @@ export const recordedLane = (
 };
 
 /**
- * Lane candidates for the lanes climb (10.137), measured offline before any is placed in the
+ * Lane candidates for the lanes climb, measured offline before any is placed in the
  * composition. Each takes the live rule's lane and may raise it, never lower it.
  */
 export const LANE_CANDIDATES: Readonly<
@@ -903,7 +830,7 @@ export const LANE_CANDIDATES: Readonly<
   /**
    * The public-surface raise, counting an exported name only where it crosses its package's public
    * entry: a module export inside an application is not user-facing surface. Flags, variables and
-   * options count anywhere. Kept for a later round (10.140); measured against the live rule, it can
+   * options count anywhere. Measured against the live rule, it can
    * only lower what the live rule raised, so it is read as a narrower variant, never on top.
    */
   "public-surface-entry": (lane, context) =>

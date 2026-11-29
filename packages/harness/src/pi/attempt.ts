@@ -54,7 +54,7 @@ import { writeNativeAttempts } from "./measurements.ts";
 import { stageRunner } from "./stages/services.ts";
 
 /**
- * One claim's open of a review run over pi (0014): the run's capture journal for this process, the
+ * One claim's open of a review run over pi: the run's capture journal for this process, the
  * route's providers, the stages over the run's services and the host over the run's `pi.sqlite`.
  * The handler decides how the claim ends; this module only opens it and wires capture's export
  * into every close.
@@ -242,7 +242,7 @@ export const openAttempt = async (input: {
               if (await harness.commit((tx) => decide(tx), context))
                 await harness.abortTask(generation, context);
             },
-            // The route's free token count (§2.1, 10.35), where it has one: absent on the OpenAI route.
+            // The route's free token count, where it has one: absent on the OpenAI route.
 
             countTokens: ownsLoop
               ? async () => null

@@ -265,8 +265,7 @@ test.skipIf(relationsGraph.skip)(
   RELATIONS_FIXTURE_TIMEOUT_MS,
 );
 
-// Why: the sections lane's deletion rules and the readers lane's evidence read these exact states,
-// so each is pinned on the engine's answer.
+// Why: the readings' evidence reads these exact states, so each is pinned on the engine's answer.
 test.skipIf(relationsGraph.skip)(
   "on the real engine, the three removals, the symbols with no caller, the counterparts, two members of one name, the counts and the changed edges are as recorded",
   async () => {

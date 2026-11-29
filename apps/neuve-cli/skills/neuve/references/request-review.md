@@ -14,11 +14,13 @@ Run `neuve review <base>..<head>` from any checkout. To join a branch's open cyc
 
 Use `neuve review <base>..<head> --branch <name>` to choose a local branch that ends at the head, or one that contains it if no local branch ends there. Neuve refuses any other name. If you omit the flag at a shared tip, Neuve reviews the checkout's branch when it ends there and none of the other branches at the tip has an open cycle. Otherwise Neuve asks you to choose.
 
-The review opens its own cycle if its branch has no open cycle, if the head has no local tip and you omit the flag, or if you supply a ticket or external sources. Omit `--branch` when supplying a ticket or external sources to `neuve review <base>..<head>`.
+The review opens its own cycle if its branch has no open cycle, or if the head has no local tip and you omit the flag.
 
 Prefer `neuve review <base>..<head> --detach` in an agent session to return when the job is queued. Omit the flag to follow the worker's progress and read the receipt. Once the job is queued, close the terminal whenever you need to and let the worker finish in the background.
 
 A second request for the same range, plan, and configuration joins the same cycle and follows the same job. If another branch pins a different plan, the same range gets its own review under that plan. Request again to wait for a review someone else asked for.
+
+Add `--hybrid-search` only when the person asks for it. Assess, Lane review and the claim check are then also shown a few excerpts of related code as it was before the change. The review only reads search results prepared before it: commits prepare them while `search.hybrid.prepare` is on in the person's Neuve settings, and `neuve hybrid prepare --range <base>..<head>` prepares a range. That command runs models on the person's machine for minutes to hours, so ask before you run it. The flag needs `search.hybrid` in those settings; the command is refused when it is missing or nothing is prepared, and says what is missing. When only some hunks are prepared, it says how many have no excerpts.
 
 If the worker lacks the route's credential, the job waits and the command says which sign-in or variable is missing. That is not an error: tell the person ([setup.md](setup.md)).
 

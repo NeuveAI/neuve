@@ -58,7 +58,7 @@ export const removesDeclaration = (
 /**
  * The words of code's `removed` impact entry: one sentence, the same for every removed declaration.
  * Like `removalSentence`, it says only what `removesDeclaration` checked; whether the change adds
- * something in its place elsewhere is never checked, so it is never said (NEU-446).
+ * something in its place elsewhere is never checked, so it is never said.
  */
 export const REMOVED_TEXT = "The change removes this declaration.";
 

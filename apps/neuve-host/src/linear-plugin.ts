@@ -8,7 +8,6 @@ export function linearPlanningSource(plugin = linearPlugin) {
 	if (!server) throw new Error("Linear planning requires the plugin's OAuth server");
 	return {
 		id: server.name,
-		label: plugin.displayName,
 		definition: {
 			...planning,
 			transport: { type: "http", url: server.url.href, headers: server.headers },

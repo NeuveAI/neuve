@@ -1,26 +1,18 @@
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import * as BunSocketServer from "@effect/platform-bun/BunSocketServer";
-import * as SqliteMigrator from "@effect/sql-sqlite-bun/SqliteMigrator";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Socket from "effect/socket/Socket";
 import { Store, Worker, resolveStoreLocation } from "@neuve/records-core";
-import {
-  migrations,
-  MIGRATIONS_TABLE,
-} from "../../../records-core/src/schema.ts";
 import { z } from "zod";
 
 // Copies 8891aaa2's worker.ts claim (652–711), queue.ts take, and worker-socket.ts serve.
 // Store.layer is unchanged from that build: one scoped WAL connection, closed only on exit.
-// Only the old claim SQL runs here, so migration 19 sees a writer unaware of its marker.
+// Only the old claim SQL runs here, so the store sees a writer unaware of the lock marker.
 // No current Worker.run/serve, lifetime lock, recovery, scheduler, or publication is used.
 const config = z
-  .object({
-    repository: z.string(),
-    schema18: z.boolean().default(false),
-  })
+  .object({ repository: z.string() })
   .parse(JSON.parse(process.env.NEUVE_SHARED_TEST ?? "{}"));
 const location = await Effect.runPromise(
   resolveStoreLocation(config.repository),
@@ -49,22 +41,6 @@ const serveConnection =
 await Effect.runPromise(
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    if (config.schema18) {
-      // Migrations 1–18 and their metadata are unchanged from 8891aaa2.
-      // Build that schema directly, without first creating or deleting migration 19's objects.
-      yield* SqliteMigrator.run({
-        loader: SqliteMigrator.fromRecord(
-          Object.fromEntries(
-            Object.entries(migrations).filter(
-              ([name]) => Number(name.split("_")[0]) <= 18,
-            ),
-          ),
-        ),
-        table: MIGRATIONS_TABLE,
-      });
-      yield* sql`INSERT INTO jobs (kind, dedupe_key, enqueued_at)
-        VALUES ('review.run@2', 'base-first', ${new Date().toISOString()})`;
-    }
     const pid = process.pid;
     const startedAt = new Date().toISOString();
     let running: Worker.SlotJob | null = null;
@@ -126,7 +102,7 @@ await Effect.runPromise(
     yield* Effect.never;
   }).pipe(
     Effect.scoped,
-    Effect.provide(Store.layer(location, { create: config.schema18 })),
+    Effect.provide(Store.layer(location, { create: false })),
     Effect.provide(BunFileSystem.layer),
   ),
 );

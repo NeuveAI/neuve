@@ -61,22 +61,18 @@ const scene = async () => {
       return 0;
     }) as typeof Bun.write;
     try {
-      return await runSetupHooks(
-        [
-          "--repo",
-          repo,
-          "--agents",
-          "claude-code",
-          "--claude-settings",
-          settings,
-          "--codex-hooks",
-          codex,
-          "--command",
-          command,
-          "--no-stack",
-        ],
-        { stackStore: join(root, "stack") },
-      );
+      return await runSetupHooks([
+        "--repo",
+        repo,
+        "--agents",
+        "claude-code",
+        "--claude-settings",
+        settings,
+        "--codex-hooks",
+        codex,
+        "--command",
+        command,
+      ]);
     } finally {
       (Bun as { write: typeof Bun.write }).write = write;
     }
@@ -469,22 +465,18 @@ test("two named hook files that can't be read are both named in one refusal", as
   await mkdir(join(codex, ".."), { recursive: true });
   await writeFile(settings, "not json");
   await writeFile(codex, "not json");
-  const refused = runSetupHooks(
-    [
-      "--repo",
-      repo,
-      "--agents",
-      "claude-code,codex",
-      "--claude-settings",
-      settings,
-      "--codex-hooks",
-      codex,
-      "--command",
-      program,
-      "--no-stack",
-    ],
-    { stackStore: join(root, "stack") },
-  );
+  const refused = runSetupHooks([
+    "--repo",
+    repo,
+    "--agents",
+    "claude-code,codex",
+    "--claude-settings",
+    settings,
+    "--codex-hooks",
+    codex,
+    "--command",
+    program,
+  ]);
   await expect(refused).rejects.toThrow("--claude-settings");
   await expect(refused).rejects.toThrow("--codex-hooks");
 });
@@ -495,22 +487,18 @@ test("one refused hook file stops setup before the other is written", async () =
   const codex = join(root, "home/.codex/hooks.json");
   await mkdir(join(settings, ".."), { recursive: true });
   await writeFile(settings, "not json");
-  const refused = runSetupHooks(
-    [
-      "--repo",
-      repo,
-      "--agents",
-      "claude-code,codex",
-      "--claude-settings",
-      settings,
-      "--codex-hooks",
-      codex,
-      "--command",
-      program,
-      "--no-stack",
-    ],
-    { stackStore: join(root, "stack") },
-  );
+  const refused = runSetupHooks([
+    "--repo",
+    repo,
+    "--agents",
+    "claude-code,codex",
+    "--claude-settings",
+    settings,
+    "--codex-hooks",
+    codex,
+    "--command",
+    program,
+  ]);
   await expect(refused).rejects.toThrow("--claude-settings");
   expect(await Bun.file(codex).exists()).toBe(false);
   expect(await Bun.file(join(repo, ".git/hooks/post-commit")).exists()).toBe(
@@ -648,7 +636,7 @@ test("capture settings that link to nothing stop setup before anything is writte
   );
 });
 
-// Reason: a hook file named for an agent setup isn't setting up is left alone, and the person is told (owner, 24 November 2026).
+// Reason: a hook file named for an agent setup isn't setting up is left alone, and the person is told.
 test("a hook file named for an agent setup isn't setting up is left alone and said so", async () => {
   const { setUp, said, root } = await scene();
   expect(await setUp()).toBe(0);

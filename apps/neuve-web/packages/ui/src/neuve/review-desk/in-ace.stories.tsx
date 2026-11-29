@@ -36,7 +36,7 @@ const desk = deskMeta(
 )
 
 /**
- * The review desk in Ace's Review tab (decision 12.16). The header gives way
+ * The review desk in Ace's Review tab. The header gives way
  * to one thin row, and the desk keeps its app shell at every width, so the
  * dock stays in view. Split beside the chat (narrower than 960px) the rail
  * starts as its icon column and the margins tighten; the diff and the dock
@@ -211,8 +211,8 @@ export const EscapeHandsBack: Story = {
 
 /**
  * A checkpoint pin's peek (its hint) closes on Escape, as leaving the pin
- * does (WCAG 1.4.13). Before, the peek claimed the press and stayed, so with
- * the pointer on a checkpoint, Escape never reached Ace.
+ * does (WCAG 1.4.13), so with the pointer on a checkpoint, Escape still
+ * reaches Ace.
  */
 export const EscapeClosesCheckpointPeek: Story = {
   ...AT_ACE_SPLIT,
@@ -243,9 +243,8 @@ export const EscapeClosesCheckpointPeek: Story = {
 
 /**
  * Inside the graph card, a path's full-name tooltip closes on the first
- * Escape and the card stays; the next closes the card. Before, the tooltip
- * claimed every press, so the card could not be closed from the keyboard
- * while it showed, and Escape never reached Ace.
+ * Escape and the card stays; the next closes the card, and the press after
+ * that goes to Ace.
  */
 export const EscapeClosesGraphPath: Story = {
   ...AT_ACE_TAB,

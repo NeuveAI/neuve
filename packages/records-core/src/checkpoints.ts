@@ -15,11 +15,12 @@ import {
 } from "./proofs.ts";
 
 /**
- * Checkpoints (vocabulary: Checkpoint; 10.110, 11.16–11.18): each validation requirement as the
+ * Checkpoints (vocabulary: Checkpoint): each validation requirement as the
  * reviewer sees it, with its proof state. The state is set here, by code, from the proof records it
- * rests on and their currency for its unit, never by an agent; the harness's Assemble sets the
- * state it assesses lanes on with `proofState`, and the read model sets the state a reader sees with
- * the same rule when a packet is read, so currency is decided at each read and never stored (11.10).
+ * rests on and their currency for its unit, never by an agent; the harness sets the state it
+ * assesses lanes on with `proofState` (`coverageOf` in its proof-state.ts), and the read model sets
+ * the state a reader sees with the same rule when a packet is read, so currency is decided at each
+ * read and never stored.
  */
 
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
@@ -28,7 +29,10 @@ type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
 export type StateReason =
   | {
       readonly state: "missing";
-      /** Whether the requirement names any proof record at all (11.21's untied items name none). */
+      /**
+       * Whether the requirement names any proof record at all (a ticket item that no validation
+       * requirement covers names none).
+       */
       readonly named: boolean;
     }
   | {
@@ -41,13 +45,12 @@ export type StateReason =
   | {
       readonly state: "proven";
       readonly kinds: ReadonlyArray<ProofKind>;
-      /** Why no test applies, when the agent said none can check the behaviour (11.20). */
+      /** Why no test applies, when the agent said none can check the behaviour. */
       readonly untested?: string | undefined;
     }
   | {
       readonly state: "thin";
-      readonly why:
-        "one-kind" | "kind-not-recorded" | "no-test-run" | "assessed";
+      readonly why: "one-kind" | "kind-not-recorded" | "no-test-run";
       readonly kinds: ReadonlyArray<ProofKind>;
       /** Applicable kinds no record holds. */
       readonly absent: ReadonlyArray<ProofKind>;
@@ -56,7 +59,7 @@ export type StateReason =
 /** A record's currency for a unit, or `unchecked` when it could not be decided at this read. */
 export type RecordCurrency = Currency | { readonly status: "unchecked" };
 
-/** A pinned source's status as the run that published the packet found it (11.18). */
+/** A pinned source's status as the run that published the packet found it. */
 export type SourceStatus = "current" | "changed" | "unchecked" | "unknown";
 
 export interface StateInput {
@@ -65,36 +68,30 @@ export interface StateInput {
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
   }>;
-  /**
-   * The applicable kinds the agent named (10.58) and whether the records agree; undefined for an
-   * assessment recorded before checkpoints, whose coverage then stands in for them.
-   */
-  readonly applicable:
-    | {
-        readonly kinds: ReadonlyArray<ProofKind>;
-        readonly agree: boolean;
-        /**
-         * Whether a test can check the behaviour (11.20); when it can't, `untested` is the agent's
-         * reason, when it is known.
-         */
-        readonly testable: boolean;
-        readonly untested?: string | undefined;
-      }
-    | { readonly assessedSolid: boolean };
-  /** The pinned external sources it rests on (11.17). */
+  /** The applicable kinds the agent named and whether the records agree. */
+  readonly applicable: {
+    readonly kinds: ReadonlyArray<ProofKind>;
+    readonly agree: boolean;
+    /**
+     * Whether a test can check the behaviour; when it can't, `untested` is the agent's
+     * reason, when it is known.
+     */
+    readonly testable: boolean;
+    readonly untested?: string | undefined;
+  };
+  /** The pinned external sources it rests on. */
   readonly sources: ReadonlyArray<SourceStatus>;
   /** Whether the requirement names any record, held or not; true when not given. */
   readonly named?: boolean | undefined;
 }
 
 /**
- * The rule of 11.16, 11.19 and 11.20, in its order: Missing when no record it names is in Records;
+ * The proof-state rule, in its order: Missing when no record it names is in Records;
  * Out of date when any record it rests on is not current for the unit, or a pinned source it rests
  * on changed or could not be checked (a refresh comes before any judgement of what the records say);
  * Conflicting when the records disagree; Proven when two or more kinds rest on it, every applicable
  * kind is recorded and, wherever a test can check the behaviour, a current test run is among them;
- * Thin otherwise. Missing, Out of date and Conflicting are unmet. An assessment recorded before
- * checkpoints (no kinds, agreement or testability) has its assessed coverage stand in for them.
+ * Thin otherwise. Missing, Out of date and Conflicting are unmet.
  */
 export const proofState = (input: StateInput): StateReason => {
   if (input.records.length === 0)
@@ -110,10 +107,6 @@ export const proofState = (input: StateInput): StateReason => {
       sources: staleSources,
     };
   const kinds = [...new Set(input.records.map((record) => record.kind))];
-  if (!("kinds" in input.applicable))
-    return input.applicable.assessedSolid
-      ? { state: "proven", kinds }
-      : { state: "thin", why: "assessed", kinds, absent: [] };
   if (!input.applicable.agree) return { state: "conflicting", kinds };
   const absent = input.applicable.kinds.filter((kind) => !kinds.includes(kind));
   const tested = !input.applicable.testable || kinds.includes("test-run");
@@ -134,11 +127,11 @@ export const proofState = (input: StateInput): StateReason => {
   };
 };
 
-/** Whether a state leaves its checkpoint unmet (11.19): Missing, Out of date or Conflicting. */
+/** Whether a state leaves its checkpoint unmet: Missing, Out of date or Conflicting. */
 export const isUnmet = (state: CheckpointState) =>
   state === "missing" || state === "out-of-date" || state === "conflicting";
 
-/** The coverage word an assessment records beside the state (10.58): Proven is solid coverage, Thin, Out of date and Conflicting are shallow. */
+/** The coverage word an assessment records beside the state: Proven is solid coverage, Thin, Out of date and Conflicting are shallow. */
 export const coverageOfState = (state: CheckpointState) =>
   state === "proven" ? "solid" : state === "missing" ? "missing" : "shallow";
 
@@ -209,15 +202,9 @@ export const stateNote = (reason: StateReason) => {
           return `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${reason.absent.length === 0 ? "" : `; not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}`}.`;
         case "kind-not-recorded":
           return `Not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}.`;
-        case "assessed":
-          return "Its proof doesn't cover every applicable kind in agreement.";
       }
   }
 };
-
-// ---------------------------------------------------------------------------------------------
-// At read time: a published unit's checkpoints (the read model)
-// ---------------------------------------------------------------------------------------------
 
 /** An owned line range a checkpoint is anchored on, as the desk places its marker. */
 export interface AnchorLines {
@@ -227,7 +214,7 @@ export interface AnchorLines {
   readonly endLine: number;
 }
 
-/** A pinned source a checkpoint rests on, as the assembled batch holds it (11.17). */
+/** A pinned source a checkpoint rests on, as the assembled batch holds it. */
 export interface PinView {
   readonly source: string;
   readonly provider: string;
@@ -248,12 +235,12 @@ export interface Checkpoint {
   readonly number: number;
   /** The requirement as the harness wrote it. */
   readonly requirement: string;
-  /** Its proof state at this read (11.16). */
+  /** Its proof state at this read. */
   readonly proof: CheckpointState;
   /** What the state rests on, in plain words. */
   readonly note: string;
-  /** The applicable kinds the agent named; undefined for an assessment recorded before checkpoints. */
-  readonly kinds: ReadonlyArray<ProofKind> | undefined;
+  /** The applicable kinds the agent named. */
+  readonly kinds: ReadonlyArray<ProofKind>;
   /** Every record it names, whether Records holds it, and its currency for the unit at this read. */
   readonly records: ReadonlyArray<{
     readonly eventId: string;
@@ -262,12 +249,11 @@ export interface Checkpoint {
     readonly currency: RecordCurrency | undefined;
   }>;
   /**
-   * The owned lines that meet it (11.17). Empty when it reaches no owned line: it is anchored to
-   * its unit as a whole and shows in the briefing only. Null when its assessment was recorded
-   * before anchors were.
+   * The owned lines that meet it. Empty when it reaches no owned line: it is anchored to
+   * its unit as a whole and shows in the briefing only.
    */
-  readonly anchors: ReadonlyArray<AnchorLines> | null;
-  /** The pinned external sources it rests on, with their status (11.18). */
+  readonly anchors: ReadonlyArray<AnchorLines>;
+  /** The pinned external sources it rests on, with their status. */
   readonly sources: ReadonlyArray<PinView>;
   readonly cites: ReadonlyArray<Citation>;
 }
@@ -291,7 +277,7 @@ const anchorsOf = (
         ];
   });
 
-/** A unit's owned paths on either side, for the currency check (11.10). */
+/** A unit's owned paths on either side, for the currency check. */
 const ownedPathsOf = (recorded: Of<"unit.recorded@2"> | undefined) => [
   ...new Set((recorded?.payload.ownedRanges ?? []).map((range) => range.path)),
 ];
@@ -302,8 +288,8 @@ interface RequirementInput {
   readonly proof: ReadonlyArray<string>;
   readonly sources: ReadonlyArray<string>;
   readonly applicable: StateInput["applicable"];
-  readonly kinds: ReadonlyArray<ProofKind> | undefined;
-  readonly anchors: ReadonlyArray<AnchorLines> | null;
+  readonly kinds: ReadonlyArray<ProofKind>;
+  readonly anchors: ReadonlyArray<AnchorLines>;
 }
 
 type Checker =
@@ -413,43 +399,33 @@ const checkpointsOf = (
  * desk can show which record is out of date.
  */
 export const unitCheckpoints = (options: {
-  readonly assessment:
-    Of<"assessment.recorded@2"> | Of<"assessment.recorded@3"> | undefined;
+  readonly assessment: Of<"assessment.recorded@3"> | undefined;
   readonly recorded: Of<"unit.recorded@2"> | undefined;
   readonly pins: ReadonlyArray<PinView>;
   /**
-   * Each requirement's reason why no test can check it, by its place, from the assembled batch
-   * (11.20); the event carries only whether a test can.
+   * Each requirement's reason why no test can check it, by its place, from the assembled batch;
+   * the event carries only whether a test can.
    */
   readonly untested?: ReadonlyArray<string | undefined> | undefined;
   readonly check: Checker;
 }) =>
   Effect.gen(function* () {
     const requirements =
-      (options.assessment?.payload.easeOfValidation.requirements as
-        | ReadonlyArray<
-            Of<"assessment.recorded@3">["payload"]["easeOfValidation"]["requirements"][number]
-          >
-        | undefined) ?? [];
+      options.assessment?.payload.easeOfValidation.requirements ?? [];
     const { checkpoints, proofCurrency } = yield* checkpointsOf(
-      requirements.map((r, index): RequirementInput => {
-        const v3 = r.kinds !== undefined;
-        return {
-          requirement: r.requirement,
-          proof: r.proof,
-          sources: r.sources ?? [],
-          applicable: v3
-            ? {
-                kinds: r.kinds,
-                agree: r.agree,
-                testable: r.testable,
-                untested: options.untested?.[index],
-              }
-            : { assessedSolid: r.coverage === "solid" },
-          kinds: v3 ? r.kinds : undefined,
-          anchors: v3 ? anchorsOf(r.anchors, options.recorded) : null,
-        };
-      }),
+      requirements.map((r, index): RequirementInput => ({
+        requirement: r.requirement,
+        proof: r.proof,
+        sources: r.sources,
+        applicable: {
+          kinds: r.kinds,
+          agree: r.agree,
+          testable: r.testable,
+          untested: options.untested?.[index],
+        },
+        kinds: r.kinds,
+        anchors: anchorsOf(r.anchors, options.recorded),
+      })),
       ownedPathsOf(options.recorded),
       options.pins,
       options.check,
@@ -532,18 +508,17 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
   compare(a.side, b.side);
 
 /**
- * Where each distinct requirement of a packet's version 4 units lands, one list per unit (the
- * coordinator's ruling of 13 November): once on each unit where some section ties it to lines,
- * anchored by the union of those sections' lines in that unit, in line order, under the unit's
- * first section in section order that ties it. A unit whose sections hold it on no line gets none
- * of it. A requirement no section of the packet ties to a line is kept once, with no anchors (its
- * unit as a whole), on the unit holding the packet's first section that holds it, in the order
- * units are listed in (path, then the new side's start line; a tie keeps the earlier). The whole
- * packet is read at once, since an Assess class can span batches: reading groups follow
- * directories, not Map groups. A unit's requirements keep the order of their first appearance in
- * its sections. Copies of one requirement are folded strictest first: it agrees only when every
- * copy agrees, is testable when any copy is, and its reason no test applies is the first copy's
- * that gives one; the placing section's copy gives the rest.
+ * Where each distinct requirement of a packet's version 4 units lands, one list per unit: once on
+ * each unit where some section ties it to lines, anchored by the union of those sections' lines in
+ * that unit, in line order, under the unit's first section in section order that ties it. A unit
+ * whose sections hold it on no line gets none of it. A requirement no section of the packet ties to
+ * a line is kept once, with no anchors (its unit as a whole), on the unit holding the packet's
+ * first section that holds it, in the order units are listed in (path, then the new side's start
+ * line; a tie keeps the earlier). The whole packet is read at once, since an Assess class can span
+ * batches: reading groups follow directories, not Map groups. A unit's requirements keep the order
+ * of their first appearance in its sections. Copies of one requirement are folded strictest first:
+ * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
+ * applies is the first copy's that gives one; the placing section's copy gives the rest.
  */
 export const placeRequirements = (
   units: ReadonlyArray<ReadonlyArray<PlacedSection>>,

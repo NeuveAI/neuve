@@ -57,7 +57,7 @@ const item = GitHubExternalRefSchema.parse({
   number: 711,
   url: "https://github.com/githubnext/ace/pull/711",
 });
-// The body is the real public GitHub REST response read on 30 October 2026, with unrelated fields removed.
+// The body is a real public GitHub REST response, with unrelated fields removed.
 const response: unknown = JSON.parse(
   readFileSync(
     join(import.meta.dir, "fixtures/github-pr-body-711.json"),
@@ -82,10 +82,7 @@ const args = {
   location,
   range: `${base}..${head}`,
   requester: { _tag: "Unresolved" as const },
-  search: {},
-  stack: undefined,
   deadline: undefined,
-  scopeIntegrations: integrations,
 };
 const program = () =>
   Effect.gen(function* () {
@@ -136,7 +133,7 @@ const program = () =>
       limit: 10,
     });
     const events = yield* Log.history({
-      kind: "disposition.recorded@1",
+      kind: "disposition.recorded@2",
       limit: 10,
     });
     const queue = yield* JobQueue.JobQueue;
@@ -194,7 +191,7 @@ test("real provider body pins once; repeated admission and channel recovery reus
       ),
     ),
   ).rejects.toThrow(
-    "A review with its own ticket or sources opens its own cycle, so omit --branch.",
+    "A review with its own sources opens its own cycle, so omit --branch.",
   );
   const result = await run(program());
   expect(result.first.openedCycle).toBe(true);

@@ -1,7 +1,7 @@
 import { cn } from "@workspace/ui/lib/utils"
 
 /**
- * REVIEW IDENTITY (changes/round-4.md § Review identity, Verdicts.dc.html)
+ * REVIEW IDENTITY (Verdicts.dc.html)
  *
  *   identity   who: one avatar per actor, never altered by placement or state
  *   placement  where: size only (24 header · 20 cards, threads, margin · 16 rail)

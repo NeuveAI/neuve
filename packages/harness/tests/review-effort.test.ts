@@ -1,7 +1,7 @@
-// Why: research reviews run at high effort while the owner's stay at medium (10.126). The effort
-// comes from a settings file, so a settings file without it must freeze exactly the route it froze
-// before (the owner's run keys stay put), one with it must reach both ways a route is named, and a
-// run at another effort must never share a stored stage with one at medium.
+// Why: research reviews run at high effort while the owner's stay at medium. The effort comes from
+// a settings file, so a settings file without it must freeze exactly the route it froze before (the
+// owner's run keys stay put), one with it must reach both ways a route is named, and a run at
+// another effort must never share a stored stage with one at medium.
 import { expect, test } from "bun:test";
 import { Option } from "effect";
 import { Computations } from "@neuve/records-core";

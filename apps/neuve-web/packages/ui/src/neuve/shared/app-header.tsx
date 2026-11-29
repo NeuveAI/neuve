@@ -32,7 +32,7 @@ import type {
 
 /**
  * Live status of the records feed, provided by the host (the app's live
- * routes). Absent in mock pages and stories that don't set it: no indicator.
+ * routes). Absent in stories that don't set it: no indicator.
  *
  *   connecting    first snapshot not confirmed yet: nothing shown
  *   live          the event stream is open ("● Live")
@@ -283,12 +283,11 @@ export function EmbeddedRow({
 }
 
 /**
- * The one header for every screen (option A bar): logo + logotype (to the
- * Reviews page), the branch, the commit chip, the batch menu when the review
- * has several batches (published or still being reviewed), the Agents control, Find ⌘K,
- * Settings and the theme toggle. The live status follows the commit chip (round 3:
- * the full-width status strip is gone). The human gate and Units/Files live in the unit
- * column, not here.
+ * The one header for every screen: logo + logotype (to the Reviews page),
+ * the branch, the commit chip, the batch menu when the review has several
+ * batches (published or still being reviewed), the Agents control, Find ⌘K,
+ * Settings and the theme toggle. The live status follows the commit chip.
+ * The human gate and Units/Files live in the unit column, not here.
  *
  * On a phone (600px and narrower) the bar takes two rows: the logomark and
  * the controls, then the breadcrumb on one line, where the

@@ -23,7 +23,7 @@ import {
 import { budgetDirectory } from "@neuve/records-core/shared-work-socket";
 import { SymbolObservation } from "@neuve/graph-client/symbol-observation";
 import { SharedWork, KeyHeld } from "@neuve/records-core/shared-work";
-import { GraphSymbolsError, readGraphSymbols } from "@neuve/graph-client";
+import { readGraphSymbols } from "@neuve/graph-client";
 import { isCompiled } from "./compiled.ts";
 import {
   graphFallback,
@@ -91,18 +91,10 @@ export const assertOutlineSource = (source: OutlineSource) => {
 
 export type OutlineBatch = Readonly<{
   context: (path: string) => GraphChunkContext;
-  /**
-   * Tokens were asked for and the engine does not declare them (`GraphSymbolsError` with reason
-   * `unsupported`): the same engine refuses again, so this is stable, never "Graph unavailable".
-   * Every path's context is then unavailable. Always false without the option.
-   */
-  tokensUnsupported: boolean;
 }>;
 
-/** What a read asks Graph for beyond the outline. Without `tokens`, a read is what it was before. */
+/** How a read runs. */
 export type OutlineReadOptions = Readonly<{
-  /** Also read each file's syntax leaves and import bindings (`readGraphSymbols({ tokens: true })`). */
-  tokens?: boolean;
   /**
    * How many of the read's parts run at once (`outlineParts`); 1 when absent. Never part of the
    * read's key. `readOutlinesWithBudget` sets it, since its CPU budget bounds every part.
@@ -112,8 +104,6 @@ export type OutlineReadOptions = Readonly<{
 
 const Observation = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("unavailable") }),
-  // Only with tokens asked: the engine does not declare them. Stable for the engine's identity.
-  z.strictObject({ kind: z.literal("unsupported") }),
   z.strictObject({
     kind: z.literal("available"),
     observation: SymbolObservation,
@@ -142,7 +132,6 @@ const readOutlineBatch = async (
     signal: AbortSignal,
   ) => Promise<A>,
   source: OutlineSource,
-  tokens: boolean,
 ): Promise<Observation> => {
   assertOutlineSource(source);
   let observation;
@@ -153,19 +142,10 @@ const readOutlineBatch = async (
       files,
       signal,
       execute,
-      // Absent, not false, without the option: the input is what it was before tokens existed.
-      ...(tokens ? { tokens: true } : {}),
     });
-  } catch (error) {
+  } catch {
     signal.throwIfAborted();
     assertOutlineSource(source);
-    // The engine does not declare tokens: it will refuse again, so this is no retryable outage.
-    if (
-      tokens &&
-      error instanceof GraphSymbolsError &&
-      error.reason === "unsupported"
-    )
-      return { kind: "unsupported" };
     return { kind: "unavailable" };
   }
   const result = { kind: "available", observation } as const;
@@ -194,13 +174,12 @@ type Execute = <A>(
 const sha256 = (data: Uint8Array | string) =>
   createHash("sha256").update(data).digest("hex");
 type Inputs = ReadonlyArray<readonly [path: string, sha256: string]>;
-const keyOf = (inputs: Inputs, source: OutlineSource, tokens: boolean) =>
+const keyOf = (inputs: Inputs, source: OutlineSource) =>
   sha256(
     JSON.stringify({
       recipe: "graph-outline@3",
       source: source.key,
       binding: GRAPH_SOURCE_BINDING,
-      ...(tokens ? { tokens: true } : {}),
       files: inputs,
     }),
   );
@@ -208,39 +187,33 @@ const sortedInputs = (inputs: Inputs) =>
   [...inputs].sort(([a], [b]) => a.localeCompare(b));
 
 /**
- * The shared publication key of one outline read. Without tokens it is the key every read had
- * before the option existed (`graph-outline@3`); with tokens it also names them, so a read with
- * tokens and one without never share a key or a publication. A part of a read is an outline read
- * of its own files, so it has the key any read of exactly those files had and has.
+ * The shared publication key of one outline read. A part of a read is an outline read of its own
+ * files, so it has the key any read of exactly those files had and has.
  */
 export const outlineReadKey = (
   files: readonly OutlineFile[],
   source: OutlineSource,
-  options: OutlineReadOptions = {},
 ) => {
   const inputs = sortedInputs(
     files.map((file) => [file.path, sha256(file.bytes)] as const),
   );
-  return { key: keyOf(inputs, source, options.tokens === true), inputs };
+  return { key: keyOf(inputs, source), inputs };
 };
 
 /**
  * Published bytes per source byte, measured on this repository's head tree (4,356 text files,
- * 177 MB, 13 November). Without tokens: the 99th-percentile file 9.0, the densest 18.5, the median
- * 2.4, the tree as a whole 0.57. With tokens: 28.1, 36.0, 3.1 and 2.5. The estimate takes every
- * file at the 99th percentile, rounded up, and a part's estimate stays within half the publication
- * limit: a part that dense all through publishes at most half the limit, and one made wholly of
- * the densest file measured still fits (0.92 of it without tokens, 0.6 with).
+ * 177 MB): the 99th-percentile file 9.0, the densest 18.5, the median 2.4, the tree as a whole
+ * 0.57. The estimate takes every file at the 99th percentile, rounded up, and a part's estimate
+ * stays within half the publication limit: a part that dense all through publishes at most half
+ * the limit, and one made wholly of the densest file measured still fits (0.92 of it).
  */
-const PUBLISHED_PER_SOURCE_BYTE = { outline: 10, tokens: 30 } as const;
+const PUBLISHED_PER_SOURCE_BYTE = 10;
 /** An empty or tiny file still publishes its record: at most 2.4 KB measured. */
 const PUBLISHED_PER_FILE = 4 * 1024;
 /** Parts in flight per read, when the caller's CPU budget bounds them (`readOutlinesWithBudget`). */
 export const OUTLINE_PART_CONCURRENCY = 2;
-const expected = (file: OutlineFile, tokens: boolean) =>
-  PUBLISHED_PER_FILE +
-  file.bytes.byteLength *
-    PUBLISHED_PER_SOURCE_BYTE[tokens ? "tokens" : "outline"];
+const expected = (file: OutlineFile) =>
+  PUBLISHED_PER_FILE + file.bytes.byteLength * PUBLISHED_PER_SOURCE_BYTE;
 
 /**
  * Splits one read's files into parts whose expected publication is at most half the publication
@@ -250,23 +223,18 @@ const expected = (file: OutlineFile, tokens: boolean) =>
  * says so, with a chance in proportion to its estimate (one cut per half bound on average), and a
  * part that would pass its bound ends before the file that would pass it. The same files give the
  * same parts, and two reads that hold a common run of files mostly cut it at the same files, so
- * they share those parts' work even when their reads differ elsewhere (on this repository's head
- * tree, 29 of blob structure's 43 parts are the index builder's). A read that names a path twice
- * stays one part, as it was: Graph refuses it whole.
+ * they share those parts' work even when their reads differ elsewhere. A read that names a path
+ * twice stays one part: Graph refuses it whole.
  */
 export const outlineParts = <F extends OutlineFile>(
   files: readonly F[],
-  options: OutlineReadOptions = {},
   maximumBytes: number = PublicationPolicy.defaultValue().maximumBytes,
 ): ReadonlyArray<ReadonlyArray<{ file: F; sha256: string }>> => {
   const hashed = files.map((file) => ({ file, sha256: sha256(file.bytes) }));
   if (new Set(files.map((file) => file.path)).size !== files.length)
     return [hashed];
-  const tokens = options.tokens === true,
-    bound = maximumBytes / 2;
-  if (
-    hashed.reduce((sum, { file }) => sum + expected(file, tokens), 0) <= bound
-  )
+  const bound = maximumBytes / 2;
+  if (hashed.reduce((sum, { file }) => sum + expected(file), 0) <= bound)
     return [hashed];
   const parts: Array<Array<(typeof hashed)[number]>> = [];
   let part: Array<(typeof hashed)[number]> = [],
@@ -274,7 +242,7 @@ export const outlineParts = <F extends OutlineFile>(
   for (const item of hashed.sort((a, b) =>
     a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0,
   )) {
-    const estimate = expected(item.file, tokens);
+    const estimate = expected(item.file);
     if (part.length && held + estimate > bound) {
       parts.push(part);
       part = [];
@@ -318,13 +286,12 @@ const readOutlinePart = async (
   execute: Execute,
   insideGrant: boolean,
   policy: ReturnType<typeof PublicationPolicy.defaultValue>,
-  tokens: boolean,
 ): Promise<Observation> => {
   const files = part.map(({ file }) => file);
   const inputs = sortedInputs(
     part.map((item) => [item.file.path, item.sha256]),
   );
-  const key = keyOf(inputs, source, tokens);
+  const key = keyOf(inputs, source);
   const directory = join(budgetDirectory(), "shared-outlines-v4");
   const copies = sharedPublication({
     namespace: "shared-outlines-v4",
@@ -332,9 +299,7 @@ const readOutlinePart = async (
     key,
     group: JSON.stringify(inputs),
     schema: Publication,
-    // An engine that does not declare tokens refuses again: stable, so reusable.
     reusable: (stored) =>
-      stored.outcome.value.kind === "unsupported" ||
       !files.some((file) =>
         retryableFallback(
           graphFallback(file.path, context(stored.outcome.value, file.path)),
@@ -431,13 +396,7 @@ const readOutlinePart = async (
     run: async (signal) => {
       const id = randomUUID();
       try {
-        const value = await readOutlineBatch(
-          files,
-          signal,
-          execute,
-          source,
-          tokens,
-        );
+        const value = await readOutlineBatch(files, signal, execute, source);
         signal.throwIfAborted();
         assertObservationSource(source, value);
         if (floor)
@@ -483,7 +442,7 @@ const readOutlinePart = async (
 /**
  * Runs the parts at most `concurrency` at a time, in order. The first failure, or the caller's
  * cancellation, stops the parts not yet started and unsubscribes from those in flight; a part
- * another caller also waits on keeps running for it (record 0016).
+ * another caller also waits on keeps running for it.
  */
 const readPartsAtMost = async <P, A>(
   parts: ReadonlyArray<P>,
@@ -534,44 +493,26 @@ const readOutlineParts = async (
   assertOutlineSource(source);
   if (!files.length)
     return {
-      batch: {
-        context: () => ({ kind: "unavailable" }),
-        tokensUnsupported: false,
-      },
+      batch: { context: () => ({ kind: "unavailable" }) },
       parts: 0,
     };
-  const tokens = options.tokens === true;
-  const parts = outlineParts(files, options, policy.maximumBytes);
+  const parts = outlineParts(files, policy.maximumBytes);
   const values = await readPartsAtMost(
     parts,
     Math.max(1, Math.floor(options.concurrency ?? 1)),
     signal,
     (part, signal) =>
-      readOutlinePart(
-        part,
-        source,
-        signal,
-        execute,
-        insideGrant,
-        policy,
-        tokens,
-      ),
+      readOutlinePart(part, source, signal, execute, insideGrant, policy),
   );
   const answers = new Map<string, Observation>();
   parts.forEach((part, index) => {
     for (const { file } of part) answers.set(file.path, values[index]!);
   });
-  // One engine answers every part, so one part's refusal is every part's.
-  const unsupported = values.some((value) => value.kind === "unsupported");
   const first = values[0]!;
   return {
     batch: {
       // A path outside the read sees the first part's answer, as it saw the one read's.
-      context: (path) =>
-        unsupported
-          ? { kind: "unavailable" }
-          : context(answers.get(path) ?? first, path),
-      tokensUnsupported: unsupported,
+      context: (path) => context(answers.get(path) ?? first, path),
     },
     parts: parts.length,
   };

@@ -1222,7 +1222,7 @@ choose_route() {
     if command -v gh >/dev/null 2>&1 && protected gh auth status --hostname github.com >/dev/null 2>&1; then route=gh; return 0; fi
     token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
     # The token route reads GitHub's answers with plutil, which only macOS has. Elsewhere a token in
-    # the environment (every Codespace sets GITHUB_TOKEN) mustn't stop the public download (NEU-375).
+    # the environment (every Codespace sets GITHUB_TOKEN) mustn't stop the public download.
     if [ -n "$token" ] && ! command -v plutil >/dev/null 2>&1 && [ "$platform" != darwin ]; then token=; fi
     if [ -n "$token" ]; then
         case "$token" in *[!A-Za-z0-9_.-]*) fail 'GH_TOKEN or GITHUB_TOKEN holds characters a GitHub token never has. Check its value.' ;; esac

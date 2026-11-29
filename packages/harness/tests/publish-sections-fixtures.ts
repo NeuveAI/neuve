@@ -158,7 +158,7 @@ export const lines = (path: string, from: number, count: number) =>
 
 type Lane = SettledUnit["lane"];
 
-/** A section as the readers lane settles it: identity whole, its judgement entry, its facts. */
+/** A section as the readings settle it: identity whole, its judgement entry, its facts. */
 export const section = (options: {
   readonly label: string;
   readonly path: string;

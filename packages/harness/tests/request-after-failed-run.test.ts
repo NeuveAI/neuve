@@ -1,9 +1,9 @@
-// Why (plant 108, 10.42, record 0016): a review job can still fail on every attempt (a publisher or
-// store error, a failed stage task), and then the handler writes `run.failed` with no receipt and
-// no gap. The range must stay reviewable: while the job retries, a person's request for the same
-// review joins it (one run per key); once the queue's policy ends it failed, the next request starts
-// the next generation instead of joining the failed job. The job fails through the queue's own
-// `take`/`fail` and its review policy (three attempts), not by writing its state.
+// Why: a review job can still fail on every attempt (a publisher or store error, a failed stage
+// task), and then the handler writes `run.failed` with no receipt and no gap. The range must stay
+// reviewable: while the job retries, a person's request for the same review joins it (one run per
+// key); once the queue's policy ends it failed, the next request starts the next generation instead
+// of joining the failed job. The job fails through the queue's own `take`/`fail` and its review
+// policy (three attempts), not by writing its state.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,8 +50,6 @@ test("a review whose job fails on every attempt leaves the next request a new ge
       repository,
       range: "HEAD~1..HEAD",
       requester: { _tag: "Unresolved" },
-      search: {},
-      stack: undefined,
     });
   const seen = await Effect.runPromise(
     Effect.gen(function* () {

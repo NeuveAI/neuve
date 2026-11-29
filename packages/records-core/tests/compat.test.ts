@@ -1,4 +1,4 @@
-// Why: a build behind its store must keep working in compatibility mode (12.24): every reader of
+// Why: a build behind its store must keep working in compatibility mode: every reader of
 // the whole log or queue meets a newer build's event and job kinds, and must skip them instead of
 // failing, while still finding its own. And a store this build migrates or creates must pass the
 // gate of main's unchanged build (b192becf), whose rule is copied here, because main keeps writing
@@ -23,6 +23,7 @@ import {
   cycleEvents,
   freshLocation,
   removeTemporaryDirectories,
+  backToSchema20,
   runExisting,
   runFs,
   runOn,
@@ -219,11 +220,10 @@ test("main's gate accepts every store this build migrates or creates while the c
 
   const migrated = freshLocation();
   await runOn(migrated, Log.append([commitEvent("2".repeat(40))]));
+  await backToSchema20(migrated);
   await runExisting(
     migrated,
     Effect.gen(function* () {
-      yield* exec("DROP TABLE projection_review_origins");
-      yield* exec("DELETE FROM records_migrations WHERE migration_id >= 15");
       yield* exec("DELETE FROM records_meta WHERE key = 'projections_version'");
       yield* exec(
         "UPDATE records_meta SET value = 9 WHERE key = 'projector_version'",

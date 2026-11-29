@@ -4,13 +4,13 @@ import { Cause, Effect, Exit } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { RecordEvent } from "@neuve/records-schema";
 import {
+  Identity,
   Spool,
   Starter,
   resolveStoreLocation,
   type StoreLocation,
 } from "@neuve/records-core/capture";
 import {
-  AGENT_HARNESSES,
   AGENT_HOOK_EVENTS,
   HookPayload,
   captureAgentHook,
@@ -31,7 +31,7 @@ const includes = <T extends string>(
   value: string,
 ): value is T => (list as ReadonlyArray<string>).includes(value);
 
-/** Spools each event in order, then wakes or starts the worker (D19). Never opens SQLite (D18). */
+/** Spools each event in order, then wakes or starts the worker. Never opens SQLite. */
 const spoolAll = (
   repository: string,
   location: StoreLocation,
@@ -79,7 +79,7 @@ export const runHook = async (
     let payload: HookPayload | undefined;
     if (harness !== "git") {
       if (
-        !includes(AGENT_HARNESSES, harness) ||
+        !includes(Identity.AGENT_HARNESSES, harness) ||
         !includes(AGENT_HOOK_EVENTS, event)
       )
         return 0;

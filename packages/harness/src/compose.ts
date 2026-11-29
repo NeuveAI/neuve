@@ -23,7 +23,10 @@ import {
   type ManifestHunk,
   type RangeManifest,
 } from "./manifest.ts";
-import { assessResponsibilityAllocation } from "@neuve/review-rules";
+import {
+  assessResponsibilityAllocation,
+  pathOfSide,
+} from "@neuve/review-rules";
 import { laneOf } from "./lane-rule.ts";
 import { proximityUnits, UNIT_GAP_LINES } from "./units.ts";
 import {
@@ -41,10 +44,6 @@ import type { ChangeMap } from "./review-map.ts";
 export { laneOf };
 export { SECTIONS_RECIPE };
 
-// ---------------------------------------------------------------------------------------------
-// Inputs and default units
-// ---------------------------------------------------------------------------------------------
-
 type Behaviour = ChangeMap["behaviours"][number];
 
 /** A Map group, its immutable range and its compatible packet citations. */
@@ -56,7 +55,7 @@ export interface BatchInputs {
   readonly snapshot: ScopeSnapshot | undefined;
   /**
    * The run's pins of the snapshot's external sources, each with what this run's check found
-   * (11.17, 11.18). Absent where no source is pinned.
+   * Absent where no source is pinned.
    */
   readonly pins?: ReadonlyArray<SourcePin> | undefined;
   readonly keys: {
@@ -65,7 +64,7 @@ export interface BatchInputs {
     readonly scope: string | null;
   };
   /**
-   * Each changed file's structure by blob object ID, at head and base (10.109): where the units
+   * Each changed file's structure by blob object ID, at head and base: where the units
    * stage cuts sections. Absent or missing a blob, that file's hunks are one section each.
    */
   readonly structures?: ReadonlyMap<string, Structure> | undefined;
@@ -101,7 +100,7 @@ const sectionsFor = (
 ) => defaultSections(batchId, hunksOf(inputs, hunkIds), inputs.structures);
 
 /**
- * Proximity units for a set of hunks at a gap, as hunk-ID sets in file order (AS1, 10.59): kept for
+ * Proximity units for a set of hunks at a gap, as hunk-ID sets in file order: kept for
  * the packet's coverage telemetry. Map uses the default distance for its unit identities.
  */
 const defaultUnits = (
@@ -111,7 +110,7 @@ const defaultUnits = (
 ) => proximityUnits(batchId, hunks, gap);
 
 /**
- * The stored shapes of the units stage and Assemble live in `@neuve/records-schema` (M5 RD1), so
+ * The stored shapes of the units stage live in `@neuve/records-schema`, so
  * Records' read model decodes what this stage stores; re-exported here under the harness's names.
  */
 export {
@@ -130,7 +129,7 @@ export {
 export const UnitsPlan = z.strictObject({
   candidate: z.string(),
   confirmation: UnitsConfirmation,
-  /** What each of `units` is (10.109): one responsibility section, its plain label and kind. */
+  /** What each of `units` is: one responsibility section, its plain label and kind. */
   sections: z.array(
     z.strictObject({
       id: z.string(),
@@ -165,7 +164,7 @@ export const UnitsPlan = z.strictObject({
   references: z.array(Reference),
   proofs: z.array(ProofEntry),
   turns: TurnPlan,
-  /** The review rules' check of the units' ownership (10.21), and what it disclosed. */
+  /** The review rules' check of the units' ownership, and what it disclosed. */
   ownership: z.strictObject({
     complete: z.boolean(),
     changedInstances: z.int().min(0),
@@ -177,7 +176,7 @@ export const UnitsPlan = z.strictObject({
 export type UnitsPlan = z.infer<typeof UnitsPlan>;
 
 /**
- * A hunk's ownership exactly as the shared review rules gave it (10.21): its changed ranges, or the
+ * A hunk's ownership exactly as the shared review rules gave it: its changed ranges, or the
  * whole file for a hunk the rules qualify as binary or metadata. Nothing else: a hunk the rules
  * left without either owns nothing here, and the units stage discloses it.
  */
@@ -187,10 +186,7 @@ const ownedRangesOf = (hunk: ManifestHunk): ConfirmedUnit["ownedRanges"] => {
     .map((range) => ({
       kind: "lines" as const,
       hunkId: hunk.hunkId,
-      path:
-        range.side === "old"
-          ? (hunk.oldPath ?? hunk.path)
-          : (hunk.newPath ?? hunk.path),
+      path: pathOfSide(hunk, range.side),
       side: range.side,
       startLine: range.startLine,
       endLine: range.startLine + range.lineCount - 1,
@@ -212,7 +208,7 @@ const ownedRangesOf = (hunk: ManifestHunk): ConfirmedUnit["ownedRanges"] => {
 };
 
 /**
- * Checks the confirmed units against the shared review rules (10.21): the rules' own allocation
+ * Checks the confirmed units against the shared review rules: the rules' own allocation
  * check over the batch's hunks, so units own disjoint changed lines and every changed line and
  * non-text hunk of the batch has an owner. Anything short of that is disclosed, never repaired.
  */
@@ -327,7 +323,7 @@ export const ownershipCheck = (
   }
 };
 
-/** A set of sections' owned ranges, exactly as the review rules gave their lines (10.21). */
+/** A set of sections' owned ranges, exactly as the review rules gave their lines. */
 const sectionOwnership = (
   inputs: BatchInputs,
   pieces: ReadonlyArray<Section>,
@@ -340,10 +336,7 @@ const sectionOwnership = (
         {
           kind: "lines" as const,
           hunkId: range.hunkId,
-          path:
-            range.side === "old"
-              ? (hunk.oldPath ?? hunk.path)
-              : (hunk.newPath ?? hunk.path),
+          path: pathOfSide(hunk, range.side),
           side: range.side,
           startLine: range.startLine,
           endLine: range.startLine + range.lineCount - 1,
@@ -436,7 +429,7 @@ export const codeUnits = (inputs: BatchInputs) => {
   };
 };
 
-/** Groups of up to four units in file order; a file's units share a group where they fit (§8.2). */
+/** Groups of up to four units in file order; a file's units share a group where they fit. */
 export const groupUnits = (
   batch: ConfirmedBatch,
   units: ReadonlyArray<ConfirmedUnit>,
@@ -487,9 +480,7 @@ export const proofIndex = (
     currency: Object.fromEntries(currency.get(record.id) ?? new Map()),
   }));
 
-// ---------------------------------------------------------------------------------------------
-// Citations: every ID an agent may cite, and what it resolves to (§8.4: hard integrity)
-// ---------------------------------------------------------------------------------------------
+// Citations: every ID an agent may cite, and what it resolves to.
 
 export const citationIndex = (
   inputs: BatchInputs,
@@ -539,7 +530,7 @@ export const citationIndex = (
   return { index, normalise };
 };
 
-/** A Facts line built by code from the change map and change facts, for a unit with no content (§8.6). */
+/** A Facts line built by code from the change map and change facts, for a unit with no content. */
 const codeFacts = (
   unit: ConfirmedUnit,
   inputs: BatchInputs,

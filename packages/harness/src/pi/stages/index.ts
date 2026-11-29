@@ -24,7 +24,8 @@ import {
 } from "../../pipeline.ts";
 import type { AgentStepCheckpoint } from "./agent-step.ts";
 import { frontTask } from "./front-task.ts";
-import { leadsTask } from "./leads-task.ts";
+import { indexTask } from "./index-task.ts";
+import { retiredLeadsTask } from "./retired-leads-task.ts";
 import { readingsStages } from "./readings-plan-task.ts";
 import { headGateOf, relationsTask } from "./relations-task.ts";
 import { childOf, type ReviewStagesPort } from "../review-task.ts";
@@ -43,9 +44,9 @@ export { stageRunner } from "./services.ts";
 export type { PublishInput } from "../review-task.ts";
 
 export interface ReviewStages extends Omit<ReviewStagesPort, "front"> {
+  readonly index: NonNullable<ReviewStagesPort["index"]>;
   readonly extension: Extension;
   readonly coverage: NonNullable<ReviewStagesPort["coverage"]>;
-  readonly leads: NonNullable<ReviewStagesPort["leads"]>;
   readonly front: ReturnType<typeof frontTask>;
   readonly restore: (harness: Harness, context: Context) => Promise<void>;
 }
@@ -55,7 +56,7 @@ export const STAGES_EXTENSION = "neuve.stages";
 export const reviewStages = (services: StageServices): ReviewStages => {
   const { ctx } = services;
   const run = stageRun(services);
-  // The section readings' probe (NEU-148), only when the run's configuration has its block: a
+  // The section readings' probe, only when the run's configuration has its block: a
   // reading step's binding then carries its kind and rank.
   const readingsConfig = ctx.config.readings;
   const bound = readingBinds(services, run, readingsConfig !== undefined);
@@ -63,7 +64,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
     prepare: bound.prepare,
   });
   const front = frontTask(services, run, agentStep);
-  const leads = leadsTask(services);
+  const index = indexTask(services);
   // Registered always, like the plan task; the review starts it only with readings on.
   const relations = relationsTask(services);
   // Registered whatever this run's configuration says, so a stored checkpoint that holds readings
@@ -77,7 +78,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
       ? undefined
       : readingsPort(services, reading, readingsConfig, briefing),
   );
-  // The publish phase (NEU-148): readings on means the review publishes per batch.
+  // The publish phase: readings on means the review publishes per batch.
   const settled = settledStages(services, readings.port.readings);
 
   return {
@@ -86,7 +87,8 @@ export const reviewStages = (services: StageServices): ReviewStages => {
       tasks: [
         agentStep,
         front,
-        leads,
+        retiredLeadsTask,
+        index,
         relations,
         reading,
         briefing,
@@ -103,8 +105,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
           headGate: headGateOf(relations, ctx),
         }),
     front,
-    // Already a child starter, so the runtime's port takes it as it stands.
-    leads: childOf(leads),
+    index: childOf(index),
     restore,
     fill: async (input, reader, context, signal) =>
       services.run(
@@ -252,7 +253,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
         }),
         signal,
       );
-      // Kept findings end at their recorded comments, or a code-written reason (12.41).
+      // Kept findings end at their recorded comments, or a code-written reason.
       for (const finding of summary.findings)
         services.capture({
           type: "lead.fate",

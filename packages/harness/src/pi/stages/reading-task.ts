@@ -74,12 +74,15 @@ import {
   claimVerifyStep,
   commentKey,
 } from "../../readings/claims.ts";
+import { withFound, type HybridSearch } from "../../readings/found.ts";
 import {
   EVIDENCE_RECIPE,
   GroupEvidence,
   callSitePaths,
   chooseRows,
   notRead,
+  sectionEvidence,
+  type FoundRow,
   reachOf,
   relationSubjects,
   type EvidenceOutcome,
@@ -112,7 +115,7 @@ import { CHILD_STARTED_SPAN, type ResolvedAgent } from "./tools.ts";
 import { repositoryOwner } from "../../budget/owner.ts";
 
 /**
- * The section readings inside a review (NEU-148, the probe): one durable task per reading group and
+ * The section readings inside a review: one durable task per reading group and
  * kind, which runs the kind's step, re-reads once what the step left unanswered, checks each
  * distinct defect claim of a Lane review, and always ends `completed` (or `aborted` at the
  * cut-off), never failed: a reading that failed is "not judged", never the review's failure. Its
@@ -149,8 +152,8 @@ export type ReadingTaskInput = {
    * The head gate (`relations-task.ts`, `headGateOf`), as a plain number: the head commit's
    * relations, to the readings' bound. The reading waits on it before its read (the `relations`
    * phase), so its group decides with the head's relations when they come in time, and records how
-   * it ended. Absent with no gate (readings given none, a reading a build before it created): no
-   * wait, as before. Not the reading's child, and never the merge base's read: no reading reads it.
+   * it ended. Absent with no gate (readings given none, a reading stored without one): no wait. Not
+   * the reading's child, and never the merge base's read: no reading reads it.
    */
   readonly relations?: number | undefined;
   readonly manifestKey: string;
@@ -286,7 +289,7 @@ export type ReadingTaskResult = {
   /** The step computations that hold the answers (the read, then the re-read). */
   readonly steps: ReadonlyArray<string>;
   /**
-   * Lane review: each distinct defect claim, checked once (one check per claim key, record 0016),
+   * Lane review: each distinct defect claim, checked once (one check per claim key),
    * the first section it was found on and its check's computation. The same claim may sit on more
    * than one section: the collector gives its check's outcome to every section whose final
    * judgement holds the key (`readings/collect.ts`), never to `section` alone.
@@ -365,7 +368,7 @@ type ReadingCheckpoint =
   | { readonly phase: "front" }
   /**
    * Waiting on the head gate (not its child), and a Lane review given no keys whose front task had
-   * not ended on that task too, both settled (round 20).
+   * not ended on that task too, both settled.
    */
   | { readonly phase: "relations" }
   | {
@@ -444,7 +447,7 @@ export const readingName = (
 type Ctx = RunContext["Service"];
 
 /**
- * One read per run and key (record 0016): the first caller starts it through records-core's
+ * One read per run and key: the first caller starts it through records-core's
  * `SharedWork` in its in-process mode, every other caller subscribes to the same run, and a
  * caller's abort only withdraws that caller; the read is cancelled only when no caller still wants
  * it. A completed value is kept in front of it, so a later caller is answered at once. A failed read
@@ -619,8 +622,8 @@ export const EVIDENCE_BOUND_MS = 30_000;
  * and a follow-on's readings meet the same text and reuse every completed answer, even when a
  * relations read that failed in one run succeeds in the next. A group decided once never takes up
  * relations stored later (its gaps still say why); another review (a new cycle or run key) decides
- * again from what is stored by then. The lift is no switch (round 13), so the key never says
- * whether it is on: the recipe (`EVIDENCE_RECIPE` 13) moved instead.
+ * again from what is stored by then. The lift is no switch, so the key never says whether it is
+ * on; a change to the lift changes `EVIDENCE_RECIPE`.
  */
 export const evidenceSpec = (input: {
   readonly cycleId: string;
@@ -630,7 +633,7 @@ export const evidenceSpec = (input: {
   readonly manifestKey: string;
 }): Computations.ComputationSpec => ({
   op: EVIDENCE_OP,
-  // 2: keyed by the sequence (cycle and run key), no longer by the run.
+  // 2: keyed by the sequence (cycle and run key), not the run.
   opVersion: 2,
   inputs: {
     sequence: `${input.cycleId}:${input.runKey}`,
@@ -649,7 +652,7 @@ export const evidenceSpec = (input: {
 const BASE_NOT_READ: RelationsGap = { gap: "over-bound", tag: null };
 
 /**
- * The graph lane's calls a decision makes, counted in this process, for tests: the stored lookup
+ * The relations calls a decision makes, counted in this process, for tests: the stored lookup
  * (`storedRelations`), the passes that name callers (`relationCallerPaths`), the slicing passes
  * (`relationSlices`), and the reads of the head commit's declarations (`readDeclarations`, which
  * read every package manifest and `bunfig.toml`). A decision makes them only through the wrappers
@@ -678,7 +681,7 @@ const declarationsOf = counted("declarations", readDeclarations);
 /**
  * A head side `storedRelations` found no index for, as the decision's outcome. Not stored (its tag
  * `NOT_STORED`), and no engine or one whose identity is unknown (`graph-unavailable`), are
- * `not-stored`, as round 6 counted both; an unreadable store or an index that does not decode is
+ * `not-stored`; an unreadable store or an index that does not decode is
  * `failed`. The lookup gives no other `over-bound`; one would mean nothing stored was read, so it
  * counts as not stored.
  */
@@ -708,14 +711,12 @@ const headTree = (
  * run in this process; nothing in it depends on the group: it is read from the head tree alone.
  *
  * The declarations are read over the whole head tree (`tree` is every entry), so every manifest,
- * the `bunfig.toml` beside it and the paths a script names are seen (with only the manifests, no
- * `bunfig.toml` and no `./tests` root was ever seen: 127 of this repository's 734 test-named files
- * were declared). No file's first bytes are read (`markers: false`: the generated-file marker is
+ * the `bunfig.toml` beside it and the paths a script names are seen. No file's first bytes are read (`markers: false`: the generated-file marker is
  * not needed here). The other work inside that read is `git check-attr` over the tree's paths, one
  * process per 16,384 paths.
  *
  * This is a memory of a pure read of immutable data (the head tree, by its object ID), not a claim
- * or a lock: concurrent decisions share the one read through `remembered` (record 0016), it holds
+ * or a lock: concurrent decisions share the one read through `remembered`, it holds
  * one entry (its slot), and a lost memory (a resumed run in a new process) costs one read again and
  * nothing else.
  */
@@ -768,7 +769,7 @@ export const testFilesOf = (
  * Every read section's slice of the plan, cut once per run in this process for the stored head
  * index (its computation key) with the head's declared test files (`testFilesOf`), with the head's
  * undecided files beside them, and remembered
- * like them: through `remembered` (record 0016: decisions asking at once share the one cut), one
+ * like them: through `remembered` (decisions asking at once share the one cut), one
  * entry (its slot), a failed cut never kept, and a lost memory (a new process) costs one cut again.
  * It holds the slices only, never an index. The subjects are every read section, so which callers
  * changed is told against the whole range.
@@ -806,15 +807,15 @@ const planSlices = (
 
 /**
  * One group's evidence from what is stored now: the head commit's and the merge base's relations
- * reads, looked up once by the graph lane's stored-only lookup (`storedRelations`, with this run's
+ * reads, looked up once by the stored-only lookup (`storedRelations`, with this run's
  * engine) and never started or waited for here (the review's relations task starts them). Nothing
  * stored for the head leaves every section of the group not read.
  *
  * Per decision, on the index objects that one lookup returned, and never on a copy: one pass that
  * names the group's callers (`relationCallerPaths`), to tell whether the group has any caller to
  * classify. A group with one takes the plan's slices, cut once per run (`planSlices`); a group with
- * none cuts its own sections only, with no declarations read. This lane keeps no index of its own:
- * sharing a load and a decode between decisions is the graph lane's.
+ * none cuts its own sections only, with no declarations read. This module keeps no index of its
+ * own: sharing a load and a decode between decisions is `storedRelations`'s (`relations-index.ts`).
  */
 const decideEvidence = async (
   ctx: Ctx,
@@ -972,7 +973,7 @@ const decideEvidence = async (
 };
 
 /**
- * The key of a group's relation evidence for this review's sequence (record 0016): the first of the
+ * The key of a group's relation evidence for this review's sequence: the first of the
  * group's readings to start its read decides it and stores it, and every other caller (the other
  * reading, a replayed phase, a follow-on run) subscribes to that run or reads it stored, so both
  * readings, their re-reads and the claims' checks are shown the same in every run of the chain. A
@@ -1041,7 +1042,7 @@ export const groupEvidence = async (
     manifestKey: input.manifestKey,
   });
   try {
-    return await run(
+    const key = await run(
       withRecords(
         ctx,
         Effect.gen(function* () {
@@ -1063,9 +1064,20 @@ export const groupEvidence = async (
                 : { ...evidence, gate: { ...input.gate } },
             ),
           );
+          const searched = Effect.flatMap(decided, (evidence) =>
+            ctx.config.hybridSearch === undefined
+              ? Effect.succeed(evidence)
+              : searchedEvidence(
+                  ctx,
+                  run,
+                  input,
+                  evidence,
+                  ctx.config.hybridSearch,
+                ),
+          );
           const result = yield* store.run(
             spec,
-            Effect.map(decided, (evidence) => ({
+            Effect.map(searched, (evidence) => ({
               bytes: new TextEncoder().encode(
                 JSON.stringify(GroupEvidence.parse(evidence)),
               ),
@@ -1077,10 +1089,75 @@ export const groupEvidence = async (
       ),
       signal,
     );
+    await logSearch(ctx, run, input.group, key, signal);
+    return key;
   } catch (error) {
     if (signal?.aborted) throw error;
+    await logSearch(ctx, run, input.group, undefined, signal);
     return undefined;
   }
+};
+
+/**
+ * The group's decision with the excerpts hybrid search stored for it (`withFound`). Results that
+ * cannot be read leave the group shown none, recorded `failed`.
+ */
+const searchedEvidence = (
+  ctx: Ctx,
+  run: Run,
+  input: Pick<ReadingTaskInput, "planKey" | "group" | "manifestKey">,
+  evidence: GroupEvidence,
+  search: HybridSearch,
+) =>
+  Effect.tryPromise(async (signal) => ({
+    plan: await readPlan(ctx, run, input.planKey, signal),
+    manifest: await readManifest(ctx, run, input.manifestKey, signal),
+  })).pipe(
+    Effect.flatMap(({ plan, manifest }) =>
+      withFound({
+        repository: ctx.repository,
+        plan,
+        manifest,
+        evidence,
+        search,
+      }),
+    ),
+    Effect.timeout(EVIDENCE_BOUND_MS),
+    Effect.catch(() =>
+      Effect.succeed<GroupEvidence>({
+        ...evidence,
+        search: {
+          hunks: 0,
+          prepared: 0,
+          stale: 0,
+          shown: 0,
+          failed: true,
+        },
+      }),
+    ),
+  );
+
+/**
+ * In a run with search, a run-log row of what the group's decision showed, written by every run
+ * that uses the decision, a follow-on that reads it stored included. No decision is `failed`.
+ */
+const logSearch = async (
+  ctx: Ctx,
+  run: Run,
+  group: string,
+  key: string | undefined,
+  signal?: AbortSignal,
+) => {
+  if (ctx.config.hybridSearch === undefined) return;
+  const decision =
+    key === undefined
+      ? undefined
+      : await readEvidence(ctx, run, key, signal).catch(() => undefined);
+  ctx.log.write({
+    type: "search.rows",
+    group,
+    ...(decision?.search ?? { shown: 0, failed: true }),
+  });
 };
 
 /** A group's stored relation evidence by its key, read once per process. */
@@ -1165,8 +1242,8 @@ const proofsFor = async (
 
 /**
  * The done-when rows each file of the range may be judged on: a Map group's done-when links, with
- * each row's id and text from the Frame. No requirements in this build: nothing of an Assess answer
- * ever reaches a Lane review.
+ * each row's id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
+ * answer ever reaches it.
  */
 const rowsOf = (frame: Frame, map: ReviewMap) => {
   const rows = new Map<string, Array<RowBasis>>();
@@ -1213,11 +1290,20 @@ export const readingStep = async (
   const { params } = input;
   const plan = await readPlan(ctx, run, params.plan, signal);
   const manifest = await readManifest(ctx, run, params.manifest, signal);
+  // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
+  // two kinds of run never reuse each other's answers.
+  // Two returns, not one conditional, so the reader registry's audit follows the step's schema.
+  const keyedSearch = <O, S>(step: AgentStep<O, S>): AgentStep<O, S> => {
+    if (ctx.config.hybridSearch === undefined) return step;
+    const inputs = { ...step.inputs, search: ctx.config.hybridSearch.rows };
+    return { ...step, inputs };
+  };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,
     comment: Parameters<typeof claimVerifyStep>[0]["comment"],
     reading: { readonly text: string },
+    found?: ReadonlyArray<FoundRow>,
   ) => {
     const anchors = comment.evidenceAnchors ?? [];
     const evidence =
@@ -1229,14 +1315,17 @@ export const readingStep = async (
           );
     return withStepEffort(
       erased(
-        claimVerifyStep({
-          key: p.claim,
-          section,
-          comment,
-          reading,
-          evidence,
-          turnLimit: turnLimitFor(ctx.config, "verify"),
-        }),
+        keyedSearch(
+          claimVerifyStep({
+            key: p.claim,
+            section,
+            comment,
+            reading,
+            evidence,
+            found,
+            turnLimit: turnLimitFor(ctx.config, "verify"),
+          }),
+        ),
       ),
       p.effort,
     );
@@ -1296,14 +1385,29 @@ export const readingStep = async (
       throw new Error(
         `The Lane review answer ${p.answer} holds no defect claim ${p.claim}`,
       );
+    // The excerpts are given to the check apart from the reading, so they are cut first.
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
       hunks,
       structures,
       only: [found.key],
-      evidence,
+      evidence:
+        evidence === undefined
+          ? undefined
+          : {
+              ...evidence,
+              sections: evidence.sections.map(
+                ({ found: _found, ...section }) => section,
+              ),
+            },
     });
-    return verifyClaim(p, found.key, found.comment, reading);
+    return verifyClaim(
+      p,
+      found.key,
+      found.comment,
+      reading,
+      sectionEvidence(evidence, found.key).found,
+    );
   }
   const proofs = await proofsFor(ctx, run, paths, signal);
   const only = input.params.part === "reread" ? input.params.only : undefined;
@@ -1334,20 +1438,22 @@ export const readingStep = async (
   if (input.kind === "assess")
     return reread(
       erased(
-        assessStep({
-          stage: "verify",
-          reading: renderReading(plan, params.group, {
-            for: "assess",
-            hunks,
-            structures,
-            proofs,
-            only,
-            evidence,
+        keyedSearch(
+          assessStep({
+            stage: "verify",
+            reading: renderReading(plan, params.group, {
+              for: "assess",
+              hunks,
+              structures,
+              proofs,
+              only,
+              evidence,
+              scopeAndTests,
+            }),
             scopeAndTests,
+            by,
           }),
-          scopeAndTests,
-          by,
-        }),
+        ),
       ),
     );
   const p = input.params;
@@ -1368,29 +1474,31 @@ export const readingStep = async (
   );
   return reread(
     erased(
-      laneReviewStep({
-        stage: "verify",
-        reading: renderReading(plan, params.group, {
-          for: "lane-review",
-          hunks,
-          structures,
-          proofs,
-          rows: rowsOf(frame, map),
-          only,
-          evidence,
+      keyedSearch(
+        laneReviewStep({
+          stage: "verify",
+          reading: renderReading(plan, params.group, {
+            for: "lane-review",
+            hunks,
+            structures,
+            proofs,
+            rows: rowsOf(frame, map),
+            only,
+            evidence,
+            scopeAndTests,
+          }),
+          goal: {
+            goal: frame.goal,
+            doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
+          },
+          tools: budget.tools,
+          readingChars: LANE_REVIEW_READING_CHARS,
+          state: toolState({ handles: lookups.handles, reading: budget }),
+          keys: { frame: p.frame, manifest: p.manifest },
           scopeAndTests,
+          by,
         }),
-        goal: {
-          goal: frame.goal,
-          doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
-        },
-        tools: budget.tools,
-        readingChars: LANE_REVIEW_READING_CHARS,
-        state: toolState({ handles: lookups.handles, reading: budget }),
-        keys: { frame: p.frame, manifest: p.manifest },
-        scopeAndTests,
-        by,
-      }),
+      ),
     ),
   );
 };
@@ -1428,7 +1536,7 @@ export const readingBinds = (
     },
     prepare: async (taskId, input, read, context): Promise<ResolvedAgent> => {
       const agent = await run.prepare(taskId, input, read, context);
-      // The briefing's parts and digests (NEU-148 round 27) queue as readings too, by their group's
+      // The briefing's parts and digests queue as readings too, by their group's
       // rank: without this advice they would go as a review's own step at Verify's stage.
       if (
         input.kind === "assess" ||
@@ -1960,7 +2068,7 @@ export const readingTask = (
           }
     }
     if (cross.length === 0) return claims;
-    // Older reading tasks carried the front task. Current plans pass its Map key directly.
+    // A stored reading task may carry the front task in place of its Map key.
     const mapKey =
       input.mapKey ?? (await frontKeys(input, runtime, context))?.map;
     if (mapKey === undefined)
@@ -2241,7 +2349,7 @@ export const readingTask = (
     // 2: a reading may carry the front task instead of the Frame and Map keys, and a Lane review
     // given it waits on it (the `front` phase). Every version-1 record is a version-2 one as it is.
     // The relation evidence (`evidence` in the checkpoint) is optional: a checkpoint without it is
-    // one whose steps are shown none, as before, so the version stays.
+    // one whose steps are shown none, so the version stays.
     // 3: a reading may carry the head gate (`relations`) and waits on it before its read (the
     // `relations` phase). Every version-2 record is a version-3 one as it is: its input holds no
     // gate, so it resumes in the phase it was in and never waits on one.
@@ -2293,8 +2401,9 @@ export const readingTask = (
             : end.state === "failed"
               ? [...keys]
               : [];
-        // An Assess task looks at the front task once more before the re-read, as before its read;
-        // a Lane review has its keys already, from its input or from the read (`at.keys`).
+        // An Assess task looks at the front task again before the re-read, as it does before its
+        // first read; a Lane review has its keys already, from its input or from the read
+        // (`at.keys`).
         const unframed =
           unanswered.length > 0 &&
           task.input.kind === "assess" &&

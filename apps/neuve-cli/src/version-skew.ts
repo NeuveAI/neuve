@@ -17,11 +17,11 @@ export { isCompiled } from "@neuve/harness/compiled";
 /**
  * Version skew between a neuve build and a repository's store, as one sentence and a marker file.
  *
- * Only a process that opens the store can see the skew, and hooks never open SQLite (D18). So the
+ * Only a process that opens the store can see the skew, and hooks never open SQLite. So the
  * worker, when the version gate refuses it, and `records migrate`, when it leaves the installed copy
- * behind a breaking migration, write `<store>/version-skew.json`. Since 12.24 that is the only skew
- * that pauses capture: an older build uses a newer store in compatibility mode. Hooks read it: they keep spooling, write one line to the
- * worker log and hold off starting a worker that would refuse again, until the binary is replaced or
+ * behind a breaking migration, write `<store>/version-skew.json`. That is the only skew that pauses
+ * capture: an older build uses a newer store in compatibility mode. Hooks read it: they keep
+ * spooling, write one line to the worker log and hold off starting a worker that would refuse again, until the binary is replaced or
  * a retry window passes. `neuve jobs` and `neuve worker status` print it. A worker that passes the
  * gate removes it. This module loads no Records code, so the hook entry stays small.
  */
@@ -73,10 +73,11 @@ const numberField = (value: unknown, key: string) => {
 
 /**
  * The version gate's refusals as one sentence naming the versions and what fixes it; anything else
- * is undefined. `installed` says whether this build is an installed copy. Since 12.24 the only
- * refusal is WriterTooOld: a breaking migration raised the store's minimum writer above this build,
- * and the fix is a build at that writer or newer. StoreNewer and MigrationRequired are kept for
- * errors raised elsewhere; their advice never asks for a step that would lock another build out.
+ * is undefined. `installed` says whether this build is an installed copy. The gate refuses with
+ * StoreTooOld (a schema this build no longer migrates) or WriterTooOld (a breaking migration raised
+ * the store's minimum writer above this build, and the fix is a build at that writer or newer).
+ * StoreNewer and MigrationRequired are kept for errors raised elsewhere; their advice never asks
+ * for a step that would lock another build out.
  */
 export const refusalFrom = (
   error: unknown,
@@ -95,6 +96,8 @@ export const refusalFrom = (
     }`,
   });
   switch (tagged._tag) {
+    case "StoreTooOld":
+      return { kind: "store-older", message: String(tagged["message"]) };
     case "WriterTooOld": {
       const have = numberField(tagged, "writerVersion");
       const needs = numberField(tagged, "minWriterVersion");

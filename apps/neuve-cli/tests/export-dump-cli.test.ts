@@ -1,17 +1,19 @@
 import { stopStoreWorker } from "../../../packages/records-core/tests/worker-process.ts";
 import { scanCaptures } from "../../../packages/harness/tests/pi/capture/fixture.ts";
 import type { SqlClient } from "effect/sql/SqlClient";
-// Why (NEU-58): the replay's fresh candidate files each run's session dump for scoring with
+// Why: the replay's fresh candidate files each run's session dump for scoring with
 // `neuve review export-dump`. If it filed a snapshot the run's final close did not record (a held one
 // a later close superseded, an older one behind a malformed or failed latest close, another run's
 // behind a stale mapping), or overwrote a dataset folder, a review would be scored on the wrong
 // evidence. These run the real command over a real store: a capture stored in Records through the
-// capture lane's public API, and run logs written as the worker writes them.
+// capture's public API, and run logs written as the worker writes them.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
+  writeFileSync,
   realpathSync,
   symlinkSync,
   rmSync,
@@ -200,7 +202,7 @@ test("a run's latest snapshot is filed once, as its close recorded it, never an 
     close: {
       mode: "ended",
       execution: "ended",
-      // A run with no findings owes no lead fates (12.41).
+      // A run with no findings owes no lead fates.
       complete: true,
       gaps: [],
     },
@@ -359,6 +361,44 @@ test("a pruned capture is refused by name", async () => {
   const done = exportDumpFrom(isolatedRepo, run, join(base, "datasets-pruned"));
   expect(done.code).toBe(2);
   expect(done.stderr).toContain("raw capture pruned on");
+});
+
+test("a refused filing prints its public reason, by run and by capture", async () => {
+  const run = "01M5V9FNPH0GA6XREDPJR5KWCH";
+  const capture = await stored(run);
+  runLog(run, [admitted, snapshot(capture), completed]);
+  const root = join(base, "datasets-refiled");
+  const first = exportDump(run, root);
+  expect(first.code).toBe(0);
+  const record = join(JSON.parse(first.stdout).directory, "export.json");
+  const filed = JSON.parse(readFileSync(record, "utf8"));
+  writeFileSync(
+    record,
+    JSON.stringify({ ...filed, retention: { policy: "another policy" } }),
+  );
+  const refusal =
+    "neuve: the folder was filed with another source, retention or redaction\n";
+  const byRun = exportDump(run, root);
+  expect([byRun.code, byRun.stderr]).toEqual([2, refusal]);
+  const byCapture = Bun.spawnSync(
+    [
+      "bun",
+      CLI,
+      "review",
+      "export-dump",
+      "--capture",
+      capture,
+      "--store",
+      location.directory,
+      "--root",
+      root,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  expect([byCapture.exitCode, byCapture.stderr.toString()]).toEqual([
+    2,
+    refusal,
+  ]);
 });
 
 test("its arguments are checked before the store is read", () => {

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { settingsPath } from "./settings.ts";
 
 /**
- * The user's integrations (10.5, 10.52): scope sources reached through MCP servers that Neuve
+ * The user's integrations: scope sources reached through MCP servers that Neuve
  * proxies, each defined in full in one user-level file that is never committed, beside the user's
  * Neuve settings (`settings.ts`), and found from the home directory only. The repository's
  * `.mcp.json` is never read, so no commit in a reviewed range can change what the worker starts or
@@ -23,7 +23,7 @@ export const integrationsPath = (home = homedir()) =>
 
 const VariableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
 
-/** What a response field holds when the server's item names it an identifier (10.24). */
+/** What a response field holds when the server's item names it an identifier. */
 export const IdentifierClass = z.enum(["key", "url", "person", "email", "id"]);
 export type IdentifierClass = z.infer<typeof IdentifierClass>;
 
@@ -88,7 +88,7 @@ export const IntegrationServer = z
           .optional(),
       })
       .optional(),
-    /** Response fields that are identifiers (10.24), by field name, with what each holds. */
+    /** Response fields that are identifiers, by field name, with what each holds. */
     identifiers: z.record(z.string().min(1), IdentifierClass),
     planning: PlanningMapping.optional(),
   })

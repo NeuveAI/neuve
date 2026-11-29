@@ -31,13 +31,13 @@ import {
 } from "./install-source.ts";
 
 /**
- * Says whether the installed copy of neuve is behind the checkout, and never changes it (12.24).
+ * Says whether the installed copy of neuve is behind the checkout, and never changes it.
  *
  * `bun run install:cli` records in `<prefix>/lib/neuve/install.json` the store versions the copy was
  * built with and the commit it came from. Checking and installing are separate modes: `bun run
  * check:installed`, `bun run check` and `records migrate` from a checkout only read that, and name
  * the commands that would install (`bun run install:cli --dry-run`, then `bun run install:cli`), which
- * are the only writers of the shared copy. Stores no longer lock an older copy out for additive
+ * are the only writers of the shared copy. A store doesn't lock an older copy out for additive
  * changes (it runs in compatibility mode), so only a breaking migration makes the worker refuse; it
  * then leaves the marker that hooks, `neuve jobs` and `neuve worker status` read (version-skew.ts).
  * Hooks never install.

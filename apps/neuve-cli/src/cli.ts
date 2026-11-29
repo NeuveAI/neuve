@@ -28,7 +28,6 @@ import { runJobsCli, runWorkerCli } from "./worker-cli.ts";
 import { runAgentsCli } from "./capture/agents-cli.ts";
 import { runHook } from "./capture/hook-cli.ts";
 import { runSetupHooks } from "./capture/setup-hooks.ts";
-import { runSetupStack, runStackCli } from "./stack-cli.ts";
 
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
 import { runSetup, runSetupUpgrade } from "./setup.ts";
@@ -72,11 +71,6 @@ Commands:
   setup hooks [--repo <path>] [--agents claude-code,codex|none] [--dry-run]
               Capture commits and agent sessions in this repository. Run
               neuve setup hooks --help for the files it changes.
-  setup stack [--repo <path>] [--off] [--dry-run]
-              Fetch, in the background, a read-only copy of the framework and dependency
-              sources this repository's lockfiles pin. setup hooks runs it unless --no-stack.
-  stack list [--revision <commit>] [--json] [--repo <path>]
-              List the stack sources a revision pins, with their read-only folders and gaps.
   skills list|install|uninstall [--agents claude-code,codex] [--scope user|repo] [--dry-run]
               Install the Neuve skill, which teaches Claude Code and Codex to use Neuve. Run
               neuve skills --help for the folders it writes.
@@ -126,9 +120,9 @@ Commands:
               Input is version 1 with inputs [{id,role,text,title?}] and optional
               pool {queryId,candidateIds,limit}. Source qualification is not established.
               TUNED refuses until its artifact is qualified; it never falls back to BASE.
-  hybrid prepare --rev <revision> [--repo <path>]
-              Hybrid leads' first pass: encode a tree's chunks on this machine. Heavy; run it
-              only in a measured slot. Run neuve hybrid --help for more.
+  hybrid prepare --range <base>..<head> | --rev <revision> [--repo <path>]
+              Prepare what neuve review --hybrid-search reads for a range, or encode a tree's
+              chunks. Heavy, on this machine. Run neuve hybrid --help for more.
   query       Return revision-bound retrieval and requested relationships.
 
 Options:
@@ -245,11 +239,8 @@ const main = async (args: readonly string[]): Promise<number> => {
     return (await import("./upgrade-cli.ts")).runUpgradeCli(args.slice(1));
   if (command === "setup" && args[1] === "hooks")
     return runSetupHooks(args.slice(2));
-  if (command === "setup" && args[1] === "stack")
-    return runSetupStack(args.slice(2));
   if (command === "setup" && args[1] === "upgrade")
     return runSetupUpgrade(args.slice(2));
-  if (command === "stack") return runStackCli(args.slice(1));
   if (command === "skills") return runSkillsCli(args.slice(1));
   if (command === "agents") return runAgentsCli(args.slice(1));
   if (command === "setup") return runSetup(args.slice(1));
@@ -303,7 +294,7 @@ try {
     error instanceof TypeError && "code" in error ? error : undefined;
   const command = Bun.argv[2];
   const helpCommand =
-    (command === "setup" && ["hooks", "stack"].includes(Bun.argv[3] ?? "")) ||
+    (command === "setup" && Bun.argv[3] === "hooks") ||
     (command === "review" && Bun.argv[3] === REVIEW_DESK_COMMAND)
       ? `${command} ${Bun.argv[3]}`
       : command;

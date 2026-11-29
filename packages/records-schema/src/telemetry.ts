@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * The harness's stage and run telemetry as Records holds it (proposal §3.8, §10.2; 10.32, 10.73):
+ * The harness's stage and run telemetry as Records holds it:
  * `stage.completed@1` carries one `StageTelemetry`, `run.completed@1` the `RunReceipt`. Both are
  * metadata only: usage, timing, counts and the route, never prompt or tool content. Costs are USD
  * computed from usage and the price table frozen with the route.
@@ -46,7 +46,7 @@ export const StageStatus = z.enum([
   "stub",
 ]);
 
-/** What ended an agent's loop (proposal §3.4). */
+/** What ended an agent's loop. */
 export const EndedBy = z.enum([
   "submit",
   "turn-limit",
@@ -56,7 +56,7 @@ export const EndedBy = z.enum([
   "timeout",
 ]);
 
-/** An agent's turns against its ruled limit (10.7, 10.28, 10.41) and whether the final generation ran (10.11). */
+/** An agent's turns against its ruled limit and whether the final generation ran. */
 export const AgentTurns = z.strictObject({
   turnsUsed: count,
   turnLimit: z.int().min(1),
@@ -78,7 +78,7 @@ export const StageTelemetry = z.strictObject({
   turns: AgentTurns.optional(),
   modelCalls: count,
   usage: CallTokenUsage,
-  /** Null when the route has no per-token price (the ChatGPT plan, 10.85): unknown, never 0. */
+  /** Null when the route has no per-token price, such as the ChatGPT plan: unknown, never 0. */
   costUsd: z.number().min(0).nullable(),
   note: note.optional(),
 });
@@ -92,11 +92,11 @@ export const ReceiptGap = z.strictObject({
 });
 
 /**
- * Unit counts at 10, 20 and 40 lines (10.70): how many units the range would have at each
- * unchanged-line gap. Only the run knows them, so the receipt carries them. The other day-one counts
- * of 10.73 (10.55, 10.62, 10.63, merges and splits) are facts of the cycle's events, so they have one
- * definition, in the projections, and are read from there (`ReviewStats.reviewStats`), never copied
- * onto the receipt.
+ * Unit counts at 10, 20 and 40 lines: how many units the range would have at each
+ * unchanged-line gap. Only the run knows them, so the receipt carries them. The other review counts
+ * (lanes, uncited dispositions, test and proof signs, merges and splits) are facts of the cycle's
+ * events, so they have one definition, in the projections, and are read from there
+ * (`ReviewStats.reviewStats`), never copied onto the receipt.
  */
 export const UnitCounts = z.strictObject({
   at10: count,
@@ -105,7 +105,7 @@ export const UnitCounts = z.strictObject({
 });
 
 /**
- * The run receipt (PU6). The run, its range and its cycle are the event's attribution, not copied
+ * The run receipt. The run, its range and its cycle are the event's attribution, not copied
  * here. `stubSettings` is the harness's development configuration, stored without interpretation.
  */
 export const RunReceipt = z.strictObject({
@@ -124,12 +124,12 @@ export const RunReceipt = z.strictObject({
       callsInFlightMax: z.int().min(1).optional(),
       configuredCallsInFlight: z.int().min(1).optional(),
       budgetFloor: z.boolean().optional(),
-      /** The variable that supplied the key, never its value (10.5, 10.16). */
+      /** The variable that supplied the key, never its value. */
       credentialVariable: z
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,127}$/)
         .optional(),
-      /** Or the Neuve sign-in the route's token came from (10.85), never its value. */
+      /** Or the Neuve sign-in the route's token came from, never its value. */
       credentialSource: z.literal("neuve-sign-in").optional(),
       account: z
         .strictObject({
@@ -184,14 +184,14 @@ export const RunReceipt = z.strictObject({
     modelCalls: count,
     retries: count,
     usage: CallTokenUsage,
-    /** Null when the route has no per-token price (the ChatGPT plan, 10.85). */
+    /** Null when the route has no per-token price, such as the ChatGPT plan. */
     costUsd: z.number().min(0).nullable(),
   }),
   gaps: z.array(ReceiptGap).max(256),
   disclosures: z.array(note).max(32),
-  /** Absent until Assemble groups units (H7); never reported as zeros. */
+  /** Absent until Assemble groups units; never reported as zeros. */
   unitCounts: UnitCounts.optional(),
-  /** What the receipt cannot measure yet and why, instead of zeros. */
+  /** What the receipt cannot measure and why, instead of zeros. */
   notMeasured: z.record(z.string().min(1).max(64), note),
   stubSettings: z.json().optional(),
   /**
@@ -211,7 +211,7 @@ export const RunReceipt = z.strictObject({
 /**
  * The receipt's lists, as the `lists` blob of a `run.completed@1` too large to carry them holds them.
  * The blob is not bound by the event's 64 KB payload, so its lists take the receipt's item shapes
- * with caps sized for the largest real pull requests (10.95): a timed-out run over a range of 115
+ * with caps sized for the largest real pull requests: a timed-out run over a range of 115
  * units disclosed 320 gaps, past the inline cap of 256.
  */
 const LIST_MAX = 65_536;

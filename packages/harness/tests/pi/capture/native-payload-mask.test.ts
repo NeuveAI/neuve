@@ -1,5 +1,6 @@
 // Why: custom native payloads may use the same keys as pi's envelope. Masking by key alone
-// leaked identities in task input, entry data and document values; this crosses SQLite and Records.
+// would leak identities in task input, entry data and document values; this crosses SQLite and
+// Records.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

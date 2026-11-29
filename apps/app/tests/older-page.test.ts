@@ -8,7 +8,7 @@ type Event = Parameters<typeof apply>[1];
 const message = (entry: number, text: string) =>
 	({ kind: "message", chat: 1, entry, at: entry, author: "me", text, invoked: false }) as unknown as Event;
 
-// Why: older turns now arrive as a page beside the watch instead of a fresh replay. The page must
+// Why: older turns arrive as a page beside the watch, not as a fresh replay. The page must
 // land above what is shown without touching what streamed meanwhile, and its cursor decides whether
 // the chat's start was reached, which is what shows the channel's first line.
 test("an older page lands above what is shown and carries the next cursor", () => {

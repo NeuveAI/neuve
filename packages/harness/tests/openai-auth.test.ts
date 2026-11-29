@@ -1,4 +1,4 @@
-// Why: 10.85 keeps the OpenAI sign-in readable only by the user, refreshed as needed, and never in
+// Why: the OpenAI sign-in stays readable only by the user, refreshed as needed, and never in
 // logs or output. Those properties live at the file and token-endpoint boundary, which no type
 // checks: a wrong mode, a token in an error message or a refresh that races a rotating token only
 // shows on a real machine, weeks later. This drives the whole sign-in against a local fake issuer
@@ -43,7 +43,7 @@ beforeAll(async () => {
 afterAll(() => issuer.stop());
 
 /**
- * The owner's browser: opens the listener's start page, follows its redirect to the authorisation
+ * The user's browser: opens the listener's start page, follows its redirect to the authorisation
  * request (recorded in `seen`), then returns to the callback, after `before` has had its turn.
  */
 const browser =

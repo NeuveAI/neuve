@@ -1,7 +1,7 @@
-// Why (10.109): agents will read every changed part of a review, several related files per reading,
-// up to a bound. These tests hold what a reading may rely on: the same items always give the same
-// groups, every bound is kept, an oversize part is read whole and alone, a large file is read in
-// order across groups, a file reads with its test, and no part is read twice or never.
+// Agents read every changed part of a review, several related files per reading, up to a bound.
+// These tests hold what a reading may rely on: the same items always give the same groups, every
+// bound is kept, an oversize part is read whole and alone, a large file is read in order across
+// groups, a file reads with its test, and no part is read twice or never.
 import { expect, test } from "bun:test";
 
 import {
@@ -74,7 +74,7 @@ test("the default bounds: 16 files, 48,000 characters and 40 items per group", (
 });
 
 test("any permutation of the same items gives the same groups, byte for byte", () => {
-  // Reason: a reading's key will depend on the group.
+  // A reading's key depends on the group.
   const expected = JSON.stringify(readingGroups(MIXED, MIXED_BOUNDS));
   for (const order of permutations(MIXED)) {
     expect(JSON.stringify(readingGroups(order, MIXED_BOUNDS))).toBe(expected);

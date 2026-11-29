@@ -14,10 +14,10 @@ import type { HeldStep } from "./control.ts";
 import type { RouteFailure, RouteFailureKind } from "./providers/failure.ts";
 
 /**
- * How a provider failure a step held for ends the job's attempt, by the incumbent policy: each
- * kind keeps the error tag and retryability its failure had on the route before the port (the
- * route's `AiError` reasons, `SignInRequired`), so the queue retries what it retried and stops
- * what it stopped. A credential this worker lacks is decided before this (10.17, `JobHeld`).
+ * How a provider failure a step held for ends the job's attempt: each kind gets a fixed error tag
+ * and retryability (`POLICY`), so the queue retries the transient kinds and stops the rest. The
+ * provider failures' tags are named after `effect`'s `AiError` reasons. A credential this worker
+ * lacks is decided before this (`JobHeld`).
  */
 const POLICY: Readonly<
   Record<

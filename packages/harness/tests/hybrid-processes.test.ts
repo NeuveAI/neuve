@@ -1,8 +1,7 @@
-// Why: the worker owns the hybrid model processes, and two failures there pass silently or take
-// the worker down (the review of 83f6259b). An idle exit that fires while a call is still running
-// kills a busy process and fails the rest of the job; and a write to a reranker that is gone must
-// fail that call, never crash the worker. A fake reranker process stands in for the model, so these
-// run on any machine.
+// Why: the worker owns the hybrid model processes, and two failures there pass silently or take the
+// worker down. An idle exit that fires while a call is still running kills a busy process and fails
+// the rest of the job; and a write to a reranker that is gone must fail that call, never crash the
+// worker. A fake reranker process stands in for the model, so these run on any machine.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -121,9 +120,8 @@ test("the idle exit waits for calls in flight, and fires after the last one ends
   expect(closed).toEqual(["encoder"]);
 });
 
-// Why: this machine holds one model at a time (the overseer's call, 24 October 2026). Starting one
-// model must close the other when it is idle, so the two never sit in memory together, and never
-// while a call is still using it.
+// Why: this machine holds one model at a time. Starting one model must close the other when it is
+// idle, so the two never sit in memory together, and never while a call is still using it.
 test("under a one-model limit, starting one model closes the other only when it is idle", async () => {
   const closed: Array<string> = [];
   const encoder = () =>
@@ -214,9 +212,9 @@ const startupWorker = (name: string, startup: string) => {
   };
 };
 
-// Why (Neuve's review of db59b684, defect 1): the semantic client refuses a request that breaks
-// its own bounds, an empty or oversized batch, before it reaches the process. Taking that refusal
-// for a dead process closed a healthy encoder under any call sharing it.
+// Why: the semantic client refuses a request that breaks its own bounds, an empty or oversized
+// batch, before it reaches the process. That refusal is no dead process, so it must not close a
+// healthy encoder under any call sharing it.
 test("a request the encoder refuses for its own bounds keeps the encoder", async () => {
   const closed: Array<string> = [];
   const client = {
@@ -251,8 +249,8 @@ test("a request the encoder refuses for its own bounds keeps the encoder", async
   await holder.close("idle");
 });
 
-// Why (defect 2): a reranker that never says it is ready must count as failed, or the holder keeps
-// it and every later call fails on the same rejected startup until the idle exit.
+// Why: a reranker that never says it is ready must count as failed, or the holder keeps it and
+// every later call fails on the same rejected startup until the idle exit.
 test("a reranker that does not start in time is failed, and the holder replaces it", async () => {
   const silent = startupWorker("silent", "time.sleep(30)");
   const holder = new Holder(
@@ -267,9 +265,9 @@ test("a reranker that does not start in time is failed, and the holder replaces 
   await holder.close("idle");
 });
 
-// Why (defect 3): a call waiting for the reranker to start must not write once it is closed. A
-// worker that ignores the close signal and only then says it is ready shows whether the call
-// re-checks after the startup it waited on.
+// Why: a call waiting for the reranker to start must not write once it is closed. A worker that
+// ignores the close signal and only then says it is ready shows whether the call re-checks after
+// the startup it waited on.
 test("closing a reranker that is still starting settles the waiting call, which writes nothing", async () => {
   const log = join(directory, "late-requests.log");
   const late = startupWorker(
@@ -312,9 +310,9 @@ const modelOutputClient = (closed: Array<string>) =>
           },
   }) as unknown as SemanticClient;
 
-// Why (the reviewer's note on 380a06ef): the model's output can be unusable for one input, and
-// that must not fail a whole job; but when every input fails alone the model itself is broken,
-// and refusing each chunk would store a permanent refusal for chunks that are fine.
+// Why: the model's output can be unusable for one input, and that must not fail a whole job; but
+// when every input fails alone the model itself is broken, and refusing each chunk would store a
+// permanent refusal for chunks that are fine.
 test("one input's unusable model output is refused alone; all inputs failing is a process failure", async () => {
   const closed: Array<string> = [];
   const holder = new Holder(
@@ -349,8 +347,8 @@ test("one input's unusable model output is refused alone; all inputs failing is 
   await holder.close("idle");
 });
 
-// Why: a reranker that ignores the request to stop must not outlive its close (the reviewer's
-// note): it is killed after a short grace, as graph-client's commands are.
+// Why: a reranker that ignores the request to stop must not outlive its close: it is killed after a
+// short grace, as graph-client's commands are.
 test("closing a reranker that ignores SIGTERM kills it after the grace", async () => {
   // The process says when it ignores SIGTERM. A close sent before then (a slow interpreter start
   // on a loaded runner) ends it at once, and the grace is never exercised.
@@ -382,8 +380,8 @@ test("closing a reranker that ignores SIGTERM kills it after the grace", async (
   expect(() => globalThis.process.kill(pid, 0)).toThrow();
 }, 15_000);
 
-// Why (the review of 3969dc3a): a reranker whose spawn fails emits "error" and never "exit". A
-// close that waited for the exit hung, and with it the hunk and the job, until the deadline.
+// Why: a reranker whose spawn fails emits "error" and never "exit", so a close that waited for the
+// exit would hang, and with it the hunk and the job, until the deadline.
 test("closing a reranker that never spawned returns at once", async () => {
   const process = new RerankerProcess({
     ...fakeWorker("never", answer),
@@ -446,9 +444,9 @@ test("a lone input with unusable model output is checked against a control text"
   await brokenHolder.close("idle");
 });
 
-// Why (the review of 0a43d9e3): the client serves a text it has encoded before from its cache,
-// without the model. A control text that could be cached would pass every later probe even after
-// the model broke, and store permanent refusals for chunks that are fine.
+// Why: the client serves a text it has encoded before from its cache, without the model. A control
+// text that could be cached would pass every later probe even after the model broke, and store
+// permanent refusals for chunks that are fine.
 test("the control probe tests the model each time, not the client's cache", async () => {
   let broken = false;
   const cache = new Set<string>();

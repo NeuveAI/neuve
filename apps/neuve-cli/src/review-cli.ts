@@ -19,11 +19,7 @@ import {
   publicCloseReason,
   renderCloseDiagnostic,
 } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
-import type {
-  CycleScopeSource,
-  ExternalReviewSource,
-  ReviewOrigin,
-} from "@neuve/records-schema";
+import type { ExternalReviewSource, ReviewOrigin } from "@neuve/records-schema";
 import {
   existsSync,
   realpathSync,
@@ -53,7 +49,6 @@ import {
 } from "@neuve/records-core";
 import {
   Budget,
-  CommitHybrid as HarnessCommitHybrid,
   Config,
   Git,
   Manifest,
@@ -67,6 +62,7 @@ import {
   Scope,
   SearchIndex,
   StageView,
+  CommitHybrid as HarnessCommitHybrid,
 } from "@neuve/harness";
 import {
   heldForAccount,
@@ -88,7 +84,7 @@ import { requireRepositorySetup } from "./setup-status.ts";
 import { gitAvailability, gitRefusal } from "./git-available.ts";
 
 export const REVIEW_HELP = `Usage:
-  neuve review <base>..<head> [--branch <name>] [--route <name>] [--leads bm25|hybrid] [--detach] [--repo <path>]
+  neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search] [--detach] [--repo <path>]
               Request a review of a commit range and follow its run. --branch selects a local
               branch that holds the head. The checkout's branch is the default. The request
               takes the branch's open cycle or opens one for the range and queues one job. The worker runs
@@ -116,7 +112,8 @@ export const REVIEW_HELP = `Usage:
               supplied the key, stages with turns against their limits, tokens, cost and time,
               and what it disclosed. A run still going shows its run log so far. Then the range
               manifest Precompute stored: each hunk's allowance, declared kinds, owned ranges and
-              sides, enclosing symbol and leads, the change facts, and the cycle's scope snapshot
+              sides and enclosing symbol, what hybrid search had prepared when the run used it, the
+              change facts, and the cycle's scope snapshot
               with each source's stratum and fetch time. Before it, the packet Publish appended:
               each batch's digest and units with their lanes, rationales, validation requirements,
               Guided rows, the agent's lane-blind review, its comments and disposition (or the
@@ -146,12 +143,12 @@ export const REVIEW_HELP = `Usage:
   neuve review stats [--cycle <id>] [--json] [--repo <path>]
               Print the review product metrics Records projects: lanes per batch, gaps by kind,
               agent dispositions by verdict and lane (uncited requests for changes, approvals
-              that cite no proof record, 10.83), time and cost per batch and run, findings by their tests
-              and proof sign (forged, test bloat, untested, stale proof), 10.55's case, and unit
-              counts at 10, 20 and 40 lines;
+              that cite no proof record), time and cost per batch and run, findings by their tests
+              and proof sign (forged, test bloat, untested, stale proof), high complexity with a
+              validation gap in human-suggested, and unit counts at 10, 20 and 40 lines;
               over the store, or one cycle with --cycle.
 
-Development settings for the stub stages (slice H1), recorded in the run's configuration and on
+Development settings for the stub stages, recorded in the run's configuration and on
 its receipt. They are refused unless NEUVE_DEV_STUBS=1 is set:
   --stub-hold <stage>=<seconds>[@before-commit]
                                   hold a stage before it works (to reach the 10-minute limit), or
@@ -171,10 +168,12 @@ effort given there instead. Assess and Lane review that
 "review.sectionReadingsEffort" set to by-risk, the readings' steps run at fixed levels instead,
 whatever "review.stepEffort" says.
 
---leads picks where the preloaded leads come from: bm25 (keyword search) or hybrid (Graph, keyword
-search and E0 fused, then reranked, computed after each commit while search.hybrid.prepare is on in
-your Neuve settings; a hunk whose hybrid leads are not ready gets keyword leads, and says so).
-Without it, the "search.leads" in your Neuve settings, else bm25. The choice is in the run's manifest.`;
+--hybrid-search shows Assess, Lane review and the claim check a few excerpts of related code as it
+was before the change, found by hybrid search (Graph, keyword search and E0 fused, then reranked).
+The review only reads results prepared before it: after each commit while search.hybrid.prepare is
+on in your Neuve settings, or by neuve hybrid prepare --range <base>..<head>. It needs search.hybrid
+in those settings, is refused when no hunk has prepared results, and says how many hunks have none.
+Off unless given.`;
 
 const StubHold = z
   .string()
@@ -206,7 +205,6 @@ const FOLLOW_TYPES = new Set([
   "records",
   "precompute.manifest",
   "precompute.scope",
-  "range.leads",
   "publish",
 ]);
 
@@ -236,13 +234,6 @@ const describeRecord = (record: RunLog.RunLogRecord) => {
       return `Records: ${String(record["kind"])} ${String(record["status"])}`;
     case "precompute.manifest":
       return `precompute: range manifest ${String(record["status"])}, ${String(record["hunks"])} hunk(s), ${String(record["reviewLines"])} review lines`;
-    case "range.leads": {
-      const counts = record["counts"] as
-        { cached?: number; searched?: number } | undefined;
-      return counts === undefined
-        ? `leads: ${String(record["status"])}`
-        : `leads: ${String(record["status"])}, ${counts.cached ?? 0} reused / ${counts.searched ?? 0} searched`;
-    }
     case "publish": {
       const counts = record["counts"] as Record<string, number> | undefined;
       return `publish: packet ${record["complete"] === true ? "complete" : "incomplete"}, ${counts?.["units"] ?? 0} unit(s), ${counts?.["dispositions"] ?? 0} disposition(s), ${counts?.["comments"] ?? 0} comment(s), ${counts?.["gaps"] ?? 0} gap(s)`;
@@ -254,7 +245,7 @@ const describeRecord = (record: RunLog.RunLogRecord) => {
   }
 };
 
-/** The run's receipt from Records, the source of truth (10.32), with lists read from their blob. */
+/** The run's receipt from Records, the source of truth, with lists read from their blob. */
 const recordedReceipt = (repository: string, runId: string) =>
   execute(
     withStore(repository, "read", (location) =>
@@ -359,15 +350,11 @@ export const latestSnapshot = (
   return { snapshot: parsed.data };
 };
 
-const captureFailure = (error: unknown) => {
-  if (typeof error !== "object" || error === null || !("reason" in error))
-    return error;
-  const tagged = error as {
-    _tag?: unknown;
-    reason: unknown;
-  };
-  return new Error(`${String(tagged._tag)}: ${String(tagged.reason)}`);
-};
+/** A capture refusal as its bare reason, which the CLI's public-wording boundary reads. */
+const captureFailure = (error: unknown) =>
+  typeof error === "object" && error !== null && "reason" in error
+    ? new Error(String(error.reason))
+    : error;
 
 /** A dataset's retention as this command files it: the caller's root keeps it; Records' 30 days are untouched. */
 const DATASET_RETENTION = {
@@ -687,7 +674,10 @@ const exportStoredCapture = async (
         root,
         retention: DATASET_RETENTION,
         redaction,
-      }).pipe(Effect.provide(Blobs.layer(location))),
+      }).pipe(
+        Effect.mapError(captureFailure),
+        Effect.provide(Blobs.layer(location)),
+      ),
       location,
     ),
   );
@@ -810,7 +800,7 @@ const recordedLine = async (repository: string, runId: string) => {
 export const followLine = (record: RunLog.RunLogRecord) =>
   terminalGuard([`${String(record.at ?? "")} ${describeRecord(record)}`]);
 
-/** Why a review job waits: the running worker lacks its route's credential (10.17). */
+/** Why a review job waits: the running worker lacks its route's credential. */
 const heldReason = (repository: string, location: StoreLocation, seq: number) =>
   Effect.gen(function* () {
     const claim = yield* withStore(repository, "read", Worker.readClaim).pipe(
@@ -943,11 +933,10 @@ export type RangeReviewOptions = {
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
   readonly frozenConfig?: Config.PipelineConfig | undefined;
-  readonly scopeSource?: CycleScopeSource | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
   readonly route?: string | undefined;
-  readonly leads?: string | undefined;
+  readonly "hybrid-search"?: boolean | undefined;
   readonly "stub-hold"?: string | undefined;
   readonly "stub-turn-limit"?: string | undefined;
   readonly "stub-measure"?: boolean | undefined;
@@ -996,11 +985,6 @@ export const requestRangeReview = async (
       : values.route === undefined
         ? Request.settingsRoute()
         : await execute(Request.resolveNamedRoute(values.route, directory));
-    // --leads: keyword leads (the default while the lanes climb runs) or hybrid leads (10.119).
-    const leadsChoice = z.enum(["bm25", "hybrid"]).safeParse(values.leads);
-    if (values.leads !== undefined && !leadsChoice.success)
-      throw new Error(argumentRefusal("--leads", "bm25 or hybrid"));
-    const leads = leadsChoice.success ? leadsChoice.data : undefined;
     const location = await execute(resolveStoreLocation(repository));
     const admitted = await execute(
       withStore(repository, "create", (store) =>
@@ -1016,7 +1000,6 @@ export const requestRangeReview = async (
             ...(values.frozenConfig
               ? { frozenConfig: values.frozenConfig }
               : {}),
-            ...(values.scopeSource ? { scopeSource: values.scopeSource } : {}),
             ...(values.origin ? { origin: values.origin } : {}),
             ...(values.externalSources
               ? { externalSources: values.externalSources }
@@ -1026,7 +1009,7 @@ export const requestRangeReview = async (
               (yield* Request.resolveRequester(store, repository)),
             stub,
             route,
-            ...(leads === undefined ? {} : { leads }),
+            ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
           }).pipe(
             Effect.catchIf(
               (error) => error instanceof Git.CommitNotFound,
@@ -1045,7 +1028,7 @@ export const requestRangeReview = async (
             (candidate) => candidate.dedupeKey === request.dedupeKey,
           );
           if (job === undefined) {
-            // A newer build queued this range's review under its own job kind (8.19).
+            // A newer build queued this range's review under its own job kind.
             const newer = yield* JobQueue.newerJob({
               dedupeKey: request.dedupeKey,
             });
@@ -1055,15 +1038,14 @@ export const requestRangeReview = async (
               );
             return { request, job: newer.value, newer: true as const };
           }
-          // Hybrid leads still being prepared for the range's commits (a measured review waits for 0).
           // The request is already recorded: a count that cannot be read never fails it.
-          const hybrid =
-            Config.precomputeSettings(request.config).retriever.id === "hybrid"
-              ? yield* Effect.result(
+          const pending =
+            request.config.hybridSearch === undefined
+              ? undefined
+              : yield* Effect.result(
                   HarnessCommitHybrid.pendingHybrid(repository, request.range),
-                )
-              : undefined;
-          return { request, job, hybrid, newer: false as const };
+                );
+          return { request, job, pending, newer: false as const };
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -1076,7 +1058,7 @@ export const requestRangeReview = async (
     );
     if (admitted.newer) return { ...admitted, location, route };
     const { request } = admitted;
-    const { job, hybrid } = admitted;
+    const { job, pending } = admitted;
     const runId = job.eventId ?? "?";
     const started =
       job.state === "completed" || job.state === "failed"
@@ -1095,7 +1077,7 @@ export const requestRangeReview = async (
     return {
       request,
       job,
-      hybrid,
+      pending,
       location,
       route,
       runId,
@@ -1154,17 +1136,18 @@ const runRequest = async (
     await deskLink();
     return 0;
   }
-  const { job, hybrid, location, route, runId, started } = admitted;
+  const { job, pending, location, route, runId, started } = admitted;
   await write(
     `Review of ${request.range.baseRef} ${request.range.baseOid.slice(0, 12)}..${request.range.headOid.slice(0, 12)}: ${request.openedCycle ? "opened" : "joined"} cycle ${request.cycleId}; job ${job.seq} review.run (${job.state}), run ${runId}, generation ${request.generation}.`,
   );
-  if (hybrid !== undefined)
+  const search = request.config.hybridSearch;
+  if (search !== undefined)
     await write(
-      hybrid._tag === "Failure"
-        ? `Hybrid leads: could not read the range's pending hybrid preparation (${String((hybrid.failure as { message?: unknown }).message ?? hybrid.failure).slice(0, 200)}).`
-        : hybrid.success.pending === 0
-          ? `Hybrid leads: none of the range's ${hybrid.success.commits} commit(s) has hybrid preparation queued or running.`
-          : `Hybrid leads: ${hybrid.success.pending} of the range's ${hybrid.success.commits} commit(s) still have hybrid preparation queued or running; their hunks may get keyword leads, disclosed.`,
+      `Hybrid search: ${search.prepared.length} of ${search.hunks} hunk(s) had prepared results${search.partial === 0 ? "" : `, ${search.partial} of them searched without one of its members`}.${search.prepared.length === search.hunks ? "" : ` The other ${search.hunks - search.prepared.length} get no excerpts. neuve hybrid prepare --range ${rangeText} prepares them, and a review requested after that is a new run.`}`,
+    );
+  if (pending?._tag === "Success" && pending.success.pending > 0)
+    await write(
+      `Hybrid search: preparation is still queued or running for ${pending.success.pending} of the range's ${pending.success.commits} commit(s); this run does not read what it adds.`,
     );
   if (request.complete !== undefined && job.state === "completed") {
     const receipt = await recordedReceipt(repository, runId);
@@ -1239,23 +1222,13 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
             settings,
             source,
           );
-          const legacySpec = Manifest.legacyManifestSpec(
-            range,
-            merge.trim(),
-            settings,
-            source,
-          );
           const log = RunLog.readRunLog(RunLog.runLogPath(location, runId));
-          const leadsRecord = log
-            .filter((record) => record.type === "range.leads")
-            .at(-1);
-          const recordedKey =
-            log
-              .filter((record) => record.type === "precompute.manifest")
-              .at(-1)?.["key"] ?? leadsRecord?.["manifest"];
+          const recordedKey = log
+            .filter((record) => record.type === "precompute.manifest")
+            .at(-1)?.["key"];
           const keys = [
             ...(typeof recordedKey === "string" ? [recordedKey] : []),
-            ...[spec, { ...spec, opVersion: 2 }, legacySpec].map(
+            ...[spec, { ...spec, opVersion: 2 }].map(
               (spec) => Computations.computationKey(spec).key,
             ),
           ];
@@ -1266,65 +1239,17 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
               const held = yield* store.lookup(key);
               if (Option.isNone(held)) return undefined;
               const read = yield* blobs.get(held.value.outputHash);
-              return read._tag === "Pruned"
-                ? undefined
-                : { bytes: read.bytes, opVersion: held.value.opVersion };
+              return read._tag === "Pruned" ? undefined : read.bytes;
             });
-          const readOutput = <T>(key: string, schema: z.ZodType<T>) =>
-            Effect.map(readStored(key), (stored) =>
-              stored === undefined
-                ? undefined
-                : SearchIndex.decodeJson(stored.bytes, schema),
-            );
           let key = Computations.computationKey(spec).key;
-          let storedManifest:
-            Manifest.RangeManifest | Manifest.LegacyRangeManifest | undefined;
+          let manifest: Manifest.RangeManifest | undefined;
           for (const candidate of new Set(keys)) {
             const stored = yield* readStored(candidate);
             if (stored === undefined) continue;
-            // Version 1 owns inline leads; select its reader before additive compatibility.
-            storedManifest =
-              stored.opVersion === 1
-                ? SearchIndex.decodeJson(
-                    stored.bytes,
-                    Manifest.LegacyRangeManifest,
-                  )
-                : SearchIndex.decodeJson(stored.bytes, Manifest.RangeManifest);
+            manifest = SearchIndex.decodeJson(stored, Manifest.RangeManifest);
             key = candidate;
             break;
           }
-          // A run from before the split holds its leads inside its manifest.
-          const split =
-            storedManifest !== undefined && "leads" in storedManifest
-              ? Manifest.splitLegacyManifest(key, storedManifest)
-              : undefined;
-          const manifest =
-            storedManifest === undefined || "leads" in storedManifest
-              ? split?.manifest
-              : storedManifest;
-          // Leads are keyed by the manifest this run used, even if a newer version exists.
-          const recordedLeadsKey = leadsRecord?.["key"];
-          const leadsSpec = Manifest.rangeLeadsSpec(
-            key,
-            Manifest.leadSettings(settings),
-            source,
-          );
-          let leads = split?.leads;
-          if (split === undefined && storedManifest !== undefined) {
-            if (
-              typeof recordedLeadsKey === "string" &&
-              leadsRecord?.["manifest"] === key
-            )
-              leads = yield* readOutput(recordedLeadsKey, Manifest.RangeLeads);
-            leads ??= yield* readOutput(
-              Computations.computationKey(leadsSpec).key,
-              Manifest.RangeLeads,
-            );
-          }
-          // How the run's leads task ended, from its last `range.leads` record, while the run log
-          // is there: a run whose leads are not stored either still runs them or ended without.
-          const ended = leadsRecord?.["status"];
-          const leadsEnd = typeof ended === "string" ? ended : undefined;
           const scopeKey = log.findLast(
             (record) => record.type === "precompute.scope",
           )?.["key"];
@@ -1335,7 +1260,7 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
               ? scopeKey
               : undefined,
           );
-          // The masked raw captures of fetched items (10.8): what a capture keeps, never the
+          // The masked raw captures of fetched items: what a capture keeps, never the
           // unmasked text agents read.
           const captures = new Map<string, string>();
           for (const source of Option.isSome(scope) ? scope.value.sources : [])
@@ -1350,10 +1275,15 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
             }
           return {
             manifest,
-            leads,
-            storedManifest,
-            retriever: settings.retriever.id,
-            leadsEnd: split === undefined ? leadsEnd : undefined,
+            hybridSearch: config.data.hybridSearch,
+            // Each group's last row: both of its readings write one.
+            groups: [
+              ...new Map(
+                log
+                  .filter((record) => record.type === "search.rows")
+                  .map((record) => [record["group"], record]),
+              ).values(),
+            ],
             scope: Option.getOrUndefined(scope),
             captures,
             key,
@@ -1369,36 +1299,27 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
 };
 
 /** The manifest as `neuve review show` prints it. */
-/** Why a run's leads are not stored, from how its leads task ended (`range.leads`), if it did. */
-const unstoredLeads = (ended: string | undefined, retriever: string) =>
-  ended === "failed"
-    ? `  leads: not stored; their search failed (retriever ${retriever}). A later review searches again`
-    : ended === "cutoff"
-      ? `  leads: not stored; the review's cut-off came first (retriever ${retriever}). A later review searches again`
-      : ended === "stopped"
-        ? `  leads: not stored; the review was stopped first (retriever ${retriever}). A later review searches again`
-        : ended === undefined
-          ? `  leads: not stored yet (retriever ${retriever}); they are computed beside the review`
-          : `  leads: not stored (retriever ${retriever}); the run log says they ended ${ended}`;
-
 const manifestLines = (
   manifest: Manifest.RangeManifest,
   key: string,
-  ranked: Manifest.RangeLeads | undefined,
-  retriever: string,
-  ended?: string,
+  search: Config.PipelineConfig["hybridSearch"],
+  groups: ReadonlyArray<RunLog.RunLogRecord>,
 ) => {
+  const shown = groups.reduce((sum, row) => sum + Number(row["shown"] ?? 0), 0);
+  const failed = groups.filter((row) => row["failed"] === true).length;
+  const excerpts =
+    groups.length === 0
+      ? "no reading group has recorded its excerpts"
+      : `excerpts shown: ${shown}${failed === 0 ? "" : `; results could not be read for ${failed} group(s)`}`;
   const { settings } = manifest;
-  const byHunk =
-    ranked === undefined ? undefined : Manifest.leadsByHunk(ranked);
-  const counts = ranked?.counts;
-  const index = ranked?.index ?? null;
   const lines = [
     `range manifest (computation ${key.slice(0, 12)}), merge base ${manifest.range.mergeBase.slice(0, 12)}, base tree ${manifest.range.baseTree.slice(0, 12)}`,
     `  ${manifest.files} file(s), ${manifest.hunks.length} hunk(s), ${thousands(manifest.reviewLines)} review lines; allowance = max(${thousands(settings.allowanceFloor)}, floor(${thousands(settings.window)} x ${settings.allowanceShare} x hunk lines / ${thousands(manifest.reviewLines)}))`,
-    counts === undefined
-      ? unstoredLeads(ended, retriever)
-      : `  leads: ${counts.cached} hunk(s) reused from commit preparation, ${counts.searched} searched for the review, ${counts.stale} stale result(s); retriever ${retriever}${counts.fallback === undefined ? "" : `, ${counts.fallback} hunk(s) without hybrid leads ready, given keyword leads`}${index === null ? "" : `; base index ${index.tree.slice(0, 12)}: ${thousands(index.chunks)} chunks, left out ${JSON.stringify(index.excluded)} (${index.bounds})`}`,
+    ...(search === undefined
+      ? []
+      : [
+          `  hybrid search: ${search.prepared.length} of ${search.hunks} hunk(s) had prepared results, ${search.partial} of them without a member; ${excerpts}`,
+        ]),
     `  declarations read: ${manifest.declarations.readers.join(", ")}`,
     ...manifest.declarations.gaps.map((gap) => `  declaration gap: ${gap}`),
     ...manifest.limitations.map((limitation) => `  limitation: ${limitation}`),
@@ -1431,10 +1352,8 @@ const manifestLines = (
           : hunk.enclosing.headingPath.length > 0
             ? ` under "${hunk.enclosing.headingPath.at(-1)}"`
             : "";
-    const leads = byHunk?.get(hunk.hunkId) ?? undefined;
-    const lead = leads?.results[0];
     lines.push(
-      `  ${hunk.hunkId.padEnd(17)} ${`+${hunk.added} -${hunk.deleted}`.padEnd(10)} ${allowance.padEnd(22)} ${declared.padEnd(12)} ${owned.padEnd(32)} ${hunk.path} ${header}${enclosing}${lead === undefined ? "" : `; lead ${lead.identity.path}:${lead.identity.startLine}-${lead.identity.endLine} (${leads?.source})`}`,
+      `  ${hunk.hunkId.padEnd(17)} ${`+${hunk.added} -${hunk.deleted}`.padEnd(10)} ${allowance.padEnd(22)} ${declared.padEnd(12)} ${owned.padEnd(32)} ${hunk.path} ${header}${enclosing}`,
     );
   }
   lines.push("", "  change facts (citable, never a score)");
@@ -1449,11 +1368,11 @@ const manifestLines = (
  * The guard on what `review show`, `review recompose` and `review`'s follow mode write to the
  * terminal as text: every line, one at a time, goes through `terminalSafe`, which removes terminal
  * escape sequences, control characters other than tab, and bidirectional overrides, and keeps
- * every other character, so text without them prints byte for byte as before. Line by line, so a
+ * every other character, so text without them prints byte for byte unchanged. Line by line, so a
  * sequence left open in one line can never reach the next. It stops stored text (a model's, a
  * provider's, a tool's or a repository's) from driving the terminal anywhere in the output. It does
  * not stop a line break in stored text from starting a line: only the packet section prevents that
- * (`PacketView`); the receipt, run log, stage, manifest, scope and capture sections do not yet.
+ * (`PacketView`); the receipt, run log, stage, manifest, scope and capture sections do not.
  * `--json` is not guarded: JSON escapes every control character itself.
  */
 export const terminalGuard = (lines: ReadonlyArray<string>) =>
@@ -1567,7 +1486,7 @@ export const showOutput = async (
     resolved ?? (await execute(resolveStoreLocation(repository)));
   const receipt = await recordedReceipt(repository, runId);
   const stored = await precomputed(repository, runId);
-  // Understand's change map, the partition plan and Investigate's ledgers (H6), from Records.
+  // The run's stage outputs, from Records.
   const outputs = await execute(
     withStore(repository, "read", (store) =>
       StageView.runStageOutputs(runId).pipe(
@@ -1577,7 +1496,7 @@ export const showOutput = async (
       ),
     ),
   );
-  // The published packet (H8), as Records' read model reads it (M5 RD1): batches, units, lanes,
+  // The published packet, as Records' read model reads it: batches, units, lanes,
   // Guided rows, reviews, comments, dispositions, closure, resolved citations and the run's gaps.
   // Either shape: the cycle's packet of record, the run's own being its newest publication.
   const packet = await execute(
@@ -1603,9 +1522,8 @@ export const showOutput = async (
       : manifestLines(
           stored.manifest,
           stored.key,
-          stored.leads,
-          stored.retriever,
-          stored.leadsEnd,
+          stored.hybridSearch,
+          stored.groups,
         )),
     "",
     ...(stored?.scope === undefined
@@ -1625,10 +1543,8 @@ export const showOutput = async (
         {
           ...(receipt ?? { runId, receipt: null }),
           packet: packet ?? null,
-          // The manifest as stored (an older run's holds each hunk's leads inline), and the
-          // range's leads from their own computation: null until stored.
-          manifest: stored?.storedManifest ?? null,
-          leads: stored?.leads ?? null,
+          manifest: stored?.manifest ?? null,
+          hybridSearch: stored?.hybridSearch ?? null,
           scope: stored?.scope ?? null,
           stageOutputs: outputs.lines,
           captures: Object.fromEntries(stored?.captures ?? []),
@@ -1667,7 +1583,7 @@ export const showOutput = async (
 };
 
 /**
- * A cycle's metrics through its packet of record (H8): unit-level counts take only the units the
+ * A cycle's metrics through its packet of record: unit-level counts take only the units the
  * cycle's standing packet names, so a superseded packet's units are never counted twice.
  */
 const cycleReviewStats = (repository: string, cycleId: string) =>
@@ -1680,7 +1596,7 @@ const cycleReviewStats = (repository: string, cycleId: string) =>
     ),
   );
 
-/** Null is a route with no per-token price (the ChatGPT plan, 10.85). */
+/** Null is a route with no per-token price (the ChatGPT plan). */
 const usdOf = (microUsd: number | null) =>
   microUsd === null ? "USD unknown" : `$${(microUsd / 1_000_000).toFixed(4)}`;
 const secondsOf = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -1704,7 +1620,7 @@ const formatStats = (stats: ReviewStats.ReviewStats) => {
   if (stats.agentDispositions.length === 0) lines.push("  none");
   for (const row of stats.agentDispositions)
     lines.push(
-      `  ${row.verdict.padEnd(16)} ${(row.lane ?? "unassessed").padEnd(18)} ${row.dispositions}${row.verdict === "request-changes" ? `  uncited ${row.uncited}` : `  without recorded proof ${row.withoutProof}`}${row.version1 > 0 ? `  (${row.version1} version 1, which cannot cite)` : ""}`,
+      `  ${row.verdict.padEnd(16)} ${(row.lane ?? "unassessed").padEnd(18)} ${row.dispositions}${row.verdict === "request-changes" ? `  uncited ${row.uncited}` : `  without recorded proof ${row.withoutProof}`}`,
     );
   lines.push("", "time and cost per batch (stage records)");
   if (stats.batchCosts.length === 0) lines.push("  none");
@@ -1731,7 +1647,7 @@ const formatStats = (stats: ReviewStats.ReviewStats) => {
   return lines.join("\n");
 };
 
-/** The day-one counts that are facts of events (10.55, 10.62, 10.63, 10.70), one definition each. */
+/** The day-one counts that are facts of events, one definition each. */
 const dayOneLines = (stats: ReviewStats.ReviewStats) => {
   const withoutProof = stats.agentDispositions
     .filter((row) => row.verdict === "approve" && row.withoutProof > 0)
@@ -1740,11 +1656,11 @@ const dayOneLines = (stats: ReviewStats.ReviewStats) => {
     .filter((row) => row.verdict === "request-changes" && row.uncited > 0)
     .map((row) => `${row.lane ?? "unassessed"} ${row.uncited}`);
   return [
-    `  agent approvals citing no proof record (10.83, by lane): ${withoutProof.join(", ") || "none"}`,
+    `  agent approvals citing no proof record, by lane: ${withoutProof.join(", ") || "none"}`,
     `  uncited agent requests for changes: ${uncited.join(", ") || "none"}`,
-    `  forged or bogus evidence (10.63): ${stats.signals.forged}; test bloat: ${stats.signals.testBloat}; untested behaviour: ${stats.signals.untested}; stale proof (11.10): ${stats.signals.staleProof}`,
-    `  10.55, high complexity with a validation gap in human-suggested: ${stats.highComplexityValidationGapHumanSuggested} unit(s)`,
-    `  grouping (10.70): ${stats.grouping.byGapLines.map((g) => `${g.units} unit(s) at a ${g.gapLines}-line gap`).join(", ") || "no unit records its grouping yet"}; merges ${stats.grouping.merges}, splits ${stats.grouping.splits}`,
+    `  forged or bogus evidence: ${stats.signals.forged}; test bloat: ${stats.signals.testBloat}; untested behaviour: ${stats.signals.untested}; stale proof: ${stats.signals.staleProof}`,
+    `  high complexity with a validation gap in human-suggested: ${stats.highComplexityValidationGapHumanSuggested} unit(s)`,
+    `  grouping: ${stats.grouping.byGapLines.map((g) => `${g.units} unit(s) at a ${g.gapLines}-line gap`).join(", ") || "no unit records its grouping yet"}; merges ${stats.grouping.merges}, splits ${stats.grouping.splits}`,
   ];
 };
 
@@ -1759,7 +1675,7 @@ const showStats = async (
       ? await execute(
           withStore(repository, "read", (store) =>
             Effect.gen(function* () {
-              // Store-wide, too, only every cycle's packet of record counts (H8).
+              // Store-wide, too, only every cycle's packet of record counts.
               const units = yield* PublishedPackets.recordUnits();
               return yield* ReviewStats.reviewStats({ units });
             }).pipe(Effect.provide(Blobs.layer(store))),
@@ -1895,8 +1811,8 @@ const recomposeRun = async (
         recompose: report,
         ...result.receipt,
         packet: packet ?? null,
-        manifest: stored?.storedManifest ?? null,
-        leads: stored?.leads ?? null,
+        manifest: stored?.manifest ?? null,
+        hybridSearch: stored?.hybridSearch ?? null,
         scope: stored?.scope ?? null,
         stageOutputs: outputs.lines,
       },
@@ -1950,7 +1866,7 @@ export const runReviewCli = async (
       json: { type: "boolean" },
       detach: { type: "boolean" },
       route: { type: "string" },
-      leads: { type: "string" },
+      "hybrid-search": { type: "boolean" },
       run: { type: "string" },
       cycle: { type: "string" },
       store: { type: "string" },

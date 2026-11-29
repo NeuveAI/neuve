@@ -38,7 +38,7 @@ test("a send of plan comments reads as the person's words under each passage", (
 });
 
 // Why: the agent answers a comment through a tool, but what it wrote is its words to the person.
-// Drawn as a tool row it showed the comment's id and hid the answer; a call still running or
+// Drawn as a tool row it would show the comment's id and hide the answer; a call still running or
 // refused stays a row, naming no comment, so its reason can still be opened.
 test("an answered comment reads as the agent's words, a running or refused answer as a row with no id", () => {
 	const answer = (call: string, result?: { error: boolean; text: string }) =>

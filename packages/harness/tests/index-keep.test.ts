@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { inlinePublicationFailure } from "../src/shared-publication.ts";
 
-// Why: when only the publication fails (a schema refusal, as `unrecognized_keys` was on
-// `60513de0`), the built index is still valid: the builder's own call keeps and returns it, the
-// reason is logged once, and a subscriber in another process (this one) reads the recorded failure.
+// Why: when only the publication fails (a schema refusal), the built index is still valid: the
+// builder's own call keeps and returns it, the reason is logged once, and a subscriber in another
+// process (this one) reads the recorded failure.
 test("a refused publication leaves the builder its index and subscribers the failure", () => {
   const root = mkdtempSync(join(tmpdir(), "index-keep-"));
   try {

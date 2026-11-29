@@ -10,7 +10,7 @@ interface ProximityUnit {
   diffTokens: number;
 }
 
-/** AS1's unit rule: the unchanged gap within which hunks of one file join, and the size cap. */
+/** The unit rule: the unchanged gap within which hunks of one file join, and the size cap. */
 export const UNIT_GAP_LINES = 20;
 export const UNIT_MAX_CHANGED_LINES = 400;
 
@@ -36,13 +36,13 @@ export const changedSpan = (hunk: ManifestHunk) => {
   return { first: first ?? hunk.newStart, last: Math.max(first ?? 0, last) };
 };
 
-/** The tokens of a hunk's diff as the agent sees it: its path line and the hunk with context (UN9). */
+/** The tokens of a hunk's diff as the agent sees it: its path line and the hunk with context. */
 export const hunkTokens = (hunk: ManifestHunk) =>
   estimateTokens(Buffer.byteLength(`${hunk.path}\n${hunk.text}`));
 
 /**
- * AS1's proximity units over one batch's hunks, in file order. `gap` is the unchanged-line gap
- * within which hunks join: 20 by default (10.59), and 10 and 40 for 10.70's telemetry.
+ * Proximity units over one batch's hunks, in file order. `gap` is the unchanged-line gap
+ * within which hunks join: 20 by default, and 10 and 40 for telemetry.
  */
 export const proximityUnits = (
   batchId: string,
@@ -90,5 +90,5 @@ export const proximityUnits = (
   return units;
 };
 
-/** The upper bracket of a unit group (10.60). */
+/** The upper bracket of a unit group. */
 export const GROUP_MAX_UNITS = 4;

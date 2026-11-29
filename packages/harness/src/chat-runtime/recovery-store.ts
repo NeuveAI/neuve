@@ -1,5 +1,5 @@
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Effect, Layer, ManagedRuntime, Option } from "effect";
+import { Layer, ManagedRuntime, Option } from "effect";
 import {
   Blobs,
   JobQueue,

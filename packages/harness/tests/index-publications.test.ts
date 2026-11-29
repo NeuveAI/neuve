@@ -1,4 +1,5 @@
-// Reproduces B1 through real Git, Records, index materialization, serialization and actor cleanup.
+// Drives a publication through real Git, Records, index materialization, serialization and actor
+// cleanup.
 import { expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -34,9 +35,9 @@ const payloads = (folder: string) =>
       /^[0-9a-f-]{36}$/.test(basename(name)),
   );
 
-// Why (the oversized case, round 12i): an index too large to publish is still a valid index, so the
-// call that built it keeps and returns it (it failed before 12i), while a subscriber in another
-// process still reads the one bounded failure, as before, and nothing is stored.
+// Why: an index too large to publish is still a valid index, so the call that built it keeps and
+// returns it, while a subscriber in another process still reads the one bounded failure, and
+// nothing is stored.
 for (const oversized of [false, true])
   test(
     oversized
@@ -119,7 +120,8 @@ for (const oversized of [false, true])
             ),
           );
         if (oversized) {
-          // The builder keeps its index (round 12i: was a `PublicationTooLarge` failure).
+          // The builder keeps its index instead of failing with `PublicationTooLarge`; the recorded
+          // publication still fails with it for other processes.
           const kept = value(await run(tree, source("engine-a")));
           expect(kept.cached).toBe(false);
           expect(kept.index.tree).toBe(tree);

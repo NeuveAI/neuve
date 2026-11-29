@@ -13,8 +13,6 @@ Neuve is a hybrid system: it combines structural analysis, other static and proc
 | Other static and procedural analysis | Separate, explicit operations |
 | Judging relevance, refining and pruning | The agentic layer of the harness ([retrieval foundation](11-retrieval-context-and-investigation.md)) |
 
-Structural follow-up is hard-coded to "unavailable" today and was never built. It needs its own explicit operations.
-
 ## Rules for the semantic layer
 
 - **Provenance on every entry** (3.4). Graph and embedding entries carry provenance metadata, such as repository, revision, blob, path and lines, so results can be attributed and cited. A retrieval result the package cannot cite is a defect. The metadata work is likely NEU-13, versioned embeddings during ingestion; confirm against Linear.
@@ -40,7 +38,7 @@ Neuve Graph started from Entire Graph revision `5637039f7da7c8f35726eec22c230491
 
 Validation identifies the configured fork through an operational marker: the exact private `origin`, the `upstream` remote with the original fetch URL, disabled upstream pushes, the annotated baseline tag, and ancestry from that baseline. Each run records the exact engine revision it used.
 
-The external `neuve_effect` suite (kept in the private archive) holds the first three realistic retrieval and relationship cases. Fixture language is case data and neither selects nor limits the supported languages. The former lexical provider was temporary scaffolding, never a second retained provider. What remains of it, the optional `known_lexical_baseline` case field parsed in [the external case reader](../packages/evaluation/src/external-validation-case.ts), is to be deleted.
+The external `neuve_effect` suite (kept in the private archive) holds the first three realistic retrieval and relationship cases. Fixture language is case data and neither selects nor limits the supported languages. The former lexical provider was temporary scaffolding, never a second retained provider.
 
 ## Change discipline
 

@@ -1,6 +1,6 @@
 /**
  * Setup's work after its opening, as named steps with a record of those applied, so an upgrade
- * runs what a new version adds and prunes what it drops ([the Codex runtime design](../../../process/proposals/codex-runtime.md#setup-install-and-upgrade)).
+ * runs what a new version adds and prunes what it drops.
  * It is opencode's convention for the same problem: named migrations and a table of those
  * completed, not a "last version" marker.
  *

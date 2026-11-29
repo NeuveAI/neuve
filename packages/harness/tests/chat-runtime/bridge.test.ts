@@ -24,7 +24,7 @@ const statusModels = testModels.map((model) => ({
   maxOutputTokens: 128_000,
 }));
 
-test("1: two serial tool rounds queue a steer before either-order results, so pi stays the executor", async () => {
+test("two serial tool rounds queue a steer before either-order results, so pi stays the executor", async () => {
   const run = await fixture({
     statusModels,
     execute: async (n, read) => {
@@ -76,7 +76,7 @@ test("1: two serial tool rounds queue a steer before either-order results, so pi
   }
 });
 
-test("2: pi rejects malformed input and foreign tool calls stay out of its transcript, so native handlers never validate", async () => {
+test("pi rejects malformed input and foreign tool calls stay out of its transcript, so native handlers never validate", async () => {
   const run = await fixture({ statusModels });
   run.fake.frames.push(
     {
@@ -108,7 +108,7 @@ test("2: pi rejects malformed input and foreign tool calls stay out of its trans
   }
 });
 
-test("3: chosen switches hand off once, while model changes reuse a compatible session and pi keeps its transcript", async () => {
+test("chosen switches hand off once, while model changes reuse a compatible session and pi keeps its transcript", async () => {
   const run = await fixture({
     accounts: [account(), account("other", "different")],
   });
@@ -149,7 +149,7 @@ test("3: chosen switches hand off once, while model changes reuse a compatible s
     );
     run.fake.frames.push({ text: "recovered" });
     expect((await run.submit("again")).status).toBe("done");
-    // Ruling 25(b): a failed handoff with no checkpoint restarts fresh, without another handoff.
+    // A failed handoff with no checkpoint restarts fresh, without another handoff.
     expect(run.fake.opened[2]?.start).toEqual({ kind: "new" });
     expect(run.fake.requests.at(-1)?.input).toEqual([
       { type: "text", text: "first" },
@@ -184,7 +184,7 @@ test("3: chosen switches hand off once, while model changes reuse a compatible s
   }
 });
 
-test("4: a failed in-place resume forks once at the full checkpoint, so aborted partials never cause a handoff", async () => {
+test("a failed in-place resume forks once at the full checkpoint, so aborted partials never cause a handoff", async () => {
   const run = await fixture();
   try {
     run.fake.frames.push({ text: "checkpoint" });
@@ -226,7 +226,7 @@ test("4: a failed in-place resume forks once at the full checkpoint, so aborted 
   }
 });
 
-test("5: reopen delivers undelivered results as already-ran text once, so no tool is executed twice", async () => {
+test("reopen delivers undelivered results as already-ran text once, so no tool is executed twice", async () => {
   const run = await fixture({
     execute: async (n) => {
       await run.bridge.closeSession(run.fake.opened[0]!.session.id);
@@ -268,7 +268,7 @@ test("5: reopen delivers undelivered results as already-ran text once, so no too
   }
 });
 
-test("6: Stop, reset, terminate, idle and worker close close scopes and settle handlers without interrupting", async () => {
+test("Stop, reset, terminate, idle and worker close close scopes and settle handlers without interrupting", async () => {
   for (const end of ["stop", "reset", "terminate", "idle", "worker"] as const) {
     const run = await fixture({
       idleMs: end === "idle" ? 10 : 600_000,
@@ -302,7 +302,7 @@ test("6: Stop, reset, terminate, idle and worker close close scopes and settle h
   }
 });
 
-test("7: terminal failures name the remedy and reject pi retry and overflow heuristics, so pi does not run another loop", () => {
+test("terminal failures name the remedy and reject pi retry and overflow heuristics, so pi does not run another loop", () => {
   const failures: RuntimeFailure[] = [
     {
       _tag: "UsageLimitReached",
@@ -361,7 +361,7 @@ test("7: terminal failures name the remedy and reject pi retry and overflow heur
   expect(terminalText(failures[1]!)).toContain("neuve auth login subscription");
 });
 
-test("9: non-account requests pass straight through the Models layer, so pi chat behavior stays intact", async () => {
+test("non-account requests pass straight through the Models layer, so pi chat behavior stays intact", async () => {
   const run = await fixture();
   try {
     run.faux.appendResponses([piAnswer("native")]);
@@ -381,7 +381,7 @@ test("9: non-account requests pass straight through the Models layer, so pi chat
 });
 
 // A built-in provider and a managed account can share both a name and a model ID.
-test("10: provider collisions list and route both models, while equal account identities resume", async () => {
+test("provider collisions list and route both models, while equal account identities resume", async () => {
   const run = await fixture({
     accounts: [account(), account("faux")],
     statusModels: [
@@ -467,7 +467,7 @@ test("10: provider collisions list and route both models, while equal account id
   }
 });
 
-test("11: the session id is read live after a native fork through the unmodified registry, so the next mirrored pointer names the new session", async () => {
+test("the session id is read live after a native fork through the unmodified registry, so the next mirrored pointer names the new session", async () => {
   const run = await fixture();
   try {
     run.fake.frames.push({ text: "first" });
@@ -508,7 +508,7 @@ function piAnswer(
   };
 }
 
-test("6b: Stop during a held tool closes its scope, so queued native work cannot continue after the person's Stop", async () => {
+test("Stop during a held tool closes its scope, so queued native work cannot continue after the person's Stop", async () => {
   const run = await fixture({
     execute: async (_n, _read, signal) => {
       await new Promise<void>((resolve) =>
@@ -545,7 +545,7 @@ test("6b: Stop during a held tool closes its scope, so queued native work cannot
   }
 });
 
-test("6c: the compaction hook declines only owned-loop accounts, so pi retains its own compaction", async () => {
+test("the compaction hook declines only owned-loop accounts, so pi retains its own compaction", async () => {
   const run = await fixture();
   try {
     run.fake.frames.push({ text: "first answer" }, { text: "second answer" });
@@ -575,7 +575,7 @@ test("6c: the compaction hook declines only owned-loop accounts, so pi retains i
   }
 });
 
-test("6d: only two idle sessions remain open, so child chats can run while older idle sessions retire", async () => {
+test("only two idle sessions remain open, so child chats can run while older idle sessions retire", async () => {
   const run = await fixture();
   try {
     for (let n = 0; n < 3; n++) {
@@ -607,7 +607,7 @@ test("6d: only two idle sessions remain open, so child chats can run while older
   }
 });
 
-test("3b: unavailable in-session model switching and changed prompt reopen in place, so fixed policies stay consistent", async () => {
+test("unavailable in-session model switching and changed prompt reopen in place, so fixed policies stay consistent", async () => {
   const fake = new FakeRuntime();
   fake.capabilities.modelSwitchInSession = false;
   const run = await fixture({
@@ -662,7 +662,7 @@ test("pasted images cross the turn boundary as content blocks, so a person's ima
   }
 });
 
-test("7b: account names in sign-in commands cannot trigger pi retries, so terminal text stays verbatim", async () => {
+test("account names in sign-in commands cannot trigger pi retries, so terminal text stays verbatim", async () => {
   const run = await fixture({ accounts: [account("timeout")] });
   try {
     const status = run.statuses.values[0]!;

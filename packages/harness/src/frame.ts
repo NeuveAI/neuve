@@ -248,12 +248,7 @@ export const frameTask = (o: {
 }) =>
   Effect.gen(function* () {
     const { ctx } = o;
-    const scope = yield* scopeBlock(
-      ctx,
-      FRAME_SCOPE_TOKENS,
-      undefined,
-      "frame",
-    );
+    const scope = yield* scopeBlock(ctx, FRAME_SCOPE_TOKENS);
     const sectionsByCommit = new Map<string, { id: string; source: string }>();
     for (const source of ctx.snapshot?.sources ?? []) {
       if (source.kind !== "commit-text") continue;

@@ -37,6 +37,7 @@ import {
   unsureOneNoteDeskFixture,
   unsureTwoNotesDeskFixture,
 } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
+import { checkHeading } from "@workspace/ui/neuve/review-desk/delivery/criteria-card"
 import { DEFAULT_DELIVERY_SETTINGS } from "@workspace/ui/neuve/shared/delivery"
 import { deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
 import type { DeskAt } from "@workspace/ui/neuve/story-kit/desk"
@@ -52,7 +53,7 @@ import {
 /**
  * The review desk on a redesigned review, built like the owner's batch
  * "Share low-risk reads": units named by code, Facts by code, and the depth
- * content the readers lane restores. Every story's data is in
+ * content the harness's readings write. Every story's data is in
  * `fixtures/redesigned-desk.fixtures.ts`; the workspace default is Briefed.
  */
 const meta = {
@@ -184,12 +185,10 @@ export const GuidedRowStatuses: Story = {
   },
 }
 
-/* ── Guided rows without proof, and the agent's readings ── */
-
 const SCOPE = "Scope: Share low-risk reads"
 
 /**
- * The owner's case: no row of the checkout has proof recorded. Each keeps
+ * No row of the checkout has proof recorded. Each keeps
  * its status, says Missing as the checkpoints do, and shows under its line
  * what the agent read in the changed lines, with those lines pinned once.
  */
@@ -277,8 +276,6 @@ export const AgenticReviewMessage: Story = {
   },
 }
 
-/* ── Each section's own verdict inside one unit ──────────── */
-
 /**
  * The rows of a joined unit: one region per change, named by its title,
  * which is the row's own heading. The Guided card is a region too, with a
@@ -331,7 +328,7 @@ const stateLeads = async (row: HTMLElement, claim: string) =>
  * openStore's says "Suggested · approve". Each row's state leads it, at
  * Briefed and at Facts. The header has no line of its own, since agents
  * decided some changes. At Guided, the unit's suggestion (the worst
- * verdict, written by the readers lane) is in the card and the dock; the
+ * verdict, written by the harness) is in the card and the dock; the
  * card keeps its mark but not the words the rows already say.
  */
 export const MixedSectionVerdicts: Story = {
@@ -372,7 +369,8 @@ export const MixedSectionVerdicts: Story = {
       atFacts[1],
       "locate in records.server.ts: 2 lines added and 1 removed."
     )
-    // At Guided, the unit's suggestion the readers lane wrote: its mark in
+    await expect(within(atFacts[1]!).queryByRole("listitem")).toBeNull()
+    // At Guided, the unit's suggestion the harness wrote: its mark in
     // the card, and its words only on the rows, said once.
     await chooseStop(canvasElement, "guided")
     const card = await canvas.findByRole("region", { name: "Suggested review" })
@@ -497,8 +495,6 @@ export const AgenticSectionsDecided: Story = {
   },
 }
 
-/* ── Briefed and Explained from the briefing step ────────── */
-
 /** The terms on screen, by their words: each `dt` the briefing lists. */
 const termsShown = (canvasElement: HTMLElement) =>
   Array.from(canvasElement.querySelectorAll("dt")).map(
@@ -541,11 +537,77 @@ export const ExplainedPerSection: Story = {
       const said = canvas.getByText(after)
       await visible(said)
       await expect(rows[i]).toContainElement(said)
+      const { before } =
+        briefedPerSectionDeskFixture.unit.sections![i]!.explained!
+      await expect(within(rows[i]!).getByText(before)).toBeVisible()
     }
     await expect(termsShown(canvasElement)).toEqual([
       "sharedWork",
       "probeCache",
     ])
+  },
+}
+
+/** The five changes, each briefed in two claims: its briefing, then its Facts. */
+const twoClaimsPerSection = {
+  ...briefedPerSectionDeskFixture,
+  unit: {
+    ...briefedPerSectionDeskFixture.unit,
+    sections: briefedPerSectionDeskFixture.unit.sections!.map((section) => ({
+      ...section,
+      briefing: [
+        ...(section.briefing ?? []),
+        { kind: "text" as const, text: "\n\n" },
+        ...(section.facts ?? []),
+      ],
+    })),
+  },
+}
+
+/** At phone width the rows stack: each change's title over its claims. */
+export const BriefedPerSectionPhone: Story = {
+  args: deskAt(twoClaimsPerSection, { rail: "collapsed" }),
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const [first] = await waitFor(() => {
+      const rows = changeRows(canvasElement)
+      expect(rows.length).toBeGreaterThan(1)
+      return rows
+    })
+    const heading = within(first!).getByRole("heading", { level: 2 })
+    const claims = within(first!).getByRole("list")
+    await visible(heading)
+    // Stacked: the claims start under the title, not beside it.
+    await expect(claims.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      heading.getBoundingClientRect().bottom - 1
+    )
+  },
+}
+
+/** Explained per change at phone width: Before over After, each labelled. */
+export const ExplainedPerSectionPhone: Story = {
+  args: deskAt(briefedPerSectionDeskFixture, {
+    stop: "explained",
+    rail: "collapsed",
+  }),
+  globals: { viewport: { value: "phone", isRotated: false } },
+}
+
+/**
+ * Guided per change: the rows, then the check against the ticket, which says
+ * what each item lacks, so the briefing lists no checkpoints.
+ */
+export const GuidedPerSection: Story = {
+  args: deskAt(briefedPerSectionDeskFixture, { stop: "guided" }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => expect(changeRows(canvasElement).length).toBe(5))
+    await visible(
+      canvas.getByRole("region", {
+        name: checkHeading(briefedPerSectionDeskFixture.delivery!.check!),
+      })
+    )
+    await expect(canvas.queryByRole("list", { name: "Checkpoints" })).toBeNull()
   },
 }
 
@@ -601,8 +663,6 @@ export const BriefingGap: Story = {
     await visible(canvas.getByText(BRIEFING_GAP_NOTE))
   },
 }
-
-/* ── Cited phrases and their markers ─────────────────────── */
 
 /**
  * A paragraph's links and chips in reading order, by what each names: a

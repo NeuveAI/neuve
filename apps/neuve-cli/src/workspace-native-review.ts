@@ -33,7 +33,6 @@ import {
   mintUlid,
   resolveStoreLocation,
   sha256Hex,
-  type StoreLocation,
 } from "@neuve/records-core";
 import { PipelineConfig } from "@neuve/harness/config";
 import {
@@ -175,10 +174,8 @@ export function nativeReviewCallbacks(
     readonly project: string;
     readonly job: number;
   }) => Promise<unknown> = keepWorkerFor,
-  prepareConfig: (
-    location: StoreLocation,
-  ) => Effect.Effect<PipelineConfig, unknown> = (location) =>
-    prepareReviewConfig({ location, route: settingsRoute() }),
+  prepareConfig: () => Effect.Effect<PipelineConfig, unknown> = () =>
+    prepareReviewConfig({ route: settingsRoute() }),
 ): Required<NativeReviewCallbacks> {
   const admissions = new Map<string, Promise<NativeReviewResult>>();
   const serialize = async (
@@ -215,9 +212,7 @@ export function nativeReviewCallbacks(
       let status = "ok";
       try {
         const config = await Effect.runPromise(
-          prepareConfig(location).pipe(
-            Effect.withTracer(RunLog.runLogTracer(log)),
-          ),
+          prepareConfig().pipe(Effect.withTracer(RunLog.runLogTracer(log))),
         );
         const externalContext = handoff.externalSources.length
           ? sha256Hex(
@@ -283,10 +278,9 @@ export function nativeReviewCallbacks(
           await validate(Option.isNone(exists));
           const values = {
             requestId: prepared.requestId,
-            branch:
-              h.source || h.externalSources.length
-                ? undefined
-                : (h.sourceBranch ?? h.branch),
+            branch: h.externalSources.length
+              ? undefined
+              : (h.sourceBranch ?? h.branch),
             branchCheckout: h.cwd,
             frozenConfig: PipelineConfig.parse(prepared.config),
             origin: h.origin,
@@ -295,15 +289,6 @@ export function nativeReviewCallbacks(
               _tag: "Agent" as const,
               ...Identity.aceChatIdentity(h.channel, h.chat),
             },
-            ...(h.source
-              ? {
-                  scopeSource: {
-                    server: h.source.connection,
-                    item: h.source.key,
-                    workspace: h.source.workspace,
-                  },
-                }
-              : {}),
           };
           if (Option.isSome(exists)) {
             const recovered = await execute(
@@ -330,7 +315,7 @@ export function nativeReviewCallbacks(
                 ),
               ),
             );
-            // A recovered request may still be waiting: a worker of this build takes it (12.24).
+            // A recovered request may still be waiting: a worker of this build takes it.
             await keepWorker({ project, job: recovered.job });
             const status = await nativeReviewStatus(project, recovered, link);
             const admission = await admissionDetails(prepared, true);
@@ -352,7 +337,7 @@ export function nativeReviewCallbacks(
             );
           if (!result.job.eventId)
             throw new Error("Records admitted a job without its run identity");
-          // `review.run@2`, which only a worker of this build takes, so one is kept for it (12.24).
+          // `review.run@2`, which only a worker of this build takes, so one is kept for it.
           await keepWorker({ project, job: result.job.seq });
           const status = await nativeReviewStatus(
             project,

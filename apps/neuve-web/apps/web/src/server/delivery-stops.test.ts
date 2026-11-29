@@ -1,9 +1,9 @@
 // Why: the review desk offers a delivery stop only when the unit has something to show there. A
 // redesigned review's units carry only Facts, and an older review's Facts and Guided; offering
-// all four stops left Guided with no card and no diff, an empty page. The projection is the one
-// place that sees the unit's content, so it says which stops the unit has, and these pin its rule:
-// Facts always, Briefed only when it says more than Facts, Explained when written, Guided only with
-// rows to show.
+// all four stops would leave Guided with no card and no diff, an empty page. The projection is the
+// one place that sees the unit's content, so it says which stops the unit has, and these pin its
+// rule: Facts always, Briefed only when it says more than Facts, Explained when written, Guided
+// only with rows to show.
 import { describe, expect, test } from "bun:test"
 
 import { deliveryStopsOf } from "./projection"

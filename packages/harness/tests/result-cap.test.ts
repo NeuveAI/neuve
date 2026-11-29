@@ -1,10 +1,8 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: 10.18 caps every tool result at 3,000 tokens, and the closed sums that size each context
-// (planSettings' diff cap among them) count on it. A pager that overshoots only shows later as a
-// context reaching its ceiling. This drives every pager to a full page on content built to be dense
-// (long lines, multi-byte text, long paths) and checks each whole result, the toolkit's longest
-// budget line included, by UN9's estimator, without the toolkit's last-resort cut; and that `uses`
-// pages lose no match.
+// Every tool result stays within 3,000 tokens: each pager is driven to a full page on dense content
+// (long lines, multi-byte text, long paths) and each whole result, the longest budget line
+// included, is measured by `estimateTokens` without the toolkit's last-resort cut; and `uses` pages
+// lose no match.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,8 +21,7 @@ import {
   estimateTokens,
 } from "../src/budget.ts";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
-import { sectionsOf, type ScopeSnapshot } from "../src/scope.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { capResult, type ToolSpec } from "../src/toolkit.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "harness-cap-"));
@@ -59,13 +56,9 @@ const write = (version: string) => {
       join(repository, longDir, `file-with-a-long-name-${i}.ts`),
       `export function dupName(): number { return ${i}; }\nexport const value${i} = sharedIdent + "${dense}${i === 0 || i % 3 === 0 ? version : ""}";\n`,
     );
-  writeFileSync(
-    join(repository, "doc.md"),
-    `# Done when\n\n${Array.from({ length: 200 }, (_, i) => `- item ${i}: ${dense}`).join("\n")}\n`,
-  );
 };
 
-test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses no match", async () => {
+test("every pager's whole result stays within 3,000 estimated tokens, and uses loses no match", async () => {
   Bun.spawnSync(["git", "init", "-q", repository]);
   write("one");
   git("add", ".");
@@ -90,7 +83,7 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
     "commit",
     "-q",
     "-m",
-    `change\n\n${Array.from({ length: 400 }, (_, i) => `line ${i} ${dense}`).join("\n")}`,
+    "change",
   );
   const head = git("rev-parse", "HEAD");
   const location = storeLocationIn(join(directory, "store"));
@@ -98,7 +91,7 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
     Effect.andThen(
       Store.prepareForWrite,
       Effect.gen(function* () {
-        const manifest = (yield* rangeManifest(
+        const manifest = (yield* frontManifest(
           repository,
           { baseOid: base, headOid: head },
           defaultManifestSettings(1_000_000),
@@ -108,26 +101,6 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
         const records = yield* Effect.context<
           Blobs.BlobStore | Computations.ComputationStore
         >();
-        const docBlob = views.head.entries.get("doc.md")!.oid;
-        const docText = (yield* L.blobTextOf(repository, docBlob))!;
-        const snapshot = {
-          cycleId: "cycle",
-          sources: [
-            {
-              id: "S1",
-              kind: "repository-document",
-              stratum: "plan-or-ticket-at-base",
-              fetchedAt: "2026-10-19T00:00:00.000Z",
-              ms: 0,
-              status: "fetched",
-              ref: { path: "doc.md", blob: docBlob, found: "test" },
-              title: "doc.md",
-              sections: sectionsOf("S1", docText),
-              capture: null,
-              gap: null,
-            },
-          ],
-        } as unknown as ScopeSnapshot;
         const ctx: L.LookupContext = {
           source: captureOutlineSource(),
           repository,
@@ -138,10 +111,9 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
           base: views.base,
           hunks: new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk])),
           commits: yield* L.rangeCommits(repository, manifest),
-          snapshot,
+          snapshot: undefined,
           records,
           handles: new L.HandleRegistry(),
-          searchFrequency: new Map(),
         };
         const bigHunk = [...manifest.hunks].sort(
           (a, b) => b.text.length - a.text.length,
@@ -150,15 +122,10 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
         const line = `[${"x".repeat(BUDGET_LINE_BYTES - 2)}]`;
         const specs: ReadonlyArray<ToolSpec<unknown>> = [
           L.usesTool(ctx),
-          L.searchTool(ctx),
           L.readTool(ctx),
           L.hunkTool(ctx),
-          L.scopeSectionTool(ctx),
-          L.treeTool(ctx),
           L.defsTool(ctx),
           L.outlineTool(ctx),
-          L.commitTool(ctx),
-          L.hunksTool(ctx),
         ];
         const call = (name: string, params: unknown) =>
           Effect.gen(function* () {
@@ -168,15 +135,10 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
             return capResult(outcome.text, line);
           });
         const calls: Array<[string, unknown]> = [
-          ["search", { query: `dup sharedIdent string ${dense}`, k: 10 }],
           ["read", { path: "big.ts", startLine: 1, endLine: 400 }],
           ["hunk", { id: bigHunk.hunkId }],
-          ["scope_section", { id: snapshot.sources[0]!.sections[0]!.id }],
-          ["tree", { prefix: "" }],
           ["defs", { identifier: "dupName" }],
           ["outline", { path: "big.ts" }],
-          ["commit", { oid: head.slice(0, 12) }],
-          ["hunks", {}],
         ];
         const out: Array<{ tool: string; tokens: number; text: string }> = [];
         for (const [name, params] of calls) {
@@ -234,15 +196,7 @@ test("every pager's whole result stays within 3,000 UN9 tokens, and uses loses n
     expect(result.text.includes("[result cut at the")).toBe(false);
   }
   // The content is dense enough that the pagers page.
-  for (const tool of [
-    "read",
-    "hunk",
-    "scope_section",
-    "tree",
-    "defs",
-    "outline",
-    "commit",
-  ])
+  for (const tool of ["read", "hunk", "defs", "outline"])
     expect(results.out.find((result) => result.tool === tool)!.text).toMatch(
       /page 1 of \d+|\[more:/,
     );

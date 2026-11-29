@@ -117,14 +117,13 @@ import {
   telemetryMode,
 } from "./settings.ts";
 import { withAttemptMetrics, withCompatibilityRun } from "./telemetry.ts";
-import { searchRuntimeFrom, setSearchRuntime } from "./search-config.ts";
 
 /**
- * The `review.run` job handler (10.13): the job queue alone owns the run's lifecycle. Each claim
+ * The `review.run` job handler: the job queue alone owns the run's lifecycle. Each claim
  * opens the run's pi harness over `pi.sqlite` in the run folder (pi/host.ts), which admits the run's
  * one review task and resumes it: a later claim continues where the last one closed, a held step
- * included (10.17), and only a claim after a failed attempt admits a new review task, keeping the
- * old one as history. Every stage reuses what the computation store holds (5.4, 10.42).
+ * included, and only a claim after a failed attempt admits a new review task, keeping the
+ * old one as history. Every stage reuses what the computation store holds.
  */
 
 /** The attempt ran up to the job's deadline; the handler ends it itself so it can clean up. */
@@ -135,7 +134,7 @@ export class RunDeadlineExceeded extends Data.TaggedError(
 }> {}
 
 /**
- * The run's route lost its credential mid-run (10.17): the worker puts the job back to waiting with
+ * The run's route lost its credential mid-run: the worker puts the job back to waiting with
  * its attempt uncounted (`hold: true`), as it does for a job it never admitted.
  */
 export class JobHeld extends Data.TaggedError("JobHeld")<{
@@ -235,7 +234,7 @@ const knownRunJob = (seq: number) =>
     return row === undefined || JobKind.safeParse(row.kind).success;
   });
 
-/** Abandons older runs of the same range: a newer pipeline version supersedes them (proposal §1). */
+/** Abandons older runs of the same range: a newer pipeline version supersedes them. */
 export const abandonSuperseded = (
   location: StoreLocation,
   runId: string,
@@ -359,8 +358,8 @@ export const reviewRunHandler =
       const earlier = log
         .read()
         .filter((record) => record.type === "run.started");
-      // The run's clock starts when its first attempt starts work (10.15: "from Precompute to
-      // disposition"; queue wait is reported, not counted). It is stored once in the computation
+      // The run's clock starts when its first attempt starts work (from Precompute to
+      // disposition; queue wait is reported, not counted). It is stored once in the computation
       // store, keyed by the run, so a later attempt or a crash reads the same start. This is the one
       // computation keyed by a run ID: the value belongs to this run alone, never to reuse.
       // A claim reads a stored start here, and stores its own only once the open has admitted the
@@ -398,9 +397,6 @@ export const reviewRunHandler =
           ).startedAt;
       // Store-once: a start already stored stays, so a crash or retry after work began keeps it.
       const anchorClock = storedClock(startedAt);
-      // What this machine has for the run's search tools (10.89); read per run, never keyed.
-      const search = searchRuntimeFrom(settings, location.directory);
-      setSearchRuntime(search);
       const runLogStartedAt = yield* Clock.currentTimeMillis;
       log.write({
         type: "run.started",
@@ -424,12 +420,6 @@ export const reviewRunHandler =
         resumed: earlier.length > 0,
         telemetry: mode,
         otlp: Option.getOrElse(otlpTarget(settings, mode), () => "off"),
-        search: {
-          graph: search.graph === undefined ? null : search.graph.executable,
-          e0: search.e0 === undefined ? null : search.e0.vectorStore,
-          frozen: search.frozen.size,
-          problems: search.problems,
-        },
       });
       yield* Effect.logInfo(
         `run ${runId} attempt ${job.attempts}: ${range.baseRef} ${range.baseOid.slice(0, 12)}..${range.headOid.slice(0, 12)}${earlier.length > 0 ? ` (resuming; first started ${earlier[0]?.at})` : ""}`,
@@ -472,7 +462,7 @@ export const reviewRunHandler =
           records,
           recompose: options.recompose,
         });
-        // One MCP connection per server for the claim, closed when it ends (10.51). A recompose
+        // One MCP connection per server for the claim, closed when it ends. A recompose
         // reaches no integration server.
         const integrations: Integrations =
           options.recompose === undefined
@@ -487,7 +477,7 @@ export const reviewRunHandler =
          * Closes the claim's harness once. Only an ended run gets `run.end`, captured before the
          * close so the export holds it; capture's hook ends the journal's session in every mode. A
          * failed close or export is disclosed and keeps the run folder; a capture that failed is a
-         * run failure (10.148), after the harness has closed.
+         * run failure, after the harness has closed.
          */
         let cleanupStarted = false;
         const close = (
@@ -737,7 +727,7 @@ export const reviewRunHandler =
               hold: true,
             });
           }
-          // One read of the credential decides (10.17): a run whose route lost it is held by the
+          // One read of the credential decides: a run whose route lost it is held by the
           // worker (`JobHeld`), never recorded as failed. A recompose reads no credential.
           const explicitProviderHold = end.steps.some(
             (step) =>
@@ -797,7 +787,7 @@ export const reviewRunHandler =
             }
           }
           // The provider refused a credential this worker has, or failed after pi's own retries:
-          // the kind it recorded on the failed turn decides, by the incumbent policy.
+          // the kind it recorded on the failed turn decides.
           const failure = heldFailure(end.steps);
           const final = finalAt(failure.retryable);
           if (failure.unclassified !== undefined)
@@ -930,7 +920,7 @@ export const reviewRunHandler =
         ),
       );
 
-      // Publish's last steps (proposal §10.2): the receipt, then the cleanup, which deletes the run
+      // Publish's last steps: the receipt, then the cleanup, which deletes the run
       // folder only after the harness closed and exported its state.
       const endFinalize = startLogSpan(log, "harness.run.finalize");
       const receipt = buildReceipt({
@@ -949,7 +939,7 @@ export const reviewRunHandler =
       });
       yield* recordReceipt(log, receipt);
       // Only a run that published every stage is the range's review; a timed-out one is retried
-      // by the next request as a new generation that reuses every stored stage (10.42).
+      // by the next request as a new generation that reuses every stored stage.
       if (receipt.outcome === "completed") {
         const store = yield* Computations.ComputationStore;
         const completed: CompletedRun = {
@@ -989,7 +979,7 @@ export interface SweptRun {
 }
 
 /**
- * The run folders a sweep removes now (proposal §1, 8.10): every folder older than 30 days, whatever
+ * The run folders a sweep removes now: every folder older than 30 days, whatever
  * its run's state, and every folder whose run has no waiting, delayed or active job (the job ended,
  * or no longer exists). A folder is as old as its run ID's timestamp. A folder with no readable
  * manifest names no job, so only its age removes it.
@@ -1038,7 +1028,8 @@ const dueRunFolders = (location: StoreLocation, except?: string) =>
                 ),
               );
           if (Option.isSome(created) && created.value < cutoff) {
-            // Past 8.10's bound: masking it now would start a new 30-day capture of old content.
+            // Past the retention bound: masking it now would start a new 30-day capture of old
+            // content.
             return {
               runId: folder.runId,
               reason: `older than 30 days (${Option.isSome(minted) ? "requested" : "last modified"} ${new Date(created.value).toISOString()})`,
@@ -1081,7 +1072,7 @@ const dueRunFolders = (location: StoreLocation, except?: string) =>
 
 /**
  * Removes the due run folders (`dueRunFolders`), filing the working copies of ended runs as raw
- * captures first (10.14), as a final failure does. It runs when a worker with the review handler has
+ * captures first, as a final failure does. It runs when a worker with the review handler has
  * recovered stalled jobs, before each run, and in the daily `retention.prune` (`runFolderSweep`).
  * Two sweeps can meet the same folder (a review starting while the prune runs); a folder the other
  * removed first is skipped.
@@ -1136,7 +1127,7 @@ export const sweepEndedRuns = (location: StoreLocation, except?: string) =>
     return swept as ReadonlyArray<SweptRun>;
   }).pipe(Effect.provide(JobQueue.layer));
 
-/** The run folders as a sweep of the daily `retention.prune` job (8.10, proposal §1). */
+/** The run folders as a sweep of the daily `retention.prune` job. */
 export const runFolderSweep = (
   location: StoreLocation,
 ): Retention.RetentionSweep => ({
@@ -1154,7 +1145,7 @@ export const runFolderSweep = (
 
 /**
  * What a starting worker does once it holds the claim and has recovered stalled jobs (the worker's
- * `afterRecovery`): it clears the previous holder's held-review record (10.17), so a worker that
+ * `afterRecovery`): it clears the previous holder's held-review record, so a worker that
  * lost the claim never overwrites the holder's, and sweeps the folders of runs whose job ended
  * without its handler (stall-limit failures).
  */
@@ -1166,13 +1157,13 @@ export const onClaim = (location: StoreLocation) =>
 
 /**
  * Drops an active job (`neuve jobs drop` on a running review): asks the worker over its socket to
- * abort the attempt, which then ends failed with cause Dropped, never retried; waits for that, up to
- * `wait`; then, for a review, deletes its run folder as a dropped waiting job's is (10.14). A packet
+ * abort the attempt, which then ends failed with cause Dropped, never retried; waits for that, up
+ * to `wait`; then, for a review, deletes its run folder as a dropped waiting job's is. A packet
  * Publish already appended stays, and an attempt aborted before Publish leaves none. A drop that
  * lands mid-Publish, after some batches were appended and before `packet.published@1`, leaves those
- * batches without a packet: a gap for the dropped run says so, and its cause names them (`interruptedPublish`). When the
- * job has not left active within `wait`, the drop stands requested and the attempt is still ending
- * (`pending`).
+ * batches without a packet: a gap for the dropped run says so, and its cause names them
+ * (`interruptedPublish`). When the job has not left active within `wait`, the drop stands requested
+ * and the attempt is still ending (`pending`).
  */
 export const dropActiveJob = (
   location: StoreLocation,
@@ -1213,11 +1204,11 @@ export const dropActiveJob = (
 /**
  * A dropped review whose Publish had begun: the batches this run appended (since its first start,
  * under its run key in its cycle) while no `packet.published@1` of this run exists, and the
- * batches the new publisher (`publish-sections.ts`) appended for this run that no packet of its
+ * batches `publishSettled` (`publish-sections.ts`) appended for this run that no packet of its
  * sequence names. Each is named in one gap for the dropped run, so a partial packet is never
- * silent (2.5); none, nothing. A new-publisher chain that cannot be read never fails the drop: the
- * job is already dropped and its run folder gone, so the gap is still written, with today's
- * batches, and its run-log cause says the chain could not be read.
+ * silent; none, nothing. A `publishSettled` chain that cannot be read never fails the drop: the
+ * job is already dropped and its run folder gone, so the gap is still written, with the batches
+ * this run appended, and its run-log cause says the chain could not be read.
  */
 const UNREADABLE_CHAIN = "the new publisher's chain could not be read";
 
@@ -1232,7 +1223,7 @@ const interruptedPublish = (location: StoreLocation, job: JobQueue.Job) =>
     const sql = yield* SqlClient;
     const [packet] = yield* sql<{ id: string }>`SELECT id FROM events
       WHERE idempotency_key = ${`${namespace}packet:${runId}`}`;
-    // The new publisher keys packets by their content, not the run: it names the batches this run
+    // `publishSettled` keys packets by their content, not the run: it names the batches this run
     // appended that no packet of the sequence holds. Any failure or defect reading its chain
     // (damaged bytes, a missing blob, a corrupt record, a store error) leaves it unknown, never
     // the drop failed; only an interruption passes through.
@@ -1308,7 +1299,7 @@ const interruptedPublish = (location: StoreLocation, job: JobQueue.Job) =>
     return named;
   });
 
-/** Records that a dropped review job abandoned its run, and deletes its folder (proposal §1). */
+/** Records that a dropped review job abandoned its run, and deletes its folder. */
 export const abandonDroppedRun = (location: StoreLocation, job: JobQueue.Job) =>
   Effect.gen(function* () {
     if (!isReviewRun(job.kind) || job.eventId === null)
@@ -1362,7 +1353,7 @@ const frozenRoute = (job: JobQueue.Job) =>
   });
 
 /**
- * The worker's per-job admission (10.17, 10.85): a review job runs only when this process has the
+ * The worker's per-job admission: a review job runs only when this process has the
  * credential of the route its request froze. Otherwise it is held, waiting, and recorded with its
  * reason; a worker that has the credential (a shell with the key, or after `neuve auth login
  * openai`) picks it up. A job whose request cannot be read is admitted, so its handler reports why.
@@ -1406,9 +1397,10 @@ export const admitReview =
     });
 
 /**
- * The handlers the harness adds to a worker. Both review kinds are always registered: `review.run@2`
- * this build enqueues, and `review.run` builds before 12.24 enqueued. Whether this worker can run a
- * given review job is decided per job by `admitReview`, from the route its request froze.
+ * The handlers the harness adds to a worker. Both review kinds are always registered:
+ * `review.run@2` this build enqueues, and `review.run`, which builds from before compatibility
+ * mode enqueue. Whether this worker can run a given review job is decided per job by
+ * `admitReview`, from the route its request froze.
  */
 export const workerHandlers = (
   options: HandlerOptions,
@@ -1418,7 +1410,8 @@ export const workerHandlers = (
     "review.run": handler,
     "review.run@2": handler,
     "scope.fetch@2": scopeFetchHandler(options),
-    // Complete queued trial-era preparation jobs without starting a review.
+    // Complete `judgement.prepare@1` jobs left queued in older stores without starting a review;
+    // nothing in this build requests one.
     "judgement.prepare@1": () => Effect.void,
   };
 };

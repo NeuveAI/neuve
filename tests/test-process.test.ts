@@ -9,12 +9,43 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { runTestProcess, testLaunchOptions } from "../scripts/test-process.ts";
 import { z } from "zod";
 
 const launcher = join(import.meta.dir, "../scripts/test-budget.ts");
-const runner = join(import.meta.dir, "../scripts/test-workspaces.ts");
+
+test("every selected launcher package's bunfig.toml preloads the launcher", async () => {
+  const root = resolve(import.meta.dir, "..");
+  const launcherPath = join(root, "scripts/test-budget.ts");
+  const workspaces = z.object({ workspaces: z.array(z.string()) });
+  const manifest = z.object({
+    scripts: z.object({ test: z.string().optional() }).optional(),
+  });
+  const config = z.object({ test: z.object({ preload: z.array(z.string()) }) });
+  const directories = new Set<string>();
+  for (const pattern of workspaces.parse(
+    await Bun.file(join(root, "package.json")).json(),
+  ).workspaces)
+    for await (const path of new Bun.Glob(`${pattern}/package.json`).scan({
+      cwd: root,
+      absolute: true,
+    })) {
+      const { scripts } = manifest.parse(await Bun.file(path).json());
+      if (scripts?.test?.includes("scripts/test-budget.ts"))
+        directories.add(dirname(path));
+    }
+  expect(directories.size).toBeGreaterThan(0);
+  for (const directory of directories) {
+    const path = join(directory, "bunfig.toml");
+    expect(existsSync(path), `${directory} needs ${path}`).toBe(true);
+    const { test } = config.parse(Bun.TOML.parse(readFileSync(path, "utf8")));
+    expect(
+      test.preload.map((preload) => resolve(directory, preload)),
+      `${directory} must preload the root launcher`,
+    ).toContain(launcherPath);
+  }
+});
 
 // Check both argument preservation and Bun's actual timeout precedence at launch.
 test("launch options add a 30 s default and preserve either caller timeout spelling", () => {
@@ -109,8 +140,6 @@ const receipt = z.object({
   pid: z.number().int().positive(),
   child: z.number().int().positive(),
   directory: z.string(),
-  launcher: z.number().int().positive(),
-  upstreamGroup: z.number().int().positive(),
 });
 const alive = (pid: number) => {
   try {
@@ -131,7 +160,7 @@ const waitFor = async (check: () => boolean, timeoutMs = 15000) => {
 };
 
 // Real processes prove both the parent-death path and the live-parent guard.
-const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
+const watchFixture = async (mode: "serial" | "shards" | "alive") => {
   const root = mkdtempSync(join(tmpdir(), "test-launcher-death-"));
   const suite = join(root, "suite");
   mkdirSync(suite);
@@ -144,34 +173,14 @@ const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
       join(suite, `wait-${index}.test.ts`),
       `import { test, expect } from "bun:test";
       import { renameSync, writeFileSync } from "node:fs";
-      import { dlopen } from "bun:ffi";
       test("wait ${index}", async () => {
-        const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {getpgid:{args:["i32"],returns:"i32"}});
-        const launcher = process.ppid;
-        const upstreamGroup = libc.symbols.getpgid(launcher);
-        libc.close();
         const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {stdout:"ignore",stderr:"ignore"});
         const pending = ${JSON.stringify(root)} + "/pending-" + process.pid;
-        writeFileSync(pending, JSON.stringify({pid:process.pid, child:child.pid, directory:process.env.NEUVE_BUDGET_DIRECTORY, launcher, upstreamGroup}));
+        writeFileSync(pending, JSON.stringify({pid:process.pid, child:child.pid, directory:process.env.NEUVE_BUDGET_DIRECTORY}));
         renameSync(pending, ${JSON.stringify(root)} + "/seen-" + process.pid + ".json");
         ${mode === "alive" ? "await Bun.sleep(3200); expect(process.ppid).toBe(Number(process.env.NEUVE_TEST_LAUNCHER_PID));" : "await new Promise(() => {});"}
       }, 60000);`,
     );
-  if (mode === "pool") {
-    writeFileSync(
-      join(root, "package.json"),
-      JSON.stringify({ workspaces: ["suite"] }),
-    );
-    writeFileSync(
-      join(suite, "package.json"),
-      JSON.stringify({
-        name: "@neuve/watch-fixture",
-        scripts: {
-          test: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(join(root, "pool-budget"))}, process.env.NEUVE_BUDGET_DIRECTORY)`)} && ${JSON.stringify(process.execPath)} --no-env-file ${JSON.stringify(launcher)} ./`,
-        },
-      }),
-    );
-  }
   const entries = () =>
     readdirSync(root)
       .filter((name) => name.startsWith("seen-"))
@@ -182,13 +191,12 @@ const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
     [
       process.execPath,
       "--no-env-file",
-      mode === "pool" ? runner : launcher,
-      ...(mode === "pool"
-        ? []
-        : [...(mode === "shards" ? ["--shards=2"] : []), "./"]),
+      launcher,
+      ...(mode === "shards" ? ["--shards=2"] : []),
+      "./",
     ],
     {
-      cwd: mode === "pool" ? root : suite,
+      cwd: suite,
       env: {
         ...process.env,
         NEUVE_TEST_SHARDS: undefined,
@@ -216,12 +224,6 @@ const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
       child.kill("SIGKILL");
       await child.exited;
     }
-    if (mode === "pool")
-      await waitFor(() =>
-        seen.every(
-          (entry) => !alive(entry.launcher) && !alive(-entry.upstreamGroup),
-        ),
-      );
     await waitFor(() =>
       seen.every((entry) => !alive(entry.pid) && !alive(entry.child)),
     );
@@ -232,10 +234,6 @@ const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await child.exited;
     const seen = entries();
-    if (mode === "pool")
-      for (const entry of seen)
-        if (alive(-entry.upstreamGroup))
-          process.kill(-entry.upstreamGroup, "SIGKILL");
     for (const entry of seen) {
       if (alive(entry.pid)) process.kill(-entry.pid, "SIGKILL");
       if (alive(entry.child)) process.kill(entry.child, "SIGKILL");
@@ -251,12 +249,6 @@ const watchFixture = async (mode: "serial" | "shards" | "pool" | "alive") => {
       if (existsSync(directory))
         rmSync(directory, { recursive: true, force: true });
     }
-    const poolBudget = join(root, "pool-budget");
-    if (existsSync(poolBudget))
-      rmSync(join(readFileSync(poolBudget, "utf8"), ".."), {
-        recursive: true,
-        force: true,
-      });
     rmSync(root, { recursive: true, force: true });
   }
 };
@@ -272,25 +264,19 @@ test(
   45000,
 );
 test(
-  "SIGKILL of the workspace pool stops package tests and descendants",
-  () => watchFixture("pool"),
-  45000,
-);
-test(
   "a live launcher lets a slow test finish normally",
   () => watchFixture("alive"),
   45000,
 );
 
-for (const mode of ["guard", "preload"])
-  test(`a launcher killed immediately after spawning stops its ${mode} group and child`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "test-launcher-startup-"));
-    const groupFile = join(root, "group.pid");
-    const childFile = join(root, "child.pid");
-    const startup = join(root, "startup.ts");
-    writeFileSync(
-      startup,
-      `import { writeFileSync } from "node:fs";
+test("a launcher killed immediately after spawning stops its preload group and child", async () => {
+  const root = mkdtempSync(join(tmpdir(), "test-launcher-startup-"));
+  const groupFile = join(root, "group.pid");
+  const childFile = join(root, "child.pid");
+  const startup = join(root, "startup.ts");
+  writeFileSync(
+    startup,
+    `import { writeFileSync } from "node:fs";
         writeFileSync(${JSON.stringify(groupFile)}, String(process.pid));
         const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {stdout:"ignore",stderr:"ignore"});
         writeFileSync(${JSON.stringify(childFile)}, String(child.pid));
@@ -301,73 +287,60 @@ for (const mode of ["guard", "preload"])
           catch (error) { if (error.code === "ESRCH") break; throw error; }
           await Bun.sleep(1);
         }`,
-    );
-    writeFileSync(
-      join(root, "bunfig.toml"),
-      `[test]\npreload = [${JSON.stringify(startup)}, ${JSON.stringify(launcher)}]\n`,
-    );
-    writeFileSync(
-      join(root, "slow.test.ts"),
-      `import { test } from "bun:test";
+  );
+  writeFileSync(
+    join(root, "bunfig.toml"),
+    `[test]\npreload = [${JSON.stringify(startup)}, ${JSON.stringify(launcher)}]\n`,
+  );
+  writeFileSync(
+    join(root, "slow.test.ts"),
+    `import { test } from "bun:test";
         test("wait", async () => { await new Promise(() => {}); }, 60000);`,
-    );
-    const command = [
+  );
+  const command = [process.execPath, "--no-env-file", "test", "./"];
+  const child = Bun.spawn(
+    [
       process.execPath,
       "--no-env-file",
-      ...(mode === "guard"
-        ? [
-            "--preload",
-            startup,
-            join(import.meta.dir, "../scripts/test-guard.ts"),
-            process.execPath,
-            "-e",
-            "setInterval(() => {}, 1000)",
-          ]
-        : ["test", "./"]),
-    ];
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        "-e",
-        `import { runTestProcess } from ${JSON.stringify(join(import.meta.dir, "../scripts/test-process.ts"))};
+      "-e",
+      `import { runTestProcess } from ${JSON.stringify(join(import.meta.dir, "../scripts/test-process.ts"))};
           const run = runTestProcess(${JSON.stringify(command)}, {directory:${JSON.stringify(root)}, cwd:${JSON.stringify(root)}});
           process.kill(process.pid, "SIGKILL");
           await run;`,
-      ],
-      { stdout: "ignore", stderr: "pipe" },
-    );
-    const errors = new Response(child.stderr).text();
-    const readPid = (path: string) =>
-      z.coerce.number().int().positive().parse(readFileSync(path, "utf8"));
-    try {
-      await child.exited;
-      await waitFor(() => existsSync(childFile));
+    ],
+    { stdout: "ignore", stderr: "pipe" },
+  );
+  const errors = new Response(child.stderr).text();
+  const readPid = (path: string) =>
+    z.coerce.number().int().positive().parse(readFileSync(path, "utf8"));
+  try {
+    await child.exited;
+    await waitFor(() => existsSync(childFile));
+    const pid = readPid(groupFile);
+    const descendant = readPid(childFile);
+    await waitFor(() => !alive(pid) && !alive(descendant), 5000);
+    expect({
+      group: alive(-pid),
+      leader: alive(pid),
+      child: alive(descendant),
+    }).toEqual({ group: false, leader: false, child: false });
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await child.exited;
+    if (existsSync(groupFile)) {
       const pid = readPid(groupFile);
-      const descendant = readPid(childFile);
-      await waitFor(() => !alive(pid) && !alive(descendant), 5000);
-      expect({
-        group: alive(-pid),
-        leader: alive(pid),
-        child: alive(descendant),
-      }).toEqual({ group: false, leader: false, child: false });
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-      await child.exited;
-      if (existsSync(groupFile)) {
-        const pid = readPid(groupFile);
-        if (alive(pid)) process.kill(-pid, "SIGKILL");
-        await waitFor(() => !alive(pid));
-      }
-      if (existsSync(childFile)) {
-        const pid = readPid(childFile);
-        if (alive(pid)) process.kill(pid, "SIGKILL");
-        await waitFor(() => !alive(pid));
-      }
-      await errors;
-      rmSync(root, { recursive: true, force: true });
+      if (alive(pid)) process.kill(-pid, "SIGKILL");
+      await waitFor(() => !alive(pid));
     }
-  }, 45000);
+    if (existsSync(childFile)) {
+      const pid = readPid(childFile);
+      if (alive(pid)) process.kill(pid, "SIGKILL");
+      await waitFor(() => !alive(pid));
+    }
+    await errors;
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 45000);
 
 test("an inherited preload never kills a group it does not lead", async () => {
   const child = Bun.spawn(

@@ -1,9 +1,7 @@
-// Why: `commit.hybrid` (10.118) is a job kind builds from before 12.24 cannot decode, so migration
-// 14 declares writer 13 the stores' minimum, and the migrate must keep what the store holds; a
-// write that skips opening the store is refused until it is migrated. Its payload is the commit `commit.prepare` hands over; a malformed one would fail every
-// attempt, so the queue refuses it at enqueue. Its policy keeps it behind commit preparation, which
-// reviews read first, and takes the newest head first; a wrong order is silent (a review's
-// preparation would wait behind model work).
+// Why: `commit.hybrid`'s payload is the commit `commit.prepare` hands over; a malformed one would
+// fail every attempt, so the queue refuses it at enqueue. Its policy keeps it behind commit
+// preparation, which reviews read first, and takes the newest head first; a wrong order is silent
+// (a review's preparation would wait behind model work).
 import { afterAll, expect, test } from "bun:test";
 import { Cause, Data, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -38,73 +36,6 @@ const withQueue = <A, E, R>(
 ) => Effect.provide(JobQueue.JobQueue.use(program), JobQueue.layer);
 
 const oid = (digit: string) => digit.repeat(40);
-
-test("a store from before the hybrid job refuses writes until migrate records the current writer", async () => {
-  const location = freshLocation();
-  await runOn(location, Log.append([commitEvent(oid("1"))]));
-  // The store as the previous build left it: migrations up to 13, writer 12 as its minimum, and no
-  // record of its own projector beside the shared one.
-  await runExisting(
-    location,
-    exec(`DELETE FROM records_migrations WHERE migration_id >= 14`),
-  );
-  await runExisting(
-    location,
-    exec(`DELETE FROM records_meta WHERE key = 'projections_version'`),
-  );
-  await runExisting(location, exec(`DROP TABLE projection_review_origins`));
-  await runExisting(
-    location,
-    exec(`UPDATE records_meta SET value = 9 WHERE key = 'projector_version'`),
-  );
-  await runExisting(
-    location,
-    exec(`UPDATE records_meta SET value = 12 WHERE key = 'min_writer_version'`),
-  );
-
-  expect(
-    await runExisting(
-      location,
-      failureTag(Log.append([commitEvent(oid("2"))])),
-    ),
-  ).toBe("MigrationRequired");
-  expect(await runExisting(location, Store.migrate)).toEqual({
-    applied: [
-      "14_hybrid_job",
-      "15_review_origins",
-      "16_project_review_origins",
-      "17_capture_lookup_indexes",
-      "18_computation_operation_index",
-      "19_worker_lock_and_job_notices",
-      "20_evictable_outputs",
-      "21_raw_capture_parts",
-    ],
-    rebuilt: true,
-  });
-  const writer = await runExisting(
-    location,
-    exec(`SELECT value FROM records_meta WHERE key = 'min_writer_version'`),
-  );
-  expect(MIN_WRITER_VERSION).toBe(13);
-  expect(writer[0]?.["value"]).toBe(13);
-  const events = await runExisting(
-    location,
-    exec(`SELECT count(*) AS n FROM events`),
-  );
-  expect(events[0]?.["n"]).toBe(1);
-  // The migrated store takes the new kind.
-  const enqueued = await runExisting(
-    location,
-    withQueue((queue) =>
-      queue.enqueue({
-        kind: "commit.hybrid",
-        dedupeKey: `commit.hybrid:${oid("1")}`,
-        payload: { oid: oid("1"), tree: oid("a"), parents: [] },
-      }),
-    ),
-  );
-  expect(enqueued.job.kind).toBe("commit.hybrid");
-});
 
 test("a hybrid job's payload is checked at enqueue, and it waits behind commit preparation, newest first", async () => {
   const location = freshLocation();

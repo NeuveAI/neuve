@@ -123,8 +123,6 @@ export const DismissAll: Story = {
   },
 }
 
-/* ── Gutter commenting: helpers for play functions ─────── */
-
 const REVOKE = "src/sharing/revoke.ts"
 
 type Side = "additions" | "deletions"
@@ -543,8 +541,6 @@ export const ResolvedShown: Story = {
     initialState: { showResolved: true },
   },
 }
-
-/* ── Marker identity (round 3, context-markers.md) ─────── */
 
 const kindAnchor = (markerKey: string, lineNumber: number): MarkerAnchor => ({
   markerKey,

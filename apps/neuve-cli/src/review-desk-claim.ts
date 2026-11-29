@@ -51,8 +51,8 @@ export const liveDesk = (
   });
 
 /**
- * One desk per repository store. The claim is the worker's kind of lifetime lock (record 0016's
- * interim rule until the budget host's shared-work helper exists): a SQLite write lock the kernel
+ * One desk per repository store. The claim is the worker's kind of lifetime lock, held per store
+ * and not a key claimed through record 0016's shared-work helper: a SQLite write lock the kernel
  * releases when the process ends, however it ends, so a dead desk's claim needs no cleanup and has
  * no process-ID check or lease. Only the lock's holder removes a stale socket and binds the path.
  * Undefined when another desk holds it.

@@ -102,7 +102,7 @@ test("setup hooks keeps foreign hooks and settings, backs files up, and is idemp
         "--command",
         "/opt/neuve/bin/neuve",
       ],
-      { programs: () => found(), stackStore: join(root, "stack") },
+      { programs: () => found() },
     );
 
   await setup();
@@ -248,7 +248,7 @@ test("hook events are accepted by Records and list the session, its subagent and
   ]);
 });
 
-// Why (S3 review B1, B2): a commit's actor is a fact in an append-only log. A hook that cannot read the
+// Why: a commit's actor is a fact in an append-only log. A hook that cannot read the
 // process table, or receives an override naming no supported harness, must leave the actor unknown
 // rather than record the committer as its author, and no override can mint a human's fingerprint.
 test("commits are attributed to the committer only when ancestry was checked; otherwise left unresolved", async () => {
@@ -357,7 +357,7 @@ test("a commit from an Ace chat keeps the Git committer", async () => {
   });
 });
 
-// Why (8.13): when the process table cannot be read, the session ID a harness sets in its shells may
+// Why: when the process table cannot be read, the session ID a harness sets in its shells may
 // name the commit's session. It must count only for a live session recorded here, map to the same
 // actor the hooks registered, keep its source, and stay distinguishable from ancestry, or commits are
 // silently misattributed. A live variable inherited from an enclosing harness must not win over the

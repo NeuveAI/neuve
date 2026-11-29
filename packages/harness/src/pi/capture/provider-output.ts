@@ -298,10 +298,30 @@ const originalErrorMatches = (
   return equal(sdkError.slice(prefix.length).slice(0, 300), detail);
 };
 
-const withheldSummary =
-  /^(?:<withheld: reasoning summary, \d+ characters>\s*)+$/;
-const withheldContinuation =
-  /^<withheld: encrypted reasoning, \d+ characters>$/;
+/**
+ * The characters a portable reasoning text stands for: one or more of `what`'s withheld markers,
+ * joined by nothing or by the newlines the SDK puts between summary parts, each marker counting
+ * the characters it replaced and each newline itself. A portable copy withholds each string where
+ * it is carried, the native text whole and the wire part by part, so both forms give the same
+ * count. Any other text, including an empty one, is not withheld and has no count; only the
+ * comparison of a thinking text counts an empty one as none, the SDK's join of no parts.
+ */
+const withheldCharacters = (
+  text: string,
+  what: "reasoning summary" | "encrypted reasoning",
+) => {
+  let count = 0;
+  let markers = 0;
+  const rest = text.replace(
+    /<withheld: (reasoning summary|encrypted reasoning), (\d+) characters>/g,
+    (_, kind: string, characters: string) => {
+      count += Number(characters);
+      markers++;
+      return kind === what ? "" : "\0";
+    },
+  );
+  return markers > 0 && /^\n*$/.test(rest) ? count + rest.length : undefined;
+};
 const portableComparison = (value: Json): Json =>
   foldJson<
     {
@@ -313,18 +333,24 @@ const portableComparison = (value: Json): Json =>
     value,
     { parent: undefined, key: undefined },
     (child, { parent, key }, children) => {
-      if (
-        parent !== undefined &&
-        parent["type"] === "thinking" &&
-        key === "thinking" &&
-        typeof child === "string" &&
-        (withheldSummary.test(child) ||
-          (child === "[Reasoning redacted]" &&
-            "thinkingSignature" in parent &&
-            typeof parent.thinkingSignature === "string" &&
-            withheldContinuation.test(parent.thinkingSignature)))
-      )
-        return "<declared withheld reasoning>";
+      const characters =
+        parent === undefined ||
+        parent["type"] !== "thinking" ||
+        key !== "thinking" ||
+        typeof child !== "string"
+          ? undefined
+          : child === "[Reasoning redacted]" &&
+              typeof parent["thinkingSignature"] === "string" &&
+              withheldCharacters(
+                parent["thinkingSignature"],
+                "encrypted reasoning",
+              ) !== undefined
+            ? child.length
+            : child === ""
+              ? 0
+              : withheldCharacters(child, "reasoning summary");
+      if (characters !== undefined)
+        return `<declared withheld reasoning, ${characters} characters>`;
       else if (
         parent !== undefined &&
         parent["type"] === "thinking" &&
@@ -346,16 +372,20 @@ const portableComparison = (value: Json): Json =>
                 !Array.isArray(part) &&
                 (!("text" in part) ||
                   (typeof part.text === "string" &&
-                    withheldSummary.test(part.text))),
+                    withheldCharacters(part.text, "reasoning summary") !==
+                      undefined)),
             ));
         if (
-          withheldContinuation.test(child) ||
+          withheldCharacters(child, "encrypted reasoning") !== undefined ||
           (object?.["type"] === "reasoning" &&
             partsWithheld(object["summary"]) &&
             partsWithheld(object["content"]) &&
             (object["encrypted_content"] === undefined ||
               (typeof object["encrypted_content"] === "string" &&
-                withheldContinuation.test(object["encrypted_content"]))))
+                withheldCharacters(
+                  object["encrypted_content"],
+                  "encrypted reasoning",
+                ) !== undefined)))
         )
           return "<declared withheld continuation>";
         else return child;

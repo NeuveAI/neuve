@@ -298,7 +298,7 @@ export const decidedQuery = (unitIds: ReadonlyArray<string>) =>
   });
 
 /**
- * The standing human decision on each of `units` in its cycle (10.127): among the current
+ * The standing human decision on each of `units` in its cycle: among the current
  * dispositions of registered people, the newest by ULID. A person's current disposition is their
  * newest that they neither superseded nor retracted, as `Dispositions.current` reads it, over the
  * same rows: recorded ones and the decisions carried onto a unit (`disposition.carried@1`), so a
@@ -334,7 +334,7 @@ export const decided = (
   }).pipe(Effect.withSpan("records.review-list.decided"));
 
 /**
- * The cycles among `cycleIds` where anyone gave feedback (10.100, 10.127), read through the
+ * The cycles among `cycleIds` where anyone gave feedback, read through the
  * feedback projection's (cycle, actor) index.
  */
 export const feedbackGiven = (cycleIds: ReadonlyArray<string>) =>

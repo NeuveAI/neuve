@@ -1,4 +1,4 @@
-// The public auth status command still checks the catalogue after generation moved to pi.
+// The public auth status command checks the catalogue.
 // Synthetic leases and a local catalogue prove that boundary without reading a real sign-in.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";

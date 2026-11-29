@@ -27,7 +27,7 @@ describe("cn merges the motion utilities", () => {
     ).toBe("transition-colors duration-chevron ease-ios-out")
   })
 
-  test("other classes merge as before", () => {
+  test("other classes merge too, a later one replacing an earlier", () => {
     expect(cn("px-2 text-ink", "px-3", undefined)).toBe("text-ink px-3")
   })
 })

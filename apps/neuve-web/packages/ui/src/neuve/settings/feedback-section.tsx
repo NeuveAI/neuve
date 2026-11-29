@@ -3,17 +3,17 @@ import { useSetAtom } from "jotai"
 import { cn } from "@workspace/ui/lib/utils"
 import {
   useFeedbackSetting,
-  useFeedbackSettingAtom,
+  feedbackSettingAtom,
 } from "@workspace/ui/neuve/review-desk/feedback/atoms"
 
 /**
- * Settings section "Feedback" (10.100): the owner's instrument, off until
+ * Settings section "Feedback": the owner's instrument, off until
  * they turn it on. With it on, the review desk shows a control beside each
  * unit's lane, on finding and context cards, and under each digest.
  */
 export function FeedbackSection() {
   const { enabled } = useFeedbackSetting()
-  const setSetting = useSetAtom(useFeedbackSettingAtom())
+  const setSetting = useSetAtom(feedbackSettingAtom)
   return (
     <section
       id="feedback"

@@ -138,7 +138,7 @@ test("a body whose section keys do not match the blob's joins what matches and s
   expect(read.stats.unread).toEqual({ manifests: 0, judgements: 0, stray: 1 });
 });
 
-// Why: the packet read discloses each judgement entry that does not decode, and the stats used to
+// Why: the packet read discloses each judgement entry that does not decode, and the stats must not
 // skip it and say everything read. An entry with a lane a newer build writes reaches this with no
 // corruption, so each such entry is counted in the stats' `unread`.
 test("a judgement entry that does not decode is disclosed by the packet read and counted unread by the stats", async () => {

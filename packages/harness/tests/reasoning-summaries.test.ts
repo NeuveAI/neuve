@@ -196,8 +196,7 @@ test("without the setting a run freezes the same route and keys; with it, its st
   ).not.toBe(runKeyFor(range, defaultConfig(undefined, settingsRoute(off))));
 });
 
-// The store refuses a spec its schema doesn't know, so a key that only hashes is not enough: a
-// reading run's first stage failed there once.
+// The store refuses a spec its schema doesn't know, so a key that only hashes is not enough.
 test("the computation store accepts a stage spec with and without the setting", () => {
   for (const reasoningSummaries of [false, true]) {
     const spec = stageSpec(

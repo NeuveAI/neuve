@@ -24,9 +24,10 @@ import {
 import { readRefusal } from "./response-observer.ts";
 
 /**
- * The route's free token count (§2.1, 10.35) for the review stages' `CountTokens`: Anthropic's
- * `/v1/messages/count_tokens` through the official generated client, with the payload the incumbent
- * preflight sends. The OpenAI route counts nothing (10.85) and resolves null without a request.
+ * The route's free token count for the review stages' `CountTokens`: Anthropic's
+ * `/v1/messages/count_tokens` through the official generated client, with the request its caller
+ * hands it (Front's preflight, and each agent step's first request). The OpenAI route counts
+ * nothing and resolves null without a request.
  *
  * A count is not a model generation, so it records no `model.*` event: each call keeps its route
  * and label, the exact request body and the provider's answer as JSON artifacts under its own call

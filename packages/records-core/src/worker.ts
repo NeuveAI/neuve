@@ -48,11 +48,9 @@ import {
   canReplaceListener,
   isLive,
   jobChanged,
-  olderBuildWorkerMessage,
   olderWorkerMessage,
   OlderWorkerHeld,
   reachWorker,
-  removeStaleLegacySocket,
   serve,
   watchRecordsDatabase,
   workerPathsFor,
@@ -140,7 +138,7 @@ export const HeavyWork = Context.Reference<HeavyWorkService>(
 );
 
 /**
- * Waiting at the heavy-work gate is excluded from a background attempt's deadline (6.10, PC15), so a
+ * Waiting at the heavy-work gate is excluded from a background attempt's deadline, so a
  * long review never times out the commit preparation behind it. The exclusion is bounded by one
  * review run's deadline per attempt: past it, a wait counts, so an attempt's wall time is at most its
  * deadline plus that bound.
@@ -223,7 +221,8 @@ export const probeHandler: JobHandler = (job) =>
 
 /**
  * Handlers this build has. A kind without one stays waiting for a build that has it, and does not
- * keep the worker alive: `commit.prepare` has no preparation to run until the M3 harness.
+ * keep the worker alive: `commit.prepare` runs only in a worker given the harness's handlers, as
+ * the CLI's worker is.
  */
 export const defaultHandlers: Partial<Record<JobKind, JobHandler>> = {
   "transcript.capture": (job) => captureTranscript(job),
@@ -238,7 +237,7 @@ export const defaultHandlers: Partial<Record<JobKind, JobHandler>> = {
 
 /**
  * The handlers a worker for the store at `location` runs: the defaults, with transcript capture told
- * where Claude Code keeps this repository's transcripts, for sessions whose start was missed (8.15).
+ * where Claude Code keeps this repository's transcripts, for sessions whose start was missed.
  */
 export const handlersFor = (
   location: StoreLocation,
@@ -261,17 +260,12 @@ export interface WorkerOptions {
   /** The version of the program this worker runs, said in its status reply. */
   readonly version?: string;
   readonly handlers?: Partial<Record<JobKind, JobHandler>>;
-  /** Exit after this long with no jobs and no open ACP session (D19). Default 60 s. */
+  /** Exit after this long with no jobs. Default 60 s. */
   readonly idleTimeout?: Duration.Input;
   /** External machine-wide grants can keep an otherwise idle worker alive. */
   readonly beforeIdleExit?: Effect.Effect<boolean>;
   /** Longest wait between scans when nothing wakes the worker. Default 1 s. */
   readonly pollInterval?: Duration.Input;
-  /**
-   * ACP sessions this worker holds open; the worker never idles out while one is open (D3). No
-   * ACP session exists before M3, so the default reports none.
-   */
-  readonly openSessions?: Effect.Effect<number>;
   /**
    * Work a handler left running after its job ended, such as a Graph search a review stopped
    * waiting for, which finishes and keeps its answer; the worker never idles out while any runs.
@@ -291,7 +285,7 @@ export interface WorkerOptions {
    */
   readonly eachTurn?: Effect.Effect<unknown, unknown, JobServices>;
   /**
-   * Whether this worker can run a job it took, decided per job (10.17): a review whose route's
+   * Whether this worker can run a job it took, decided per job: a review whose route's
    * credential this process lacks is held, not run. A held job goes back to waiting without its
    * attempt counting, is passed over for `HOLD_RECHECK` and does not keep the worker alive. A
    * handler holds a job it already took by failing with an error that carries `hold: true`. An
@@ -326,7 +320,6 @@ export {
   olderWorkerMessage,
   hasLegacyWorkerClaim,
   requireCurrentWorkerClaim,
-  olderBuildWorkerMessage,
   type Reach,
   type WorkerPaths,
   type WorkerReach,
@@ -393,7 +386,7 @@ export interface WorkerStatusReply {
   readonly version?: string;
   readonly startedAt: string;
   readonly socket: string;
-  /** Each slot's running job, or null when the slot is free (10.31). */
+  /** Each slot's running job, or null when the slot is free. */
   readonly slots: Readonly<Record<JobSlot, SlotJob | null>>;
   readonly lastProgressAt: string;
   readonly lastProgress: string;
@@ -455,7 +448,7 @@ const jsonSafe = (value: unknown): unknown => {
 };
 
 /**
- * The structured cause of a failed attempt, kept on the job (8.12). An error carrying
+ * The structured cause of a failed attempt, kept on the job. An error carrying
  * `retryable: false` ends the job at once; one carrying a positive `pauseMs` pauses it that long
  * without counting the attempt.
  */
@@ -586,27 +579,16 @@ export const withStartup = <E, R>(
       ).pipe(Scope.provide(scope));
       // Two separate commands starting a worker in the same instant can still make one print:
       // The CLI prints "neuve: The background worker didn't finish starting.\nRun the command again."
-      // A rerun works; tracked in NEU-152.
-      if (lock === undefined) {
-        // Every build takes this lock; say so when the holder is an older build's worker.
-        const legacy = paths.legacy;
-        if (
-          legacy !== undefined &&
-          isLive(yield* reachWorker(legacy, undefined, "500 millis"))
-        )
-          yield* Effect.logInfo(
-            `worker ? holds ${path} (${olderBuildWorkerMessage(legacy)}); this start exits`,
-          );
-        return yield* refused;
-      }
-      const legacy = yield* Effect.result(requireCurrentWorkerClaim(location));
-      if (legacy._tag === "Failure") {
-        if (legacy.failure instanceof OlderWorkerHeld) {
-          yield* Effect.logWarning(String(legacy.failure));
+      // A rerun works.
+      if (lock === undefined) return yield* refused;
+      const claim = yield* Effect.result(requireCurrentWorkerClaim(location));
+      if (claim._tag === "Failure") {
+        if (claim.failure instanceof OlderWorkerHeld) {
+          yield* Effect.logWarning(String(claim.failure));
           return yield* refused;
         }
-        if (!(legacy.failure instanceof StoreChangedDuringRead))
-          return yield* Effect.fail(legacy.failure);
+        if (!(claim.failure instanceof StoreChangedDuringRead))
+          return yield* Effect.fail(claim.failure);
       }
       const reach = yield* reachWorker(path, undefined, "2 seconds");
       if (!canReplaceListener(reach)) return yield* refused;
@@ -643,7 +625,7 @@ export const withStartup = <E, R>(
   );
 
 /**
- * The singleton worker for one repository (8.2, D17, D19).
+ * The singleton worker for one repository.
  *
  * Claim the separate lifetime database's write lock first. Under the Records write transaction,
  * refuse a live old listener, then bind the socket and record worker_state before committing.
@@ -651,12 +633,12 @@ export const withStartup = <E, R>(
  * absent path displaces a current worker, even when stopped. Nothing expires or probes a PID.
  *
  * Then: recover jobs a dead worker left active, run `afterRecovery`, and loop over spool ingestion
- * and the queue. The loop fills two slots (10.31): the interactive slot runs review runs and the
+ * and the queue. The loop fills two slots: the interactive slot runs review runs and the
  * capture slot one scan and background slot everything else, one job each at a time, so a review never waits behind a burst
  * of background work. Each free slot takes its most urgent waiting job (`JobQueue.take`); only this
  * loop takes jobs and decides idleness, so the idle exit never races a slot. While a review runs,
  * code preparation keeps running; other background heavy starts wait at `HeavyWork`. After `idleTimeout` with all
- * slots free, no job queued and no open ACP session, release the socket under the write lock, scan
+ * slots free and no job queued, release the socket under the write lock, scan
  * the spool and jobs once more, and exit only if both are empty; otherwise claim again.
  *
  * A worker that finds its path taken by another socket when releasing leaves its own server open
@@ -693,7 +675,6 @@ export const run = (options: WorkerOptions) =>
     const pollInterval = Duration.toMillis(
       Duration.fromInputUnsafe(options.pollInterval ?? "1 second"),
     );
-    const openSessions = options.openSessions ?? Effect.succeed(0);
     const detachedWork = options.detachedWork ?? Effect.succeed(0);
     const paths = yield* workerPathsFor(options.location);
     const path = paths.socket;
@@ -874,17 +855,10 @@ export const run = (options: WorkerOptions) =>
                 (lock) => Effect.sync(() => lock?.close()),
               ).pipe(Scope.provide(scope)));
             if (lock === undefined) {
-              // Every build takes this lock; say so when the holder is an older build's worker.
-              const legacy = paths.legacy;
-              const older =
-                legacy !== undefined &&
-                isLive(yield* reachWorker(legacy, undefined, "500 millis"));
               return {
                 claimed: false,
                 holder: null,
-                evidence: older
-                  ? olderBuildWorkerMessage(legacy)
-                  : "its lifetime SQLite write lock is held",
+                evidence: "its lifetime SQLite write lock is held",
               } satisfies Claim;
             }
             return yield* restore(
@@ -904,17 +878,6 @@ export const run = (options: WorkerOptions) =>
                       initial === undefined
                         ? yield* reachWorker(path, undefined, "2 seconds")
                         : { _tag: "Absent" as const };
-                    const legacy =
-                      paths.legacy === undefined
-                        ? undefined
-                        : {
-                            path: paths.legacy,
-                            reach: yield* reachWorker(
-                              paths.legacy,
-                              undefined,
-                              "2 seconds",
-                            ),
-                          };
                     const [marker] = yield* sql<{
                       n: number;
                     }>`SELECT count(*) AS n FROM worker_lock_claim`;
@@ -937,14 +900,6 @@ export const run = (options: WorkerOptions) =>
                       };
                       return refused;
                     }
-                    if (legacy !== undefined && isLive(legacy.reach)) {
-                      const refused: Claim = {
-                        claimed: false,
-                        holder: holder?.pid ?? null,
-                        evidence: olderBuildWorkerMessage(legacy.path),
-                      };
-                      return refused;
-                    }
                     if (!canReplaceListener(reach)) {
                       const refused: Claim = {
                         claimed: false,
@@ -953,22 +908,8 @@ export const run = (options: WorkerOptions) =>
                       };
                       return refused;
                     }
-                    if (
-                      legacy !== undefined &&
-                      !canReplaceListener(legacy.reach)
-                    ) {
-                      const refused: Claim = {
-                        claimed: false,
-                        holder: holder?.pid ?? null,
-                        evidence: `the store's legacy socket ${legacy.path} refused the connection (${legacy.reach._tag === "Refused" ? legacy.reach.code : "?"}) and its listener is not shown gone`,
-                      };
-                      return refused;
-                    }
-                    // The lifetime lock is ours and no old listener accepts connections. Even an
-                    // unbound socket file in the store makes Neuve Graph refuse the repository.
+                    // The lifetime lock is ours and no listener accepts connections.
                     if (reach._tag === "Refused") yield* removeSocketFile;
-                    if (legacy?.reach._tag === "Refused")
-                      yield* removeStaleLegacySocket(legacy.path);
                     const disconnect =
                       initial?.disconnect ??
                       (yield* serve(
@@ -1055,7 +996,7 @@ export const run = (options: WorkerOptions) =>
       }).pipe(Effect.uninterruptible),
     );
 
-    /** Jobs this worker holds (10.17), by sequence, with when to ask about each again. */
+    /** Jobs this worker holds, by sequence, with when to ask about each again. */
     const heldJobs = new Map<number, number>();
     const heldSeqs = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -1064,7 +1005,7 @@ export const run = (options: WorkerOptions) =>
       return [...heldJobs.keys()];
     });
     /**
-     * Newer kinds in the cycle of a job that reads its whole cycle (12.24). Such a job is held, once
+     * Newer kinds in the cycle of a job that reads its whole cycle. Such a job is held, once
      * logged, so a newer build's worker runs it with every event. A check that cannot be made holds
      * the job too: it never runs on a cycle this worker could not read.
      */
@@ -1229,7 +1170,7 @@ export const run = (options: WorkerOptions) =>
         }
         if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
         // A handler that says the job must wait (an error carrying `hold: true`, such as a credential
-        // lost mid-run, 10.17) has it held instead of spending its attempts. The handler's own check
+        // lost mid-run) has it held instead of spending its attempts. The handler's own check
         // decides; admission is not asked again, so the two can never disagree.
         if (isHold(Cause.findErrorOption(exit.cause))) {
           yield* hold(job);
@@ -1378,7 +1319,6 @@ export const run = (options: WorkerOptions) =>
             freeKinds.length === 0
               ? null
               : (yield* queue.outstanding(freeKinds, except)).nextRunAt;
-          const sessions = yield* openSessions;
           const now = yield* Clock.currentTimeMillis;
           const working =
             busy.interactive ||
@@ -1386,8 +1326,7 @@ export const run = (options: WorkerOptions) =>
             busy.capture ||
             (yield* FiberSet.size(handling)) > 0 ||
             (yield* detachedWork) > 0;
-          if (working || outstanding.queued > 0 || sessions > 0)
-            idleSince = now;
+          if (working || outstanding.queued > 0) idleSince = now;
           else if (now - idleSince >= idleTimeout) {
             if (options.beforeIdleExit && !(yield* options.beforeIdleExit)) {
               idleSince = now;

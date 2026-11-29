@@ -28,40 +28,6 @@ export class GitReadRefusal extends Error {
     this.name = "GitReadRefusal";
   }
 }
-export type RecognizedNonBlobGitEntry = Readonly<{
-  commit: string;
-  path: string;
-  oid: string;
-}> &
-  (
-    | Readonly<{ mode: "160000"; type: "commit" }>
-    | Readonly<{ mode: "040000"; type: "tree" }>
-  );
-export class GitReadNonBlobEntry extends GitReadRefusal {
-  readonly entry: RecognizedNonBlobGitEntry;
-  constructor(entry: RecognizedNonBlobGitEntry) {
-    super("command", "source-entry-nonregular");
-    if (
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(entry.commit) ||
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(entry.oid) ||
-      entry.oid.length !== entry.commit.length ||
-      entry.path.length === 0 ||
-      isAbsolute(entry.path) ||
-      entry.path.includes("\0") ||
-      entry.path
-        .split("/")
-        .some((part) => part === "" || part === "." || part === "..") ||
-      !(
-        (entry.mode === "160000" && entry.type === "commit") ||
-        (entry.mode === "040000" && entry.type === "tree")
-      )
-    )
-      throw new GitReadRefusal("command", "source-entry-shape");
-    this.name = "GitReadNonBlobEntry";
-    this.entry = Object.freeze({ ...entry });
-    Object.freeze(this);
-  }
-}
 export type PhysicalGitScope = Readonly<{
   repository: string;
   workdir: string;
@@ -1308,91 +1274,6 @@ export const gitReadText = (result: {
   )
     throw new GitReadRefusal("command", "line-protocol");
   return value.slice(0, -1);
-};
-export const readQualifiedGitBlob = async (
-  git: QualifiedGitRead,
-  source: Readonly<{ commit: string; path: string }>,
-  run: GitReadRun = {},
-  maximumBytes = 1024 * 1024,
-): Promise<
-  Readonly<{
-    commit: string;
-    path: string;
-    mode: "100644" | "100755" | "120000";
-    oid: string;
-    bytes: Uint8Array;
-  }>
-> => {
-  checkAbort(run.signal);
-  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0)
-    throw new GitReadRefusal("command", "output-bound-input");
-  const resolved = gitReadText(
-    await runQualifiedGit(
-      git,
-      { kind: "exact-commit", oid: source.commit },
-      run,
-    ),
-  );
-  checkAbort(run.signal);
-  if (resolved !== source.commit)
-    throw new GitReadRefusal("command", "commit-identity");
-  const listing = await runQualifiedGit(
-    git,
-    { kind: "source-entry", oid: source.commit, path: source.path },
-    run,
-    Buffer.byteLength(source.path) + 128,
-  );
-  checkAbort(run.signal);
-  if (listing.bytes.byteLength === 0)
-    throw new GitReadRefusal("command", "source-entry-missing");
-  const entries = text(listing.bytes).split("\0");
-  if (entries.length !== 2 || entries[1] !== "")
-    throw new GitReadRefusal("command", "source-entry-shape");
-  const entry = entries[0] ?? "";
-  const separator = entry.indexOf("\t");
-  const fields = entry.slice(0, separator).split(" ");
-  if (
-    separator < 0 ||
-    fields.length !== 3 ||
-    entry.slice(separator + 1) !== source.path
-  )
-    throw new GitReadRefusal("command", "source-entry-mismatch");
-  const [mode, type, oid] = fields;
-  if (
-    oid === undefined ||
-    !(git.objectFormat === "sha1" ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/).test(
-      oid,
-    )
-  )
-    throw new GitReadRefusal("command", "source-entry-oid");
-  if (mode === "160000" && type === "commit")
-    throw new GitReadNonBlobEntry({ ...source, oid, mode, type });
-  if (mode === "040000" && type === "tree")
-    throw new GitReadNonBlobEntry({ ...source, oid, mode, type });
-  if (
-    (mode !== "100644" && mode !== "100755" && mode !== "120000") ||
-    type !== "blob"
-  )
-    throw new GitReadRefusal("command", "source-entry-shape");
-  const body = await runQualifiedGit(
-    git,
-    { kind: "blob-body", oid },
-    run,
-    maximumBytes,
-  );
-  checkAbort(run.signal);
-  const observedOid = createHash(git.objectFormat)
-    .update(Buffer.from(`blob ${body.bytes.byteLength}\0`))
-    .update(body.bytes)
-    .digest("hex");
-  if (observedOid !== oid) throw new GitReadRefusal("command", "blob-identity");
-  return {
-    commit: source.commit,
-    path: source.path,
-    mode,
-    oid,
-    bytes: body.bytes,
-  };
 };
 export const recheckLocalGitRead = async (
   git: GitReadPreflight | QualifiedGitRead,

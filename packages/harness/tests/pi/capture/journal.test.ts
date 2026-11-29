@@ -244,7 +244,7 @@ test("an invalid event is thrown to its emitter, nothing after it is kept, and t
   ]);
 });
 
-// The session writes through a descriptor it holds, which a later chmod no longer refuses, so the
+// The session writes through a descriptor it holds, which a later chmod does not refuse, so the
 // refusal is the disk's own: a child under a file-size limit (its SIGXFSZ ignored, as a full disk
 // returns an error rather than a signal) writes what fits of one line, then gets EFBIG.
 test("a later append replaces the torn tail left by a failed model capture write", async () => {
@@ -311,8 +311,8 @@ test("a lost artifact leaves a gap in the dump after journal writes recover", as
   expect(run.gaps[0]?.detail).toContain("Lost writes: artifact.");
 });
 
-// R2: a close that raced an ingest marked the session whole while the spill landed after it, so the
-// dump called itself complete without the artifact.
+// A close that races an ingest must not mark the session whole while the spill lands after it, or
+// the dump calls itself complete without the artifact.
 test("a close while a spill is still being kept fails the journal instead of marking it whole", async () => {
   const folder = join(directory, "racing");
   const spills = join(directory, "racing-spills");

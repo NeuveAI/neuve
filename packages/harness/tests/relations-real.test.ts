@@ -26,7 +26,6 @@ import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.
 import { captureOutlineSource } from "../src/graph-outline.ts";
 import {
   declaredTestFiles,
-  importTarget,
   isRelationsGap,
   readRelationsIndex,
   relationSlices,
@@ -41,6 +40,7 @@ import {
   sliceSymbol,
   useRelationsFixture,
 } from "./fixtures/relations-real-fixture.ts";
+import { storedImport } from "./fixtures/relations-imports.ts";
 
 const source = captureOutlineSource();
 const capable = (() => {
@@ -75,9 +75,9 @@ const root = mkdtempSync(join(tmpdir(), "relations-real-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const fixture = useRelationsFixture();
 
-// Why: the whole path on real Graph output — exact-commit reads of the merge base and the head
-// while HEAD is on the base branch's tip, the support rule on real edges, and the slice a review
-// would get, with test files from the repository's own declarations.
+// Why: the whole path on real Graph output: exact-commit reads of the merge base and the head while
+// HEAD is on the base branch's tip, the support rule on real edges, and the slice a review would
+// get, with test files from the repository's own declarations.
 test.skipIf(graphPrerequisite.skip)(
   "the real engine reads the merge base and the head by commit while HEAD is on the base branch's tip, and the slice shows the real callers, the declared test callers, and counts the name match as dropped",
   async () => {
@@ -229,36 +229,32 @@ test.skipIf(graphPrerequisite.skip)(
     expect(index.coverage.importTargets).toMatchObject({
       status: "classified",
     });
-    const at = (specifier: string) =>
-      importTarget(index, "src/a.ts", specifier);
-    expect(at("./b")).toEqual({ kind: "file", path: "src/b.ts" });
-    expect(at("@scope/pkg/sub/path")).toEqual({
-      kind: "declared-package",
-      name: "@scope/pkg",
-      manifest: "package.json",
-    });
-    expect(at("node:fs")).toEqual({ kind: "builtin" });
-    expect(at("left-pad")).toEqual({ kind: "unresolved" });
-    expect(at("./missing")).toEqual({ kind: "unresolved" });
+    const answer = (
+      kind: string,
+      target: string | null = null,
+      name: string | null = null,
+    ) => ({ kind, target, name });
+    const at = (specifier: string, path = "src/a.ts") =>
+      storedImport(index, path, specifier);
+    expect(at("./b")).toEqual(answer("file", "src/b.ts"));
+    expect(at("@scope/pkg/sub/path")).toEqual(
+      answer("declared-package", "package.json", "@scope/pkg"),
+    );
+    expect(at("node:fs")).toEqual(answer("builtin"));
+    expect(at("left-pad")).toEqual(answer("unresolved"));
+    expect(at("./missing")).toEqual(answer("unresolved"));
     // HEAD's import is not the base's.
-    expect(at("./c")).toEqual({ kind: "not-found" });
+    expect(at("./c")).toBeUndefined();
     // `.` itself: the package's `__init__.py`, or unresolved without one.
-    expect(importTarget(index, "pkg/mod.py", ".")).toEqual({
-      kind: "file",
-      path: "pkg/__init__.py",
-    });
-    expect(importTarget(index, "loose/mod.py", ".")).toEqual({
-      kind: "unresolved",
-    });
+    expect(at(".", "pkg/mod.py")).toEqual(answer("file", "pkg/__init__.py"));
+    expect(at(".", "loose/mod.py")).toEqual(answer("unresolved"));
     // A TypeScript directory specifier resolves to the directory's `index.ts`, an ordinary entry.
-    expect(importTarget(index, "src/dir/use.ts", ".")).toEqual({
-      kind: "file",
-      path: "src/dir/index.ts",
-    });
-    expect(importTarget(index, "src/dir/sub/use.ts", "..")).toEqual({
-      kind: "file",
-      path: "src/dir/index.ts",
-    });
+    expect(at(".", "src/dir/use.ts")).toEqual(
+      answer("file", "src/dir/index.ts"),
+    );
+    expect(at("..", "src/dir/sub/use.ts")).toEqual(
+      answer("file", "src/dir/index.ts"),
+    );
   },
   120_000,
 );
@@ -664,8 +660,9 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 // Why: `from . import *` makes `.` a specifier with a relation of its own, which `..sub` joins and
-// `..` rides on, so one relation carries two relative modules. A reader allowing one refused the
-// whole commit, leaving that side of the round a gap; each specifier must answer its own target.
+// `..` rides on, so one relation carries two relative modules. Each specifier answers its own
+// target. A reader that refused such a relation would refuse the whole commit and leave that side
+// of the round a gap.
 test.skipIf(graphPrerequisite.skip)(
   "on the real engine, Python relative modules sharing one relation are read on both sides of a round, and each answers its own target",
   async () => {
@@ -706,29 +703,25 @@ test.skipIf(graphPrerequisite.skip)(
         specifiers: string[],
       ) =>
         Object.fromEntries(
-          specifiers.map((specifier) => [
-            specifier,
-            importTarget(side, path, specifier),
-          ]),
+          specifiers.map((specifier) => {
+            const row = storedImport(side, path, specifier);
+            return [specifier, row?.target ?? row?.kind];
+          }),
         );
-      const init = { kind: "file", path: "pkg/sub/__init__.py" } as const;
+      const init = "pkg/sub/__init__.py";
       expect(
         answers(round.base, "pkg/sub/mod.py", [".", "..", "..sub"]),
-      ).toEqual({
-        ".": init,
-        "..": { kind: "file", path: "pkg/__init__.py" },
-        "..sub": init,
-      });
+      ).toEqual({ ".": init, "..": "pkg/__init__.py", "..sub": init });
       expect(
         answers(round.head, "pkg/sub/mod.py", [".", "..", "..sub"]),
-      ).toEqual({ ".": init, "..": { kind: "unresolved" }, "..sub": init });
+      ).toEqual({ ".": init, "..": "unresolved", "..sub": init });
       expect(
         answers(round.head, "pkg/sub/deep.py", [".", "..", ".mod", "..."]),
       ).toEqual({
         ".": init,
-        "..": { kind: "unresolved" },
-        ".mod": { kind: "file", path: "pkg/sub/mod.py" },
-        "...": { kind: "unresolved" },
+        "..": "unresolved",
+        ".mod": "pkg/sub/mod.py",
+        "...": "unresolved",
       });
     } finally {
       await fixture.remove();

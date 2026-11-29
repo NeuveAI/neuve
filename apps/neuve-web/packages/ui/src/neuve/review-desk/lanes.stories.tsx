@@ -42,13 +42,6 @@ import { diffRoot, mainColumn } from "@workspace/ui/neuve/story-kit/dom"
 import { RailFrame } from "@workspace/ui/neuve/story-kit/frames"
 import { frames, stopRadio, visible } from "@workspace/ui/neuve/story-kit/play"
 
-/**
- * The review desk with real lanes (NEU-148): each unit is one file's
- * changes in one review lane. One review of three batches on SHR-240; the
- * desk opens on "Expired links refuse new sessions", human-required, whose
- * lane rose since the last run. Every story's data is in
- * `fixtures/lanes-desk.fixtures.ts`.
- */
 /** Each story's own store for what a review's screens share (arrivals). */
 function OwnArrivals({ children }: { children: React.ReactNode }) {
   const store = useMemo(() => createStore(), [])
@@ -65,6 +58,12 @@ const base = deskMeta(
   {},
   { settings: DEFAULT_DELIVERY_SETTINGS }
 )
+/**
+ * The review desk with real lanes: each unit is one file's changes in one
+ * review lane. One review of three batches on SHR-240; the desk opens on
+ * "Expired links refuse new sessions", human-required, whose lane rose since
+ * the last run. Every story's data is in `fixtures/lanes-desk.fixtures.ts`.
+ */
 const meta = {
   title: "Screens/Review desk/Lanes",
   ...base,
@@ -219,8 +218,6 @@ export const UndecidedSection: Story = {
     ).toHaveLength(1)
   },
 }
-
-/* ── A batch arrives ───────────────────────────────────── */
 
 /** Whether the review's second batch has arrived (story chrome only). */
 const arrivedAtom = atom(false)
@@ -414,8 +411,6 @@ export const BatchArrivesThenNextUnit: Story = {
     ).toBeEmptyDOMElement()
   },
 }
-
-/* ── Your earlier decision carried ───────────────────────── */
 
 /**
  * Your approval of "Admins can extend an expired link" carried from the
@@ -758,8 +753,6 @@ export const PartsSayItOnceDark: Story = {
   ...PartsSayItOnce,
   globals: { theme: "dark" },
 }
-
-/* ── A newer review replaced this one under the reader ───── */
 
 /** Whether the newer review has landed (story chrome only). */
 const replacedAtom = atom(false)

@@ -107,8 +107,7 @@ export const rgba = (c: RGB, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
  * of it, or, for an element taller than the screen, enough of it to fill half
  * the screen. The observer's first callback reports any partial overlap as
  * "intersecting" even below the threshold, so the share is checked here
- * rather than trusted (the owner saw "Where it's heading" play before it
- * came into view).
+ * rather than trusted.
  */
 export function once(el: Element, fn: () => void, threshold = 0.35) {
   if (!("IntersectionObserver" in window)) return fn();

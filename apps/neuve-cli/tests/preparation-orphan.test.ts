@@ -231,8 +231,8 @@ test("prepare-commit stops Graph's engine while its finalizer waits on a lock", 
     engine = await writtenPid(pidFile);
     const location = await Effect.runPromise(resolveStoreLocation(repo.root));
     await new Promise<void>((locked) => {
-      held = withStoreLock(
-        join(location.directory, "code-work", "lifecycle"),
+      held = withFileLock(
+        join(location.directory, "code-work", "lifecycle", "lock"),
         async () => {
           locked();
           await released;
@@ -273,7 +273,7 @@ import {
 } from "../../../packages/harness/src/budget/local.ts";
 import { runPreparationChild } from "../../../packages/harness/src/commit-prepare.ts";
 import { withCodeWork } from "../../../packages/harness/src/code-work.ts";
-import { withStoreLock } from "../../../packages/harness/src/stack/store.ts";
+import { withFileLock } from "../../../packages/records-core/src/file-lock.ts";
 
 test("a review stops preparation's detached Graph engine before releasing its grant", async () => {
   const repo = await fixtureRepository();
@@ -456,8 +456,8 @@ test("host loss fails a real preparation attempt and the worker retries it", asy
   }
 }, 30000);
 
-// Why these exist: a killed worker left children spinning for hours on the owner's Mac, and nothing
-// else in the suite notices a process that outlives the test which started it.
+// Why: a killed worker's children must not keep running, and nothing else in the suite notices a
+// process that outlives the test which started it.
 test.each([
   ["names itself", "0"],
   ["names no one", "1"],
@@ -647,7 +647,7 @@ test("a worker whose store fails stops its child before it exits", async () => {
   }
 }, 30000);
 
-// Why: a failed heavy child used to discard the cause, hiding the Graph command that failed.
+// Why: a failed heavy child must keep its cause, so the Graph command that failed is named.
 test("a preparation failure names its bounded cause chain on one line", async () => {
   const repo = await fixtureRepository();
   const executable = await fakeExecutable("prepared-service-answered");

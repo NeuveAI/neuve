@@ -1,9 +1,9 @@
-// Why: this build enqueues reviews as `review.run@2`, which builds before 12.24 never take, and a
-// project has one worker socket. When an older build's worker (started by the installed copy's
-// hooks) holds it, a review queued from the workspace must still be run by this build's worker,
-// with no manual step, once the older one idles out; and with no worker at all, at once. Real
-// worker processes over the real socket and a scratch store show both. Binding the socket needs a
-// host that allows it; the Claude sandbox does not.
+// Why: this build enqueues reviews as `review.run@2`, which builds from before compatibility
+// mode never take, and a project has one worker socket. When such a build's worker (started by
+// the installed copy's hooks) holds it, a review queued from the workspace must still be run by
+// this build's worker, with no manual step, once the older one idles out; and with no worker at
+// all, at once. Real worker processes over the real socket and a scratch store show both. Binding
+// the socket needs a host that allows it; the Claude sandbox does not.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as ChildProcess from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";

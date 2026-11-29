@@ -19,7 +19,7 @@ import { assertCompatible, backupDirectory } from "./store.ts";
 import { RAW_CAPTURE_DAYS, unprotectedRawBlob } from "./raw-capture-parts.ts";
 
 /**
- * Retention of raw captures (5.8, 8.10, D26): transcripts, raw tool outputs and model bodies expire
+ * Retention of raw captures: transcripts, raw tool outputs and model bodies expire
  * 30 days after capture, with no exemptions. Pruning keeps each blob's row as its tombstone (hash,
  * size, media type, class, capture and prune dates), so events and computations that reference it
  * stay intact and resolve to "pruned on <date>". Durable blobs are never pruned.
@@ -30,8 +30,8 @@ export const RAW_CAPTURE_RETENTION = Duration.days(RAW_CAPTURE_DAYS);
 const PAGE = 500;
 
 /**
- * When an item named by a ULID (an event, or a run, whose ID is its request's event ID) was minted
- * (D4), from the ID's own timestamp; none when the name is not a ULID. Retention ages local state by
+ * When an item named by a ULID (an event, or a run, whose ID is its request's event ID) was minted,
+ * from the ID's own timestamp; none when the name is not a ULID. Retention ages local state by
  * it rather than by file times, which some file systems do not record.
  */
 export const mintedAt = (id: string): Option.Option<number> => {
@@ -274,8 +274,8 @@ const expiredBackups = (cutoff: string) =>
 /**
  * Prunes every raw capture past retention: due captures page by page, oldest first, each page in its
  * own transactions (see `BlobStore.prune`); then, best effort, the files an interrupted prune left
- * beside their tombstones. A capture of the same bytes after pruning is a new capture with its own clock
- * (8.10); a page never touches it, because the tombstone update re-checks every row's state.
+ * beside their tombstones. A capture of the same bytes after pruning is a new capture with its own clock;
+ * a page never touches it, because the tombstone update re-checks every row's state.
  */
 export const prune = Effect.gen(function* () {
   const sql = yield* SqlClient;
@@ -336,7 +336,7 @@ export const describePrune = (report: PruneReport) =>
   }`;
 
 /**
- * The dedupe key of the prune for the UTC day of `nowMillis` (proposal §7): at most one prune job a
+ * The dedupe key of the prune for the UTC day of `nowMillis`: at most one prune job a
  * day, so the jobs table grows by at most one row a day. A capture becomes due 30 days after it was
  * made and is pruned by that day's job, or by the next day's when it falls due after the day's job
  * ran: retention is 30 days plus at most one day. No timer runs it: the worker checks when it starts
@@ -370,7 +370,7 @@ export const wantedPrune = Effect.gen(function* () {
 
 /**
  * Local state beside the store that the daily prune also clears under 8.10's bound, owned by a
- * package Records cannot depend on: the harness's run folders (proposal §1). The worker's process
+ * package Records cannot depend on: the harness's run folders. The worker's process
  * provides them through `RetentionSweeps`; a worker without any prunes raw captures only.
  */
 export interface RetentionSweep {
@@ -461,7 +461,7 @@ export const schedulePrune = (queue: JobQueue["Service"]) =>
 /**
  * The `retention.prune` job handler: the job carries no input; the cutoff is taken now. The sweeps
  * run first, so local state holding unmasked content goes before the raw-capture pages; the
- * captures a sweep masks are new captures with their own 30 days (8.10). Every kind declared
+ * captures a sweep masks are new captures with their own 30 days. Every kind declared
  * recomputable is then brought under its cap (`evictable.ts`), before the prune's vacuum. Eviction
  * is best effort here: a failure is logged and never stops the raw-capture prune.
  */

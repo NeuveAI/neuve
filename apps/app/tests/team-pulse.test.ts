@@ -21,8 +21,8 @@ const listing = (id: string, ran: Record<string, unknown>): Listing =>
 
 const wake = { kind: "neuve:review:terminal", review: "01JD8Q3ZK6V7W2X9Y4R5T1M0NB" };
 
-// The integrated run showed "unknown · Finished in #channel" for the turn the review wake
-// started: the host's input has no author prefix, so only its mark can say it was Neuve's.
+// Why: the turn the review wake starts must not read "unknown · Finished in #channel". The host's
+// input has no author prefix, so only its mark can say it was Neuve's.
 test("a run the review wake started is Neuve's, from the mark alone", () => {
   const team = pulse(
     [

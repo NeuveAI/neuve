@@ -1,5 +1,6 @@
 import MarkdownIt from "markdown-it";
 import { unescapeAll } from "markdown-it/lib/common/utils.mjs";
+import { textLines } from "./comment-anchor";
 
 /**
  * A comment anchored to lines of one version of a text file, such as a plan. Beside the diff
@@ -43,9 +44,10 @@ export type FileLinesPlacement =
 
 /** A file version's lines, 1-based, without their line breaks. */
 export function fileLines(text: string): FileLine[] {
-  return text
-    .split(/\r?\n/)
-    .map((line, index) => ({ line: index + 1, text: line }));
+  return textLines(text).map((line, index) => ({
+    line: index + 1,
+    text: line,
+  }));
 }
 
 const LINE_PREFIX =

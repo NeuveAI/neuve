@@ -1,11 +1,11 @@
-import type { CodeView } from './CodeView';
+// Modified by Neuve AI in 2026: remove the CodeView instance type. See NOTICE.md.
+
 import type { Virtualizer } from './Virtualizer';
 
 // FIXME(amadeus): REMOVE ME AFTER RELEASING VIRTUALIZATION
 declare global {
   interface Window {
-    // oxlint-disable-next-line typescript/no-explicit-any
-    __INSTANCE?: CodeView<any, any> | Virtualizer;
+    __INSTANCE?: Virtualizer;
     __TOGGLE?: () => void;
     __LOG?: boolean;
   }

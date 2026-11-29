@@ -119,7 +119,7 @@ function BatchGrid({ children }: { children: React.ReactNode }) {
  * stands, how many batches it has and its units by lane across all of them.
  * One row of its batches shows, those that wait on the reader first;
  * "Show all" opens the rest. At a cycle's own address, every batch shows. An older review says a newer one
- * replaced it, and its batches ask for nothing (14.33).
+ * replaced it, and its batches ask for nothing.
  */
 function ReviewGroup({
   review,
@@ -347,7 +347,6 @@ function Home({
           aria-labelledby="reviews-heading"
           className="flex scroll-mt-0 flex-col gap-6"
         >
-          {/* The list's bar stays in view while the list scrolls. */}
           <div
             ref={measureListBar}
             className="sticky top-0 z-20 -my-3 flex flex-wrap items-center justify-between gap-3 bg-paper py-3 shadow-[-2px_0_var(--nv-bg),2px_0_var(--nv-bg)]"
@@ -460,7 +459,7 @@ function startKey(start: ReviewStart | undefined): string {
 
 /**
  * `/`: the home page. With no review yet, "Start a review" as the empty
- * overview offers it (ST1–ST4), and the review it started while it runs.
+ * overview offers it, and the review it started while it runs.
  */
 export function HomePage({
   load,

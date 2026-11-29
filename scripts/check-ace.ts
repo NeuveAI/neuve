@@ -16,31 +16,6 @@ const profile = supplied
 const storage = await prepareStorage(
   await validateStorageProfile(profile, { checkout: source }),
 );
-for (const path of ["packages/split-tabs", "packages/ui", "apps/app"]) {
-  const compiler = join(
-    source,
-    path,
-    "node_modules/@typescript/native-preview/bin/tsgo.js",
-  );
-  const typecheck = Bun.spawn(
-    [
-      process.execPath,
-      "--no-env-file",
-      compiler,
-      "--noEmit",
-      ...(path === "packages/ui" ? ["--skipLibCheck"] : []),
-    ],
-    {
-      cwd: join(source, path),
-      env: spawnEnvironment(storage, process.env),
-      stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
-    },
-  );
-  const status = await typecheck.exited;
-  if (status !== 0) process.exit(status);
-}
 const output = await mkdtemp(join(storage.paths.builds, "ace-check-"));
 const child = Bun.spawn(
   [

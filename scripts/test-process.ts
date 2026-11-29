@@ -82,59 +82,21 @@ export async function runTestProcess(
     stopGraceMs?: number;
     cwd?: string;
     outputFile?: number;
-    onLine?: (line: string) => void;
-    /** Forward the output unchanged (to outputFile, else this process's stdout/stderr) and report each line as it arrives. */
-    tee?: (line: string) => void;
-    env?: Record<string, string | undefined>;
   },
 ): Promise<number> {
-  const piped = input.onLine !== undefined || input.tee !== undefined;
   const child = Bun.spawn(command, {
     detached: true,
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     env: {
       ...process.env,
-      ...input.env,
       NEUVE_TEST_PROCESS: "1",
       NEUVE_TEST_LAUNCHER_PID: String(process.pid),
       NEUVE_BUDGET_DIRECTORY: input.directory,
     },
     stdin: "inherit",
-    stdout: piped ? "pipe" : (input.outputFile ?? "inherit"),
-    stderr: piped ? "pipe" : (input.outputFile ?? "inherit"),
+    stdout: input.outputFile ?? "inherit",
+    stderr: input.outputFile ?? "inherit",
   });
-  let forwardFailed = false;
-  const readLines = async (
-    stream: ReadableStream<Uint8Array> | number | null | undefined,
-    fd: number,
-  ) => {
-    if (!piped || stream == null || typeof stream === "number") return;
-    const onLine = input.onLine ?? input.tee;
-    let pending = "";
-    const decoder = new TextDecoder();
-    for await (const chunk of stream) {
-      if (input.tee && !forwardFailed) {
-        try {
-          writeAll(input.outputFile ?? fd, chunk);
-        } catch {
-          // A closed reader must not block the test process; keep draining.
-          forwardFailed = true;
-        }
-      }
-      pending += decoder.decode(chunk, { stream: true });
-      let newline: number;
-      while ((newline = pending.indexOf("\n")) !== -1) {
-        onLine?.(pending.slice(0, newline).replace(/\r$/, ""));
-        pending = pending.slice(newline + 1);
-      }
-    }
-    pending += decoder.decode();
-    if (pending) onLine?.(pending);
-  };
-  const output = Promise.all([
-    readLines(child.stdout, 1),
-    readLines(child.stderr, 2),
-  ]);
   const kill = (signal: NodeJS.Signals) => {
     try {
       process.kill(-child.pid, signal);
@@ -214,11 +176,10 @@ export async function runTestProcess(
     process.removeListener("SIGTERM", terminate);
     // A successful test process can leave a descendant holding stdout/stderr open.
     kill("SIGKILL");
-    await output;
   }
 }
 
-export const positiveInteger = (value: string, name: string): number => {
+const positiveInteger = (value: string, name: string): number => {
   if (
     !/^\d+$/.test(value) ||
     !Number.isSafeInteger(Number(value)) ||
@@ -266,53 +227,4 @@ export const testLaunchOptions = (args: string[]) => {
   )
     testArgs.push(`--timeout=${DEFAULT_TEST_TIMEOUT_MS}`);
   return { args: testArgs, shards: shards ?? 1, timings };
-};
-
-// Bun test flags whose value may follow as the next argument (Bun 1.4.4 `bun test --help` and the runtime flags).
-const valueFlags = new Set([
-  "--timeout",
-  "--rerun-each",
-  "--retry",
-  "--seed",
-  "--coverage-reporter",
-  "--coverage-dir",
-  "-t",
-  "--test-name-pattern",
-  "--reporter",
-  "--reporter-outfile",
-  "--max-concurrency",
-  "--path-ignore-patterns",
-  "--parallel-delay",
-  "--shard",
-  "--timings",
-  "-r",
-  "--preload",
-  "--cwd",
-  "-c",
-  "--config",
-  "--env-file",
-  "--tsconfig-override",
-  "-d",
-  "--define",
-  "-l",
-  "--loader",
-  "--conditions",
-]);
-
-/** The same test flags with every path filter replaced by one file, so a rerun runs that file alone. */
-export const singleFileArgs = (args: string[], file: string) => {
-  const kept: string[] = [];
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index] ?? "";
-    if (!arg.startsWith("-")) continue;
-    const value = valueFlags.has(arg) && index + 1 < args.length;
-    // One file runs whole: no shard selection.
-    if (arg === "--shard" || arg.startsWith("--shard=")) {
-      if (value) index++;
-      continue;
-    }
-    kept.push(arg);
-    if (value) kept.push(args[++index] ?? "");
-  }
-  return [...kept, file];
 };

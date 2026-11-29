@@ -144,7 +144,7 @@ const places: ReadonlyArray<{
     name: "unparsed",
     manifest: manifest({ test: "bun test './tests" }),
     by: script("unparsed", "uses shell syntax the reader does not parse"),
-    // `bun` where the reader does not follow the script reaches its package (round 12g).
+    // `bun` where the reader does not follow the script reaches its package.
     plain: closing("unparsed"),
   },
   {
@@ -154,7 +154,7 @@ const places: ReadonlyArray<{
       "opaquehead",
       "has a command word the shell would change, which the reader does not follow",
     ),
-    // The command may be anything given any file of the package (round 12e).
+    // The command may be anything given any file of the package.
     plain:
       'script-paths: packages/opaquehead/package.json script "test" runs a command word the shell would change, so any file in the package may be one it names',
   },
@@ -162,7 +162,7 @@ const places: ReadonlyArray<{
     name: "reserved",
     manifest: manifest({ test: "if true; then bun test; fi" }),
     by: script("reserved", `runs "if", which the reader does not follow`),
-    // `bun` where the reader does not follow the script reaches its package (round 12g).
+    // `bun` where the reader does not follow the script reaches its package.
     plain: closing("reserved"),
   },
   {
@@ -180,7 +180,7 @@ const places: ReadonlyArray<{
       "cd",
       `changes directory with "cd", and the reader does not follow the commands from there on`,
     ),
-    // `bun` where the reader does not follow the script reaches its package (round 12g).
+    // `bun` where the reader does not follow the script reaches its package.
     plain: closing("cd"),
   },
   {
@@ -190,7 +190,7 @@ const places: ReadonlyArray<{
       "pushd",
       `changes directory with "pushd", and the reader does not follow the commands from there on`,
     ),
-    // `bun` where the reader does not follow the script reaches its package (round 12g).
+    // `bun` where the reader does not follow the script reaches its package.
     plain: closing("pushd"),
   },
   {
@@ -200,7 +200,7 @@ const places: ReadonlyArray<{
       "opaquebun",
       "passes bun a word the shell would change, which the reader does not follow",
     ),
-    // The word may become any file in the package (round 12d).
+    // The word may become any file in the package.
     plain: script(
       "opaquebun",
       "passes bun a word the shell would change, which the reader does not follow",
@@ -226,7 +226,7 @@ const places: ReadonlyArray<{
       "opaquearg",
       "passes Bun's test runner a word the shell would change, which the reader does not follow",
     ),
-    // The word may become any file in the package (round 12d).
+    // The word may become any file in the package.
     plain: script(
       "opaquearg",
       "passes Bun's test runner a word the shell would change, which the reader does not follow",
@@ -286,7 +286,7 @@ const places: ReadonlyArray<{
     name: "json",
     manifest: '{"scripts": ',
     by: whole("json", "is not valid JSON, so its scripts were not read"),
-    // A manifest the reader cannot read reaches its own package (round 12g).
+    // A manifest the reader cannot read reaches its own package.
     plain: whole("json", "is not valid JSON, so its scripts were not read"),
   },
   {
@@ -374,7 +374,7 @@ const DIRECTORY_SCOPED = new Set([
 ]);
 
 /**
- * The places whose words may name any file in the package the script runs in (round 12d): they
+ * The places whose words may name any file in the package the script runs in: they
  * reach that package's files, so a test-named file outside it is left to Bun's rule.
  */
 const PACKAGE_SCOPED = new Set(["opaquebun", "opaquearg"]);
@@ -401,11 +401,11 @@ const placeFiles = (
   files[`${at}/src/plain.ts`] = "";
 };
 
-// Why: each place the reader gives up must name the test-named file under its manifest with its
-// own `by`, while a file another followed script declares stays a test and a file not named as a
-// test stays not-test unless a manifest the reader did not read (which may hold a runner's
-// configuration) covers it; a change of directory that runs nothing after it, or a script the
-// reader follows, gives no place of its own.
+// Each place the reader gives up names the test-named file under its manifest with its own `by`,
+// while a file another followed script declares stays a test and a file not named as a test stays
+// not-test unless a manifest the reader did not read (which may hold a runner's configuration)
+// covers it; a change of directory that runs nothing after it, or a script the reader follows,
+// gives no place of its own.
 test("every place the reader gives up leaves its test-named files undecided", async () => {
   const files: Record<string, string> = {
     // Followed, from the repository's root: it declares each package's `tests/` folder (written as
@@ -458,9 +458,9 @@ test("every place the reader gives up leaves its test-named files undecided", as
   expect(statusOf(declarations, "packages/followed/src/plain.ts")).toBe(
     "not-test",
   );
-  // Nothing else is undecided: each place's `top_test.ts`, the followed package's, the other
-  // files under the manifests that were not read (the plain file and the manifest itself), and
-  // the wrapper file a script names (round 12e: a named path is undecided).
+  // Nothing else is undecided: each place's `top_test.ts`, the followed package's, the other files
+  // under the manifests that were not read (the plain file and the manifest itself), and the
+  // wrapper file a script names (a named path is undecided).
   expect([...declarations.undecided.keys()].sort()).toEqual(
     [
       ...places.map((place) => `packages/${place.name}/top_test.ts`),
@@ -476,10 +476,9 @@ test("every place the reader gives up leaves its test-named files undecided", as
   );
 });
 
-// Why: a test-named file outside the package is undecided whatever the place (round 12c: no place
-// decides it any more); a place whose run may go anywhere names it, and one that only narrows
-// inside its package, or whose words reach only its package (round 12d: the opaque words were
-// whole-repository in 12c), leaves it to Bun's rule.
+// A test-named file outside the package is undecided whatever the place; a place whose run may go
+// anywhere names it, and one that only narrows inside its package, or whose words reach only its
+// package, leaves it to Bun's rule.
 test("a test-named file outside the package is undecided at every place", async () => {
   for (const place of places) {
     const files: Record<string, string> = { "elsewhere/away_test.ts": "" };
@@ -504,9 +503,8 @@ test("a test-named file outside the package is undecided at every place", async 
   }
 }, 60_000);
 
-// Why: the case the scope exists for: a nested package's `cd .. && bun test` runs Bun from the
-// directory above, so a test-named file outside the package must read undecided, while a file a
-// followed script declares stays a test.
+// A nested package's `cd .. && bun test` runs Bun from the directory above, so a test-named file
+// outside the package reads undecided, while a file a followed script declares stays a test.
 test("cd .. in a nested package leaves files outside it undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./lib" }),
@@ -538,9 +536,9 @@ test("cd .. in a nested package leaves files outside it undecided", async () => 
   });
 });
 
-// Why: past the word budget a manifest is not read, so its scripts may run anywhere: test-named
-// files are undecided rather than not-test, while files declared tests within the budget keep
-// their answers.
+// Past the word budget a manifest is not read, so its scripts may run anywhere: test-named files
+// are undecided rather than not-test, while files declared tests within the budget keep their
+// answers.
 test("a manifest left unread by the word budget leaves its files undecided", async () => {
   const pkg = (name: string) => ({
     [`packages/${name}/package.json`]: manifest({ test: "bun test ./tests" }),
@@ -568,10 +566,9 @@ test("a manifest left unread by the word budget leaves its files undecided", asy
   });
 });
 
-// Why: two places over one file must give one deterministic answer: the nearest package's first
-// place in script order (round 12c: was the first in manifest order, so the root's), and a root
-// manifest's places name the files no nearer package names. The opaque word reaches the rest of
-// its own package too (round 12d: its manifest is now undecided).
+// Two places over one file give one deterministic answer: the nearest package's first place in
+// script order, and a root manifest's places name the files no nearer package names. The opaque
+// word reaches the rest of its own package too.
 test("the nearest package's first place names a file's undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ a: "bun test --cwd x", b: "cd x && bun test" }),
@@ -582,7 +579,7 @@ test("the nearest package's first place names a file's undecided", async () => {
   });
   const declarations = await read(repository);
   const root = `package-scripts-bun-test: package.json script "a" uses --cwd, which the reader does not follow`;
-  // After `cd x`, `bun test` reaches the root package (round 12g's closing rule).
+  // After `cd x`, `bun test` reaches the root package.
   const closed = `script-paths: package.json script "b" runs bun with a word the reader cannot resolve to a path, where it does not follow the script, so any file in the package may be one it runs`;
   const own = `package-scripts-bun-test: packages/p/package.json script "test" passes Bun's test runner a word the shell would change, which the reader does not follow`;
   expect([...declarations.undecided]).toEqual([
@@ -728,9 +725,9 @@ const conventionCases: ReadonlyArray<{
 const conventionBy = (runner: string, pattern: string) =>
   `test-conventions: matches ${runner}'s default test files (${pattern}), a runner the reader does not read`;
 
-// Why: every rule of the pinned list must match its documented files and not a near miss, and a
-// file named by a runner's documented default, for a runner the reader does not read, must be
-// undecided with that runner's convention as `by`, never a test; a near miss is not-test.
+// Every rule of the pinned list matches its documented files and not a near miss, and a file named
+// by a runner's documented default, for a runner the reader does not read, is undecided with that
+// runner's convention as `by`, never a test; a near miss is not-test.
 test("each runner convention withholds on its own files and not on a near miss", async () => {
   const rules = TEST_CONVENTIONS.flatMap((entry) => entry.rules);
   expect(rules.map((rule) => rule.pattern).sort()).toEqual(
@@ -778,9 +775,9 @@ test("each runner convention withholds on its own files and not on a near miss",
       miss,
       status: "not-test",
     });
-  // Every entry of the pinned list has a case of its own, but Vitest (every file its default
-  // names is named like a Bun test, so Bun's rule names it first) and AVA and tap, which count
-  // only in a package that names them (their own test, round 12e).
+  // Every entry of the pinned list has a case of its own, but Vitest (every file its default names
+  // is named like a Bun test, so Bun's rule names it first) and AVA and tap, which count only in a
+  // package that names them (their own test).
   expect(new Set(conventionCases.map((entry) => entry.runner))).toEqual(
     new Set(
       TEST_CONVENTIONS.filter((entry) => entry.when === undefined)
@@ -792,9 +789,8 @@ test("each runner convention withholds on its own files and not on a near miss",
   expect(TEST_CONVENTIONS_RECIPE).toBe("neuve-test-conventions-v3");
 });
 
-// Why: a file a followed script declares a test stays a test even when a convention also names it;
-// one named like a Bun test that no followed script declares is undecided by Bun's rule (round 12c:
-// was Jest's convention).
+// A file a followed script declares a test stays a test even when a convention also names it; one
+// named like a Bun test that no followed script declares is undecided by Bun's rule.
 test("a declared test is never undecided by a convention", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./tests" }),
@@ -807,8 +803,8 @@ test("a declared test is never undecided by a convention", async () => {
   expect(declarations.undecided.has("tests/a.test.ts")).toBe(false);
 });
 
-// Why: `markers: false` must skip the generated-marker reader entirely (no read, so a lost blob is
-// no gap, and no marker suggestion) and leave every other output as it was.
+// `markers: false` skips the generated-marker reader entirely (no read, so a lost blob is no gap,
+// and no marker suggestion) and leaves every other output as it was.
 test("markers false skips the generated marker and changes nothing else", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./tests" }),
@@ -855,9 +851,9 @@ const statuses = (
 ) =>
   Object.fromEntries(paths.map((path) => [path, statusOf(declarations, path)]));
 
-// Why (review B1): Bun reads `bun test tests` as a filter on the paths of every test file under
-// the directory it runs in (Bun 1.4.4 ran `src/unit-tests/b_test.ts` and `c_spec.tsx` too), so a
-// bare word narrows nothing: every test-named file under the manifest's directory is a test.
+// Bun reads `bun test tests` as a filter on the paths of every test file under the directory it
+// runs in (Bun 1.4.4 ran `src/unit-tests/b_test.ts` and `c_spec.tsx` too), so a bare word narrows
+// nothing: every test-named file under the manifest's directory is a test.
 test("a bare word after bun test is a filter, never a root", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test tests" }),
@@ -883,8 +879,8 @@ test("a bare word after bun test is a filter, never a root", async () => {
   });
 });
 
-// Why (review B2): Bun runs a file named after `./` whatever its name (Bun 1.4.4 ran
-// `bun test ./scripts/check.ts`), so a file root is a test, at the root and in a package.
+// Bun runs a file named after `./` whatever its name (Bun 1.4.4 ran `bun test ./scripts/check.ts`),
+// so a file root is a test, at the root and in a package.
 test("an explicit file root is a test whatever its name", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./scripts/check.ts" }),
@@ -913,8 +909,8 @@ test("an explicit file root is a test whatever its name", async () => {
   ]);
 });
 
-// Why (review B3): `node --test` (Node 24.8.0, type stripping on by default) runs these TypeScript
-// files by its documented defaults, so each is undecided, never not-test.
+// `node --test` (Node 24.8.0, type stripping on by default) runs these TypeScript files by its
+// documented defaults, so each is undecided, never not-test.
 test("Node's TypeScript defaults are undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "node --test" }),
@@ -948,8 +944,8 @@ test("Node's TypeScript defaults are undecided", async () => {
   });
 });
 
-// Why (review B4): Jest's current `testMatch` covers `.mjs`, `.cjs`, `.mts` and `.cts`, so these
-// files are undecided, never not-test.
+// Jest's current `testMatch` covers `.mjs`, `.cjs`, `.mts` and `.cts`, so these files are
+// undecided, never not-test.
 test("Jest's current defaults are undecided", async () => {
   const repository = await repositoryWith({
     "__tests__/a.mjs": "",
@@ -979,8 +975,8 @@ test("Jest's current defaults are undecided", async () => {
   });
 });
 
-// Why (review B5): Gradle's Groovy, Kotlin and Scala plugins keep their test sources under
-// `src/test/` too, so every file there is undecided.
+// Gradle's Groovy, Kotlin and Scala plugins keep their test sources under `src/test/` too, so every
+// file there is undecided.
 test("every Gradle test source set is undecided", async () => {
   const repository = await repositoryWith({
     "src/test/kotlin/FooTest.kt": "",
@@ -1002,8 +998,8 @@ test("every Gradle test source set is undecided", async () => {
   });
 });
 
-// Why (review B6): `[test] root = "../b"` makes `bun test` in `packages/a` run `packages/b/y_test.ts`
-// (Bun 1.4.4), outside the manifest's directory; the file is undecided, never not-test.
+// `[test] root = "../b"` makes `bun test` in `packages/a` run `packages/b/y_test.ts` (Bun 1.4.4),
+// outside the manifest's directory; the file is undecided, never not-test.
 test("a [test].root that leaves the package leaves its files undecided", async () => {
   const repository = await repositoryWith({
     "packages/a/package.json": manifest({ test: "bun test" }),
@@ -1020,8 +1016,8 @@ test("a [test].root that leaves the package leaves its files undecided", async (
   });
 });
 
-// Why (Neuve's review, ignore flag): `bun test ../../shared --path-ignore-patterns=x` in
-// `packages/p` runs `shared/a_test.ts` (Bun 1.4.4), outside the package; it is undecided.
+// `bun test ../../shared --path-ignore-patterns=x` in `packages/p` runs `shared/a_test.ts` (Bun
+// 1.4.4), outside the package; it is undecided.
 test("an ignore flag with a root outside the package leaves that root undecided", async () => {
   const repository = await repositoryWith({
     "packages/p/package.json": manifest({
@@ -1043,8 +1039,8 @@ test("an ignore flag with a root outside the package leaves that root undecided"
   });
 });
 
-// Why (Neuve's review, flag then opaque word): `bun --silent $MODE` runs the test runner when
-// `MODE=test` (Bun 1.4.4 ran `a_test.ts`), so the file is undecided by that place.
+// `bun --silent $MODE` runs the test runner when `MODE=test` (Bun 1.4.4 ran `a_test.ts`), so the
+// file is undecided by that place.
 test("bun with a flag then an opaque word leaves its files undecided", async () => {
   for (const command of ["bun --silent $MODE", 'bun --silent "$MODE"']) {
     const repository = await repositoryWith({
@@ -1059,9 +1055,8 @@ test("bun with a flag then an opaque word leaves its files undecided", async () 
   }
 });
 
-// Why (Neuve's review, symbolic-link config): Bun follows a symbolic-link `bunfig.toml` (with
-// `root = "sub"` it ran only `sub/y_test.ts`), so `bun test` beside one is not followed: both files
-// are undecided, not declared tests.
+// Bun follows a symbolic-link `bunfig.toml` (with `root = "sub"` it ran only `sub/y_test.ts`), so
+// `bun test` beside one is not followed: both files are undecided, not declared tests.
 test("bun test beside a symbolic-link bunfig.toml is not followed", async () => {
   const repository = await repositoryWith(
     {
@@ -1085,8 +1080,8 @@ test("bun test beside a symbolic-link bunfig.toml is not followed", async () => 
   });
 });
 
-// Why: the answer still exists: a file outside every root, named by no convention and under no
-// runner configuration, reads not-test, while a file that could be a test does not.
+// The answer still exists: a file outside every root, named by no convention and under no runner
+// configuration, reads not-test, while a file that could be a test does not.
 test("a file nothing could make a test reads not-test", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./tests", build: "tsc -b" }),
@@ -1223,10 +1218,10 @@ const configCases: ReadonlyArray<{
 const keyBy = (name: string, key: string) =>
   `runner-configs: packages/${name}/package.json holds a "${key}" key, runner configuration the reader does not read`;
 
-// Why: a runner configuration the reader does not read can name any file as a test, so every
-// path under the directory it configures that is not declared a test is undecided, by that file;
-// a `vite.config.ts` without Vitest and a pytest section without `python_files` configure no
-// tests, so files there stay not-test.
+// A runner configuration the reader does not read can name any file as a test, so every path under
+// the directory it configures that is not declared a test is undecided, by that file; a
+// `vite.config.ts` without Vitest and a pytest section without `python_files` configure no tests,
+// so files there stay not-test.
 test("each runner configuration leaves the files it covers undecided", async () => {
   const files: Record<string, string> = {};
   for (const { name, files: own } of configCases) {
@@ -1269,11 +1264,11 @@ test("each runner configuration leaves the files it covers undecided", async () 
   expect(covered.size).toBe(RUNNER_CONFIGS.length);
 });
 
-// Why: a call from a test's helper or fixture is not evidence either, so a file under a test root a
-// followed script names, and not itself a test, must read undecided by that root and script, while
-// a file outside every root reads not-test and a test-named file under the root stays a test. The
+// A call from a test's helper or fixture is not evidence either, so a file under a test root a
+// followed script names, and not itself a test, reads undecided by that root and script, while a
+// file outside every root reads not-test and a test-named file under the root stays a test. The
 // package's directory, the root of a bare `bun test` by default, is not named: a helper there reads
-// as source unless a test folder holds it (the coordinator's ruling; round 12c had it undecided).
+// as source unless a test folder holds it.
 test("a file under a test root that is not a test is undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./tests" }),
@@ -1320,9 +1315,9 @@ test("a file under a test root that is not a test is undecided", async () => {
   });
 });
 
-// Why: `bun test $FILE` (or the wrapper form with an opaque positional) may run any file in the
-// package the script runs in, so every path there reads undecided by that script; the package
-// stops at a nested `package.json`, and a flag's opaque value written as `--flag=$X` names no file.
+// `bun test $FILE` (or the wrapper form with an opaque positional) may run any file in the package
+// the script runs in, so every path there reads undecided by that script; the package stops at a
+// nested `package.json`, and a flag's opaque value written as `--flag=$X` names no file.
 test("an opaque positional word reaches every file of its package", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test $FILE" }),
@@ -1366,10 +1361,10 @@ const commandBy = (
 const commandWide = (name: string, runner: string, what: string) =>
   `runner-commands: packages/${name}/package.json script "test" runs ${runner} with ${what}, so any file in the package may be one of its tests`;
 
-// Why: another runner runs the files and folders a script gives it whatever their names
-// (`node --test ./checks/smoke.mjs`, `mocha scripts/a.js`, `pytest tools`), so they read
-// undecided by that script; a configuration file, an opaque word or a path the tree does not
-// confirm may name any file in the package; with no positional, nothing beyond the conventions.
+// Another runner runs the files and folders a script gives it whatever their names (`node --test
+// ./checks/smoke.mjs`, `mocha scripts/a.js`, `pytest tools`), so they read undecided by that
+// script; a configuration file, an opaque word or a path the tree does not confirm may name any
+// file in the package; with no positional, nothing beyond the conventions.
 test("a pinned runner's paths, configuration and unknown words are undecided", async () => {
   const pkg = (
     name: string,
@@ -1462,15 +1457,14 @@ test("a pinned runner's paths, configuration and unknown words are undecided", a
     "packages/tap/lib/other.ts": "not-test",
     // No positional: Playwright's own defaults, which its configuration would hold.
     "packages/playwright/e2e/flow.ts": "not-test",
-    // `node` without `--test` runs a script, not tests, but it is not on the list of commands
-    // that never run tests, so the file it names is undecided (round 12e: was not-test).
+    // `node` without `--test` runs a script, not tests, but it is not on the list of commands that
+    // never run tests, so the file it names is undecided.
     "packages/nodescript/scripts/build.js":
       'script-paths: packages/nodescript/package.json script "test" names this path',
   });
 });
 
-// Why: a path the declarations were not read for was never looked at, so it must never read
-// not-test.
+// A path the declarations were not read for was never looked at, so it never reads not-test.
 test("a path that was not asked is undecided", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({ test: "bun test ./tests" }),
@@ -1517,10 +1511,10 @@ const shapes = (
   return files;
 };
 
-// Why (review R2-1): Bun 1.4.4 ran `scripts/check.ts` in each of these, where the reader stopped
-// on the command (an ignore flag, a narrowing `bunfig.toml`, an opaque flag value, an
-// unconfirmed word) and lost the path it had named; a named path is undecided whatever the
-// reader follows. With the ignore flag, the helper under the named `./tests` is undecided too.
+// Bun 1.4.4 ran `scripts/check.ts` in each of these, where the reader stops on the command (an
+// ignore flag, a narrowing `bunfig.toml`, an opaque flag value, an unconfirmed word): a named path
+// is undecided whatever the reader follows. With the ignore flag, the helper under the named
+// `./tests` is undecided too.
 test("a path a stopped bun test command names stays undecided", async () => {
   const repository = await repositoryWith(
     {
@@ -1575,11 +1569,11 @@ test("a path a stopped bun test command names stays undecided", async () => {
   expect(statusOf(declarations, "packages/ignore/src/x.ts")).toBe("not-test");
 });
 
-// Why (review R2-2): Mocha's `--spec=` and `--file=` take their path after `=`, Node 24.8.0 ran
-// `node --test 'scripts/*.mjs'` (its own glob), a pytest node ID names its file before `::`, and
-// Jest's `--testMatch`/`--testRegex`, pytest's `-o`/`--override-ini`/`--doctest-modules` change
-// which files are collected: each named file is undecided, and a collecting flag reaches the
-// whole package.
+// Mocha's `--spec=` and `--file=` take their path after `=`, Node 24.8.0 ran `node --test
+// 'scripts/*.mjs'` (its own glob), a pytest node ID names its file before `::`, and Jest's
+// `--testMatch`/`--testRegex`, pytest's `-o`/`--override-ini`/`--doctest-modules` change which
+// files are collected: each named file is undecided, and a collecting flag reaches the whole
+// package.
 test("a pinned runner's flag values, globs and collecting flags are undecided", async () => {
   const repository = await repositoryWith({
     ...shapes([
@@ -1653,9 +1647,9 @@ test("a pinned runner's flag values, globs and collecting flags are undecided", 
   });
 });
 
-// Why (review R2-3): AVA runs `**/tests/**/*.js` by default (`defaultTestPatterns`) and tap a
-// top-level `tests/` folder (its CLI page), with no positional; each counts only in a package that
-// names that runner, so the same file in a package that does not stays not-test.
+// AVA runs `**/tests/**/*.js` by default (`defaultTestPatterns`) and tap a top-level `tests/`
+// folder (its CLI page), with no positional; each counts only in a package that names that runner,
+// so the same file in a package that does not stays not-test.
 test("AVA's and tap's defaults are undecided where the package names them", async () => {
   const repository = await repositoryWith({
     "packages/ava/package.json": manifest({ test: "ava" }),
@@ -1683,10 +1677,10 @@ test("AVA's and tap's defaults are undecided where the package names them", asyn
   });
 });
 
-// Why (review R2-4): Bun 1.4.4 ran `scripts/check.ts` from each of these commands the reader does
-// not follow (the flagged form, `if`/`then`/`fi`, after `cd .`, with `--cwd=.`), and from a subshell
-// and a chain: the path each names is undecided. An opaque word in a command the reader does not
-// follow reaches the whole package, even under a pinned runner.
+// Bun 1.4.4 ran `scripts/check.ts` from each of these commands the reader does not follow (the
+// flagged form, `if`/`then`/`fi`, after `cd .`, with `--cwd=.`), and from a subshell and a chain:
+// the path each names is undecided. An opaque word in a command the reader does not follow reaches
+// the whole package, even under a pinned runner.
 test("a path an unfollowed command names is undecided", async () => {
   const repository = await repositoryWith({
     ...shapes([
@@ -1725,9 +1719,8 @@ test("a path an unfollowed command names is undecided", async () => {
   );
 });
 
-// Why (review R2-5): one hostile script must not cost time that grows with the square of its
-// words: `bun -x` 20,000 times and `node` 40,000 times read in one pass per command (the review
-// measured 101.5 s for the first before the fix). The bound is the test's own timeout.
+// One hostile script must not cost time that grows with the square of its words: `bun -x` 20,000
+// times and `node` 40,000 times read in one pass per command. The bound is the test's own timeout.
 test("hostile scripts read in time linear in their words", async () => {
   const repository = await repositoryWith({
     "packages/bunx/package.json": manifest({
@@ -1744,8 +1737,8 @@ test("hostile scripts read in time linear in their words", async () => {
   expect(statusOf(declarations, "packages/node/src/x.ts")).toBe("not-test");
 }, 20_000);
 
-// Why: a near miss: a script word that names nothing in the tree, in a followed `bun test`, adds
-// no undecided beyond what the rules already give.
+// A near miss: a script word that names nothing in the tree, in a followed `bun test`, adds no
+// undecided beyond what the rules already give.
 test("a word that names nothing adds nothing", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({
@@ -1763,10 +1756,9 @@ test("a word that names nothing adds nothing", async () => {
   });
 });
 
-// Why (Neuve's review, the ten neighbours): each shape lost a path a script named when the reader
-// stopped, and Bun 1.4.4 ran the file in rows 1, 3, 4, 5, 8 and 9; every one now reads undecided,
-// including a path outside the package (`../../shared/…`) beside an opaque word or after another
-// runner's `--config`.
+// Each shape has a script that names a path where the reader stops, and Bun 1.4.4 ran the file in
+// rows 1, 3, 4, 5, 8 and 9; every named path reads undecided, including a path outside the package
+// (`../../shared/…`) beside an opaque word or after another runner's `--config`.
 test("the ten neighbours of a lost named root are undecided", async () => {
   const repository = await repositoryWith(
     {
@@ -1839,10 +1831,10 @@ test("the ten neighbours of a lost named root are undecided", async () => {
     });
 });
 
-// Why (review R3-1): `bun run <script> <words>` appends the words to the named script: Bun 1.4.4
-// printed `$ node --test "scripts/*.mjs"` for `bun run test 'scripts/*.mjs'` and Node 24.8.0 ran
-// `scripts/a.mjs`. So the words after the script's name are paths a runner gets: a glob, a
-// directory, a file, after `--` or `--bun`; the name alone names nothing.
+// `bun run <script> <words>` appends the words to the named script: Bun 1.4.4 printed `$ node
+// --test "scripts/*.mjs"` for `bun run test 'scripts/*.mjs'` and Node 24.8.0 ran `scripts/a.mjs`.
+// So the words after the script's name are paths a runner gets: a glob, a directory, a file, after
+// `--` or `--bun`; the name alone names nothing.
 test("the words bun run passes to a script are named paths", async () => {
   const pkg = (
     name: string,
@@ -1891,10 +1883,9 @@ test("the words bun run passes to a script are named paths", async () => {
   });
 });
 
-// Why (review R3-2): `cd .` repeated, or many `cd` targets, must not make every later word resolve
-// against every one of them (the review measured 58.8 s at 20,000 repeats): the directories are
-// kept once each, at most 16, and past that the package is undecided. The bound is the test's own
-// timeout.
+// `cd .` repeated, or many `cd` targets, must not make every later word resolve against every one
+// of them: the directories are kept once each, at most 16, and past that the package is undecided.
+// The bound is the test's own timeout.
 test("cd directories stay few and the scan stays linear", async () => {
   const repository = await repositoryWith({
     "packages/ifcd/package.json": manifest({
@@ -1924,10 +1915,10 @@ test("cd directories stay few and the scan stays linear", async () => {
   );
 }, 30_000);
 
-// Why (review R3-3): AVA run from a root with no configuration globs its `**/tests/**` default over
-// the whole project, workspaces included (AVA's `lib/globs.js`), so a file in a workspace whose own
-// manifest is empty is undecided when a package above it names AVA. tap's default folders are
-// top-level only, so only the root's own `tests/` counts for it.
+// AVA run from a root with no configuration globs its `**/tests/**` default over the whole project,
+// workspaces included (AVA's `lib/globs.js`), so a file in a workspace whose own manifest is empty
+// is undecided when a package above it names AVA. tap's default folders are top-level only, so only
+// the root's own `tests/` counts for it.
 test("a runner's default reaches the workspaces of the package that names it", async () => {
   const ava = await repositoryWith({
     "package.json": JSON.stringify({
@@ -1964,10 +1955,10 @@ test("a runner's default reaches the workspaces of the package that names it", a
 const undecidedIn = (declarations: ReadDeclarations, path: string) =>
   typeof testStatusOf(declarations, path) === "object";
 
-// Why (Neuve's round 16, group 1, and the closing rule): where the reader does not follow a
-// script (after `cd`, under `if`/`fi`, in a subshell, in a chain after `cd`), a pinned runner may
-// collect any file of the package (pytest's `--doctest-modules`, Jest's `--testRegex`, a Mocha
-// `--config`, a Mocha glob), and so may `bun test` run from a directory the reader moved to.
+// Where the reader does not follow a script (after `cd`, under `if`/`fi`, in a subshell, in a chain
+// after `cd`), a pinned runner may collect any file of the package (pytest's `--doctest-modules`,
+// Jest's `--testRegex`, a Mocha `--config`, a Mocha glob), and so may `bun test` run from a
+// directory the reader moved to.
 test("a pinned runner or an interpreter the reader does not follow reaches its package", async () => {
   const forms: Record<string, [string, string]> = {
     cdpytest: ["cd ./checks && pytest --doctest-modules", "checks/helper.py"],
@@ -2016,9 +2007,9 @@ test("a pinned runner or an interpreter the reader does not follow reaches its p
     });
 });
 
-// Why (Neuve's round 16, group 5): Node ran the `node:test` file `node $SCRIPT` named (1 pass), so
-// an interpreter given an opaque word in a followed script may run any file of its package; the
-// same for `node --import ./x.js $SCRIPT` and `python $X`.
+// Node ran the `node:test` file `node $SCRIPT` named (1 pass), so an interpreter given an opaque
+// word in a followed script may run any file of its package; the same for `node --import ./x.js
+// $SCRIPT` and `python $X`.
 test("an interpreter given an opaque word reaches its package", async () => {
   const forms = ["node $SCRIPT", "node --import ./x.js $SCRIPT", "python $X"];
   const files: Record<string, string> = {};
@@ -2042,9 +2033,9 @@ test("an interpreter given an opaque word reaches its package", async () => {
   );
 });
 
-// Why (review R4-1): Bun and Node ran `sub/lib/a.mjs` for `bun run --cwd ./sub test ./lib/a.mjs`
-// and its `--cwd=` form: Bun's `--cwd` moves the run, so the words after it resolve there, before
-// or after `run`, and with `bun test`; under `--filter` the words reach every workspace.
+// Bun and Node ran `sub/lib/a.mjs` for `bun run --cwd ./sub test ./lib/a.mjs` and its `--cwd=`
+// form: Bun's `--cwd` moves the run, so the words after it resolve there, before or after `run`,
+// and with `bun test`; under `--filter` the words reach every workspace.
 test("Bun's --cwd moves the paths a command names", async () => {
   const forms = [
     "bun run --cwd ./sub test ./lib/a.mjs",
@@ -2074,9 +2065,9 @@ test("Bun's --cwd moves the paths a command names", async () => {
   );
 });
 
-// Why (Neuve's round 34): a manifest the reader cannot read may hold scripts that run any file of
-// its package, so every path of that package reads undecided (the coordinator's scope, the same as
-// an opaque word's); a path outside it is left to the other rules (a known limit).
+// A manifest the reader cannot read may hold scripts that run any file of its package, so every
+// path of that package reads undecided, as with an opaque word; a path outside it is left to the
+// other rules (a known limit).
 test("a manifest the reader cannot read reaches its own package", async () => {
   const declarations = await read(
     await repositoryWith({
@@ -2099,9 +2090,8 @@ test("a manifest the reader cannot read reaches its own package", async () => {
   });
 });
 
-// Why (Neuve's round 34): Mocha's `--recursive` takes no value, so the glob after it is a spec;
-// whatever a runner's flag reading makes of it, the named-path scan reads every word, so the files
-// it matches are undecided.
+// Mocha's `--recursive` takes no value, so the glob after it is a spec; whatever a runner's flag
+// reading makes of it, the named-path scan reads every word, so the files it matches are undecided.
 test("a glob after a runner's valueless flag is still a named path", async () => {
   const declarations = await read(
     await repositoryWith({
@@ -2118,10 +2108,9 @@ test("a glob after a runner's valueless flag is still a named path", async () =>
   });
 });
 
-// Why (Neuve, readers' round): a script that returns to a directory it already visited and moves
-// on (`cd a && cd .. && cd b`, or `pushd a && popd && cd b`) runs its later commands in `b`, so
-// `b/probe.js` is a path it names; the current directory follows every move, while the cap of 16
-// still counts distinct directories.
+// A script that returns to a directory it already visited and moves on (`cd a && cd .. && cd b`, or
+// `pushd a && popd && cd b`) runs its later commands in `b`, so `b/probe.js` is a path it names;
+// the current directory follows every move, while the cap of 16 still counts distinct directories.
 test("the current directory follows a revisited directory", async () => {
   for (const test of [
     "cd a && cd .. && cd b && custom-runner probe.js",
@@ -2141,7 +2130,7 @@ test("the current directory follows a revisited directory", async () => {
   }
 });
 
-// The integration commit that landed as main on 13 November (batch 4).
+// A pinned commit of this repository; where it is absent, the test below skips.
 const PINNED = "0af3643b1317fd76c7b796d91d2ac0e07da3b5b2";
 const enclosing = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
   cwd: import.meta.dir,
@@ -2160,8 +2149,8 @@ const pinnedPresent =
 
 const ROOT_TEST_BY = `package-scripts-bun-test: package.json script "test:root" uses --path-ignore-patterns, which the reader does not follow`;
 
-// Why: this repository is the case the third state was built for: the root `tests/` files that
-// `test:root` runs must be undecided, not not-test, and no file the reader declared a test is lost.
+// This repository at a pinned commit: the root `tests/` files that `test:root` runs are undecided,
+// not not-test, and no file the reader declares a test is lost.
 test.skipIf(!pinnedPresent)(
   "this repository at a pinned commit: its root tests are undecided",
   async () => {
@@ -2189,7 +2178,7 @@ test.skipIf(!pinnedPresent)(
       }),
     );
     expect(named.length).toBe(732);
-    // 710 declared tests: the same files the reader declared before this change.
+    // 710 declared tests.
     expect(counts(declarations)).toEqual({
       test: 710,
       "not-test": 0,
@@ -2208,7 +2197,7 @@ test.skipIf(!pinnedPresent)(
         .filter((path) => path.startsWith("tests/release/"))
         .every((path) => testStatusOf(declarations, path) === "test"),
     ).toBe(true);
-    // The full tree as both tree and paths, without the marker, as the readers lane reads it.
+    // The full tree as both tree and paths, without the marker.
     const full = await Effect.runPromise(
       readDeclarations({
         repository,

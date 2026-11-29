@@ -67,7 +67,7 @@ const inStore = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
     Effect.provide(BunFileSystem.layer),
   );
 };
-// Why: target-tree attributes change hunk headers even when both file blobs stay identical.
+// Target-tree attributes change hunk headers even when both file blobs stay identical.
 test("cached hunks use the reviewed target tree's function headers and identities", async () => {
   const out = await Effect.runPromise(
     inStore(

@@ -1,5 +1,5 @@
-// Why: the vent limits (8.8, 8.16) are the only guard against an agent flooding Records with vents,
-// and losing one is silent: every extra vent still reads as a success. Vent text expiring (8.17) is
+// Why: the vent limits are the only guard against an agent flooding Records with vents,
+// and losing one is silent: every extra vent still reads as a success. Vent text expiring is
 // just as silent when it fails, since the text keeps reading back. These cases pin that a second vent
 // keeps the first as an ordinary outcome and stores nothing of itself, that the limit is per actor and
 // reconciliation ID (falling back to the session), that the log's unique index refuses a bypass, that
@@ -157,7 +157,7 @@ test("lanes sharing a parent session each vent once under their own reconciliati
   ]);
 });
 
-test("through the spool, a second vent keeps the earlier one, and inline or durable vent text is refused; ingestion goes on", async () => {
+test("through the spool, a second vent keeps the earlier one, and durable vent text is refused; ingestion goes on", async () => {
   const location = freshLocation();
   const actor = Identity.agentFingerprint({
     harness: "claude-code",
@@ -201,10 +201,6 @@ test("through the spool, a second vent keeps the earlier one, and inline or dura
       );
       yield* Spool.writeSpoolLine(
         location.spool,
-        spooled("vent.recorded@1", "s2", { payload: { text: "Inline." } }),
-      );
-      yield* Spool.writeSpoolLine(
-        location.spool,
         spooled("vent.recorded@2", "s3", {
           payload: {},
           refs: [{ ref: `blob:${durable.blob.hash}`, role: "vent" }],
@@ -221,7 +217,7 @@ test("through the spool, a second vent keeps the earlier one, and inline or dura
   );
   expect(result.first.status).toBe("recorded");
   expect(result.ingested).toMatchObject({ appended: 0, keptEarlier: 1 });
-  expect(result.ingested.rejected).toHaveLength(2);
+  expect(result.ingested.rejected).toHaveLength(1);
   expect(result.left).toBe(0);
   expect(result.vents).toEqual([["s1", "The first vent."]]);
 });

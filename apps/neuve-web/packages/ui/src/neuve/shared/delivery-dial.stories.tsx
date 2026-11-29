@@ -94,7 +94,6 @@ type Story = StoryObj<typeof meta>
 
 /**
  * The desk toolbar dial: 80px stops, ticks + name. Arrow keys move it.
- * Retired once the title glyph (Popover) replaces the desk's dial row.
  */
 export const Compact: Story = {
   render: () => <LiveDial size="compact" />,
@@ -116,7 +115,6 @@ export const Compact: Story = {
     await expect(canvas.getByRole("radio", { name: "Explained" })).toHaveFocus()
     // Checking a stop (medium weight) never resizes the dial.
     await expect(group.getBoundingClientRect().width).toBe(width)
-    // Click: Guided.
     await userEvent.click(canvas.getByText("Guided"))
     await waitFor(() =>
       expect(canvas.getByRole("radio", { name: "Guided" })).toBeChecked()

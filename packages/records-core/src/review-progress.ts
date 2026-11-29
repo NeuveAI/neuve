@@ -1,14 +1,14 @@
 import { Data, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { assertCompatible } from "./store.ts";
-import { KNOWN_JOB_KINDS } from "./codec.ts";
+import { KNOWN_JOB_KINDS, RETIRED_JOB_KINDS } from "./codec.ts";
 import { isReviewRun, REVIEW_RUN_KINDS } from "./jobs.ts";
 
 /**
- * How a requested review is getting on, for the web app's "Start a review" and its web events (M5
- * ST3, LV1): the newest review job, the stages its run has recorded as complete, and the log's
- * position counting only the events a person's screens show. Each is one indexed query, newest
- * first, so the cost does not grow with the queue or the log.
+ * How a requested review is getting on, for the web app's "Start a review" and its web events: the
+ * newest review job, the stages its run has recorded as complete, and the log's position counting
+ * only the events a person's screens show. Each is one indexed query, newest first, so the cost
+ * does not grow with the queue or the log.
  */
 
 /** The newest `review.run` job's sequence number, whatever its state. */
@@ -36,15 +36,16 @@ export const openReviewJobs = (limit: number) =>
       ORDER BY job_seq DESC LIMIT ${limit}`;
   }).pipe(Effect.withSpan("records.progress.open-review-jobs"));
 
-/** The known job kinds that are never a review run: such a job says nothing about a cycle's run. */
-const KNOWN_OTHER_JOB_KINDS = KNOWN_JOB_KINDS.filter(
-  (kind) => !isReviewRun(kind),
-);
+/** The job kinds that are never a review run: such a job says nothing about a cycle's run. */
+const KNOWN_OTHER_JOB_KINDS = [
+  ...KNOWN_JOB_KINDS.filter((kind) => !isReviewRun(kind)),
+  ...RETIRED_JOB_KINDS,
+];
 
 /**
  * Whether a review run of `cycleId` is going or queued, for the desk's "not reviewed" count. Only
  * unfinished jobs (waiting, delayed or active) that are review runs or of a kind this build does not
- * know (8.19) are read; a known kind that is not a review run never changes the answer.
+ * know are read; a known kind that is not a review run never changes the answer.
  *
  * - `true` when one of them is the newest review job of a `review.requested@1` event of the cycle
  *   and that request has no completed or timed-out receipt, which is how `ReviewList.reviews` reads
@@ -201,15 +202,12 @@ export const REVIEW_EVENT_KINDS = [
   "run.completed@1",
   "packet.published@1",
   "packet.published@2",
-  "disposition.recorded@1",
   "disposition.recorded@2",
   "disposition.carried@1",
   "disposition.retracted@1",
-  "comment.recorded@1",
   "comment.recorded@2",
   "comment.carried@1",
   "comment.recorded@3",
-  "feedback.recorded@1",
   "feedback.recorded@2",
 ] as const;
 

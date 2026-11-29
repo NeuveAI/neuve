@@ -1,7 +1,7 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
@@ -117,6 +117,17 @@ test("a branch prefix cannot reuse an existing channel's branch namespace", asyn
 	expect(() => catalog.create(project, undefined, "another")).toThrow('That branch prefix is already another channel\'s. Choose a different branch prefix for new channels in Settings.');
 });
 
+test("a lanes folder inside the project is refused, whichever path names the project", async () => {
+	const { root, project } = await local();
+	const inner = join(project, "lanes");
+	await mkdir(inner);
+	saveLanePreferences({ lanesFolder: inner });
+	const linked = join(root, "linked");
+	await symlink(project, linked);
+	for (const path of [project, linked])
+		expect(() => catalog.create(path, undefined, "inside")).toThrow("Choose a lanes folder outside the project checkout");
+});
+
 test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
 	const { project } = await local();
 	await setLanePreferences({ branchPrefix: "vt" });
@@ -167,7 +178,6 @@ test("review, compute and archive never run a nested repository's settings", asy
 	const review = () => nativeHandoff(record.id, { kind: "lane" }, {
 		chat: ROOT_CONVERSATION_ID,
 		lane: { name, path: lane.path, base: lane.base },
-		planning: { selection: null, review: null },
 		items: [],
 	});
 	const refused = await review().catch((error: Error) => error.message);
@@ -229,7 +239,7 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
 	git(path, "push", "-u", "origin", branch);
 	expect(await unready(given)).toEqual([]);
-	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, planning: { selection: null, review: null }, items: [] });
+	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, items: [] });
 	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
 	const other = join(root, "other");
 	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");

@@ -17,7 +17,7 @@ export function isModel(value: unknown): value is ModelRef {
 
 type LanePreferences = Pick<Settings, "lanesFolder" | "branchPrefix">;
 /** New channels' branches are `neuve/<channel>/<lane>` unless the person sets another prefix. */
-export const DEFAULT_BRANCH_PREFIX = "neuve";
+const DEFAULT_BRANCH_PREFIX = "neuve";
 type Saved = Partial<LanePreferences> & { model?: ModelRef | null; compute?: Compute; folder?: string; plugins?: Record<string, boolean> };
 
 function saved(): Saved {

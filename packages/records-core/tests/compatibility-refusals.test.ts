@@ -1,13 +1,10 @@
 import { expect, test, spyOn } from "bun:test";
 import { z } from "zod";
-import {
-  preserveUnknown,
-  registerCompatibilityRefusals,
-  safeRead,
-} from "@neuve/records-schema";
+import { registerCompatibilityRefusals, safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { ContractState } from "../../harness/src/pi/stages/contract-schema.ts";
 
-// The owner's refusal boundary preserves the strict result and never repairs known corruption.
+// The refusal boundary preserves the strict result and never repairs known corruption.
 test("a parent refinement cannot choose branches for shared or distinct union inputs", () => {
   const union = z.union([
     z.strictObject({ a: z.number() }),
@@ -259,7 +256,7 @@ test("an unrelated additive repair can keep a strictly accepted codec intersecti
   });
 });
 
-test("F32 codec and F30 transforming pipe refuse only additive retry and keep corruption corrupt", () => {
+test("a codec and a transforming pipe refuse only additive retry and keep corruption corrupt", () => {
   const swap = (value: { left: unknown; right: unknown }) => ({
     left: value.right,
     right: value.left,
@@ -315,8 +312,8 @@ test("F32 codec and F30 transforming pipe refuse only additive retry and keep co
   ).toBe(false);
 });
 
-// F33 is newer data loss even when Zod reconciles a strict rejection into success.
-test("F33 strict intersection and nested strip reads report and preserve every newer key", () => {
+// Dropping a newer key is data loss even when Zod reconciles a strict rejection into success.
+test("strict intersection and nested strip reads report and preserve every newer key", () => {
   const strict = z.strictObject({ used: z.number() });
   const schemas = [
     z.intersection(strict, z.object({})),
@@ -388,7 +385,7 @@ test("outside a run each refusal key emits metadata on stderr once and redacts r
   expect(line).not.toContain("private-payload");
 });
 
-test("F33 compatibility notice names the nested strip path without values in a fresh process", () => {
+test("the compatibility notice names the nested strip path without values in a fresh process", () => {
   const helper = new URL(
     "../../records-schema/src/compatible-read.ts",
     import.meta.url,
@@ -413,11 +410,11 @@ test("F33 compatibility notice names the nested strip path without values in a f
   expect(line).not.toContain("private-payload");
 });
 
-// F34: Map's object-key issue wrappers must not hide any additive refusal or its capture.
+// Map's object-key issue wrappers must not hide any additive refusal or its capture.
 for (const kind of ["codec", "transforming-pipe"] as const)
   for (const side of ["key", "value"] as const)
     for (const nested of [false, true])
-      test(`F34 ${kind} Map ${side}, lazy parent ${nested}, captures exactly once`, () => {
+      test(`${kind} Map ${side}, lazy parent ${nested}, captures exactly once`, () => {
         const leaf = z.strictObject({ used: z.number() });
         const output: z.ZodType =
           side === "key" ? z.map(leaf, z.unknown()) : z.map(z.unknown(), leaf);
@@ -475,10 +472,10 @@ for (const kind of ["codec", "transforming-pipe"] as const)
         }
       });
 
-// F36: a sibling may not delete through a refused shape at any ancestor occurrence.
+// A sibling may not delete through a refused shape at any ancestor occurrence.
 for (const kind of ["codec", "transforming-pipe"] as const)
   for (const depth of [1, 2, 3])
-    test(`F36 ${kind} sibling refuses a drop ${depth} containers below it`, () => {
+    test(`${kind} sibling refuses a drop ${depth} containers below it`, () => {
       let strict: z.ZodType = z.strictObject({ used: z.number() });
       let loose: z.ZodType = z.object({ used: z.number() });
       let input: unknown = { used: 1, future: "private-payload" };

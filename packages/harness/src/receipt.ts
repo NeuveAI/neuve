@@ -41,18 +41,19 @@ import {
 import type { RunLog, RunLogRecord } from "./run-log.ts";
 
 /**
- * The run receipt (proposal §10.2, PU6, 10.73): route, key
+ * The run receipt: route, key
  * variable and organisation; tokens and cost by stage; turns per agent against the ruled limits;
- * whether the final generation ran; actual against expected time; the timeout outcome (10.42);
+ * whether the final generation ran; actual against expected time; the timeout outcome;
  * queue wait, retries and wall time. Records holds it as `run.completed@1` and each stage as
- * `stage.completed@1` (10.32); the run log keeps a copy for telemetry. The day-one counts that are
- * facts of the cycle's events (10.55, 10.62, 10.63, merges and splits) are read from Records'
- * projections, never copied here. The unit counts at 10, 20 and 40 lines (10.70) come from
- * Assemble's telemetry; a run that assembled no batch says they are not measured rather than
+ * `stage.completed@1`; the run log keeps a copy for telemetry. The counts that are facts of the
+ * cycle's events (the signs on test and proof findings, units of high complexity with a gap on
+ * ease of validation in human-suggested, and merges and splits) are read from Records' projections
+ * (`review-stats.ts`), never copied here. The unit counts at 10, 20 and 40 lines come from the run
+ * log's `assemble.grouping` rows; a run without them says they are not measured rather than
  * reporting zeros.
  */
 
-/** Existing code-stage expectations; the new agent stages await calibration. */
+/** The expected time of each code stage; the agent stages have none. */
 export const EXPECTED_MS: Readonly<Partial<Record<Stage, number>>> = {
   precompute: 15_000,
   publish: 15_000,
@@ -230,7 +231,7 @@ const nullableUsd = (usd: number | null) =>
   usd === null ? null : Number(usd.toFixed(6));
 
 /**
- * One stage's telemetry from its record and the run log's model calls for its agent (10.32): what
+ * One stage's telemetry from its record and the run log's model calls for its agent: what
  * `stage.completed@1` carries and the receipt lists.
  */
 export const stageTelemetry = (
@@ -299,9 +300,9 @@ export const stageTelemetry = (
 
 /**
  * The Verifies the review's stages do not list: each started when its finding was recorded, for a
- * claim its finder's final list does not hold (finder-task.ts). Its own `stage` row, when it wrote
+ * claim its finder's final list does not hold. Its own `stage` row, when it wrote
  * one, is in the run log and its calls are in the totals, but it is no stage of the review, so
- * readers of `stages` (the timeout, what was published, the evaluation's execution) never see it.
+ * readers of `stages` (the timeout, what was published) never see it.
  * The receipt says once, in counts only, how much of the totals is theirs; absent when every Verify
  * was used.
  */
@@ -346,7 +347,10 @@ const unusedVerifyNote = (
 const text = (value: unknown, fallback: string) =>
   typeof value === "string" && value !== "" ? value.slice(0, 2_000) : fallback;
 
-/** The run's one disclosure that history is not consulted yet (10.3), once per run, never per unit. */
+/**
+ * The run's one disclosure that the change's history is not consulted, once per run, never per
+ * unit.
+ */
 export const HISTORY_DISCLOSURE =
   "The change's history (earlier commits, reviews and bugs) wasn't consulted: Neuve doesn't read it yet, so it moves no unit's lane.";
 /** How the receipt names a finder's step's end (`FinderStatus`); undefined for no known status. */
@@ -369,9 +373,10 @@ const labelOf = (value: unknown) =>
     ? (finderStatusLabel(value as FinderStatus) as string | undefined)
     : undefined;
 /**
- * Each finder's end, as the review's last `finders.ended` row has it (`pi/review-task.ts`): one
- * disclosed line, `<lens>: find <status>, Verify <status>` per finder, and whether a follow-on runs
- * it again. Absent when the run reached no Link (no finder ended there).
+ * Each finder's end, as the run log's last `finders.ended` row has it (only run logs of the
+ * retired whole-range Find stage hold one): one disclosed line,
+ * `<lens>: find <status>, Verify <status>` per finder, and whether a follow-on runs it again.
+ * Absent without that row.
  */
 export const findersEndedLine = (records: ReadonlyArray<RunLogRecord>) => {
   const row = records.filter((r) => r.type === "finders.ended").at(-1);
@@ -385,16 +390,16 @@ export const findersEndedLine = (records: ReadonlyArray<RunLogRecord>) => {
   return `Finders: ${parts.join("; ")}.`;
 };
 /**
- * The receipt's line when any finder answered at its own time limit (the review's `finders.ended`
- * row says `atLimit`, `findersAtLimit`); undefined otherwise, so the receipt is as before.
+ * The receipt's line when any finder of the retired Find stage answered at its own time limit (the
+ * last `finders.ended` row says `atLimit`); undefined otherwise.
  */
 export const findersAtLimitLine = (records: ReadonlyArray<RunLogRecord>) =>
   records.filter((r) => r.type === "finders.ended").at(-1)?.["atLimit"] === true
     ? "The finders answered at their time limit."
     : undefined;
 /**
- * The unit counts at 10, 20 and 40 lines (10.70) from Assemble's telemetry: one record per candidate
- * batch, the last one when a resumed attempt wrote it again; absent when no batch was assembled.
+ * The unit counts at 10, 20 and 40 lines from the run log's `assemble.grouping` rows: one per
+ * candidate batch, the last one when a resumed attempt wrote it again; absent when no batch was assembled.
  */
 const unitCountsOf = (records: ReadonlyArray<RunLogRecord>) => {
   const byCandidate = new Map<string, RunLogRecord>();
@@ -519,7 +524,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
       startedAt: new Date(input.startedAt).toISOString(),
       endedAt: new Date(input.endedAt).toISOString(),
       wallMs: input.endedAt - input.startedAt,
-      // Queue wait is its own line: the run's clock starts at its first attempt (10.15).
+      // Queue wait is its own line: the run's clock starts at its first attempt.
       queueWaitMs: input.startedAt - Date.parse(input.enqueuedAt),
       attempts: attempts.length,
     },
@@ -559,7 +564,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
       ...(unitCounts === undefined
         ? {
             unitCounts:
-              "unit counts at 10, 20 and 40 lines (10.70): no batch was assembled in this run",
+              "unit counts at 10, 20 and 40 lines: no batch was assembled in this run",
           }
         : {}),
       ...(unusedNote === undefined ? {} : { unusedVerifies: unusedNote }),
@@ -570,7 +575,7 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   };
 };
 
-/** The harness actor for one stage of one run (proposal §3.7: a fan-out stage is one actor). */
+/** The harness actor for one stage of one run (a fan-out stage is one actor). */
 export const harnessActor = (runId: string, stage: Stage) =>
   Identity.agentFingerprint({
     harness: "neuve",
@@ -606,7 +611,7 @@ export const harnessRegistration = (
  * Appends telemetry events one at a time. A replayed stage or Publish (the engine's at-least-once
  * activities, or a later attempt after a crash) records the same key with new timings; the first
  * record stands, and the run log says so. Any other failure fails the attempt, so the queue retries
- * it: Records is the source of truth (10.32).
+ * it: Records is the source of truth.
  */
 export const appendTelemetry = (
   log: RunLog,
@@ -632,8 +637,8 @@ export const appendTelemetry = (
 
 /**
  * The receipt as a `run.completed@1` payload and refs. Its lists (stages, gaps, what was published
- * and disclosed) go into one durable blob when they would take the payload past the 64 KB cap
- * (5.3, D5); the payload then keeps their sizes, so the receipt's scalars stay in the event.
+ * and disclosed) go into one durable blob when they would take the payload past the 64 KB cap;
+ * the payload then keeps their sizes, so the receipt's scalars stay in the event.
  */
 const receiptPayload = (payload: RunReceipt) =>
   Effect.gen(function* () {
@@ -672,8 +677,8 @@ const receiptPayload = (payload: RunReceipt) =>
   });
 
 /**
- * Publish's receipt step (proposal §10.2): the run's receipt as `run.completed@1`, with the run's
- * one disclosure that history is not consulted as a `gap.disclosed@1` (10.3), appended by the
+ * Publish's receipt step: the run's receipt as `run.completed@1`, with the run's
+ * one disclosure that history is not consulted as a `gap.disclosed@1`, appended by the
  * Publish actor. The run log keeps a copy for telemetry. Stage gaps and cut-off stages are recorded
  * as each stage ends (the pipeline's `recordStage`).
  */
@@ -795,7 +800,10 @@ export const receiptFromEvent = <E, R>(
 
 const fmtUsd = (usd: number) => `$${usd.toFixed(4)}`;
 /** The cost, or that it is unknown when the route has no price table (the ChatGPT plan). */
-/** An unpriced cost names the plan by the route's account kind; a receipt without one is ChatGPT's, as before. */
+/**
+ * An unpriced cost names the plan by the route's account kind; a receipt without one names
+ * ChatGPT's.
+ */
 const fmtCost = (usd: number | null, kind?: string | undefined) =>
   usd !== null
     ? fmtUsd(usd)

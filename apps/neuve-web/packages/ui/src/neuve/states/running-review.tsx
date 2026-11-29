@@ -166,7 +166,7 @@ function WithCommands({ text }: { text: string }) {
   )
 }
 
-/** One line on where the review is; the held line keeps the CLI's own words (10.17). */
+/** One line on where the review is; the held line keeps the CLI's own words. */
 function PhaseLine({ run }: { run: RunningReview }) {
   const { phase } = run
   switch (phase.kind) {
@@ -228,7 +228,7 @@ const shortSubject = (subject: string) =>
     : subject
 
 /**
- * The empty overview while a requested review runs (ST3): the subject, one
+ * The empty overview while a requested review runs: the subject, one
  * line on where it is, and its stages ticking in. The batch replaces it
  * through the web events once the review publishes.
  */

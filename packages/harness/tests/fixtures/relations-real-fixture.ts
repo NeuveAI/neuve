@@ -159,8 +159,7 @@ const capabilitiesOf = (executable: string) => {
  * An engine from before call lines (Graph `d592b44`, which declares exact-commit streams and no
  * `call_site_lines`), for the test that reads this fixture with it: `NEUVE_GRAPH_ENGINE_WITHOUT_CALL_LINES`,
  * else this worktree's own engine where it is built before call lines. Where there is none, that
- * test skips in every mode: it needs a second engine, not a capability of the one under test (as
- * `section-tokens-real.test.ts` does for an engine without tokens).
+ * test skips in every mode: it needs a second engine, not a capability of the one under test.
  */
 export const OLDER_RELATIONS_ENGINE = (() => {
   const executable =

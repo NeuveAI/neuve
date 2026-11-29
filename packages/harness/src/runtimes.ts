@@ -410,7 +410,7 @@ export function processReadinessStatuses(): Effect.Effect<
       }
       return processStatuses;
     },
-    // A folder refusal keeps its typed problem, so readiness names the folder in ruling 46's words.
+    // A folder refusal keeps its typed problem, so readiness names the folder.
     catch: (error) =>
       error instanceof AccountStore.StoreError && error.refusal !== undefined
         ? error

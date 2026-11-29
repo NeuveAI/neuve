@@ -1,11 +1,10 @@
-// Why (NEU-148, WP8, the publisher's input): with the redesigned review the default, every review
-// publishes through the records lane's `publishSettled`, batch by batch, from what the readings'
-// port hands it (`batches`, `settle`). A batch the publisher's checks refuse is not published, and
-// the publisher writes exactly what it is handed; so these build each batch of a real review (a real
+// Every review publishes through `publishSettled`, batch by batch, from what the readings' port
+// hands it (`batches`, `settle`). A batch the publisher's checks refuse is not published, and the
+// publisher writes exactly what it is handed; so these build each batch of a real review (a real
 // Git repository, its manifest and plan by the real engine) and hold it to the publisher's own
-// checks and to its true values, hold a missing judgement out of every published decision, hold the
-// units and dispositions to the code rule (a test is never evidence, decision 14.19), and hold
-// `collect`, the probe's path, to what it gave before this round.
+// checks and to its true values, hold a missing judgement out of every published decision, hold
+// the units and dispositions to the code rule (a test is never evidence), and hold `collect`, the
+// probe's path, unchanged by `batches` and `settle`.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -136,9 +135,9 @@ const GONE_BASE =
   "export function keep() {\n  return 1;\n}\n\nexport function drop(x: number) {\n  const y = x * 2;\n  return y + 1;\n}\n";
 const GONE_HEAD = "export function keep() {\n  return 1;\n}\n";
 /**
- * The two shapes NEU-446 plants, each removing a declaration whose replacement is elsewhere in the
- * range: `shout` moves from text.ts to its own file under the same name, and `Panel`'s file is
- * deleted while its caller, page.ts, now renders `List` from a new file.
+ * Two planted shapes, each removing a declaration whose replacement is elsewhere in the range:
+ * `shout` moves from text.ts to its own file under the same name, and `Panel`'s file is deleted
+ * while its caller, page.ts, renders `List` from a new file.
  */
 const PLANTED_BASE: Record<string, string> = {
   "text.ts":
@@ -267,7 +266,7 @@ interface Options {
   readonly pair?: boolean;
   /** `src/gone.ts`, whose second function the change removes whole. */
   readonly removal?: boolean;
-  /** NEU-446's planted shapes (`PLANTED_BASE`): a function moved, and a component replaced. */
+  /** The planted shapes (`PLANTED_BASE`): a function moved, and a component replaced. */
   readonly planted?: boolean;
   readonly incomingClaim?: boolean;
 }
@@ -400,7 +399,7 @@ const review = async (name: string, options: Options = {}) => {
     }),
   );
   const plan = await run(storedOutput(ctx, planKey, ReadingPlan));
-  // The Frame collect reads for each unit's Guided rows (round 25).
+  // The Frame collect reads for each unit's Guided rows.
   const frameKey = await storeValue("test.frame", frame);
 
   // Every reading group's stored answers: Assess places each section low and easy (count's with
@@ -844,7 +843,7 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason: the publisher writes what it is handed, so each field must be its true value.
+// The publisher writes what it is handed, so each field must be its true value.
 test.skipIf(graph.skip)(
   "each field arrives with its true value: identity whole, owned ranges with paths, a whole binary range, comment text and about, an impact's summary, an incoming claim on the unit its anchor falls in, evidence as citations",
   async () => {
@@ -952,8 +951,8 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason: WP8's hazard: nobody may read a missing judgement as an agent's. A reading not reached,
-// or not ended, holds its batch unpublished; a failed one is published only as no agent's decision.
+// Nobody may read a missing judgement as an agent's. A reading not reached, or not ended, holds its
+// batch unpublished; a failed one is published only as no agent's decision.
 test.skipIf(graph.skip)(
   "a reading not reached or not ended leaves its batch not settled with a gap; a failed one settles its sections only as human-required with no disposition and no agent's verdict",
   async () => {
@@ -971,7 +970,7 @@ test.skipIf(graph.skip)(
       expect(out[1]!.settled).toBe(true);
       expect(out[2]!.settled).toBe(true);
       // On the ending call of the last allowed run, the not-reached sections settle as
-      // human-required, cause not-reached, with no disposition (2.4's table).
+      // human-required, cause not-reached, with no disposition.
       if (label === "not-reached") {
         const last = await world.settle(listed.batches[0]!.key, true);
         expect(last.settled).toBe(true);
@@ -1011,9 +1010,9 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason (round 18): a partial drop is disclosed too. One reading failing in a group of two leaves
-// that group's section to a person, with the builder's note, and the batch says which reading
-// failed by its files; the other group is published as decided, and no other batch names a reading.
+// A partial drop is disclosed too. One reading failing in a group of two leaves that group's
+// section to a person, with the builder's note, and the batch says which reading failed by its
+// files; the other group is published as decided, and no other batch names a reading.
 test.skipIf(graph.skip)(
   "one failed reading of two groups: its section goes to a person with the note, the other is decided, and a gap names the group",
   async () => {
@@ -1084,9 +1083,9 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason: code decides lanes and dispositions, and a test is never evidence (14.19): the units'
-// dispositions are `applyLane`'s on their own lanes and verdicts, and a test file in the change or a
-// test row shown to the readings changes no lane, verdict or disposition of the code it names.
+// Code decides lanes and dispositions, and a test is never evidence: the units' dispositions are
+// `applyLane`'s on their own lanes and verdicts, and a test file in the change or a test row shown
+// to the readings changes no lane, verdict or disposition of the code it names.
 test.skipIf(graph.skip)(
   "dispositions are applyLane's on each unit's lane and verdict, and a test file or a test row changes none of the code's lanes or dispositions",
   async () => {
@@ -1137,7 +1136,7 @@ test.skipIf(graph.skip)(
 
 /**
  * Working words of the harness and the readings' fact sheet (`section-facts.ts`), which a person
- * must never read as a unit's description (decision 14.16).
+ * must never read as a unit's description.
  */
 const HARNESS_WORDS = [
   /\bspan\b/i,
@@ -1153,9 +1152,9 @@ const HARNESS_WORDS = [
   /\bstructure\b/i,
 ];
 
-// Reason: the desk leads a unit with its sections' facts, which a person reads as its description;
-// they must be code's plain sentence of what changed (a removal first), never the readings' fact
-// sheet, and nothing the publisher writes for the review may carry a harness word.
+// The desk leads a unit with its sections' facts, which a person reads as its description; they
+// must be code's plain sentence of what changed (a removal first), never the readings' fact sheet,
+// and nothing the publisher writes for the review may carry a harness word.
 test.skipIf(graph.skip)(
   "each section's facts are code's plain sentence of its own lines, a removal first, and no published text holds a harness word",
   async () => {
@@ -1238,11 +1237,11 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason (NEU-446): code once said a removed declaration "adds nothing in its place" from the
-// section's own lines, so a function moved to another file, or a component whose callers now render
-// something else, read as a loss. On a real range planting both shapes beside a dead-code deletion,
-// nothing published may claim an absence, and every removal must still be said, on its facts line
-// and in code's removal comment, which is what the batch card and digest lead with (decision 13.20).
+// A removed declaration whose replacement is elsewhere in the range (a function moved to another
+// file, a component whose callers render something else) is no loss. On a real range planting both
+// shapes beside a dead-code deletion, nothing published claims an absence (no text says it adds
+// nothing "in its place"), and every removal is still said, on its facts line and in code's removal
+// comment, which is what the batch card and digest lead with.
 test.skipIf(graph.skip)(
   "a moved function and a replaced component claim no absence, and every removed declaration, a dead one too, still shows its removal",
   async () => {
@@ -1293,9 +1292,9 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason: one hunk can sit in two sections and two units (a function's section takes rows from a
-// hunk that spans two declarations); a section's owned ranges must be its own rows, never the whole
-// hunk, or a line is owned twice and the units' counts double it.
+// One hunk can sit in two sections and two units (a function's section takes rows from a hunk that
+// spans two declarations); a section's owned ranges are its own rows, never the whole hunk, or a
+// line is owned twice and the units' counts double it.
 test.skipIf(graph.skip)(
   "a hunk over two declarations splits into two sections in two units, each owning only its own rows, every row of the hunk owned once",
   async () => {
@@ -1376,9 +1375,9 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// Reason: the probe keeps what it stores and writes; `settle` and `batches` store nothing, write no
-// row and give, for each batch, exactly what `collect` stores for it, and the run's gaps it finds
-// (a verified finding no batch holds is disclosed on the ending call, never dropped).
+// The probe keeps what it stores and writes; `settle` and `batches` store nothing, write no row and
+// give, for each batch, exactly what `collect` stores for it, and the run's gaps it finds (a
+// verified finding no batch holds is disclosed on the ending call, never dropped).
 test.skipIf(graph.skip)(
   "batches and settle write nothing and agree with what collect stores, its run gaps included; collect's decision is unchanged by them",
   async () => {

@@ -1,9 +1,9 @@
-// Why: replay runs over large trees get a longer lifetime while the owner's reviews keep 10 minutes.
-// The lifetime comes from a settings file, so a settings file without it must freeze exactly the
-// budgets it froze before (the owner's run keys stay put); one with it must reach the frozen run and
-// move its cut-off with it; a run with more time must never join a shorter run's key, yet reuse its
-// completed stages, the partition plan and so Investigate among them; and the attempt must stop at
-// its own run's lifetime, never past the job's bound.
+// Why: replay runs over large trees get a longer lifetime while the owner's reviews keep 10
+// minutes. The lifetime comes from a settings file, so a settings file without it must freeze
+// exactly the budgets it froze before (the owner's run keys stay put); one with it must reach the
+// frozen run and move its cut-off with it; a run with more time must never join a shorter run's
+// key, yet reuse its completed stages and the partition plan; and the attempt must stop at its own
+// run's lifetime, never past the job's bound.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,13 +36,7 @@ const range = {
 };
 
 const frozen = (review?: unknown) =>
-  defaultConfig(
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    reviewDeadline(settings(review)),
-  );
+  defaultConfig(undefined, undefined, reviewDeadline(settings(review)));
 
 test("without a deadline setting, the budgets are the 10-minute lifetime and its 9:10 cut-off", () => {
   expect(reviewDeadline(Option.none())).toBeUndefined();
@@ -142,8 +136,6 @@ test("the request freezes the deadline it is given into the logged configuration
         repository,
         range: "HEAD~1..HEAD",
         requester: { _tag: "Unresolved" },
-        search: {},
-        stack: undefined,
         deadline: Duration.minutes(20),
       });
       const [event] = yield* Log.history({
@@ -176,13 +168,7 @@ test("the request freezes the deadline it is given into the logged configuration
 
 // Why: internal deadline fixtures shorter than the publication reserve still need valid budgets.
 test("a short internal lifetime keeps a valid cut-off and its original handler deadline", () => {
-  const config = defaultConfig(
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    Duration.millis(15_050),
-  );
+  const config = defaultConfig(undefined, undefined, Duration.millis(15_050));
   expect(PipelineConfig.parse(config).budgets.cutoffMs).toBe(1);
   expect(Duration.toMillis(attemptStop(config))).toBe(10_050);
 });

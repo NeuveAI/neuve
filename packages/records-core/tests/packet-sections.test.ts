@@ -1,4 +1,4 @@
-// Why (10.109): the desk marks a unit's separate changes from the sections its assembled batch
+// Why: the desk marks a unit's separate changes from the sections its assembled batch
 // holds, read through the published packet. A unit with sections must carry them in order, and a
 // unit with none, or with a list the read schema refuses, must read as one change rather than drop
 // the unit or fail the packet; the batch's strict decode already discloses the malformed list.

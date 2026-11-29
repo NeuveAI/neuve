@@ -1,5 +1,5 @@
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
-// These cases reproduce the integration review's CPU lifetime and recovery failures.
+// These cases hold CPU grant lifetimes and recovery across host loss.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";

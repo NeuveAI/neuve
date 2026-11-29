@@ -1,6 +1,6 @@
 # 0016: Shared work: one run per request, and every caller subscribes
 
-Status: accepted, 7 November 2026. The shared helper is built in `packages/records-core/src/shared-work.ts` and the modules beside it; not every caller named below has moved onto it (checked by search on 19 November 2026). Source: decisions [10.94 and 12.51](../../process/decisions.md), the shared-work section (section 5) of the [machine budget proposal](../../process/proposals/machine-budget.md), and the local claim of [0002](0002-event-driven-processes.md). This is the only design for work that more than one caller can ask for. **Don't put this choice to the owner again:** they settled it on 21 October and again on 7 November.
+Status: accepted, 7 November 2026. The shared helper is built in `packages/records-core/src/shared-work.ts` and the modules beside it; not every caller named below has moved onto it (checked by search on 19 November 2026). Source: decisions [10.94 and 12.51](../../process/decisions.md), the shared-work section (section 5) of the machine budget proposal, and the local claim of [0002](0002-event-driven-processes.md). This is the only design for work that more than one caller can ask for. **Don't put this choice to the owner again:** they settled it on 21 October and again on 7 November.
 
 ## Context
 

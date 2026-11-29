@@ -1139,15 +1139,18 @@ test("finished Records packets supply counts by review lane, open human judgment
     events.push(
       RecordEvent.parse({
         id: mintUlid(),
-        kind: "assessment.recorded@1",
+        kind: "assessment.recorded@3",
         idempotencyKey: `assessment:${unitId}`,
         actor: request.actor,
         occurredAt: new Date().toISOString(),
         attribution: { cycleId: accepted.reference, unitIds: [unitId] },
         payload: {
           lane,
-          complexity: "high",
-          easeOfValidation: "hard",
+          quadrant: "high-hard",
+          complexity: { level: "high", factors: [] },
+          easeOfValidation: { level: "hard", requirements: [] },
+          movement: [],
+          gaps: [],
           rationale: "Fixture",
         },
       }),

@@ -1,11 +1,11 @@
-// Why: an installed neuve older than a store once paused capture silently: hooks kept spooling and
-// every worker they started refused the store, with nothing outside worker.log to say so. These tests
+// Why: an installed neuve older than a store can pause capture silently: hooks keep spooling and
+// every worker they start refuses the store, with nothing outside worker.log to say so. These tests
 // pin the guards across the processes involved, which no single unit shows: the worker refuses with
 // the versions and the fix and leaves a marker; `neuve jobs` prints it; a hook still spools, logs one
 // line and holds off a worker that would refuse, then retries; and `records migrate` from a checkout
 // warns and marks the store when it leaves the installed copy below the store's minimum writer, the
-// one refusal left since 12.24, and never installs. Scratch
-// repositories and a scratch HOME only.
+// only case in which a worker refuses, and never installs. Scratch repositories and a scratch HOME
+// only.
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import {
@@ -252,7 +252,7 @@ test("migrate from a checkout warns and marks the store when the installed copy 
   expect(check.stderr.toString()).not.toContain("install:cli");
 }, 60_000);
 
-// Why (8.19): a newer build that upgraded the store past this build's schema still admits it, and
+// Why: a newer build that upgraded the store past this build's schema still admits it, and
 // main's own install gives the same schema, so migrate must change nothing and say so, never
 // advising a reinstall. The gate's refusals name the build that would help, never this build's own.
 test("migrate leaves a store a newer build upgraded, and no refusal advises reinstalling this build", async () => {

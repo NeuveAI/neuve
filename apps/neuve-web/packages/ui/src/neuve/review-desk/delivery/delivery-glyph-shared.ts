@@ -1,5 +1,5 @@
 /**
- * What the two delivery glyphs share (round 7): the title's
+ * What the two delivery glyphs share: the title's
  * (delivery-title-dial.tsx) and the dock's (delivery-dock-dial.tsx). Their
  * dial's name, its popover layer, the tooltip that names the stop, and focus
  * moved to a glyph by script without opening that tooltip.
@@ -17,8 +17,8 @@ import { timeToReach } from "@workspace/ui/neuve/review-desk/delivery/delivery-c
 
 /**
  * The glyph's bars chain: each next bar starts when the one before it has
- * made SHARE.chainThreshold of its travel on SPRING.snappy (user-approved,
- * round 6), solved from the spring as the jig solves it.
+ * made SHARE.chainThreshold of its travel on SPRING.snappy, solved from the
+ * spring as the jig solves it.
  */
 export const BAR_CHAIN = timeToReach(SPRING.snappy, SHARE.chainThreshold)
 

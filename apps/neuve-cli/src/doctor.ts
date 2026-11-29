@@ -215,7 +215,7 @@ const checkWorker = async (repository: string): Promise<DoctorCheck> => {
     const legacy = await Effect.runPromise(
       Effect.result(Worker.hasLegacyWorkerClaim(location)),
     );
-    // A store a worker writes while doctor reads it can't say which worker holds it (NEU-149).
+    // A store a worker writes while doctor reads it can't say which worker holds it.
     if (legacy._tag === "Failure" && changedDuringRead(legacy.failure))
       return {
         check: "worker",

@@ -17,11 +17,11 @@ import { standingManifest, standingPacketId } from "./published-packets.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
- * The product metrics `neuve review stats` reads (proposal §3.8; 10.32, 10.55, 10.62, 10.63, 10.70),
- * aggregated from the projection tables only, so they are as rebuildable as the projections. These
- * are the one definition of the day-one counts that are facts of a cycle's events; the receipt carries
- * only what the run alone knows (unit counts at 10, 20 and 40 lines). Each aggregate is one grouped
- * query over a projection table, so the cost grows with the rows, never with their product.
+ * The product metrics `neuve review stats` reads, aggregated from the projection tables only, so
+ * they are as rebuildable as the projections. These are the one definition of the day-one counts
+ * that are facts of a cycle's events; the receipt carries only what the run alone knows (unit
+ * counts at 10, 20 and 40 lines). Each aggregate is one grouped query over a projection table, so
+ * the cost grows with the rows, never with their product.
  */
 
 export interface LaneCount {
@@ -40,12 +40,10 @@ export interface AgentDispositionCount {
   readonly verdict: string;
   readonly lane: string | null;
   readonly dispositions: number;
-  /** Version 2 requests for changes that name no comment they rest on (10.69, proposal §9.2). */
+  /** Requests for changes that name no comment they rest on. */
   readonly uncited: number;
-  /** Version 2 approvals that name no proof record (10.62). */
+  /** Approvals that name no proof record. */
   readonly withoutProof: number;
-  /** Version 1 dispositions, which cannot name comments or proof, so count as neither. */
-  readonly version1: number;
 }
 
 export interface BatchCost {
@@ -54,7 +52,7 @@ export interface BatchCost {
   readonly stages: number;
   readonly wallMs: number;
   readonly modelCalls: number;
-  /** Null when the route has no per-token price (10.85). */
+  /** Null when the route has no per-token price. */
   readonly costMicroUsd: number | null;
 }
 
@@ -66,7 +64,7 @@ export interface RunSummary {
   readonly wallMs: number;
   readonly queueWaitMs: number;
   readonly modelCalls: number;
-  /** Null when the route has no per-token price (10.85). */
+  /** Null when the route has no per-token price. */
   readonly costMicroUsd: number | null;
   /** The run's `stage.completed@1` and `gap.disclosed@1` events. */
   readonly stageCount: number;
@@ -84,8 +82,8 @@ export interface FindingCount {
 }
 
 /**
- * Proof records by kind and how many recorders made them (slice H4b), and the coverage levels of
- * the validation requirements in each unit's current assessment (11.1: solid only when the kinds
+ * Proof records by kind and how many recorders made them, and the coverage levels of
+ * the validation requirements in each unit's current assessment (solid only when the kinds
  * converge). A cycle's records are those recorded in it or for its base.
  */
 export interface ProofCounts {
@@ -108,7 +106,10 @@ export interface ReviewStats {
   readonly batchCosts: ReadonlyArray<BatchCost>;
   readonly runs: ReadonlyArray<RunSummary>;
   readonly findings: ReadonlyArray<FindingCount>;
-  /** 10.63's and 11.10's signs on findings about tests or proof, each counted apart. */
+  /**
+   * The signs on findings about tests or proof (forged evidence, test bloat, untested, stale
+   * proof), each counted apart.
+   */
   readonly signals: {
     readonly forged: number;
     readonly testBloat: number;
@@ -116,13 +117,13 @@ export interface ReviewStats {
     readonly staleProof: number;
   };
   /**
-   * Units assessed high complexity with a gap on ease of validation, in human-suggested (10.55).
+   * Units assessed high complexity with a gap on ease of validation, on the human-suggested lane.
    * For a unit assessed at version 4, its sections that are so, read from its judgements.
    */
   readonly highComplexityValidationGapHumanSuggested: number;
   /** Coverage includes the requirements of version 4 assessments' sections, from their judgements. */
   readonly proofs: ProofCounts;
-  /** Units by the unchanged-line gap their grouping used, and the agent's merges and splits (10.70). */
+  /** Units by the unchanged-line gap their grouping used, and the agent's merges and splits. */
   readonly grouping: {
     readonly byGapLines: ReadonlyArray<{
       readonly gapLines: number;
@@ -143,11 +144,11 @@ export interface ReviewStats {
   readonly undecided?: Readonly<Record<string, number>>;
   /**
    * The counted units' version 4 sections by what produced their judgement, read from the entries
-   * the stats already place for 10.55 and coverage: by the stored `origin.assess` and
-   * `origin.review` words, by the name of each code rule an entry rests on (a section counts once
-   * per rule it names), and the sections that carry another section's judgement as members of its
-   * pattern. An entry that names no origin is counted in neither origin tally. Absent when no
-   * placed entry holds an origin, a rule or a pattern it is a member of.
+   * the stats already place for `highComplexityValidationGapHumanSuggested` and coverage: by the
+   * stored `origin.assess` and `origin.review` words, by the name of each code rule an entry rests
+   * on (a section counts once per rule it names), and the sections that carry another section's
+   * judgement as members of its pattern. An entry that names no origin is counted in neither origin
+   * tally. Absent when no placed entry holds an origin, a rule or a pattern it is a member of.
    */
   readonly judgedBy?: {
     readonly assess: Readonly<Record<string, number>>;
@@ -158,8 +159,8 @@ export interface ReviewStats {
   /**
    * What these counts could not read or place, so they leave it out: version 2 packets' manifests
    * (their cycle then counts no gaps) and version 4 assessments' judgements (their sections count
-   * in neither 10.55 nor coverage), as when no blob store is at hand. Absent when everything read
-   * and every judgement was placed on a section of its unit.
+   * in neither `highComplexityValidationGapHumanSuggested` nor coverage), as when no blob store is
+   * at hand. Absent when everything read and every judgement was placed on a section of its unit.
    */
   readonly unread?: {
     readonly manifests: number;
@@ -325,10 +326,11 @@ const sectionKeysOf = (recordedEventId: string | null) =>
   });
 
 /**
- * The counted units' version 4 judgements, for 10.55 and coverage: sections assessed high
- * complexity with a gap on ease of validation whose applied lane is human-suggested, and their
- * requirements' coverage. Only entries placed on a section of the unit's blob count, as the packet
- * read builds checkpoints only from those; every entry left out is counted in `unread`.
+ * The counted units' version 4 judgements, for `highComplexityValidationGapHumanSuggested` and
+ * coverage: sections assessed high complexity with a gap on ease of validation whose applied lane
+ * is human-suggested, and their requirements' coverage. Only entries placed on a section of the
+ * unit's blob count, as the packet read builds checkpoints only from those; every entry left out is
+ * counted in `unread`.
  */
 const judgedCounts = (cycle: string | null, units: string | null) =>
   Effect.gen(function* () {
@@ -418,9 +420,10 @@ const RUNS_LISTED = 20;
 
 /**
  * Every metric over the whole store, or over one cycle's projections when `cycleId` is given. With
- * `units`, the unit-level metrics (lanes, dispositions, findings, 10.55, grouping, coverage) count
- * only those units: the harness passes its packet of record's units, so units a superseded packet
- * recorded stay in the log without being counted twice.
+ * `units`, the unit-level metrics (lanes, dispositions, findings,
+ * `highComplexityValidationGapHumanSuggested`, grouping, coverage) count only those units: the
+ * harness passes its packet of record's units, so units a superseded packet recorded stay in the
+ * log without being counted twice.
  */
 export const reviewStats = (
   filter: {
@@ -466,8 +469,7 @@ export const reviewStats = (
       yield* sql<AgentDispositionCount>`SELECT d.verdict, u.lane,
         count(*) AS dispositions,
         coalesce(sum(d.verdict = 'request-changes' AND d.rests_on_count = 0), 0) AS uncited,
-        coalesce(sum(d.verdict = 'approve' AND d.proof_count = 0), 0) AS without_proof,
-        coalesce(sum(d.rests_on_count IS NULL), 0) AS version1
+        coalesce(sum(d.verdict = 'approve' AND d.proof_count = 0), 0) AS without_proof
       FROM ${sql.literal(dispositionRows)} d
       JOIN projection_actors a ON a.actor_id = d.actor_id AND a.actor_kind = 'agent'
       LEFT JOIN projection_units u ON u.unit_id = d.unit_id
@@ -603,14 +605,14 @@ const proofCounts = (cycle: string | null, units: string | null = null) =>
     const [recorders] = yield* sql<{
       recorders: number;
     }>`SELECT count(DISTINCT p.actor_id) AS recorders FROM projection_proofs p WHERE ${ofCycle}`;
-    // Read from each unit's current assessment event (versions 2 and 3), one per unit; version 4's
+    // Read from each unit's current assessment event (version 3), one per unit; version 4's
     // requirements are in its judgements, which `judgedCounts` reads.
     const coverage = yield* sql<{
       coverage: string;
       requirements: number;
     }>`SELECT json_extract(r.value, '$.coverage') AS coverage, count(*) AS requirements
       FROM projection_units u JOIN events e ON e.id = u.assessment_event_id
-        AND e.kind IN ('assessment.recorded@2', 'assessment.recorded@3'),
+        AND e.kind = 'assessment.recorded@3',
         json_each(e.envelope, '$.payload.easeOfValidation.requirements') r
       WHERE (${cycle} IS NULL OR u.cycle_id = ${cycle})
         AND (${units} IS NULL OR u.unit_id IN (SELECT value FROM json_each(${units ?? "[]"})))
@@ -623,9 +625,9 @@ const proofCounts = (cycle: string | null, units: string | null = null) =>
   });
 
 /**
- * A range's proof records counted by kind and by currency (11.10): for a unit owning `ownedPaths`,
- * or, before units exist (H7), for the whole range taken as one unit, owning every path it changes,
- * where a record is current only if nothing the range changes changed after its commit.
+ * A range's proof records counted by kind and by currency: for a unit owning `ownedPaths`, or,
+ * before units exist, for the whole range taken as one unit, owning every path it changes, where a
+ * record is current only if nothing the range changes changed after its commit.
  */
 export const rangeProofStats = (options: {
   readonly repository: string;
@@ -689,7 +691,7 @@ export const runRecordCounts = (runId: string) =>
  * started it. Every request appends a `review.requested@1`, including one that joins a running job or
  * finds the range already reviewed, so a request counts as a run only when it enqueued the run's job
  * (`jobs.event_id`) or has a receipt (whose job may be gone). A run a newer build queued under its own
- * job kind (`review.run@2`) is left to it until its receipt exists (8.19). Read through the kind index,
+ * job kind (`review.run@2`) is left to it until its receipt exists. Read through the kind index,
  * newest first.
  */
 export const latestRun = (range?: {

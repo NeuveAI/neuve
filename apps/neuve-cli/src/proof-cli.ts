@@ -22,7 +22,7 @@ export const PROOF_HELP = `Usage:
     (--file <path> | --text <text> | --stdin) [--revision <commit>] [--scope-item <id>]
     [--media-type <type>] [--path <owned path>]... [--session <harness>:<session id>[/<subagent id>]]
     [--json] [--repo <path>]
-              Record observed proof for the range you are working on (11.3). Kinds:
+              Record observed proof for the range you are working on. Kinds:
               static-analysis (a declared analyser's output, such as the type checker),
               test-run, telemetry, log, screenshot, video. --revision is the commit the
               artefact observed (default: the range's head; it must be in the head's history).
@@ -36,11 +36,11 @@ export const PROOF_HELP = `Usage:
   neuve proof list <base>..<head> [--path <owned path>]... [--json] [--repo <path>]
               List the range's proof records with kind, revision, recorder, requirement, claim
               and artefact. With --path, each record's currency for a unit owning those paths:
-              current only if none of them changed after its commit (11.10); stale otherwise.
+              current only if none of them changed after its commit; stale otherwise.
   neuve proof reader <base>..<head> [--id <proof id>] [--page <n>] [--path <owned path>]...
     [--repo <path>]
-              Print what the harness's proofs pager (or, with --id, its proof reader) returns
-              to Assemble and Dispose, within the tool-result cap.
+              Print what the harness's proofs pager (or, with --id, its proof reader) returns,
+              within the tool-result cap.
   neuve proof stats <base>..<head> [--path <owned path>]... [--json] [--repo <path>]
               Count the range's records by kind and currency, for a unit owning --path or, until
               units exist, for the whole range; and the store's proof counts from review stats.`;
@@ -237,7 +237,7 @@ const statsCommand = async (args: ReadonlyArray<string>) => {
           range,
           ownedPaths: values.path,
         });
-        // Coverage over every cycle's packet of record only (H8), as `neuve review stats` counts.
+        // Coverage over every cycle's packet of record only, as `neuve review stats` counts.
         const store = yield* ReviewStats.reviewStats({
           units: yield* PublishedPackets.recordUnits(),
         });

@@ -1,75 +1,43 @@
-import type {
-  ReviewCommentAnchor,
-  SubmittedBranchReview,
-} from "@neuve/records-schema";
+import type { OwnedRange } from "@neuve/records-schema";
 
 /**
- * Whether an anchor's lines are exactly the canonical lines of one of the
- * unit's owned text hunks in the displayed file, in submission order.
+ * The path under which lines of one side of a changed file are owned and anchored: a renamed
+ * file's removed lines keep its old path. An added or deleted file has one path for both sides.
  */
-export function matchesOwnedSourceAnchor(
-  anchor: ReviewCommentAnchor,
-  unit: { readonly hunkIds: readonly string[] },
-  submission: SubmittedBranchReview,
-): boolean {
-  // The displayed file contains this unit's owned hunks, in pinned submission order.
-  const hunks = submission.hunks.filter(
-    (hunk) =>
-      unit.hunkIds.includes(hunk.hunkId) &&
-      hunk.path === anchor.filePath &&
-      hunk.kind === "text",
+export const pathOfSide = (
+  file: { readonly oldPath: string | null; readonly newPath: string | null },
+  side: "old" | "new",
+) =>
+  (side === "old"
+    ? (file.oldPath ?? file.newPath)
+    : (file.newPath ?? file.oldPath)) ?? "";
+
+/**
+ * A text file's lines by number, without their line endings (LF or CRLF); a final ending leaves a
+ * last empty line. A line's text is the same wherever owned or anchored lines are read.
+ */
+export const textLines = (text: string) => text.split(/\r?\n/);
+
+/**
+ * Whether anchored lines are inside a unit's owned ranges: within one range of the same path and
+ * side. A whole non-text file accepts any lines of its path and side. Lines that end before they
+ * start are inside nothing.
+ */
+export const anchorWithinOwned = (
+  ranges: ReadonlyArray<OwnedRange>,
+  anchor: {
+    readonly path: string;
+    readonly side: string;
+    readonly startLine: number;
+    readonly endLine: number;
+  },
+) =>
+  anchor.endLine >= anchor.startLine &&
+  ranges.some(
+    (range) =>
+      range.path === anchor.path &&
+      range.side === anchor.side &&
+      (range.kind === "whole-nontext" ||
+        (anchor.startLine >= range.startLine &&
+          anchor.endLine <= range.endLine)),
   );
-  const hunk = hunks[anchor.hunk.index];
-  if (!hunk) return false;
-  const [header, ...lines] = hunk.text.split("\n");
-  if (header !== anchor.hunk.header) return false;
-  const coordinates = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(
-    header ?? "",
-  );
-  if (!coordinates) return false;
-  let oldLine = Number(coordinates[1]);
-  let newLine = Number(coordinates[2]);
-  const canonical: ReviewCommentAnchor["lines"][number][] = [];
-  for (const line of lines) {
-    if (line.startsWith("-"))
-      canonical.push({
-        side: "deletions",
-        lineNumber: oldLine++,
-        text: line.slice(1),
-      });
-    else if (line.startsWith("+"))
-      canonical.push({
-        side: "additions",
-        lineNumber: newLine++,
-        text: line.slice(1),
-      });
-    else if (line.startsWith(" ")) {
-      canonical.push(
-        { side: "deletions", lineNumber: oldLine++, text: line.slice(1) },
-        { side: "additions", lineNumber: newLine++, text: line.slice(1) },
-      );
-    }
-  }
-  let position = -1;
-  for (const selected of anchor.lines) {
-    const next = canonical.findIndex(
-      (line, index) =>
-        index > position &&
-        line.side === selected.side &&
-        line.lineNumber === selected.lineNumber &&
-        line.text === selected.text,
-    );
-    if (next < 0) return false;
-    position = next;
-  }
-  const first = anchor.lines[0];
-  const last = anchor.lines.at(-1);
-  return (
-    first !== undefined &&
-    last !== undefined &&
-    anchor.range.start === first.lineNumber &&
-    anchor.range.side === first.side &&
-    anchor.range.end === last.lineNumber &&
-    (anchor.range.endSide ?? anchor.range.side) === last.side
-  );
-}

@@ -25,7 +25,7 @@ import {
 } from "./publish-sections-fixtures.ts";
 
 /**
- * What the readers' settler hands the publisher for its briefing: each owned range's hunk ID
+ * What the readings hand the publisher for its briefing: each owned range's hunk ID
  * (`SettledSection.rangeHunks`), so a hunk links to its own lines, and a unit's lead
  * (`SettledUnit.briefed`), written as the unit's Briefed stop.
  */
@@ -83,11 +83,10 @@ const published = () =>
     return read;
   });
 
-// Why: a section of several hunks kept its lines without their hunk IDs, so none of its hunks
-// could be placed, and code's Facts cite only a section's first six hunks, so a seventh named
-// nothing. With each range's hunk ID in the blob, a hunk resolves to exactly its own lines,
-// wherever it is cited. The boundary is the publisher to Records' packet read on a fresh store,
-// and the text `review show` prints from it.
+// A section of several hunks keeps each range's hunk ID in the blob, so each hunk resolves to
+// exactly its own lines wherever it is cited, even a seventh, which code's Facts (citing only a
+// section's first six hunks) never name. The boundary is the publisher to Records' packet read on a
+// fresh store, and the text `review show` prints from it.
 test("a hunk of a section of several, and its seventh hunk, resolve to their own lines", async () => {
   const store = scratch({ cycleId: CYCLE });
   const { a, c } = threeBatches();
@@ -133,7 +132,7 @@ test("a hunk of a section of several, and its seventh hunk, resolve to their own
     ),
   );
   const unitA = read.batches[0]!.units.find((unit) => unit.local === agentic)!;
-  // Without range hunks, both stayed `not-published`: a1 holds two hunks.
+  // Without range hunks, both would be `not-published`: a1 holds two hunks.
   expect(outcome(unitA.citations)).toEqual({
     [h1]: linesOf("src/a.ts", 3, 5),
     [h4]: linesOf("src/a.ts", 7),
@@ -152,7 +151,7 @@ test("a hunk of a section of several, and its seventh hunk, resolve to their own
   expect(citedC[seven[0]!]).toEqual(
     linesOf("src/c.ts", ...rangesOf(seven[0]!)),
   );
-  // The seventh, which code's Facts never cite: before, `unknown`.
+  // The seventh, which code's Facts never cite.
   expect(citedC[seven[6]!]).toEqual(
     linesOf("src/c.ts", ...rangesOf(seven[6]!)),
   );
@@ -165,11 +164,11 @@ test("a hunk of a section of several, and its seventh hunk, resolve to their own
   expect(read.undecoded).toEqual([]);
 });
 
-// Why: a hunk held by a section that names its ranges' hunks and by one that names none takes
-// the second's lines by today's rule (all of them, when its Facts cite that hunk alone), so the
-// link covers every line the packet knows for it. When that section's Facts cite several hunks,
-// its lines for this hunk are unknown, and a link to part of the hunk would mislead: it stays
-// unresolved.
+// A hunk held by a section that names its ranges' hunks and by one that names none takes the
+// second's lines by the rule for a section that names none (all of them, when its Facts cite that
+// hunk alone), so the link covers every line the packet knows for it. When that section's Facts
+// cite several hunks, its lines for this hunk are unknown, and a link to part of the hunk would
+// mislead: it stays unresolved.
 test("a hunk split between a section naming its ranges' hunks and one naming none", async () => {
   const { a } = threeBatches();
   const [a1, a2] = a.sections as [SettledSection, SettledSection];
@@ -278,10 +277,11 @@ test("range hunks of the wrong length, or not a hunk's ID, refuse their batch al
   }
 });
 
-// Why: the readers' settler writes the unit's lead; it is published as the unit's Briefed stop,
-// whose links resolve as every stop's do. A unit without one is written as before, record for
-// record. A lead over 600 code points (not UTF-16 units), or empty once trimmed, refuses its batch.
-test("a unit's lead is its Briefed stop; a unit without one is written as before", async () => {
+// The readings write the unit's lead; it is published as the unit's Briefed stop, whose links
+// resolve as every stop's do. Apart from the lead's own record, the manifest and the packet, a unit
+// with a lead writes the same records as one without. A lead over 600 code points (not UTF-16
+// units), or empty once trimmed, refuses its batch.
+test("a unit's lead is its Briefed stop; apart from the lead, the manifest and the packet, a unit with one writes the same records as one without", async () => {
   const { a, b } = threeBatches();
   const lead = `Retries [stop at two](${h1}).`;
   const run = async (withLead: boolean) => {
@@ -364,8 +364,8 @@ test("a lead over 600 code points, or empty, refuses its batch alone", async () 
 });
 
 /**
- * `UnitSectionsRead` as the installed build (`e0ebb64d`, whose records schema `6c10cb3b` keeps
- * unchanged) declares it, copied whole, so the test reads a new blob as that build does.
+ * `UnitSectionsRead` as the installed build e0ebb64d declares it, copied whole, so the test reads a
+ * new blob as that build does.
  */
 const OwnedRangeReadE0 = z.discriminatedUnion("kind", [
   z.looseObject({
@@ -404,7 +404,7 @@ const UnitSectionsReadE0 = z.looseObject({
     .min(1),
 });
 
-// Why: the installed build reads every blob this one writes. A blob with range hunks must decode
+// The installed build e0ebb64d reads every blob this one writes. A blob with range hunks decodes
 // with its schema, ranges and all, or that build's desk would show the unit with no lines.
 test("a blob with range hunks decodes with the installed build's schema", async () => {
   const store = scratch({ cycleId: CYCLE });

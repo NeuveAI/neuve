@@ -1,7 +1,6 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: the owner ruled on 12 November that finders read many ranges in one call, past 10.18's
-// 3,000-token page. That opens three ways to manufacture or lose evidence, which these tests hold at
-// the lookup's boundary, without a model:
+// `read_many` reads many ranges in one call, past the 3,000-token page, and these tests hold its
+// boundary without a model:
 // - entries must answer in the order asked, each for itself, so one bad path cannot hide the rest;
 // - head lines read through it must be citable exactly as `read`'s are, and old-side lines must not
 //   become citable, or a finding could cite lines no one read or anchor where the rule forbids;
@@ -25,7 +24,7 @@ import {
 import { TOOL_RESULT_BYTES } from "../src/budget.ts";
 import { readingBudget } from "../src/readings/tool-budget.ts";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import {
   READ_MANY_CAP,
   TOOL_RESULT_CAP,
@@ -33,7 +32,6 @@ import {
   nearCap,
   wireSchema,
 } from "../src/toolkit.ts";
-import { hunk } from "./find-fixture.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "harness-read-many-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -161,7 +159,7 @@ const withLookups = <A>(
   const location = storeLocationIn(join(directory, name));
   return Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -184,7 +182,6 @@ const withLookups = <A>(
         snapshot: undefined,
         records,
         handles: new L.HandleRegistry(),
-        searchFrequency: new Map(),
       };
       return yield* body(ctx);
     }).pipe(Effect.provide(storeLayer(location))),
@@ -336,9 +333,7 @@ test("a file's diff and hunks by ID show deleted lines under each hunk's ID and 
   expect(text.indexOf("[2] hunk of src/a.ts")).toBeGreaterThan(
     text.indexOf("[1] diff of src/a.ts"),
   );
-  expect(text).toContain(
-    "[3] No changed hunks for src/b.ts in this range. hunks lists the changed files.",
-  );
+  expect(text).toContain("[3] No changed hunks for src/b.ts in this range.");
   expect(text).toContain("[4] Give one of:");
 }, 120_000);
 
@@ -389,16 +384,9 @@ test("read_many declares a larger cap and the other lookups default to 3,000 tok
       others: [
         L.readTool(ctx),
         L.hunkTool(ctx),
-        L.hunksTool(ctx),
-        L.commitTool(ctx),
-        L.logTool(ctx),
-        L.scopeSectionTool(ctx),
-        L.searchTool(ctx),
         L.usesTool(ctx),
         L.defsTool(ctx),
         L.outlineTool(ctx),
-        L.symbolAtTool(ctx),
-        L.treeTool(ctx),
       ].map((tool) => [tool.name, tool.resultCap]),
       readMany: L.readManyTool(ctx),
     })),
@@ -517,7 +505,7 @@ const drain = (
     throw new Error("the continuation did not finish");
   });
 
-test("a stop inside a diff entry or inside a hunk names one entry for the rest; fed back until done, the whole request reads exactly as uncapped, and only shown head lines are recorded", async () => {
+test("a stop inside a diff entry or inside a hunk names one entry for the rest; fed back until done, the whole request reads exactly as uncapped", async () => {
   const result = await withLookups("continuation", (ctx) =>
     Effect.gen(function* () {
       const wideHunks = [...ctx.hunks.values()].filter(
@@ -534,11 +522,6 @@ test("a stop inside a diff entry or inside a hunk names one entry for the rest; 
         readonly prefix: number;
         readonly shown: Array<string>;
         readonly asked: Array<Array<Entry>>;
-        readonly reads: Array<{
-          path: string;
-          startLine: number;
-          endLine: number;
-        }>;
       }> = [];
       // The cap alone stops it; a line range first, of four lengths, moves where the stops fall.
       const expected: Array<Array<string>> = [];
@@ -554,7 +537,7 @@ test("a stop inside a diff entry or inside a hunk names one entry for the rest; 
           remaining: noBudget,
         });
         const drained = yield* drain(tool, asked);
-        runs.push({ prefix, ...drained, reads: [] });
+        runs.push({ prefix, ...drained });
       }
       return {
         expected,
@@ -569,7 +552,7 @@ test("a stop inside a diff entry or inside a hunk names one entry for the rest; 
       };
     }),
   );
-  // The request is the reviewer's case: a 51-hunk diff, and hunks of several pages.
+  // A 51-hunk diff, and hunks of several pages.
   expect(result.hunks.many).toBe(51);
   for (const pages of result.hunks.widePages) expect(pages).toBeGreaterThan(1);
   // 900 lines of big.ts, 10 of b.ts, and every hunk page besides.
@@ -585,23 +568,6 @@ test("a stop inside a diff entry or inside a hunk names one entry for the rest; 
     });
     // Nothing repeated, nothing skipped, in order.
     expect(run.shown).toEqual(result.expected[at]!);
-    // Recorded head reads are exactly the head lines shown.
-    const recorded = new Set(
-      run.reads.flatMap((r) =>
-        Array.from(
-          { length: r.endLine - r.startLine + 1 },
-          (_, i) => `${r.path}:${r.startLine + i}`,
-        ),
-      ),
-    );
-    const shownHead = new Set(
-      run.shown
-        .filter((unit) => /^F \S+@head \d+: /.test(unit))
-        .map((unit) => {
-          const [, at, n] = /^F (\S+)@head (\d+): /.exec(unit)!;
-          return `${at}:${n}`;
-        }),
-    );
   }
 }, 240_000);
 
@@ -885,14 +851,3 @@ export const wiringIsTyped = (ctx: L.LookupContext) => [
   L.readManyTool(ctx, { remaining: noBudget }),
   L.readManyTool(ctx),
 ];
-
-// Why (NEU-148): finders are offered read_many beside read, wired through their own recording read
-// and reading budget (find-steps.ts). Lines a finder may cite as read must be exactly the head lines
-// a call showed it: in a call of several entries, in one its cap stopped and in one the budget
-// stopped; never base lines, never a diff's or a hunk's, and the budget counts each result once.
-
-// Why: a handle's ID hashes the blob, path and lines, not the revision, so a file unchanged between
-// base and head has one handle per range, holding the revision of its first read. The head read of
-// such a range must still record what it showed (the prompt asks for both revisions where a deletion
-// matters), whichever revision was read first, through read and through read_many alike, and a base
-// read must add nothing.

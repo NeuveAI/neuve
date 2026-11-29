@@ -10,7 +10,7 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 import { Computations, canonicalJson, sha256Hex } from "@neuve/records-core";
-import { Cause, Effect, Option } from "effect";
+import { Effect } from "effect";
 import { z } from "zod";
 import { cpuWork } from "../budget/cpu.ts";
 import type { ReadingsConfig } from "../config.ts";
@@ -25,12 +25,6 @@ import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
 import type { NamedProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
-import {
-  RULE_SKIPS_RECIPE,
-  ruleDecisionsOf,
-  storedSectionRules,
-} from "../section-rules.ts";
-import { isRelationsGap, storedRelations } from "../relations.ts";
 import {
   BLOB_STRUCTURE_RECIPE,
   SECTIONS_RECIPE,
@@ -134,7 +128,7 @@ import {
 import { repositoryOwner } from "../budget/owner.ts";
 
 /**
- * The readings' port on the review task (NEU-148, the probe): `create` plans the readings and
+ * The readings' port on the review task (the probe): `create` plans the readings and
  * creates every reading task in the review task's own commit; `collect` decides every planned
  * section from what the readings stored, stores the result, and writes run-log rows that hold
  * counts, keys and code's words only, never model text. Nothing it returns changes a published
@@ -293,29 +287,14 @@ export const planSpec = (input: {
   readonly bounds: ReadingsConfig["bounds"];
   /** The outline source the stored structures are read with. */
   readonly source: OutlineSource["key"];
-  /** Effort by risk: the groups are packed per class, so the plan keys apart; absent, as before. */
-  readonly effort?: "by-risk" | undefined;
   /**
-   * Rule skips (`ReadingsConfig.ruleSkips`): the key of the rules computation the plan's decided
-   * sections come from, the one its judgements are stored under (`rulesRunKey`: a retryable
-   * outcome's own key, naming each blob that went without, else the stable key). Absent, the key
-   * is exactly as before.
+   * Effort by risk: the groups are packed per class, so the plan keys apart; absent, the groups
+   * are not packed by class and the key holds no effort.
    */
-  readonly rules?: string | undefined;
+  readonly effort?: "by-risk" | undefined;
   readonly mapKey: string;
 }): Computations.ComputationSpec => ({
   op: PLAN_OP,
-  // 2: each section keeps its identity whole, its title and its code facts.
-  // 3: no Map: the excluded files come from the manifest, and reading groups follow directories,
-  // not Map groups, so the same manifest gives another plan.
-  // 4: each section says whether its span lost a symbol (`symbolRemoved`).
-  // 5: and where its removed rows are at the head (`removedAttributed`, `removedHeads`).
-  // 6: a removed row no symbol takes in is not attributed (the same fields, other values).
-  // 7: a section that removes rows may carry its pairing rows (`paired`), read from the blobs at
-  // the commit (`pairPlan`).
-  // 8: a submodule pointer section is in a reading group of its own (`isGitlink`), so the same
-  // manifest gives another plan. Code only: the readings' recipe is not bumped again for it.
-  // 9: reading groups are packed within Map's batches.
   opVersion: 9,
   inputs: {
     manifest: `computation:${input.manifestKey}`,
@@ -328,12 +307,6 @@ export const planSpec = (input: {
     map: `computation:${input.mapKey}`,
     bounds: { ...input.bounds },
     ...(input.effort === undefined ? {} : { effort: input.effort }),
-    ...(input.rules === undefined
-      ? {}
-      : {
-          rules: `computation:${input.rules}`,
-          ruleSkips: RULE_SKIPS_RECIPE,
-        }),
   },
 });
 
@@ -366,15 +339,6 @@ export const planOfManifest = (input: {
  * once, so every step of every group, a claim check included, renders the same rows. A blob the
  * read leaves out gives its sections none; a read that fails fails the plan, as a structure read
  * does, so no plan is ever stored with fewer rows than its blobs give.
- *
- * With rule skips on (`ReadingsConfig.ruleSkips`), the stored rule judgements are computed first,
- * with tokens and with the relations the store holds for both the head and the merge base
- * (`storedRelations`, which never starts a read or waits; with either side not stored, none, so an
- * imports-only section that adds an import is not evaluated and keeps its reading), and the
- * sections they decide (`ruleDecisionsOf`) are planned unread, keyed on the rules computation that
- * ran (`rulesRunKey`). When the rules fail, the plan is the one with the setting off, under its
- * key: nothing is decided and everything is read, and the run log says so once, with the
- * failure's tag only (`readings.rules`). Off, nothing of that is read and the plan is as before.
  */
 export const storePlan = (
   ctx: Ctx,
@@ -395,53 +359,10 @@ export const storePlan = (
   Effect.gen(function* () {
     // One outline source for the plan's key and the structures it is built from.
     const source = captureOutlineSource();
-    const rules =
-      ctx.config.readings?.ruleSkips === true
-        ? yield* Effect.gen(function* () {
-            const { range, hunks } = input.manifest;
-            const sides = yield* storedRelations({
-              base: range.mergeBase,
-              head: range.headOid,
-              source,
-            });
-            const stored = yield* storedSectionRules(
-              ctx.repository,
-              range.headOid,
-              hunks,
-              source,
-              {
-                tokens: true,
-                ...(isRelationsGap(sides.base) || isRelationsGap(sides.head)
-                  ? {}
-                  : {
-                      relations: {
-                        ...sides,
-                        outcomes: { base: "stored", head: "stored" },
-                      },
-                    }),
-              },
-            );
-            return {
-              key: stored.rulesRunKey,
-              decided: ruleDecisionsOf(stored.rules),
-            };
-          }).pipe(
-            // A skip only saves work: a rules failure leaves every section read.
-            Effect.catchCause((cause) =>
-              Cause.hasInterrupts(cause)
-                ? Effect.failCause(cause)
-                : Effect.sync(() => {
-                    rulesFailed(ctx, cause);
-                    return undefined;
-                  }),
-            ),
-          )
-        : undefined;
     const spec = planSpec({
       ...input,
       mapKey: input.map.key,
       source: source.key,
-      ...(rules === undefined ? {} : { rules: rules.key }),
     });
     const store = yield* Computations.ComputationStore;
     const result = yield* store.run(
@@ -457,7 +378,6 @@ export const storePlan = (
               bounds: input.bounds,
               excluded: buildMapManifest(input.manifest).excluded,
               ...(input.effort === undefined ? {} : { split: input.effort }),
-              ...(rules === undefined ? {} : { decided: rules.decided }),
               batches: input.map.groups.map(
                 (group) => new Set(group.files.map((file) => file.path)),
               ),
@@ -539,26 +459,6 @@ export const storeDroppedPlan = (
     return result.computation.key;
   }).pipe((effect) => withRecords(ctx, effect));
 
-/**
- * The run log's one line for rule judgements that failed with rule skips on, naming the failure's
- * tag only (a `_tag`, else `Error`; `Defect` for a defect), never its text. Written once per run.
- */
-const rulesFailed = (ctx: Ctx, cause: Cause.Cause<unknown>) => {
-  const error = Cause.findErrorOption(cause);
-  const failure = Option.isNone(error) ? undefined : error.value;
-  const tag = Option.isNone(error)
-    ? "Defect"
-    : typeof failure === "object" && failure !== null && "_tag" in failure
-      ? String(failure._tag)
-      : "Error";
-  try {
-    if (!ctx.log.read().some((row) => row.type === "readings.rules"))
-      ctx.log.write({ type: "readings.rules", failed: true, tag });
-  } catch {
-    // The run log itself failed: the plan is still made, with every section read.
-  }
-};
-
 /** What `prepare` hands `create`: the plan's key and the tasks to create, or why there are none. */
 const Prepared = z.strictObject({
   plan: z.string().nullable(),
@@ -583,7 +483,7 @@ const Prepared = z.strictObject({
     }),
   ),
   /**
-   * One briefing task per reading group (round 27), each given every group's Assess task when
+   * One briefing task per reading group, each given every group's Assess task when
    * `create` makes them in the same commit. Absent from a value a build before it prepared.
    */
   briefings: z
@@ -615,7 +515,7 @@ export const byRank = (plan: ReadingPlan) =>
 
 /**
  * Scope and tests' fields of one `reading.call` row, only with it on and only for a read or re-read
- * that stored an answer (never a claim check); none otherwise, so the row is as before. Counts and
+ * that stored an answer (never a claim check); none otherwise. Counts and
  * identity keys only, never a path, symbol or text: an Assess reading's requirements where it showed
  * a test row (`testedByCounts`: null where it showed none); a Lane review reading's sections not
  * asked for, as a count and as their identity keys in the reading's order (`notAskedKeys`, the keys
@@ -688,7 +588,7 @@ export const readingTaskInputs = (
   );
 
 /**
- * The briefing tasks `prepare` lists for a plan (round 27): one per reading group, by rank, each at
+ * The briefing tasks `prepare` lists for a plan: one per reading group, by rank, each at
  * the effort its calls run at (`readingStepEffort`, kind `brief`) and the Frame and Map keys.
  * `create` adds every group's Assess task.
  */
@@ -722,7 +622,7 @@ export const briefingTaskInputs = (
   });
 
 /**
- * What a review's briefing tasks stored (round 27), from their outcomes by task name: each read
+ * What a review's briefing tasks stored, from their outcomes by task name: each read
  * section's Briefed and Explained and each batch's digest, the stored calls' keys, one
  * `briefing.call` row per call (counts, keys and labels only) and the calls' stage records. Where a
  * group's briefing never stored a call, its sections and the digest it owns read as cut (the task
@@ -850,7 +750,7 @@ export const settledBriefingsOf = async (input: {
             explained: answer?.explained ?? null,
           });
         }
-        // Each marked file's lead (round 27b), with the sections it speaks for.
+        // Each marked file's lead, with the sections it speaks for.
         for (const lead of stored?.answer.leads ?? [])
           leads.set(lead.path, {
             sections: [...lead.sections],
@@ -1060,7 +960,10 @@ const StoredSettled = z.looseObject({
   ),
 });
 
-/** What the publisher is to be handed for a run: its settled batches, the review's totals and the run's gaps. */
+/**
+ * What the publisher is handed for a run: its settled batches, the review's totals and the run's
+ * gaps.
+ */
 export interface SettledForRun {
   readonly batches: ReadonlyArray<SettledBatch>;
   readonly totals: { readonly batches: number; readonly sections: number };
@@ -1131,7 +1034,7 @@ export const readingsPort = (
   services: StageServices,
   task: ReadingTask,
   config: ReadingsConfig,
-  /** The briefing task (round 27); without it no briefing is made, and code writes as before. */
+  /** The briefing task; without it no briefing is made, and code writes Briefed and the digest. */
   briefing?: BriefingTask,
 ): ReadingsPort => {
   const { ctx } = services;
@@ -1300,7 +1203,7 @@ export const readingsPort = (
         doc.tasks[name] = id;
         created.push({ name, task: id as TaskId<unknown> });
       }
-      // Each group's briefing, given every group's Assess task made above (round 27).
+      // Each group's briefing, given every group's Assess task made above.
       if (briefing !== undefined) {
         const assess = Object.fromEntries(
           prepared.tasks
@@ -1546,12 +1449,11 @@ export const readingsPort = (
         readonly reach: Omit<SectionReach, "key"> | null;
       }
     >();
-    /** The sections shown whole: none while the hold stands (below), so no gap is lifted. */
-    const shownWhole = new Set<string>();
     /**
-     * Each read section whose relations gap has other words than today's (`relationsGapCause`):
-     * its group's readings waited on the head gate, which ended before the head's relations were
-     * stored. Every other section's gap reads as before.
+     * Each read section whose relations gap has other words than "not available"
+     * (`relationsGapCause`): the head's relations were read and the section's own state names the
+     * cause, or its group's readings waited on the head gate, which ended before the head's
+     * relations were stored. Every other section's gap reads "not available".
      */
     const relationsGaps = new Map<string, RelationsGapCause>();
     /** Each group's decision by how its head gate had ended; `none` where it waited on none. */
@@ -1574,7 +1476,7 @@ export const readingsPort = (
      * caller rows by what their line shows, and its test rows. Closed labels and counts only.
      */
     const shownRows = { call: 0, reference: 0, caller: 0, tests: 0 };
-    /** Each group's decision, for the same-batch references by code (round 27b). */
+    /** Each group's decision, for the same-batch references by code. */
     const groupEvidence: Array<GroupEvidence> = [];
     for (const group of plan.groups) {
       const keys = {
@@ -1616,13 +1518,10 @@ export const readingsPort = (
           agreed &&
           callerRows.length > 0 &&
           callerRows.every(rowLifts);
-        // The hold (NEU-148 round 22): such a section is recorded as `partial`, as before the lift,
-        // so code's relations gap stays and the lift never lowers a lane; its gap says the callers
-        // were read (`held`). The readings still see the caller rows: the evidence and the reading's
-        // text are as they were. Gates' decisive check on `78a3d147` decided it (the table
-        // `gates/runs/hold-score-decisive-78a3.json`): as built, plant 203 was lowered to an agent's
-        // approval and lost; held, none was lowered and none lost. The lowering returns with the
-        // readings-quality work, with plant 203 and plants 112, 116, 117 and 133 as its cases. No
+        // The hold: such a section is recorded as `partial`, so code's relations gap stays and the
+        // lift never lowers a lane; its gap says the callers were read (`held`). The readings still
+        // see the caller rows: the evidence and the reading's text are unchanged. A lift that
+        // lowered a lane could hand a defect to an agent's approval, so the lift lowers none. No
         // switch and no setting.
         const relations =
           entry.relations === "shown" ? "partial" : entry.relations;
@@ -1790,11 +1689,11 @@ export const readingsPort = (
         }
         for (const entry of result.notJudged)
           set(entry.section, { judged: false, cause: entry.cause });
-        // Each claim is checked once, however many sections it sits on (one check per claim key,
-        // record 0016). Its outcome goes to every section of the group whose final Lane review
-        // judgement holds a defect comment with that key: read from the judgement each section
-        // ends with, so a resumed run, and a re-read that drops or adds the comment, leave each
-        // section exactly the claims its judgement holds.
+        // Each claim is checked once, however many sections it sits on (one check per claim key).
+        // Its outcome goes to every section of the group whose final Lane review judgement holds a
+        // defect comment with that key: read from the judgement each section ends with, so a
+        // resumed run, and a re-read that drops or adds the comment, leave each section exactly the
+        // claims its judgement holds.
         const checked = new Map<
           string,
           {
@@ -1961,7 +1860,7 @@ export const readingsPort = (
           });
       }
 
-    // The briefings (round 27): each read section's Briefed and Explained and each batch's digest,
+    // The briefings: each read section's Briefed and Explained and each batch's digest,
     // from the stored parts and digests. Where a group's briefing never stored its call, its
     // sections and the digest it owns read as cut (the task was stopped at the cut-off) or failed
     // (anything else), and code's text stands. A review that made no briefing task has none.
@@ -2020,7 +1919,6 @@ export const readingsPort = (
       // manifest, so they agree; a Map stored by another build of that rule could still differ, and
       // `decideSections` keeps that case undecided and a run gap.
       excluded: map.excluded.map(({ path, reason }) => ({ path, reason })),
-      relations: shownWhole,
       relationsGaps,
       // Only `settle`'s ending call on the last allowed run; `collect` never gives it.
       ...(input.last === true ? { capReached: true } : {}),
@@ -2038,7 +1936,7 @@ export const readingsPort = (
       proofs: proofIds,
       ...(dropped === false ? {} : { dropped: true }),
       ...(briefings === undefined ? {} : { briefings }),
-      // The same-batch references (round 27b): the groups' confirmed caller rows, at the head.
+      // The same-batch references: the groups' confirmed caller rows, at the head.
       head: manifest.range.headOid,
       base: manifest.range.mergeBase,
       evidence: groupEvidence,
@@ -2070,7 +1968,6 @@ export const readingsPort = (
       carried,
       collected,
       commentFates,
-      decidedAll,
       endedBy,
       entries,
       figures,
@@ -2111,7 +2008,6 @@ export const readingsPort = (
       carried,
       collected,
       commentFates,
-      decidedAll,
       endedBy,
       entries,
       figures,
@@ -2128,9 +2024,9 @@ export const readingsPort = (
       units,
       verifyKeys,
     } = await judge(input, plan, planKey, signal, dropped);
-    // The whole result, stored: the settled batches are what the publisher is to be handed; nothing
-    // publishes them in this build. Comment bodies are model text, so the stored decision is read
-    // only as a step's stored answer is, never written to a row.
+    // The whole result, stored: the settled batches are what `publishSettled` is handed. Comment
+    // bodies are model text, so the stored decision is read only as a step's stored answer is,
+    // never written to a row.
     const decision = asStored({
       plan: planKey,
       sections: entries.map((entry) => ({
@@ -2163,10 +2059,6 @@ export const readingsPort = (
           return yield* store.run(
             {
               op: DECISION_OP,
-              // 2: the publisher's batches, their records, and the run's gaps.
-              // 3: each unit's Guided stop from the Frame's done-when rows, and each section's Briefed.
-              // 4: the briefing's Briefed, Explained and digest (round 27), from the stored calls
-              // named in `briefings`, and a note on every undecided section.
               opVersion: 4,
               inputs: {
                 plan: `computation:${planKey}`,
@@ -2405,7 +2297,7 @@ export const readingsPort = (
         problems: batch.problems.length,
         settledAt: batch.settled ? settledAtOf(batch.mapGroup) : null,
         reused: reusedOf(batch.mapGroup),
-        // Its briefing in counts and labels (round 27): how it ended, its sections by how their
+        // Its briefing in counts and labels: how it ended, its sections by how their
         // briefing ended, and who wrote its digest; null for a batch that is not settled.
         briefing: batch.briefing ?? null,
       });
@@ -2475,7 +2367,7 @@ export const readingsPort = (
       // group was shown of its callers and tests: closed labels and counts.
       evidence: outcomes,
       // Every reading group by how the head gate its readings waited on had ended (`none`: none),
-      // when any waited on one; a review with no gate writes the row as before.
+      // when any waited on one; a review with no gate writes no `gates` field.
       ...(HeadGateStatus.options.some((status) => gates[status] > 0)
         ? { gates }
         : {}),

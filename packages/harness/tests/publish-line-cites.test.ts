@@ -121,8 +121,9 @@ const read = () => {
 const byId = (citations: PublishedPackets.Citations) =>
   new Map(citations.cited.map((cited) => [cited.id, cited]));
 
-// Why: every phrase landed on its hunk's first line because Records resolved only a bare hunk ID;
-// an `@` cite read as `unknown`. The boundary is the publisher to Records' packet read on a fresh
+// A line cite resolves to the lines it names, not its hunk's first line. One outside its hunk's
+// lines reads as `not-published`; only a malformed one, or one whose hunk does not resolve, reads
+// as `unknown`, each with why. The boundary is the publisher to Records' packet read on a fresh
 // store, a version-2 packet whose sections name each range's hunk, and the text `review show`
 // prints from it. One packet holds every case, so the bare hunk is checked beside its line cites.
 test("a line cite resolves to exactly its lines on the hunk's side; outside or malformed stays unresolved with why", async () => {

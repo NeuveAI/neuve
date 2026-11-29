@@ -1,4 +1,4 @@
-// Why: replay attribution must keep admission wait timestamps when the real provider budget is
+// Replay attribution must keep admission wait timestamps when the real provider budget is
 // contended. Exercise the slot boundary directly so no network or model stands in for admission.
 import { expect, test } from "bun:test";
 import { Context, Effect, Tracer } from "effect";
@@ -80,7 +80,7 @@ test("a contended call budget retains a timestamp pair and per-call identity", a
   expect(span?.["status"]).toBe("ok");
 });
 
-// Why: every wait and every limiter decision must be attributable to its owner, band, stage and
+// Every wait and every limiter decision must be attributable to its owner, band, stage and
 // cause, in each run that sees it.
 test("a reading's slot wait carries owner, band, stage and rank, and each run writes one budget.limit line per decision", async () => {
   const account = "c".repeat(64);

@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: register custom languages through RegisteredCustomLanguages now that registerCustomLanguage is removed. See NOTICE.md.
+
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { bundledLanguages } from 'shiki';
 
@@ -5,7 +7,6 @@ import {
   areLanguagesAttached,
   disposeHighlighter,
   getSharedHighlighter,
-  registerCustomLanguage,
 } from '../src';
 import { RegisteredCustomLanguages } from '../src/highlighter/languages/constants';
 
@@ -24,7 +25,7 @@ describe('language attachment', () => {
         themes: [],
         langs: preloadTerraform ? ['terraform'] : [],
       });
-      registerCustomLanguage('tf', bundledLanguages.hcl);
+      RegisteredCustomLanguages.set('tf', bundledLanguages.hcl);
       const mismatch =
         'attachResolvedLanguages: No returned grammar declares "tf" as its name or an alias.';
 
@@ -42,7 +43,7 @@ describe('language attachment', () => {
 
   for (const name of ['hcl', 'custom-hcl']) {
     test(`accepts a custom grammar providing the requested name ${name}`, async () => {
-      registerCustomLanguage(
+      RegisteredCustomLanguages.set(
         name,
         name === 'hcl'
           ? bundledLanguages.hcl
@@ -98,7 +99,7 @@ describe('language attachment', () => {
 
   test('does not report a new alias attached when Shiki skips an already-loaded grammar', async () => {
     await getSharedHighlighter({ themes: [], langs: ['hcl'] });
-    registerCustomLanguage('custom-hcl', async () => {
+    RegisteredCustomLanguages.set('custom-hcl', async () => {
       const { default: grammars } = await bundledLanguages.hcl();
       return {
         default: grammars.map((grammar) => ({

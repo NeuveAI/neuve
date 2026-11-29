@@ -44,7 +44,7 @@ async function memoryChannel(options: Partial<Options> = {}) {
 		directory: { self: { id: "plan", name: "Plan" }, list: async () => [], deliver: async () => {} },
 		log: () => {},
 		...options,
-		// Captions and recaps now use the available model, so give them their own responses.
+		// Captions and recaps use the available model, so give them their own responses.
 		extension: { extensions: [], ...options.extension, nonTurnModels: () => captions },
 	});
 	const request = (input: Request) => channel.handle(input, () => {});
@@ -121,7 +121,8 @@ test("the channel sends the Codex planning marker after request hooks", async ()
 	}
 });
 
-// Reject the batch containing the submission, where a separate mode commit used to leak through.
+// Reject the batch containing the submission. A mode change committed apart from it would survive
+// the refusal.
 test("a rejected submission keeps the chat mode and lets the same request retry", async () => {
 	class RefusingStorage extends MemoryStorage {
 		refuse = true;

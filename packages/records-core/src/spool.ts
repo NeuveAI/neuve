@@ -13,7 +13,7 @@ import { STORE_DIRECTORY_MODE } from "./location.ts";
 export { mintUlid } from "./ids.ts";
 
 /**
- * The spool (D18). A hook writes each event to `<spool>/<event id>.json` as one JSON line: written
+ * The spool. A hook writes each event to `<spool>/<event id>.json` as one JSON line: written
  * to a temporary file, fsynced, renamed, and the directory fsynced, so a reader sees a whole durable
  * line or nothing and the name survives a crash. ULID file names sort in ingestion order. This module
  * never opens SQLite, so hooks stay fast.
@@ -108,7 +108,7 @@ const processIsGone = (pid: number) => {
  * with its PID exists. A temporary from another host or PID namespace, such as a container sharing the
  * spool, is never removed here: its PID cannot be checked from this process table, and removing a live
  * writer's file would lose its event. Such a leftover costs one small file and is never ingested. No
- * age or time limit is involved (8.2). Spool ingestion calls this before it scans.
+ * age or time limit is involved. Spool ingestion calls this before it scans.
  */
 export const removeStaleTemporaries = (spoolDirectory: string) =>
   Effect.gen(function* () {

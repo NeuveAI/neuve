@@ -1,10 +1,10 @@
 import { oneBatchPlanMap } from "./fixtures/readings.ts";
-// Why (NEU-148 WP6, round 10): a removed line that released something (a listener, a timer, a
-// handle) is judged by the claim check on one section with no tools. Without the line that set it up,
-// the check cannot confirm a request lane review made with its tools, and drops it. The plan now
-// shows a removing section the lines of its declaration that name what the removed lines named, from
-// the commit's trees, under fixed bounds; every step of the group renders the same stored rows. Each
-// test names the result it pins and why.
+// A removed line that released something (a listener, a timer, a handle) is judged by the claim
+// check on one section with no tools. Without the line that set it up, the check cannot confirm a
+// request lane review made with its tools, and drops it. The plan shows a removing section the
+// lines of its declaration that name what the removed lines named, from the commit's trees, under
+// fixed bounds; every step of the group renders the same stored rows. Each test names the result it
+// pins.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,9 +62,7 @@ import {
 const directory = mkdtempSync(join(tmpdir(), "readings-pairing-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-// ---------------------------------------------------------------------------------------------
-// Ranges built by hand
-// ---------------------------------------------------------------------------------------------
+// Ranges built by hand.
 
 /** A listener added in a function and released in the closure it returns; the release is removed. */
 const WATCH_BEFORE = `export function watch(target: EventTarget) {
@@ -182,11 +180,7 @@ const pairedLines = (text: string) =>
 
 const SET_UP = 'paired n8\t  target.addEventListener("keydown", onKey);';
 
-// ---------------------------------------------------------------------------------------------
-// 1. The set-up line, from the head tree, with its true line number
-// ---------------------------------------------------------------------------------------------
-
-// Reason: this is the fact the claim check lacked.
+// The claim check needs the set-up line to confirm a removed release.
 test("a section that removes a release line gets the set-up line of the same declaration, from the head tree, with its head line number", () => {
   const range = watchRange();
   const { hunks, plan } = plansOf(range);
@@ -257,9 +251,7 @@ test("a section that removes a release line gets the set-up line of the same dec
   expect(reading.index.resolve(`${file}o7`).kind).toBe("lines");
 });
 
-// ---------------------------------------------------------------------------------------------
-// 2. The bounds, and common names
-// ---------------------------------------------------------------------------------------------
+// The bounds, and common names.
 
 /** A function whose removed row names `alpha` and `beta`, each on four other lines. */
 const releasing = (name: string) => ({
@@ -312,7 +304,7 @@ const COMMON_AFTER = `export function common(ctx: Context) {
 }
 `;
 
-// Reason: the text must not grow without limit.
+// The text does not grow without limit.
 test("the bound holds per section and per group, and a removed row naming only common names or keywords adds nothing", () => {
   // Per section: seven lines name what the removed row names; six are shown, the one naming both
   // first, then the earliest.
@@ -378,9 +370,7 @@ test("the bound holds per section and per group, and a removed row naming only c
   );
 });
 
-// ---------------------------------------------------------------------------------------------
-// 3. A declaration gone at the head
-// ---------------------------------------------------------------------------------------------
+// A declaration gone at the head.
 
 const TIMER_BEFORE = `export function start(tick: () => void) {
   const timer = setInterval(tick, 1000);
@@ -399,7 +389,6 @@ export function keep() {
 }
 `;
 
-// Reason: the head has nothing to show.
 test("a declaration removed whole takes its rows from the base tree, numbered there", () => {
   // `start` is gone at the head (no counterpart there): its removed rows are a section on the base
   // side, and its rows are its base lines no hunk changed, numbered as the base tree numbers them.
@@ -452,9 +441,7 @@ test("a declaration removed whole takes its rows from the base tree, numbered th
   ]);
 });
 
-// ---------------------------------------------------------------------------------------------
-// 4. Nothing else moves
-// ---------------------------------------------------------------------------------------------
+// Nothing else moves.
 
 const keyOf = (step: AgentStep<unknown, unknown>) =>
   Computations.computationKey(agentStageSpec(defaultConfig(), step.spec, step))
@@ -462,11 +449,9 @@ const keyOf = (step: AgentStep<unknown, unknown>) =>
 
 /** The run key of `defaultConfig()` before the probe existed (`readings-probe.test.ts`). */
 const BASE_RUN_KEY =
-  // Re-pinned (round 25): the pipeline version moved from 11 to 12.
   "eb644e039b6bd267141e4fac4fd924486e3867fc70fdc0a37ce2a046631c5419";
 
-// Reason: nothing else moves.
-test("sections that remove nothing keep their text and key, groups without a removing section are byte for byte the parent's, and with readings absent nothing moves", () => {
+test("sections that remove nothing keep their text and key, groups without a removing section are byte for byte the unpaired plan's, and with no texts given pairing changes nothing", () => {
   const range = watchRange();
   const { hunks, planned, plan } = plansOf(range, range.texts, {
     maxFiles: 1,
@@ -476,7 +461,7 @@ test("sections that remove nothing keep their text and key, groups without a rem
     ["src/watch.ts"],
   ]);
   // The plan moves only where a section has rows: every other section's entry, the groups, their
-  // sizes and ranks are the parent's.
+  // sizes and ranks are the unpaired plan's.
   expect({ ...plan, sections: [] }).toEqual({ ...planned, sections: [] });
   for (const [at, section] of plan.sections.entries())
     if (section.paired === undefined)
@@ -522,7 +507,8 @@ test("sections that remove nothing keep their text and key, groups without a rem
       expect(claim(plan)).toBe(claim(planned));
     }
   }
-  // The group with no removing section: Assess and Lane review texts and keys are the parent's.
+  // The group with no removing section: Assess and Lane review texts and keys are the unpaired
+  // plan's.
   const lib = plan.groups[0]!.id;
   const steps = (of: ReadingPlan) => ({
     assess: erased(
@@ -547,8 +533,8 @@ test("sections that remove nothing keep their text and key, groups without a rem
   expect(now.review.spec.task).toBe(parent.review.spec.task);
   expect(keyOf(now.assess)).toBe(keyOf(parent.assess));
   expect(keyOf(now.review)).toBe(keyOf(parent.review));
-  // No text given (a plan built before this round, or one whose blobs were left out) is the plan
-  // without rows, byte for byte; so is the shared fixture range's plan.
+  // No text given (an older plan, or one whose blobs were left out) is the plan without rows, byte
+  // for byte; so is the shared fixture range's plan.
   expect(JSON.stringify(pairPlan(planned, hunks, new Map()))).toBe(
     JSON.stringify(planned),
   );
@@ -569,9 +555,7 @@ test("sections that remove nothing keep their text and key, groups without a rem
   ).toBe(JSON.stringify(mixedPlan));
 });
 
-// ---------------------------------------------------------------------------------------------
-// 5. The claim check sees the same rows, through the stored plan, in a real repository
-// ---------------------------------------------------------------------------------------------
+// The claim check sees the same rows, through the stored plan, in a real repository.
 
 const source = captureOutlineSource();
 const graph = graphTestPrerequisite({
@@ -615,7 +599,7 @@ const repositoryOf = () => {
   return { repository, range: { baseOid: base, headOid: head } };
 };
 
-// Reason: the request is judged on what lane review saw.
+// The request is judged on what lane review saw.
 test.skipIf(graph.skip)(
   "the claim check's text holds the same pairing rows as lane review's for that section, through the stored plan read from the commit's trees",
   async () => {

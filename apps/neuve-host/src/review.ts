@@ -1,4 +1,3 @@
-import { observeJudgementBranch } from "./judgement-hooks";
 import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { ReviewRefusalError } from "@ace/channel/review-protocol";
@@ -10,14 +9,14 @@ import type { ReviewTarget, ReviewSnapshot, NativeHandoff, PreparedReview } from
 import { GitHubExternalRefSchema, ExternalReviewSourceSchema, type GitHubExternalRef } from "@neuve/records-schema";
 import { hostname } from "node:os";
 import * as github from "./review-github";
-import * as projects from "./review-projects";
-import type { PlanningState } from "@ace/channel/planning";
+import * as projects from "./projects";
+import { validateRepository } from "./review-projects";
+import { project as repository } from "./github";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
 import type { Connection } from "./client";
-import { git } from "./review-projects";
-import { workLanes } from "./projects";
+import { git, workLanes } from "./projects";
 import type { ReviewHandoff, LaneReviewHandoff, PullReviewHandoff, ReviewReceipt } from "./extension-protocol";
 
 export type Review = (handoff: ReviewHandoff) => Promise<ReviewReceipt>;
@@ -84,15 +83,12 @@ export async function handoff(
 		);
 	}
 	if (changes.base === changes.head) throw new ReviewRefusalError("nothing_to_review", `Lane ${changes.lane} has no commits to review`);
-	const planning = await connection.request<PlanningState>({ op: "planning-state", chat: id });
-	if (planning.selection && planning.selection.lane !== changes.lane) throw new ReviewRefusalError("scope_mismatch", "The selected Linear scope belongs to another lane");
 	const known = await connection.request<unknown[]>({ op: "review-origin", chat: id });
 	const refs = references([...known.map(githubRef),...items]);
 	const sources = await Promise.all(refs.map(item => github.body(item).then(value => ExternalReviewSourceSchema.parse(value))));
 	return {
 		origin: { kind: "channel", host: hostname(), channel, chat: id, lane: changes.lane, items: refs },
 		externalSources: sources,
-		...(planning.selection ? { source: planning.selection.source } : {}),
 		channel,
 		chat: id,
 		project: catalog.read(channel).project,
@@ -117,24 +113,21 @@ function references(items: GitHubExternalRef[]): GitHubExternalRef[] {
 
 /** Fetch exact provider objects, without changing refs, branches, index or checkout files. */
 export async function acquirePull(project: string, source: github.GithubPullDescriptor): Promise<{ base: string; head: string }> {
-	await projects.validateRepository(project);
-	const localRepo = await projects.repository(project);
+	await validateRepository(project);
+	const localRepo = await repository(project);
 	if (localRepo !== source.baseRepo.toLowerCase() && localRepo !== source.headRepo.toLowerCase()) throw new ReviewRefusalError("pull_request_unavailable", "The selected project does not match this pull request's base or head repository.");
-	let didFetch = false;
 	for (const [repo,oid] of [[source.baseRepo,source.baseOid],[source.headRepo,source.headOid]]) {
 		if (!repo || !oid) throw new ReviewRefusalError("pull_request_unavailable", "The pull request is missing its immutable source identity.");
 		const present = await git(project,["cat-file", "-e",`${oid}^{commit}`]);
 		if (present.status !== 0) {
 			const fetched = await git(project,["fetch", "--no-tags", "--no-write-fetch-head", `https://github.com/${github.repository(repo)}.git`,oid]);
 			if (fetched.status !== 0) throw new ReviewRefusalError("pull_request_unavailable", fetched.stderr.trim() || `Could not acquire the pull request commit ${oid}`);
-			didFetch = true;
 		}
 		const verified = await git(project,["rev-parse", "--verify", "--end-of-options",`${oid}^{commit}`]);
 		if (verified.status !== 0 || verified.stdout.trim() !== oid) throw new ReviewRefusalError("pull_request_unavailable", `The exact pull request commit ${oid} is unavailable.`);
 	}
 	const merged = await git(project,["merge-base",source.baseOid,source.headOid]);
 	if (merged.status !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(merged.stdout.trim())) throw new ReviewRefusalError("pull_request_unavailable", "The pull request's immutable base and head do not have an available merge base.");
-	await observeJudgementBranch({ project, branch: source.headRef, base: merged.stdout.trim(), head: source.headOid, reviewed: false, openPullRequest: source.state === "open", trigger: didFetch ? "fetch" : "pull-request" });
 	return { base: merged.stdout.trim(), head: source.headOid };
 }
 export async function pullHandoff(project: string, repo: string, number: number, expectedHead?: string): Promise<PullReviewHandoff> {
@@ -246,12 +239,6 @@ export async function nativeHandoff(
 	const base = baseRead.stdout.trim();
 	if (base === head)
 		throw new ReviewRefusalError("nothing_to_review", "The selected range has no commits to review");
-	if (
-		lane &&
-		snapshot.planning.selection &&
-		snapshot.planning.selection.lane !== lane.name
-	)
-		throw new ReviewRefusalError("scope_mismatch", "The selected Linear scope belongs to another lane");
 	const externalSources = await Promise.all(
 		origin.items.map((item) =>
 			github
@@ -272,9 +259,6 @@ export async function nativeHandoff(
 		head,
 		origin: { ...origin, ...(lane ? { lane: lane.name } : {}), display: { project: projectName, ...(branch ? { branch } : {}), base: against } },
 		externalSources,
-		...(lane && snapshot.planning.selection
-			? { source: snapshot.planning.selection.source }
-			: {}),
 	};
 }
 /** A lane is one Git lists for the channel: in its lanes folder, or the worktree it was given. */

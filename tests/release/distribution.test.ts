@@ -36,7 +36,6 @@ import {
 } from "../../packages/records-core/src/systemd.ts";
 import { systemdFixture } from "./systemd-fixture.ts";
 import { linkHostGit, readLaunchdProgram } from "./release-fixture.ts";
-import { isOldParserFile } from "./old-parser.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
 
 const test = releaseTest(bunTest);
@@ -1096,23 +1095,6 @@ describe.skipIf(!available)(
         `Native release archives: A ${releaseVersion}, ${(await stat(archive)).size} bytes; B ${nextVersion}, ${(await stat(nextArchive)).size} bytes`,
       );
     }, 300_000);
-
-    test("built archive has no oxc files or parser manifest key", async () => {
-      const listing = await run(["tar", "-tzf", archive], process.env);
-      success(listing);
-      expect(listing.stdout.split("\n").filter(isOldParserFile)).toEqual([]);
-      const template = await run(
-        [
-          "tar",
-          "-xOzf",
-          archive,
-          `neuve-${process.platform}-${process.arch}/lib/neuve/install.json.in`,
-        ],
-        process.env,
-      );
-      success(template);
-      expect(JSON.parse(template.stdout)).not.toHaveProperty("parser");
-    });
 
     test("release engine symbol reads reuse a checked copy outside the prefix", async () => {
       await using context = await fresh();
@@ -2264,7 +2246,8 @@ esac
             );
             try {
               // A native install verifies and stages the archive before reaching this pause.
-              // Under the full release suite that can exceed the old 15-second limit.
+              // Under the full release suite that can take longer than 15 seconds, so the wait
+              // allows 45.
               await waitForFile(paused, 45_000);
               success(await install({ ...first, env }, [], shell));
               const plist = join(
@@ -2738,100 +2721,8 @@ esac
       expect(reported.stdout.trim()).toBe(`neuve ${releaseVersion}`);
     }, 180_000);
 
-    // A version change must reach the real binary, hashes and existing repository links together.
-    // neuve upgrade downloads from the public release URL, which the private repository's releases
-    // don't have, and the installer it runs now downloads only with a GitHub sign-in (NEU-374).
-    test.skip("upgrades release A to B through file downloads and keeps repository links", async () => {
-      await using context = await fresh();
-      success(await install(context));
-      await verifyInstall(context, releaseVersion);
-      const repository = await setupRepository(context);
-      const link = join(repository, "neuve/bin/neuve");
-      expect(await realpath(link)).toBe(await realpath(context.cli));
-      const base = join(context.directory, "downloads");
-      const assets = join(base, "latest/download");
-      await mkdir(assets, { recursive: true });
-      await copyFile(
-        nextArchive,
-        join(assets, `neuve-${process.platform}-${process.arch}.tar.gz`),
-      );
-      await copyFile(installer, join(assets, "install.sh"));
-      await writeChecksums(assets);
-      success(
-        await run([context.cli, "upgrade"], {
-          ...context.env,
-          NEUVE_DOWNLOAD_BASE: new URL(`file://${base}/`).href,
-        }),
-      );
-      await verifyInstall(context, nextVersion);
-      expect(await realpath(link)).toBe(await realpath(context.cli));
-      const linked = await run([link, "--version"], context.env, repository);
-      success(linked);
-      expect(linked.stdout.trim()).toBe(`neuve ${nextVersion}`);
-    }, 180_000);
-
-    // The native CLI and its installer share the terminal's process group during replacement.
-    // neuve upgrade downloads from the public release URL, which the private repository's releases
-    // don't have, and the installer it runs now downloads only with a GitHub sign-in (NEU-374).
-    test.skip("restores native release A after group TERM during upgrade and retries to B", async () => {
-      await using context = await fresh();
-      success(await install(context));
-      const previous = await snapshot(context.prefix);
-      const base = join(context.directory, "downloads");
-      const assets = join(base, "latest/download");
-      await mkdir(assets, { recursive: true });
-      await copyFile(
-        nextArchive,
-        join(assets, `neuve-${process.platform}-${process.arch}.tar.gz`),
-      );
-      await copyFile(installer, join(assets, "install.sh"));
-      await writeChecksums(assets);
-      const wrappers = join(context.directory, "wrappers");
-      const marker = join(context.directory, "interrupted");
-      await mkdir(wrappers);
-      await writeFile(
-        join(wrappers, "mv"),
-        `#!/bin/sh
-/bin/mv "$@" || exit "$?"
-for destination do :; done
-case "$destination" in */old/lib/neuve/semantic)
-    if [ ! -f "$NEUVE_FAULT_MARKER" ]; then
-        : >"$NEUVE_FAULT_MARKER"
-        kill -TERM -"$NEUVE_FAULT_GROUP"
-    fi ;;
-esac
-`,
-        { mode: 0o755 },
-      );
-      const env = {
-        ...context.env,
-        NEUVE_DOWNLOAD_BASE: new URL(`file://${base}/`).href,
-      };
-      const failed = await runGroup(
-        [
-          "sh",
-          "-c",
-          'export NEUVE_FAULT_GROUP=$$; exec "$@"',
-          "native-upgrade",
-          context.cli,
-          "upgrade",
-        ],
-        {
-          ...env,
-          PATH: `${wrappers}:${context.env.PATH}`,
-          NEUVE_FAULT_MARKER: marker,
-        },
-      );
-      expect(await Bun.file(marker).exists()).toBe(true);
-      expect(failed.code, failed.stdout + failed.stderr).toBe(143);
-      expect(await snapshot(context.prefix)).toEqual(previous);
-      await verifyInstall(context, releaseVersion);
-      success(await run([context.cli, "upgrade"], env));
-      await verifyInstall(context, nextVersion);
-    }, 120_000);
-
-    // A release must find its own engine through harness settings under an isolated HOME.
-    test("native release resolves search.graph without an executable setting", async () => {
+    // A release must find its own engine and workers for hybrid search under an isolated HOME.
+    test("native release resolves hybrid search's engine without an executable setting", async () => {
       await using context = await fresh();
       success(await install(context));
       const repository = await setupRepository(context);
@@ -2865,7 +2756,17 @@ esac
       await mkdir(dirname(settings), { recursive: true });
       await writeFile(
         settings,
-        JSON.stringify({ version: 1, search: { graph: {} } }),
+        JSON.stringify({
+          version: 1,
+          search: {
+            hybrid: {
+              device: "cpu",
+              python: "/bin/sh",
+              e0: { snapshot: context.directory },
+              reranker: { snapshot: context.directory },
+            },
+          },
+        }),
       );
       const engine = join(context.prefix, "lib/neuve/entire-graph");
       const args = [
@@ -2874,14 +2775,13 @@ esac
         "HEAD~1..HEAD",
         "--repo",
         repository,
-        "--leads",
-        "hybrid",
+        "--hybrid-search",
         "--detach",
       ];
       const result = await run(args, context.env);
       expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("hybrid leads are not set up");
-      // Breaking only the bundled executable must fail provider discovery before the hybrid refusal.
+      expect(result.stderr).toContain("hybrid search has no prepared results");
+      // Breaking only the bundled executable must fail provider discovery before that refusal.
       const marker = join(context.directory, "engine-called");
       const quotedMarker = "'" + marker.replaceAll("'", "'\\''") + "'";
       await writeFile(engine, `#!/bin/sh\n: >${quotedMarker}\nexit 42\n`, {
@@ -4449,55 +4349,6 @@ shift
       }
     }, 120_000);
 
-    // Upgrade must verify the script before it can execute, then use the same installer.
-    // neuve upgrade downloads from the public release URL, which the private repository's releases
-    // don't have, and the installer it runs now downloads only with a GitHub sign-in (NEU-374).
-    test.skip("upgrades from file downloads and refuses a tampered script", async () => {
-      await using context = await fresh();
-      success(await install(context));
-      const base = join(context.directory, "downloads");
-      const assets = join(base, "latest/download");
-      await mkdir(assets, { recursive: true });
-      await copyFile(
-        archive,
-        join(assets, `neuve-${process.platform}-${process.arch}.tar.gz`),
-      );
-      await copyFile(installer, join(assets, "install.sh"));
-      await writeChecksums(assets);
-      const env = {
-        ...context.env,
-        NEUVE_DOWNLOAD_BASE: new URL(`file://${base}/`).href,
-      };
-      success(await run([context.cli, "upgrade"], env));
-      success(
-        await run([context.cli, "upgrade", "--version", "latest"], {
-          ...env,
-          NEUVE_VERSION: "v999.0.0",
-        }),
-      );
-      await mkdir(join(base, "download"));
-      await symlink(assets, join(base, "download", `v${releaseVersion}`));
-      success(
-        await run(
-          [context.cli, "upgrade", "--version", `v${releaseVersion}`],
-          env,
-        ),
-      );
-      const marker = join(context.directory, "ran-tampered");
-      await writeFile(join(assets, "install.sh"), `touch '${marker}'\n`);
-      const result = await run([context.cli, "upgrade"], env);
-      expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("doesn't match SHA256SUMS");
-      expect(await Bun.file(marker).exists()).toBe(false);
-      const metadata = join(context.prefix, "lib/neuve/release.json");
-      await writeFile(metadata, "{}");
-      const invalid = await run([context.cli, "upgrade"], env);
-      expect(invalid.code).not.toBe(0);
-      expect(invalid.stderr).toContain(
-        "This install's release.json is invalid.",
-      );
-    }, 120_000);
-
     // A failed download integrity check must leave even the destination directory absent.
     test("refuses a tampered archive before changing the prefix", async () => {
       await using context = await fresh();
@@ -5414,9 +5265,9 @@ shift
       90_000,
     );
 
-    // F39 known limit: a bootout landing after the winner finishes unloads it; one install repairs it.
+    // Known limit: a bootout landing after the winner finishes unloads it; one install repairs it.
     test.skipIf(process.platform !== "darwin")(
-      "F39 known limit late macOS bootout, recoverable",
+      "known limit: late macOS bootout, recoverable",
       async () => {
         await forEachInstallerShell(async (shell) => {
           await using context = await fresh();
@@ -5486,7 +5337,7 @@ esac
       90_000,
     );
 
-    // F41: an owned registration must be safely unloaded before any payload disappears.
+    // An owned registration must be safely unloaded before any payload disappears.
     for (const shell of installerShells)
       for (const kind of [
         "readonly-plist",
@@ -5501,7 +5352,7 @@ esac
         "error-but-absent",
       ])
         test.skipIf(process.platform !== "darwin")(
-          `F41 refuses unsafe or still-loaded macOS uninstall: ${shell}/${kind}`,
+          `refuses unsafe or still-loaded macOS uninstall: ${shell}/${kind}`,
           async () => {
             await using context = await fresh();
             const wrappers = join(context.directory, "wrappers"),
@@ -5588,7 +5439,7 @@ esac
           25_000,
         );
 
-    // F45: neither a missing plist nor a failed print proves launchd has unloaded.
+    // Neither a missing plist nor a failed print proves launchd has unloaded.
     for (const shell of installerShells)
       for (const rollback of [false, true])
         for (const kind of [
@@ -5603,7 +5454,7 @@ esac
           "owned-loaded-foreign",
         ])
           test.skipIf(process.platform !== "darwin")(
-            `F45 confirms macOS unload: ${shell}/${rollback ? "rollback" : "uninstall"}/${kind}`,
+            `confirms macOS unload: ${shell}/${rollback ? "rollback" : "uninstall"}/${kind}`,
             async () => {
               await using c = await fresh();
               const wrappers = join(c.directory, "wrappers"),

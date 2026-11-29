@@ -3,7 +3,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { Cause, Effect, Exit, Scope } from "effect";
 import { RuntimeUnavailable } from "@neuve/runtime";
-import { Log, mintUlid, storeLocationIn } from "@neuve/records-core";
+import { Log, mintUlid } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION } from "../src/config.ts";
 import { prepareReviewConfig, requestReview } from "../src/request.ts";
 import { admitReview } from "../src/handler.ts";
@@ -28,9 +28,6 @@ for (const configured of [route, OPUS_ROUTE]) {
     };
     const exit = await Effect.runPromiseExit(
       prepareReviewConfig({
-        location: storeLocationIn("/unused"),
-        search: {},
-        stack: undefined,
         route: configured,
         runtimes: registry,
       }),
@@ -52,9 +49,6 @@ test("a matching Claude route freezes with its account", async () => {
   const fake = fakeRuntime([]);
   const config = await Effect.runPromise(
     prepareReviewConfig({
-      location: storeLocationIn("/unused"),
-      search: {},
-      stack: undefined,
       route,
       runtimes: fake.registry,
     }),
@@ -68,9 +62,6 @@ for (const configured of [route, OPUS_ROUTE]) {
   test(`freezing ${configured.provider} without a registry keeps its schema-validated account`, async () => {
     const config = await Effect.runPromise(
       prepareReviewConfig({
-        location: storeLocationIn("/unused"),
-        search: {},
-        stack: undefined,
         route: configured,
       }),
     );

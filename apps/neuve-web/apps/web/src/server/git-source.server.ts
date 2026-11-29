@@ -10,12 +10,12 @@ import type { SubmittedBranchReview } from "@neuve/records-schema"
 import {
   DecisionRangesError,
   projectSubmittedChangedRanges,
+  textLines,
 } from "@neuve/review-rules"
 
 import { git } from "./git.server"
 
 import type {
-  HunkHeader,
   HunkHeaders,
   ReviewRange,
   SourceFile,
@@ -23,11 +23,11 @@ import type {
 } from "./projection"
 
 /**
- * The diff's contents for the desk (M5 RD4, 10.34): git objects at the
+ * The diff's contents for the desk: git objects at the
  * range's merge base and head, never the working tree, so untracked and
  * ignored files never reach the desk. Through the harness's git-objects
  * subpath, the reads the harness's own Precompute makes. Each hunk's changed
- * lines come from the shared review rules (10.21), as the harness's own
+ * lines come from the shared review rules, as the harness's own
  * owned ranges do, so the desk and the harness agree on what a hunk changes.
  */
 
@@ -124,20 +124,24 @@ const touching = (
   )
 }
 
-/** Each file's hunk headers, by old and by new path. */
+/** Each file's paths and hunk headers, by old and by new path. */
 const headersOf = (diff: ReadonlyArray<DiffFile>): HunkHeaders => {
-  const hunks: Record<string, ReadonlyArray<HunkHeader>> = {}
+  const files: Record<string, NonNullable<HunkHeaders[string]>> = {}
   for (const file of diff) {
-    const headers = file.hunks.map((hunk) => ({
-      oldStart: hunk.oldStart,
-      oldLines: hunk.oldLines,
-      newStart: hunk.newStart,
-      newLines: hunk.newLines,
-    }))
-    if (file.oldPath !== null) hunks[file.oldPath] = headers
-    if (file.newPath !== null) hunks[file.newPath] = headers
+    const listed = {
+      oldPath: file.oldPath,
+      newPath: file.newPath,
+      hunks: file.hunks.map((hunk) => ({
+        oldStart: hunk.oldStart,
+        oldLines: hunk.oldLines,
+        newStart: hunk.newStart,
+        newLines: hunk.newLines,
+      })),
+    }
+    if (file.oldPath !== null) files[file.oldPath] = listed
+    if (file.newPath !== null) files[file.newPath] = listed
   }
-  return hunks
+  return files
 }
 
 /**
@@ -211,7 +215,7 @@ export const sourcesFor = (
     const cited: Record<string, ReadonlyArray<string>> = {}
     for (const oid of citedBlobs) {
       const bytes = blobs.get(oid)
-      if (bytes !== undefined) cited[oid] = decoder.decode(bytes).split("\n")
+      if (bytes !== undefined) cited[oid] = textLines(decoder.decode(bytes))
     }
     return {
       mergeBase: base,

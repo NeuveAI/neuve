@@ -1,4 +1,5 @@
-import { preserveUnknown, safeRead } from "@neuve/records-schema";
+import { safeRead } from "@neuve/records-schema";
+import { preserveUnknown } from "@neuve/records-schema/preserve-unknown";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
@@ -9,7 +10,7 @@ import { withFileLock } from "./file-lock.ts";
 import { xdgPath } from "./xdg-path.ts";
 
 /**
- * The user-level list of repositories with a Records store (8.6), read by the launchd sweep. Each
+ * The user-level list of repositories with a Records store, read by the launchd sweep. Each
  * worker adds its repository when it starts; setup's upgrade drops those whose folder is gone. Writers
  * share a lock through read, merge and rename.
  * It holds paths only.

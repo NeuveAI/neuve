@@ -275,7 +275,7 @@ const cases: ReadonlyArray<{
   { name: "climbout", scripts: { test: "bun test ../../.." }, declared: [] },
   { name: "args", scripts: { test: 'bun test "$@"' }, declared: [] },
   // A word not led by `./`, `../` or `/` is a filter on test files' paths in Bun, never a root: it
-  // narrows nothing, so the package is declared (wider than Bun runs; round 12c, was none).
+  // narrows nothing, so the package is declared (wider than Bun runs).
   {
     name: "filter",
     scripts: { test: "bun test integration" },
@@ -287,7 +287,7 @@ const cases: ReadonlyArray<{
     scripts: { test: "bun test --bail integration" },
     declared: both("bail"),
   },
-  // The wrapper form only as the command; `bun test` anywhere, as before.
+  // The wrapper form only as the command; `bun test` anywhere.
   {
     name: "echo",
     scripts: { test: `echo bun ../../${WRAPPER} ./tests` },
@@ -396,7 +396,7 @@ const cases: ReadonlyArray<{
     scripts: { test: "bun test -- ./dist/tests" },
     declared: [],
   },
-  // After `--` a plain word is still a filter (round 12c, was none).
+  // After `--` a plain word is still a filter.
   {
     name: "dashfilter",
     scripts: { test: "bun test -- integration" },
@@ -407,8 +407,7 @@ const cases: ReadonlyArray<{
     scripts: { test: "bun test -- ./tests" },
     declared: inner("dashtests"),
   },
-  // A flag written with `=` has its value; the next word is a positional, here a filter (round 12c,
-  // was none).
+  // A flag written with `=` has its value; the next word is a positional, here a filter.
   {
     name: "flageq",
     scripts: { test: "bun test --timeout=5000 integration" },
@@ -616,13 +615,13 @@ const cases: ReadonlyArray<{
   },
   { name: "hashword", scripts: { test: "bun test ./tests#x" }, declared: [] },
   // A quoted `1` is a word, not a descriptor: Bun gets it as a filter, which narrows nothing, so
-  // `./tests` is the root (round 12c, was none: the word was an unconfirmed path then).
+  // `./tests` is the root.
   {
     name: "quotedfd",
     scripts: { test: "bun test ./tests '1'>out.txt" },
     declared: inner("quotedfd"),
   },
-  // After `--`, both words are positionals and neither is a path: filters (round 12c, was none).
+  // After `--`, both words are positionals and neither is a path: filters.
   {
     name: "dashflag",
     scripts: { test: "bun test -- --bail integration" },
@@ -713,10 +712,9 @@ const cases: ReadonlyArray<{
   },
 ];
 
-// Why: each script form must declare exactly the files its roots hold, and every form the
-// repository did not write (a run of another script, an unnamed or unreadable wrapper, a hostile
-// configuration, a path it cannot confirm, a printed or symbolic-link form) must declare nothing
-// and never throw.
+// Each script form declares exactly the files its roots hold, and every form the repository did not
+// write (a run of another script, an unnamed or unreadable wrapper, a hostile configuration, a path
+// it cannot confirm, a printed or symbolic-link form) declares nothing and never throws.
 test("each script form declares the files its own roots hold", async () => {
   const files: Record<string, string> = {
     [WRAPPER]: "",
@@ -785,7 +783,7 @@ test("each script form declares the files its own roots hold", async () => {
   ).toEqual([{ root: "packages/parallel", script: "test" }]);
 });
 
-// Why: one script with both forms, or naming one root twice, must still give one suggestion per path.
+// One script with both forms, or naming one root twice, still gives one suggestion per path.
 test("both forms and a repeated root give one suggestion per path", async () => {
   const repository = await repositoryWith({
     [WRAPPER]: "",
@@ -808,9 +806,8 @@ test("both forms and a repeated root give one suggestion per path", async () => 
   ]);
 });
 
-// Why: the reader must not walk Bun's rule over the whole repository because the root's own
-// bunfig.toml has a [test] table: fixtures named like tests under a folder no script names stay
-// undeclared.
+// A [test] table in the root's own bunfig.toml does not make the reader walk Bun's rule over the
+// whole repository: fixtures named like tests under a folder no script names stay undeclared.
 test("a test-named file no script's roots cover stays undeclared", async () => {
   const repository = await repositoryWith({
     "package.json": manifest({
@@ -828,8 +825,8 @@ test("a test-named file no script's roots cover stays undeclared", async () => {
   expect([...tests.keys()]).toEqual(["tests/root.test.ts"]);
 });
 
-// Why: a bunfig.toml that cannot be read must be disclosed, and since it may narrow what Bun runs,
-// the manifest beside it declares nothing in either form.
+// A bunfig.toml that cannot be read is disclosed, and since it may narrow what Bun runs, the
+// manifest beside it declares nothing in either form.
 test("an unreadable bunfig.toml is a disclosed gap and declares nothing", async () => {
   const repository = await repositoryWith({
     [WRAPPER]: "",
@@ -861,9 +858,9 @@ test("an unreadable bunfig.toml is a disclosed gap and declares nothing", async 
   ]);
 });
 
-// Why: Bun's TOML parser is synchronous and quadratic, so a bunfig.toml over the cap must not be
-// parsed: it names nothing, even with a valid preload, the manifest beside it declares nothing in
-// either form, and it is disclosed per directory.
+// Bun's TOML parser is synchronous and quadratic, so a bunfig.toml over the cap is not parsed: it
+// names nothing, even with a valid preload, the manifest beside it declares nothing in either form,
+// and it is disclosed per directory.
 test("a bunfig.toml over 64 KiB names nothing and is a disclosed gap", async () => {
   const oversized = `${PRELOAD}${"# padding\n".repeat(6_600)}`;
   expect(Buffer.byteLength(oversized)).toBeGreaterThan(65_536);
@@ -884,8 +881,8 @@ test("a bunfig.toml over 64 KiB names nothing and is a disclosed gap", async () 
   ]);
 });
 
-// Why: a script word that names a submodule link, or a path under one, is a root that holds nothing
-// in this tree; it must not fall back to the package's directory and declare its fixtures.
+// A script word that names a submodule link, or a path under one, is a root that holds nothing in
+// this tree; it does not fall back to the package's directory and declare its fixtures.
 test("a submodule link named by a script declares nothing", async () => {
   const repository = await repositoryWith(
     {
@@ -932,9 +929,9 @@ test("a submodule link named by a script declares nothing", async () => {
   ).toEqual([{ root: "packages/abovelink/vendor", script: "test" }]);
 });
 
-// Why: the tree lookups keep no memory per directory; on many entries that share one deep chain of
-// directories they must still tell a file, a directory, a missing path, a link and a path under a
-// link apart. The structure is the fix; no memory or time is asserted.
+// The tree lookups keep no memory per directory; on many entries that share one deep chain of
+// directories they still tell a file, a directory, a missing path, a link and a path under a link
+// apart. No memory or time is asserted.
 test("tree lookups are right over many entries sharing one deep chain", async () => {
   const repository = await repositoryWith({ "package.json": "{}" });
   const git = (args: string[], input: string) => {
@@ -983,8 +980,8 @@ test("tree lookups are right over many entries sharing one deep chain", async ()
   // Building the chain takes one Git process per level.
 }, 60_000);
 
-// Why: the binary search must find a directory whose name is a prefix of a sibling's, the first
-// and last entries, and nothing in an empty tree.
+// The binary search finds a directory whose name is a prefix of a sibling's, the first and last
+// entries, and nothing in an empty tree.
 test("tree lookups at the edges of the sorted paths", () => {
   const entry = (path: string, type = "blob"): TreeEntry => ({
     mode: type === "blob" ? "100644" : "160000",
@@ -1045,8 +1042,8 @@ test("tree lookups at the edges of the sorted paths", () => {
   expect(none.kindOf("a")).toBeUndefined();
 });
 
-// Why: a manifest's words are read once per directory that holds it, so a call stops reading
-// manifests past its word budget and discloses how many it left unread.
+// A manifest's words are read once per directory that holds it, so a call stops reading manifests
+// past its word budget and discloses how many it left unread.
 test("past the word budget the remaining manifests declare nothing", async () => {
   const repository = await repositoryWith({
     ...pkg("a", { test: "bun test ./tests" }),
@@ -1066,9 +1063,10 @@ test("past the word budget the remaining manifests declare nothing", async () =>
   ]);
 });
 
-// Why: Bun's discovery skips hidden directories and `node_modules` below its root, and a
-// `--path-ignore-patterns` flag or a `[test]` table's `root` or `pathIgnorePatterns` changes what it
-// runs. The reader applies the first and refuses the others, so it never declares a file Bun skips.
+// Bun's discovery skips hidden directories and `node_modules` below its root, and a
+// `--path-ignore-patterns` flag or a `[test]` table's `root` or `pathIgnorePatterns` changes what
+// it runs. The reader applies the first and refuses the others, so it never declares a file Bun
+// skips.
 test("Bun's own exclusions are applied or declare nothing", async () => {
   const layout = [
     "tests/a.test.ts",
@@ -1138,11 +1136,11 @@ test("Bun's own exclusions are applied or declare nothing", async () => {
     expect({ name, declared: declared(name) }).toEqual({ name, declared: [] });
 });
 
-// Why: repository data must not cost time that grows faster than its bytes: a script word half a
-// million components deep, read as one blob in three directories, and a tree entry 64,000 levels
-// deep. The suite's per-test timeout is the bound; no time is asserted.
+// Repository data must not cost time that grows faster than its bytes: a script word half a million
+// components deep, read as one blob in three directories, and a tree entry 64,000 levels deep. The
+// suite's per-test timeout is the bound; no time is asserted.
 test("hostile sizes declare nothing and stay linear", async () => {
-  // Written as a path (`./`): a plain word is a filter, which Bun never resolves (round 12c).
+  // Written as a path (`./`): a plain word is a filter, which Bun never resolves.
   const deepWord = `./${"a/".repeat(519_998)}a`;
   const deepManifest = manifest({ test: `bun test ${deepWord}` });
   expect(Buffer.byteLength(deepManifest)).toBeLessThanOrEqual(1_048_576);
@@ -1172,8 +1170,8 @@ test("hostile sizes declare nothing and stay linear", async () => {
   ).toEqual([]);
 });
 
-// Why: a hostile [test].preload must name nothing without throwing; a legitimate one that climbs
-// to a sibling directory inside the repository must still resolve.
+// A hostile [test].preload names nothing without throwing; a legitimate one that climbs to a
+// sibling directory inside the repository still resolves.
 test("bunfig preloads keep only paths inside the repository", () => {
   const at = "packages/harness/bunfig.toml";
   expect(bunfigTestPreloads(at, PRELOAD)).toEqual([WRAPPER]);
@@ -1213,8 +1211,8 @@ const pinnedPresent =
     `${PINNED}^{commit}`,
   ]).exitCode === 0;
 
-// Why: this repository is the case the change was built for; its counts at a commit on main for
-// good show both parts work on real scripts and that its fixtures named like tests stay undeclared.
+// This repository's counts at a pinned commit show both forms work on real scripts and that its
+// fixtures named like tests stay undeclared. Where the commit is absent, the test skips.
 test.skipIf(!pinnedPresent)(
   "this repository at a pinned commit declares its test roots and not its fixtures",
   async () => {
@@ -1256,7 +1254,7 @@ test.skipIf(!pinnedPresent)(
   60_000,
 );
 
-// Why: the same input now gives another output, so every key that depends on declarations must move.
+// Every key that depends on declarations carries the declarations recipe.
 test("the declarations recipe moved and the index recipe carries it", () => {
   expect(DECLARATIONS_RECIPE).toBe("neuve-declarations-v4");
   expect(indexRecipe(captureOutlineSource()).declarations).toBe(

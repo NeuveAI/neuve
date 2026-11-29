@@ -1,10 +1,10 @@
-// Why: the web app's BFF links only the `request`, `git-objects` and `held-reviews` subpaths (M5,
-// HX1, S4). If an import added anywhere under them reached ACP, MCP, a model provider, the parser or
-// sigstore, the web app would link that code without any error. This walks each subpath's static
-// import graph (value imports only; type-only imports are erased) from the file `package.json`
-// exports and checks that none of that code is in it. The package's main entry is walked too, as a
-// control: the same walk must find that code there, or a broken walk would pass trivially. The
-// Graph source parsing runs in a separate executable, called only when structure is requested.
+// Why: the web app's BFF links only the `request`, `git-objects` and `held-reviews` subpaths. If an
+// import added anywhere under them reached ACP, MCP, a model provider or the parser, the
+// web app would link that code without any error. This walks each subpath's static import graph
+// (value imports only; type-only imports are erased) from the file `package.json` exports and
+// checks that none of that code is in it. The package's main entry is walked too, as a control: the
+// same walk must find that code there, or a broken walk would pass trivially. The Graph source
+// parsing runs in a separate executable, called only when structure is requested.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,14 +16,12 @@ const exportsMap = (
   }
 ).exports;
 
-/** ACP, MCP, the model providers and the sign-in, the parser, and sigstore. */
+/** ACP, MCP, the model providers and the sign-in, and the parser. */
 const FORBIDDEN = [
   /node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?@agentclientprotocol\//,
   /node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?@modelcontextprotocol\//,
   /node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?@effect\/ai-/,
-  /node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?@sigstore\//,
   /\/harness\/src\/(?:acp|mcp|mcp-client|openai-route|openai-auth|route-provider)\.ts$/,
-  /\/harness\/src\/stack\/(?:provenance|sigstore-trusted-root)\.ts$/,
 ];
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -52,7 +50,7 @@ const forbiddenIn = (entry: string) =>
     FORBIDDEN.some((pattern) => pattern.test(file)),
   );
 
-test("the request, git-objects and held-reviews subpaths link no ACP, MCP, model provider, parser or sigstore code", () => {
+test("the request, git-objects and held-reviews subpaths link no ACP, MCP, model provider or parser code", () => {
   expect(exportsMap["./request"]).toBe("./src/request.ts");
   expect(exportsMap["./git-objects"]).toBe("./src/git-objects.ts");
   expect(exportsMap["./held-reviews"]).toBe("./src/held-reviews.ts");
@@ -70,7 +68,6 @@ test("the request, git-objects and held-reviews subpaths link no ACP, MCP, model
   for (const name of [
     "@modelcontextprotocol/",
     "@effect/ai-anthropic/",
-    "@sigstore/",
     "/src/route-provider.ts",
   ])
     expect(main).toContain(name);

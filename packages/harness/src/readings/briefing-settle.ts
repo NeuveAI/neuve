@@ -4,7 +4,7 @@ import { unitHandle, unitKeyOf } from "../publish-sections-input.ts";
 import type { DigestText } from "./briefing.ts";
 
 /**
- * The briefing's outcome as a settled batch takes it (NEU-148 round 27): each section's Briefed and
+ * The briefing's outcome as a settled batch takes it: each section's Briefed and
  * Explained, each batch's digest, and the gaps when a briefing failed or was cut. Pure and code
  * only: `settledBatches` (`settled.ts`) calls it with what the collector read from the stored
  * briefings (`readings/collect.ts`). Type-only imports from the step side, so this module and
@@ -17,13 +17,13 @@ export type BriefingState = "written" | "failed" | "cut";
 /** One section's briefing, as the collector read it from the part that wrote it. */
 export interface SectionBriefing {
   readonly state: BriefingState;
-  /** The section's behaviour title, where the part wrote one (round 27b). */
+  /** The section's behaviour title, where the part wrote one. */
   readonly title?: string | null;
   readonly briefed: string | null;
   readonly explained: ExplainedContent | null;
 }
 
-/** A file's lead, as a part wrote it for a file it marked as having several sections (round 27b). */
+/** A file's lead, as a part wrote it for a file it marked as having several sections. */
 export interface FileLead {
   /** The file's sections the part held, by identity key: the ones the lead speaks for. */
   readonly sections: ReadonlyArray<string>;
@@ -48,7 +48,7 @@ export interface SettledBriefings {
 
 /** Code's three texts for a section's Briefed, from its own stored entry (`settled.ts`). */
 export interface CodeBriefed {
-  /** Round 25's rule (`briefedOf`), with the lean reasons the whole review shares left out. */
+  /** Code's rule (`briefedOf`), with the lean reasons the whole review shares left out. */
   readonly own: string | null;
   /** The same with no lean reason left out: the section's own reason, even if another group's matches. */
   readonly unshared: string | null;
@@ -57,11 +57,12 @@ export interface CodeBriefed {
 }
 
 /**
- * A section's Briefed (round 27b: the model writes it for every section; Assess's text is its input).
- * With no briefing (the generated batch, an unread section, a review with none), code's as round 25
- * wrote it. Wherever the part wrote one, the model's. Only when it wrote none (the part failed, was
- * cut, or left the section unanswered): code's text, its own lean reason even where another group
- * wrote the same words, then factor findings, so the stop is never blank; the unit's gap says why.
+ * A section's Briefed (the model writes it for every section; Assess's text is its input).
+ * With no briefing (the generated batch, an unread section, a review with none), code's
+ * (`briefedOf`). Wherever the part wrote one, the model's. Only when it wrote none (the part
+ * failed, was cut, or left the section unanswered): code's text, its own lean reason even where
+ * another group wrote the same words, then factor findings, so the stop is never blank; the unit's
+ * gap says why.
  */
 export const briefedFrom = (
   briefing: SectionBriefing | undefined,
@@ -182,7 +183,7 @@ const cutText = (
 };
 
 /**
- * A unit's lead (round 27b): the model's lead of its file when the unit holds every read section of
+ * A unit's lead: the model's lead of its file when the unit holds every read section of
  * the file and the lead speaks for all of them; otherwise its first section's Briefed, and the
  * desk's rows carry the rest. Within `LEAD_POINTS` (`boundedText`); undefined when there is none.
  */
@@ -224,7 +225,7 @@ export const fileLeadOf = (input: {
 };
 
 /**
- * A unit's behaviour title (round 27b): the one the part wrote with its file's lead, when that lead is
+ * A unit's behaviour title: the one the part wrote with its file's lead, when that lead is
  * the unit's (`fileLeadOf`); else the behaviour title of its first section in file order that has
  * one, with " and N more" for its other sections, as the code title phrases it, and never a file
  * name; else undefined, and the publisher's code title stands (no section was read, or every part
@@ -289,7 +290,7 @@ export interface SettledObligation {
 }
 
 /**
- * Each done-when row's status across the batch's units, from their Guided rows (10.87), in the
+ * Each done-when row's status across the batch's units, from their Guided rows, in the
  * order rows first appear; each unit once per row, by its index. `overall` in the Guided statuses'
  * own words: not met when any required unit is, met when all are, met on n of m units, else no
  * evidence, as the old publisher wrote it.
@@ -355,7 +356,7 @@ const STATE_WORDS = [
 ] as const;
 
 /**
- * The batch's verification, by code from its checkpoints' proof states (11.16): how many checkpoints
+ * The batch's verification, by code from its checkpoints' proof states: how many checkpoints
  * its units' sections name, each distinct requirement and state once, and how many are in each state.
  */
 export const verificationOf = (

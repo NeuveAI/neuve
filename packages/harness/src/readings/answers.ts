@@ -38,13 +38,14 @@ import type { CodeFactor, CodeFacts } from "./code-facts.ts";
  * Indices into `factors`, `requirements` and `comments` tables, and class numbers, are 0-based
  * positions; section and file indices are the numbers the reading lists.
  *
- * Scope and tests (`ReadingsConfig.scopeAndTests`, off unless set). Assess answers in the tested
- * form (`AssessTestedAnswer`): a requirement also names the shown test rows that exercise it
- * (`testedBy`, held to `testRow`), beside `testable` and `untested` as before. Lane review answers in the
- * scoped form (`LaneReviewScopedAnswer`): `notAsked` lists the sections it is unsure of because the
- * goal and its done-when conditions do not ask for their change. Neither moves anything code
- * decides: `testedBy` is context and a count, and a section in `notAsked` is decided by its verdict,
- * `unsure`, as every unsure section is. Off, both forms and every function here are as before.
+ * Scope and tests (`ReadingsConfig.scopeAndTests`), which every new request sets. Assess
+ * answers in the tested form (`AssessTestedAnswer`): a requirement also names the shown test rows
+ * that exercise it (`testedBy`, held to `testRow`), beside `testable` and `untested`. Lane review
+ * answers in the scoped form (`LaneReviewScopedAnswer`): `notAsked` lists the sections it is unsure
+ * of because the goal and its done-when conditions do not ask for their change. Neither moves
+ * anything code decides: `testedBy` is context and a count, and a section in `notAsked` is decided
+ * by its verdict, `unsure`, as every unsure section is. Without it (an older frozen configuration),
+ * both readings answer in their base forms.
  *
  * Wire form. Both schemas sit inside the provider's strict structured-output subset as written: no
  * tuple anywhere (lists of integers and small objects with short keys), and no optional field (a
@@ -110,33 +111,14 @@ export const LIST_CEILING = 64;
 /** The ceiling of the two lists that may hold several entries per section: comments and unsure notes. */
 export const LONG_LIST_CEILING = 256;
 
-/**
- * 2: section rows are objects, absent fields are present and null, and the Assess bounds are smaller.
- * 3: classes of sections instead of one row per section; smaller bounds; size, declared kind and
- * removals are code's, so the model's factor kinds and impact effects leave them out.
- * 4: an empty cite, factor or requirement text, reason or gap is accepted and handled by code
- * (`empty-text`); an empty impact text is still refused.
- * 5: an impact entry whose text is empty or has no letter or digit is accepted and kept, under code's
- * words for its effect (`IMPACT_WORDS`).
- * 6: an impact entry is only for existing behaviour that changes (`added` leaves the model's
- * effects: what a section adds is in its rows); smaller caps and text bounds.
- */
 export const ASSESS_ANSWER_VERSION = 6;
-/**
- * 2: section rows are objects, and absent fields are present and null.
- * 3: one list of sections per verdict instead of one row per section; a shorter checked line.
- * 4: an empty cite, row ID, checked line, comment or unsure note is accepted and handled by code.
- * 6 (5 is the scope-and-tests form's): each row also gives its reading beside its status (`reading`),
- * and a met that code refuses keeps it, behind code's words (`MET_READING`).
- */
 export const LANE_REVIEW_ANSWER_VERSION = 6;
 /**
- * The answer forms with scope and tests on (`AssessTestedAnswer`, `LaneReviewScopedAnswer`): each
- * base form's version plus one, keyed only on that setting's steps. The base forms' next versions
- * skip these numbers, so a version never names two forms.
- * Assess 7: version 6, with `testedBy` beside each requirement's `testable` and `untested`.
- * Lane review 5: version 4, with `notAsked`. Lane review 7: version 6, with `notAsked`.
- * Lane review 8: claims carry evidence anchors for Verify.
+ * The answer forms of scope and tests (`AssessTestedAnswer`, `LaneReviewScopedAnswer`), in the key
+ * of the two readings' steps only when scope and tests is set. Each takes a number no form has
+ * used, and the base forms' next versions skip these numbers, so a version never names two forms.
+ * Assess 7 is Assess 6 with `testedBy` beside each requirement's `testable` and `untested`. Lane
+ * review 8 is Lane review 6 with `notAsked`, and its claims carry evidence anchors for Verify.
  */
 export const ASSESS_TESTED_ANSWER_VERSION = 7;
 export const LANE_REVIEW_SCOPED_ANSWER_VERSION = 8;
@@ -172,7 +154,7 @@ export type Effect = z.infer<typeof Effect>;
 const AssessEffect = z.enum(["narrowed", "disabled", "changed"]);
 /**
  * The effects a stored Assess answer may hold: answers of version 5 and before could also give
- * `added`, and a stored one still reads, as it did then. No new answer holds it.
+ * `added`, and a stored one that holds it parses. No new answer holds it.
  */
 const StoredAssessEffect = z.enum(["narrowed", "disabled", "changed", "added"]);
 type StoredAssessEffect = z.infer<typeof StoredAssessEffect>;
@@ -222,9 +204,9 @@ const Requirement = z.strictObject({
  * A requirement as the Assess answer gives it with scope and tests on: `testable` and `untested`
  * exactly as in `Requirement`, plus `testedBy`, the line cites of the shown test rows that exercise
  * it (changed rows of a section in a file declared test), or none. `testedBy` is context and a count
- * only: no code reads it to set a gap, a level, a lane, a proof state or a decision (owner ruling, 13
- * November: a recognised test is a hint, never evidence), and `untested` keeps its meaning, so
- * everything code decides from a requirement is what it is with the setting off.
+ * only: no code reads it to set a gap, a level, a lane, a proof state or a decision (a recognised
+ * test is a hint, never evidence), and `untested` keeps its meaning, so everything code decides
+ * from a requirement is what it is in the base form.
  */
 const TestedRequirement = z.strictObject({
   t: text(ANSWER_BOUNDS.requirementText),
@@ -309,7 +291,7 @@ const requirementsOf = (answer: {
  * An Assess answer as stored: a new one of either form, or one of an older version, whose impact
  * entries may give `added`. Only what reads a stored answer takes it (`AssessStored`,
  * `assessExpand`). One object, whose requirements carry `testedBy` only where the tested form gave
- * it, so an answer stored before scope and tests reads exactly as it did.
+ * it, so a stored answer of the base form parses unchanged.
  */
 export const StoredAssessAnswer = z.strictObject({
   ...assessAnswerOf(StoredAssessEffect).shape,
@@ -420,8 +402,8 @@ const notAskedOf = (
   (answer as { readonly notAsked?: ReadonlyArray<number> }).notAsked;
 /**
  * A Lane review answer as stored: either form, as one object whose `notAsked` is present only on
- * the scoped form (a stored reader takes one object, never a union of two that overlap). Every
- * answer stored before scope and tests reads exactly as it did.
+ * the scoped form (a stored reader takes one object, never a union of two that overlap), so a
+ * stored answer of the base form parses unchanged.
  */
 export const StoredLaneReviewAnswer = z.strictObject({
   ...LaneReviewAnswer.shape,
@@ -442,7 +424,7 @@ export const StoredLaneReviewAnswer = z.strictObject({
 /**
  * An answer whose rows were written before they gave a reading (a stored one of an older version),
  * read as one whose every row gave an empty reading; anything else as it is. Repair and the checks
- * both read through it, so a stored answer reads as it did, with no reading to show.
+ * both read through it, so such a stored answer parses, with no reading to show.
  */
 const withReadings = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -676,8 +658,8 @@ export const PROBLEM_CLASSES = [
   "unknown-cite",
   "empty-text",
   "unknown-proof",
-  // No longer found: a wordless impact entry is now kept in code's words (`empty-text`). The class
-  // stays so counts stored before read back.
+  // Never raised: a wordless impact entry is kept in code's words (`empty-text`). The class stays
+  // so stored counts still read back.
   "bad-impact-text",
   "row-not-given",
   "row-judged-twice",
@@ -843,7 +825,7 @@ export const groupingOf = (
       ...lists.map((list) => new Set(list.filter((s) => listed.has(s))).size),
     );
   if (kind === "assess") {
-    // Either form: only the classes are read here. The base form first, as before.
+    // Either form: only the classes are read here. The base form first.
     const base = AssessAnswer.safeParse(raw);
     const parsed = base.success ? base : AssessTestedAnswer.safeParse(raw);
     if (!parsed.success) return null;
@@ -869,7 +851,7 @@ export const groupingOf = (
  * The classes of problem code repairs without spending a turn on them, counted but never sent
  * back: an unknown cite is dropped; an empty text is treated as missing (`empty-text`); text over its bound is clipped; a list over its cap, comments
  * past three in a section included, is kept whole; a comment over its bound is withheld alone.
- * Every other class is sent back once, as before.
+ * Every other class is sent back once.
  */
 export const REPAIRED_WITHOUT_A_TURN: ReadonlySet<ProblemClass> = new Set([
   "unknown-cite",
@@ -1431,7 +1413,7 @@ const anchorsOf = (
  * not in the result: it is never given a judgement.
  *
  * It reads a stored answer (`StoredAssessAnswer`), so an older version's `added` impact entry
- * expands as it did then; a new answer never holds one, as the step stores only what passed
+ * expands too; a new answer never holds one, as the step stores only what passed
  * `AssessAnswer`.
  */
 export const assessExpand = (
@@ -2111,8 +2093,8 @@ export function laneReviewRepair(
   }
   // Every kept comment stays, past three in a section too: the cap is a problem for the reading
   // to fix, and the unit's ranking already cuts what is shown while every comment keeps its rank
-  // and fate. Cutting here lost comments, and a moved defect, now a question, would be cut by a
-  // second repair of this repair's own output.
+  // and fate. Cutting here would lose comments, and a moved defect, now a question, would be cut by
+  // a second repair of this repair's own output.
   const keptComments = [...commentsBySection.values()]
     .flat()
     .sort((a, b) => a.place - b.place)

@@ -1,5 +1,5 @@
 // Why: a moved install leaves agent and Git hooks calling a program that is gone. Each hook discards
-// its output and exits 0, so capture silently stops, and doctor used to say "set up". These cases
+// its output and exits 0, so capture silently stops while setup still looks complete. These cases
 // build that in a scratch home and check that the read-only inspection doctor uses names it, that
 // neuve setup hooks repairs it, and that a Git hook already as it should be is left unchanged.
 import { afterEach, expect, test } from "bun:test";
@@ -60,22 +60,18 @@ test("a hook calling a program that is gone is a finding, and setup hooks repair
     return path;
   };
   const setUp = (command: string) =>
-    runSetupHooks(
-      [
-        "--repo",
-        repo,
-        "--agents",
-        "claude-code",
-        "--claude-settings",
-        files["claude-code"],
-        "--codex-hooks",
-        files.codex,
-        "--command",
-        command,
-        "--no-stack",
-      ],
-      { stackStore: join(root, "stack") },
-    );
+    runSetupHooks([
+      "--repo",
+      repo,
+      "--agents",
+      "claude-code",
+      "--claude-settings",
+      files["claude-code"],
+      "--codex-hooks",
+      files.codex,
+      "--command",
+      command,
+    ]);
 
   expect(await inspectCapture(repo, hookFiles)).toEqual({
     configured: false,

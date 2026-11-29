@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: add ranged review gutters, folds and gap controls. See NOTICE.md.
+// Modified by Neuve AI in 2026: add ranged review gutters, folds and gap controls; remove the code editor integration. See NOTICE.md.
 
 import type { ElementContent, Element as HASTElement, Properties } from 'hast';
 import { toHtml } from 'hast-util-to-html';
@@ -10,7 +10,6 @@ import {
   DEFAULT_THEMES,
   DEFAULT_TOKENIZE_MAX_LENGTH,
 } from '../constants';
-import type { TextDocument } from '../editor/textDocument';
 import { areLanguagesAttached } from '../highlighter/languages/areLanguagesAttached';
 import {
   getHighlighterIfLoaded,
@@ -30,7 +29,6 @@ import type {
   ExpansionDirections,
   FileDiffMetadata,
   FileHeaderRenderMode,
-  HighlightedToken,
   HunkData,
   HunkExpansionRegion,
   HunkFold,
@@ -43,11 +41,9 @@ import type {
   SupportedLanguages,
   ThemedDiffResult,
 } from '../types';
-import { applyLineTextWithNewline } from '../utils/applyLineTextWithNewline';
 import { areDiffRenderOptionsEqual } from '../utils/areDiffRenderOptionsEqual';
 import { areDiffTargetsEqual } from '../utils/areDiffTargetsEqual';
 import { areRenderRangesEqual } from '../utils/areRenderRangesEqual';
-import { cleanLastNewline } from '../utils/cleanLastNewline';
 import { createAnnotationElement as createDefaultAnnotationElement } from '../utils/createAnnotationElement';
 import { createContentColumn } from '../utils/createContentColumn';
 import { createEmptyRowBuffer } from '../utils/createEmptyRowBuffer';
@@ -55,12 +51,6 @@ import { createFileHeaderElement } from '../utils/createFileHeaderElement';
 import { createNoNewlineElement } from '../utils/createNoNewlineElement';
 import { createPreElement } from '../utils/createPreElement';
 import { createSeparator } from '../utils/createSeparator';
-import {
-  applySessionChangedLines,
-  rebuildSessionHunks,
-  remapExpandedHunksForRegionChange,
-  type SessionRegionChange,
-} from '../utils/editSessionHunks';
 import { getFiletypeFromFileName } from '../utils/getFiletypeFromFileName';
 import { getHighlighterOptions } from '../utils/getHighlighterOptions';
 import {
@@ -88,13 +78,6 @@ import { isDiffPlainText } from '../utils/isDiffPlainText';
 import type { DiffLineMetadata } from '../utils/iterateOverDiff';
 import { iterateOverDiff } from '../utils/iterateOverDiff';
 import { renderDiffWithHighlighter } from '../utils/renderDiffWithHighlighter';
-import {
-  recomputeDiffHunksForEdit,
-  recomputeEmptyDocumentDiff,
-  recomputeTopAlignedAdditionDiff,
-  shouldTopAlignAdditionRecompute,
-  updateDiffHunks,
-} from '../utils/updateDiffHunks';
 import { getTrailingContextRangeSize } from '../utils/virtualDiffLayout';
 import type { WorkerPoolManager } from '../worker';
 
@@ -265,17 +248,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   // Completed background work waits here until the next render can update its
   // DOM and layout together.
   private pendingHighlightResult: PendingHighlightResult | undefined;
-  // Newly highlighted rows from a line-count edit wait here until the old row
-  // cache has been shifted to match the document's new line indexes.
-  private pendingStructuralRows: Map<number, HASTElement> | undefined;
-
-  // Edit-session state: while active, hunk updates go through the frozen
-  // region skeleton (editSessionHunks) instead of the full recompute, and
-  // rendering stays on the main thread with editor-compatible token markup —
-  // the editor's caret/selection mapping needs the token transformer, and
-  // the pool's global options are not guaranteed to produce it. The pool
-  // keeps serving every surface without a session.
-  private editSessionActive = false;
 
   constructor(
     public options: DiffHunksRendererOptions = { theme: DEFAULT_THEMES },
@@ -293,7 +265,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   }
 
   public cleanUp(): void {
-    this.endEditSession();
     this.recycle();
     this.expandedHunks.clear();
     this.workerManager = undefined;
@@ -303,208 +274,15 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   public recycle(): void {
     this.highlighter = undefined;
     this.diff = undefined;
-    if (this.editSessionActive) {
-      // The editor keeps its document and undo history while offscreen. Its
-      // private highlight result belongs to that session and can resume too.
-      if (this.renderCache != null) {
-        this.renderCache.renderRange = undefined;
-      }
-      this.pendingHighlightResult = undefined;
-      this.pendingStructuralRows = undefined;
-    } else {
-      this.clearRenderCache();
-    }
+    this.clearRenderCache();
     this.additionAnnotations = {};
     this.deletionAnnotations = {};
     this.workerManager?.cleanUpTasks(this);
   }
 
-  /**
-   * Enter edit-session mode: hunk updates preserve the current region
-   * skeleton instead of recomputing hunks, and rendering happens locally
-   * with the token transformer forced on (worker-pool requests/results are
-   * suspended for this renderer). When the session was freshly cloned from
-   * `externalDiff`, compatible highlighted markup is detached from its external
-   * cache owner so the editor can reuse it without mutating shared data. An
-   * empty additions document gets one row for the editor's caret.
-   */
-  public beginEditSession(
-    diff: FileDiffMetadata,
-    externalDiff?: FileDiffMetadata
-  ): void {
-    const { editSessionActive: wasAlreadyActive } = this;
-    this.editSessionActive = true;
-    if (!wasAlreadyActive) {
-      this.pendingHighlightResult = undefined;
-    }
-    this.diff = diff;
-    // A replacement creates a new session diff. The old session's result
-    // cannot become the new one's private editor markup.
-    if (
-      wasAlreadyActive &&
-      this.renderCache != null &&
-      this.renderCache.diff !== diff
-    ) {
-      this.clearRenderCache();
-    }
-    const { renderCache } = this;
-
-    if (!diff.isPartial && diff.additionLines.length === 0) {
-      Object.assign(
-        diff,
-        recomputeEmptyDocumentDiff(diff, this.options.parseDiffOptions)
-      );
-      this.markEditSessionPass(diff);
-      this.clearRenderCache();
-      return;
-    }
-
-    if (renderCache == null) {
-      return;
-    }
-    // Edit updates call this again before each write. That cache is already
-    // private and must retain plain-text session results.
-    if (wasAlreadyActive && renderCache.diff === diff) {
-      return;
-    }
-    const { options } = this.getRenderOptions(diff);
-    const cacheBelongsToSession = renderCache.diff === diff;
-    const cacheBelongsToExternal =
-      externalDiff != null &&
-      areDiffTargetsEqual(renderCache.diff, externalDiff);
-    const { result } = renderCache;
-    if (
-      !renderCache.highlighted ||
-      result == null ||
-      !areDiffRenderOptionsEqual(renderCache.options, options) ||
-      (!cacheBelongsToSession && !cacheBelongsToExternal)
-    ) {
-      this.clearRenderCache();
-      return;
-    }
-    if (cacheBelongsToSession) {
-      return;
-    }
-
-    // Edit paths replace addition entries and their containing array,
-    // but only read the existing HAST nodes and deletion entries.
-    this.renderCache = {
-      diff,
-      options,
-      highlighted: true,
-      result: {
-        ...result,
-        code: {
-          ...result.code,
-          additionLines: [...result.code.additionLines],
-        },
-      },
-      renderRange: renderCache.renderRange,
-    };
-  }
-
-  /** Leave edit-session mode. The exit recompute is the host's concern. */
-  public endEditSession(): void {
-    this.editSessionActive = false;
-    this.pendingHighlightResult = undefined;
-    if (this.diff == null) {
-      this.clearRenderCache();
-    }
-  }
-
-  /**
-   * Ensures that the DOM is compatible with editor render updates
-   */
-  public editorRenderReady(): boolean {
-    return (
-      this.renderCache?.options.useTokenTransformer === true &&
-      this.renderCache.highlighted &&
-      this.renderCache.result != null
-    );
-  }
-
-  /**
-   * Re-highlights the current diff in the background and stages the fresh
-   * result for the next render. Needed after an edit session's exit recompute:
-   * session passes plain-fill shifted lines in the cached result, and the
-   * recompute mutates the keyless session diff in place, so object identity
-   * alone would otherwise treat the stale highlight as current forever. The
-   * current result — content-correct, mostly highlighted — keeps rendering
-   * until the fresh one is promoted, so no interim paint drops highlighting.
-   */
-  public refreshHighlightedResult(): Promise<void> {
-    const { diff, renderCache, workerManager } = this;
-    if (
-      diff == null ||
-      renderCache == null ||
-      !areDiffTargetsEqual(renderCache.diff, diff) ||
-      isDiffPlainText(diff) ||
-      isDiffMassive(diff, this.getTokenizeMaxLength())
-    ) {
-      return Promise.resolve();
-    }
-    // The pool's diff cache is keyed by cacheKey, so a worker refresh needs
-    // one; a keyless diff uses the local highlighter fallback below instead.
-    if (
-      !this.editSessionActive &&
-      workerManager?.isWorkingPool() === true &&
-      diff.cacheKey != null
-    ) {
-      workerManager.evictDiffFromCache(diff.cacheKey);
-      return workerManager
-        .primeDiffHighlightCache(diff)
-        .then(() => {
-          this.applyRefreshedResult(
-            diff,
-            workerManager.getDiffResultCache(diff)
-          );
-        })
-        .catch((error: unknown) => this.onHighlightError(error));
-    }
-    return this.asyncHighlight(diff)
-      .then((fresh) => this.applyRefreshedResult(diff, fresh))
-      .catch((error: unknown) => this.onHighlightError(error));
-  }
-
-  // Holds a freshly highlighted result for the next render transaction, unless
-  // the renderer moved on while the highlight ran (new diff, options change,
-  // or a new edit session whose passes the fresh result wouldn't reflect).
-  private applyRefreshedResult(
-    diff: FileDiffMetadata,
-    fresh: RenderDiffResult | undefined
-  ): void {
-    const { diff: currentDiff, renderCache } = this;
-    if (
-      fresh == null ||
-      currentDiff == null ||
-      renderCache == null ||
-      !areDiffTargetsEqual(currentDiff, diff) ||
-      !areDiffTargetsEqual(renderCache.diff, diff) ||
-      this.editSessionActive
-    ) {
-      return;
-    }
-    const { options } = this.getRenderOptions(currentDiff);
-    if (!areDiffRenderOptionsEqual(options, fresh.options)) {
-      return;
-    }
-    this.pendingHighlightResult = {
-      diff: currentDiff,
-      options: fresh.options,
-      highlighted: true,
-      result: fresh.result,
-    };
-    this.onRenderUpdate?.();
-  }
-
-  public get diffCache(): FileDiffMetadata | undefined {
-    return this.renderCache?.diff ?? this.diff;
-  }
-
   public clearRenderCache(): void {
     this.renderCache = undefined;
     this.pendingHighlightResult = undefined;
-    this.pendingStructuralRows = undefined;
   }
 
   public setOptions(options: DiffHunksRendererOptions): void {
@@ -534,10 +312,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       region.fromEnd += expansionLineCount;
     }
     // NOTE(amadeus): If our render cache is not highlighted, we need to clear
-    // it, otherwise we won't have the correct AST lines. Clearing is safe
-    // mid-edit-session even though the dirty cache carries live edits: both
-    // session hunk-update paths keep diff.additionLines current every pass,
-    // so the rebuilt AST reproduces the live document.
+    // it, otherwise we won't have the correct AST lines.
     if (this.renderCache?.highlighted !== true) {
       this.clearRenderCache();
     }
@@ -565,13 +340,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
     this.expandedHunks = new Map(expandedHunks);
   }
 
-  /** Replace the whole expansion map (session-exit expansion remapping). */
-  public setExpandedHunksMap(
-    expandedHunks: Map<number, HunkExpansionRegion>
-  ): void {
-    this.expandedHunks = expandedHunks;
-  }
-
   public setLineAnnotations(
     lineAnnotations: DiffLineAnnotation<LAnnotation>[]
   ): void {
@@ -590,264 +358,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       map[annotation.lineNumber] = arr;
       arr.push(annotation);
     }
-  }
-
-  /**
-   * Returns true when a session-mode pass changed the region skeleton itself
-   * (a gap edit synthesized or merged regions), which changes the rendered
-   * row set without a line-count change — the host must escalate to a full
-   * re-render instead of its cheap refresh path.
-   */
-  public updateRenderCache(
-    dirtyLines: Map<number, Array<HighlightedToken>>,
-    themeType: 'dark' | 'light',
-    lineCountChangeInFlight = false
-  ): boolean {
-    this.pendingStructuralRows = undefined;
-    const { renderCache } = this;
-    if (renderCache == null) {
-      return false;
-    }
-    const { result, diff } = renderCache;
-    if (result == null) {
-      return false;
-    }
-    if (diff.isPartial) {
-      throw new Error('Could not update render cache for partial diff');
-    }
-
-    const hastLines = result.code.additionLines;
-    const pendingStructuralRows = (this.pendingStructuralRows =
-      lineCountChangeInFlight ? new Map<number, HASTElement>() : undefined);
-    // Structural rows use post-edit indexes while the current diff and HAST
-    // still use pre-edit indexes. Hold those rows until applyDocumentChange
-    // has shifted the old data into its authoritative positions.
-    const changedAdditionLines: number[] = [];
-    const previousAdditionLines = new Map<number, string>();
-    for (const [line, tokens] of dirtyLines) {
-      const prev = hastLines[line] as HASTElement | undefined;
-      const prevProps = prev?.properties ?? {};
-      const lineText = tokens.map((a) => a[2]).join('');
-      const canSyncDiffLine = line < diff.additionLines.length;
-      const prevLine = canSyncDiffLine ? (diff.additionLines[line] ?? '') : '';
-      const prevText = cleanLastNewline(prevLine);
-      // The host text document can expose one extra trailing empty line when
-      // the file ends with a newline. Deferred tokenization must not grow
-      // additionLines from that mismatch or hunk trailing context desyncs.
-      if (pendingStructuralRows == null && canSyncDiffLine) {
-        diff.additionLines[line] = applyLineTextWithNewline(prevLine, lineText);
-        if (prevText !== lineText) {
-          changedAdditionLines.push(line);
-          previousAdditionLines.set(line, prevLine);
-        }
-      }
-      const row: HASTElement = {
-        type: 'element',
-        tagName: 'div',
-        properties: {
-          'data-line': prevProps['data-line'] ?? line + 1,
-          'data-line-index': prevProps['data-line-index'] ?? line,
-          'data-line-type': prevProps['data-line-type'] ?? 'context',
-        },
-        children: tokens.map(([char, fg, text]) => {
-          if (char === 0 && fg === '') {
-            if (text === '') {
-              return {
-                type: 'element',
-                tagName: 'br',
-                properties: {},
-                children: [],
-              };
-            }
-            return { type: 'text', value: text };
-          }
-          return {
-            type: 'element',
-            tagName: 'span',
-            properties: {
-              'data-char': char,
-              style: `color:${fg};`,
-            },
-            children: [{ type: 'text', value: text }],
-          };
-        }),
-      };
-      if (pendingStructuralRows != null) {
-        pendingStructuralRows.set(line, row);
-      } else {
-        hastLines[line] = row;
-      }
-    }
-
-    let regionsChanged = false;
-    if (changedAdditionLines.length > 0) {
-      if (this.editSessionActive) {
-        if (
-          diff.additionLines.length <= 1 &&
-          diff.additionLines.join('') === ''
-        ) {
-          this.applyRecomputePreservingSessionType(
-            diff,
-            recomputeEmptyDocumentDiff(diff, this.options.parseDiffOptions)
-          );
-          regionsChanged = true;
-        } else if (shouldTopAlignAdditionRecompute(diff, diff.additionLines)) {
-          this.applyRecomputePreservingSessionType(
-            diff,
-            recomputeTopAlignedAdditionDiff(
-              diff,
-              diff.additionLines,
-              this.options.parseDiffOptions
-            )
-          );
-          regionsChanged = true;
-        } else {
-          const change = applySessionChangedLines(
-            diff,
-            changedAdditionLines,
-            this.options.parseDiffOptions,
-            previousAdditionLines
-          );
-          this.applyExpansionRemap(change);
-          regionsChanged = change != null;
-        }
-      } else {
-        Object.assign(
-          diff,
-          updateDiffHunks(
-            diff,
-            changedAdditionLines,
-            this.options.parseDiffOptions
-          )
-        );
-      }
-    }
-
-    result.baseThemeType = themeType;
-    renderCache.isDirty = true;
-    return regionsChanged;
-  }
-
-  private applyExpansionRemap(change: SessionRegionChange | undefined): void {
-    if (change != null) {
-      this.expandedHunks = remapExpandedHunksForRegionChange(
-        this.expandedHunks,
-        change
-      );
-    }
-  }
-
-  // Rebuild the session diff from the document even without a highlighted
-  // result; suspended programmatic edits still need current hunks on return.
-  public applyDocumentChange(
-    textDocument: TextDocument<'file-diff', LAnnotation>
-  ): void {
-    const { pendingStructuralRows, renderCache } = this;
-    this.pendingStructuralRows = undefined;
-    const diff = this.diff ?? renderCache?.diff;
-    if (diff == null) {
-      return;
-    }
-    const result = renderCache?.result;
-    if (diff.isPartial) {
-      throw new Error('Could not apply document change for partial diff');
-    }
-
-    // The structural token pass leaves the diff in its pre-edit shape so this
-    // document remains the single source of truth for shifting its lines.
-    // Reading line-by-line also preserves blank documents and the final
-    // editable empty row after a trailing line break.
-    const { additionLines: previousAdditionLines } = diff;
-    diff.additionLines = getEditorDocumentLines(textDocument);
-    if (result != null) {
-      result.code.additionLines = realignAdditionHastLines(
-        previousAdditionLines,
-        diff.additionLines,
-        result.code.additionLines,
-        textDocument
-      );
-    }
-    // An empty document splits into zero addition lines, which would recompute
-    // to a diff with no editable rows and leave the attached host with no
-    // line element for its caret (the additions column vanishes in split;
-    // unified shows only deletions). Keep one empty editable line instead.
-    if (diff.additionLines.length <= 1 && diff.additionLines.join('') === '') {
-      this.applyRecomputePreservingSessionType(
-        diff,
-        recomputeEmptyDocumentDiff(diff, this.options.parseDiffOptions)
-      );
-      if (result != null) {
-        result.code.additionLines[0] = createPlainAdditionLineElement(
-          0,
-          textDocument.getLineText(0)
-        );
-      }
-    } else if (this.editSessionActive) {
-      this.applySessionDocumentChange(diff, previousAdditionLines);
-    } else {
-      Object.assign(
-        diff,
-        recomputeDiffHunksForEdit(diff, this.options.parseDiffOptions)
-      );
-    }
-
-    if (pendingStructuralRows != null && result != null) {
-      for (const [line, row] of pendingStructuralRows) {
-        if (line < result.code.additionLines.length) {
-          result.code.additionLines[line] = row;
-        }
-      }
-    }
-
-    if (renderCache != null) {
-      renderCache.isDirty = true;
-    }
-  }
-
-  // Session-mode counterpart of the line-count recompute: derive canonical
-  // old/current pairing and rebuild the old-side region skeleton from it.
-  private applySessionDocumentChange(
-    diff: FileDiffMetadata,
-    previousAdditionLines: readonly string[]
-  ): void {
-    const { parseDiffOptions } = this.options;
-    const rawLines = diff.additionLines;
-    if (shouldTopAlignAdditionRecompute(diff, rawLines)) {
-      this.applyRecomputePreservingSessionType(
-        diff,
-        recomputeTopAlignedAdditionDiff(diff, rawLines, parseDiffOptions)
-      );
-      return;
-    }
-    this.applyExpansionRemap(
-      rebuildSessionHunks(
-        diff,
-        parseDiffOptions,
-        (index) => previousAdditionLines[index]
-      )
-    );
-  }
-
-  // Empty-document and top-aligned recomputes rebuild the complete diff. While
-  // editing, keep the session's original classification until finalization.
-  private applyRecomputePreservingSessionType(
-    diff: FileDiffMetadata,
-    update: ReturnType<typeof recomputeEmptyDocumentDiff>
-  ): void {
-    const sessionType = this.editSessionActive ? diff.type : undefined;
-    Object.assign(diff, update);
-    if (sessionType != null) {
-      diff.type = sessionType;
-    }
-    this.markEditSessionPass(diff);
-  }
-
-  // Records a session pass that replaced hunks wholesale.
-  private markEditSessionPass(diff: FileDiffMetadata): void {
-    if (!this.editSessionActive) {
-      return;
-    }
-    diff.editSessionDirty = true;
   }
 
   protected getUnifiedLineDecoration({
@@ -973,10 +483,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       result: massiveDiff ? undefined : cache?.result,
       renderRange: undefined,
     };
-    if (
-      !this.editSessionActive &&
-      this.workerManager?.isWorkingPool() === true
-    ) {
+    if (this.workerManager?.isWorkingPool() === true) {
       if (this.renderCache.result == null && !massiveDiff) {
         // We should only kick off a preload of the AST if we have a WorkerPool
         this.workerManager.highlightDiffAST(this, this.diff);
@@ -1016,22 +523,13 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   private getRenderOptions(diff: FileDiffMetadata): GetRenderOptionsReturn {
     const options: RenderDiffOptions = (() => {
       if (this.workerManager?.isWorkingPool() === true) {
-        const poolOptions = this.workerManager.getDiffRenderOptions();
-        // Active edit sessions require `useTokenTransformer: true`
-        if (
-          this.editSessionActive &&
-          poolOptions.useTokenTransformer !== true
-        ) {
-          return { ...poolOptions, useTokenTransformer: true };
-        }
-        return poolOptions;
+        return this.workerManager.getDiffRenderOptions();
       }
       const { theme, tokenizeMaxLineLength, lineDiffType, maxLineDiffLength } =
         this.getOptionsWithDefaults();
       return {
         theme,
-        useTokenTransformer:
-          this.editSessionActive || this.options.useTokenTransformer === true,
+        useTokenTransformer: this.options.useTokenTransformer === true,
         tokenizeMaxLineLength,
         lineDiffType,
         maxLineDiffLength,
@@ -1103,10 +601,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       return true;
     }
 
-    if (
-      !this.editSessionActive &&
-      this.workerManager?.isWorkingPool() === true
-    ) {
+    if (this.workerManager?.isWorkingPool() === true) {
       return !renderCache.highlighted;
     }
 
@@ -1154,10 +649,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       this.renderCache.renderRange,
       renderRange
     );
-    if (
-      !this.editSessionActive &&
-      this.workerManager?.isWorkingPool() === true
-    ) {
+    if (this.workerManager?.isWorkingPool() === true) {
       // Hydration has highlighted DOM but no local AST. Keep that DOM until
       // its corresponding worker result is ready.
       const preserveHydratedContent =
@@ -1324,34 +816,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       expandedHunks: forcePlainText ? true : undefined,
       collapsedContextThreshold,
     });
-    if (
-      this.editSessionActive &&
-      diff.additionLines.length === 1 &&
-      diff.additionLines[0] === '' &&
-      result.code.additionLines[0] == null
-    ) {
-      let fallbackLine: DiffLineMetadata | undefined;
-      iterateOverDiff({
-        diff,
-        diffStyle: 'both',
-        expandedHunks: forcePlainText ? true : undefined,
-        collapsedContextThreshold,
-        callback: ({ additionLine }) => {
-          if (additionLine?.lineIndex !== 0) return;
-          fallbackLine = additionLine;
-          return true;
-        },
-      });
-      if (fallbackLine == null) {
-        throw new Error('DiffHunksRenderer: missing empty addition line');
-      }
-      result.code.additionLines[0] = createPlainAdditionLineElement(
-        0,
-        '',
-        fallbackLine.unifiedLineIndex,
-        fallbackLine.splitLineIndex
-      );
-    }
     return { result, options };
   }
 
@@ -1361,9 +825,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
     options: RenderDiffOptions,
     highlighted = true
   ): void {
-    if (this.editSessionActive) {
-      return;
-    }
     this.applyHighlightResult(diff, result, options, highlighted);
   }
 
@@ -1408,9 +869,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
     diff: FileDiffMetadata,
     options: RenderDiffOptions
   ): RenderDiffResult | undefined {
-    if (this.editSessionActive) {
-      return undefined;
-    }
     const cache = this.workerManager?.getDiffResultCache(diff);
     if (cache == null || !areDiffRenderOptionsEqual(options, cache.options)) {
       return undefined;
@@ -1477,7 +935,6 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       collapsedContextThreshold,
       hunkSeparators,
     } = this.getOptionsWithDefaults();
-    const isRenderCacheDirty = this.renderCache?.isDirty ?? false;
     // NEUVE FORK: ranged review presentation (see BaseDiffOptions).
     const pairedNumbers =
       diffStyle === 'unified' && this.options.unifiedLineNumbers === 'both';
@@ -1850,24 +1307,12 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
           if (additionLineContent != null) {
             additionLineContent = withContentProperties(
               additionLineContent,
-              lineDecoration.contentProperties,
-              isRenderCacheDirty && additionLine != null
-                ? {
-                    'data-line': additionLine.lineNumber,
-                    'data-line-index': `${unifiedLineIndex},${splitLineIndex}`,
-                  }
-                : undefined
+              lineDecoration.contentProperties
             );
           } else if (deletionLineContent != null) {
             deletionLineContent = withContentProperties(
               deletionLineContent,
-              lineDecoration.contentProperties,
-              isRenderCacheDirty && deletionLine != null
-                ? {
-                    'data-line': deletionLine.lineNumber,
-                    'data-line-index': `${unifiedLineIndex},${splitLineIndex}`,
-                  }
-                : undefined
+              lineDecoration.contentProperties
             );
           }
           pushLineWithAnnotation({
@@ -1973,13 +1418,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
           if (deletionLine != null) {
             const deletionLineDecorated = withContentProperties(
               deletionLineContent,
-              deletionLineDecoration.contentProperties,
-              isRenderCacheDirty
-                ? {
-                    'data-line': deletionLine.lineNumber,
-                    'data-line-index': `${deletionLine.unifiedLineIndex},${splitLineIndex}`,
-                  }
-                : undefined
+              deletionLineDecoration.contentProperties
             );
             pushGutterLineNumber(
               'deletions',
@@ -1995,13 +1434,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
           if (additionLine != null) {
             const additionLineDecorated = withContentProperties(
               additionLineContent,
-              additionLineDecoration.contentProperties,
-              isRenderCacheDirty
-                ? {
-                    'data-line': additionLine.lineNumber,
-                    'data-line-index': `${additionLine.unifiedLineIndex},${splitLineIndex}`,
-                  }
-                : undefined
+              additionLineDecoration.contentProperties
             );
             pushGutterLineNumber(
               'additions',
@@ -2731,13 +2164,12 @@ function pushSeparator(
 
 function withContentProperties(
   lineNode: ElementContent | undefined,
-  contentProperties?: Properties,
-  extendProperties?: Properties
+  contentProperties?: Properties
 ): ElementContent | undefined {
   if (
     lineNode == null ||
     lineNode.type !== 'element' ||
-    (contentProperties == null && extendProperties == null)
+    contentProperties == null
   ) {
     return lineNode;
   }
@@ -2746,123 +2178,8 @@ function withContentProperties(
     properties: {
       ...lineNode.properties,
       ...contentProperties,
-      ...extendProperties,
     },
   };
-}
-
-// Number of entries in a split-line array that hold document content. A
-// document ending in a line break is represented two ways during a session:
-// the parsed-diff shape (`splitFileContents`) has no entry for the empty line
-// that final break implies, while the editor-document shape
-// (`getEditorDocumentLines`) exposes it as a trailing `''` entry. Only that
-// representational tail is ever `''` — every other entry keeps its line break
-// or is the raw final line — so trimming it yields comparable content lines.
-function contentLineCount(lines: string[]): number {
-  return lines.length > 0 && lines[lines.length - 1] === ''
-    ? lines.length - 1
-    : lines.length;
-}
-
-// Realigns the cached per-line addition HAST array with an edited document.
-// Cached entries are looked up by line index, so a line inserted or removed
-// mid-document must shift the surviving entries to their new indexes —
-// otherwise rows hidden during the edit (collapsed context) render another
-// line's stale tokens once they become visible. Entries outside the changed
-// window keep their highlighted content; changed rows without fresh tokens
-// become plain-text elements for the editor's next background pass.
-//
-// The bottom-up scan runs over content lines only: a session's first
-// line-count edit still has `previousLines` in the parsed-diff shape while
-// `nextLines` is editor-shaped, and comparing the raw tails would mismatch on
-// the representational trailing `''`, zero out the suffix, and plain-fill
-// every line below the tokenizer's render window.
-function realignAdditionHastLines<LAnnotation>(
-  previousLines: string[],
-  nextLines: string[],
-  hastLines: ElementContent[],
-  textDocument: TextDocument<'file-diff', LAnnotation>
-): ElementContent[] {
-  const previousContentLength = contentLineCount(previousLines);
-  const nextContentLength = contentLineCount(nextLines);
-  const maxShared = Math.min(previousContentLength, nextContentLength);
-  let prefix = 0;
-  while (prefix < maxShared && previousLines[prefix] === nextLines[prefix]) {
-    prefix++;
-  }
-  let suffix = 0;
-  while (
-    suffix < maxShared - prefix &&
-    previousLines[previousContentLength - 1 - suffix] ===
-      nextLines[nextContentLength - 1 - suffix]
-  ) {
-    suffix++;
-  }
-
-  const realigned: ElementContent[] = new Array(nextLines.length);
-  for (let index = 0; index < prefix; index++) {
-    realigned[index] = hastLines[index];
-  }
-  for (let offset = 0; offset < suffix; offset++) {
-    realigned[nextContentLength - 1 - offset] =
-      hastLines[previousContentLength - 1 - offset];
-  }
-  // A trailing empty entry present on both sides keeps its cached row.
-  if (
-    previousContentLength < previousLines.length &&
-    nextContentLength < nextLines.length
-  ) {
-    realigned[nextLines.length - 1] = hastLines[previousLines.length - 1];
-  }
-  for (let index = prefix; index < nextLines.length; index++) {
-    realigned[index] ??= createPlainAdditionLineElement(
-      index,
-      textDocument.getLineText(index)
-    );
-  }
-  return realigned;
-}
-
-function createPlainAdditionLineElement(
-  lineIndex: number,
-  lineText: string,
-  unifiedLineIndex = lineIndex,
-  splitLineIndex = lineIndex
-): HASTElement {
-  return {
-    type: 'element',
-    tagName: 'div',
-    properties: {
-      'data-line': lineIndex + 1,
-      'data-line-index': `${unifiedLineIndex},${splitLineIndex}`,
-      'data-line-type': 'context',
-    },
-    children: [
-      {
-        type: 'element',
-        tagName: 'span',
-        properties: {
-          'data-char': 0,
-        },
-        children: [
-          {
-            type: 'text',
-            value: lineText,
-          },
-        ],
-      },
-    ],
-  };
-}
-
-function getEditorDocumentLines<LAnnotation>(
-  textDocument: TextDocument<'file-diff', LAnnotation>
-): string[] {
-  const lines: string[] = [];
-  for (let line = 0; line < textDocument.lineCount; line++) {
-    lines.push(textDocument.getLineText(line, true));
-  }
-  return lines;
 }
 
 // Renames can supply 2 different languages, so lets go ahead and figure out

@@ -6,17 +6,6 @@ import { createHash } from "node:crypto";
  * catalogue probe also reads the pure error-body parser here.
  */
 
-/** Raw usage as the Responses API reports it, read by route.ts for telemetry and cost. */
-export interface RawOpenAiUsage {
-  readonly input_tokens?: number;
-  readonly input_tokens_details?: {
-    readonly cached_tokens?: number;
-    readonly cache_write_tokens?: number;
-  };
-  readonly output_tokens?: number;
-  readonly output_tokens_details?: { readonly reasoning_tokens?: number };
-}
-
 /** The single namespace the harness's function tools are grouped in. */
 export const TOOL_NAMESPACE = "neuve";
 
@@ -45,12 +34,10 @@ export const conversationId = (runId: string, agent: string) => {
 
 /**
  * How long an attempt may go with no sign of life outside an open reasoning item, waiting for the
- * response headers or the next stream event, before it is aborted as stalled and retried. From the
- * run log of 22 October 2026: a Sol call got its headers after 13.5 s and `response.created`, then
- * nothing for about 10 minutes until the run's 9:45 cut-off (10.42) ended the review with
- * Investigate never through a turn. The longest healthy wait for headers seen so far is 44.8 s
- * (Understand turn 3 of that run) and the longest silence mid-stream 29.9 s, so 120 s leaves well
- * over twice either before a stall is called.
+ * response headers or the next stream event, before it is aborted as stalled and retried. A stalled
+ * call can get its headers and `response.created` and then send nothing; without this limit it
+ * would wait until the run's cut-off. The longest healthy wait for headers seen is 44.8 s and the
+ * longest silence mid-stream 29.9 s, so 120 s leaves over twice either before a stall is called.
  */
 export const STREAM_STALL_MS = 120_000;
 
@@ -259,7 +246,7 @@ export class StreamStall {
  * no `touch`, at which point the result rejects with a `StreamStall` at once, whether or not `run`
  * honours the signal. Each `touch` names the phase the attempt is in next: `reasoningMs` applies
  * while it waits inside an open reasoning item, `quietMs` otherwise. The watch ends with `run` or
- * when `parent` aborts. Times come from Bun's performance clock (10.97), not Effect's, so a test
+ * when `parent` aborts. Times come from Bun's performance clock, not Effect's, so a test
  * clock cannot hold a stall off forever.
  */
 export const watchForStall = <A>(

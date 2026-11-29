@@ -1,5 +1,5 @@
-// Why: the owner saw a never-checked account card show a check time from 1970, and a weekly
-// limit drawn as current three days after it reset. The card must not say either.
+// Why: an account never checked must show no check time, such as one from 1970, and a weekly
+// limit must not read as current once it has reset.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -52,7 +52,7 @@ test("a limit whose reset has passed is not drawn, and a live one is", async () 
 	expect(text).toContain("5-hour limit: 20% used · resets");
 });
 
-// Why: an account with no folder of its own was described as signed in through "not this account".
+// Why: an account with no folder of its own must not read as signed in through "not this account".
 // The card names where the sign-in comes from instead.
 test("a sign-in from outside Claude Code's login names its source", async () => {
 	const { accountDescription } = await import("../src/accounts-copy");
@@ -65,7 +65,7 @@ test("a sign-in from outside Claude Code's login names its source", async () => 
 	).toBe("Signed in through a credential helper, not a Claude Code login");
 });
 
-// Why: the owner saw one ChatGPT plan listed three times, once per runtime that reaches it.
+// Why: one ChatGPT plan must not be listed once per runtime that reaches it.
 test("accounts of one sign-in show as one row, and a different sign-in keeps its own", async () => {
 	const chatgpt = (name: string, signIn: AccountStatus["signIn"], limits: AccountStatus["limits"] = []) =>
 		AccountStatus.parse({ name, kind: "chatgpt-subscription", signIn, limits, checkedAt: "2026-11-24T10:00:00Z" });
@@ -84,9 +84,9 @@ test("accounts of one sign-in show as one row, and a different sign-in keeps its
 	expect(two).toContain("ChatGPT · work");
 });
 
-// Why: a ChatGPT account that OpenAI refused folded into the signed-in row, so the refusal never showed.
-// The owner, 28 November 2026: an account that needs you to sign in again keeps its own row (17.88).
-test("an added account that needs signing in again keeps its own row; built-ins fold as before", async () => {
+// Why: a ChatGPT account that OpenAI refused must not fold into the signed-in row, where its refusal
+// never shows. An account that needs you to sign in again keeps its own row.
+test("an added account that needs signing in again keeps its own row; built-ins fold into one", async () => {
 	const chatgpt = (name: string, signIn: AccountStatus["signIn"], builtIn = false) =>
 		AccountStatus.parse({ name, kind: "chatgpt-subscription", signIn, limits: [], checkedAt: "2026-11-24T10:00:00Z", ...(builtIn ? { builtIn } : {}) });
 	const builtIns = [

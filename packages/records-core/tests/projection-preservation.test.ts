@@ -68,7 +68,7 @@ test("an event requiring a compatible read leaves all projections untouched and 
       const [row] = yield* sql<{
         envelope: string;
         id: string;
-      }>`SELECT id, envelope FROM events WHERE kind='unit.recorded@1'`;
+      }>`SELECT id, envelope FROM events WHERE kind='unit.recorded@2'`;
       if (row === undefined) throw new Error("unit event absent");
       const newer = {
         ...JSON.parse(row.envelope),

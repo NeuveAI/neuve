@@ -157,7 +157,8 @@ export const agentRoutes = (options: {
         logicalProvider: `${ROUTE_ALIAS_PREFIX}${runId}:${conversationId}`,
         physicalProvider: route.provider,
         physicalModel: route.model,
-        // Only an effort that is not the route's is stored, so a default binding is as before.
+        // Only an effort that is not the route's is stored, so a binding at the route's effort
+        // stores no effort.
         ...(effort === undefined || effort === route.effort ? {} : { effort }),
         mode: { kind: "normal" },
         // Scheduling advice, not identity: `sameRoute` leaves it out, and a binding without it reads as none.

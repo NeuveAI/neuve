@@ -93,7 +93,7 @@ async function setup(now = () => Date.now() - 120_000) {
         handlers: {
           "chat.turn-retry@1": Worker.defaultHandlers["chat.turn-retry@1"]!,
         },
-        openSessions: Effect.succeed(1),
+        idleTimeout: "1 hour",
         afterRecovery: Effect.sync(() => ready.resolve()),
       }),
     ),
@@ -366,7 +366,7 @@ test("a durable side-effect result survives worker restart and a provider's repr
     run.fake.frames.push({ calls }, { text: "effect recorded" });
     await run.submit("perform the effect");
     expect(run.executed).toEqual([7]);
-    // These are the pi-published messages/result, not the old bridge's in-memory call set.
+    // These are the pi-published messages and result.
     const messages = JSON.parse(
       JSON.stringify(await run.messages()),
     ) as import("@earendil-works/pi-ai").Message[];

@@ -84,12 +84,12 @@ export const receipt = (runKey: string, stages: number) => ({
 });
 
 /**
- * One cycle whose log holds version 1 and version 2 events side by side, plus every new kind of
- * M3: a unit recorded at version 1 and recorded again at version 2 after the agent merged it; a
- * version 2 unit assessed at 10.55's case (high complexity, a validation gap, human-suggested); a
+ * One cycle whose log holds version 1 and version 2 events side by side, plus every kind added with
+ * them: a unit recorded at version 1 and recorded again at version 2 after the agent merged it; a
+ * version 2 unit assessed high complexity with a validation gap, on the human-suggested lane; a
  * human-required unit; v1 and v2 context references and comments, including a forged-evidence
- * defect and a test-bloat warning; dispositions at both versions, one resting on its defect comment;
- * delivery content, gaps, stage and run telemetry, and the packet. Minted in causal order.
+ * defect and a test-bloat warning; dispositions at both versions, one resting on its defect
+ * comment; delivery content, gaps, stage and run telemetry, and the packet. Minted in causal order.
  */
 export const reviewEvents = () => {
   const cycleId = mintUlid();
@@ -129,13 +129,22 @@ export const reviewEvents = () => {
       { title: "Batch", focus: "Focus" },
     ),
     envelope(
-      "unit.recorded@1",
+      "unit.recorded@2",
       `unit:${u1}:1`,
       agent,
       { cycleId, batchId, unitIds: [u1] },
       {
         title: "Unit one",
-        ownedRanges: [{ path: "src/a.ts", startLine: 1, endLine: 9 }],
+        ownedRanges: [
+          {
+            kind: "lines",
+            side: "new",
+            path: "src/a.ts",
+            startLine: 1,
+            endLine: 9,
+          },
+        ],
+        grouping: { gapLines: 20 },
       },
     ),
     envelope(
@@ -200,13 +209,16 @@ export const reviewEvents = () => {
         grouping: { gapLines: 20 },
       },
     ),
-    envelope("assessment.recorded@1", `assessment:${u1}`, agent, on(u1), {
+    envelope("assessment.recorded@3", `assessment:${u1}`, agent, on(u1), {
       lane: "agentic",
-      complexity: "low",
-      easeOfValidation: "easy",
+      quadrant: "low-easy",
+      complexity: { level: "low", factors: [] },
+      easeOfValidation: { level: "easy", requirements: [] },
+      movement: [],
+      gaps: [],
       rationale: "Small and contained.",
     }),
-    envelope("assessment.recorded@2", `assessment:${u2}`, agent, on(u2), {
+    envelope("assessment.recorded@3", `assessment:${u2}`, agent, on(u2), {
       lane: "human-suggested",
       quadrant: "high-easy",
       complexity: {
@@ -227,6 +239,11 @@ export const reviewEvents = () => {
             cites: [],
             coverage: "missing",
             proof: [],
+            kinds: ["test-run"],
+            agree: true,
+            testable: true,
+            anchors: [],
+            sources: [],
           },
         ],
       },
@@ -240,7 +257,7 @@ export const reviewEvents = () => {
       ],
       rationale: "High complexity; the validation reading has a gap.",
     }),
-    envelope("assessment.recorded@2", `assessment:${u3}`, agent, on(u3), {
+    envelope("assessment.recorded@3", `assessment:${u3}`, agent, on(u3), {
       lane: "human-required",
       quadrant: "high-hard",
       complexity: { level: "high", factors: [] },
@@ -258,7 +275,7 @@ export const reviewEvents = () => {
       rationale: "Visible everywhere and hard to validate.",
     }),
     envelope(
-      "context.referenced@1",
+      "context.referenced@2",
       `context:${cycleId}:1`,
       agent,
       { cycleId, unitIds: [u1, u2] },
@@ -266,6 +283,10 @@ export const reviewEvents = () => {
         markerKind: "same-batch",
         source: { kind: "range", locator: "b..a" },
         summary: "Shared context",
+        anchor: { path: "src/a.ts", side: "new", startLine: 1, endLine: 1 },
+        stance: "background",
+        origin: "committed",
+        provenance: { kind: "url", url: "https://example.test/context" },
       },
     ),
     envelope(
@@ -297,7 +318,7 @@ export const reviewEvents = () => {
     ),
   ];
   const comments = {
-    plain: envelope("comment.recorded@1", `comment:${u1}`, human, on(u1), {
+    plain: envelope("comment.recorded@2", `comment:${u1}`, human, on(u1), {
       body: "Looks fine.",
     }),
     defect: envelope(
@@ -334,13 +355,15 @@ export const reviewEvents = () => {
   };
   const dispositions = {
     approval: envelope(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       `disposition:${u1}`,
       agent,
       on(u1),
       {
         verdict: "approve",
         reviewedHeadOid: headOid,
+        restsOn: [],
+        proof: [],
       },
     ),
     cited: envelope(
@@ -576,34 +599,34 @@ const assembledBatch = (citations: Record<string, unknown>) => ({
 });
 
 /**
- * One cycle reviewed in the new shape (records design, step 2): two cumulative
- * `packet.published@2` of one run, the second superseding the first and adding a batch; a unit of
- * 1,100 owned ranges in two sections (its `unit.recorded@3` blob), assessed at version 4 with one
- * section the public-surface raise placed above its judged lane and one at 10.55's case; a second unit whose one section no agent
- * decided; an impact finding (`comment.recorded@3`); a `lineage.recorded@1` from an earlier unit;
- * a facts stop citing the large unit; gaps named only by the first packet, by a batch, and by the
- * second packet, which also names a gap Records does not hold. `mismatch` makes the large unit's
- * judgements name a section its blob does not hold and leave one of its sections unjudged;
- * `badCause` gives the small unit's undecided section a cause that is not a cause name;
- * `badContent` gives the large unit's second section a content that does not decode; `badSide`
- * gives its first section a side that is not one; `badJudgements` gives the large unit's judgements
- * entries that do not decode: `lane`, its first entry's applied lane a word this build does not
- * know; `numbers`, every entry a number. `excluded` adds a third batch, published with the second
- * packet, whose one unit holds one section of a lockfile the map excluded (no reading, no verdict,
- * no disposition, no comment). `carried` makes the small unit unchanged from an earlier unit and
- * carries a person's approval of it onto it. `floor` turns the removal floor on for the large
- * unit's second section, which removes a declaration, so a floor raises it in place of the
- * public-surface raise. `noFloorInputs` leaves the large unit's first entry without `floorInputs`,
- * as an entry written before them reads. `kinds` adds a fourth batch, published with the second
- * packet, holding one entry of each treatment for code rules and patterns (a pattern's
+ * One cycle reviewed in the new shape: two cumulative `packet.published@2` of one run, the second
+ * superseding the first and adding a batch; a unit of 1,100 owned ranges in two sections (its
+ * `unit.recorded@3` blob), assessed at version 4 with one section the public-surface raise placed
+ * above its judged lane and one assessed high complexity with a gap on ease of validation; a second
+ * unit whose one section no agent decided; an impact finding (`comment.recorded@3`); a
+ * `lineage.recorded@1` from an earlier unit; a facts stop citing the large unit; gaps named only by
+ * the first packet, by a batch, and by the second packet, which also names a gap Records does not
+ * hold. `mismatch` makes the large unit's judgements name a section its blob does not hold and
+ * leave one of its sections unjudged; `badCause` gives the small unit's undecided section a cause
+ * that is not a cause name; `badContent` gives the large unit's second section a content that does
+ * not decode; `badSide` gives its first section a side that is not one; `badJudgements` gives the
+ * large unit's judgements entries that do not decode: `lane`, its first entry's applied lane a word
+ * this build does not know; `numbers`, every entry a number. `excluded` adds a third batch,
+ * published with the second packet, whose one unit holds one section of a lockfile the map excluded
+ * (no reading, no verdict, no disposition, no comment). `carried` makes the small unit unchanged
+ * from an earlier unit and carries a person's approval of it onto it. `floor` turns the removal
+ * floor on for the large unit's second section, which removes a declaration, so a floor raises it
+ * in place of the public-surface raise. `noFloorInputs` leaves the large unit's first entry without
+ * `floorInputs`, as an entry written before them reads. `kinds` adds a fourth batch, published with
+ * the second packet, holding one entry of each treatment for code rules and patterns (a pattern's
  * representative and member, a context change, a change given one reading beside a code rule, a
- * change a code rule decided alone); `lone-member` has the member name a representative the
- * review does not hold. `spans` puts one Assess class across both batches: the small unit's
- * section holds the large unit's first requirement on no line, and both hold one no section ties
- * to a line. Every other entry is what the readers lane's
- * `decideSection` stores: its lane trail is `recordedLane`'s, and its stored floors are what
- * `floorsOf` gives for its `floorInputs` (off in this build unless `floor`). Minted in causal
- * order; `blobs` and `computations` are what its refs name, to store first.
+ * change a code rule decided alone); `lone-member` has the member name a representative the review
+ * does not hold. `spans` puts one Assess class across both batches: the small unit's section holds
+ * the large unit's first requirement on no line, and both hold one no section ties to a line. Every
+ * other entry is what the harness's `decideSection` stores: its lane trail is `recordedLane`'s, and
+ * its stored floors are what `floorsOf` gives for its `floorInputs` (off in this build unless
+ * `floor`). Minted in causal order; `blobs` and `computations` are what its refs name, to store
+ * first.
  */
 export const newShapeReview = (
   options: {
@@ -724,10 +747,9 @@ export const newShapeReview = (
   };
   const namedProof = mintUlid();
   /**
-   * What the readers lane's floor rule reads for a section: no removal the code facts show, the
-   * effects its impact entries name, and the removal floor off, as in this build, or on under
-   * `floor`, since one run reads every section under the same options; `floorsOf` gives no floor
-   * for it.
+   * What the harness's floor rule reads for a section: no removal the code facts show, the effects
+   * its impact entries name, and the removal floor off, as in this build, or on under `floor`,
+   * since one run reads every section under the same options; `floorsOf` gives no floor for it.
    */
   const floorInputs = (effects: ReadonlyArray<string>) => ({
     facts: {
@@ -804,7 +826,7 @@ export const newShapeReview = (
       : [],
     verdict: "approve",
     restsOn: [],
-    // What the floors read, as the readers lane stores it: its impact effects among the facts.
+    // What the floors read, as the harness stores it: its impact effects among the facts.
     ...(inputs === null ? {} : { floorInputs: inputs }),
   });
   const largeJudgements = {
@@ -978,7 +1000,7 @@ export const newShapeReview = (
       },
     ],
   };
-  // One entry of each kind the readers lane writes for code rules and patterns, under `kinds`, in a
+  // One entry of each kind the harness writes for code rules and patterns, under `kinds`, in a
   // batch of two files published with the second packet. `src/kinds.ts`, agentic: a pattern's
   // representative (two readings) and its member, which carries the representative's judgement
   // whole, and an import-only change kept as its context at a lower lane. `src/kinds.test.ts`,

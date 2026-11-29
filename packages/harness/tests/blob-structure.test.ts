@@ -1,11 +1,11 @@
 // Why: each blob's structure is stored once, by the pass that already reads Graph for its chunks,
-// and read back without a second Graph read (NEU-148). Wrong here, a review either reads Graph twice
-// per changed blob, keeps a retryable failure as if it were the file's structure, sends every store
+// and read back without a second Graph read. Wrong here, a review either reads Graph twice per
+// changed blob, keeps a retryable failure as if it were the file's structure, sends every store
 // cold through a silent chunk recipe change, or has two producers write different bytes under one
 // key; each would pass unnoticed downstream. Outline reads are observed as `harness.graph.outline`
 // spans (one per read Graph is asked for), Graph's availability as in `graph-index.test.ts`: a
-// missing temporary parent makes the same engine unavailable. Engine tests run only where the engine
-// is built (`bun run build:graph`).
+// missing temporary parent makes the same engine unavailable. Engine tests run only where the
+// engine is built (`bun run build:graph`).
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -187,7 +187,8 @@ test.skipIf(graph.skip)(
   60_000,
 );
 
-// Values computed at a96fc634 (before structures). A change to either sends every blob cold.
+// The chunk key spec and the stored chunk bytes, pinned as a store written without structures
+// holds them. A change to either sends every blob cold.
 const CHUNK_SPEC_AT_A96FC634 = (
   blobOid: string,
   path: string,
@@ -223,7 +224,7 @@ const storedChunk = (spec: Computations.ComputationSpec) =>
     };
   });
 
-test("a blob's chunk key and stored chunk bytes are as before structures", async () => {
+test("a blob's chunk key and stored chunk bytes match a store written without structures", async () => {
   // A fixed absent engine: Markdown chunks take the stable key without Graph, so the key is constant.
   const absent = "/nonexistent/neuve-structure-test-engine";
   const source: OutlineSource = {
@@ -248,7 +249,7 @@ test("a blob's chunk key and stored chunk bytes are as before structures", async
 });
 
 test.skipIf(graph.skip)(
-  "a Graph-chunked blob's stored chunk bytes are as before structures",
+  "a Graph-chunked blob's stored chunk bytes match a store written without structures",
   async () => {
     graph.require();
     const source = captureOutlineSource();
@@ -265,8 +266,8 @@ test.skipIf(graph.skip)(
       }),
       "chunk-identity-graph",
     );
-    // The key is the a96fc634 spec with this engine's identity; the bytes are this engine's output
-    // at Graph 8244f45, which the submodule pins.
+    // The key is the pinned spec with this engine's identity; the bytes are the output of the Graph
+    // engine the submodule pins.
     expect(value.sha).toBe(
       "6eba54e1100e1a99959ad4f4c7c493f604b0ceefdc7bf7494dc3b3d15b4e24ec",
     );
@@ -615,8 +616,9 @@ test.skipIf(graph.skip)(
 );
 
 // Graph also refuses a batch holding a file and a path under it: a range that turns a file into a
-// folder put both in one read, and every file in it fell back as if Graph were unavailable.
-test("outline batches never hold a path twice, or a path and one under it, and batch as before otherwise", () => {
+// folder would put both in one read, and every file in it would fall back as if Graph were
+// unavailable.
+test("outline batches never hold a path twice, or a path and one under it, and otherwise keep paths in one batch, in input order", () => {
   const paths = (batches: ReadonlyArray<ReadonlyArray<string>>) =>
     batches.map((batch) => [...batch]);
   expect(
@@ -781,9 +783,9 @@ test("stored structures cost no git process, with sizes unknown", async () => {
   expect(value.value.counts).toMatchObject({ asked: 3, stored: 3 });
 });
 
-// A caller without sizes put every miss in one read group, unbounded exactly when a cold store
-// misses for every changed blob. Grouping past the 16 MiB bound would need a fixture over 16 MiB,
-// so this holds what the bound rests on: a miss's size is resolved before its content is read,
+// A caller without sizes would put every miss in one read group, unbounded exactly when a cold
+// store misses for every changed blob. Grouping past the 16 MiB bound would need a fixture over 16
+// MiB, so this holds what the bound rests on: a miss's size is resolved before its content is read,
 // and a miss over the size bound is answered without reading it.
 test("misses with sizes unknown are sized first, and an over-size miss is never read", async () => {
   const source = absentSource();
@@ -822,9 +824,9 @@ test("misses with sizes unknown are sized first, and an over-size miss is never 
 test.skipIf(graph.skip)(
   "a path Graph refuses is kept out of the outline read: its batch still gets Graph structure and chunks, and it gets the stable outline-unavailable under its stable keys",
   async () => {
-    // Why: Graph refuses a whole read that names one invalid path, so before this every file
-    // sharing a batch with it fell back to retryable "Graph unavailable" and was read again on
-    // every call. A path with a backslash is one Git stores and Graph refuses.
+    // Why: Graph refuses a whole read that names one invalid path, so every file sharing a batch
+    // with it would fall back to retryable "Graph unavailable" and be read again on every call. A
+    // path with a backslash is one Git stores and Graph refuses.
     graph.require();
     const source = captureOutlineSource();
     const good = entry("src/kept.ts", TS_BASE);

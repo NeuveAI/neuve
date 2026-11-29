@@ -1,4 +1,4 @@
-// These regressions exercise wire measurements through the actual validated capture journal.
+// These exercise wire measurements through the actual validated capture journal.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

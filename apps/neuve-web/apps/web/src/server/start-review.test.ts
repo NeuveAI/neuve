@@ -1,4 +1,4 @@
-// Why: "Start a review" requests the range this preview names (ST2, 10.103), so a wrong base or
+// Why: "Start a review" requests the range this preview names, so a wrong base or
 // merge base would review other work than the overview showed, and a branch with nothing to review
 // must be refused before anything is recorded. This builds a repository with a remote: main pushed
 // and then ahead of origin/main, a feature branch ahead of main, a branch with nothing ahead, and a

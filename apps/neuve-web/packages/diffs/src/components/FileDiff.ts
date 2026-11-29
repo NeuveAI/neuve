@@ -1,4 +1,4 @@
-// Modified by Neuve AI in 2026: add overlay annotations, presentation controls and skeleton rows. See NOTICE.md.
+// Modified by Neuve AI in 2026: add overlay annotations, presentation controls and skeleton rows; remove the code editor integration and the merge conflict check. See NOTICE.md.
 
 import type { ElementContent, Element as HASTElement } from 'hast';
 import { toHtml } from 'hast-util-to-html';
@@ -16,20 +16,6 @@ import {
   THEME_CSS_ATTRIBUTE,
   UNSAFE_CSS_ATTRIBUTE,
 } from '../constants';
-import type { Editor } from '../editor/editor';
-import type { TextDocument } from '../editor/textDocument';
-import type {
-  CapturedDiffSessionState,
-  EditCompletionDecision,
-  EditorActiveLineOptions,
-  EditorChangeEvent,
-  FileDiffEditCompleteEvent,
-  RetainedDiffSessionSnapshot,
-} from '../editor/types';
-import {
-  getHighlighterIfLoaded,
-  getSharedHighlighter,
-} from '../highlighter/shared_highlighter';
 import {
   type GetHoveredLineResult,
   type GetLineIndexUtility,
@@ -52,16 +38,11 @@ import {
 import { ResizeManager } from '../managers/ResizeManager';
 import { ScrollSyncManager } from '../managers/ScrollSyncManager';
 import {
-  dequeueRender,
-  queueRender,
-} from '../managers/UniversalRenderingManager';
-import {
   DiffHunksRenderer,
   type DiffHunksRendererOptions,
   type HunksRenderResult,
 } from '../renderers/DiffHunksRenderer';
 import { SVGSpriteSheet } from '../sprite';
-export type { FileDiffEditCompleteEvent } from '../editor/types';
 import type {
   AppliedThemeStyleCache,
   BaseCodeOptions,
@@ -69,10 +50,8 @@ import type {
   CustomPreProperties,
   DiffLineAnnotation,
   ExpansionDirections,
-  DiffsHighlighter,
   FileContents,
   FileDiffMetadata,
-  HighlightedToken,
   HunkData,
   HunkExpansionRegion,
   HunkSeparators,
@@ -96,10 +75,6 @@ import { arePrePropertiesEqual } from '../utils/arePrePropertiesEqual';
 import { areRenderRangesEqual } from '../utils/areRenderRangesEqual';
 import { areThemesEqual } from '../utils/areThemesEqual';
 import { awaitWithTimeout } from '../utils/awaitWithTimeout';
-import {
-  cloneFileDiffMetadata,
-  cloneHunks,
-} from '../utils/cloneFileDiffMetadata';
 import { createAnnotationWrapperNode } from '../utils/createAnnotationWrapperNode';
 import { createGutterUtilityContentNode } from '../utils/createGutterUtilityContentNode';
 import { createUnsafeCSSStyleNode } from '../utils/createUnsafeCSSStyleNode';
@@ -108,45 +83,21 @@ import {
   wrapThemeCSS,
   wrapUnsafeCSS,
 } from '../utils/cssWrappers';
-import {
-  adoptEditSessionAnnotations,
-  type EditSessionAnnotations,
-  resolveEditSessionSlotName,
-  writeEditSessionAnnotations,
-} from '../utils/editSessionAnnotations';
-import {
-  captureExpansionAnchors,
-  finishEditSessionForDiff,
-  rebuildExpansionFromAnchors,
-} from '../utils/editSessionHunks';
 import { getDiffFileInput } from '../utils/getDiffFileInput';
 import { getDiffHunksRendererOptions } from '../utils/getDiffHunksRendererOptions';
-import { getFiletypeFromFileName } from '../utils/getFiletypeFromFileName';
 import { getHunkSideStartBoundary } from '../utils/getHunkSideBoundaries';
 import { getLineAnnotationName } from '../utils/getLineAnnotationName';
 import { getOrCreateCodeNode } from '../utils/getOrCreateCodeNode';
-import { getThemes } from '../utils/getThemes';
-import { guardWebKitScrollDuringRebuild } from '../utils/guardWebKitScrollDuringRebuild';
 import { upsertHostThemeStyle } from '../utils/hostTheme';
 import { hydratePartialDiff } from '../utils/hydratePartialDiff';
-import { isDefaultRenderRange } from '../utils/isDefaultRenderRange';
 import { isDiffPlainText } from '../utils/isDiffPlainText';
 import { isStyleNode } from '../utils/isStyleNode';
 import { iterateOverDiff } from '../utils/iterateOverDiff';
 import { parseDiffFromFile } from '../utils/parseDiffFromFile';
-import { isSafari } from '../utils/platform';
 import { prerenderHTMLIfNecessary } from '../utils/prerenderHTMLIfNecessary';
 import { getMeasuredScrollbarGutter } from '../utils/scrollbarGutter';
 import { setPreNodeProperties } from '../utils/setWrapperNodeProps';
-import { splitFileContents } from '../utils/splitFileContents';
-import { recomputeDiffRenderLineCounts } from '../utils/updateDiffHunks';
-import {
-  getExpandedRegion,
-  getHunkAdditionLineRange,
-  getNearestRenderableAdditionLine,
-  getTrailingExpandedRegion,
-  isAdditionLineRenderable,
-} from '../utils/virtualDiffLayout';
+import { isAdditionLineRenderable } from '../utils/virtualDiffLayout';
 import type { WorkerPoolManager } from '../worker';
 import { DiffsContainerLoaded } from './web-components';
 
@@ -168,82 +119,12 @@ type LoadedPartialDiffContents = Awaited<
   ReturnType<NonNullable<BaseDiffOptions['loadDiffFiles']>>
 >;
 
-type DeferredSelectedLinesWrite = [
-  range: SelectedLineRange | null,
-  options: SelectionWriteOptions | undefined,
-];
-
-type DeferredEditorActiveLineWrite = [
-  lineNumber: number | null,
-  options: EditorActiveLineOptions | undefined,
-];
-
 function canHydrateDiff(fileDiff: FileDiffMetadata): boolean {
   return (
     fileDiff.isPartial &&
     (fileDiff.type === 'change' ||
       fileDiff.type === 'rename-changed' ||
       fileDiff.type === 'rename-pure')
-  );
-}
-
-// Edit sessions incrementally clone the diff as needed while editing,
-// initially we start with a top level fast clone
-function createEditSessionDiff(fileDiff: FileDiffMetadata): FileDiffMetadata {
-  const editSessionDiff = { ...fileDiff };
-  delete editSessionDiff.cacheKey;
-  return editSessionDiff;
-}
-
-function shouldResetUndoState(
-  prevDiff: FileDiffMetadata,
-  nextDiff: FileDiffMetadata
-): boolean {
-  if (prevDiff.isPartial || nextDiff.isPartial) {
-    throw new Error(
-      'FileDiff.shouldResetEditorForExternalDiff: diffs must be fully hydrated'
-    );
-  }
-  const prevLanguage = prevDiff.lang ?? getFiletypeFromFileName(prevDiff.name);
-  const nextLanguage = nextDiff.lang ?? getFiletypeFromFileName(nextDiff.name);
-  const prevHasOldFile = prevDiff.type !== 'new';
-  const nextHasOldFile = nextDiff.type !== 'new';
-  if (
-    prevDiff.name !== nextDiff.name ||
-    prevLanguage !== nextLanguage ||
-    prevHasOldFile !== nextHasOldFile ||
-    prevDiff.deletionLines.length !== nextDiff.deletionLines.length
-  ) {
-    return true;
-  }
-  return prevDiff.deletionLines.some(
-    (line, index) => line !== nextDiff.deletionLines[index]
-  );
-}
-
-function areLinesEqual(first: string[], second: string[]): boolean {
-  return (
-    first.length === second.length &&
-    first.every((line, index) => line === second[index])
-  );
-}
-
-// There are certain scenarios where if a diff changes in a certain way, we
-// cannot consider the session resumable.  Basically if the old file has
-// changed in any way (name or contents), then our restored diff would be
-// completely invalid
-function canRestoreDiffSession(
-  snapshot: RetainedDiffSessionSnapshot,
-  externalDiff: FileDiffMetadata
-): boolean {
-  const { oldFile } = snapshot;
-  if (oldFile == null) {
-    return externalDiff.type === 'new';
-  }
-  return (
-    externalDiff.type !== 'new' &&
-    oldFile.name === (externalDiff.prevName ?? externalDiff.name) &&
-    areLinesEqual(oldFile.lines, externalDiff.deletionLines)
   );
 }
 
@@ -271,22 +152,6 @@ export type FileDiffHydrationProps<LAnnotation> = Omit<
   };
 
 export type FileDiffType = 'file-diff' | 'unresolved-file';
-
-export type FileDiffEditChangeHandler<LAnnotation, Caret> = (
-  event: EditorChangeEvent<'file-diff', LAnnotation, Caret>
-) => void;
-
-/**
- * Decides a completed edit synchronously: return `'accept'` to install the
- * event's `fileDiff` and annotations, or `'reject'` to restore the original
- * values. The event is frozen, so re-key the accepted diff in place
- * (`event.fileDiff.cacheKey = '…'`) before accepting. The event's editor is
- * detached and returns its final state from `getViewState()`. A missing handler
- * rejects.
- */
-export type FileDiffEditCompleteHandler<LAnnotation, Caret> = (
-  event: FileDiffEditCompleteEvent<LAnnotation, Caret>
-) => EditCompletionDecision;
 
 export interface FileDiffOptions<LAnnotation, Caret>
   extends
@@ -340,23 +205,6 @@ export interface FileDiffOptions<LAnnotation, Caret>
     instance: FileDiff<LAnnotation, Caret>,
     phase: PostRenderPhase
   ): unknown;
-
-  /**
-   * Fired for every document change of an active edit session on this
-   * component, with the same `EditorChangeEvent` the editor reports through
-   * its own `onChange`. Do not feed the event's file back into the component
-   * while the session is active.
-   */
-  onEditChange?: FileDiffEditChangeHandler<LAnnotation, Caret>;
-
-  /**
-   * Fired when `edit` toggles false or a component unmounts, including when the
-   * final contents are unchanged. If no callback is provided, the component
-   * reverts to the last `fileDiff` or `oldFile`/`newFiles` and annotations
-   * passed into it. The callback receives the detached editor with its final
-   * pre-detach state.
-   */
-  onEditComplete?: FileDiffEditCompleteHandler<LAnnotation, Caret>;
 }
 
 interface AnnotationElementCache<LAnnotation> {
@@ -408,20 +256,6 @@ interface HeaderCache {
   fileDiff: FileDiffMetadata | undefined;
 }
 
-interface EditSession<LAnnotation> {
-  diff: FileDiffMetadata;
-  annotations:
-    | EditSessionAnnotations<DiffLineAnnotation<LAnnotation>>
-    | undefined;
-  /*
-   * `outgoingDiff` keeps the diff the document still holds (the render already
-   * shows the new `diff`): its presence signals the pending replacement, and it
-   * supplies the old-file side both for the undo-reset decision and for
-   * capturing session state.
-   */
-  outgoingDiff: FileDiffMetadata | undefined;
-}
-
 let instanceId = -1;
 
 export class FileDiff<LAnnotation = undefined, Caret = undefined> {
@@ -471,7 +305,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
   protected deletionFile?: FileContents | null;
   protected additionFile?: FileContents | null;
   public fileDiff: FileDiffMetadata | undefined;
-  private editSession: EditSession<LAnnotation> | undefined;
   protected renderedDiff: FileDiffMetadata | undefined;
   protected renderRange: RenderRange | undefined;
   protected pendingFiles: PendingFileLoad | undefined;
@@ -485,15 +318,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
   private mounted = false;
 
   protected enabled = true;
-
-  protected editor: Editor<'file-diff', LAnnotation, Caret> | undefined;
-  protected refreshViewTimeout: ReturnType<typeof setTimeout> | undefined;
-  // Defer selected-line and editor active-line writes while a refresh rebuilds
-  // the diff rows. This is separate from the timeout because the refresh can
-  // escalate to a full rerender without one.
-  protected lineStateRefreshPending = false;
-  protected deferredSelectedLines: DeferredSelectedLinesWrite | undefined;
-  protected deferredEditorActiveLine: DeferredEditorActiveLineWrite | undefined;
 
   constructor(
     public options: FileDiffOptions<LAnnotation, Caret> = {
@@ -750,88 +574,23 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
   public getAnnotationSlotName = (
     annotation: LineAnnotation<LAnnotation> | DiffLineAnnotation<LAnnotation>
   ): string => {
-    return resolveEditSessionSlotName(
-      this.editSession?.annotations,
-      annotation,
-      getLineAnnotationName
-    );
+    return getLineAnnotationName(annotation);
   };
 
-  // Return the annotations this component currently renders. Once editing
-  // starts, the private session state owns them.
-  protected getLatestAnnotations(): DiffLineAnnotation<LAnnotation>[] {
-    return this.editSession?.annotations?.current ?? this.lineAnnotations;
-  }
-
   // Returns true when the caller passed annotations this component has not
-  // handled yet. Re-renders often re-pass an annotations array the component
-  // already holds — the external one, or one the active session tracks — and
-  // treating those repeats as new writes would move annotations, so they are
-  // recognized by identity and ignored.
+  // handled yet. Re-renders often re-pass the annotations array the component
+  // already holds, so repeats are recognized by identity and ignored.
   protected isNewAnnotations(
     lineAnnotations: DiffLineAnnotation<LAnnotation>[]
   ): boolean {
-    const session = this.editSession?.annotations;
-    const externalAnnotations = this.lineAnnotations;
-    if (lineAnnotations === externalAnnotations) {
-      return false;
-    }
-    return (
-      session == null ||
-      (lineAnnotations !== session.provided &&
-        lineAnnotations !== session.current)
-    );
+    return lineAnnotations !== this.lineAnnotations;
   }
 
   public setLineAnnotations(
     lineAnnotations: DiffLineAnnotation<LAnnotation>[]
   ): void {
-    const sessionAnnotations = this.editSession?.annotations;
-    if (sessionAnnotations == null) {
-      this.lineAnnotations = lineAnnotations;
-      this.syncAnnotationOverlay();
-      return;
-    }
-    if (!this.isNewAnnotations(lineAnnotations)) {
-      return;
-    }
-    // Externally provided annotations are the source of truth: they become the
-    // new external collection and the session renders them at the line numbers
-    // given. The caller owns whether those positions still make sense after an
-    // edit; a revert renders this collection unchanged rather than moving them.
     this.lineAnnotations = lineAnnotations;
-    writeEditSessionAnnotations(
-      sessionAnnotations,
-      lineAnnotations,
-      getLineAnnotationName
-    );
-  }
-
-  // Takes annotations the editor remapped and makes them what the session
-  // renders: updates the session, feeds the renderer, and re-renders
-  // annotation rows. Returns true when new annotations were adopted —
-  // virtualized subclasses override this and refresh their layout on true.
-  //
-  // The editor delivers annotations through two calls. An edit that changes
-  // the line count sends them with the structural rebuild
-  // (applyDocumentChange) and again with the change event (__acceptEditorChange);
-  // the identity check makes the second call a no-op. An edit that keeps the
-  // line count skips the rebuild, so the event is its only path here.
-  //
-  // The annotations the caller passed in are never touched — stale
-  // re-renders keep deduping against them.
-  protected syncEditSessionAnnotationsFromEditor(
-    lineAnnotations: DiffLineAnnotation<LAnnotation>[]
-  ): boolean {
-    const session = this.editSession?.annotations;
-    if (session == null || lineAnnotations === session.current) {
-      return false;
-    }
-    session.current = lineAnnotations;
-    this.hunksRenderer.setLineAnnotations(this.getRowAnnotations());
-    this.renderAnnotations();
     this.syncAnnotationOverlay();
-    return true;
   }
 
   private canPartiallyRender(
@@ -854,44 +613,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     range: SelectedLineRange | null,
     options?: SelectionWriteOptions
   ): void {
-    if (this.lineStateRefreshPending) {
-      this.deferredSelectedLines = [range, options];
-    } else {
-      this.interactionManager.setSelection(range, options);
-    }
-  }
-
-  public setEditorActiveLine(
-    lineNumber: number | null,
-    options?: EditorActiveLineOptions
-  ): void {
-    if (this.lineStateRefreshPending) {
-      this.deferredEditorActiveLine = [lineNumber, options];
-    } else {
-      this.interactionManager.setEditorActiveLine(lineNumber, {
-        lineNumberOnly: options?.lineNumberOnly,
-        side: options?.side ?? 'additions',
-      });
-    }
-  }
-
-  // A refresh can receive selected-lines and editor active-line writes in either
-  // order. Apply the latest value from each after the rows are stable.
-  protected flushDeferredLineState(): void {
-    const {
-      deferredEditorActiveLine: editorActiveLine,
-      deferredSelectedLines: selectedLines,
-    } = this;
-    this.lineStateRefreshPending = false;
-    this.deferredEditorActiveLine = undefined;
-    this.deferredSelectedLines = undefined;
-
-    if (editorActiveLine != null) {
-      this.setEditorActiveLine(...editorActiveLine);
-    }
-    if (selectedLines != null) {
-      this.interactionManager.setSelection(...selectedLines);
-    }
+    this.interactionManager.setSelection(range, options);
   }
 
   public flushManagers(): void {
@@ -924,11 +646,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     if (typeof this.options.hunkSeparators === 'function') {
       return true;
     }
-    return (
-      overflow === 'scroll' &&
-      (this.getLatestAnnotations().length > 0 ||
-        this.pre?.hasAttribute('data-has-merge-conflict') === true)
-    );
+    return overflow === 'scroll' && this.lineAnnotations.length > 0;
   }
 
   public getCodeScrollLeft(): number {
@@ -956,16 +674,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
   }
 
   public cleanUp(recycle: boolean = false): void {
-    const { editor } = this;
-    dequeueRender(this.handleEditSessionRender);
     this.emitPostRender(true);
-    // Tear the editor down while the code scrollers still exist. A recycle
-    // keeps its document and undo history; a full teardown drops them as the
-    // session ends.
-    editor?.cleanUp(recycle ? 'recycle' : 'discard');
-    if (!recycle) {
-      this.editor = undefined;
-    }
     this.resizeManager.cleanUp();
     this.interactionManager.cleanUp();
     this.scrollSyncManager.cleanUp();
@@ -1026,18 +735,10 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       this.workerManager = undefined;
       // Clean up the data
       this.fileDiff = undefined;
-      this.editSession = undefined;
       this.renderedDiff = undefined;
       this.deletionFile = undefined;
       this.additionFile = undefined;
     }
-    if (this.refreshViewTimeout != null) {
-      clearTimeout(this.refreshViewTimeout);
-      this.refreshViewTimeout = undefined;
-    }
-    this.lineStateRefreshPending = false;
-    this.deferredEditorActiveLine = undefined;
-    this.deferredSelectedLines = undefined;
     this.enabled = false;
   }
 
@@ -1068,12 +769,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     const oldFile = fileInput?.oldFile;
     const newFile = fileInput?.newFile;
     this.hydrateElements(fileContainer, prerenderedHTML);
-    // An editor attached before hydration may carry a retained keyed document
-    // and its session-shaped hunks. Render through that private session instead
-    // of adopting external markup, so hydration cannot recompute or flash it.
-    const forceEditorRender = this.editor != null;
     if (
-      forceEditorRender ||
       shouldRenderCode(
         this.pre,
         hasDiffContent({ fileDiff, oldFile, newFile }),
@@ -1090,7 +786,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
         fileContainer,
         lineAnnotations,
         fileDiff,
-        forceRender: forceEditorRender || fileInputProps.forceRender,
+        forceRender: fileInputProps.forceRender,
         preventEmit: true,
       });
     }
@@ -1282,58 +978,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     pendingFiles.promise = promise.finally(clearPendingFiles);
   }
 
-  /**
-   * In order to start an edit session, you must be using a `fileDiff` that
-   * includes the full contents for both files. In other words, `isPartial`
-   * must be false You can use `prepareForEditing` to hydrate if
-   * `loadDiffFiles` was passed in to `options`
-   */
-  public __canAttachEditor(): boolean {
-    return this.fileDiff != null && !this.fileDiff.isPartial;
-  }
-
-  /**
-   * Load a partial diff before starting a new edit session. Call this before
-   * Editor.edit when the diff may still be partial; it resolves only when this
-   * instance has a complete diff to edit.
-   */
-  public async prepareForEditing(): Promise<void> {
-    if (this.__canAttachEditor()) {
-      return;
-    }
-    const pending = this.__prepareForEditing();
-    if (pending == null) {
-      if (this.fileDiff?.isPartial === true && !canHydrateDiff(this.fileDiff)) {
-        throw new Error(
-          'FileDiff.prepareForEditing: this partial diff cannot be hydrated; provide a complete diff'
-        );
-      }
-      throw new Error(
-        'FileDiff.prepareForEditing: a partial diff requires loadDiffFiles'
-      );
-    }
-    await pending;
-    if (!this.__canAttachEditor()) {
-      throw new Error(
-        'FileDiff.prepareForEditing: the diff did not finish loading'
-      );
-    }
-  }
-
-  /** Hydrate a diff if necessary  */
-  public __prepareForEditing(): Promise<void> | undefined {
-    if (this.__canAttachEditor()) {
-      return undefined;
-    }
-    if (this.fileDiff?.isPartial === true && !canHydrateDiff(this.fileDiff)) {
-      throw new Error(
-        'FileDiff: this partial diff cannot be hydrated; provide a complete diff to edit'
-      );
-    }
-    this.loadFilesIfNecessary();
-    return this.pendingFiles?.promise;
-  }
-
   private async loadFilesForDiff(
     fileDiff: FileDiffMetadata,
     loadDiffFiles: NonNullable<BaseDiffOptions['loadDiffFiles']>
@@ -1362,10 +1006,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     }
     hydratePartialDiff('merge', expectedDiff, files);
     this.setHydratedState(files);
-    if (this.installHydratedSessionDiff(expectedDiff)) {
-      this.rerender();
-      return;
-    }
     await awaitWithTimeout(() => this.primeHighlightCache(expectedDiff));
     if (!this.enabled || this.fileDiff !== expectedDiff) {
       return;
@@ -1373,139 +1013,16 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     this.rerender();
   }
 
-  // Install a loaded replacement in the edit session before the editor syncs.
-  protected installHydratedSessionDiff(
-    expectedDiff: FileDiffMetadata
-  ): boolean {
-    if (expectedDiff.isPartial) {
-      throw new Error(
-        'FileDiff.installHydratedSessionDiff: diffs cannot be partial for editing'
-      );
-    }
-    if (this.fileDiff !== expectedDiff) {
-      return false;
-    }
-    if (this.editSession?.outgoingDiff != null) {
-      this.installEditSession(expectedDiff);
-      return true;
-    }
-    return false;
-  }
-
   // Install a replacement diff from the caller; returns false when it is the
-  // diff already installed. During an edit session the diff the editor's
-  // document still holds is kept as `outgoingDiff` until the editor syncs, so
-  // it can decide whether the swap keeps or resets undo history.
+  // diff already installed.
   protected updateExternalDiff(
-    incomingExternalDiff: FileDiffMetadata,
-    lineAnnotations?: DiffLineAnnotation<LAnnotation>[]
+    incomingExternalDiff: FileDiffMetadata
   ): boolean {
     if (areDiffTargetsEqual(this.fileDiff, incomingExternalDiff)) {
       return false;
     }
-
-    const outgoingDiff =
-      this.editSession?.outgoingDiff ?? this.editSession?.diff;
     this.fileDiff = incomingExternalDiff;
-    if (outgoingDiff != null) {
-      if (incomingExternalDiff.isPartial) {
-        this.loadFilesIfNecessary();
-      } else {
-        this.installEditSession(incomingExternalDiff);
-      }
-      if (this.editSession != null) {
-        this.editSession.outgoingDiff = outgoingDiff;
-      }
-    }
-    if (this.editSession?.annotations != null && lineAnnotations != null) {
-      // These annotations arrived with the new diff, so their line numbers
-      // describe it. The positions the session tracked for the old document
-      // mean nothing now: the session restarts from these annotations, and
-      // they also become what renders once the session ends.
-      this.lineAnnotations = lineAnnotations;
-      this.editSession.annotations = adoptEditSessionAnnotations(
-        lineAnnotations,
-        getLineAnnotationName,
-        this.editSession.annotations
-      );
-    }
     return true;
-  }
-
-  // When an editor opens a document saved under a document key,
-  // `retainedDocument` restores its text and undo history. It is omitted when
-  // replacing the diff in an open editor so the replacement is handled as a
-  // new external update instead of overwriting the document being edited.
-  private installEditSession(
-    externalDiff: FileDiffMetadata,
-    retainedDocument?: FileContents,
-    retainedSession?: RetainedDiffSessionSnapshot
-  ): void {
-    const externalContents = externalDiff.additionLines.join('');
-    const retainedLines =
-      retainedDocument != null
-        ? splitFileContents(retainedDocument.contents)
-        : undefined;
-    const restoreRetainedSession =
-      retainedSession != null &&
-      canRestoreDiffSession(retainedSession, externalDiff);
-    if (retainedSession != null && !restoreRetainedSession) {
-      throw new Error(
-        'FileDiff: retained session cannot resume against a different old file'
-      );
-    }
-    if (
-      retainedDocument != null &&
-      retainedDocument.contents !== externalContents &&
-      !restoreRetainedSession
-    ) {
-      throw new Error(
-        'FileDiff: retained edits are missing their diff session state'
-      );
-    }
-    const usesExternalDocument =
-      retainedDocument == null ||
-      (retainedDocument.name === externalDiff.name &&
-        retainedDocument.lang === externalDiff.lang &&
-        retainedDocument.contents === externalContents);
-    const sessionDiff = createEditSessionDiff(externalDiff);
-    if (
-      retainedDocument != null &&
-      retainedLines != null &&
-      !usesExternalDocument
-    ) {
-      sessionDiff.name = retainedDocument.name;
-      sessionDiff.lang = retainedDocument.lang;
-    }
-    if (
-      restoreRetainedSession &&
-      retainedSession != null &&
-      retainedLines != null
-    ) {
-      sessionDiff.additionLines = retainedLines;
-      sessionDiff.type = retainedSession.type;
-      sessionDiff.hunks = retainedSession.hunks;
-      sessionDiff.editSessionDirty = true;
-      recomputeDiffRenderLineCounts(sessionDiff);
-    }
-    this.editSession = {
-      diff: sessionDiff,
-      // Seed annotations when the session is created so the adopt-block in
-      // updateExternalDiff fires on the next external update — this is what an
-      // attach-before-hydrate (React) mount relies on, since the session does
-      // not exist yet at attach. A live session keeps the ones it tracks.
-      annotations:
-        this.editSession?.annotations ??
-        adoptEditSessionAnnotations(
-          this.lineAnnotations,
-          getLineAnnotationName
-        ),
-      outgoingDiff: this.editSession?.outgoingDiff,
-    };
-    this.hunksRenderer.beginEditSession(
-      sessionDiff,
-      usesExternalDocument && !restoreRetainedSession ? externalDiff : undefined
-    );
   }
 
   protected setHydratedState(files: LoadedPartialDiffContents): void {
@@ -1538,10 +1055,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     const oldFile = fileInput?.oldFile;
     const newFile = fileInput?.newFile;
 
-    // postpone background tokenizing to next frame for avoiding UI freeze
-    // during render
-    this.editor?.__postponeBgTokenizeToNextFrame();
-
     const {
       collapsed = false,
       themeType = 'system',
@@ -1558,7 +1071,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       fileDiff != null && !areDiffTargetsEqual(fileDiff, this.fileDiff);
     const annotationsChanged =
       lineAnnotations != null &&
-      (lineAnnotations.length > 0 || this.getLatestAnnotations().length > 0)
+      (lineAnnotations.length > 0 || this.lineAnnotations.length > 0)
         ? this.isNewAnnotations(lineAnnotations)
         : false;
     // NEUVE FORK: overlay annotations never touch the code rows, so a change
@@ -1618,10 +1131,10 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     }
 
     if (fileDiff != null && diffDidChange) {
-      this.updateExternalDiff(fileDiff, lineAnnotations);
+      this.updateExternalDiff(fileDiff);
     } else if (nextParsedFileDiff != null) {
       diffDidChange = true;
-      this.updateExternalDiff(nextParsedFileDiff, lineAnnotations);
+      this.updateExternalDiff(nextParsedFileDiff);
     }
     if (diffDidChange) {
       this.clearReusableHeader();
@@ -1631,19 +1144,9 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       this.setLineAnnotations(lineAnnotations);
     }
 
-    const latestDiff = this.getLatestDiff();
+    const latestDiff = this.fileDiff;
     if (latestDiff == null) {
       return false;
-    }
-    // Backstop for sessions that ended without their exit hook running (e.g.
-    // session-shaped metadata reused after a host teardown): restore
-    // recompute-shaped hunks before rendering.
-    if (
-      latestDiff.editSessionDirty === true &&
-      this.shouldSelfHealEditSession()
-    ) {
-      finishEditSessionForDiff(latestDiff, this.options.parseDiffOptions);
-      void this.hunksRenderer.refreshHighlightedResult();
     }
     if (expandUnchanged) {
       this.loadFilesIfNecessary();
@@ -1772,7 +1275,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
           hunksResult.deletionsContentAST != null ||
           hunksResult.unifiedContentAST != null
         ) {
-          this.applyHunksToDOM(pre, hunksResult);
+          this.replaceCodeColumns(pre, hunksResult);
         } else if (this.pre != null) {
           this.pre.remove();
           this.pre = undefined;
@@ -1792,9 +1295,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       }
 
       this.finalizeRender();
-      if (this.editor != null) {
-        this.syncRenderViewToEditor();
-      }
     } catch (error: unknown) {
       if (disableErrorHandling) {
         throw error;
@@ -1839,548 +1339,13 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     onPostRender?.(fileContainer, this, phase);
   }
 
-  // Return the newest diff this component intends to display. An active edit
-  // session owns that state instead of the caller-provided diff.
-  protected getLatestDiff(
-    fileDiff: FileDiffMetadata | undefined = this.fileDiff
-  ): FileDiffMetadata | undefined {
-    return this.editSession?.diff ?? fileDiff;
-  }
-
   // Return the diff that produced the DOM currently owned by this instance.
-  // It can trail getLatestDiff while replacement highlighting is pending.
+  // It can trail fileDiff while replacement highlighting is pending.
   protected getRenderedDiff(): FileDiffMetadata | undefined {
     return this.renderedDiff;
   }
 
-  private syncRenderViewToEditor(): void {
-    const { editor, fileContainer } = this;
-    const lineAnnotations = this.getLatestAnnotations();
-    const renderRange = this.computeEditorRenderRange(this.renderRange);
-    const fileDiff = this.getLatestDiff();
-    if (
-      editor == null ||
-      fileContainer == null ||
-      fileDiff == null ||
-      fileDiff.isPartial
-    ) {
-      return;
-    }
-    const sync = (highlighter: DiffsHighlighter): void => {
-      if (
-        !this.enabled ||
-        this.editor !== editor ||
-        this.fileContainer !== fileContainer ||
-        this.getLatestDiff() !== fileDiff
-      ) {
-        return;
-      }
-      const replacement = this.editSession?.outgoingDiff;
-      const { fileDiff: externalDiff } = this;
-      const externalDocument =
-        replacement != null && externalDiff != null && replacement !== fileDiff;
-      const resetHistory =
-        externalDocument && replacement != null && externalDiff != null
-          ? shouldResetUndoState(replacement, externalDiff)
-          : false;
-      editor.__syncRenderView({
-        highlighter,
-        fileContainer,
-        fileDiff,
-        lineAnnotations,
-        renderRange,
-        externalDocument,
-        resetHistory,
-      });
-    };
-    const theme = this.getTheme();
-    const lang = fileDiff.lang ?? getFiletypeFromFileName(fileDiff.name);
-    // Sync synchronously whenever the shared highlighter is ready; otherwise
-    // load it and sync once it resolves.
-    const highlighter = getHighlighterIfLoaded({ theme, lang });
-    if (highlighter != null) {
-      sync(highlighter);
-    } else {
-      void getSharedHighlighter({
-        themes: getThemes(theme),
-        langs: ['text', lang],
-        preferredHighlighter:
-          this.workerManager?.getPreferredHighlighter() ??
-          this.options.preferredHighlighter,
-      }).then(sync);
-    }
-  }
-
-  // The stored render range is in rendered-row units for the windowed AST
-  // pipeline, but the editor consumes render ranges in document-line units.
-  // Derive the addition-side document window covered by the rendered rows:
-  // startingLine = first addition line with a row in the window, totalLines =
-  // last such line - first + 1, and 0 when the window holds no addition rows
-  // (e.g. a pure-deletion run taller than the viewport).
-  private computeEditorRenderRange(
-    renderRange: RenderRange | undefined
-  ): RenderRange | undefined {
-    const fileDiff = this.getLatestDiff();
-    if (
-      renderRange == null ||
-      fileDiff == null ||
-      isDefaultRenderRange(renderRange)
-    ) {
-      return renderRange;
-    }
-    const {
-      diffStyle = 'split',
-      expandUnchanged = false,
-      collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
-    } = this.options;
-    let firstLineNumber: number | undefined;
-    let lastLineNumber: number | undefined;
-    iterateOverDiff({
-      diff: fileDiff,
-      diffStyle,
-      startingLine: renderRange.startingLine,
-      totalLines: renderRange.totalLines,
-      expandedHunks: expandUnchanged
-        ? true
-        : this.hunksRenderer.getExpandedHunksMap(),
-      collapsedContextThreshold,
-      callback: ({ additionLine }) => {
-        if (additionLine != null) {
-          firstLineNumber ??= additionLine.lineNumber;
-          lastLineNumber = additionLine.lineNumber;
-        }
-      },
-    });
-    if (firstLineNumber == null || lastLineNumber == null) {
-      return { ...renderRange, startingLine: 0, totalLines: 0 };
-    }
-    return {
-      ...renderRange,
-      startingLine: firstLineNumber - 1,
-      totalLines: lastLineNumber - firstLineNumber + 1,
-    };
-  }
-
-  /** @internal The editor applied or edited past the pending external replacement. */
-  public __acknowledgeDocumentUpdate(): void {
-    if (this.editSession != null) {
-      this.editSession.outgoingDiff = undefined;
-    }
-  }
-
-  /** @internal Settle annotations locally. */
-  public __acceptEditorChange(
-    event: EditorChangeEvent<'file-diff', LAnnotation, Caret>
-  ): void {
-    const { lineAnnotations } = event;
-    if (lineAnnotations != null) {
-      this.syncEditSessionAnnotationsFromEditor(lineAnnotations);
-    }
-  }
-
-  public emitEditChange(
-    event: EditorChangeEvent<'file-diff', LAnnotation, Caret>
-  ): void {
-    const { onEditChange } = this.options;
-    onEditChange?.(event);
-  }
-
-  /**
-   * @internal Capture the current diff session, or return `undefined` when no
-   * complete compatible session exists.
-   *
-   * When `clone` is true, the returned lines and hunks are copied.
-   */
-  public __captureDocumentSessionState(
-    clone = true
-  ): CapturedDiffSessionState | undefined {
-    let { fileDiff, editSession: { diff: sessionDiff, outgoingDiff } = {} } =
-      this;
-    if (outgoingDiff != null && fileDiff != null) {
-      if (!fileDiff.isPartial && shouldResetUndoState(outgoingDiff, fileDiff)) {
-        return undefined;
-      }
-      sessionDiff = outgoingDiff;
-    }
-    if (sessionDiff == null || sessionDiff.isPartial) {
-      return undefined;
-    }
-    return {
-      diffSession: {
-        oldFile:
-          sessionDiff.type !== 'new'
-            ? {
-                name: sessionDiff.prevName ?? sessionDiff.name,
-                lines: clone
-                  ? [...sessionDiff.deletionLines]
-                  : sessionDiff.deletionLines,
-              }
-            : null,
-        type: sessionDiff.type,
-        hunks: clone ? cloneHunks(sessionDiff.hunks) : sessionDiff.hunks,
-      },
-      hasChanges: sessionDiff.editSessionDirty === true,
-    };
-  }
-
-  /** @internal Associate this component with its editor for a render lifecycle. */
-  public __attachEditor(
-    editor: Editor<'file-diff', LAnnotation, Caret>
-  ): () => void {
-    // Editing is a plain file-diff concern only. Subclasses with their own
-    // hunk semantics (UnresolvedFile) are not editable, so an editor must
-    // never attach to them.
-    if (this.type !== 'file-diff') {
-      throw new Error(
-        `FileDiff.__attachEditor: cannot attach an editor to a "${this.type}" diff`
-      );
-    }
-    if (this.editor != null) {
-      throw new Error('FileDiff.__attachEditor: an editor is already attached');
-    }
-    if (!this.__canAttachEditor()) {
-      throw new Error(
-        'FileDiff.__attachEditor: a complete diff is required before editing'
-      );
-    }
-    const detach = () => {
-      this.editor = undefined;
-      this.finishEditSession();
-    };
-    try {
-      this.resumeEditorRendering(editor);
-      return detach;
-    } catch (error) {
-      detach();
-      throw error;
-    }
-  }
-
-  /** @internal Resume rendering for the editor already associated with this component. */
-  public __resumeEditor(editor: Editor<'file-diff', LAnnotation, Caret>): void {
-    if (this.editor !== editor) {
-      throw new Error('FileDiff.__resumeEditor: editor association changed');
-    }
-    this.resumeEditorRendering(editor);
-  }
-
-  private resumeEditorRendering(
-    editor: Editor<'file-diff', LAnnotation, Caret>
-  ): void {
-    const { fileDiff: externalDiff } = this;
-    const pendingReplacement = this.editSession?.outgoingDiff;
-    // A pending replacement whose diff was partial when it arrived installs now
-    // that we are (re)attaching with a hydrated diff.
-    if (
-      pendingReplacement != null &&
-      externalDiff != null &&
-      !externalDiff.isPartial &&
-      this.editSession?.diff === pendingReplacement
-    ) {
-      this.installEditSession(externalDiff);
-    }
-    const initialExternalDiff =
-      this.editSession == null &&
-      externalDiff != null &&
-      !externalDiff.isPartial
-        ? externalDiff
-        : undefined;
-    if (initialExternalDiff != null) {
-      this.installEditSession(
-        initialExternalDiff,
-        editor.__getDocumentContents(getAdditionFile(initialExternalDiff)),
-        editor.__getDocumentSessionState()
-      );
-    } else if (this.editSession != null) {
-      this.hunksRenderer.beginEditSession(this.editSession.diff);
-    }
-    this.editor = editor;
-    // The editor sync below refuses partial diffs (it needs the full file
-    // contents); kick off hydration so the loaded re-render re-runs it.
-    if (this.fileDiff?.isPartial === true) {
-      this.loadFilesIfNecessary();
-    }
-    const editSessionDiff = this.editSession?.diff;
-    if (this.hunksRenderer.editorRenderReady()) {
-      // Compatible markup can be reused without repainting. Once the renderer
-      // transfers that cache to the private session, the existing DOM belongs
-      // to the session as well.
-      if (
-        editSessionDiff != null &&
-        this.hunksRenderer.diffCache === editSessionDiff
-      ) {
-        this.renderedDiff = editSessionDiff;
-      }
-      this.syncRenderViewToEditor();
-    } else {
-      // The current markup is missing the editor's token metadata, or its
-      // highlight is still pending: render through the session, which also
-      // syncs the render view once it paints.
-      this.rerender();
-    }
-  }
-
-  // Session exit for the live detach path.
-  private finishEditSession(): void {
-    this.hunksRenderer.endEditSession();
-    this.finalizeEditSessionHunks();
-  }
-
-  /**
-   * @internal
-   *
-   * Ends the edit session and settles which diff this component renders.
-   * Requires the editor to be detached first. Does nothing when no session
-   * exists, so callers can invoke it again safely after it has settled.
-   *
-   * `onEditComplete` receives the completed diff, current external diff,
-   * complete file pair, and both annotation collections even when the final
-   * text is unchanged. In `install` mode, accepting installs the completed diff
-   * and its annotations; rejecting or having no handler restores the external
-   * values. `discard` mode always restores the external values. An accepted
-   * diff cannot reuse the replaced diff's `cacheKey`.
-   */
-  public __completeEditSession(
-    editor: Editor<'file-diff', LAnnotation, Caret>,
-    mode: 'install' | 'discard'
-  ): void {
-    this.settleEditSession(mode === 'install', editor);
-  }
-
-  private settleEditSession(
-    installResult: boolean,
-    editor: Editor<'file-diff', LAnnotation, Caret> | undefined
-  ): void {
-    const {
-      editSession,
-      fileDiff: externalDiff,
-      lineAnnotations: externalAnnotations,
-    } = this;
-    if (editSession == null || externalDiff == null) {
-      return;
-    }
-    const { diff: editSessionDiff, annotations: editSessionAnnotations } =
-      editSession;
-    if (this.editor != null) {
-      throw new Error(
-        'FileDiff.__completeEditSession: detach the editor before completing the session'
-      );
-    }
-    this.hunksRenderer.endEditSession();
-    this.finalizeEditSessionHunks();
-
-    const sessionAnnotationsCurrent = editSessionAnnotations?.current;
-    let acceptedDiff: FileDiffMetadata | undefined;
-    let acceptedOldFile: FileContents | null = null;
-    let acceptedNewFile: FileContents | null = null;
-    let failed = false;
-    let failure: unknown;
-    if (editor == null) {
-      throw new Error(
-        'FileDiff.__completeEditSession: editor is required for completion'
-      );
-    }
-    const completedDiff = cloneFileDiffMetadata(editSessionDiff);
-    const newFile: FileContents = {
-      name: completedDiff.name,
-      contents: completedDiff.additionLines.join(''),
-    };
-    if (completedDiff.lang != null) {
-      newFile.lang = completedDiff.lang;
-    }
-    const event: FileDiffEditCompleteEvent<LAnnotation, Caret> = {
-      fileDiff: completedDiff,
-      editor,
-      originalFileDiff: externalDiff,
-      oldFile:
-        completedDiff.type === 'new'
-          ? null
-          : {
-              name: completedDiff.prevName ?? completedDiff.name,
-              contents: completedDiff.deletionLines.join(''),
-            },
-      newFile,
-      lineAnnotations: sessionAnnotationsCurrent,
-      originalLineAnnotations: externalAnnotations,
-    };
-    // Frozen so a handler cannot swap the event's fileDiff/originalFileDiff
-    // references; nested mutation (i.e. a fresh cacheKey on event.fileDiff)
-    // still works.
-    Object.freeze(event);
-    try {
-      editor.__emitEditComplete(event);
-      const decision = this.options.onEditComplete?.(event);
-      if (decision === 'accept') {
-        if (
-          completedDiff.cacheKey != null &&
-          completedDiff.cacheKey === externalDiff.cacheKey
-        ) {
-          throw new Error(
-            'FileDiff.__completeEditSession: an accepted diff must not reuse the replaced diff cacheKey'
-          );
-        }
-        acceptedDiff = completedDiff;
-        acceptedOldFile = event.oldFile;
-        acceptedNewFile = event.newFile;
-      }
-    } catch (error) {
-      failed = true;
-      failure = error;
-    }
-
-    if (installResult && acceptedDiff != null) {
-      this.fileDiff = acceptedDiff;
-      // Callers using the oldFile/newFile API get the stored pair
-      // refreshed so their next render with the event's files does not
-      // reparse over the accepted diff. Every editable pair has a new
-      // side (deleted files cannot be edited), so that is the check.
-      if (this.additionFile != null) {
-        this.deletionFile = acceptedOldFile;
-        this.additionFile = acceptedNewFile;
-      }
-      if (sessionAnnotationsCurrent != null) {
-        this.lineAnnotations = sessionAnnotationsCurrent;
-      }
-    }
-    this.editSession = undefined;
-    if (installResult && this.fileContainer != null) {
-      this.rerender();
-    }
-    if (failed) {
-      throw failure;
-    }
-  }
-
-  /**
-   * Run the session-end recompute: restore recompute-shaped hunks (a
-   * context-only region collapses away, boundaries re-derive), preserve
-   * expansion state best-effort via old-side anchors, and repaint through
-   * the session render path — which also invalidates virtualized layout,
-   * since nothing else does at exit now that editing does not flip
-   * expandUnchanged. Marker-guarded and idempotent; CodeView also calls this
-   * when ending a session whose detach closure was consumed by a recycle.
-   * Safe on a cleaned-up instance: the recompute is pure metadata work and
-   * the deferred rerender is enabled-guarded. Returns true when a recompute
-   * ran.
-   */
-  public finalizeEditSessionHunks(): boolean {
-    const fileDiff = this.getLatestDiff();
-    if (fileDiff == null || fileDiff.editSessionDirty !== true) {
-      return false;
-    }
-    const { collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD } =
-      this.options;
-    const anchors = captureExpansionAnchors(
-      fileDiff,
-      this.hunksRenderer.getExpandedHunksMap(),
-      collapsedContextThreshold
-    );
-    finishEditSessionForDiff(fileDiff, this.options.parseDiffOptions);
-    this.hunksRenderer.setExpandedHunksMap(
-      rebuildExpansionFromAnchors(fileDiff, anchors)
-    );
-    void this.hunksRenderer.refreshHighlightedResult();
-    this.escalateEditSessionRender();
-    return true;
-  }
-
-  // normally triggered by the host when the document line count changes
-  public applyDocumentChange(
-    textDocument: TextDocument<'file-diff', LAnnotation>,
-    newLineAnnotations?: DiffLineAnnotation<LAnnotation>[]
-  ): void {
-    const editSessionDiff = this.editSession?.diff;
-    if (editSessionDiff == null) {
-      throw new Error(
-        'FileDiff.applyDocumentChange: requires an active edit session'
-      );
-    }
-    this.detachAdditionLines();
-    this.hunksRenderer.beginEditSession(editSessionDiff);
-    this.hunksRenderer.applyDocumentChange(textDocument);
-    if (newLineAnnotations != null) {
-      this.syncEditSessionAnnotationsFromEditor(newLineAnnotations);
-    }
-    this.rerender();
-    this.interactionManager.setSelectionDirty();
-  }
-
-  /** Update the private diff without editor DOM, then rehighlight on return. */
-  public applySuspendedDocumentChange(
-    textDocument: TextDocument<'file-diff', LAnnotation>,
-    newLineAnnotations?: DiffLineAnnotation<LAnnotation>[]
-  ): void {
-    this.applyDocumentChange(textDocument, newLineAnnotations);
-    this.hunksRenderer.clearRenderCache();
-  }
-
-  public updateRenderCache(
-    dirtyLines: Map<number, Array<HighlightedToken>>,
-    themeType: 'dark' | 'light',
-    options: {
-      shouldRefreshDiffsView?: boolean;
-      lineCountChangeInFlight?: boolean;
-    } = {}
-  ): void {
-    const editSessionDiff = this.editSession?.diff;
-    if (editSessionDiff == null) {
-      throw new Error(
-        'FileDiff.updateRenderCache: requires an active edit session'
-      );
-    }
-    this.detachAdditionLines();
-    this.hunksRenderer.beginEditSession(editSessionDiff);
-    const { shouldRefreshDiffsView, lineCountChangeInFlight } = options;
-    const regionsChanged = this.hunksRenderer.updateRenderCache(
-      dirtyLines,
-      themeType,
-      lineCountChangeInFlight
-    );
-    // A same-line-count edit that reshaped the session regions (an edit into
-    // a collapsed gap) changes the rendered row set, which the debounced
-    // line-type refresh below cannot express. Escalate to a deferred full
-    // re-render — never a synchronous one, since this runs mid-editor-pass
-    // and rebuilding rows the editor is about to touch detaches its geometry
-    // caches.
-    if (regionsChanged) {
-      if (this.refreshViewTimeout != null) {
-        clearTimeout(this.refreshViewTimeout);
-        this.refreshViewTimeout = undefined;
-      }
-      this.lineStateRefreshPending = true;
-      this.escalateEditSessionRender();
-      return;
-    }
-    if (shouldRefreshDiffsView === true) {
-      if (this.refreshViewTimeout != null) {
-        clearTimeout(this.refreshViewTimeout);
-      }
-      this.lineStateRefreshPending = true;
-      this.refreshViewTimeout = setTimeout(() => {
-        this.refreshViewTimeout = undefined;
-        if (this.options.diffStyle === 'split') {
-          this.refreshSplitDiffView();
-        } else {
-          this.refreshUnifiedDiffView();
-        }
-        this.flushDeferredLineState();
-      }, 150);
-    }
-  }
-
-  private detachAdditionLines(): void {
-    const editSessionDiff = this.editSession?.diff;
-    const { fileDiff } = this;
-    if (
-      editSessionDiff != null &&
-      (editSessionDiff.additionLines === fileDiff?.additionLines ||
-        editSessionDiff.additionLines === editSessionDiff.deletionLines)
-    ) {
-      editSessionDiff.additionLines = [...editSessionDiff.additionLines];
-    }
-  }
-
-  // Editor-facing visibility oracle: whether a one-based new-file line has
+  // Visibility oracle: whether a one-based new-file line has
   // (or will have on scroll) a rendered row under the current expansion
   // state. See isAdditionLineRenderable.
   public isLineRenderable(lineNumber: number): boolean {
@@ -2401,140 +1366,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       collapsedContextThreshold,
     });
   }
-
-  // Fold-skip companion to isLineRenderable: the nearest renderable one-based
-  // new-file line at or beyond lineNumber in the given direction.
-  public getNearestRenderableLine(
-    lineNumber: number,
-    direction: 'up' | 'down'
-  ): number | undefined {
-    const fileDiff = this.getRenderedDiff();
-    if (fileDiff == null) {
-      return lineNumber;
-    }
-    const {
-      expandUnchanged = false,
-      collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
-    } = this.options;
-    return getNearestRenderableAdditionLine({
-      fileDiff,
-      lineNumber,
-      direction,
-      expandedHunks: expandUnchanged
-        ? true
-        : this.hunksRenderer.getExpandedHunksMap(),
-      collapsedContextThreshold,
-    });
-  }
-
-  // Expand collapsed context so a one-based new-file line can render: one
-  // deterministic expansion from the nearest gap edge, sized to reach the
-  // target plus the normal expansion step (clamped to the gap at render).
-  // Routed through expandHunk so subclass expansion flows (CodeView's
-  // deferred pendingExpansions) apply.
-  public revealLine(lineNumber: number): boolean {
-    const fileDiff = this.getRenderedDiff();
-    const {
-      expandUnchanged = false,
-      collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
-      expansionLineCount = 100,
-    } = this.options;
-    if (fileDiff == null || fileDiff.isPartial || expandUnchanged) {
-      return false;
-    }
-    const expandedHunks = this.hunksRenderer.getExpandedHunksMap();
-
-    for (const [hunkIndex, hunk] of fileDiff.hunks.entries()) {
-      const [hunkStart, hunkEnd] = getHunkAdditionLineRange(hunk);
-      if (lineNumber < hunkStart) {
-        const region = getExpandedRegion({
-          isPartial: fileDiff.isPartial,
-          rangeSize: hunk.collapsedBefore,
-          expandedHunks,
-          hunkIndex,
-          collapsedContextThreshold,
-        });
-        const gapStart = hunkStart - region.rangeSize;
-        if (
-          region.renderAll ||
-          lineNumber < gapStart + region.fromStart ||
-          lineNumber >= hunkStart - region.fromEnd
-        ) {
-          return false;
-        }
-        const fromStartDistance =
-          lineNumber - (gapStart + region.fromStart) + 1;
-        const fromEndDistance = hunkStart - region.fromEnd - lineNumber;
-        if (fromStartDistance <= fromEndDistance) {
-          this.expandHunk(
-            hunkIndex,
-            'up',
-            fromStartDistance + expansionLineCount
-          );
-        } else {
-          this.expandHunk(
-            hunkIndex,
-            'down',
-            fromEndDistance + expansionLineCount
-          );
-        }
-        return true;
-      }
-      if (lineNumber < hunkEnd) {
-        return false;
-      }
-    }
-
-    const trailingRegion = getTrailingExpandedRegion({
-      fileDiff,
-      hunkIndex: fileDiff.hunks.length - 1,
-      expandedHunks,
-      collapsedContextThreshold,
-      errorPrefix: 'FileDiff.revealLine',
-    });
-    if (trailingRegion == null || trailingRegion.renderAll) {
-      return false;
-    }
-    const lastHunk = fileDiff.hunks[fileDiff.hunks.length - 1];
-    const [, trailingStart] = getHunkAdditionLineRange(lastHunk);
-    if (
-      lineNumber < trailingStart + trailingRegion.fromStart ||
-      lineNumber >= trailingStart + trailingRegion.rangeSize
-    ) {
-      return false;
-    }
-    this.expandHunk(
-      fileDiff.hunks.length,
-      'up',
-      lineNumber -
-        (trailingStart + trailingRegion.fromStart) +
-        1 +
-        expansionLineCount
-    );
-    return true;
-  }
-
-  // Whether render() may run the session-exit recompute on dirty metadata.
-  // False while an editor is attached (the session is live). CodeView-managed
-  // instances override this: their sessions survive recycling with no editor
-  // attached, and CodeView runs the exit recompute itself when it reaps a
-  // session.
-  protected shouldSelfHealEditSession(): boolean {
-    return this.editor == null;
-  }
-
-  // Deferred full re-render for session region changes. The subsequent
-  // render() ends in syncRenderViewToEditor, which resets the editor's
-  // geometry caches against the rebuilt rows. VirtualizedFileDiff overrides
-  // this to also invalidate its layout caches.
-  protected escalateEditSessionRender(): void {
-    queueRender(this.handleEditSessionRender);
-  }
-
-  private handleEditSessionRender = (): void => {
-    this.rerender();
-    this.flushDeferredLineState();
-  };
 
   private removeRenderedCode(): void {
     this.resizeManager.cleanUp();
@@ -2724,7 +1555,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     }
     const staleAnnotations = new Map(this.annotationCache);
     const { renderAnnotation } = this.options;
-    const lineAnnotations = this.getLatestAnnotations();
+    const lineAnnotations = this.lineAnnotations;
     const overlay = this.isOverlayLayout();
     const { renderAnnotationPin } = this.options;
     if (renderAnnotation != null && lineAnnotations.length > 0) {
@@ -2788,11 +1619,10 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     }
   }
 
-  /* ── NEUVE FORK: overlay annotation layer ─────────────── */
+  // NEUVE FORK: overlay annotation layer.
 
   // Container-managed hosts (framework bindings) supply their own slotted
-  // pin/body content; the layer itself is the same either way. CodeView has
-  // not been verified with the overlay layer (see NOTICE.md).
+  // pin/body content; the layer itself is the same either way.
   protected isOverlayLayout(): boolean {
     return this.options.annotationLayout === 'overlay';
   }
@@ -2800,7 +1630,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
   // Annotations the hunks renderer turns into rows. In overlay mode there are
   // none, which is what keeps code rows from shifting.
   protected getRowAnnotations(): DiffLineAnnotation<LAnnotation>[] {
-    return this.isOverlayLayout() ? [] : this.getLatestAnnotations();
+    return this.isOverlayLayout() ? [] : this.lineAnnotations;
   }
 
   // Create, update, hide or tear down the overlay layer to match the current
@@ -2826,7 +1656,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     this.annotationOverlay.setOptions(this.options.annotationOverlay ?? {});
     this.annotationOverlay.attach(fileContainer, shadowRoot);
     this.annotationOverlay.setAnnotations(
-      toOverlayEntries(this.getLatestAnnotations())
+      toOverlayEntries(this.lineAnnotations)
     );
     this.annotationOverlay.setVisible(visible && !(this.options.collapsed ?? false));
     this.annotationOverlay.sync();
@@ -3048,9 +1878,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
       previousContainer ??
       document.createElement(DIFFS_TAG_NAME);
     const containerChanged = previousContainer !== nextContainer;
-    if (previousContainer != null && containerChanged) {
-      this.editor?.__captureFocusForDOMReplacement();
-    }
     if (containerChanged) {
       this.emitPostRender(true);
     }
@@ -3132,7 +1959,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     // If we have a new parent container for the pre element, lets go ahead and
     // move it into the new container
     else if (this.pre.parentNode !== shadowRoot) {
-      this.editor?.__captureFocusForDOMReplacement();
       shadowRoot.appendChild(this.pre);
       this.appliedPreAttributes = undefined;
     }
@@ -3169,8 +1995,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     this.cleanupErrorWrapper();
     this.placeHolder?.remove();
     this.placeHolder = undefined;
-    // Session metadata changes in place, so an HTML cache created from the
-    // external diff cannot describe the current edit-session header.
     const {
       headerCache: {
         fileDiff: cachedHeaderDiff,
@@ -3178,12 +2002,9 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
         lastRenderedHTML,
       },
     } = this;
-    const editSessionDiff = this.editSession?.diff;
-    const reusableHeaderHTML =
-      fileDiff !== editSessionDiff &&
-      areDiffTargetsEqual(cachedHeaderDiff, fileDiff)
-        ? cachedHeaderHTML
-        : undefined;
+    const reusableHeaderHTML = areDiffTargetsEqual(cachedHeaderDiff, fileDiff)
+      ? cachedHeaderHTML
+      : undefined;
     const headerHTML = reusableHeaderHTML ?? toHtml(headerAST);
     this.headerCache.html = headerHTML;
     this.headerCache.fileDiff = fileDiff;
@@ -3406,32 +2227,8 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     );
   }
 
-  // A boolean check to ensure that edit mode in WebKit doesn't cause potential
-  // scroll jumps to due bugs with WebKit. The workarounds have performance
-  // implications so we avoid running the workarounds on browsers or scenarios
-  // where they are not applicable
-  protected shouldGuardRebuildScroll(): boolean {
-    return this.editor != null && isSafari();
-  }
-
-  private applyHunksToDOM(
-    pre: HTMLPreElement,
-    result: HunksRenderResult
-  ): void {
-    if (this.shouldGuardRebuildScroll()) {
-      guardWebKitScrollDuringRebuild(pre, () =>
-        this.replaceCodeColumns(pre, result)
-      );
-    } else {
-      this.replaceCodeColumns(pre, result);
-    }
-  }
-
   // Renders a code column's AST into an existing elements without replacing
-  // the gutter and content parents. Identity matters in edit mode: the content
-  // element is the focused contenteditable, and replacing it ends the
-  // browser's editing session — focus tears down and restores, and iOS
-  // answers every session restart with an animated caret reveal.
+  // the gutter and content parents.
   //
   // Returns false when the element has no column pair yet (initial render,
   // or a diff-style switch built a fresh element); the caller then assigns
@@ -3476,7 +2273,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     const unifiedAST = this.hunksRenderer.renderCodeAST('unified', result);
     const deletionsAST = this.hunksRenderer.renderCodeAST('deletions', result);
     const additionsAST = this.hunksRenderer.renderCodeAST('additions', result);
-    this.editor?.__captureFocusForDOMReplacement();
     if (unifiedAST != null) {
       shouldReplace =
         this.codeUnified == null ||
@@ -3759,131 +2555,6 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
         'FileDiff.insertPartialHTML: Invalid argument composition'
       );
     }
-  }
-
-  // fast refresh diff view via updating the `data-line-type` after an edit.
-  // only for split view.
-  private refreshSplitDiffView(): void {
-    const fileDiff = this.getLatestDiff();
-    if (this.options.diffStyle !== 'split' || fileDiff == null) {
-      return;
-    }
-
-    const hunksResult = this.hunksRenderer.renderDiff(
-      fileDiff,
-      this.renderRange
-    );
-    if (hunksResult == null) {
-      return;
-    }
-
-    const columns = this.getCodeColumns(
-      'split',
-      this.codeUnified,
-      this.codeDeletions,
-      this.codeAdditions
-    );
-    if (!Array.isArray(columns)) {
-      return;
-    }
-
-    const applyLineType = (
-      type: 'deletions' | 'additions',
-      column: ColumnElements | undefined
-    ) => {
-      if (column == null) {
-        return;
-      }
-      const ast = this.hunksRenderer.renderCodeAST(type, hunksResult);
-      const gutterChildren = getElementChildren(ast?.[0]);
-      const contentChildren = getElementChildren(ast?.[1]);
-      for (const [el, astChildren] of [
-        [column.gutter, gutterChildren],
-        [column.content, contentChildren],
-      ] as const) {
-        if (
-          astChildren != null &&
-          el.childElementCount === astChildren.length
-        ) {
-          for (let i = 0; i < astChildren.length; i++) {
-            const gutterElement = el.children[i] as HTMLElement;
-            const gutterChild = astChildren[i] as HASTElement;
-            const lineType = gutterChild.properties['data-line-type'] as
-              | string
-              | undefined;
-            if (
-              lineType != null &&
-              gutterElement.dataset.lineType !== lineType
-            ) {
-              gutterElement.dataset.lineType = lineType;
-            }
-          }
-        }
-      }
-    };
-
-    applyLineType('deletions', columns[0]);
-    applyLineType('additions', columns[1]);
-    this.renderedDiff = hunksResult.fileDiff;
-  }
-
-  // full diff view re-rendering
-  // only for unified view.
-  private refreshUnifiedDiffView(): void {
-    const fileDiff = this.getLatestDiff();
-    if (this.options.diffStyle !== 'unified' || fileDiff == null) {
-      return;
-    }
-
-    const hunksResult = this.hunksRenderer.renderDiff(
-      fileDiff,
-      this.renderRange
-    );
-    if (hunksResult == null) {
-      return;
-    }
-
-    const columns = this.getCodeColumns(
-      'unified',
-      this.codeUnified,
-      this.codeDeletions,
-      this.codeAdditions
-    );
-    if (columns == null || Array.isArray(columns)) {
-      return;
-    }
-
-    const ast = this.hunksRenderer.renderCodeAST('unified', hunksResult);
-    const gutterChildren = getElementChildren(ast?.[0]);
-    const contentChildren = getElementChildren(ast?.[1]);
-    const applyColumns = () => {
-      for (const [el, astChildren] of [
-        [columns.gutter, gutterChildren],
-        [columns.content, contentChildren],
-      ] as const) {
-        if (astChildren != null) {
-          el.innerHTML = toHtml(astChildren);
-        }
-      }
-
-      if (hunksResult.rowCount !== this.lastRowCount) {
-        this.applyRowSpan('unified', columns, hunksResult.rowCount);
-        this.lastRowCount = hunksResult.rowCount;
-      }
-      this.renderedDiff = hunksResult.fileDiff;
-    };
-    if (this.shouldGuardRebuildScroll()) {
-      guardWebKitScrollDuringRebuild(this.pre, applyColumns);
-    } else {
-      applyColumns();
-    }
-    this.renderSeparators(hunksResult.hunkData);
-
-    this.managersDirty = true;
-    this.flushManagers();
-
-    // sync the render view to the editor
-    this.syncRenderViewToEditor();
   }
 
   private renderPartialColumn(
@@ -4485,14 +3156,6 @@ interface HasContentProps {
   fileDiff: FileDiffMetadata | undefined;
   oldFile: FileContents | null | undefined;
   newFile: FileContents | null | undefined;
-}
-
-function getAdditionFile(fileDiff: FileDiffMetadata): FileContents {
-  return {
-    name: fileDiff.name,
-    lang: fileDiff.lang,
-    contents: fileDiff.additionLines.join(''),
-  };
 }
 
 function areOptionalFilesEqual(

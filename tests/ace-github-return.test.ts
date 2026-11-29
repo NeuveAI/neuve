@@ -70,6 +70,7 @@ test("a review return reads the exact source item through the exact github-detai
 });
 
 test("normal issue and PR addresses keep the filtered list journey", () => {
+  expect(githubReturnTarget(new URL(address))?.status).toBe("item");
   expect(
     githubReturnTarget(new URL("http://localhost/?project=ace#prs")),
   ).toBeUndefined();
@@ -86,21 +87,6 @@ test("parsed absent GitHub optionals stay absent in the native list item", () =>
   expect(result).toEqual({ items: [detail], more: false });
   expect(Object.hasOwn(result.items[0]!, "head")).toBe(false);
   expect(Object.hasOwn(result.items[0]!, "fork")).toBe(false);
-});
-
-test("issue returns retain the issue kind and positive item number", () => {
-  const url = new URL(address);
-  url.searchParams.delete("pull");
-  url.searchParams.set("issue", "42");
-  url.hash = "issues";
-  const target = githubReturnTarget(url);
-  expect(target).toEqual({
-    status: "item",
-    project,
-    repo: "githubnext/ace",
-    kind: "issues",
-    number: 42,
-  });
 });
 
 test("issue and PR returns survive Ace consuming the startup action and reopening the current URL", () => {

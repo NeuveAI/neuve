@@ -27,7 +27,7 @@ import {
  */
 
 const T = Date.UTC(2026, 10, 14, 9, 0, 0);
-// Fixed, so the packet a batch publishes can be compared with the one e0ebb64d's build wrote.
+// Fixed, so the packet a batch publishes compares byte for byte with its pin.
 const CYCLE = "01KA0Z5V3Q8D2N4M6P7R9S0T1W";
 const RUN = "01KA0Z5V3Q8D2N4M6P7R9S0T2X";
 
@@ -61,9 +61,9 @@ const briefed = (batch: SettledBatch, units: ReadonlyArray<number>) => ({
   },
 });
 
-// Why: the readers' settler writes these fields; the input must take them, and an input without
-// them must read exactly as it does today.
-test("a digest with its source and obligations decodes, and one without them reads as today", () => {
+// The readings write these fields; the input must take them, and an input without them
+// must read with them absent.
+test("a digest with its source and obligations decodes, and one without them reads with them absent", () => {
   const { a } = threeBatches();
   const given = briefed(a, [1, 0]);
   const decoded = SettledBatch.safeParse(given);
@@ -91,7 +91,7 @@ test("a digest with its source and obligations decodes, and one without them rea
   ).toBe(false);
 });
 
-// Why: a unit index is the publisher's to turn into a handle; one that names no unit must refuse
+// A unit index is the publisher's to turn into a handle; one that names no unit must refuse
 // that batch alone, with its reason, and never the whole call.
 test("an obligation naming a unit index out of range refuses its batch alone", async () => {
   const store = scratch();
@@ -122,7 +122,7 @@ test("an obligation naming a unit index out of range refuses its batch alone", a
   );
 });
 
-// Why: an obligation that names one unit twice has no single status for it; the batch is refused
+// An obligation that names one unit twice has no single status for it; the batch is refused
 // with its reason, and the other batch still publishes.
 test("an obligation naming one unit index twice refuses its batch alone", async () => {
   const store = scratch();
@@ -153,7 +153,7 @@ test("an obligation naming one unit index twice refuses its batch alone", async 
   );
 });
 
-// Why: the packet is what the overview and the desk read: who wrote the digest, its obligations
+// The packet is what the overview and the desk read: who wrote the digest, its obligations
 // with the published unit handles, and verdict words wherever the model wrote prose.
 test("the digest holds its source, its obligations by unit handle, and verdict words over all its prose", async () => {
   const store = scratch();
@@ -212,12 +212,11 @@ test("the digest holds its source, its obligations by unit handle, and verdict w
   expect(read.undecoded).toEqual([]);
 });
 
-// Why: a batch handed in without the new fields must publish the bytes e0ebb64d's build wrote,
-// whatever its uncertainty and limitations say, so no review in flight publishes differently. The
-// one move since is meant: code-built unit titles no longer name the lane (1cdaadba), and src/a.ts
-// has two units here, so their titles changed. With those titles put back the bytes are e0ebb64d's
-// (manifest d4b587dc…63c3, packet 01M7CMHXM0004JJ3H3PP0KS9VJ; checked in round 32).
-test("a batch without the new fields publishes the packet e0ebb64d wrote", async () => {
+// A batch handed in without the digest fields publishes the pinned manifest and packet, whatever
+// its uncertainty and limitations say, so no review in flight publishes differently. The pin is
+// what build e0ebb64d wrote, with the code-built unit titles changed: they do not name the lane,
+// and src/a.ts has two units here.
+test("a batch without the digest fields publishes its pinned packet", async () => {
   const { a, b, c } = threeBatches();
   const withNotes = {
     ...a,
@@ -286,12 +285,11 @@ const citing = (
   },
 });
 
-// Why: a new-shape packet has no assembled batch, so hunk IDs and unit handles resolved to nothing
-// and every link read as plain text. They resolve through the units' sections and the manifest's
-// unit handles. A section's blob keeps its lines without their hunk IDs, so only a hunk of a
-// section that holds one hunk can be placed: a hunk of a section of several stays unresolved
-// rather than opening on another hunk's lines. An ID that names nothing stays unresolved. The
-// digest names no source, so the input decodes on e0ebb64d too and the counts can be compared.
+// A new-shape packet has no assembled batch, so hunk IDs and unit handles resolve through the
+// units' sections and the manifest's unit handles. A section's blob keeps its lines without their
+// hunk IDs, so only a hunk of a section that holds one hunk can be placed: a hunk of a section of
+// several stays unresolved rather than opening on another hunk's lines. An ID that names nothing
+// stays unresolved.
 test("a hunk ID and a unit handle in a digest or Facts resolve on a new-shape packet", async () => {
   const store = scratch();
   const { a } = threeBatches();
@@ -369,7 +367,6 @@ test("a hunk ID and a unit handle in a digest or Facts resolve on a new-shape pa
       endLine: line,
     })),
   };
-  // e0ebb64d resolved none of them, and none of the units' cites.
   expect(published.digestCitations.resolved).toBe(3);
   expect(published.digestCitations.unresolved).toBe(2);
   expect(outcome(published.digestCitations)).toEqual({
@@ -402,7 +399,7 @@ test("a hunk ID and a unit handle in a digest or Facts resolve on a new-shape pa
   expect(read.undecoded).toEqual([]);
 });
 
-// Why: a batch already published is frozen; obligations handed in later are new content, which
+// A batch already published is frozen; obligations handed in later are new content, which
 // the frozen rule withholds like any other change, and the call says so.
 test("a published batch handed in again with obligations stays as published", async () => {
   const store = scratch();

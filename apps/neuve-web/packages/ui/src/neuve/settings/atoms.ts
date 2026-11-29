@@ -10,7 +10,7 @@ import type {
 /**
  * Settings page state. The workspace setting itself lives in the settings
  * atom the contract provides (`useDeliverySettingsAtom`): the real setting in
- * browser storage, or the `/mock` layout's sample atom. These atoms say which
+ * browser storage, or a story's own. These atoms say which
  * row the preview shows and write that setting the way the board does; each
  * write names the settings atom it writes.
  */

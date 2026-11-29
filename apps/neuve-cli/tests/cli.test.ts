@@ -418,7 +418,7 @@ describe("neuve CLI boundary", () => {
     const refused = await run([
       "jobs",
       "enqueue",
-      "stack.fetch",
+      "transcript.capture",
       '{"pRiVaTe":"hunter2"}',
       "--repo",
       root,
@@ -426,9 +426,9 @@ describe("neuve CLI boundary", () => {
     ]);
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stderr).toContain(
-      "Job payload takes the JSON fields for stack.fetch.",
+      "Job payload takes the JSON fields for transcript.capture.",
     );
-    expect(refused.stderr).toContain("revisions: Invalid input");
+    expect(refused.stderr).toContain("eventId: Invalid input");
     expect(refused.stderr).toMatch(/doesn't take; it takes [a-z]/);
     // A payload whose schema is a union lists the fields of the option its kind names.
     const oid = "a".repeat(40);
@@ -470,7 +470,6 @@ describe("neuve CLI boundary", () => {
         "claude-code",
         "--command",
         process.execPath,
-        "--no-stack",
         "--claude-settings",
         file,
       ]);
@@ -515,7 +514,6 @@ describe("neuve CLI boundary", () => {
         root,
         "--agents",
         "claude-code",
-        "--no-stack",
       ],
       { cwd: root, env },
     );
@@ -1247,7 +1245,9 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  // Linux formerly compared the /proc descriptor pathname after open. macOS has no such check.
+  // On Linux, checked scope opens the file through its parent folder's descriptor (/proc/self/fd)
+  // and reads the descriptor it opened, so a rename after the open does not change what is read.
+  // This case pins that Linux path; macOS opens the path itself with O_NOFOLLOW_ANY.
   test.skipIf(process.platform !== "linux")(
     "Linux checked scope reads the opened file after a rename",
     async () => {
@@ -2859,26 +2859,22 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  test.each([undefined, "automatic"])(
-    "rejects missing or invalid selection %s before provider work",
-    async (selection) => {
-      const result = await run(
-        queryArgs("/tmp/example", "a".repeat(40), "question", [
-          {
-            request_id: "calls",
-            focus: { symbol: "target" },
-            relation: "CALLS",
-            ...(selection === undefined ? {} : { selection }),
-            direction: "out",
-            depth: 1,
-            limit: 5,
-          },
-        ]),
-      );
-      expect(result.exitCode).toBe(2);
-      expect(result.stderr).toContain("selection must be exact or family");
-    },
-  );
+  test("rejects a missing selection before provider work", async () => {
+    const result = await run(
+      queryArgs("/tmp/example", "a".repeat(40), "question", [
+        {
+          request_id: "calls",
+          focus: { symbol: "target" },
+          relation: "CALLS",
+          direction: "out",
+          depth: 1,
+          limit: 5,
+        },
+      ]),
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("selection must be exact or family");
+  });
 
   test("legacy selection produces a public unavailable result with retrieval and no neighbors", async () => {
     const repository = await fixtureRepository();
@@ -2906,9 +2902,12 @@ describe("neuve CLI boundary", () => {
         .map((line) => JSON.parse(line).command),
     ).toEqual(["version", "capabilities", "query"]);
   });
-  test("reports its binary version", async () => {
+  test("reports the version its package declares", async () => {
+    const { version } = await Bun.file(
+      resolve(import.meta.dir, "../package.json"),
+    ).json();
     expect(await run(["--version"])).toEqual({
-      stdout: "neuve 0.2.1\n",
+      stdout: `neuve ${version}\n`,
       stderr: "",
       exitCode: 0,
     });
@@ -2988,7 +2987,6 @@ describe("neuve CLI boundary", () => {
         "codex",
         "--codex-hooks",
         hooks,
-        "--no-stack",
       ],
       { HOME: home },
     );
@@ -3306,19 +3304,6 @@ describe("neuve CLI boundary", () => {
   });
 
   test.each([
-    [
-      "line without path",
-      {
-        request_id: "calls",
-        focus: { symbol: "target", line: 2 },
-        relation: "CALLS",
-        selection: "family",
-        direction: "out",
-        depth: 1,
-        limit: 5,
-      },
-      "focus.line requires focus.path",
-    ],
     [
       "symbol kind without qualified name",
       {

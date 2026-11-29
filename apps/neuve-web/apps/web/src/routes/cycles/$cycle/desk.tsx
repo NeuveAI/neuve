@@ -5,7 +5,7 @@ import { ReturnSearch } from "@/components/return-search"
 import { loadCycleEntry } from "@/server/review-cycle"
 
 /**
- * A review cycle's review desk (decision 12.23: the card's second link), at
+ * A review cycle's review desk (the review card's second link), at
  * `/cycles/<cycle>/desk` under the app's base: across all the cycle's
  * batches, its first human-required unit that waits, else its first unit
  * that waits, else its first unit (`cycleEntry`). A cycle with no unit to

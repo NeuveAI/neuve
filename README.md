@@ -114,13 +114,13 @@ To build Neuve from source or work from a checkout, see [CONTRIBUTING.md](CONTRI
 ## How it works
 
 ```
-commit range ─▶ goal, batches and parts ─▶ four agents look for problems ─▶ each finding checked again ─▶ you record your review in the review desk
+commit range ─▶ goal, batches and parts ─▶ one reviewer per batch looks for problems ─▶ each finding checked again ─▶ you record your review in the review desk
 ```
 
 | Step                    | What happens                                                                                                                                                                                                                                                                                                    |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Goal, batches and parts | Neuve states the change's goal and what done means, from the ticket or plan it can fetch, and says when there isn't one. Each changed line belongs to one part, even when a run is cut off                                                                                                                      |
-| Looking for problems    | Scope fit says whether the change meets what done means, or that a person must judge it. Correctness follows the changed code to a failure you could see. Risky edges checks data, auth and interfaces such as exports, config and wire formats. Tests checks whether tests or other proof show what done means |
+| Looking for problems    | One reviewer reads each batch, riskiest parts first, and checks four things. Scope fit says whether the change meets what done means, or that a person must judge it. Correctness follows the changed code to a failure you could see. Risky edges checks data, auth and interfaces such as exports, config and wire formats. Tests checks whether tests or other proof show what done means |
 | Checking                | The check runs against evidence that Neuve's code gathers, with no lookup tools for the model. A finding that couldn't be checked is counted, never shown as a comment                                                                                                                                          |
 | Your call               | From the overview of a batch, open one of its parts. The checked findings sit beside the lines they're about, and you record your review in the review desk                                                                                                                                                     |
 

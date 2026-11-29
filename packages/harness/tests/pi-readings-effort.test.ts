@@ -1,4 +1,4 @@
-// Why (NEU-148, effort per reading step): a measurement of the readings, or a default chosen from
+// A measurement of the readings, or a default chosen from
 // one, is worthless if the effort a step is sent at is not the effort code decided for it. Each
 // reading step's input is made the way the readings make it, from a real plan: the reading tasks
 // (`readingTaskInputs`, by risk or by kind), each step's parameters (`readingStepInput`,
@@ -429,7 +429,7 @@ const runSteps = async (route: AnyRouteConfig, byRisk: boolean) => {
 
 /**
  * A reading's effort without effort by risk: its kind's entry, else the lower of the route's and
- * medium (round 8; before it, the route's, which is the same on a medium or low route).
+ * medium.
  */
 const readingAt = (route: AnyRouteConfig, kind: "assess" | "lane-review") =>
   route.stepEffort?.[kind] ?? (route.effort === "low" ? "low" : "medium");
@@ -493,7 +493,7 @@ const routeOf = (
     ...(stepEffort === undefined ? {} : { stepEffort }),
   }) as AnyRouteConfig;
 
-// Reason: the effort sent must be the effort code chose, and the effort recorded and keyed the
+// The effort sent must be the effort code chose, and the effort recorded and keyed the
 // effort sent: with effort by risk on and off. A resumed step and a re-read ask for the same level,
 // as the binding refuses another.
 for (const base of ROUTES)
@@ -509,7 +509,7 @@ for (const base of ROUTES)
       }
     }, 60_000);
 
-// Reason: a default review on a high route must send Assess and Lane review at medium and the claim
+// A default review on a high route must send Assess and Lane review at medium and the claim
 // check at high, and a person's entry must still win over the default.
 for (const base of ROUTES)
   test(`on the ${base.provider} route at high: with nothing set, Assess and Lane review go at medium and the claim check and finder at high; an entry for assess keeps it at high`, async () => {
@@ -538,7 +538,7 @@ for (const base of ROUTES)
     }
   }, 60_000);
 
-// Reason: a kind's own step effort must reach the request, and only that kind's steps.
+// A kind's own step effort must reach the request, and only that kind's steps.
 for (const base of ROUTES)
   test(`on the ${base.provider} route with a step effort for assess and verify: Assess goes at its entry, a claim check at verify's, a Lane review and the finder at the route's`, async () => {
     process.env[KEY_VARIABLE] = "sk-ant-test-readings-effort";

@@ -75,7 +75,7 @@ function ExclaimIcon({ className }: { className?: string }) {
 /**
  * How each status looks. A "Done when" row gets a filled mark; a scope row
  * a ring in the same colour, since a scope is weaker evidence than a
- * checklist (Verdicts.dc.html, S2).
+ * checklist (Verdicts.dc.html).
  */
 const STATUS: Record<
   DeliveryCriterionStatus,
@@ -125,8 +125,7 @@ const COVERED_LABELS: Record<DeliveryCriterionStatus, string> = {
 /**
  * The words for each basis: the ticket's own "Done when" says done; a
  * ticket's scope, or a scope the harness gathered from code and history,
- * says covered (round-4.md, "Scope fallback (S2)" and "Scope is always
- * gathered").
+ * says covered.
  */
 const BASIS: Record<
   Basis,
@@ -326,7 +325,7 @@ function CriterionRow({
   const toggleExcerpt = useSetAtom(toggleExcerptAtom)
   const id = React.useId()
   const look = STATUS[criterion.status]
-  // Only the unmet ones sit under their item (11.23); the rest are the foot's.
+  // Only the unmet ones sit under their item; the rest are the foot's.
   const unmet = (criterion.checkpoints ?? []).filter((c) => c.unmet)
   const label = BASIS[basis].labels[criterion.status]
   const pins = rowPins(criterion)
@@ -457,8 +456,6 @@ function Excerpt({
     </AnimatePresence>
   )
 }
-
-/* ── Checkpoints (11.23) ────────────────────────────────── */
 
 /** The excerpt key of a checkpoint's lines pin; numbers are the unit's own. */
 const checkpointExcerpt = (checkpoint: Pick<DeliveryCheckpoint, "number">) =>
@@ -601,7 +598,7 @@ const TALLY_WORD: Record<CheckpointProof, string> = {
 }
 
 /**
- * The card's foot (11.23): one count row for every checkpoint not shown
+ * The card's foot: one count row for every checkpoint not shown
  * under its item, "3 other checkpoints · 1 thin · 2 proven", a native
  * disclosure that opens them grouped by item, with those that rest on no
  * item last. Hidden when there are none.
@@ -703,7 +700,7 @@ export const VERDICT_OF: Record<DeliverySuggestion["decision"], ReviewVerdict> =
 /**
  * The suggested disposition, shown to people as the "Suggested review"
  * (human-required only). It arrives last, after the reasons behind it.
- * Its state is the review mark (round 4.2): unsent, "Suggested · request
+ * Its state is the review mark: unsent, "Suggested · request
  * changes" in a dashed edge with no avatar (no provenance line); once the
  * reader sends it (directly or through the composer), "You requested
  * changes" with their avatar, and the message as sent. Undo makes it a
@@ -794,7 +791,7 @@ function SuggestedDisposition({
 }
 
 /**
- * Human-suggested units whose agent recorded a review (Option A, round 4.2):
+ * Human-suggested units whose agent recorded a review:
  * the briefing's review card is the one place that review is said, and at
  * Guided it carries the ticket's rows behind "Why". The Guided layer adds no
  * card of its own for them.
@@ -809,8 +806,7 @@ export function reviewCardCarriesCheck(unit: ReviewDeskData["unit"]): boolean {
 
 /**
  * A gathered scope with no ticket, doc, recorded decision or earlier review
- * linked to the change (round-4.md, "Scope is always gathered", step 3;
- * decided 2026-10-14). The harness reports it; the desk never infers it
+ * linked to the change. The harness reports it; the desk never infers it
  * from the rows, and no other basis shows it.
  */
 export function showsUnlinked(check: Pick<Check, "basis" | "unlinked">) {
@@ -822,7 +818,7 @@ const UNLINKED =
   "No ticket or doc is linked to this change, so this briefing and any suggested review come from the code and its history alone."
 
 /**
- * Inside the agent's review card (user, 2026-10-14): the review the line
+ * Inside the agent's review card: the review the line
  * speaks of is named, and links to its review line.
  */
 const UNLINKED_REVIEW = {

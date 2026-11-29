@@ -1,7 +1,7 @@
 // Why: the desk says "N batches not reviewed" only when `cycleRunGoing` answers a definite `false`,
 // so a wrong `false` is a wrong statement to a person. A newer build may ask for a review under a
-// request kind this build cannot read, and a queued job may have no event or an event in no cycle
-// (8.19); either may be this cycle's run, so the answer must be "unknown", never `false`. The cases
+// request kind this build cannot read, and a queued job may have no event or an event in no cycle;
+// either may be this cycle's run, so the answer must be "unknown", never `false`. The cases
 // that must not turn into "unknown" are here too, so the guard does not hide every real `false`.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
@@ -140,8 +140,10 @@ test("an unfinished job of another cycle's event, or a known job that is not a r
   // Another cycle's run is going; this cycle's answer does not move.
   expect(await going(location, other.cycleId)).toBe(true);
   expect(await going(location, cycleId)).toBe(false);
-  // A stack fetch tied to no cycle is never a review run.
+  // Neither a scope fetch nor a stored stack row tied to no cycle is a review run.
+  await runOn(location, insertJob("scope.fetch", null));
   await runOn(location, insertJob("stack.fetch", null));
+  await runOn(location, insertJob("stack.index", null, "active"));
   expect(await going(location, cycleId)).toBe(false);
 });
 

@@ -11,50 +11,15 @@ import { oneLine, type Reading } from "./reading.ts";
  * code uses for where work goes; the tests hold that list.
  */
 
-/**
- * 2: a compact answer (a handful of shared factors and requirements), and section rows as objects.
- * 3: one class per distinct judgement, the shared one first; size, declared kind and removals left
- * to code; smaller tables; impact bounded by the sections, proof IDs by their own cap.
- * 4: no change facts are cited (the compact reading lists none); a partial removal is narrowed and
- * a removed declaration is code's.
- * 5: the legend marks a context row "=" (the system prompt is unchanged).
- * 6: an impact entry only where existing behaviour changes, never for new code; a typical answer's
- * size (one or two factors, two or three requirements, never one per section); smaller caps.
- * 7: a section may list a caller and a test file of a changed symbol, and the prompt says what
- * each such row shows and what it does not (`CALLER_ROWS`).
- * 8: a row may be marked unconfirmed (matched by name), and `CALLER_ROWS` says what that means.
- * 9: an unconfirmed row is one matched by name only, and `CALLER_ROWS` says so.
- * 10: a row names a function that calls and shows that function's first line, not the call.
- * 11: a section may list pairing rows, and the reading's legend says what they are (the system
- * prompt is unchanged).
- * 13 (12 is the scope-and-tests variant's): each row says what its line shows, "called here",
- * "used here" or "called from" a function (`CALLER_ROWS`), and a test row is context: a test naming
- * the code proves nothing about what it catches.
- */
+/** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
-/**
- * 2: section rows as objects, and absent fields written as null.
- * 3: the sections listed by verdict; a shorter checked line.
- * 4: no change facts are cited (the compact reading lists none).
- * 5: the legend marks a context row "=" (the system prompt is unchanged).
- * 6: as Assess's 7, the caller and test rows (`CALLER_ROWS`).
- * 7: as Assess's 8, the unconfirmed rows.
- * 8: as Assess's 9, matched by name only.
- * 9: as Assess's 10, the function's first line.
- * 10: as Assess's 11, the pairing rows.
- * 12 (11 is the scope-and-tests variant's): as Assess's 13, what each row's line shows.
- * 14 (13 is the scope-and-tests variant's): each done-when row also gives its reading, whether the
- * changed code and any test shown do what the row asks, with cited lines (`ROW_READING`); the rule
- * for met is unchanged.
- * 18 (19 is the scope-and-tests variant's): the first two turns may use tools.
- * 20 (21 is the scope-and-tests variant's): `uses` takes the same result cap as `read_many`.
- */
+/** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const LANE_REVIEW_PROMPT_VERSION = 20;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
  * limits): a row is one place the code is called or used from, never the whole list; what its line
- * shows is said per row, as the graph lane's `SliceSite.shows` allows (`call` "called here",
+ * shows is said per row, as the relation slices' `SliceSite.shows` allows (`call` "called here",
  * `reference` "used here", `caller` "called from" and the function's first line, or none); a test
  * naming the code proves nothing about what it catches; and a symbol with no row is not said to have
  * no callers or no test. The system prompt is the same for every reading, so a change to what a row
@@ -130,22 +95,15 @@ What code checks, so an answer that breaks it does not stand:
 - Anchor every comment, and cite lines, only on changed rows the reading shows for that section, numbered as shown. Use only section and file numbers the reading lists: a defect or a not-met row on any other number leaves no approval in the answer standing.`;
 
 // ---------------------------------------------------------------------------------------------
-// Scope and tests (`ReadingsConfig.scopeAndTests`): each prompt's own variant, used only with it on
+// Scope and tests (`ReadingsConfig.scopeAndTests`): each prompt's own variant, used when it is set
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The prompt versions with scope and tests on: each base version plus one, keyed only on that
- * setting's steps. The base prompts' next versions skip these numbers, so a version never names two
- * prompts. Assess 14 and Lane review 13: the same variants over Assess 13 and Lane review 12 (what
- * each row's line shows, `CALLER_ROWS`). Lane review 15: the same variant over Lane review 14 (each
- * row's reading, `ROW_READING`).
- * Assess 12: Assess 11's prompt, with each requirement also saying which test rows the reading
- * shows exercise it (`testedBy`, `ASSESS_TESTED_LINES`) beside `testable` and `untested`, which
- * keep their words; the reading's legend says what a shown test proves (`SCOPE_LEGEND.tests`).
- * Lane review 11: Lane review 10's prompt, with one sentence asking it to answer unsure for a
- * section whose change the goal and its done-when conditions do not ask for, and to list it in
- * `notAsked` (`NOT_ASKED`); the reading marks a file no done-when row covers and names the
- * change's files read separately.
+ * The prompt versions of the scope-and-tests variants. A version is part of its step's key
+ * (`opVersion` in readings/steps.ts), so it rises whenever its prompt's text changes, and stored
+ * readings of the old text are not reused. Each variant is built from its base prompt, so it stays
+ * at its base's version plus one, and the base's next version skips the variant's number: a version
+ * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
 export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 21;

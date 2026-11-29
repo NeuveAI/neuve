@@ -1,5 +1,5 @@
 /**
- * Token contrast (round 5c): WCAG 2.2 contrast of the desk's code colours on
+ * Token contrast: WCAG 2.2 contrast of the desk's code colours on
  * every row they are drawn on, in both themes, read from globals.css.
  *
  * - Text (1.4.3, ≥ 4.55:1, WCAG 4.5 plus a rendering margin): syntax colours, comment, add/del signs and the
@@ -56,7 +56,7 @@ function paint(value: string): Paint {
 
 /**
  * WCAG minimums plus a margin: browsers composite tints in 8-bit, so a pair
- * computed exactly at 4.5:1 can render a hair below it (round 5c).
+ * computed exactly at 4.5:1 can render a hair below it.
  */
 const TEXT = 4.55
 const NON_TEXT = 3.05
@@ -279,10 +279,8 @@ describe.each(THEMES)("%s theme", (theme, t) => {
   test("inverse surfaces take the inverse ring, at 3.05:1 on the dock, its hover and the player", () => {
     // data-surface="inverse" swaps both the focus token and shadcn's --ring.
     // A dock button's ring never sits on its own hover fill: the house
-    // outline is drawn 2px outside the button, over the dock (and the old
-    // 1px border-ring, under bg-clip-padding, was drawn over the dock too).
-    // dock-hover is checked as a guard for an inset ring, not because a
-    // ring meets it today.
+    // outline is drawn 2px outside the button, over the dock. dock-hover is
+    // checked as a guard against an inset ring.
     const scope = /\[data-surface="inverse"\]\s*\{([^}]*)\}/.exec(CSS)
     expect(scope).not.toBeNull()
     expect(scope![1]).toMatch(/--nv-focus:\s*var\(--nv-focus-inverse\)/)
@@ -296,7 +294,7 @@ describe.each(THEMES)("%s theme", (theme, t) => {
     expect(failing).toEqual([])
   })
 
-  test("the delivery glyphs' hollow ticks reach 3.05:1 on their open fills (round 7)", () => {
+  test("the delivery glyphs' hollow ticks reach 3.05:1 on their open fills", () => {
     // Open, the title glyph is raised-2 with ink-2 tick outlines; the dock
     // glyph is dock-line with dock-muted outlines. Their hover fills too.
     const failing = [
@@ -330,9 +328,9 @@ describe.each(THEMES)("%s theme", (theme, t) => {
 })
 
 /*
- * Ink and marks on the desk's chrome (contrast and hit-area sweep, round 6).
- * Each pair reads the colour class the component draws today from its
- * source, so stepping one back to a quieter token (faint) fails here:
+ * Ink and marks on the desk's chrome. Each pair reads the colour class the
+ * component draws from its source, so stepping one back to a quieter token
+ * (faint) fails here:
  *
  * - text at ≥ 4.55:1 (1.4.3): a margin pin's cited file, a read-only pin's
  *   label, the read-only neighbour's note, the rail's Files directories, a
@@ -347,8 +345,7 @@ describe.each(THEMES)("%s theme", (theme, t) => {
  * through another class (only the ⌘↵ hint checks for it), and a reformat that
  * moves an anchor fails them loudly. Rendered colours belong in a Storybook
  * play that composites the computed colour on its background, as
- * diff-file.stories.tsx GapRangeContrast does; these pairs were measured
- * rendered, in both themes, when the sweep landed.
+ * diff-file.stories.tsx GapRangeContrast does.
  */
 const SRC = join(import.meta.dir, "../../src")
 const source = (file: string) => readFileSync(join(SRC, file), "utf8")

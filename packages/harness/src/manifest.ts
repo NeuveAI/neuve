@@ -2,16 +2,7 @@ import type { OutlineSource } from "./graph-outline.ts";
 import { cpuKeyedPool, cpuConcurrency } from "./budget/cpu.ts";
 import { timePrecomputeItem } from "./telemetry.ts";
 import { codeCheckpoint } from "./code-work.ts";
-import {
-  Cause,
-  Context,
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  Metric,
-  Option,
-} from "effect";
+import { Context, Effect, Option } from "effect";
 import { z } from "zod";
 import { Computations, sha256Hex } from "@neuve/records-core";
 import type { SubmittedBranchReview } from "@neuve/records-schema";
@@ -22,9 +13,7 @@ import {
   type ChangedRange,
   type SubmittedHunkWithChangedRanges,
 } from "@neuve/review-rules";
-import { SqlClient } from "effect/sql/SqlClient";
 import { ChangeFact, changeFacts } from "./change-facts.ts";
-import { pendingHybrid } from "./commit-hybrid.ts";
 import {
   DECLARATION_READERS,
   LINGUIST_READER_RECIPE,
@@ -39,32 +28,15 @@ import {
   type DiffFile,
 } from "./git-objects.ts";
 import { HunkRecord, QUERY_RECIPE, describeHunks } from "./hunks.ts";
+import { LeadConcurrency } from "./leads.ts";
+import { DEFAULT_RETRIEVER, Bm25Config, RetrieverConfig } from "./retriever.ts";
 import {
-  HunkLeads,
-  LeadConcurrency,
-  leadsSpec,
-  legacyLeadsSpec,
-  hunkLeads,
-} from "./leads.ts";
-import {
-  DEFAULT_RETRIEVER,
-  Bm25Config,
-  RetrieverConfig,
-  bm25Retriever,
-  type Retriever,
-} from "./retriever.ts";
-import { GRAPH_WHOLE_ANSWER } from "./graph-search.ts";
-import { GRAPH_DEADLINE_MS } from "./search-config.ts";
-import { frozenKeyed } from "./frozen.ts";
-import { indexOf, retrieverFor } from "./retrievers.ts";
-import {
-  INDEX_BOUNDS,
   indexRecipe,
   jsonComputation,
   retrySharedAttempt,
   storedOutputs,
 } from "./search-index.ts";
-import { METRICS, recordLate, step } from "./telemetry.ts";
+import { step } from "./telemetry.ts";
 
 export interface PrecomputeProgress {
   readonly phase: string;
@@ -76,70 +48,63 @@ export const ManifestProgress = Context.Reference<
 >("@neuve/harness/ManifestProgress", { defaultValue: () => () => {} });
 
 /**
- * The range manifest (PC1, PC13, 10.20, 10.22), computed once per range at the review request and
- * stored under its base, head and merge-base OIDs: the range diff's hunks against the merge base,
- * each with its owned ranges and sides from the shared review rules (10.21), its allowance (9.17
- * with the 9.23 floor, over 9.27's review lines), its declared kinds as suggestions (10.23) and its
- * Q1 query; and the change facts as citable facts (10.22). It is what the review's front path reads,
- * keyed by exactly that: no retriever. Each hunk's top leads, and what the base index searched, are
- * the range's leads (`RangeLeads` below), a computation of their own keyed by this manifest and the
- * retriever, which no review step waits for (NEU-148).
+ * The range manifest, stored under its base, head and merge-base OIDs: the range diff's hunks
+ * against the merge base, each with its owned ranges and sides from the shared review rules, its
+ * allowance (the route's window times the allowance share, divided across the range by changed
+ * lines, with a floor), its declared kinds as suggestions and its Q1 query; and the change facts as
+ * citable facts. It is what the review's front path reads.
  */
 
-/** 9.17's working share, pre-registered at 50% (proposal §2.2): the allowance share. */
+/**
+ * The allowance share: the part of the route's window that the counted hunks divide between them,
+ * in proportion to each one's changed lines.
+ */
 export const ALLOWANCE_SHARE = 0.5;
-/** 9.23's floor: every hunk gets at least this many tokens. */
+/** The allowance floor: every hunk gets at least this many tokens. */
 export const ALLOWANCE_FLOOR = 4_000;
 
 const Allowance = {
   allowanceShare: z.number().gt(0).max(1),
   allowanceFloor: z.int().min(0),
-  /** The route's model window W, which 9.17 multiplies. */
+  /** The route's model window W, which the allowance share multiplies. */
   window: z.int().min(1),
 };
 
 /**
  * What the review's front path reads with the range manifest, beside the range and the recipes:
- * the allowance's terms and the BM25 parameters the agents' `search` tool ranks with.
+ * the allowance's terms and the BM25 parameters keyed with it.
  */
 export const FrontSettings = z.strictObject({
   ...Allowance,
   /**
-   * The `search` tool's BM25 (lookups.ts): the leads retriever's own when it is BM25, a frozen
-   * candidate's fallback, else the default. It is the one part of the leads setting an agent
-   * reads, so it is keyed here, through the manifest, and nothing else of it is.
+   * BM25's parameters: the frozen retriever's own when it is BM25 (a stored frozen candidate's
+   * fallback), else the default.
    */
   search: Bm25Config,
 });
 export type FrontSettings = z.infer<typeof FrontSettings>;
 
-/** What the range's leads depend on, beside the manifest and the index recipe. */
-export const LeadSettings = z.strictObject({
-  retriever: RetrieverConfig,
-  /**
-   * How long a round of Graph lead searches is waited for (0013) before a hunk takes the keyword
-   * search's leads, set when the leads come from Graph; `GRAPH_DEADLINE_MS` for an older request.
-   */
-  graphWaitMs: z.int().min(1).max(600_000).optional(),
-});
-export type LeadSettings = z.infer<typeof LeadSettings>;
-
-/** A request's Precompute settings, as the request freezes them: the allowance's and the leads'. */
+/**
+ * A request's Precompute settings, as the request freezes them. Every new request freezes the
+ * default `retriever`, whose BM25 parameters key the manifest; a stored request may name another
+ * one and `graphWaitMs`, which nothing reads.
+ */
 export const ManifestSettings = z.strictObject({
   ...Allowance,
-  ...LeadSettings.shape,
+  retriever: RetrieverConfig,
+  graphWaitMs: z.int().min(1).max(600_000).optional(),
 });
 export type ManifestSettings = z.infer<typeof ManifestSettings>;
 
-/** The BM25 the `search` tool ranks with for a leads retriever. */
-export const searchRetriever = (leads: RetrieverConfig): Bm25Config =>
+/** The BM25 parameters a request's retriever keys the manifest with (`FrontSettings.search`). */
+const searchRetriever = (leads: RetrieverConfig): Bm25Config =>
   leads.id === "bm25"
     ? leads
     : leads.id === "frozen"
       ? leads.fallback
       : DEFAULT_RETRIEVER;
 
-/** The manifest's settings only, so its key and content never hold the leads' (NEU-148). */
+/** The manifest's settings only, so its key and content never hold the retriever. */
 export const frontSettings = (
   settings: ManifestSettings | FrontSettings,
 ): FrontSettings => ({
@@ -150,14 +115,6 @@ export const frontSettings = (
     "retriever" in settings
       ? searchRetriever(settings.retriever)
       : settings.search,
-});
-
-/** The leads' settings only. */
-export const leadSettings = (settings: LeadSettings): LeadSettings => ({
-  retriever: settings.retriever,
-  ...(settings.graphWaitMs === undefined
-    ? {}
-    : { graphWaitMs: settings.graphWaitMs }),
 });
 
 export const defaultManifestSettings = (window: number): ManifestSettings => ({
@@ -182,30 +139,16 @@ export const ManifestHunk = z.strictObject({
     z.strictObject({ kind: z.string(), detail: z.string() }),
   ),
   declared: z.array(Suggestion),
-  /** Whether its changed lines count in 9.27's review lines (declared generated files do not). */
+  /** Whether its changed lines count in the review lines (declared generated files do not). */
   countsTowardReviewLines: z.boolean(),
   allowance: z.strictObject({
     tokens: z.int().min(0),
-    /** The exact computed share before the floor, so each hunk can also be measured at it (9.17). */
+    /** The exact computed share before the floor, so each hunk can also be measured at it. */
     exactShare: z.number().min(0),
     floored: z.boolean(),
   }),
 });
 export type ManifestHunk = z.infer<typeof ManifestHunk>;
-
-/**
- * The side a hunk is anchored on: a text hunk's changed side (old for a hunk that only deletes), and
- * for a hunk with no text lines (a binary or empty file, a mode change) the side its unit owns the
- * whole file on, new unless the file is deleted. Never the old side of an added file.
- */
-export const hunkSide = (hunk: ManifestHunk): "old" | "new" =>
-  hunk.kind === "text"
-    ? hunk.added === 0
-      ? "old"
-      : "new"
-    : hunk.status === "deleted"
-      ? "old"
-      : "new";
 
 export const RangeManifest = z.strictObject({
   range: z.strictObject({
@@ -228,11 +171,7 @@ export const RangeManifest = z.strictObject({
 });
 export type RangeManifest = z.infer<typeof RangeManifest>;
 
-/**
- * The range manifest's computation. Version 2 holds no leads, no index and no retriever setting:
- * they moved to the range's leads (`rangeLeadsSpec`), which nothing on the review's path reads.
- * Version 3 uses canonical Git diff settings, excluding previously config-dependent hunks.
- */
+/** The range manifest's computation. Canonical Git diff settings: local configuration cannot change hunks. */
 export const manifestSpec = (
   range: { readonly baseOid: string; readonly headOid: string },
   merge: string,
@@ -440,217 +379,6 @@ const ownership = (
   }
 };
 
-/**
- * The retriever with each answer's time recorded by who served it (`harness.leads.search.duration`,
- * by `harness.retriever`): the configured retriever's search under its config's id (a frozen
- * candidate's search is its fallback's), a frozen row under `frozen`.
- */
-const timedRetriever = (retriever: Retriever): Retriever => {
-  const config = retriever.description.config;
-  const searchedBy = config.id === "frozen" ? config.fallback.id : config.id;
-  const timed = <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
-      const started = performance.now();
-      return Effect.ensuring(
-        effect,
-        // A Graph lead search can end after the review's attempt (0013): recorded either way.
-        Effect.suspend(() =>
-          recordLate(
-            Metric.update(
-              Metric.withAttributes(METRICS.leadsSearch, {
-                "harness.retriever": label,
-              }),
-              (performance.now() - started) / 1_000,
-            ),
-          ),
-        ),
-      );
-    });
-  const leadsFor = retriever.leadsFor;
-  return {
-    ...retriever,
-    search: (query) => timed(searchedBy, retriever.search(query)),
-    ...(leadsFor === undefined
-      ? {}
-      : { leadsFor: (hunk: HunkRecord) => timed("frozen", leadsFor(hunk)) }),
-  };
-};
-
-/** Why a hunk's Graph leads were replaced by the keyword search's. */
-type LeadsFallback = "deadline" | "unavailable" | "failed";
-
-/**
- * A range's round of Graph lead searches (architecture record 0013): missing hunk searches run
- * through a bounded pool, and the range's leads wait for the pool once, at most `waitMs`; no review
- * step waits for them (NEU-148). They queue for Graph's slot as background work; an agent's search
- * goes ahead of them. A hunk whose
- * Graph leads are ready by then gets them; any other gets the keyword search's leads, with a note
- * saying so and why, and is counted as a fallback. Graph's searches are never cut off: each keeps
- * running to its own end and stores its leads, so the next review of that hunk finds them ready.
- */
-export const graphLeadsRound = (
-  waitMs: number,
-  missing: ReadonlyArray<HunkRecord>,
-  graph: Retriever,
-  keyword: Retriever,
-  config: RetrieverConfig,
-) =>
-  Effect.gen(function* () {
-    const concurrency = yield* cpuConcurrency(yield* LeadConcurrency);
-    const output = yield* Deferred.make<
-      {
-        leads: Map<string, HunkLeadsEntry>;
-        fellBack: Set<string>;
-        stored: number;
-      },
-      unknown
-    >();
-    const worker = yield* Effect.forkDetach(
-      cpuKeyedPool("leads.graph-and-keyword", concurrency, (permits) =>
-        Effect.gen(function* () {
-          const graphConcurrency = Math.max(1, permits - 1);
-          const keywordConcurrency = 1;
-          // A single-permit machine prepares fallback first, so a slow Graph cannot block it.
-          const eager =
-            permits === 1
-              ? yield* Effect.forEach(
-                  missing,
-                  (hunk) => hunkLeads(hunk, keyword),
-                  { concurrency: 1 },
-                )
-              : undefined;
-          const started = performance.now();
-          yield* Metric.update(
-            Metric.withAttributes(METRICS.graphCalls, {
-              "harness.graph.caller": "leads",
-            }),
-            missing.length,
-          );
-          const completed = new Map<
-            string,
-            Exit.Exit<
-              Effect.Success<ReturnType<typeof hunkLeads>>,
-              Effect.Error<ReturnType<typeof hunkLeads>>
-            >
-          >();
-          const round = yield* Effect.forkDetach(
-            Effect.forEach(
-              missing,
-              (hunk) =>
-                Effect.flatMap(
-                  Effect.exit(
-                    timePrecomputeItem(
-                      "leads.graph-search",
-                      hunkLeads(hunk, graph),
-                      (value) =>
-                        value?.status === "computed" ? "searched" : "cached",
-                    ),
-                  ),
-                  (exit) =>
-                    Effect.sync(() => {
-                      completed.set(hunk.hunkId, exit);
-                    }),
-                ),
-              { concurrency: graphConcurrency, discard: true },
-            ),
-          );
-          yield* Fiber.await(round).pipe(
-            Effect.timeoutOption(waitMs),
-            Effect.onInterrupt(() => Fiber.interrupt(round)),
-          );
-          const result = yield* Effect.gen(function* () {
-            const leads = new Map<string, HunkLeadsEntry>();
-            const fellBack = new Set<string>();
-            let stored = 0;
-            yield* Effect.forEach(
-              missing,
-              (hunk, index) =>
-                Effect.gen(function* () {
-                  const exit = Option.fromUndefinedOr(
-                    completed.get(hunk.hunkId),
-                  );
-                  if (Option.isSome(exit) && Exit.isSuccess(exit.value)) {
-                    const result = exit.value.value;
-                    if (result === undefined) return;
-                    yield* Metric.update(
-                      Metric.withAttributes(METRICS.leadsHunk, {
-                        "harness.retriever": config.id,
-                      }),
-                      (performance.now() - started) / 1_000,
-                    );
-                    if (result.status !== "computed") stored++;
-                    leads.set(hunk.hunkId, {
-                      source:
-                        result.status === "computed" ? "searched" : "cached",
-                      ...result.value,
-                    });
-                    return;
-                  }
-                  const failure =
-                    Option.isSome(exit) && Exit.isFailure(exit.value)
-                      ? Cause.squash(exit.value.cause)
-                      : undefined;
-                  const reason: LeadsFallback =
-                    failure === undefined
-                      ? "deadline"
-                      : (failure as { _tag?: unknown })._tag ===
-                          "GraphUnavailable"
-                        ? "unavailable"
-                        : "failed";
-                  const fallback = yield* timePrecomputeItem(
-                    "leads.keyword-fallback",
-                    eager === undefined
-                      ? hunkLeads(hunk, keyword)
-                      : Effect.succeed(eager[index]),
-                    (value) =>
-                      value?.status === "computed" ? "searched" : "cached",
-                  );
-                  yield* Metric.update(
-                    Metric.withAttributes(METRICS.graphFallback, {
-                      "harness.graph.caller": "leads",
-                      "harness.graph.fallback_reason": reason,
-                    }),
-                    1,
-                  );
-                  if (fallback === undefined) return;
-                  fellBack.add(hunk.hunkId);
-                  leads.set(hunk.hunkId, {
-                    source:
-                      fallback.status === "computed" ? "searched" : "cached",
-                    ...fallback.value,
-                    note:
-                      reason === "deadline"
-                        ? `Graph's leads were not ready within ${Math.round(waitMs / 1000)} s, so these are the keyword search's; Graph's keep running and are stored for the next review`
-                        : `Graph could not search this hunk (${reason}), so these are the keyword search's leads`,
-                  });
-                }),
-              { concurrency: keywordConcurrency, discard: true },
-            );
-            return { leads, fellBack, stored };
-          }).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit) ? Fiber.interrupt(round) : Effect.void,
-            ),
-          );
-          yield* Deferred.succeed(output, result);
-          // The caller can continue while Graph stores its leads. Keep its grant until that work ends.
-          yield* Fiber.await(round).pipe(
-            Effect.onInterrupt(() => Fiber.interrupt(round)),
-          );
-        }),
-      ).pipe(
-        Effect.onExit((exit) =>
-          Exit.isFailure(exit)
-            ? Deferred.failCause(output, exit.cause)
-            : Effect.void,
-        ),
-      ),
-    );
-    return yield* Deferred.await(output).pipe(
-      Effect.onInterrupt(() => Fiber.interrupt(worker)),
-    );
-  });
-
 /** Computes the manifest; `frontManifest` stores it. */
 const computeManifest = (
   repository: string,
@@ -663,7 +391,7 @@ const computeManifest = (
   Effect.gen(function* () {
     const report = yield* ManifestProgress;
     const { baseTree, headTree } = trees;
-    // Each sub-step is a span under Precompute's (10.97): counts and labels only, never source.
+    // Each sub-step is a span under Precompute's: counts and labels only, never source.
     const files = yield* step(
       "harness.precompute.range-diff",
       diffTrees(repository, merge, range.headOid),
@@ -711,9 +439,8 @@ const computeManifest = (
           revision: baseTree,
           tree: baseListing,
           paths: [...new Set(deleted.map((hunk) => hunk.path))],
-          // A deleted file's attributes are the head's, as the `generated` rule reads them; and a
-          // path the head side also has (a type change) is Linguist's to decide at the head only,
-          // where the rule reads its head blob, "no mark" included.
+          // A deleted file's attributes are the head's; and a path the head side also has (a type
+          // change) is Linguist's to decide at the head only, "no mark" included.
           linguist: true,
           linguistAttributesAt: headTree,
           linguistPaths: [
@@ -810,7 +537,7 @@ interface RangeTrees {
 
 /**
  * The range manifest the review's front path reads, computed once per base, head and merge base and
- * reused afterwards (5.4).
+ * reused afterwards.
  */
 export const frontManifest = (
   repository: string,
@@ -855,513 +582,3 @@ export const frontManifest = (
       },
     }),
   );
-
-/** One hunk's top leads: `cached` were stored before (commit preparation, PC13); `searched` now. */
-export const HunkLeadsEntry = z.strictObject({
-  source: z.enum(["cached", "searched"]),
-  ...HunkLeads.shape,
-});
-export type HunkLeadsEntry = z.infer<typeof HunkLeadsEntry>;
-
-/**
- * The range's leads (PC13, 10.108, 0013): each hunk's top leads from the configured retriever over
- * the range's base index, and what that index held. Keyed by the range manifest, the retriever
- * settings and the index recipe; no review step reads them (NEU-148). `neuve review show`, the
- * harness comparison's evaluations and later reviews of the same hunks (through each hunk's own
- * leads key, `leads.ts`) do.
- */
-export const RangeLeads = z.strictObject({
-  /** The range manifest these are the leads of. */
-  manifest: z.string(),
-  settings: LeadSettings,
-  /** What the base index searched; null when every hunk's leads were already stored. */
-  index: z
-    .strictObject({
-      tree: z.string(),
-      chunks: z.int().min(0),
-      excluded: z.record(z.string(), z.int()),
-      bounds: z.string(),
-    })
-    .nullable(),
-  counts: z.strictObject({
-    cached: z.int().min(0),
-    searched: z.int().min(0),
-    /** Cached leads whose file at that path differs in the base tree. */
-    stale: z.int().min(0),
-    /** Hybrid leads only: hunks whose hybrid leads were not ready, which hold BM25's (10.118). */
-    fallback: z.int().min(0).optional(),
-  }),
-  /** Every manifest hunk, in its order; null for one with no query or no leads. */
-  hunks: z.array(
-    z.strictObject({ hunkId: z.string(), leads: HunkLeadsEntry.nullable() }),
-  ),
-});
-export type RangeLeads = z.infer<typeof RangeLeads>;
-
-/** The range's leads' computation: the manifest's key, the leads' settings and the index recipe. */
-export const rangeLeadsSpec = (
-  manifestKey: string,
-  settings: LeadSettings,
-  source: OutlineSource,
-): Computations.ComputationSpec => ({
-  op: "harness.range-leads",
-  opVersion: 1,
-  inputs: { manifest: `computation:${manifestKey}` },
-  config: {
-    retriever: settings.retriever,
-    index: indexRecipe(source),
-    // A Graph round's leads may be the keyword search's past the round's wait (0013).
-    ...(settings.retriever.id === "graph"
-      ? {
-          graphLeads: {
-            waitMs: settings.graphWaitMs ?? GRAPH_DEADLINE_MS,
-            fallback: DEFAULT_RETRIEVER,
-          },
-        }
-      : {}),
-    // Hybrid leads are read stored, never computed here (10.118); a hunk without them gets BM25's.
-    ...(settings.retriever.id === "hybrid"
-      ? { hybridLeads: { fallback: DEFAULT_RETRIEVER } }
-      : {}),
-  } as never,
-});
-
-/**
- * A range manifest as version 1 stored it, with each hunk's leads and the index inline: what a run
- * from before NEU-148 left. Readers only (`neuve review show`); nothing computes it any more.
- */
-export const legacyManifestSpec = (
-  range: { readonly baseOid: string; readonly headOid: string },
-  merge: string,
-  settings: ManifestSettings,
-  source: OutlineSource,
-): Computations.ComputationSpec => ({
-  op: "harness.range-manifest",
-  opVersion: 1,
-  inputs: {
-    base: `git-commit:${range.baseOid}`,
-    head: `git-commit:${range.headOid}`,
-    mergeBase: `git-commit:${merge}`,
-  },
-  config: {
-    settings,
-    index: indexRecipe(source),
-    query: QUERY_RECIPE,
-    ...(settings.retriever.id === "graph"
-      ? {
-          graphLeads: {
-            waitMs: settings.graphWaitMs ?? GRAPH_DEADLINE_MS,
-            fallback: DEFAULT_RETRIEVER,
-          },
-        }
-      : {}),
-    ...(settings.retriever.id === "hybrid"
-      ? { hybridLeads: { fallback: DEFAULT_RETRIEVER } }
-      : {}),
-  } as never,
-});
-export const LegacyRangeManifest = z.strictObject({
-  ...RangeManifest.shape,
-  settings: ManifestSettings,
-  hunks: z.array(
-    z.strictObject({
-      ...ManifestHunk.shape,
-      leads: HunkLeadsEntry.nullable(),
-    }),
-  ),
-  index: RangeLeads.shape.index,
-  leads: RangeLeads.shape.counts,
-});
-export type LegacyRangeManifest = z.infer<typeof LegacyRangeManifest>;
-
-/** An older manifest as the two it is now: the manifest, and its leads. */
-export const splitLegacyManifest = (
-  key: string,
-  legacy: LegacyRangeManifest,
-): { manifest: RangeManifest; leads: RangeLeads } => ({
-  manifest: {
-    range: legacy.range,
-    settings: frontSettings(legacy.settings),
-    files: legacy.files,
-    reviewLines: legacy.reviewLines,
-    hunks: legacy.hunks.map(({ leads: _leads, ...hunk }) => hunk),
-    facts: legacy.facts,
-    declarations: legacy.declarations,
-    limitations: legacy.limitations,
-  },
-  leads: {
-    manifest: key,
-    settings: leadSettings(legacy.settings),
-    index: legacy.index,
-    counts: legacy.leads,
-    hunks: legacy.hunks.map((hunk) => ({
-      hunkId: hunk.hunkId,
-      leads: hunk.leads,
-    })),
-  },
-});
-
-/** A range's leads by hunk. */
-export const leadsByHunk = (leads: RangeLeads) =>
-  new Map(leads.hunks.map((entry) => [entry.hunkId, entry.leads]));
-
-/** Computes the range's leads; `rangeLeads` stores them. */
-const computeLeads = (
-  repository: string,
-  manifestKey: string,
-  manifest: RangeManifest,
-  settings: LeadSettings,
-  source: OutlineSource,
-) =>
-  Effect.gen(function* () {
-    const concurrency = yield* cpuConcurrency(yield* LeadConcurrency);
-    const { hunks } = manifest;
-    const merge = manifest.range.mergeBase;
-    const baseTree = manifest.range.baseTree;
-    const range = manifest.range;
-    // Leads: reused where PC13's key matches; the base index is built only for the rest.
-    const leads = new Map<string, HunkLeadsEntry>();
-    /** Hunks whose Graph leads were not ready in time: they hold the keyword search's (0013). */
-    const fellBack = new Set<string>();
-    const missing: Array<HunkRecord> = [];
-    yield* step(
-      "harness.leads.lookup",
-      Effect.gen(function* () {
-        const candidates = hunks.filter((hunk) => hunk.query !== null);
-        // E0's keys depend on vector coverage, known only by the retriever below.
-        if (settings.retriever.id === "e0") {
-          missing.push(...candidates);
-          return;
-        }
-        const keyed =
-          settings.retriever.id === "frozen"
-            ? frozenKeyed({ mergeBase: merge, headOid: range.headOid })
-            : undefined;
-        const lookup = (specs: ReadonlyArray<Computations.ComputationSpec>) =>
-          timePrecomputeItem(
-            "leads.lookup",
-            storedOutputs(specs, HunkLeads),
-            (values) => (values.every(Option.isSome) ? "cached" : "missing"),
-          );
-        const current = yield* lookup(
-          candidates.map((hunk) =>
-            leadsSpec(hunk, settings.retriever, indexRecipe(source), keyed),
-          ),
-        );
-        const older: Array<HunkRecord> = [];
-        for (const [index, hunk] of candidates.entries()) {
-          const cached = current[index] ?? Option.none<HunkLeads>();
-          if (Option.isSome(cached))
-            leads.set(hunk.hunkId, { source: "cached", ...cached.value });
-          else older.push(hunk);
-        }
-        const legacy = yield* lookup(
-          older.map((hunk) =>
-            legacyLeadsSpec(
-              hunk,
-              settings.retriever,
-              indexRecipe(source),
-              keyed,
-            ),
-          ),
-        );
-        for (const [index, hunk] of older.entries()) {
-          const cached = legacy[index] ?? Option.none<HunkLeads>();
-          if (Option.isSome(cached))
-            leads.set(hunk.hunkId, { source: "cached", ...cached.value });
-          else missing.push(hunk);
-        }
-      }),
-      () => ({ "harness.hunks": hunks.length, "harness.cached": leads.size }),
-    );
-    let index: RangeLeads["index"] = null;
-    if (missing.length > 0) {
-      // The tree's index first, on its own, so its build is told apart from the retriever's setup
-      // (E0's vectors, a frozen table); `retrieverFor` then takes it from memory. In a review the
-      // build is already running, prefetched beside this computation by the leads task, so this
-      // span is the wait for it. The build's own steps are `harness.index.*` spans (search-index.ts).
-      yield* step(
-        "harness.leads.tree-index",
-        timePrecomputeItem(
-          "tree-index",
-          indexOf(repository, baseTree, source),
-          (value) => (value.cached ? "cached" : "computed"),
-        ),
-        ({ index: built, cached }) => ({
-          "harness.index.from_memory": cached,
-          "harness.index.chunks": built.chunks.length,
-        }),
-      );
-      // Hybrid leads not stored by commit preparation are not ready: the keyword search's leads,
-      // disclosed on the hunk and counted as fallbacks (10.118).
-      const hybrid = settings.retriever.id === "hybrid";
-      const built = yield* step(
-        "harness.leads.retriever",
-        hybrid
-          ? Effect.map(
-              indexOf(repository, baseTree, source),
-              ({ index: tree }) => ({
-                retriever: bm25Retriever(repository, tree, DEFAULT_RETRIEVER),
-                index: tree,
-              }),
-            )
-          : retrieverFor(
-              {
-                repository,
-                source,
-                tree: baseTree,
-                commit: merge,
-                range: {
-                  baseOid: range.baseOid,
-                  mergeBase: merge,
-                  headOid: range.headOid,
-                },
-                hunks,
-                // Graph's lead searches run to their own end, so their leads are stored even when the
-                // round stops waiting (below).
-                graphDeadlineMs: GRAPH_WHOLE_ANSWER,
-              },
-              settings.retriever,
-            ),
-        (value) => ({
-          "harness.retriever": settings.retriever.id,
-          "harness.retriever.family": value.retriever.description.family,
-        }),
-      );
-      index = {
-        tree: baseTree,
-        chunks: built.index.chunks.length,
-        excluded: { ...built.index.excluded },
-        bounds: INDEX_BOUNDS.id,
-      };
-      const retriever = timedRetriever(built.retriever);
-      let stored = 0;
-      // The round of searches; each search is its own `harness.leads.search` span (leads.ts).
-      yield* step(
-        "harness.leads.round",
-        Effect.gen(function* () {
-          if (settings.retriever.id === "graph") {
-            const round = yield* graphLeadsRound(
-              settings.graphWaitMs ?? GRAPH_DEADLINE_MS,
-              missing,
-              retriever,
-              bm25Retriever(repository, built.index, DEFAULT_RETRIEVER),
-              settings.retriever,
-            );
-            stored = round.stored;
-            for (const [hunkId, entry] of round.leads) leads.set(hunkId, entry);
-            for (const hunkId of round.fellBack) fellBack.add(hunkId);
-            return;
-          }
-          yield* cpuKeyedPool("leads.search", concurrency, (concurrency) =>
-            Effect.forEach(
-              missing,
-              (hunk) =>
-                Effect.gen(function* () {
-                  const started = performance.now();
-                  const result = yield* timePrecomputeItem(
-                    "leads.search",
-                    hunkLeads(hunk, retriever),
-                    (value) =>
-                      value?.status === "computed" ? "searched" : "cached",
-                  );
-                  if (hybrid && result !== undefined) {
-                    fellBack.add(hunk.hunkId);
-                    leads.set(hunk.hunkId, {
-                      source:
-                        result.status === "computed" ? "searched" : "cached",
-                      ...result.value,
-                      note: "Hybrid leads were not ready for this hunk (they are computed in the background after each commit), so these are the keyword search's",
-                    });
-                    return;
-                  }
-                  yield* Metric.update(
-                    Metric.withAttributes(METRICS.leadsHunk, {
-                      "harness.retriever": settings.retriever.id,
-                    }),
-                    (performance.now() - started) / 1_000,
-                  );
-                  if (result !== undefined) {
-                    if (result.status !== "computed") stored++;
-                    leads.set(hunk.hunkId, {
-                      source:
-                        result.status === "computed" ? "searched" : "cached",
-                      ...result.value,
-                    });
-                  }
-                  yield* Effect.yieldNow;
-                }),
-              { concurrency, discard: true },
-            ),
-          );
-        }),
-        () => ({
-          "harness.retriever": settings.retriever.id,
-          "harness.hunks": missing.length,
-          // Hunks whose leads were already stored under this key: no retriever ran for them.
-          "harness.from_store": stored,
-          ...(settings.retriever.id === "graph" || hybrid
-            ? { "harness.leads.fallback": fellBack.size }
-            : {}),
-        }),
-      );
-    }
-    // Leads found ready (stored by commit preparation or an earlier review), computed by the
-    // review, or the keyword search's in place of Graph's not ready in time (10.108, 0013).
-    for (const source of ["ready", "computed", "fallback"] as const) {
-      const count = [...leads].filter(([hunkId, entry]) =>
-        fellBack.has(hunkId)
-          ? source === "fallback"
-          : source !== "fallback" &&
-            (entry.source === "searched") === (source === "computed"),
-      ).length;
-      if (count > 0)
-        yield* Metric.update(
-          Metric.withAttributes(METRICS.leadsSource, {
-            "harness.leads.source": source,
-            "harness.retriever": settings.retriever.id,
-          }),
-          count,
-        );
-    }
-    // A cached lead searched in another tree is stale when its file differs in the base tree: the
-    // base listing is read only when such a lead exists.
-    const elsewhere = [...leads.values()].some(
-      (entry) => entry.tree !== baseTree,
-    );
-    const baseListing = elsewhere ? yield* lsTree(repository, baseTree) : [];
-    // Stale marks and frequencies. Plain code, as one span: its failure ends the span too.
-    return yield* step(
-      "harness.leads.assembly",
-      Effect.sync(() => {
-        const baseBlobs = new Map(
-          baseListing.map((entry) => [entry.path, entry.oid]),
-        );
-        let stale = 0;
-        const frequency = new Map<string, number>();
-        for (const entry of leads.values())
-          for (const result of entry.results)
-            frequency.set(
-              result.identity.chunkId,
-              (frequency.get(result.identity.chunkId) ?? 0) + 1,
-            );
-        for (const [hunkId, entry] of leads)
-          leads.set(hunkId, {
-            ...entry,
-            results: entry.results.map((result) => {
-              const isStale =
-                entry.tree !== baseTree &&
-                baseBlobs.get(result.identity.path) !== result.identity.blobOid;
-              if (isStale) stale++;
-              return {
-                ...result,
-                retrieval: {
-                  ...result.retrieval,
-                  frequency: frequency.get(result.identity.chunkId) ?? 0,
-                },
-                coverage: { ...result.coverage, stale: isStale },
-              };
-            }),
-          });
-        const cachedCount = [...leads.values()].filter(
-          (entry) => entry.source === "cached",
-        ).length;
-        return {
-          manifest: manifestKey,
-          settings: leadSettings(settings),
-          index,
-          counts: {
-            cached: cachedCount,
-            searched: leads.size - cachedCount,
-            stale,
-            ...(settings.retriever.id === "hybrid"
-              ? { fallback: fellBack.size }
-              : {}),
-          },
-          hunks: hunks.map((hunk) => ({
-            hunkId: hunk.hunkId,
-            leads: leads.get(hunk.hunkId) ?? null,
-          })),
-        } satisfies RangeLeads;
-      }),
-    );
-  });
-
-/**
- * The range's leads, computed once per manifest, retriever and index recipe, and reused afterwards.
- * One run per key (record 0016, through the computation store): a second caller subscribes.
- */
-export const rangeLeads = (
-  repository: string,
-  manifest: { readonly key: string; readonly value: RangeManifest },
-  settings: LeadSettings,
-  source: OutlineSource,
-) => {
-  const spec = rangeLeadsSpec(manifest.key, settings, source);
-  return Effect.gen(function* () {
-    // A hybrid review records how many of the range's commits still had their hybrid leads
-    // queued or running when it read them (the overseer's call): a measured one shows zero.
-    if (settings.retriever.id === "hybrid") {
-      const sql = yield* Effect.serviceOption(SqlClient);
-      if (Option.isSome(sql)) {
-        const pending = yield* Effect.result(
-          Effect.provideService(
-            pendingHybrid(repository, manifest.value.range),
-            SqlClient,
-            sql.value,
-          ),
-        );
-        yield* Effect.annotateCurrentSpan(
-          pending._tag === "Success"
-            ? {
-                "harness.hybrid.range_commits": pending.success.commits,
-                "harness.hybrid.pending_commits": pending.success.pending,
-              }
-            : {
-                "harness.hybrid.pending_error": String(
-                  (pending.failure as { message?: unknown }).message ??
-                    pending.failure,
-                ).slice(0, 300),
-              },
-        );
-      }
-    }
-    const leads = yield* jsonComputation(
-      spec,
-      RangeLeads,
-      computeLeads(repository, manifest.key, manifest.value, settings, source),
-    );
-    yield* Effect.annotateCurrentSpan({
-      "harness.computation.status": leads.status,
-      "harness.leads.cached": leads.value.counts.cached,
-      "harness.leads.searched": leads.value.counts.searched,
-    });
-    return leads;
-  }).pipe(
-    retrySharedAttempt,
-    Effect.withSpan("harness.leads", {
-      attributes: {
-        "harness.computation.key": Computations.computationKey(spec).key,
-        "harness.manifest": manifest.key,
-        "harness.retriever": settings.retriever.id,
-      },
-    }),
-  );
-};
-
-/**
- * A range's preparation outside a review (commit preparation's range job, scripts): its manifest,
- * then its leads, awaited, both stored. A review never calls this; its front path reads only the
- * manifest, and its leads run in the background (`pipeline.ts`).
- */
-export const rangeManifest = (
-  repository: string,
-  range: { readonly baseOid: string; readonly headOid: string },
-  settings: ManifestSettings,
-  source: OutlineSource,
-) =>
-  Effect.gen(function* () {
-    const manifest = yield* frontManifest(repository, range, settings, source);
-    const leads = yield* rangeLeads(repository, manifest, settings, source);
-    return { ...manifest, leads };
-  });

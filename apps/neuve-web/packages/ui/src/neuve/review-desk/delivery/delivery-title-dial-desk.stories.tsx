@@ -23,11 +23,10 @@ import {
 } from "@workspace/ui/neuve/story-kit/play"
 
 /**
- * The delivery dial in the desk's title (round 6, B), on the real desk: its
- * placement in the unit column, its press while a marker card is open, and
- * its stability while the delivery stack morphs under the phased
- * choreography. Round 7: once the title has scrolled away, the same glyph
- * and dial in the decision dock.
+ * The delivery dial in the desk's title, on the real desk: its placement in
+ * the unit column, its press while a marker card is open, and its stability
+ * while the delivery stack morphs under the phased choreography. Once the
+ * title has scrolled away, the same glyph and dial sit in the decision dock.
  */
 const meta = {
   title: "Screens/Review desk/Delivery title dial in the desk",
@@ -317,8 +316,6 @@ export const ResizeMovesTheOpenDial: Story = {
     }
   },
 }
-
-/* ── Round 7: the glyph in the dock once the title has scrolled away ── */
 
 /** The desk's scroll column. */
 const column = (canvasElement: HTMLElement) =>
@@ -710,7 +707,6 @@ export const DockDialFromKeyboard: Story = {
     await waitFor(() =>
       expect(getComputedStyle(label).outlineColor).toBe(inverse)
     )
-    // Above the glyph.
     await expect(dockDial()!.getBoundingClientRect().bottom).toBeLessThan(
       button.getBoundingClientRect().top
     )

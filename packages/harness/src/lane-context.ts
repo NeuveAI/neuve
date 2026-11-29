@@ -35,9 +35,9 @@ export const readAtRevision = (repository: string, oid: string): ReadAtHead => {
 
 /**
  * Whether an exported name crosses its package's public entry, at a range's head: what the
- * `public-surface-entry` lane candidate reads. The lanes evals call it, and the composition is to
- * call it, or hand `publicEntry` the same head read through its own readers, when a candidate is
- * placed, so a kept rule places units live as it scored.
+ * `public-surface-entry` lane candidate reads. Only the tests call it, since no candidate is
+ * placed in the composition; a caller that placed one would call it, or hand `publicEntry` the
+ * same head read through its own readers.
  */
 export const publicEntryAt = (repository: string, headOid: string) =>
   publicEntry(readAtRevision(repository, headOid));

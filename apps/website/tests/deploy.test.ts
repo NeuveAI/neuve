@@ -25,7 +25,7 @@ const site = fileURLToPath(new URL("..", import.meta.url));
 
 describe("the build", () => {
   // Reason: `curl -fsSL https://neuve.ai/install.sh | sh` is the README's install line, and
-  // neuve.ai now serves that file itself, so the build must carry the repository's own copy.
+  // neuve.ai serves that file itself, so the build must carry the repository's own copy.
   test("puts the repository's unstamped installer at dist/install.sh", async () => {
     const build = Bun.spawn(["bun", "run", "build"], {
       cwd: site,
@@ -41,7 +41,7 @@ describe("the build", () => {
     const served = await Bun.file(join(dist, "install.sh")).bytes();
     expect(served).toEqual(await Bun.file(INSTALLER).bytes());
     expect(unstamped(new TextDecoder().decode(served))).toBe(true);
-    // The Cloudflare files are gone; Cloud Storage would serve them as pages.
+    // Cloud Storage would serve Cloudflare's _headers and _redirects as pages.
     expect(existsSync(join(dist, "_headers"))).toBe(false);
     expect(existsSync(join(dist, "_redirects"))).toBe(false);
     expect(builtFiles(dist)).toContain("install.sh");

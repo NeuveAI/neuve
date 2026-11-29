@@ -31,7 +31,7 @@ import { append, get, type AppendResult } from "./log.ts";
 import type { Job } from "./queue.ts";
 
 /**
- * Transcript capture (proposal §6, D25, 8.10). A turn's end, or a session's end, records the
+ * Transcript capture. A turn's end, or a session's end, records the
  * transcript's size at that moment. The `transcript.capture` job copies the segment between the
  * previous such offset of the same transcript and this one into a `raw-capture` blob, which the
  * 30-day pruner may delete, summarizes it through the `transcript.summary` computation (durable, keyed
@@ -44,9 +44,7 @@ import type { Job } from "./queue.ts";
  * segment, so per-turn figures can shift by those lines while totals stay exact.
  */
 export const TRANSCRIPT_MEDIA_TYPE = "application/jsonl";
-// 2: Claude Code responses split across segments are counted once; sidechain rows are skipped in a
-// session's own transcript. 3: what counts as already counted comes from the whole prefix (rows of
-// one response split by tool results, responses re-written after a compaction).
+// The version keys stored summaries, so it rises whenever the summary a segment yields changes.
 export const SUMMARY_OP = { op: "transcript.summary", opVersion: 3 } as const;
 
 /** The transcript file cannot be read. */
@@ -104,8 +102,6 @@ export class UnsupportedHarness extends Data.TaggedError("UnsupportedHarness")<{
   /** Retrying cannot help; the job ends at once (see `Worker.describeFailure`). */
   readonly retryable = false;
 }
-
-// ----- Summaries ---------------------------------------------------------------------------------
 
 const count = z.number().int().min(0).catch(0);
 
@@ -423,8 +419,6 @@ export const summarizeCodex = (
   );
 };
 
-// ----- Reading a segment -------------------------------------------------------------------------
-
 const CHUNK = 65_536;
 const NEWLINE = 10;
 /** How many of a segment's last bytes the next capture checks (see `TurnSummarized.tail`). */
@@ -558,7 +552,7 @@ const ASSISTANT_MARKER = new TextEncoder().encode('"type":"assistant"');
  * writes a response's rows apart (tool results interleave) and re-writes earlier responses after a
  * compaction, with the same ID and usage, so the whole prefix is scanned: a response is counted once
  * per transcript wherever its rows fall. Only rows holding `"type":"assistant"` are decoded and
- * parsed; on a 465 MB transcript the scan takes about 0.2 s (M2 S5 measurement).
+ * parsed; on a 465 MB transcript the scan takes about 0.2 s.
  */
 const claudeCountedBefore = (
   transcript: Transcript,
@@ -711,8 +705,6 @@ export const readSegment = (
     }),
   );
 
-// ----- The job -----------------------------------------------------------------------------------
-
 type Boundary = Extract<
   RecordEvent,
   { kind: "turn.ended@1" } | { kind: "session.ended@1" }
@@ -780,7 +772,7 @@ const turnStartOffset = (event: Boundary, path: string) =>
 
 /**
  * Where a harness keeps this repository's session transcripts, for sessions whose start the hooks
- * missed (8.15). `claudeCodeProjects` lists Claude Code's project folders for the repository's
+ * missed. `claudeCodeProjects` lists Claude Code's project folders for the repository's
  * worktrees; it is read only when such a session's turn reports a transcript.
  */
 export interface TranscriptHome {
@@ -864,7 +856,7 @@ export const claudeCodeProjectFolders = (
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * A session whose start the hooks missed recorded no transcript (8.15). Its turn's transcript is
+ * A session whose start the hooks missed recorded no transcript. Its turn's transcript is
  * accepted only for Claude Code, only for the session's own actor (not a subagent), and only when the
  * path is exactly `<Claude Code project folder of a worktree of this repository>/<session ID>.jsonl`
  * and resolves to itself, so no component is a symbolic link; the open adds `O_NOFOLLOW`. Codex is
@@ -883,7 +875,7 @@ const ownTranscriptWithoutStart = (
     const noStart = `session ${sessionId} recorded no transcript when it started`;
     if (harness !== "claude-code")
       return yield* refuse(
-        `${noStart}; without one, only Claude Code transcripts are accepted (8.15)`,
+        `${noStart}; without one, only Claude Code transcripts are accepted`,
       );
     if (event.actor !== agentFingerprint({ harness, sessionId }))
       return yield* refuse(
@@ -913,7 +905,7 @@ const ownTranscriptWithoutStart = (
  * Confines a capture to the session's own transcripts: the path its session recorded at start (any of
  * them, for a resumed session), or, for a subagent, a file inside that transcript's folder, where
  * harnesses keep subagent transcripts. A session whose start recorded no transcript is confined by
- * `ownTranscriptWithoutStart` (8.15). Returns whether the path is the session's own transcript.
+ * `ownTranscriptWithoutStart`. Returns whether the path is the session's own transcript.
  */
 const confine = (event: Boundary, path: string, home: TranscriptHome) =>
   Effect.gen(function* () {

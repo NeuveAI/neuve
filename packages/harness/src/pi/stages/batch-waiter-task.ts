@@ -506,12 +506,12 @@ export const batchWaiterTask = (
 export const settledNote = (summary: SectionsPublishSummary) =>
   `packet ${summary.complete ? "complete" : "incomplete"}${summary.ordinal === null ? "" : ` (publication ${summary.ordinal})`}: ${summary.counts.batches} batch(es), ${summary.counts.units} unit(s); pending ${summary.pending.batches} batch(es), ${summary.pending.sections} section(s); ${summary.frozen.length} already published, ${summary.refused.length} refused${summary.manifest === null ? "" : `; manifest blob ${summary.manifest.slice(0, 12)}`}`;
 
-/** The follow-on runs a review may ask for (14.6). */
+/** The follow-on runs a review may ask for. */
 export const FOLLOW_ON_CAP = 8;
 
 /**
  * The publish phase's part of the review's stage port, given only when the run's frozen
- * configuration has the readings and the readers' port gives `batches` and `settle`: the waiter's
+ * configuration has the readings and the readings' port gives `batches` and `settle`: the waiter's
  * starter, `publishSettled` and the follow-on ask. The waiter task is returned either way, for the
  * stages extension to register, so a review that created waiters always resumes them.
  */

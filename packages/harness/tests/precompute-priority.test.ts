@@ -117,7 +117,7 @@ test.skipIf(!canLowerPriority)(
   30_000,
 );
 
-// Why: a live review must be able to take CPU precedence without killing preparation.
+// A live review must be able to take CPU precedence without killing preparation.
 test.skipIf(!canLowerPriority)(
   "a preparation child yields to review Precompute and resumes after it",
   async () => {

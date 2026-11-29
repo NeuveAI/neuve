@@ -1,4 +1,4 @@
-// Why: the archive is what a friend runs, built natively on this Mac. These cases build it once
+// Why: the archive is what a friend runs, built natively on the host. These cases build it once
 // with the real CLI build and check what it must hold (the CLI stamped with the version, the engine,
 // the workers, release.json with the commit and Graph revision, the review desk and the neuve skill
 // at that same version, and the notices with every license they name and every package compiled in), then install it into a
@@ -22,7 +22,6 @@ import { readSharedSkill } from "../../apps/neuve-cli/src/skill-bundle.ts";
 import { buildArchive } from "../../scripts/release/build.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
 import { relativeLinks } from "../../scripts/release/notices.ts";
-import { isOldParserFile } from "./old-parser.ts";
 import {
   fullLicences,
   licenceRowProblems,
@@ -108,11 +107,7 @@ describe.skipIf(!available)("the native release archive", () => {
     ])
       expect(members).toContain(`${NAME}/${path}`);
     expect(members.every((member) => member.startsWith(`${NAME}/`))).toBe(true);
-    expect(
-      members.some(
-        (member) => /(^|\/)\._/.test(member) || isOldParserFile(member),
-      ),
-    ).toBe(false);
+    expect(members.some((member) => /(^|\/)\._/.test(member))).toBe(false);
     expect(members).toContain(`${NAME}/share/neuve/notices/LICENSE`);
     expect(members).toContain(
       `${NAME}/share/neuve/notices/apps/neuve-graph/LICENSE`,
@@ -240,7 +235,6 @@ describe.skipIf(!available)("the native release archive", () => {
       "@earendil-works/chord@1.0.0",
       "@earendil-works/pi-ai@1.0.0",
       "@earendil-works/pi-durable@1.0.0",
-      "@sigstore/verify@4.1.2",
       "standardwebhooks@1.1.1",
     ]) {
       expect(

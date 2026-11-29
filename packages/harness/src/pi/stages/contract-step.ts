@@ -38,7 +38,6 @@ import {
   submitNameOf,
   type AgentResult,
   type AgentStep,
-  type EndedBy,
 } from "./agent.ts";
 import {
   ContractContextDoc,

@@ -1,4 +1,4 @@
-// Why: a review whose route's credential lapses mid-run must wait for it without losing work. This
+// A review whose route's credential lapses mid-run must wait for it without losing work. This
 // drives the real `review.run` handler (Records, git, pi's SQLite, the stages, the route's own
 // provider and capture) against a local OpenAI Responses endpoint, in its own process so its home
 // folder is a scratch one (tests/fixtures/pi-handler-held.ts). The final generation's request is
@@ -121,12 +121,12 @@ test("a lapsed credential holds the run, the same claim wakes nothing, and the n
   });
 }, 120_000);
 
-// Why: the readings are on by default, so the held-credential policy must hold with them and the
-// publish phase running: the hold, the repeated claim that wakes nothing and the resume, then each
-// batch published by its waiter before the ending call. No settings file: the default. The bound is
-// the held case's: the readings add their calls (about forty requests in all), measured near ten
-// seconds on a loaded machine, so the held case's headroom covers them.
-test("with the readings on by default, a lapsed credential holds, resumes and publishes per batch", async () => {
+// The readings always run, so the held-credential policy must hold with them and the publish phase
+// running: the hold, the repeated claim that wakes nothing and the resume, then each batch
+// published by its waiter before the ending call. Unlike the case above, this home has no settings
+// file. The bound is the held case's: the readings add their calls (about forty requests in all),
+// measured near ten seconds on a loaded machine, so the held case's headroom covers them.
+test("with no settings file, a lapsed credential holds, resumes and publishes per batch", async () => {
   const directory = join(root, "readings-default");
   mkdirSync(join(directory, "home"), { recursive: true });
   const {
@@ -191,7 +191,8 @@ test("with the readings on by default, a lapsed credential holds, resumes and pu
   });
 }, 120_000);
 
-// These exercise the retained handler consequences, where helper-only tests missed the policy loss.
+// These exercise the handler's own consequences of each policy, which helper-only tests cannot
+// show.
 test.each([
   "preflight",
   "retry",
@@ -361,7 +362,7 @@ test.each([
       await host?.close();
       rmSync(budgetDirectory, { recursive: true, force: true });
     }
-    // Strip-mode checkpoints now disclose their undeclared fields under F33.
+    // Strip-mode checkpoints disclose their undeclared fields.
     const expectedNotice = compatibilityNotice([
       "model",
       "thinkingLevel",

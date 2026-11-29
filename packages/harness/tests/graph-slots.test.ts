@@ -1,8 +1,8 @@
-// Why: the shared Graph service runs two reads at once, but the harness let one Graph call run at
-// a time, so a hunk's search waited about 30 s behind the one before it (the measured window of 24
-// October 2026). The harness now uses as many slots as the service runs reads while it answers,
-// one when it is off, and keeps waited-on calls first; a capacity that never opened, or one that
-// stayed at two after the service went away, would pass every other test.
+// Why: the shared Graph service runs two reads at once, so the harness uses as many slots as the
+// service runs reads while it answers, one when it is off, and keeps waited-on calls first; with
+// one slot, a hunk's search was measured waiting about 30 s behind the one before it. A capacity
+// that never opened, or one that stayed at two after the service went away, would pass every other
+// test.
 import { expect, test } from "bun:test";
 import { Deferred, Effect, Fiber } from "effect";
 import { slotsForTests as slots } from "../src/graph-search.ts";

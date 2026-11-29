@@ -94,11 +94,6 @@ export function newest(messages: readonly Message[]) {
   const message = messages[index];
   return { index, message, pointer: message ? pointer(message) : undefined };
 }
-export function checkpoint(messages: readonly Message[], session: string) {
-  return messages.findLast(
-    (message) => full(message) && pointer(message)?.session === session,
-  );
-}
 export function userContent(messages: readonly Message[]): ContentBlock[] {
   return messages.flatMap((message) => {
     if (message.role !== "user") return [];

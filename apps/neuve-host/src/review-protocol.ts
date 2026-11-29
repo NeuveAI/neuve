@@ -9,7 +9,6 @@ import {
 	ReviewOriginSchema,
 	Ulid,
 } from "@neuve/records-schema";
-import { PlanningStateSchema, SourcePinSchema } from "@ace/channel/planning-protocol";
 
 export const ReviewTargetSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -35,7 +34,6 @@ export const ReviewSnapshotSchema = z.strictObject({
 			base: z.string().min(1),
 		})
 		.nullable(),
-	planning: PlanningStateSchema,
 	items: z.array(ExternalRefSchema.transform((value) => githubRef(value))).max(16),
 });
 export type ReviewSnapshot = z.infer<typeof ReviewSnapshotSchema>;
@@ -53,7 +51,6 @@ export const NativeHandoffSchema = z.strictObject({
 	against: z.string().optional(),
 	origin: ReviewOriginSchema,
 	externalSources: z.array(ExternalReviewSourceSchema).max(16),
-	source: SourcePinSchema.optional(),
 });
 export type NativeHandoff = z.infer<typeof NativeHandoffSchema>;
 
@@ -66,7 +63,7 @@ export const PreparedReviewSchema = z.strictObject({
 export type PreparedReview = z.infer<typeof PreparedReviewSchema>;
 export const ReviewSubmissionSchema = PreparedReviewSchema.extend({ notify: z.boolean().optional() });
 export type ReviewSubmission = z.infer<typeof ReviewSubmissionSchema>;
-export const ReviewFailureSchema = z.strictObject({
+const ReviewFailureSchema = z.strictObject({
 	kind: z.literal("failure"),
 	reason: z.enum(["unavailable", "refused", "disconnected", "not-found"]),
 	message: z.string().max(1000),
@@ -120,7 +117,7 @@ export const NativeReviewResultSchema = z.discriminatedUnion("kind", [
 			gaps: z.int().nonnegative().nullable(),
 			undecoded: z.int().nonnegative().nullable(),
 			units: z.int().nonnegative().nullable(),
-			/** What is still being judged; only for a review of the new shape (`packet.published@2`). */
+			/** What is still being judged; only for a review published as `packet.published@2`. */
 			pending: ReviewPendingSchema.optional(),
 			message: z.string().max(1000),
 		}),
@@ -138,7 +135,7 @@ const FinishedReviewSchema = z.strictObject({
 	}),
 	needJudgment: z.int().nonnegative(), complete: z.boolean(),
 	gaps: z.int().nonnegative(), undecoded: z.int().nonnegative(),
-	/** What is still being judged; only for a review of the new shape (`packet.published@2`). */
+	/** What is still being judged; only for a review published as `packet.published@2`. */
 	pending: ReviewPendingSchema.optional(),
 });
 /** An exact request's projection, read after subscribing to Records, then whenever its events change it. */

@@ -19,7 +19,7 @@ import { reviewRunHandler } from "./handler.ts";
 import type { Receipt } from "./receipt.ts";
 
 /**
- * Recompose (10.137, 10.139): a completed run's review run again, as a new run in the store it is
+ * Recompose: a completed run's review run again, as a new run in the store it is
  * given, reusing every stored stage. Its use is scoring a candidate change to placement, titles or
  * the digest on the replay cases without a new review: the store is a scratch copy of a case's,
  * never the case's own, and the new run's records (its stages, gaps and published packet) go only to
@@ -157,18 +157,6 @@ export const recompose = (options: {
       },
     });
     yield* Log.append([event]);
-    // The request also queues its stack fetch; a recompose reads stored stages only, so it is
-    // dropped before any worker on this store could run it.
-    const fetch = (yield* queue.list({
-      states: ["waiting", "delayed"],
-      limit: 10_000,
-    })).find(
-      (entry) =>
-        entry.kind === "stack.fetch" &&
-        entry.dedupeKey ===
-          `stack.fetch:review:${stored.payload.runKey}:${generation}`,
-    );
-    if (fetch !== undefined) yield* queue.drop(fetch.seq);
     const job = Option.getOrUndefined(yield* queue.take([...REVIEW_RUN_KINDS]));
     if (
       job === undefined ||

@@ -1,11 +1,11 @@
 import { Checkpoints, Proofs } from "@neuve/records-core";
-// Why: these are Assemble's hard rules, where a mistake is silent downstream. A unit placed in a
-// lane where an agent's approval closes it while cited evidence says a person must decide (10.9),
-// static automation without every requirement solid (10.82), a requirement shown solid on one kind
-// of proof or on stale proof (11.1, 11.10), a group's cited work thrown away because one sibling's
-// citation failed, ownership that the review rules did not give (10.21), or a changed line owned by
-// two units or none after a re-split or an adjustment would each pass as a reviewed packet; nothing
-// later fails. The advice that is returned once (§8.4) is a loop rule no other test reaches.
+// Why: these are the composition's hard rules (`compose.ts`, `link.ts`), where a mistake is silent
+// downstream. A unit placed in a lane where an agent's approval closes it while cited evidence says
+// a person must decide, static automation without every requirement solid, a requirement shown
+// solid on one kind of proof or on stale proof, a group's cited work thrown away because one
+// sibling's citation failed, ownership that the review rules did not give, or a changed line owned
+// by two units or none after a re-split or an adjustment would each pass as a reviewed packet;
+// nothing later fails. The advice that is returned once is a loop rule no other test reaches.
 import { expect, test } from "bun:test";
 import { laneOf, type ProofEntry } from "../src/compose.ts";
 import { codeFilledBatch } from "../src/link.ts";
@@ -31,7 +31,8 @@ test("a gap never lowers cited high and hard work, and sends other work to human
   };
   expect(laneOf(highHard).lane).toBe("human-required");
   expect(laneOf(highHard).highComplexityValidationGap).toBe(false);
-  // Uncited validation: the gap applies (4.4), and this is 10.55's case.
+  // Uncited validation: the gap applies, and this is the case of high complexity with a validation
+  // gap.
   const uncited = {
     ...highHard,
     validation: {
@@ -43,7 +44,7 @@ test("a gap never lowers cited high and hard work, and sends other work to human
     lane: "human-suggested",
     highComplexityValidationGap: true,
   });
-  // High and easy with a validation gap: 10.55's case too.
+  // High and easy with a validation gap: the same case.
   const highEasy = {
     ...highHard,
     validation: { ...highHard.validation, level: "easy" as const },
@@ -52,7 +53,7 @@ test("a gap never lowers cited high and hard work, and sends other work to human
     lane: "human-suggested",
     highComplexityValidationGap: true,
   });
-  // A complexity gap on low and easy work, even all solid, goes to human-suggested, not 10.55's case.
+  // A complexity gap on low and easy work, even all solid, goes to human-suggested, not that case.
   const lowEasy = {
     complexity: { level: "low" as const, factors: cited },
     validation: {
@@ -68,7 +69,7 @@ test("a gap never lowers cited high and hard work, and sends other work to human
   });
 });
 
-test("low and easy reaches static automation only when every requirement is solid (10.82); the lean decides high and easy", () => {
+test("low and easy reaches static automation only when every requirement is solid; the lean decides high and easy", () => {
   const base = {
     complexity: { level: "low" as const, factors: cited },
     lean: null,
@@ -178,7 +179,7 @@ test("coverage is solid only when two or more current kinds agree and none it re
   expect(named(["T", "S"], false)).toBe("shallow");
   expect(named(["T", "X"])).toBe("shallow");
   expect(named(["X"])).toBe("shallow");
-  // Two current kinds agree, but one record it rests on is stale: not all current (10.82).
+  // Two current kinds agree, but one record it rests on is stale: not all current.
   expect(named(["T", "S", "X"])).toBe("shallow");
   // A kind the agent says applies but nobody recorded keeps it shallow.
   expect(named(["T", "S"], true, ["test-run", "static-analysis", "log"])).toBe(
@@ -186,7 +187,7 @@ test("coverage is solid only when two or more current kinds agree and none it re
   );
 });
 
-// Why (11.16): the state the lanes and the reader start from is set by the shared rule, and a pinned
+// Why: the state the lanes and the reader start from is set by the shared rule, and a pinned
 // source that changed or couldn't be checked must make the checkpoint Out of date, never Proven.
 test("each requirement's proof state follows the shared rule, and a pinned source not current makes it out of date", () => {
   const proofs = new Map(
@@ -234,9 +235,9 @@ test("each requirement's proof state follows the shared rule, and a pinned sourc
   expect(state(["T"]).state).toBe("thin");
 });
 
-// Why (11.17): an anchor placed on a line the unit doesn't own, or a requirement that reaches no
+// Why: an anchor placed on a line the unit doesn't own, or a requirement that reaches no
 // owned line shown on some other line, puts the checkpoint where it isn't met; the desk only
-// displays what Assemble anchors, so nothing later corrects it.
+// displays the anchors the composition places, so nothing later corrects it.
 
 // Code fill is unassessed even when a hunk's ownership is non-text or empty.
 test("code fill preserves proximity, old-side and non-text ownership with no model credit", () => {

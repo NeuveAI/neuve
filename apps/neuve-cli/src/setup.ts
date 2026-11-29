@@ -140,7 +140,7 @@ export const SETUP_HELP = `Usage: neuve setup [--repo <path>] [--route openai|an
   It prints one line per step and ends with what is left for you as exact commands; without a
   terminal the same lines are plain and nothing is asked. --json prints only setup's record on
   standard output, the lines going to standard error.
-  Run neuve setup hooks --help and neuve setup stack --help for those.
+  Run neuve setup hooks --help for those.
 `;
 
 const executableFile = async (path: string) => {
@@ -956,8 +956,8 @@ const trackedPath = async (repository: string, path: string) => {
 };
 
 /**
- * Removes what an earlier setup wrote in the working tree (`<repository>/neuve/`), now that the
- * store holds the record, only when the whole folder is provably Neuve's: it is a real folder
+ * Removes the working-tree folder (`<repository>/neuve/`) of the earlier setup layout, whose
+ * record the store holds, only when the whole folder is provably Neuve's: it is a real folder
  * holding nothing but `config.json`, `initial-index.json` and `bin/` with its two links;
  * `config.json` is Neuve's own record naming that folder's links and this repository; the links
  * are links; `initial-index.json` is the observation setup wrote; and Git tracks nothing in the

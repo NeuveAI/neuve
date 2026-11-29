@@ -1,11 +1,9 @@
-// Why (NEU-148 WP6, rounds 9 and 13): the readings lift code's missing-evidence gap on caller rows
-// alone, only on a trusted row whose line is the call itself or hands the name over (`shows` `call`
-// or `reference`), and only from a file a followed declaration classifies as not a test. The lift is
-// the behaviour, not a switch (round 13). The coordinator's standing rule
-// is that every round consuming the graph lane's data runs the real engine on a real Git repository:
-// this file reads the shared real-engine fixture (`useRelationsFixture`), cuts the readings' own
-// subjects from a plan of the fixture's diff, and checks each row's line against the fixture's own
-// data, never against a number written here.
+// The readings lift code's missing-evidence gap on caller rows alone, only on a trusted row whose
+// line is the call itself or hands the name over (`shows` `call` or `reference`), and only from a
+// file a followed declaration classifies as not a test. The lift is the behaviour, not a switch.
+// This file reads the shared real-engine fixture (`useRelationsFixture`) on a real Git repository,
+// cuts the readings' own subjects from a plan of the fixture's diff, and checks each row's line
+// against the fixture's own data, never against a number written here.
 import { expect, test } from "bun:test";
 import { relationSlices, type RelationSlice } from "../src/relations.ts";
 import {
@@ -72,11 +70,10 @@ const planOfMath = () => {
 const lineAt = (path: string, line: number) =>
   FIXTURE_FILES.head[path]?.split("\n")[line - 1] ?? null;
 
-// Reason: the one path that moves work from a person (round 13's lift table), on the real engine
-// through the shared fixture, with the test files read as a decision reads them (`testFilesOf`): a
-// trusted call from a declared not-test file lifts, a trusted reference lifts, and a `caller` row, a
-// name-only row, a test row and an undecided file's trusted call lift nothing. Each row's line is
-// checked against the fixture's own data, never against a number written here.
+// The one path that moves work from a person, on the real engine through the shared fixture, with
+// the test files read as a decision reads them (`testFilesOf`): a trusted call from a declared
+// not-test file lifts, a trusted reference lifts, and a `caller` row, a name-only row, a test row
+// and an undecided file's trusted call lift nothing.
 test.skipIf(relationsGraph.skip)(
   "the lift table on the real engine: a trusted call or reference from a declared not-test file lifts; a caller row, a name-only row, a test row and an undecided file's trusted call do not",
   async () => {

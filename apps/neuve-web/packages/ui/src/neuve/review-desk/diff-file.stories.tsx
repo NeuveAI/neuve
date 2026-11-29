@@ -45,7 +45,7 @@ import {
 import { withReviewDeskState } from "@workspace/ui/neuve/story-kit/store"
 
 /**
- * Round 3 file cards (Sticky.dc.html, Ranges.dc.html, Polish.dc.html):
+ * File cards (Sticky.dc.html, Ranges.dc.html, Polish.dc.html):
  * sticky headers, Viewed and collapse, jump landing, owned ranges with gap
  * rows (other units' lines folded into them), the Owned ranges / Whole file
  * switch with other units' lines attributed in the whole file, skeleton
@@ -82,7 +82,7 @@ function CurrentFile() {
 }
 
 /**
- * Sticky headers (merged variant): scrolled into the second file, its
+ * Sticky headers: scrolled into the second file, its
  * header holds the top of the scroller with a soft shadow, the faint
  * "2 / 3" and the compact Stacked/Split/Wrap icons. The directory truncates
  * before the basename; copy-path shows on hover or focus.
@@ -696,8 +696,8 @@ export const SiblingShown: Story = {
 }
 
 /**
- * Whole file replaces the old "Original submitted patch" disclosure: every
- * line, no gap rows; the other unit's line read-only with its owner chip.
+ * Whole file: every line, no gap rows; the other unit's line read-only with its
+ * owner chip.
  */
 export const WholeFile: Story = {
   args: { files: [ownedRangesFile] },
@@ -1081,7 +1081,7 @@ function contrast(foreground: string, background: string) {
 }
 
 /**
- * Gap ranges read in --nv-muted (round 3.1, D3): "Lx–y" on owned-range gap
+ * Gap ranges read in --nv-muted: "Lx–y" on owned-range gap
  * rows and on Pierre's restyled separators keeps 4.5:1 or more against the
  * row, in light and dark; so does a row's "N other units".
  */
@@ -1168,7 +1168,7 @@ function headerState(header: HTMLElement) {
 }
 
 /**
- * The file name wins (round 3.1, D2), measured, not at fixed widths. As a
+ * The file name wins, measured, not at fixed widths. As a
  * stuck header with a long basename narrows: the directory goes first, then
  * the stuck controls, the toggle's long labels, the Viewed label and the
  * +/− counts; only then does the basename truncate. Room freed beyond the

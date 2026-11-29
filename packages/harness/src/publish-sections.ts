@@ -79,10 +79,9 @@ export {
 } from "./publish-sections-input.ts";
 
 /**
- * The new publisher (records design, sections 1, 2, 6, 7; `records-publisher-contract.md`): it
- * publishes settled batches of a new-shape review as one chain of cumulative `packet.published@2`
- * per cycle and run key (a sequence). It sits beside `publishPacket`; a run publishes through one
- * of the two, never both. Nothing calls it yet.
+ * `publishSettled` publishes settled batches of a new-shape review as one chain of cumulative
+ * `packet.published@2` per cycle and run key (a sequence). It sits beside `publishPacket`; a run
+ * publishes through one of the two, never both.
  *
  * Each publication is shared work (record 0016) in two keyed computations: its plan
  * (`harness.publication`, keyed by the cycle, the run key and the sequence's previous packet, or
@@ -124,7 +123,10 @@ export type PublicationStop = "plan" | "batches" | "manifest" | "packet";
 
 const PLAN_OP = "harness.publication";
 const WRITE_OP = "harness.publication-write";
-/** 2: the packet key holds the packet it follows, and a packet names the held refusals. */
+/**
+ * The plan's version: its packet key holds the packet it follows, and a packet names the held
+ * refusals.
+ */
 const PLAN_VERSION = 2;
 const MANIFEST_VERSION = 8;
 
@@ -670,17 +672,14 @@ const batchLineage = (
 };
 
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
-type Decision = Of<
-  "disposition.recorded@1" | "disposition.recorded@2" | "disposition.carried@1"
->;
+type Decision = Of<"disposition.recorded@2" | "disposition.carried@1">;
 const isDecision = (event: RecordEvent): event is Decision =>
-  event.kind === "disposition.recorded@1" ||
   event.kind === "disposition.recorded@2" ||
   event.kind === "disposition.carried@1";
 
 /**
  * What people's decisions bring to each unit of these batches from the earlier units it is
- * `unchanged` from (the owner's ruling: an unchanged unit is not asked again), as
+ * `unchanged` from (an unchanged unit is not asked again), as
  * `Lineage.lastActs` answers: each registered person's last act on the same unchanged change, in
  * the store's append order, decides. A decision a compared unit holds (itself or a standing copy)
  * carries, with the comments it rests on there, in disposition-ID order; one no compared unit
@@ -797,10 +796,7 @@ const decisionsToCarry = (
           disposition: event.id,
           actor: event.actor,
           verdict: event.payload.verdict,
-          comments:
-            event.kind === "disposition.recorded@1"
-              ? []
-              : sortedKeys(event.payload.restsOn),
+          comments: sortedKeys(event.payload.restsOn),
         });
       }
     }
@@ -853,9 +849,11 @@ const FINDING_KINDS_V2: ReadonlyArray<string> = [
 /**
  * A comment as `comment.carried@1` holds it (comment version 2's payload), with its anchor moved
  * onto the new unit's lines: the section it sits in is unchanged, so its span's text is the same,
- * and the anchor moves by the distance between the two spans' first lines. An anchor in no
- * unchanged section, or on a section with no span on either side, is dropped (`unplaced`). A
- * finding of a kind version 2 does not know (impact) carries as its text only.
+ * and the anchor moves by the distance between the two spans' first lines. Its path is the one
+ * the section's owned lines have on the anchor's side: a renamed file's removed lines keep the
+ * old path. An anchor in no unchanged section, or on a section with no span on either side, is
+ * dropped (`unplaced`). A finding of a kind version 2 does not know (impact) carries as its text
+ * only.
  */
 const carriedComment = (
   comment: RecordEvent,
@@ -878,28 +876,34 @@ const carriedComment = (
       }
     | undefined;
   let moved: Record<string, unknown> | undefined;
-  if (anchor !== undefined && anchor.side !== undefined)
+  if (anchor !== undefined && anchor.side !== undefined) {
+    const ownedPath = (ranges: ReadonlyArray<OwnedRange>) =>
+      ranges.find((range) => range.side === anchor.side)?.path;
     for (const section of earlierUnit?.sections ?? []) {
-      const now = newSections.get(section.key)?.identity.where;
+      const now = newSections.get(section.key);
+      const where = now?.identity.where;
+      const path = now && ownedPath(now.ownedRanges);
       if (
         !sectionKeys.has(section.key) ||
         section.where === null ||
-        now == null ||
-        section.path !== anchor.path ||
+        where == null ||
+        path === undefined ||
+        ownedPath(section.ranges) !== anchor.path ||
         (section.side ?? "new") !== anchor.side ||
         anchor.startLine < section.where.startLine ||
         anchor.endLine > section.where.endLine
       )
         continue;
-      const offset = now.startLine - section.where.startLine;
+      const offset = where.startLine - section.where.startLine;
       moved = {
-        path: anchor.path,
+        path,
         side: anchor.side,
         startLine: anchor.startLine + offset,
         endLine: anchor.endLine + offset,
       };
       break;
     }
+  }
   return {
     unplaced: anchor !== undefined && moved === undefined,
     payload: {
@@ -1050,10 +1054,7 @@ const carryDecisions = (input: {
             reviewedHeadOid: input.head,
             ...(note === undefined ? {} : { note }),
             restsOn: sortedKeys(restsOn).slice(0, RESTS_ON_MAX),
-            proof:
-              decision.kind === "disposition.recorded@1"
-                ? []
-                : decision.payload.proof,
+            proof: decision.payload.proof,
             lineage: "carried",
             from: from(item.disposition),
           },
@@ -1076,7 +1077,7 @@ const carryDecisions = (input: {
         // The later decision may sit in the review of an earlier range as well as in another
         // review of this one, on a unit that held only some of this unit's changes; an older plan
         // keeps the words it was planned with.
-        // Since `shared-change` the unit may be one the review's agent closed, so the last sentence
+        // Under `shared-change` the unit may be one the review's agent closed, so the last sentence
         // says what a person may do, not that the unit waits for them.
         detail:
           input.words === "shared-change"
@@ -1177,8 +1178,8 @@ const indexOf = (batch: SettledBatch, handles: ReadonlyArray<string>) => ({
 /**
  * One batch's events in one append transaction. Should Records refuse it, they are appended one by
  * one: an event held with other content keeps the stored one, whose ID the manifest names; a
- * refused one has no ID and is disclosed; the publication is then incomplete (today's habit,
- * `publish.ts`'s `appendBatch`, with the new kinds' words and keys that never hold a path).
+ * refused one has no ID and is disclosed; the publication is then incomplete (as
+ * `publish.ts`'s `appendBatch` does, with the new kinds' words and keys that never hold a path).
  */
 const appendSettled = (
   ctx: PublishContext,
@@ -1585,8 +1586,8 @@ const writePublication = (
             ),
           );
         }
-        // The unit's lead, as the readers' briefing wrote it: a unit's Briefed stop, whose links
-        // resolve as every stop's do. Absent writes none, so the unit's records stay as before.
+        // The unit's lead, as the readings' briefing wrote it: a unit's Briefed stop, whose links
+        // resolve as every stop's do. Absent, no Briefed stop is written for the unit.
         if (unit.briefed !== undefined) {
           const briefed = { text: unit.briefed };
           const briefedKey = yield* deliveryContent(
@@ -1721,8 +1722,8 @@ const writePublication = (
             );
           }
         }
-        // People's decisions on an earlier unit this one is unchanged from carry to it (the owner's
-        // ruling), read from the plan, never again from Records' current state.
+        // People's decisions on an earlier unit this one is unchanged from carry to it, read from
+        // the plan, never again from Records' current state.
         const carried = yield* carryDecisions({
           items: plan.carried.filter(
             (item) => item.batch === batchKey && item.unit === key,
@@ -1798,10 +1799,10 @@ const writePublication = (
                 units.map(({ key }) => unitHandle(key)),
               ),
             );
-      // A digest that names its source (the readers' briefing step) is counted over all its prose
+      // A digest that names its source (the readings' briefing step) is counted over all its prose
       // and carries its obligations, each unit by its published handle, in the units' order. One
-      // that names none is the earlier input, written as before, so a plan stored before the
-      // fields were added writes the same bytes.
+      // that names none is written without those fields, so a stored plan that lacks them writes
+      // the same bytes.
       const callerUnitOrder = new Map(
         callerUnitKey.map((key) => [
           key,
@@ -2266,7 +2267,7 @@ const countsOf = (
 // The call
 // ---------------------------------------------------------------------------------------------
 
-/** What a call published, in the shape `recordPublishStage` and the receipt read today. */
+/** What a call published, in the shape `recordPublishStage` and the receipt read. */
 export interface SectionsPublishSummary {
   /** The newest manifest this call published or found, by blob hash. */
   readonly manifest: string | null;

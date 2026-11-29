@@ -566,7 +566,7 @@ export function prompt(item: GithubItem): string {
 }
 
 /**
- * The person's request that starts a review from the chat (decision 12.20): the agent answers it
+ * The person's request that starts a review from the chat: the agent answers it
  * with its pull-request review tool, and the review card appears in that chat.
  */
 export function review(item: GithubItem): string {

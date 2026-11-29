@@ -86,8 +86,9 @@ export const spawnObserver = <
 
 /**
  * How many probe writes a new watch may take before the child gives up on it. A write goes once per
- * event-loop turn until the watch reports it. The most measured on this Mac was 4,385 (internal disk)
- * and 3,884 (LaCie), so this leaves a margin of over 20; reaching it takes a few seconds on LaCie.
+ * event-loop turn until the watch reports it. The most measured on macOS was 4,385 (internal disk)
+ * and 3,884 (external disk), so this leaves a margin of over 20; reaching it takes a few seconds on
+ * the external disk.
  */
 export const PROBE_WRITES_MAX = 100_000;
 
@@ -99,17 +100,17 @@ export const PROBE_WRITES_MAX = 100_000;
 // is stat'ed before it is watched, so a replacement between the two leaves a stale identity that the
 // replacement's own event in the parent corrects.
 //
-// Adding or closing any watch in a process briefly blinds the process's other watches (measured by
-// the lane's reviewer on the internal disk: closing one watch and writing beside another lost the
-// write 12 times in 100, adding one 11 in 100). So after any change to the set of watches, every
-// watch that remains proves itself live again: the child writes a probe file,
-// `.neuve-watch-probe-<pid>-<round>`, in each watched folder once per event-loop turn (setImmediate,
-// no timer) until that watch reports it, then removes it. The probes' own events are never
-// reported. Each round names its probe afresh, so an event of an earlier round's write proves
+// Adding or closing any watch in a process briefly blinds the process's other watches (measured on
+// macOS on an internal disk: closing one watch and writing beside another lost the write 12 times
+// in 100, adding one 11 in 100). So after any change to the set of watches, every watch that
+// remains proves itself live again: the child writes a probe file,
+// `.neuve-watch-probe-<pid>-<round>`, in each watched folder once per event-loop turn
+// (setImmediate, no timer) until that watch reports it, then removes it. The probes' own events are
+// never reported. Each round names its probe afresh, so an event of an earlier round's write proves
 // nothing. Once every watch has reported, the child looks at the folders again, since an event lost
 // while it was blind may have been a folder appearing or going; if nothing changed, it reports one
-// change (the first time, `ready`), so the caller re-reads and nothing written in the gap is lost. A
-// folder that disappears is also reported at once. For the watch on the git common directory the
+// change (the first time, `ready`), so the caller re-reads and nothing written in the gap is lost.
+// A folder that disappears is also reported at once. For the watch on the git common directory the
 // probe sits there for the few milliseconds a round takes. A watch that has not reported its probe
 // after `probeWrites` writes ends the child.
 const storeObserver = `const {watch, statSync, realpathSync, writeFileSync, unlinkSync} = require("node:fs");
@@ -277,26 +278,26 @@ const relativeAlso = (path: string) => {
  * ends it and resolves when it has exited.
  *
  * `ready` means live. Bun's `fs.watch` gives no stream-started signal and misses a write made right
- * after `watch()` returns (the desk lane measured, on its own watcher, 10 to 12 of 40 runs on the
- * internal disk and 5 of 40 on LaCie missing a write in the first 10 ms; one probe write alone was
- * lost 1 run in 8), and adding or closing a watch briefly blinds the others in the same process (the
- * reviewer measured 11 and 12 in 100 on the internal disk). So after every change to its set of
+ * after `watch()` returns (measured on macOS with a separate watcher: 10 to 12 of 40 runs on the
+ * internal disk and 5 of 40 on an external disk missed a write in the first 10 ms; one probe write
+ * alone was lost 1 run in 8), and adding or closing a watch briefly blinds the others in the same
+ * process (11 and 12 runs in 100 on the internal disk). So after every change to its set of
  * watches, the child has each one report a probe file before it relies on it, then looks at the
  * folders again and reports one change. `ready` resolves after the first such round, the parent's
  * watch included whether or not the store exists yet; the store folder appearing, disappearing or
  * replaced, or an `also` folder appearing or going, ends in one change once every remaining watch is
  * live, and a folder that disappears is also reported at once. The rounds are bounded by
  * `PROBE_WRITES_MAX` writes per watch, not by time: past it the child ends, `ready` rejects and
- * `failed` says which watch never became live. Measured on this Mac in round one of this helper (50
- * starts and 50 store replacements per disk), a watch reported its probe after a median of 9 to 20
+ * `failed` says which watch never became live. Measured on macOS (50 starts and 50 store
+ * replacements per disk), a watch reported its probe after a median of 9 to 20
  * writes and at most 4,385, and `ready` came a median of 14 ms after the call and at most 118 ms.
  * An `also` folder that resolves outside the store folder (through a symbolic link) is refused: the
  * child ends with that error instead of watching or writing there.
  *
  * Hold one connection across reads. Closing the last connection to the store writes to
  * `records.sqlite` and its WAL, which raises the events this counts: a caller that opens a
- * connection per read while watching wakes itself in a loop (the desk lane measured 112 reads in
- * 3 seconds with no writer).
+ * connection per read while watching wakes itself in a loop (measured: 112 reads in 3 seconds with
+ * no writer).
  */
 export const watchChanges = (
   location: StoreLocation,

@@ -8,10 +8,10 @@ import { convertMcpInputSchema, wireSchema } from "../src/toolkit.ts";
 
 /**
  * Boundaries where a regression would pass silently: nothing downstream would fail, the output
- * would just be wrong (7.3, 11.2).
+ * would just be wrong.
  */
 
-// Why: a lossy conversion would let a proxied tool accept input its own schema refuses (10.53);
+// Why: a lossy conversion would let a proxied tool accept input its own schema refuses;
 // the tool would keep working, so nothing would show it.
 describe("MCP input schema conversion", () => {
   test("converts a schema whose validation keywords all survive", () => {
@@ -88,7 +88,7 @@ describe("tool schemas on the wire", () => {
   });
 });
 
-// Why: a masking regression would leave identifiers in 30-day captures (10.8, 10.24) with no error.
+// Why: a masking regression would leave identifiers in 30-day captures with no error.
 describe("capture masking", () => {
   test("masks emails, key shapes with their prefix, and declared identifiers, keeping JSON valid", () => {
     const capture = JSON.stringify({
@@ -104,7 +104,7 @@ describe("capture masking", () => {
   });
 });
 
-// Why: cost is computed, never reported by the provider; a wrong split would misstate spend (2.5).
+// Why: cost is computed, never reported by the provider; a wrong split would misstate spend.
 describe("usage and cost", () => {
   test("prices input, output and both cache TTLs from the frozen table", () => {
     const usage: CallUsage = {
@@ -131,7 +131,7 @@ describe("usage and cost", () => {
   });
 });
 
-// Why: content in a span would reach the run log and any OTLP collector with no error (§3.8).
+// Why: content in a span would reach the run log and any OTLP collector with no error.
 describe("span attributes", () => {
   test("keeps call metadata and drops tool content", async () => {
     const written: Array<Record<string, unknown>> = [];
@@ -161,7 +161,7 @@ describe("span attributes", () => {
       "gen_ai.request.model": "claude-opus-5-5",
     });
   });
-  // Why: span events now carry the attempt's stream (10.97), and Effect also turns every log line
+  // Why: the harness records its own named span events, and Effect also turns every log line
   // into an event on the current span, whose name is the message and whose attributes may hold an
   // error's text. Only the harness's named events may pass, with metadata attributes, bounded.
   test("keeps the harness's named events with metadata, drops log events, and bounds them", async () => {

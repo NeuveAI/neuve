@@ -341,10 +341,10 @@ for (const shell of shells)
     expect(result).toEqual({ code: 0, stdout: "ready", stderr: "" });
   }, 5000);
 
-// F40: an identified winner must not prevent removing either form of the losing copy.
+// An identified winner must not prevent removing either form of the losing copy.
 for (const shell of shells)
   for (const missing of [false, true])
-    test(`F40 removes losing Linux payload: ${shell}/missing=${missing}`, async () => {
+    test(`removes losing Linux payload: ${shell}/missing=${missing}`, async () => {
       const c = await context();
       try {
         const other = join(c.home, "winner");
@@ -393,7 +393,7 @@ for (const shell of shells)
       }
     }, 20_000);
 
-// F47: loss of the executable must never bypass the CLI's refusal boundaries.
+// Loss of the executable must never bypass the CLI's refusal boundaries.
 for (const shell of shells)
   for (const missing of [false, true])
     for (const kind of [
@@ -406,7 +406,7 @@ for (const shell of shells)
       "dropin-timer",
       "owner-alias",
     ])
-      test(`F47 unsafe other owner keeps losing payload: ${shell}/${kind}/missing=${missing}`, async () => {
+      test(`unsafe other owner keeps losing payload: ${shell}/${kind}/missing=${missing}`, async () => {
         const c = await context();
         try {
           const other = join(c.home, "winner");
@@ -487,7 +487,7 @@ for (const shell of shells)
         }
       }, 20_000);
 
-// F42: each manager boundary can receive a second group TERM during rollback.
+// Each manager boundary can receive a second group TERM during rollback.
 for (const shell of shells)
   for (const step of [
     "show",
@@ -500,7 +500,7 @@ for (const shell of shells)
     "refusal-special-prefix",
     "direct-term",
   ])
-    test(`F42 second TERM during Linux agent rollback: ${shell}/${step}`, async () => {
+    test(`second TERM during Linux agent rollback: ${shell}/${step}`, async () => {
       const c = await context(
         step === "refusal-special-prefix"
           ? "release $cash `literal`"

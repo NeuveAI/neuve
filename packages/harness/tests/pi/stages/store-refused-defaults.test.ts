@@ -1,4 +1,5 @@
-// Why: a refused accounts folder must not hold pi reviews or API-key reviews at startup or after opening.
+// A refused accounts folder must not hold pi reviews or API-key reviews at startup or after
+// opening.
 import { expect, test } from "bun:test";
 import { chmodSync } from "node:fs";
 import { Context, Effect, Exit, Layer, Scope } from "effect";

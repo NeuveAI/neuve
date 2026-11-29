@@ -1,7 +1,6 @@
-// Why (NEU-148, the publisher's input): the records lane's new publisher takes one plain value,
-// `SettledBatch`, built here and nowhere else. It is another lane's input, so a wrong field is
-// silent until a review is published; these hold its shape, the checks the publisher will make,
-// where finder findings land and how evidence is cited.
+// The publisher takes one plain value, `SettledBatch`, built here and nowhere else, so a wrong
+// field is silent until a review is published; these hold its shape, the checks the publisher
+// makes, where findings land and how evidence is cited.
 import { expect, test } from "bun:test";
 import { Effect, Layer } from "effect";
 import { Computations, PublishedPackets, sha256Hex } from "@neuve/records-core";
@@ -325,13 +324,8 @@ const expectPublishable = (batch: SettledBatch) => {
   expect(batch.digest.text).not.toMatch(/approv|request/i);
 };
 
-// Reason: this value is another lane's input; a wrong field is silent until a review is published.
 test("a settled batch of a mixed range passes every check the publisher makes and every field rule of the contract", () => {
   const all = group("m1", [...KEPT]);
-  // The kept finding is a risk about tests: helper is already hard to validate, so its move changes
-  // no cell (14.28) and the lanes below are the read sections' own. (A kept defect would make helper
-  // request changes, which under lane rule 5 moves both axes and puts it with count in one
-  // human-required unit: the kept-finding test covers that, 14.34.)
   const { out } = build({
     groups: [all],
   });
@@ -464,8 +458,8 @@ test("a settled batch of a mixed range passes every check the publisher makes an
         restedOn: false,
       },
     ],
-    // Re-pinned (round 25): the Guided stop on every unit. No Frame row here, so no basis; an
-    // agent decided the human-required unit, so it has the review and the suggestion.
+    // The Guided stop on every unit. No Frame row here, so no basis; an agent decided the
+    // human-required unit, so it has the review and the suggestion.
     guided: {
       lane: "human-required",
       basis: "none",
@@ -525,7 +519,7 @@ test("a settled batch of a mixed range passes every check the publisher makes an
   expect(out.gaps).toEqual([]);
   expect(out.totals).toEqual({ batches: 2, sections: 6 });
 
-  // The generated batch: today's code-only batch, now handed over with its one unit per file.
+  // The generated batch: a code-only batch, handed over with its one unit per file.
   const lockfile = sectionOf("bun.lock", null);
   expect(out.batches[1]).toEqual({
     title: "Lockfiles and generated files",
@@ -551,7 +545,7 @@ test("a settled batch of a mixed range passes every check the publisher makes an
             endLine: 1,
           },
         ],
-        // Each owned range's hunk (round 27b, records' `rangeHunks`).
+        // Each owned range's hunk (records' `rangeHunks`).
         rangeHunks: lockfile.owned.map((range) => range.hunkId),
         entry: {
           key: lockfile.key,
@@ -604,8 +598,8 @@ test("a settled batch of a mixed range passes every check the publisher makes an
         disposition: undefined,
         proof: [],
         comments: [],
-        // Re-pinned (round 25): the generated batch's unit has a Guided stop with no rows and,
-        // with no agent decision and no unsure section, no review, suggestion or note.
+        // The generated batch's unit has a Guided stop with no rows and, with no agent decision and
+        // no unsure section, no review, suggestion or note.
         guided: {
           lane: "human-suggested",
           basis: "none",
@@ -627,8 +621,8 @@ test("a settled batch of a mixed range passes every check the publisher makes an
       limitations: [
         "This briefing was put together by code from each unit's facts.",
       ],
-      // Round 27: code always names itself as the digest's writer, and writes the verification
-      // and the obligations (none here: the generated batch has no rows).
+      // Code always names itself as the digest's writer, and writes the verification and the
+      // obligations (none here: the generated batch has no rows).
       source: "code",
       verification: "No unit of this batch names a checkpoint.",
       obligations: [],
@@ -636,11 +630,7 @@ test("a settled batch of a mixed range passes every check the publisher makes an
   });
 });
 
-// Reason: findings must not be lost or misplaced when units change shape.
-
-// Reason: nothing dropped silently.
-
-// Reason: a batch that is not settled is never published.
+// A batch that is not settled is never published.
 test("an unsettled group yields no settled batch and counts in the totals as pending", () => {
   const groups = [
     group("m1", ["src/parse.ts", "bun.lock", "assets/logo.png"]),
@@ -686,7 +676,7 @@ test("an unsettled group yields no settled batch and counts in the totals as pen
   expect(out.formed.map((f) => f.mapGroup)).toEqual(["m1", "generated"]);
 });
 
-// Reason: the records schema refuses an entry outside its bounds.
+// The records schema refuses an entry outside its bounds.
 test("evidence in Citation form: an entry only where the records' bounds take it, the ref alone otherwise", () => {
   const ref = `computation:${STEP.review}`;
   const context = {
@@ -722,11 +712,11 @@ test("evidence in Citation form: an entry only where the records' bounds take it
   expect(citation(ref, long)).toEqual({ ref });
 });
 
-// Reason: the desk shows what it is handed; a claim Verify could not confirm must read as a question,
-// never as a defect, and a refuted one must never be shown or rested on (the owner's ruling).
+// The desk shows what it is handed; a claim Verify could not confirm reads as a question, never as
+// a defect, and a refuted one is never shown or rested on.
 test("a defect claim Verify neither confirmed nor refuted is handed over as a question with its claim's ID; a refuted one stays an unshown defect", () => {
-  // The reviewer's probe 3: one changed line per file, no structure, an agentic Assess, and a
-  // request for changes on one defect whose claim is unconfirmed, refuted or confirmed.
+  // One changed line per file, no structure, an agentic Assess, and a request for changes on one
+  // defect whose claim is unconfirmed, refuted or confirmed.
   const before = "a\nb\nc\nd\n";
   const after = "a\nB\nc\nd\n";
   const files = ["unconfirmed.ts", "refuted.ts", "confirmed.ts"] as const;
@@ -832,8 +822,8 @@ test("a defect claim Verify neither confirmed nor refuted is handed over as a qu
   expect(unitOf("confirmed.ts").verdict).toBe("request-changes");
 });
 
-// Reason: one comment that breaks its own rules must not keep a whole batch from being published,
-// and must never be dropped silently; but a request for changes must never rest on nothing.
+// One comment that breaks its own rules must not keep a whole batch from being published, and is
+// never dropped silently; but a request for changes never rests on nothing.
 test("a comment that breaks its rules is withheld alone and disclosed; one a request for changes rests on fails the batch", () => {
   const offLines = {
     ...defect,
@@ -913,7 +903,7 @@ test("a comment that breaks its rules is withheld alone and disclosed; one a req
   expect(cut).toBe(`a${"\u{1F600}".repeat(149)}`);
 });
 
-// Reason: the publisher's pending count must be able to reach zero; what can never be published is
+// The publisher's pending count must be able to reach zero; what can never be published is
 // disclosed, not counted.
 test("sections no Map group holds are a run gap and are not counted in the totals", () => {
   const { out } = build({
@@ -944,9 +934,9 @@ test("sections no Map group holds are a run gap and are not counted in the total
   ]);
 });
 
-// Reason: a file the plan excluded but the map does not name cannot come through `collect`; from any
-// other caller it is a mismatch, so no reason may be guessed for it (it was read as a lockfile): it
-// is a run gap, in no batch, and still pending, so the review cannot read as finished without it.
+// A file the plan excluded but the map does not name cannot come through `collect`; from any other
+// caller it is a mismatch, so no reason is guessed for it: it is a run gap, in no batch, and still
+// pending, so the review cannot read as finished without it.
 test("a section the plan excluded that the map does not name is undecided, in no batch, pending and a run gap", () => {
   const all = group("m1", [...KEPT]);
   const { decided, out } = build({ groups: [all], excluded: [] });
@@ -976,8 +966,8 @@ test("a section the plan excluded that the map does not name is undecided, in no
   ]);
 });
 
-// Reason: a removal the code shows must reach the reviewer. An impact comment that says "removed"
-// but is withheld is not shown, so it cannot stand for the removal: only a kept one does.
+// A removal the code shows must reach the reviewer. An impact comment that says "removed" but is
+// withheld is not shown, so it cannot stand for the removal: only a kept one does.
 test("a withheld impact comment does not stand for a removal; code's own removal comment still appears, and a kept one replaces it", () => {
   const all = group("m1", [...KEPT]);
   const old = drop.owned.find((range) => range.side === "old")!;
@@ -1018,9 +1008,9 @@ test("a withheld impact comment does not stand for a removal; code's own removal
   expect(kept.bodies).toEqual(["REMOVED-MARK the drop helper is gone"]);
 });
 
-// Reason (round 2f): code now writes a removed declaration's `removed` impact entry into the Assess
-// judgement from the plan's facts, by the same rule as code's own removal comment. The comment must
-// appear once, as code's, never doubled by the entry, and the entry reaches the floor rule's facts.
+// Code writes a removed declaration's `removed` impact entry into the Assess judgement from the
+// plan's facts, by the same rule as code's own removal comment. The comment appears once, as
+// code's, never doubled by the entry, and the entry reaches the floor rule's facts.
 test("code's removed impact entry does not double code's removal comment", () => {
   const code = codeFactsOf(drop);
   expect(code.impact).toEqual([
@@ -1053,9 +1043,8 @@ test("code's removed impact entry does not double code's removal comment", () =>
   expect(batch.withheld ?? []).toEqual([]);
 });
 
-// Reason (round 2h): the model no longer writes a line per section saying what it adds. Taking that
-// line away must not take away the lines that matter: a section that only adds code gets no impact
-// comment from Assess, and a section the facts show removing a declaration still gets code's
+// The model writes no line per section saying what it adds: a section that only adds code gets no
+// impact comment from Assess, and a section the facts show removing a declaration still gets code's
 // `removed` entry in its judgement and code's removal comment, once.
 test("from a new Assess answer, a section that only adds code gets no Assess impact comment, and a removed declaration keeps code's entry and comment", () => {
   // The judgements as a new answer expands them: one class over every section, no impact entry.
@@ -1125,8 +1114,8 @@ test("from a new Assess answer, a section that only adds code gets no Assess imp
     helper: [],
     drop: [["removed", "This change removes drop in old.ts (3 lines)."]],
   });
-  // Not vacuous: the same section judged with an `added` entry, as an older version stored it,
-  // gets an impact comment from Assess.
+  // Not vacuous: the same section judged with an `added` entry, as an older version stored it, gets
+  // an impact comment from Assess.
   expect(
     commentsWith({
       ...judged.get(count.key)!,
@@ -1135,10 +1124,10 @@ test("from a new Assess answer, a section that only adds code gets no Assess imp
   ).toEqual([["added", MARKS.impact]]);
 });
 
-// Reason (effort by risk): with the setting on, a file's sections may be read in two
-// reading groups, one per effort class. Units are formed from settled sections by file and lane
-// (`composeUnits` reads a section's path, place and decision, never its reading group), so a file
-// read in two groups must give exactly the units it gives read in one.
+// With effort by risk on, a file's sections may be read in two reading groups, one per effort
+// class. Units are formed from settled sections by file and lane (`composeUnits` reads a section's
+// path, place and decision, never its reading group), so a file read in two groups gives exactly
+// the units it gives read in one.
 test("a file whose sections were read in two reading groups gives the units it gives read in one", () => {
   const split = planReadings({
     hunks: hunkList,
@@ -1164,19 +1153,9 @@ test("a file whose sections were read in two reading groups gives the units it g
   expect(unitsOf(two)).toEqual(unitsOf(one));
 });
 
-// Reason (14.28, replacing round 22's floor test; plant 203): a finder finding Verify kept is a move
-// on the matrix, not a floor. The lift took a low, easy, approved section with a kept risk to agentic,
-// so the person never saw it: as a move, the risk about code makes it high and easy, the reading's
-// agentic answer is void, and it is human-suggested with the agent's approval beside it. A finding
-// about tests makes it hard to validate; a pattern note moves nothing (ruling 1); nothing is lowered.
-
-// Reason (14.34, both axes; the release lane's clean-account run): a change to a test file had three
-// planted bugs, the Lane review requested changes on three defect claims Verify confirmed, no finder
-// finding was kept, and Assess called it easy to validate; rule 4 published the unit human-suggested,
-// so the batch counted no unit needing a person. Under rule 5 the section, its unit and so the
-// batch's count of units needing a person all say human-required. Kept finder defects about tests on
-// the same section, which moved validation under rule 4, still move it, and the request they make
-// is human-required too. An approval beside a kept pattern note gives no move at all.
+// A change to a test file whose Lane review requested changes on three defect claims Verify
+// confirmed is human-required at either complexity: both axes move, and the section, its unit and
+// the batch's count of units needing a person all say so.
 test("a test file's request for changes on three confirmed Lane review defects is human-required, its unit too, at either complexity", () => {
   const groups = [group("m1", [...KEPT])];
   const owned = drop.owned.find((range) => range.side === "old")!;
@@ -1231,7 +1210,7 @@ test("a test file's request for changes on three confirmed Lane review defects i
       "human-required",
       "request-changes",
     ]);
-    // The batch's units needing a person now include it.
+    // The batch's units needing a person include it.
     const batchOf = out.batches.find((b) => b.units.includes(unit))!;
     expect(
       batchOf.units.filter(
@@ -1241,14 +1220,7 @@ test("a test file's request for changes on three confirmed Lane review defects i
   }
 });
 
-// Reason (14.34): decisions stored under lane rule 4 hold no verdict moves, and gates replay such
-// runs to see what rule 5 would do. The replay rebuilds the moves from each decided section's stored
-// verdict and the confirmed claims it rests on, as the harness places them, and says so; the rule 4
-// columns never read them. A decision stored under rule 5 holds them, and the replay reads them.
-
-// ---------------------------------------------------------------------------------------------
-// Round 25: the Guided stop, the review message, the suggestion and Briefed, by code
-// ---------------------------------------------------------------------------------------------
+// The Guided stop, the review message, the suggestion and Briefed, by code.
 
 /**
  * Three done-when rows and one scope row the batch's group links, and a done-when row no group
@@ -1384,7 +1356,7 @@ const guidedCollected = (
     ],
   ]);
 
-/** A new-side line as a Guided row cites it (round 27b): its hunk with the line, `h…@N`. */
+/** A new-side line as a Guided row cites it: its hunk with the line, `h…@N`. */
 const lineAt = (path: string, line: number) => `${hunkAt(path, line)}@${line}`;
 
 /** The hunk of the range that holds a new-side line. */
@@ -1396,9 +1368,9 @@ const hunkAt = (path: string, line: number) =>
       line < h.newStart + h.newLines,
   )!.hunkId;
 
-// Reason: the rulings. Guided rows are the Frame's rows the Lane review was given for the file, on
-// the strongest basis, each at the worst status the unit's sections were given; a unit with none
-// is on no basis; a row's status is the whole file's, said in words.
+// Guided rows are the Frame's rows the Lane review was given for the file, on the strongest basis,
+// each at the worst status the unit's sections were given; a unit with none is on no basis; a row's
+// status is the whole file's, said in words.
 test("Guided rows: the linked rows on the strongest basis, the worst status of the unit's sections, evidence as local IDs, and none for the generated batch", () => {
   const { out } = build({
     groups: [linked],
@@ -1481,7 +1453,6 @@ test("Guided rows: the linked rows on the strongest basis, the worst status of t
     });
 });
 
-// Reason: the rulings. A unit whose group links no row is on no basis, and says it is unlinked.
 test("a unit whose Map group links no done-when row has level none and is unlinked", () => {
   const { out } = build({
     groups: [group("m1", [...KEPT], [])],
@@ -1496,8 +1467,8 @@ test("a unit whose Map group links no done-when row has level none and is unlink
     });
 });
 
-// Reason: the desk's final pictures. A Lane review's checked line may begin with "Checked" itself
-// ("Checked explicit undefined return …"); the message then never reads "Checked: Checked …".
+// A Lane review's checked line may begin with "Checked" itself ("Checked explicit undefined return
+// ..."); the message then never reads "Checked: Checked ...".
 test("a checked line that begins with Checked gets no second Checked", () => {
   const line =
     "Checked explicit undefined return against watch's optional-result contract";
@@ -1532,9 +1503,9 @@ test("a checked line that begins with Checked gets no second Checked", () => {
     expect(text).not.toMatch(/Checked:\s*Checked/i);
 });
 
-// Reason: the rulings. The review message is "Checked: " and the Lane review's checked lines,
-// then code's rests-on sentence on a request for changes; the disposition's note stays as it was.
-// The suggestion is only on a human-required unit an agent decided.
+// The review message is "Checked: " and the Lane review's checked lines, then code's rests-on
+// sentence on a request for changes; the disposition's note stays as it was. The suggestion is only
+// on a human-required unit an agent decided.
 test("the review message and the suggestion of a decided human-required unit; review without a suggestion elsewhere", () => {
   const { out } = build({
     groups: [linked],
@@ -1562,8 +1533,8 @@ test("the review message and the suggestion of a decided human-required unit; re
   expect(parse.message).toBe(
     "This request for changes rests on 1 confirmed defect.",
   );
-  // Round 32: a unit of two decided sections also says each one's own verdict and message, in file
-  // order; no section is undecided, so no section note.
+  // A unit of two decided sections also says each one's own verdict and message, in file order; no
+  // section is undecided, so no section note.
   expect(parse.sectionKeys).toEqual([helper.key, count.key]);
   expect(parse.guided.sectionReviews).toEqual([
     {
@@ -1595,9 +1566,8 @@ test("the review message and the suggestion of a decided human-required unit; re
   }
 });
 
-// Reason (round 25's kept finding: the only human-required case requested changes): a decided
-// human-required unit whose sections all approve has the agent's approving review, and the
-// suggestion carries that approval and its message, never an approval as a disposition (4.5).
+// A decided human-required unit whose sections all approve has the agent's approving review, and
+// the suggestion carries that approval and its message, never an approval as a disposition.
 test("a decided human-required unit whose sections all approve has an approving review and an approving suggestion", () => {
   const { out } = build({
     groups: [linked],
@@ -1625,9 +1595,9 @@ test("a decided human-required unit whose sections all approve has an approving 
   expect(parse.guided.notes).toEqual([]);
 });
 
-// Reason (round 28, the coordinator's ruling): a file whose hunks fall in two Map groups was judged
-// on both groups' rows, but a unit shows only its own group's: the other group's rows are about other
-// hunks, noise on the reviewer's surface. The strongest basis is still chosen within the group.
+// A file whose hunks fall in two Map groups was judged on both groups' rows, but a unit shows only
+// its own group's: the other group's rows are about other hunks. The strongest basis is still
+// chosen within the group.
 test("a file in two Map groups: each unit shows only its own group's done-when rows", () => {
   expect(helper.hunkIds[0]).not.toBe(count.hunkIds[0]);
   const others = hunkList
@@ -1677,10 +1647,10 @@ const mixedCollected = (countApproves: boolean) =>
     countApproves,
   });
 
-// Reason (round 32, the owner's ruling and the desk's shape): a file's decided and undecided sections
-// in one lane are one unit. It has no verdict and no disposition; its review sums up the decided
-// sections; on human-required work its suggestion is only a request for changes (14.4); each decided
-// section keeps its own verdict and message, and each undecided one its reason.
+// A file's decided and undecided sections in one lane are one unit. It has no verdict and no
+// disposition; its review sums up the decided sections; on human-required work its suggestion is
+// only a request for changes; each decided section keeps its own verdict and message, and each
+// undecided one its reason.
 test("a mixed human-required unit that requests changes: one unit, no verdict, a review and a suggestion of the decided sections, and each section's own message and note", () => {
   const { out } = build({
     groups: [linked],
@@ -1721,7 +1691,7 @@ test("a mixed human-required unit that requests changes: one unit, no verdict, a
   expect(
     parse!.comments.filter((c) => c.restedOn).map((c) => [c.section, c.shown]),
   ).toEqual([[count.key, true]]);
-  // helper's reason: titled in `notes`, as the desk reads today, and keyed with no title.
+  // helper's reason: titled in `notes`, as the desk reads it, and keyed with no title.
   const title = "helper in parse.ts";
   expect(parse!.guided.notes).toHaveLength(1);
   const [note] = parse!.guided.notes;
@@ -1737,8 +1707,8 @@ test("a mixed human-required unit that requests changes: one unit, no verdict, a
   GuidedContent.parse(parse!.guided);
 });
 
-// Reason (round 32, 14.4): a suggested approval would also approve the sections no agent judged, so
-// a mixed unit whose decided sections all approve has their approving review and no suggestion.
+// A suggested approval would also approve the sections no agent judged, so a mixed unit whose
+// decided sections all approve has their approving review and no suggestion.
 test("a mixed human-required unit whose decided sections all approve: an approving review, no suggestion, and each section's message and note", () => {
   const { out } = build({
     groups: [linked],
@@ -1769,16 +1739,16 @@ test("a mixed human-required unit whose decided sections all approve: an approvi
   ]);
 });
 
-// Reason: a unit no agent decided is unchanged: no review, no suggestion, its notes; and now each
-// undecided section's reason keyed, with no title. One section: no section reviews.
+// A unit no agent decided has no review and no suggestion, keeps its notes, and keys each undecided
+// section's reason with no title. One section: no section reviews.
 test("a fully undecided unit keeps its notes alone and adds each section's reason; a single-section unit has no section reviews", () => {
   const { out } = build({
     groups: [linked],
     collected: mixedCollected(false),
     frame: FRAME,
   });
-  // drop failed: a failed reading has no model reason, so code's line for its cause is its note
-  // (round 27: every undecided section says why).
+  // drop failed: a failed reading has no model reason, so code's line for its cause is its note:
+  // every undecided section says why.
   const old = out.batches[0]!.units.find((u) => u.path === "src/old.ts")!;
   expect(old.sectionKeys).toEqual([drop.key]);
   expect(old.verdict).toBeNull();
@@ -1798,7 +1768,6 @@ test("a fully undecided unit keeps its notes alone and adds each section's reaso
   expect(old.guided.sectionReviews).toBeUndefined();
 });
 
-// Reason: the notes format binds the desk lane: title, reason, plain, bounded.
 test("an unsure note is the section's title and the reading's reason, plain and at most 300 characters", () => {
   expect(
     unsureNote("checkout in projects.ts", [
@@ -1815,9 +1784,9 @@ test("an unsure note is the section's title and the reading's reason, plain and 
   );
 });
 
-// Reason (round 32, the desk's shape): a section's message is plain, at most 300 characters, and
-// ends at a full sentence; it opens no row, so no link reaches another unit's lines (Records indexes
-// no cite in it). Its words are the section's own checked line, never a sibling's.
+// A section's message is plain, at most 300 characters, and ends at a full sentence; it opens no
+// row, so no link reaches another unit's lines (Records indexes no cite in it). Its words are the
+// section's own checked line, never a sibling's.
 test("a section's message is its own checked line, plain, at most 300 characters at a full sentence, with no link", () => {
   const sentences = Array.from(
     { length: 12 },
@@ -1864,8 +1833,8 @@ test("a section's message is its own checked line, plain, at most 300 characters
   // Text within the bound is kept as it is, its links as their phrases.
   expect(sectionMessage("Checked: [count](h1@3) drops none.")).toBe(
     "Checked: count drops none.",
-  ); // Neuve round 55: an abbreviation's stop before a lower-case word ends no sentence, so a bounded
-  // message never ends at "e.g." or "i.e.".
+  ); // An abbreviation's stop before a lower-case word ends no sentence, so a bounded message
+  // never ends at "e.g." or "i.e.".
   const abbreviated = sectionMessage(
     `Checked: count drops none. It waits, e.g. the run, i.e. the shared one, ${"and runs on ".repeat(30)}to its end.`,
   );
@@ -1873,8 +1842,8 @@ test("a section's message is its own checked line, plain, at most 300 characters
   expect(abbreviated).not.toMatch(/\b(?:e\.g|i\.e)\.$/);
 });
 
-// Reason: another lane reads these fields. From the settler, through the real publisher, to the
-// packet Records reads: the loose Guided stop keeps `sectionReviews` and `sectionNotes`.
+// The loose Guided stop keeps `sectionReviews` and `sectionNotes` through to the packet Records
+// reads.
 test("through the real publisher: a mixed unit's section reviews and section notes reach Records' read", async () => {
   const { out } = build({
     groups: [linked],
@@ -1914,8 +1883,8 @@ test("through the real publisher: a mixed unit's section reviews and section not
   expect(guided["suggestion"]).toEqual(settled.guided.suggestion);
 });
 
-// Reason: the stored decision is read back through a strict schema before anything is published; a
-// Guided field the schema lacks fails every read of a decision that holds it (round 30's review, B2).
+// The stored decision is read back through a strict schema before anything is published; a Guided
+// field the schema lacks fails every read of a decision that holds it.
 test("a stored decision whose Guided stops carry section reviews and notes reads back through settledOf equal, and one without them still reads", async () => {
   const { out } = build({
     groups: [linked],
@@ -1928,7 +1897,7 @@ test("a stored decision whose Guided stops carry section reviews and notes reads
   );
   expect(guided.some((g) => g.sectionReviews !== undefined)).toBe(true);
   expect(guided.some((g) => g.sectionNotes !== undefined)).toBe(true);
-  // The same batches as a decision stored before round 32.
+  // The same batches as a decision stored before section reviews and notes existed.
   const old = plain(out.batches).map((batch) => ({
     ...batch,
     units: batch.units.map((unit) => {
@@ -1968,8 +1937,8 @@ test("a stored decision whose Guided stops carry section reviews and notes reads
   }
 });
 
-// Reason: the rulings. Briefed is code's, from a section's own impact entry or lean reason, never
-// from what is said of several sections together; code's own removal text is Facts', not Briefed's.
+// Briefed is code's, from a section's own impact entry or lean reason, never from what is said of
+// several sections together; code's own removal text is Facts', not Briefed's.
 test("Briefed from a section's own impact entries and unshared lean reason only", () => {
   const lean = (reason: string) => ({
     lane: "human-suggested" as const,
@@ -2015,7 +1984,7 @@ test("Briefed from a section's own impact entries and unshared lean reason only"
       "Called from two places",
     );
   expect(briefed(sectionOf("bun.lock", null).key)).toBeNull();
-  // Round 27: a section never read says why in code's one line, by its cause.
+  // A section never read says why in code's one line, by its cause.
   expect(briefed(sectionOf("assets/logo.png", null).key)).toBe(
     "This section has no text to read, so no reading describes it.",
   );
@@ -2026,9 +1995,8 @@ test("Briefed from a section's own impact entries and unshared lean reason only"
   expect(briefedOf(entry, new Set(["Only the test helper goes."]))).toBeNull();
 });
 
-// Reason: the regression must not return unseen. From the settler, through the real publisher, to
-// the packet Records reads: every unit has Guided, and a section has Facts only exactly when it has
-// nothing else.
+// Every unit has Guided, and a section has Facts only exactly when it has nothing else, through the
+// real publisher to the packet Records reads.
 test("through the real publisher: every unit has Guided, and a section is Facts only exactly when it has no Briefed", async () => {
   const collected = guidedCollected();
   const held = collected.get(count.key)!;
@@ -2086,8 +2054,8 @@ test("through the real publisher: every unit has Guided, and a section is Facts 
   expect(parse.content.guided!.suggestion).toMatchObject({
     verdict: "request-changes",
   });
-  // Facts only exactly when nothing else: here count alone has an impact entry of its own, and
-  // (round 27) a section never read has code's line for why.
+  // Facts only exactly when nothing else: here count alone has an impact entry of its own, and a
+  // section never read has code's line for why.
   for (const section of sections) {
     const own = section.key === count.key;
     const unread = plan.unread.some(
@@ -2102,9 +2070,7 @@ test("through the real publisher: every unit has Guided, and a section is Facts 
   );
 });
 
-// ---------------------------------------------------------------------------------------------
-// Round 30: a row with no proof recorded says Missing, and keeps the agent's reading
-// ---------------------------------------------------------------------------------------------
+// A row with no proof recorded says Missing, and keeps the agent's reading.
 
 const MISSING =
   "No test run or other proof is recorded for this condition, so it can't be shown met.";
@@ -2182,9 +2148,9 @@ const parseRows = (
   };
 };
 
-// Reason: the ruling (11.16, the vocabulary's Missing). A file the Lane review was listed no proof
-// record for cannot have a row met; its no-evidence rows say so in code's sentence, never that no
-// evidence was found, and nothing is "judged for the whole file".
+// A file the Lane review was listed no proof record for cannot have a row met; its no-evidence rows
+// say so in code's sentence, never that no evidence was found, and nothing is "judged for the whole
+// file".
 test("a no-evidence row whose file was listed no proof record is Missing, in the exact sentence", () => {
   const { rows } = parseRows(proofCollected(0));
   const [d1, d2] = rows;
@@ -2199,9 +2165,9 @@ test("a no-evidence row whose file was listed no proof record is Missing, in the
   expect("reading" in d2!).toBe(false);
 });
 
-// Reason: the ruling keeps today's words wherever the file had proof records, and for a judgement
-// built without the reading's index.
-test("a no-evidence row whose file was listed proof records keeps today's words and no proof state", () => {
+// The standard words stay wherever the file had proof records, and for a judgement built without
+// the reading's index.
+test("a no-evidence row whose file was listed proof records keeps the standard words and no proof state", () => {
   for (const fileProofs of [1, undefined]) {
     const { rows } = parseRows(proofCollected(fileProofs));
     const [d1, d2] = rows;
@@ -2215,8 +2181,8 @@ test("a no-evidence row whose file was listed proof records keeps today's words 
   }
 });
 
-// Reason: the ruling. A met code refused keeps the agent's reading under Missing, as plain words
-// with its cites in evidence's local-ID form, never as a status.
+// A met code refused keeps the agent's reading under Missing, as plain words with its cites in
+// evidence's local-ID form, never as a status.
 test("a repaired met keeps its reading text and cites under Missing", () => {
   const { rows } = parseRows(proofCollected(0));
   const d1 = rows[0]!;
@@ -2229,8 +2195,8 @@ test("a repaired met keeps its reading text and cites under Missing", () => {
   expect(d1.reading!.cites).toEqual(d1.evidence);
 });
 
-// Reason: 10.86. Not met keeps its status and words; its reading is carried for the desk to show
-// under `does`, and it is never Missing.
+// Not met keeps its status and words; its reading is carried for the desk to show under `does`, and
+// it is never Missing.
 test("a not-met row is unchanged, with its reading carried and no proof state", () => {
   const { rows } = parseRows(proofCollected(0));
   const d3 = rows[2]!;
@@ -2245,8 +2211,8 @@ test("a not-met row is unchanged, with its reading carried and no proof state", 
   });
 });
 
-// Reason: the desk's bounds bind: plain text of at most 300 characters with no cite token or local
-// ID inline, and at most 8 cites in evidence's form.
+// The desk's bounds: plain text of at most 300 characters with no cite token or local ID inline,
+// and at most 8 cites in evidence's form.
 test("a row's reading is plain, at most 300 characters, and has at most 8 cites", () => {
   const long = `The code reads as meeting this: ${"helper splits each line on commas (0n4-5, f3) and p2 01ARZ3NDEKTSV4RRFFQ69G5FAV src/parse.ts:new:4-4 ".repeat(8)}`;
   // Twelve proof records the reading may cite, and a line cite on every hunk with new lines.
@@ -2289,8 +2255,7 @@ test("a row's reading is plain, at most 300 characters, and has at most 8 cites"
   expect(d1.reading!.cites).toEqual(d1.evidence);
 });
 
-// Reason: another lane reads these fields. From the settler, through the real publisher, to the
-// packet Records reads: the loose row keeps `proofState` and `reading`.
+// The loose row keeps `proofState` and `reading` through to the packet Records reads.
 test("through the real publisher: a Missing row's proof state and reading reach Records' read", async () => {
   const { out } = build({
     groups: [linked],
@@ -2345,9 +2310,7 @@ test("through the real publisher: a Missing row's proof state and reading reach 
   });
 });
 
-// ---------------------------------------------------------------------------------------------
-// Round 45's review: Missing on an unanswered row, and readings kept apart from the status
-// ---------------------------------------------------------------------------------------------
+// Missing on an unanswered row, and readings kept apart from the status.
 
 /** One unit of src/parse.ts whose helper and count sections were given these rows and counts. */
 const twoSections = (
@@ -2400,8 +2363,8 @@ const twoSections = (
 const UNANSWERED_MISSING =
   "No reading of this file established this condition's outcome, and no test run or other proof is recorded for it.";
 
-// Reason: the ruling is that a row on a file with no proof record shows Missing, answered or not;
-// a row no section answered says both, in one sentence, and keeps its status.
+// A row on a file with no proof record shows Missing, answered or not; a row no section answered
+// says both, in one sentence, and keeps its status.
 test("a 0-proof file with an unanswered row gets Missing, and says no reading established it", () => {
   const d1: Rows = [
     { row: "D1", status: "no-evidence", cites: [], reading: "" },
@@ -2416,9 +2379,9 @@ test("a 0-proof file with an unanswered row gets Missing, and says no reading es
   }
 });
 
-// Reason: a file the Lane review was listed proof records for keeps today's words for a row no
-// section answered.
-test("a file with proof records and an unanswered row keeps today's words", () => {
+// A file the Lane review was listed proof records for keeps the standard words for a row no section
+// answered.
+test("a file with proof records and an unanswered row keeps the standard words", () => {
   const d1: Rows = [
     { row: "D1", status: "no-evidence", cites: [], reading: "" },
   ];
@@ -2432,8 +2395,8 @@ test("a file with proof records and an unanswered row keeps today's words", () =
   }
 });
 
-// Reason: a refused met's reading is the agent's, kept apart from the status: another section that
-// answered the row with no evidence, or not at all, never drops it.
+// A refused met's reading is the agent's, kept apart from the status: another section that answered
+// the row with no evidence, or not at all, never drops it.
 test("two sections, one with a met-refused reading and one with no evidence or no answer: the reading survives", () => {
   const refused: Rows = [
     {
@@ -2458,8 +2421,8 @@ test("two sections, one with a met-refused reading and one with no evidence or n
   }
 });
 
-// Reason: the status is the worst a section gave, but each section's reading stays: a met and a
-// not-met reading of one file's row are both kept, in section order, within the desk's bounds.
+// The status is the worst a section gave, but each section's reading stays: a met and a not-met
+// reading of one file's row are both kept, in section order, within the desk's bounds.
 test("two sections read apart, met and not-met: both readings are kept within bounds", () => {
   const met: Rows = [
     {
@@ -2479,7 +2442,7 @@ test("two sections read apart, met and not-met: both readings are kept within bo
   ];
   const { rows } = parseRows(twoSections(met, notMet, { helper: 2, count: 2 }));
   const d1 = rows[0]!;
-  // The status reduction is today's: the worst, with its evidence from the not-met section alone.
+  // The status is the worst, with its evidence from the not-met section alone.
   expect(d1.status).toBe("not-met");
   expect(d1.evidence).toEqual([lineAt("src/parse.ts", 11), "p2"]);
   expect("proofState" in d1).toBe(false);
@@ -2491,8 +2454,8 @@ test("two sections read apart, met and not-met: both readings are kept within bo
   expect(d1.reading!.cites.length).toBeLessThanOrEqual(8);
 });
 
-// Reason: the stored decision is read back through a strict schema before anything is published; a
-// row field the schema lacks fails every read of a decision that holds it (round 30's review, B2).
+// The stored decision is read back through a strict schema before anything is published; a row
+// field the schema lacks fails every read of a decision that holds it.
 test("a stored decision whose rows carry a proof state and a reading reads back through settledOf equal, and one without them still reads", async () => {
   const { out } = build({
     groups: [linked],
@@ -2547,9 +2510,7 @@ test("a stored decision whose rows carry a proof state and a reading reads back 
   }
 });
 
-// ---------------------------------------------------------------------------------------------
-// Same-batch references by code (NEU-148 round 27b, `design/readers-briefing-rubric.md` 3.5)
-// ---------------------------------------------------------------------------------------------
+// Same-batch references, by code.
 
 /** count's group saw a caller of count on helper's changed line; helper is another unit. */
 const callerOnHelper = (confirmed: boolean) =>
@@ -2577,8 +2538,8 @@ const callerOnHelper = (confirmed: boolean) =>
     },
   ] as unknown as ReadonlyArray<GroupEvidence>;
 
-// Reason: the old pipeline's same-batch markers are back, by code: a confirmed caller row whose call
-// site lies in another unit's owned head-side lines writes both references, in the design's shape.
+// A confirmed caller row whose call site lies in another unit's owned head-side lines writes both
+// references, in the design's shape.
 test("same-batch references: a confirmed caller row into another unit's owned lines writes both, in the design's shape", () => {
   const { count, helper, hunks, HEAD, MAP_GROUP } = briefingFixture;
   const out = briefingFixture.settle(undefined, briefingFixture.collected(), {
@@ -2679,9 +2640,9 @@ test("same-batch references: a confirmed caller row into another unit's owned li
   ).toEqual(helper.owned.map((r) => r.hunkId));
 });
 
-// Reason: records refuses a batch whose `rangeHunks` are not one hunk ID per range (check
-// `range-hunks`), and one ID may never name ranges in two files: such a section gives none and keeps
-// today's resolve rule, never refusing its batch.
+// The publisher refuses a batch whose `rangeHunks` are not one hunk ID per range (check
+// `range-hunks`), and one ID may never name ranges in two files: such a section gives none and
+// keeps the default resolve rule, never refusing its batch.
 test("range hunks: one per owned range when each is a hunk ID in one file, else none", () => {
   const { helper, hunks } = briefingFixture;
   const ranges = ownedRangesOf(helper, hunks);
@@ -2707,7 +2668,7 @@ test("range hunks: one per owned range when each is a hunk ID in one file, else 
   expect(rangeHunksFor(helper, ranges.slice(0, 1))).toBeUndefined();
 });
 
-// Reason: a match by name only is context, never a link between units (`EvidenceRow.confirmed`).
+// A match by name only is context, never a link between units (`EvidenceRow.confirmed`).
 test("same-batch references: an unconfirmed row writes none, and no head writes none", () => {
   const { HEAD, MAP_GROUP } = briefingFixture;
   const of = (out: ReturnType<typeof briefingFixture.settle>) =>
@@ -2729,7 +2690,7 @@ test("same-batch references: an unconfirmed row writes none, and no head writes 
   ).toBeUndefined();
 });
 
-// Reason: a call within one unit is the unit's own business; a pair is linked only across units.
+// A call within one unit is the unit's own business; a pair is linked only across units.
 test("same-batch references: a row whose call site is in the same unit writes none", () => {
   const { count, helper, hunks, HEAD } = briefingFixture;
   const sectionOf = (s: typeof count) => ({
@@ -2812,9 +2773,9 @@ const rowOf = (
     },
   ] as unknown as ReadonlyArray<GroupEvidence>;
 
-// Reason: Neuve round 51 and the 27b review. A `caller` row's line is the calling function's
-// declaration, not where it calls, so it may never say "This line calls"; a `reference` row's line
-// hands the name over, and says so.
+// A row whose `shows` is `caller` gives the calling function's declaration as its line, not where
+// it calls, so it never says "This line calls"; a row whose `shows` is `reference` gives the line
+// that hands the name over, and says so.
 test("same-batch references: a caller-declaration row writes none; a reference row writes both, as a reference", () => {
   const { count, helper, HEAD, MAP_GROUP } = briefingFixture;
   const line = helper.owned.find((r) => r.side === "new")!.startLine;
@@ -2835,8 +2796,8 @@ test("same-batch references: a caller-declaration row writes none; a reference r
   expect(referenced.some((r) => r.why.includes("calls"))).toBe(false);
 });
 
-// Reason: Neuve round 51. A section that owns only removed lines has them at the merge base, never
-// at the head: its source says so, and with no base given no such source is written.
+// A section that owns only removed lines has them at the merge base, never at the head: its source
+// says so, and with no base given no such source is written.
 test("same-batch references: a deletion-only callee's lines are sourced at the merge base, never as head; a deletion-only caller writes none", () => {
   const { drop, count, helper, hunks, HEAD, BASE, MAP_GROUP } = briefingFixture;
   const helperLine = helper.owned.find((r) => r.side === "new")!.startLine;
@@ -2900,9 +2861,8 @@ test("same-batch references: a deletion-only callee's lines are sourced at the m
   ).toBeUndefined();
 });
 
-// Reason: the desk's final pictures. Every checkout row read "Source line 69" though two described
-// lines 78-88: a Guided row's line cite names the lines it read, in records' grammar, clipped into one
-// owned row of the hunk on its batch-wide side, and the bare hunk only where no line range applies.
+// A Guided row's line cite names the lines it read, in records' grammar, clipped into one owned row
+// of the hunk on its batch-wide side, and the bare hunk only where no line range applies.
 test("Guided row evidence cites the lines it read: a span inside one row, a clip, an outside range as the bare hunk, and a split hunk", () => {
   const h = "h0123456789abcde";
   const hunk = {
@@ -2959,9 +2919,9 @@ test("Guided row evidence cites the lines it read: a span inside one row, a clip
   expect(rowEvidence(many, hunks, new Set(many), held)).toHaveLength(8);
 });
 
-// Reason: the re-read of c66a346f. A unit's Guided row must never open another unit's lines: a cite
-// narrows into the unit's own rows of a hunk on the hunk's side over every holder; a hunk it holds no
-// row of, or none on that side, gives nothing (Records' bare hunk would open every holder's lines).
+// A unit's Guided row never opens another unit's lines: a cite narrows into the unit's own rows of
+// a hunk on the hunk's side over every holder; a hunk it holds no row of, or none on that side,
+// gives nothing (Records' bare hunk would open every holder's lines).
 test("Guided row evidence narrows only into the unit's own rows: another unit's hunk or side gives nothing", () => {
   const h = "h0123456789abcde";
   const g = "hfedcba987654321";
@@ -3026,7 +2986,7 @@ test("Guided row evidence narrows only into the unit's own rows: another unit's 
     ],
   ]);
   const cites = ["src/a.ts:new:11-12", "src/a.ts:new:41-41"];
-  // The reviewer's case: U cites new 11-12 and 41, which are V's; U gets nothing from h or g.
+  // U cites new 11-12 and 41, which are V's; U gets nothing from h or g.
   expect(rowEvidence(cites, hunks, new Set(["p1"]), held, ["foo"])).toEqual([]);
   // Its removed lines are on h's other side for the batch: nothing either. A proof stays.
   expect(
@@ -3063,8 +3023,8 @@ test("Guided row evidence narrows only into the unit's own rows: another unit's 
   ).toEqual([g]);
 });
 
-// Reason: the desk's final recapture. A Guided row's words come from the Frame's done-when rows,
-// which carry section and decision codes ("(S13.1)", "(S3.4, decision 0016)"); the owner sees none.
+// A Guided row's words come from the Frame's done-when rows, which carry section and decision codes
+// ("(S13.1)", "(S3.4, decision 0016)"); the owner sees none.
 test("Guided row text, its words and its reading carry no section or decision code; other parentheses stay", () => {
   expect(withoutCodes("Shared checkouts are probed once (S13.1).")).toBe(
     "Shared checkouts are probed once.",
@@ -3094,8 +3054,8 @@ test("Guided row text, its words and its reading carry no section or decision co
   expect(withoutCodes("Retries stop at two (S2.1; record 12).")).toBe(
     "Retries stop at two.",
   );
-  // A fresh cold review: square brackets carry the same codes ("… caller. [S13.1]"), by the same
-  // rules; a `[phrase](id)` link and any other bracket stay.
+  // Square brackets carry the same codes ("... caller. [S13.1]"), by the same rules; a
+  // `[phrase](id)` link and any other bracket stay.
   expect(withoutCodes("It reads the caller. [S13.1]")).toBe(
     "It reads the caller.",
   );
