@@ -3,7 +3,7 @@ import type { ReviewDeskData } from "@workspace/ui/neuve/types"
 /**
  * The lines a dock comment is about: the attached marker's, when the desk
  * data gives them (only for lines the unit owns). Otherwise none, and the
- * comment is on the whole unit (decision 10.102).
+ * comment is on the whole unit.
  */
 export function markerLines(
   data: ReviewDeskData | undefined,

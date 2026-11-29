@@ -1,7 +1,6 @@
 /**
- * The unlinked line (round-4.md, "Scope is always gathered", step 3) shows
- * for a gathered scope the harness reports as unlinked, and for no other
- * basis, even when the flag is set (review N1, desk-unlinked-1).
+ * The unlinked line shows for a gathered scope the harness reports as
+ * unlinked, and for no other basis, even when the flag is set.
  */
 import { describe, expect, test } from "bun:test"
 

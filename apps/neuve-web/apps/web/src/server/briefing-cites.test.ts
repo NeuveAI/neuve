@@ -1,10 +1,10 @@
-// Why: the readers lane now writes each section's Briefed, and the unit's lead, as sentences whose
+// Why: the readers lane writes each section's Briefed, and the unit's lead, as sentences whose
 // phrases link the hunk where a claim can be seen, and leaves the marker to the desk: a phrase over
 // lines that carry an unmet checkpoint, a conflict or a same-batch reference must be followed by that
 // pin's chip, or the reader never sees that the claim rests on a missing proof or another unit's
 // change. Only the projection can tell, because only it holds both the citation's lines and the
 // margin's anchors. These run a packet built as a redesigned one is through `deskData`, with the
-// citations resolved as Records resolves them from its commit 6c10cb3b (a hunk of a section that
+// citations resolved as Records resolves them (a hunk of a section that
 // holds one hunk to that section's lines; a hunk of a section with several stays `not-published`),
 // and pin: the unit's own Briefed leads and is never said again as a row; each phrase gets the chip
 // of the first pin over its lines (by line, a tie by kind), never a proven checkpoint's and none
@@ -108,7 +108,7 @@ const sectionOf = (
 })
 
 /**
- * The batch's cited IDs as Records at 6c10cb3b resolves them (`resolverFor`'s `ownResolution`): a
+ * The batch's cited IDs as Records resolves them (`resolverFor`'s `ownResolution`): a
  * hunk every citing section cites alone resolves to that section's file and owned ranges; a hunk of
  * a section whose Facts cite several stays `not-published`, with its reason.
  */
@@ -149,7 +149,7 @@ const citations = () => {
   }
 }
 
-/** A checkpoint as Records reads it, anchored on owned lines (11.17). */
+/** A checkpoint as Records reads it, anchored on owned lines. */
 const checkpoint = (
   number: number,
   proof: string,
@@ -229,7 +229,7 @@ const unit = (
     sections: sections.map((section) =>
       sectionOf(section, options.content?.[section.key])
     ),
-    // Code's same-batch reference on locate's lines (readers' 3.5).
+    // Code's same-batch reference on locate's lines.
     references: [
       reference(SAME_BATCH, "same-batch", 33),
       ...(options.references ?? []),
@@ -498,7 +498,7 @@ describe("the unit lead and its cited phrases", () => {
 
   test("a hunk split between sections: a pin over any of its ranges on its side chips, and it lands on its first", () => {
     // Records resolves a hunk every citing section cites alone to all of those sections' lines
-    // (`ownResolution` at 6c10cb3b): here checkout's 50-54, then a second range.
+    // (`ownResolution`): here checkout's 50-54, then a second range.
     const split = (
       second: { side: string; startLine: number; endLine: number },
       conflict?: ReturnType<typeof reference>
@@ -866,7 +866,7 @@ describe("no link markup", () => {
   test("a [ that opens no complete link reads without the bracket, in the lead, a row and Explained", () => {
     const desk = deskOf(
       unit({
-        // The readers' cut, as the second release showed it.
+        // The readers' cut.
         briefed: `Checkout [keeps its old retry](${H.C}). The same-key requirements are [delegated…`,
         content: {
           // A stray [ before a complete link: the link is its own last [ on.

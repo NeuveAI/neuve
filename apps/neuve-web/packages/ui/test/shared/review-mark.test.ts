@@ -54,7 +54,7 @@ describe("reviewActorShort", () => {
   })
 })
 
-// Why (12.35): the overview must say when a review is carried, including compact accessible text.
+// The overview must say when a review is carried, including compact accessible text.
 test("a carried review mark is visibly attributed instead of looking fresh", () => {
   const html = renderToStaticMarkup(
     createElement(ReviewMark, {

@@ -1623,7 +1623,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
     }
   }
 
-  /* ── NEUVE FORK: overlay annotation layer ─────────────── */
+  // NEUVE FORK: overlay annotation layer.
 
   // Container-managed hosts (framework bindings) supply their own slotted
   // pin/body content; the layer itself is the same either way.

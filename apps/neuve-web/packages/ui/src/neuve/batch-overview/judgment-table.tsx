@@ -63,7 +63,7 @@ function clippedCells(row: HTMLElement) {
 /**
  * A fixed-width cell: icon and text on one line, ellipsis when it doesn't
  * fit. Only a clipped cell shows its full text in a tooltip, on real hover
- * or when its row has keyboard focus (review F10). The full text is always
+ * or when its row has keyboard focus. The full text is always
  * in the DOM, so assistive tech reads it whole.
  */
 function StatCell({

@@ -1,5 +1,5 @@
 /**
- * Bold in the batch digest (10.140): only `**…**` pairs are read, and
+ * Bold in the batch digest: only `**…**` pairs are read, and
  * anything that is not a clean pair stays as its plain characters, since the
  * text is the harness's and is never parsed as HTML.
  */

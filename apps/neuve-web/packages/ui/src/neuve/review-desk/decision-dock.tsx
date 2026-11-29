@@ -95,8 +95,8 @@ const SHORTCUT = "⌘↵"
 
 /**
  * A human-suggested or agentic unit with no agent disposition in this run,
- * whether or not an agent commented (13.23). NEU-148's lane review uses the
- * same words for a unit it can't reach.
+ * whether or not an agent commented. The lane review uses the same words
+ * for a unit it can't reach.
  */
 export const NO_AGENT_DECISION = "No agent decision in this run"
 
@@ -128,17 +128,17 @@ function DockMotion({
   )
 }
 
-/* ── Focus across dock states ──────────────────────────────
- * Each dock state replaces the last, so the control that changed it is
- * gone. A press on a dock step asks the state it leads to (its
- * data-dock-step: composing, decided or rest) to take focus when that
+/*
+ * Focus across dock states. Each dock state replaces the last, so the control
+ * that changed it is gone. A press on a dock step asks the state it leads to
+ * (its data-dock-step: composing, decided or rest) to take focus when that
  * state mounts on this unit: the composer's text, the rest dock's matching
- * button (the one that opened the composer or decided, data-dock-opener),
- * or the decided dock's way on. A decision waits for the server however
- * long it takes. The request ends when its state takes it, when a decision
- * ends without reaching it (an error or an early return), on a unit
- * switch, and when focus moves outside the dock (useDockGuards), so it
- * never pulls focus from elsewhere. The ring shows for the keyboard only.
+ * button (the one that opened the composer or decided, data-dock-opener), or
+ * the decided dock's way on. A decision waits for the server however long it
+ * takes. The request ends when its state takes it, when a decision ends without
+ * reaching it (an error or an early return), on a unit switch, and when focus
+ * moves outside the dock (useDockGuards), so it never pulls focus from
+ * elsewhere. The ring shows for the keyboard only.
  */
 
 /** The dock state a step leads to (its data-dock-step value). */
@@ -157,8 +157,7 @@ const dockFocusAtom = atom<{
  * first await, and an opener changes the dock state. A hand-off that is
  * still waiting once the event is done, with nothing pending and the dock
  * not at `to`, belonged to a step that did nothing (a request with nothing
- * to send, a blank suggestion), so no later state may take focus for it
- * (review F3, F5, F6).
+ * to send, a blank suggestion), so no later state may take focus for it.
  */
 function handOff(
   store: ReturnType<typeof useStore>,
@@ -303,7 +302,7 @@ function coversText(unit: ReviewDeskData["unit"]) {
 }
 
 /**
- * The dock's one shadow treatment (round 7), on every dock state, rest,
+ * The dock's one shadow treatment, on every dock state, rest,
  * composer and decided: a drop-shadow filter, which follows whatever shape
  * the dock takes (the delivery glyph's extension included).
  */
@@ -313,7 +312,7 @@ const DOCK_SHADOW =
 /**
  * The dock bar, dark in both themes: an inverse surface. Its body is drawn
  * by DockBody under its parts, and its shadow is DOCK_SHADOW, so the
- * review-delivery glyph's extension (round 7, delivery-dock-dial.tsx) can
+ * review-delivery glyph's extension (delivery-dock-dial.tsx) can
  * slide out from under the body with the shadow following both. The filter
  * makes the bar a stacking context for them.
  */
@@ -366,7 +365,7 @@ function DockScope({ unit }: { unit: ReviewDeskData["unit"] }) {
 
 /**
  * The review-delivery glyph a rest dock shows at its left while the title's
- * has scrolled away (round 7): the desk passes it. It adds no decision.
+ * has scrolled away: the desk passes it. It adds no decision.
  */
 type DeliveryGlyph = { deliveryGlyph?: React.ReactNode }
 
@@ -570,7 +569,7 @@ function DockComposer({
   const cancel = useSetAtom(resetDockAtom)
   const send = useSetAtom(sendChangesAtom)
   // A request with nothing to send can't be sent, so its click hands focus
-  // nowhere either (review F5).
+  // nowhere either.
   const sendable = useAtomValue(requestSendableAtom)
   const origin = useAtomValue(dockOriginAtom)
   const attached = attachment ? markers[attachment] : undefined
@@ -702,10 +701,9 @@ function DockComposer({
  * Rest for units outside the human-required lane (Lanes.dc.html). When an
  * agent recorded a review, that review is said once, in the briefing's
  * review card; the dock says what the decision covers ("Covers 1 hunk"),
- * as the human dock does (Option A, round 4.2; review F8 for the agentic
- * lane). Without an agent decision the dock says so (13.23).
+ * as the human dock does. Without an agent decision the dock says so.
  *
- * Actions follow the lane (13.25):
+ * Actions follow the lane:
  *
  *   human-suggested   Request changes · [Approve | Agree], at any time
  *   agentic           Comment · Request changes (approvals are the agent's)
@@ -777,7 +775,7 @@ function DockCheckResult({
   )
 }
 
-/** Rest for human-suggested and agentic units (13.25). */
+/** Rest for human-suggested and agentic units. */
 function DockLaneDecision({
   unit,
   deliveryGlyph,
@@ -939,7 +937,7 @@ function DockLaneComposer({ unit }: { unit: ReviewDeskData["unit"] }) {
           variant="ink"
           size="dock"
           className="h-[34px]"
-          // A request needs words saying what to change (10.69).
+          // A request needs words saying what to change.
           disabled={changes && !sendable}
           data-dock-step="decided"
           onClick={changes ? sendChanges : sendComment}
@@ -969,7 +967,7 @@ const DECIDED: Record<
     icon: CheckIcon,
     tone: DOCK_TONE.approved,
   },
-  // Agree records an approval (user decision D1, round 3.1).
+  // Agree records an approval.
   agreed: {
     text: "You approved this unit",
     icon: CheckIcon,
@@ -988,8 +986,8 @@ const DECIDED: Record<
 }
 
 /**
- * At Guided the decided state says where the decision started (round-4.md
- * "States"); the reader is the actor either way.
+ * At Guided the decided state says where the decision started; the reader
+ * is the actor either way.
  */
 const ORIGIN_TEXT: Record<
   DockOrigin,
@@ -1153,7 +1151,7 @@ function useDockGuards(unitId: string) {
 /**
  * Publishes the dock's height to the desk's scroll container as
  * `--nv-dock-h`, so the container's scroll padding keeps landings, keyboard
- * focus and selections clear of the dock (round 3, item 11). A ref callback
+ * focus and selections clear of the dock. A ref callback
  * owns the ResizeObserver, so no effect is needed.
  */
 function measureDock(node: HTMLDivElement | null) {
@@ -1176,7 +1174,7 @@ const DOCK_TRANSITION = regionTransition("desk-dock", 3)
 /**
  * Sticky decision dock at the bottom of the unit. It is the only place a
  * disposition is made, always per unit (never per lane), and it states its
- * scope: this unit's hunks, never the read-only neighbor. Per lane (13.25):
+ * scope: this unit's hunks, never the read-only neighbor. Per lane:
  * suggested units take Request changes and Approve (Agree when the agent
  * approved); agentic units take Request changes or a Comment; static units
  * show their check result only.
@@ -1198,7 +1196,7 @@ export function DecisionDock({
   /** Where "Back to batch" goes: this unit's batch. */
   backTo?: NeuveDestination
   /**
-   * Review delivery's glyph and dial (round 7): every rest dock shows it at
+   * Review delivery's glyph and dial: every rest dock shows it at
    * its left while the title's glyph is out of view, on every lane and at
    * every stop. The lane still decides the dock's actions.
    */

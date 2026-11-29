@@ -70,7 +70,7 @@ export const lineageOpenAtom = atom<string | null>("renewed")
 /**
  * A recorded verdict as the review mark at 16px with its words ("You
  * approved", "R1 requested changes"): the same mark as the rail and the
- * review card (changes/round-4.md § Review identity). It renders without
+ * review card. It renders without
  * provenance, so nothing in it takes focus inside the row's button or
  * summary, and its avatar stays decorative beside the visible name.
  *
@@ -476,8 +476,8 @@ function authorDetail(author: LineageAuthor) {
 /**
  * The unit's verdict, from its current disposition, not from result prose:
  * "You approved", "R1 approved", "maya requested changes". It shows the
- * recorded decision, whatever the unit's lane is now; Agree is an approval
- * (user decision D1). With no current disposition the recorded status
+ * recorded decision, whatever the unit's lane is now; Agree is an approval.
+ * With no current disposition the recorded status
  * (pending, passed) shows as muted words.
  */
 function RegisteredResult({

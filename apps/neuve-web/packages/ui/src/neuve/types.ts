@@ -8,7 +8,7 @@ import type { ReviewVerdict } from "@workspace/ui/neuve/shared/review-mark"
  * a review unit groups hunks, a contextual marker is a retrieved fragment
  * attributed to one hunk line, a read-only neighbor supplies context without
  * receiving the unit's disposition, and a review lane is a responsibility
- * category. These are presentation shapes only — no backend contract yet.
+ * category. These are presentation shapes, not a backend contract.
  */
 
 import type { ReviewCommentRecord } from "./review-comments/record"
@@ -46,21 +46,21 @@ export type MarkerTone =
   | "checkpoint"
 
 /**
- * A checkpoint's proof state (10.110), set by Records' code in this order
- * (11.16, 11.19): missing, no record serves it; out of date, a record it
- * rests on is no longer current (11.10); conflicting, its records disagree;
- * proven, two or more current kinds that agree, every applicable kind
- * recorded, a test run among them where one can check it (11.20); thin,
- * anything else. Missing, out of date and conflicting are unmet.
+ * A checkpoint's proof state, set by Records' code in this order: missing,
+ * no record serves it; out of date, a record it rests on is no longer
+ * current; conflicting, its records disagree; proven, two or more current
+ * kinds that agree, every applicable kind recorded, a test run among them
+ * where one can check it; thin, anything else. Missing, out of date and
+ * conflicting are unmet.
  */
 export type CheckpointProof =
   "proven" | "thin" | "missing" | "out-of-date" | "conflicting"
 
 /**
- * What a change must satisfy (10.110): a requirement from its ticket or
- * plan, or what needs proving, with its proof state. It rides a contextual
- * marker of kind `checkpoint`, anchored on the owned lines that meet it, or
- * on no line when it is anchored to its unit as a whole (11.17).
+ * What a change must satisfy: a requirement from its ticket or plan, or
+ * what needs proving, with its proof state. It rides a contextual marker of
+ * kind `checkpoint`, anchored on the owned lines that meet it, or on no line
+ * when it is anchored to its unit as a whole.
  */
 export interface Checkpoint {
   /** Its place among the unit's checkpoints, from 1. */
@@ -77,7 +77,7 @@ export interface Checkpoint {
  *
  * - `retrieved`: semantic context retrieved and attributed to a hunk line
  *   (the vocabulary.md meaning of a contextual marker).
- * - `review comment`: PROPOSAL (not yet in vocabulary.md) — a human inline
+ * - `review comment`: a proposed term, not in vocabulary.md. A human inline
  *   review comment recorded on a hunk line and carried into the unit's
  *   markers so later cycles see it. It stays traceable to its comment record
  *   and the revision it was written against.
@@ -95,8 +95,6 @@ export interface ReviewCommentTrace {
   /** True when the comment was written against an earlier revision and was re-anchored by line text. */
   carriedForward: boolean
 }
-
-/* ── Context card (L2) ───────────────────────────────── */
 
 /** One row of the graph read-by tree (`├`/`└` branches, file on the right). */
 export interface ReadByNode {
@@ -150,8 +148,6 @@ export type MarkerCheckAction =
   | { kind: "file"; label: string; path: string }
   | { kind: "ask"; label: string }
   | { kind: "request-check"; label: string }
-
-/* ── Source sheet (L3) ─────────────────────────────────── */
 
 export type SourceTone = "neutral" | "outline" | "sug" | "req" | "agt"
 
@@ -257,10 +253,9 @@ export interface ContextualMarker {
   /** Present on `review comment` markers. */
   trace?: ReviewCommentTrace
   /**
-   * A review comment's author (review identity, round 4.2): the pin draws
-   * this author's own avatar. Absent means a person whose initials are
-   * `short`. Agent authors arrive only where the data says so (fixtures
-   * today; the backend once comment records carry an author kind).
+   * A review comment's author: the pin draws this author's own avatar.
+   * Absent means a person whose initials are `short`. Agent authors arrive
+   * only where the data says so.
    */
   author?:
     | { kind: "person"; short: string }
@@ -349,7 +344,7 @@ export interface OwnedChangedSource {
 }
 
 /**
- * One of a unit's separate changes in its file (10.109): its title and the
+ * One of a unit's separate changes in its file: its title and the
  * changed lines it owns, a subset of the unit's owned lines.
  */
 export interface DiffSection {
@@ -429,7 +424,7 @@ export interface ReadOnlyNeighbor {
 
 /**
  * The part of the change a briefing phrase describes (foundations/04,
- * "Descriptive text links to what it describes"; round-5.md): cited lines
+ * "Descriptive text links to what it describes"): cited lines
  * of a file, a whole file, a contextual marker, or the unit's recorded
  * review. The generator emits each describing phrase with its target.
  */
@@ -444,7 +439,7 @@ export type BriefingPhraseTarget =
 /**
  * A contextual briefing's text, in order: plain text, phrases that link to
  * the part of the change they describe, and citation chips. A briefing with
- * no phrases is plain text and chips, as before.
+ * no phrases is plain text and chips.
  */
 export type BriefingSegment =
   | { kind: "text"; text: string }
@@ -457,7 +452,7 @@ export type BriefingSegment =
       presentation?: "source-sheet"
     }
 
-/** Explained as the harness writes it (10.60): before, after and up to three terms. */
+/** Explained as the harness writes it: before, after and up to three terms. */
 export interface ExplainedText {
   before: string
   after: string
@@ -471,7 +466,7 @@ export interface ExplainedText {
 }
 
 /**
- * One of a joined unit's separate changes in its briefing (10.109): its
+ * One of a joined unit's separate changes in its briefing: its
  * title and its claim, and its own Facts and Explained where the harness
  * keeps them per change.
  */
@@ -507,7 +502,7 @@ export interface BriefingSection {
  * generated. The mark never approves the unit and it never waits on a person.
  */
 export interface UnitExclusion {
-  /** Records' reason, an open set: "lockfile" and "declared-generated" today. */
+  /** Records' reason, an open set, such as "lockfile" or "declared-generated". */
   reason: string
 }
 
@@ -604,8 +599,8 @@ export interface LaneUnit {
   result: string
   tone?: "req"
   /**
-   * The agent's recorded review on this unit (review identity, round 4.2).
-   * When present, the rail shows the 16px review mark instead of `result`.
+   * The agent's recorded review on this unit. When present, the rail shows the
+   * 16px review mark instead of `result`.
    */
   review?: {
     reviewer: Pick<BranchAgent, "id" | "short" | "name" | "role">
@@ -666,8 +661,6 @@ export type BatchUnit = ResponsibilityPresentation & {
   title: string
 }
 
-/* ── Agents on the branch (registry) ───────────────────── */
-
 /**
  * Working labels, not vocabulary.md terms: "implementer" writes the change,
  * "reviewer" reviews it. Neuve owns roles, scopes and routing; ACP carries
@@ -715,8 +708,6 @@ export interface AgentRegistry {
   connections: Record<string, AgentConnection>
 }
 
-/* ── New commit mid-review (Cycle.dc.html) ─────────────── */
-
 /** Distinguishes a branch-ref observation from an explicit new-commit event. */
 export type NewCommitEvent = {
   commit: string
@@ -729,13 +720,12 @@ export type NewCommitEvent = {
 export type LineageRelation = "renewed" | "corrected" | "regrouped" | "carried"
 
 /**
- * Who recorded a verdict in the lineage, in the shape the review mark draws
- * at 16px with its words: "You approved", "R1 approved" (the review-identity
- * decision, `design/neuve-web/changes/round-4.md` in the Neuve repository).
- * An agent carries its registry identity, so the mark renders without the
- * registry, as `LaneUnit.review` does. A person carries their avatar;
- * `isYou` marks the person viewing, whose words read "You". Both variants
- * are assignable to the mark's `ReviewActor`.
+ * Who recorded a verdict in the lineage, in the shape the review mark draws at
+ * 16px with its words: "You approved", "R1 approved". An agent carries its
+ * registry identity, so the mark renders without the registry, as
+ * `LaneUnit.review` does. A person carries their avatar; `isYou` marks the
+ * person viewing, whose words read "You". Both variants are assignable to the
+ * mark's `ReviewActor`.
  */
 export type LineageReviewActor =
   | {
@@ -799,8 +789,8 @@ export interface CommitLineage {
 }
 
 /**
- * Who recorded a lineage disposition or relation claim (round 3.1), mapped
- * from Records by the BFF. `viewer` marks the person viewing (the local
+ * Who recorded a lineage disposition or relation claim, mapped from
+ * Records by the BFF. `viewer` marks the person viewing (the local
  * reviewer), so only their own decisions read "You".
  *
  * Drawn as a review-mark actor: an agent resolves by `id` in the
@@ -979,8 +969,8 @@ export interface ReviewDeskData {
   markers: Record<string, ContextualMarker>
   files: Array<DiffFile>
   /**
-   * Review delivery layers for the dial (round 4). Fixtures only for now; the
-   * desk shows the dial only when this is present.
+   * Review delivery layers for the dial. The desk shows the dial only when
+   * this is present.
    */
   delivery?: DeliveryPayload
   neighbor?: ReadOnlyNeighbor
@@ -999,7 +989,7 @@ export interface ReviewDeskData {
     decision: "approve" | "request-changes"
   }
   /**
-   * The reader's feedback on this unit (vocabulary: Feedback; 10.100): what
+   * The reader's feedback on this unit (vocabulary: Feedback): what
    * each control answers on and the reader's current answer there. Absent
    * where Records can't take feedback (the `/mock` pages).
    */
@@ -1012,13 +1002,11 @@ export interface ReviewDeskData {
   newer?: { unitId: string } | { batchId?: string }
 }
 
-/* ── Feedback (10.100, M5 FB1–FB5) ─────────────────────── */
-
 export type ReferenceGrade =
   "necessary" | "useful" | "irrelevant" | "misleading"
 export type FindingJudgement = "valid" | "invalid" | "unsure"
 export type YesNo = "yes" | "no"
-/** A note's length, as the reference rubric asks it (10.107). */
+/** A note's length, as the reference rubric asks it. */
 export type NoteLength = "too-short" | "right" | "too-long"
 
 /**
@@ -1041,7 +1029,7 @@ export type FeedbackAnswer =
       /** The other grade of an in-between answer, never the same as `grade`. */
       between?: ReferenceGrade
       /*
-       * The note's rubric (10.107), each row optional: an unanswered row is
+       * The note's rubric, each row optional: an unanswered row is
        * left out and reads blank, never yes. `checkActionable` is asked only
        * when the reference has a "Before you decide" check.
        */
@@ -1119,8 +1107,8 @@ export interface UnitAttribution {
   /** Generated code, collapsed behind "Show generated diff". */
   generatedDiff?: { label: string; file: DiffFile }
   /**
-   * The agent whose review this is (review identity, round 4.2). Carried with
-   * the attribution so the review mark renders without the agents registry.
+   * The agent whose review this is. Carried with the attribution so the
+   * review mark renders without the agents registry.
    * Absent for static automation, which has no agent.
    */
   reviewer?: Pick<BranchAgent, "id" | "short" | "name" | "role">
@@ -1128,15 +1116,13 @@ export interface UnitAttribution {
   person?: Pick<PersonReview, "actor" | "carried">
 }
 
-/* ── Batch overview ─────────────────────────────────────── */
-
 export interface LaneSummary {
   lane: ReviewLane
   name: string
   count: number
   /**
-   * No surface renders it and the server no longer writes it. The generated
-   * fixtures still carry it; it goes when they are regenerated.
+   * Unused: no surface renders it and the server does not write it. Only
+   * the generated fixtures carry it.
    */
   line?: string
 }
@@ -1211,7 +1197,7 @@ export interface ReviewBatch {
   unitCount: number
   /**
    * Units no person has decided yet: human-required ones, and on the Reviews
-   * page human-suggested ones too (10.127).
+   * page human-suggested ones too.
    */
   needYou: number
 }
@@ -1222,7 +1208,7 @@ export type ReviewRunState = "running" | "completed" | "timed-out" | "failed"
 /** A human unit's standing decision on the Reviews page: a person's review, or waiting on one. */
 export type ReviewGateMark = "approved" | "changes-requested" | "waiting"
 
-/** The lanes whose units wait on a person (10.127). */
+/** The lanes whose units wait on a person. */
 export type ReviewHumanLane = Extract<
   ReviewLane,
   "human-required" | "human-suggested"
@@ -1252,7 +1238,7 @@ export interface ReviewSummary {
   lanes: Array<{ lane: ReviewLane; count: number }>
   /** One per human-required or human-suggested unit, in packet order. */
   gate: Array<ReviewGateUnit>
-  /** Whether anyone gave feedback on it (10.127). */
+  /** Whether anyone gave feedback on it. */
   feedback: boolean
   /** Its batches in packet order; `needYou` counts its human units no person has decided. */
   batches: Array<ReviewBatch>
@@ -1304,7 +1290,7 @@ export interface ReviewBatches {
 }
 
 /**
- * One ticket item across a batch's units (10.87): its words, its status
+ * One ticket item across a batch's units: its words, its status
  * over the units that need it, and each unit's own, in the Guided card's
  * words. A unit's status is scoped to that unit ("met for this unit").
  */
@@ -1348,7 +1334,7 @@ export interface BatchOverviewData {
     toCheck?: BriefingSegment[]
     /**
      * What to check, too: each ticket item's status across the batch's
-     * units (10.87), as code writes it from their Guided rows.
+     * units, as code writes it from their Guided rows.
      */
     obligations?: DigestObligation[]
     markers: Record<string, ContextualMarker>
@@ -1395,12 +1381,9 @@ export interface BatchOverviewData {
   newer?: { batchId?: string }
 }
 
-/* ── Page loads (route loader results) ─────────────────── */
-
 /*
- * What a page's loader returns. Today the real routes return the empty
- * shape and the `/mock` routes return fixtures; a BFF loader later returns
- * the same shapes, so the screens never change.
+ * What a page's loader returns. The real routes and the `/mock` routes
+ * return the same shapes, so the screens never depend on the source.
  */
 
 export type BatchOverviewLoad =

@@ -67,8 +67,6 @@ const marker = (key: string): ContextualMarker => {
 const revokeFile = reviewDeskFixture.files[0]!
 const commentMarker = reviewCommentToMarker(reviewCommentFixtures[0]!)
 
-/* ── L0 pins ───────────────────────────────────────────── */
-
 const pinMeta = {
   title: "Review desk/Context margin (L0–L2)",
   component: MarginPin,
@@ -627,8 +625,6 @@ export const CitationChips: PinStory = {
   },
 }
 
-/* ── One line of the margin (L0 → L1 → list → L2) ──────── */
-
 const lineAnchor = (markerKey: string): MarkerAnchor => ({
   markerKey,
   side: "additions",
@@ -829,7 +825,7 @@ export const SingleLine: PinStory = {
 
 /**
  * "Open source" from a card, then "Back to unit": the card waits hidden
- * under the source sheet and is open again on return (F14). A press outside
+ * under the source sheet and is open again on return. A press outside
  * both still dismisses it.
  */
 export const BackToUnitReturnsToCard: PinStory = {
@@ -1055,8 +1051,6 @@ export const Peek: PinStory = {
   ),
 }
 
-/* ── L2 cards ──────────────────────────────────────────── */
-
 /** Conflict: the two sources side by side, "vs". */
 export const CardConflictingIntent: PinStory = {
   render: () => <CardFrame marker={marker("conflict")} />,
@@ -1110,8 +1104,6 @@ export const CardObservedTest: PinStory = {
 export const CardFailed: PinStory = {
   render: () => <CardFrame marker={kind("failed")} />,
 }
-
-/* ── L2 cards: context references from a real review ─── */
 
 const references = contextReferenceFixtures
 
@@ -1179,7 +1171,7 @@ function WithReferenceFeedback({
 }
 
 /**
- * With the owner's feedback on (10.107), the card shows the harness's grade
+ * With the owner's feedback on, the card shows the harness's grade
  * in the words the owner grades with, then "Give feedback" beside "Open
  * source"; the grade and the rubric wait in its layer, so the card stays
  * what the reader reads.
@@ -1310,8 +1302,6 @@ export const CardGraphPathTooltip: PinStory = {
   },
 }
 
-/* ── Comment threads ───────────────────────────────────── */
-
 const sessionsRecord = reviewCommentFixtures[0]!
 
 const threadStory = (thread: ReviewThread | undefined): PinStory => ({
@@ -1392,8 +1382,6 @@ export const ThreadWorkingStepsOpen: PinStory = {
     )
   },
 }
-
-/* ── File + margin together ────────────────────────────── */
 
 /** The revoke file with its margin, at desk width. */
 const fileFrame = () => <FileFrame />

@@ -1,5 +1,5 @@
 /**
- * Bold in the batch digest (10.140): the harness may lead a line with
+ * Bold in the batch digest: the harness may lead a line with
  * `**Label:**`, and the overview shows it bold. Only `**…**` is read; every
  * other Markdown mark stays as written.
  *

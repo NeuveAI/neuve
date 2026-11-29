@@ -2111,7 +2111,7 @@
       var(--diffs-overlay-expanded-ring, var(--diffs-modified-base));
   }
 
-  /* Keyboard access to hunk expansion (upstream buttons were pointer-only). */
+  /* Keyboard access to hunk expansion (upstream's buttons are pointer-only). */
   [data-expand-button]:focus-visible {
     outline: 2px solid var(--diffs-focus-ring, var(--diffs-modified-base));
     outline-offset: -2px;

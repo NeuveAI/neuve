@@ -5,7 +5,7 @@
  * title glyph that opens it: when a `[data-delivery-trigger]` exists and the
  * dial isn't shown, they press the trigger first. The dial never closes on
  * its own (only its trigger or Escape close it), so picking a stop waits for
- * no fold. Plays that go through these helpers survive the switch unedited.
+ * no fold.
  */
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
@@ -40,8 +40,6 @@ export function placedButton(
     return found
   })
 }
-
-/* ── Keyboard focus ────────────────────────────────────── */
 
 /**
  * The focus token (--nv-focus) as the browser resolves it in this theme, at
@@ -128,8 +126,6 @@ export async function expectNoFocusRing(element: HTMLElement) {
   await expect(element.matches(":focus-visible")).toBe(false)
 }
 
-/* ── Review delivery ───────────────────────────────────── */
-
 const DIAL_NAME = "Review delivery"
 
 function dialElement(canvasElement: HTMLElement) {
@@ -196,10 +192,8 @@ export async function closeDial(canvasElement: HTMLElement) {
   await waitFor(() => expect(dialElement(canvasElement)).toBeNull())
 }
 
-/* ── Reading the desk ──────────────────────────────────── */
-
 /**
- * The review is said once in the column (Option A): exactly one innermost
+ * The review is said once in the column: exactly one innermost
  * element of the main column matches `words`.
  */
 export async function saidOnce(canvasElement: HTMLElement, words: RegExp) {
@@ -229,8 +223,6 @@ export function tooltipText(doc: Document) {
     return content!.textContent
   })
 }
-
-/* ── Input ─────────────────────────────────────────────── */
 
 /**
  * A press and release at an element's point, as a hand clicks it: pressed
@@ -265,9 +257,7 @@ export async function tabTo(
   await expect(target).toHaveFocus()
 }
 
-/* ── Layout stability ──────────────────────────────────── */
-
-/** The Layout Instability API's entry (not yet in TypeScript's DOM types). */
+/** The Layout Instability API's entry (missing from TypeScript's DOM types). */
 interface LayoutShift extends PerformanceEntry {
   value: number
   sources: ReadonlyArray<{

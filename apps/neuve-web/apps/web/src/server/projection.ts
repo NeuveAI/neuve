@@ -72,14 +72,14 @@ import type {
 } from "./lane-facts"
 
 /**
- * The BFF's projection (M5 RD4, 1.7): Records' standing packet, as
+ * The BFF's projection: Records' standing packet, as
  * records-core's read model returns it (`readStanding`, either packet
  * shape), mapped onto the screens' existing shapes. It maps names and shapes
  * only. Which packet stands, what a local ID points to, a unit's lane and
  * closure and whose verdict stands all come from the read model; git
  * supplies the file contents. Every item keeps the Records event ID it came
  * from (a marker's key is its reference's event ID, a comment record's ID is
- * its comment's), so later slices attach to it. Where the two packet shapes
+ * its comment's). Where the two packet shapes
  * differ it reads them through `lane-facts.ts` and `deskSections`.
  *
  * Pure: the page loads (desk.server.ts) and the Storybook fixture's
@@ -110,7 +110,7 @@ const citesOf = (checkpoint: Checkpoint): ReadonlyArray<Cite> =>
   )
 
 /**
- * A unit's separate changes (10.109) in one form for both shapes: the
+ * A unit's separate changes in one form for both shapes: the
  * assembled batch's sections for a `packet.published@1` unit, with their own
  * content where it keeps it, or a `unit.recorded@3`'s sections by key. The
  * desk names a section by this ID.
@@ -186,7 +186,7 @@ export type HunkHeaders = Readonly<
   Partial<Record<string, ReadonlyArray<HunkHeader>>>
 >
 
-/** What git holds for a unit's files and its references' cited lines (tracked work only, 10.34). */
+/** What git holds for a unit's files and its references' cited lines (tracked work only). */
 export interface Sources {
   readonly mergeBase: string
   readonly head: string
@@ -227,7 +227,7 @@ export interface HumanWork {
   readonly comments: ReadonlyArray<CommentEvent>
   /** The log's sequence when this was read: the comments' snapshot. */
   readonly sequence: number
-  /** People's standing decisions on earlier versions of the unit on screen (14.12). */
+  /** People's standing decisions on earlier versions of the unit on screen. */
   readonly earlier?: ReadonlyArray<EarlierWork>
   /**
    * A person's fresh decision standing on the unit on screen, as Records
@@ -251,7 +251,7 @@ export interface EarlierWork {
  * People's current dispositions on the batch's units, as records-core's
  * `judge` reads them (closing or held as context). The one rule for whether a
  * person has decided a unit, for the desk and the overview alike: a retracted
- * disposition, or one from an earlier cycle, is not current there (4.13).
+ * disposition, or one from an earlier cycle, is not current there.
  */
 export const humanDispositions = (
   units: ReadonlyArray<Unit>
@@ -393,8 +393,6 @@ export interface PacketContext {
   readonly hunks?: HunkHeaders
 }
 
-/* ── Names ─────────────────────────────────────────────── */
-
 const LANE: Record<Lane, ReviewLane> = {
   "static-automation": "static-automation",
   agentic: "agentic-review",
@@ -481,7 +479,7 @@ const sideOf = (side: string): DiffSide =>
 
 /**
  * A unit's current lane as records-core's judgement reads it (a unit the
- * review never assessed already reads as human-suggested there, 10.100).
+ * review never assessed already reads as human-suggested there).
  * Records gives no lane only for a unit it holds no record of: such a unit
  * is in no lane here either.
  */
@@ -658,9 +656,9 @@ export const reviewerOf = (person: Person): Reviewer => ({
 })
 
 /**
- * The agent whose review a unit carries. Records names it by actor; the
- * agents control stays empty in M5 (open point 8), so the review mark draws
- * it from this identity alone.
+ * The agent whose review a unit carries. Records names it by actor and the
+ * agents control is empty, so the review mark draws it from this identity
+ * alone.
  */
 const agentReviewer = (
   actor: string,
@@ -697,8 +695,6 @@ const EMPTY_AGENTS: AgentRegistry = {
   configured: [],
   connections: {},
 }
-
-/* ── Citations ─────────────────────────────────────────── */
 
 type Resolution = NonNullable<PublishedPackets.CitedId["resolution"]>
 
@@ -817,8 +813,8 @@ const hunkMarker = (
 }
 
 /**
- * A joined unit's briefing by change (10.109), for the merged briefing the
- * owner approved on 25 October: Assemble writes a lead, then one paragraph
+ * A joined unit's briefing by change, for the merged briefing: Assemble
+ * writes a lead, then one paragraph
  * per section that opens with the section's title and ": ". Matched against
  * the packet's own section titles, in their order; a briefing of any other
  * shape stays whole.
@@ -856,7 +852,7 @@ export const briefingBySection = (
 
 /**
  * A joined unit's briefing by change: the lead, and each section's claim with
- * its own content where the packet keeps it (pipeline 10: the claim is its
+ * its own content where the packet keeps it (the claim is its
  * Briefed, else its Facts, as Assemble writes the unit's). Older packets fall
  * back to the split by title, and any other shape stays whole.
  */
@@ -1006,8 +1002,8 @@ const explainedText = (
 }
 
 /**
- * A section's own Facts, Briefed and Explained (pipeline 10), in the unit
- * content's shapes. Packets assembled before it have none.
+ * A section's own Facts, Briefed and Explained, in the unit content's
+ * shapes. Older packets have none.
  */
 export type SectionContent = NonNullable<
   PublishedPackets.Sections[number]["content"]
@@ -1253,8 +1249,6 @@ export const withoutLocalIds = (text: string) =>
     })
     .replace(/\s+([.,;:])/g, "$1")
 
-/* ── The BFF's own limitations ─────────────────────────── */
-
 const STOP_NAME = {
   facts: "Facts",
   briefed: "Briefed",
@@ -1427,7 +1421,7 @@ const carriedGapsOf = (
 /**
  * Every note Records writes about one unit, for that unit's page: each gap
  * of the batch that names it, in Records' words, each once. Why no agent
- * decided a section (the `undecided-` kinds) is never shown (14.4): the
+ * decided a section (the `undecided-` kinds) is never shown: the
  * unit's "No agent decision in this run" says all a reader needs.
  */
 const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
@@ -1441,8 +1435,6 @@ const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
       .map((gap) => namedAsShown(batch, gap.payload.detail, gapUnits(gap)))
   ),
 ]
-
-/* ── References → markers ──────────────────────────────── */
 
 /** Lines a unit owns, by path and side. */
 const ownedLines = (unit: Unit) =>
@@ -1460,7 +1452,7 @@ const detailOf = (
 /**
  * Where a reference's pin goes on this unit: the first of its anchors on
  * lines the unit owns (`owned`), else the anchor Records holds. Only an
- * owned anchor gives a comment on the marker its lines (10.102).
+ * owned anchor gives a comment on the marker its lines.
  */
 const anchorFor = (unit: Unit, event: Reference) => {
   const owned = ownedLines(unit)
@@ -1640,8 +1632,6 @@ export const referenceMarker = (
   }
 }
 
-/* ── Diff ──────────────────────────────────────────────── */
-
 const patchOf = (file: SourceFile) => {
   const oldName = file.oldPath === null ? "/dev/null" : `a/${file.oldPath}`
   const newName = file.newPath === null ? "/dev/null" : `b/${file.newPath}`
@@ -1732,7 +1722,7 @@ export const diffFile = (
           lineCount: range.endLine - range.startLine + 1,
         }))
     })
-  // The unit's separate changes (10.109), each with the lines it owns here.
+  // The unit's separate changes, each with the lines it owns here.
   const sections = deskSections(unit)
     .map((section) => ({
       id: section.id,
@@ -1821,8 +1811,6 @@ const hunkCount = (unit: Unit, hunks: HunkHeaders | undefined) => {
   return Math.max(count, unitPaths(unit).length > 0 ? 1 : 0)
 }
 
-/* ── Comments ──────────────────────────────────────────── */
-
 const commentRecord = (
   event: CommentEvent,
   unit: Unit,
@@ -1879,7 +1867,7 @@ const carriedLabel = (from: { readonly head: string }) =>
 export const CARRIED_SUGGESTION = "Carried from an earlier review."
 
 /**
- * Where each of a unit's comments shows (10.102): on its lines when git's
+ * Where each of a unit's comments shows: on its lines when git's
  * diff here holds them (a comment record), else on the change it names (an
  * agent's comment with `section` and no lines, while the unit's changes are
  * rows), else on the whole unit under its briefing. Every comment shows
@@ -1986,8 +1974,6 @@ const placeComments = (input: {
   for (const event of human.comments) place(event, personActor(event.actor))
   return { records, whole, bySection }
 }
-
-/* ── Delivery ──────────────────────────────────────────── */
 
 const CRITERION_STATUS: Record<string, DeliveryCriterionStatus> = {
   met: "met",
@@ -2218,7 +2204,7 @@ const deliveryOf = (
   return {
     stops: deliveryStopsOf(unit.content, rows),
     facts: factsSegments(facts, found, targets, revision),
-    // Explained as the harness wrote it (10.60), in the briefing.
+    // Explained as the harness wrote it, in the briefing.
     ...(explained
       ? { explained: explainedText(explained, found, targets) }
       : {}),
@@ -2251,8 +2237,6 @@ const deliveryOf = (
       : {}),
   }
 }
-
-/* ── Attribution and lanes ─────────────────────────────── */
 
 /**
  * A proof line, opening the note or a paragraph of it: Publish's older
@@ -2516,11 +2500,9 @@ export const deskBatchContext = (
   agents: EMPTY_AGENTS,
 })
 
-/* ── Overview ──────────────────────────────────────────── */
-
 /**
- * Whether a checkpoint (a unit's validation requirement, 10.110) is unmet:
- * Missing, Out of date or Conflicting (11.19), as Records decides it, so
+ * Whether a checkpoint (a unit's validation requirement) is unmet:
+ * Missing, Out of date or Conflicting, as Records decides it, so
  * the overview's count and the unit page agree. Thin is not unmet.
  */
 export const isUnmetCheckpoint = (
@@ -2572,8 +2554,8 @@ const OBLIGATION_STATUS: Partial<
 }
 
 /**
- * The digest's obligations (10.87) as the overview lists them, each unit by
- * its title. A digest written before them has none. The overall status is
+ * The digest's obligations as the overview lists them, each unit by its
+ * title. An older digest has none. The overall status is
  * code's word: met, not met, no evidence, or "met on n of m units"; any
  * other is left out rather than guessed at. A unit the batch doesn't hold
  * is left out: it has no title to give.
@@ -2650,7 +2632,7 @@ export const overviewData = (
     : []
   // What to check, too: each ticket item across the batch's units, by code.
   const obligations = digestObligationsOf(batch)
-  // What the batch removes, disables or narrows leads (13.19): each
+  // What the batch removes, disables or narrows leads: each
   // finding's sentence, linking to the unit it is on.
   const removed = facts
     .removedSegments(batch)
@@ -2824,7 +2806,6 @@ export const overviewData = (
       markers: unit.references.length,
     }
   })
-  // A unit's requirements are its checkpoints (10.110).
   const checkpoints: Record<string, UnitCheckpoints> = Object.fromEntries(
     units.flatMap((unit) => {
       const all = unit.checkpoints
@@ -2906,8 +2887,6 @@ export const agentRequestsChanges = (unit: Unit): boolean => {
   return [...keys].some((key) => said(key).verdict === "request-changes")
 }
 
-/* ── Checkpoints (10.110, 11.16, 11.17) ────────────────── */
-
 /** Lines on one side of one file, merged where they overlap or touch. */
 const mergedLines = (
   anchors: ReadonlyArray<{ path: string; range: LineRange }>
@@ -2937,7 +2916,7 @@ const mergedLines = (
 }
 
 /**
- * The owned lines a requirement's citations reach (11.17): a cited
+ * The owned lines a requirement's citations reach: a cited
  * reference's anchor on owned lines (by its event, or by its local ID), and
  * the lines of a cited hunk that this unit owns, on the new side unless it
  * owns only removed lines there (a hunk can be split between units, so every
@@ -3028,7 +3007,7 @@ const checkpointKey = (
 ) => `checkpoint:${unit.unitId}:${checkpoint.number}`
 
 /**
- * The lines a checkpoint is anchored to: Records' (11.17), or, for an
+ * The lines a checkpoint is anchored to: Records', or, for an
  * assessment recorded before anchors were (`anchors` null), placed from its
  * citations. Empty when it is anchored to its unit as a whole.
  */
@@ -3042,7 +3021,7 @@ const checkpointLines = (
     : mergedLines(checkpoint.anchors.map(recordsLines))
 
 /**
- * The unit's checkpoints as Records gives them (11.16-11.21), as markers:
+ * The unit's checkpoints as Records gives them, as markers:
  * one per line a checkpoint is anchored to (so each line's pin, tint and
  * card are its own), or a single marker with no anchor for one anchored to
  * its unit as a whole. Records sets the state and its note at this read;
@@ -3106,8 +3085,8 @@ export const checkpointsOf = (
 /**
  * The guided row a checkpoint's citations point at, for Guided content that
  * names no row's requirements (stored before rows carried them): the cited
- * obligation that is one of the rows. Publish now puts the basis first among
- * a requirement's citations and earlier packets put it last, so the first
+ * obligation that is one of the rows. Publish puts the basis first among
+ * a requirement's citations and older packets put it last, so the first
  * citation counts when it names a row, else the last that does. A guess:
  * a basis that is no row while a row is cited lands under that row, and a
  * basis the six-citation cut dropped leaves it with none.
@@ -3147,7 +3126,7 @@ type GuidedRowRequirements = {
 }
 
 /**
- * Which guided row each checkpoint rests on (11.23), by its number. Records
+ * Which guided row each checkpoint rests on, by its number. Records
  * stores the link: each Guided row lists the requirements whose basis it is
  * (Dispose's `guidedBasis`), and a requirement with no row as its basis is
  * implied by the change and is listed under none. A checkpoint sits under
@@ -3184,7 +3163,7 @@ const checkpointRows = (
 }
 
 /**
- * The unit's checkpoints for Guided (11.23), each under the row its
+ * The unit's checkpoints for Guided, each under the row its
  * requirement rests on (`checkpointRows`), or left with none. State, note
  * and number pass through as Records gives them, with Records' unmet rule;
  * where it sits is its first line, as a pin that opens those lines, or
@@ -3242,8 +3221,6 @@ const linesPin = (
     ...(excerpt.length > 0 ? { excerpt } : {}),
   }
 }
-
-/* ── Desk ──────────────────────────────────────────────── */
 
 export const deskData = (
   context: PacketContext,
@@ -3322,7 +3299,7 @@ export const deskData = (
   // A new-shape unit's rows are its sections as the read model holds them,
   // in its order, whatever its Briefed looks like: each claims its own
   // content, else its paragraph of a Briefed split by title. An old-shape
-  // unit's rows are its Briefed split by section, as before.
+  // unit's rows are its Briefed split by section.
   const claims = new Map(
     (bySection?.sections ?? []).map((section) => [section.id, section])
   )
@@ -3375,7 +3352,7 @@ export const deskData = (
   // What an agent suggests for each change it decided, on its row: only on
   // human-required work of several changes, where a person decides and the
   // rows are drawn. A unit no agent decided has none; a unit of one change
-  // keeps its suggestion at the unit, as before.
+  // keeps its suggestion at the unit.
   const suggested =
     lane === "human-required" && !unitFacts.noAgentDecision && rows.length > 1
       ? sectionReviewsOf(unit)
@@ -3472,7 +3449,7 @@ export const deskData = (
         ? linkedSegments(oneBriefed, found, targets)
         : leadFacts
           ? // A new-shape unit's Facts read as its Briefed would, links
-            // resolved and no local ID shown; an old-shape unit's as before.
+            // resolved and no local ID shown; an old-shape unit's as written.
             isNewShape(unit)
             ? linkedSegments(leadFacts, found, targets)
             : [{ kind: "text" as const, text: leadFacts }]
@@ -3502,8 +3479,8 @@ export const deskData = (
   // Records wrote about it (what it could not carry, withheld or cut).
   const notes = [
     linesNote(context.packet, batch, unit),
-    // A review in today's shape (`packet.published@1`) shows what it
-    // showed before: what Records could not carry onto the unit.
+    // A `packet.published@1` review shows only what Records could not carry
+    // onto the unit.
     ...(isChain(context.packet)
       ? unitGapsOf(context.packet, batch, unit.unitId)
       : carriedGapsOf(context.packet, batch, [unit.unitId])),
@@ -3565,7 +3542,7 @@ export const deskData = (
   const attribution = attributionOf(unit, revision, agents, human, facts)
   const notRead = notReadOf(batch, agents, facts, human)
   // Each person's decision on an earlier version of a changed unit, as a
-  // quiet note: it closes nothing and counts for nothing (14.12).
+  // quiet note: it closes nothing and counts for nothing.
   const earlierDecisions = (human.earlier ?? []).map((work) => {
     const review = personReviewOf(
       { eventId: "", actorId: work.actorId, verdict: work.verdict },
@@ -3714,9 +3691,9 @@ const sectionSayings = (unit: Unit) => {
 
 /**
  * Each decided section's own review, by key: its verdict and its words
- * ("Checked: …"), as written. Only a section with both: a
- * review written before sections had words of their own gives none, and
- * the desk shows that unit as before.
+ * ("Checked: …"), as written. Only a section with both: an older review
+ * whose sections have no words of their own gives none, and the desk shows
+ * that unit without them.
  */
 export const sectionReviewsOf = (
   unit: Unit

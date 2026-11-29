@@ -99,7 +99,7 @@ export function Segmented<T extends string>({
             "aria-description": option.description,
             "data-unavailable": option.disabled ? "" : undefined,
             // The icon and label dim, not the item: its focus ring (the
-            // item's outline) keeps full strength now that it's focusable.
+            // item's outline) keeps full strength, since it is focusable.
             className:
               "data-unavailable:cursor-not-allowed data-unavailable:*:opacity-50",
           }

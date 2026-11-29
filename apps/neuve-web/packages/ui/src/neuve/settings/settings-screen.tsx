@@ -17,7 +17,7 @@ import { ReviewDeliverySection } from "@workspace/ui/neuve/settings/review-deliv
 import { FeedbackSection } from "@workspace/ui/neuve/settings/feedback-section"
 
 export interface SettingsScreenProps {
-  /** The workspace's languages (provider data; a fixture today). */
+  /** The workspace's languages (provider data, or a sample). */
   languages: ReadonlyArray<DeliveryLanguageInfo>
   /** The list is sample data, not languages the workspace reported. */
   sampleLanguages: boolean
@@ -43,9 +43,9 @@ function Hydrate({
 
 /**
  * Workspace settings: "Review delivery", then "Feedback" (the owner's
- * instrument, 10.100); the section list above the content links both. The setting is the
- * one the contract provides (`useDeliverySettingsAtom`): the real setting by
- * default, the sample under the `/mock` layout and in stories.
+ * instrument); the section list above the content links both. The setting is
+ * the one the contract provides (`useDeliverySettingsAtom`): the real setting
+ * by default, the sample under the `/mock` layout and in stories.
  */
 export function SettingsScreen({
   languages,

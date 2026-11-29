@@ -1,6 +1,6 @@
 /**
  * The "Why" disclosure in a human-suggested unit's review card is open per
- * unit (review F5, round 4.3): opening it on one unit never opens it on
+ * unit: opening it on one unit never opens it on
  * another, and leaving Guided closes it for that unit only.
  */
 import { describe, expect, test } from "bun:test"

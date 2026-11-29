@@ -1,4 +1,4 @@
-/** Comment authors (round 4.2): an optional kind, absent = a person. */
+/** Comment authors: an optional kind, absent = a person. */
 import { describe, expect, test } from "bun:test"
 
 import {

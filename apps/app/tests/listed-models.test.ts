@@ -13,8 +13,8 @@ const plan = (name: string, email?: string, kind: AccountStatus["kind"] = "chatg
 	});
 const names = (rows: { provider: string; name: string }[]) => rows.map(({ provider, name }) => `${provider} ${name}`);
 
-// Why: one ChatGPT sign-in reached through two runtimes and the review route listed models twice,
-// and a chat or new-channel pick stored on the hidden account must still show as picked.
+// Why: one ChatGPT sign-in reached through two runtimes and the review route must list each model
+// once, and a chat or new-channel pick stored on the hidden account must still show as picked.
 test("one sign-in's accounts list each model once, and a pick on a folded account shows on its row", () => {
 	const models = [
 		{ provider: "openai", modelId: "gpt-6.1-sol", account: "chatgpt" },
@@ -63,9 +63,10 @@ test("a model on two sign-ins, or on API keys and a plan, is listed for each, na
 });
 
 // Why: an account named like a built-in provider's id is listed under `account:<name>`, beside that
-// provider's own row for the same model. Matched by provider, the built-in row took the account's
-// sign-in and folded the two into one, so the person lost the row they added; and the picker must
-// tell the two rows apart, naming the account as the person named it, never by the channel's route id.
+// provider's own row for the same model. Matched by provider, the built-in row would take the
+// account's sign-in and fold the two into one, so the person would lose the row they added; and the
+// picker must tell the two rows apart, naming the account as the person named it, never by the
+// channel's route id.
 test("an account named like a built-in provider keeps its own row, told apart from the provider's", () => {
 	const models = [
 		{ provider: "openai", modelId: "m" },

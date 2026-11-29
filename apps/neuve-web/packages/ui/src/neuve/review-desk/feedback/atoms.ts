@@ -12,7 +12,7 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /**
- * Feedback in the review desk (vocabulary: Feedback; 10.100): the owner's
+ * Feedback in the review desk (vocabulary: Feedback): the owner's
  * answers on a unit, a finding, a context reference and a digest, recorded
  * in Records. It changes nothing in the review and shows only behind its
  * setting.
@@ -30,8 +30,6 @@ import type {
  * A correction is a new answer that supersedes the current one, so a form
  * always sends every scale it shows, starting from the current answer.
  */
-
-/* ── The setting ───────────────────────────────────────── */
 
 export interface FeedbackSetting {
   enabled: boolean
@@ -104,8 +102,6 @@ export function useFeedbackSetting(): FeedbackSetting {
     : OFF
 }
 
-/* ── The desk's data and sink ──────────────────────────── */
-
 export type FeedbackSink = (
   submission: FeedbackSubmission
 ) => Promise<SavedFeedback>
@@ -131,8 +127,6 @@ export function useFeedbackTarget(
   if (!feedback || !sink) return undefined
   return pick(feedback)
 }
-
-/* ── What the reader is doing ──────────────────────────── */
 
 /** A form's chosen values by field name, before they are saved. */
 export type FeedbackDraft = Partial<Record<string, string>>

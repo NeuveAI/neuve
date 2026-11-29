@@ -68,8 +68,8 @@ function ErrorDetails({ detail }: { detail: string }) {
 
 /**
  * A page that failed to load: a plain sentence, Retry, and the technical
- * detail folded into a mono "Details" disclosure with a copy button (round 3,
- * item 16). The message is announced once (role="alert": critical, not
+ * detail folded into a mono "Details" disclosure with a copy button. The
+ * message is announced once (role="alert": critical, not
  * interstitial); Retry reloads the route's data.
  */
 export function ErrorPage({

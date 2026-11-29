@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 /**
- * The held line while a requested review waits (10.17). On a Claude Code
+ * The held line while a requested review waits. On a Claude Code
  * route the worker's entry is a sentence of its own on the account and the
  * command that fixes it, so the line must quote it whole, with the command as
  * code, and never say the worker "lacks" that sentence. A direct route keeps

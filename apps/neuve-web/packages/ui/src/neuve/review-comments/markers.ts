@@ -55,8 +55,8 @@ function rowLine(row: DisplayRow): number {
  * Same revision: exactly where it was written. Earlier revision: the run of
  * display rows whose sides and texts equal the run the comment was written
  * on (`anchor.lines`), nearest to the original start. Nothing matches:
- * `undefined` — the comment stays in the records but has no lines in this
- * revision (see the open question in the workstream scratchpad).
+ * `undefined`. The comment stays in the records but has no lines in this
+ * revision.
  */
 export function resolveCommentAnchor(
   record: ReviewCommentRecord,

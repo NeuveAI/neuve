@@ -58,7 +58,7 @@ import type {
  */
 
 /**
- * Decision dock (13.25). Human-required units: approve or request changes.
+ * Decision dock. Human-required units: approve or request changes.
  * Suggested units: approve or request changes at any time; approve is
  * agree when the agent approved, and the person's decision overrides the
  * agent's. Agentic units: request changes, or a comment (context for the
@@ -171,8 +171,6 @@ export const INITIAL_REVIEW_DESK_STATE: ReviewDeskState = {
   pendingUnit: null,
 }
 
-/* ── Primitive atoms ───────────────────────────────────── */
-
 export const openMarkerAtom = atom<string | null>(null)
 
 /**
@@ -230,7 +228,7 @@ export const noticeAtom = atom<NoticeState>("shown")
 /** The static unit's generated diff, collapsed by default. */
 export const generatedOpenAtom = atom(false)
 /**
- * Unit switch (round 3) for hosts without a router (stories): the rail row
+ * Unit switch for hosts without a router (stories): the rail row
  * the reviewer clicked. With a router host the switching state is derived
  * from the router's pending location instead (unit-rail useSwitchingTo);
  * this atom is then unused. The desk remounts per unit, which clears it.
@@ -361,8 +359,6 @@ export function commentRepositoryHydration(
   ] as const
 }
 
-/* ── Derived atoms ─────────────────────────────────────── */
-
 /**
  * One expanded layer is isolating the margin: an L2 card (with no L3 sheet
  * covering it) or the inline comment composer.
@@ -382,8 +378,6 @@ export const isDecidedAtom = atom((get) => {
     dock === "commented"
   )
 })
-
-/* ── Actions ───────────────────────────────────────────── */
 
 /**
  * Pin click: open its card, or close it when it is already open. Every
@@ -454,7 +448,7 @@ export type LiveDecision = {
   /**
    * The marker the composer shows attached, when it shows one: the comment
    * is about that marker's lines. Without it the comment is on the whole
-   * unit (decision 10.102).
+   * unit.
    */
   attachment?: string
 }
@@ -570,7 +564,7 @@ const requestAttachmentAtom = atom((get) =>
 )
 /**
  * Whether the open request has something to send. A request rests on a
- * comment saying what to change (10.69): with no words and no attached
+ * comment saying what to change: with no words and no attached
  * comment there is nothing to send, and ⌘↵ hands focus nowhere.
  */
 export const requestSendableAtom = atom(
@@ -619,13 +613,11 @@ export const resetDockAtom = atom(null, (_get, set) => {
   set(dockOriginAtom, null)
 })
 
-/* ── Suggested disposition (review delivery, Guided) ───────
- * On a human-required unit at Guided the dock sends the harness's
- * suggested disposition as the reader's own, opens it for editing, or
- * decides the other way. The reader is the actor either way; the origin
- * only changes the dock's wording. Mock only this round: recording
- * "started from the harness's suggestion" in review history is a backend
- * follow-up (round-4.md).
+/*
+ * Suggested disposition (review delivery, Guided). On a human-required unit
+ * at Guided the dock sends the harness's suggested disposition as the
+ * reader's own, opens it for editing, or decides the other way. The reader
+ * is the actor either way; the origin only changes the dock's wording.
  */
 
 /**
@@ -712,8 +704,6 @@ export const detachAtom = atom(null, (_get, set) => {
   set(attachmentAtom, null)
 })
 
-/* ── Overlay annotations: dismiss / reopen ─────────────── */
-
 /** Collapse one open annotation back to its pin (L0). */
 export const dismissMarkerAtom = atom(null, (get, set, markerKey: string) => {
   set(
@@ -745,8 +735,6 @@ export const reopenAllAtom = atom(
     set(openBodiesAtom, [...markerKeys])
   }
 )
-
-/* ── Inline comments ───────────────────────────────────── */
 
 /**
  * The gutter selection changed (pointer, keyboard or touch). One selection

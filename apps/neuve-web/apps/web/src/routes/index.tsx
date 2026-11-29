@@ -33,10 +33,10 @@ const ReviewsSearch = z.object({
  * human-required work first), or every review of the repository, newest run
  * first; each with its batches and their batch digests, lanes and what waits
  * on the reader; nothing is opened for them. With
- * none, "Start a review" (ST1–ST4): the branch it would review, or the review
+ * none, "Start a review": the branch it would review, or the review
  * it started while it runs; the review arrives through the web events. With
  * reviews, the same start, offered once the branch has moved past the newest
- * finished review's head (10.103), or again after the newest review failed;
+ * finished review's head, or again after the newest review failed;
  * it shows nothing if git can't say where the branch is.
  */
 export const Route = createFileRoute("/")({

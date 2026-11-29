@@ -58,7 +58,7 @@ export const ComposingWithDraft: Story = {
 
 /**
  * Attachment removed. With no words either there is nothing to send, so
- * Send stays off (10.69; review F5).
+ * Send stays off.
  */
 export const ComposingDetached: Story = {
   decorators: [withReviewDeskState({ dock: "composing", attachment: null })],
@@ -89,7 +89,7 @@ export const ChangesRequested: Story = {
 }
 
 /**
- * Human-suggested rest (Option A): the agent's review is said once, in the
+ * Human-suggested rest: the agent's review is said once, in the
  * review card; the dock says what the decision covers.
  */
 export const SuggestedRest: Story = {
@@ -106,7 +106,7 @@ export const SuggestedRest: Story = {
   },
 }
 
-/** Agree on a suggested unit is an approval (user decision D1). */
+/** Agree on a suggested unit is an approval. */
 export const Agreed: Story = {
   args: { unit: suggestedUnitFixture.unit, nextUnitId: ADMINS_UNIT_ID },
   decorators: [withReviewDeskState({ dock: "agreed" })],
@@ -125,8 +125,6 @@ export const Commented: Story = {
   decorators: [withReviewDeskState({ dock: "commented" })],
 }
 
-/* ── Actions per lane (13.25) ────────────────────────────── */
-
 /** A suggested unit no agent has reviewed yet. */
 const unreviewedSuggestedUnit = {
   ...suggestedUnitFixture.unit,
@@ -136,7 +134,7 @@ const unreviewedSuggestedUnit = {
 /**
  * Before the agent decides, a suggested unit takes Request changes and
  * Approve. No agent outcome means no Agree, and the dock says no agent
- * decided the unit in this run (13.23).
+ * decided the unit in this run.
  */
 export const SuggestedRestBeforeAgentReview: Story = {
   args: { unit: unreviewedSuggestedUnit },
@@ -332,12 +330,12 @@ export const StaticNoResult: Story = {
   },
 }
 
-/* ── Focus across dock states ─────────────────────────────
- * Each state replaces the last, so the control pressed is gone. Focus
- * lands in the composer's text when it opens, back on the opener when the
- * dock returns to rest (Cancel or Escape), and on the way on (Next unit /
- * Back to batch) after Send. Never on the page. The ring shows for the
- * keyboard only.
+/*
+ * Focus across dock states. Each state replaces the last, so the control
+ * pressed is gone. Focus lands in the composer's text when it opens, back on
+ * the opener when the dock returns to rest (Cancel or Escape), and on the way
+ * on (Next unit / Back to batch) after Send. Never on the page. The ring shows
+ * for the keyboard only.
  */
 
 type Canvas = ReturnType<typeof within>
@@ -461,8 +459,6 @@ export const FocusCommentPointer: Story = {
     roundTrip(canvas, "Comment", "Add comment", false),
 }
 
-/* ── Parked drafts stay with their opener and unit ───────── */
-
 /** A unit still being assessed: its dock offers Request changes and Comment. */
 const assessingUnit: typeof reviewDeskFixture.unit = {
   ...reviewDeskFixture.unit,
@@ -540,7 +536,7 @@ export const ParkedDraftStaysWithItsUnit: Story = {
   },
 }
 
-/* ── A pending hand-off and what may take it ──────────────
+/*
  * A slow decision drives the dock through other states while it is
  * pending, with focus unmoved (no focusin elsewhere): only the request's
  * target state on its unit may take it.

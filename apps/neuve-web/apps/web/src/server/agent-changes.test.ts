@@ -1,12 +1,12 @@
-// Why (15 November 2026, the clean-account run): a test change had three confirmed defects and the
-// agent's review requested changes, but the unit landed human-suggested. The decision panel counts
-// only human-required units as waiting on a person, so it said "Nothing here needs your decision"
-// over an agent's request for changes. The readers lane now makes such a unit human-required for new
-// reviews; this is the desk's guard for any packet, an older build's included. The projection names
-// every unit an agent requested changes on (its disposition, its guided review or suggestion, or any
-// `guided.sectionReviews` entry) that no person has decided, and the panel shows those instead of an
-// all-decided outcome while nothing waits on you. The count that waits on you is unchanged. Each
-// case goes from the packet's unit through `overviewData` to the rendered panel.
+// Why: a unit whose agent review requested changes can still be human-suggested in a packet. The
+// decision panel counts only human-required units as waiting on a person, so it would say "Nothing
+// here needs your decision" over an agent's request for changes. The readers lane makes such a unit
+// human-required; this is the desk's guard for any packet, an older build's included. The
+// projection names every unit an agent requested changes on (its disposition, its guided review or
+// suggestion, or any `guided.sectionReviews` entry) that no person has decided, and the panel shows
+// those instead of an all-decided outcome while nothing waits on you. The count that waits on you
+// stays the human-required one. Each case goes from the packet's unit through `overviewData` to
+// the rendered panel.
 import { describe, expect, test } from "bun:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -204,7 +204,7 @@ const panelOf = (data: ReturnType<typeof overviewOf>) => {
 }
 
 /**
- * A human-required unit under the readers lane's rule (15 November 2026): a
+ * A human-required unit under the readers lane's rule: a
  * confirmed defect beside a claim no agent could settle leaves every section
  * undecided, so there is no unit verdict and no agent disposition, the guided
  * review and suggestion are null, the reason is a section note and a titled
@@ -254,7 +254,7 @@ describe("an agent's request for changes no person has decided", () => {
         unit("flagged", "human-suggested", source),
         unit("clean", "agentic", "none"),
       ])
-      // The count that waits on you is the human-required one, as before.
+      // The count that waits on you is the human-required one.
       expect(data.needYou).toBe(0)
       expect(
         data.agentChanges?.map(({ id, title }) => ({ id, title }))

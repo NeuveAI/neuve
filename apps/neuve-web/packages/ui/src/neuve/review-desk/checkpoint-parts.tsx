@@ -47,7 +47,7 @@ import type {
 } from "@workspace/ui/neuve/types"
 
 /**
- * Checkpoints (10.110, 11.16): what a change must satisfy, as contextual
+ * Checkpoints: what a change must satisfy, as contextual
  * markers on the owned lines that meet it, each with its proof state said
  * plainly. The briefing names them; in the margin each line's checkpoints
  * share one pin beside the line's reference pin, and open one card.
@@ -84,7 +84,8 @@ export function proofFamily(proof: CheckpointProof): MarkerFamily {
 
 /**
  * A line's pin leads with what needs the reader most: the unmet states in
- * 11.16's order, then thin, then proven.
+ * the order Records sets them (missing, out of date, conflicting), then
+ * thin, then proven.
  */
 export const PROOF_ORDER: ReadonlyArray<CheckpointProof> = [
   "missing",
@@ -122,7 +123,7 @@ export function ProofIcon({
 /** A checkpoint as the desk lists it, with the first lines it is anchored to. */
 export interface CheckpointEntry {
   marker: ContextualMarker
-  /** Absent for a checkpoint anchored to its unit as a whole (11.17). */
+  /** Absent for a checkpoint anchored to its unit as a whole. */
   at?: {
     filePath: string
     side: DiffSide
@@ -175,8 +176,8 @@ export interface ShownAnchors {
 
 /**
  * The file's anchors the desk shows. Records anchors a checkpoint to every
- * owned range its requirement reaches (11.17), and a unit can join several
- * of a file's changes as sections (10.109), so one checkpoint can have many
+ * owned range its requirement reaches, and a unit can join several of a
+ * file's changes as sections, so one checkpoint can have many
  * anchors down one file, and one range can run on across a section's edge.
  * It shows once in each section its ranges touch, on the first changed line
  * they touch there in display order, so no pin repeats a group already shown
@@ -627,8 +628,6 @@ export function CheckpointMark({
   )
 }
 
-/* ── In the briefing ─────────────────────────────────────────────────── */
-
 const ROW =
   "grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-1.5 text-left sm:grid-cols-[auto_minmax(0,1fr)_auto]"
 
@@ -648,12 +647,11 @@ function StateTag({ proof }: { proof: CheckpointProof }) {
 }
 
 /**
- * The briefing names only the checkpoints no line meets (11.17): they have
- * no pin, so the briefing is the one place they show, with the requirement
- * in full and why no line meets it. Checkpoints on lines are their pins in
- * the margin (the owner's markup of 25 October took their rows out of the
- * briefing). Guided has no list: its check against the ticket says what
- * each item lacks (10.140).
+ * The briefing names only the checkpoints no line meets: they have no pin,
+ * so the briefing is the one place they show, with the requirement in full
+ * and why no line meets it. Checkpoints on lines are their pins in the
+ * margin and have no briefing row. Guided has no list: its check against
+ * the ticket says what each item lacks.
  */
 export function CheckpointBriefing({
   entries,
@@ -683,7 +681,7 @@ export function CheckpointBriefing({
                 </span>
               )}
             </span>
-            {/* No line meets it on its own (11.17): it is the unit's. */}
+            {/* No line meets it on its own: it is the unit's. */}
             <span className="col-start-2 font-mono text-[11px] leading-5 text-ink-muted sm:col-start-auto">
               Whole unit
             </span>

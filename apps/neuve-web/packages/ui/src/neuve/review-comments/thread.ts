@@ -205,9 +205,8 @@ export function appendHumanReply(
 }
 
 /**
- * The relay boundary. Today a mock (stories) or nothing; later the BFF's
- * ACP relay. `subscribe` delivers events; `send` hands it a reviewer reply
- * or a permission answer.
+ * The relay boundary (a mock in stories). `subscribe` delivers events; `send`
+ * hands it a reviewer reply or a permission answer.
  */
 interface ThreadSubscription {
   subscribe: (listener: (event: ThreadEvent) => void) => () => void

@@ -8,11 +8,11 @@ import { reviewsLoad } from "./reviews.server"
 import type { LiveDeskLoad, LiveOverviewLoad } from "./desk.server"
 
 /*
- * Page loads for the live routes (M5 RD4): server functions that run only on
+ * Page loads for the live routes: server functions that run only on
  * the server and read Records through records-core, returning the same
  * shapes the screens already take. `/` lists the repository's reviews,
  * `/batch/<id>` any batch of a standing packet,
- * `/review/<unit>` a unit (RD3).
+ * `/review/<unit>` a unit.
  */
 
 /** An ID from the address; one Records does not hold opens the empty state. */
@@ -50,8 +50,8 @@ export const loadDesk = createServerFn({ method: "GET" })
   )
 
 /**
- * The lineage page stays empty in M5: which agents and sessions work on a
- * branch is not defined for the desk yet (proposal open point 8).
+ * The lineage page is empty: which agents and sessions work on a
+ * branch is not defined for the desk yet.
  */
 export const loadCommit = (): CommitLineageLoad => ({
   status: "empty",

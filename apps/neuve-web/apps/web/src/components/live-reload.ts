@@ -3,7 +3,7 @@
  * root reloads the router's data (`router.invalidate()`, `__root.tsx`); a
  * newer review that replaced the unit or batch on screen must not move the
  * reader then. Every other load (the first load, the server's render, a
- * navigation, back and forward, a hard refresh) follows the work as before.
+ * navigation, back and forward, a hard refresh) follows the work.
  *
  * The router's loader cause alone cannot tell them apart: it is "stay"
  * whenever a route stays matched, also on a move from one unit to another.

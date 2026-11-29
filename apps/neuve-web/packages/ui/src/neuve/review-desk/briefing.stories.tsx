@@ -37,12 +37,11 @@ import {
 } from "@workspace/ui/neuve/story-kit/play"
 
 /**
- * Briefing descriptive links (round 5, option B with icon-only chips;
- * design/neuve-web/changes/round-5.md). Each phrase that describes part of
- * the change links to it and lands there as a citation chip lands; the
- * chips stay beside the claims they support, showing only their kind icon.
- * The desk renders the Index-writes unit at Briefed, so the diff is there
- * to land in.
+ * Briefing descriptive links, with icon-only chips. Each phrase that describes
+ * part of the change links to it and lands there as a citation chip lands; the
+ * chips stay beside the claims they support, showing only their kind icon. The
+ * desk renders the Index-writes unit at Briefed, so the diff is there to land
+ * in.
  */
 const meta = {
   title: "Screens/Review desk/Briefing links",
@@ -267,9 +266,8 @@ export const PlainBriefing: Story = {
 }
 
 /**
- * Live briefings read one claim per line (the merged briefing, approved
- * 25 October 2026): each sentence is its own claim, and its phrases and
- * chips stay inside it, never a row per phrase.
+ * Live briefings read one claim per line: each sentence is its own claim, and
+ * its phrases and chips stay inside it, never a row per phrase.
  */
 export const ClaimPerLine: Story = {
   play: async ({ canvasElement }) => {
@@ -346,10 +344,10 @@ export const MainPhraseLinks: Story = {
   },
 }
 
-/* ── Round 5b: one treatment for phrases, chips and pins ───────────────
- * Hover or keyboard focus lights the lines; activating lands (the tint
- * holds, then fades) and a marker also opens its card; the open state is
- * the same whichever entry point opened it.
+/*
+ * Phrases, chips and pins share one treatment. Hover or keyboard focus lights
+ * the lines; activating lands (the tint holds, then fades) and a marker also
+ * opens its card; the open state is the same whichever entry point opened it.
  */
 
 /** The open card's state: which lines hold the open tint, which card. */
@@ -503,7 +501,7 @@ export const PinLandsReducedMotion: Story = {
 
 /**
  * With a card open, a click on a briefing phrase closes the card and lands
- * in the same click (B); a click on the diff only closes the card.
+ * in the same click; a click on the diff only closes the card.
  */
 export const ClickThroughWithCardOpen: Story = {
   play: async ({ canvasElement }) => {
@@ -675,10 +673,11 @@ export const TouchTapCloses: Story = {
   },
 }
 
-/* ── Round 5c: an engaged pin always shows its lines ──────────────────
- * While a marker's list is pinned open or its card is open, its lines keep
- * the hover tint with an outline around the range, and the number cells
- * keep the stronger open tint, until the list or card closes.
+/*
+ * An engaged pin always shows its lines. While a marker's list is pinned open
+ * or its card is open, its lines keep the hover tint with an outline around the
+ * range, and the number cells keep the stronger open tint, until the list or
+ * card closes.
  */
 
 /** The ring is drawn in the engaged-ring token, over the hover tint. */
@@ -928,8 +927,6 @@ export const ComposerDragNeverEngaged: Story = {
     )
   },
 }
-
-/* ── Pinned list: its own pin, focus on open, another pin ──────────── */
 
 const conflictPin = (canvasElement: HTMLElement) =>
   linePinWith(canvasElement, "conflict")

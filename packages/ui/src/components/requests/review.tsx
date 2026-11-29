@@ -28,8 +28,6 @@ export function useReviewActions() {
 	return use(ReviewActionsContext);
 }
 
-// -- Layout --
-//
 // The timeline places every block before it mounts, so the card's height is worked out here from
 // its content and width alone. Each line has a fixed box; the few lines that wrap are measured with
 // the timeline's own text measurer and given exactly that height.
@@ -391,8 +389,6 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 	if (plan.footer) height += plan.footer.height;
 	return { ...plan, width, height };
 }
-
-// -- Rendering --
 
 /** Neuve's review lane colours, when its theme provides them, for anything that draws a lane. */
 export const REVIEW_LANE_COLORS = cn(

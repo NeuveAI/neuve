@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────
- * ANIMATION STORYBOARD — Sections (10.109, Main.dc.html)
+ * ANIMATION STORYBOARD — Sections (Main.dc.html)
  *
  * A unit is one file's changes in one lane; when they are separate changes,
  * each is a section with its own row above its lines.

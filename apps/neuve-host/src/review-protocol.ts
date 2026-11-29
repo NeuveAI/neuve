@@ -120,7 +120,7 @@ export const NativeReviewResultSchema = z.discriminatedUnion("kind", [
 			gaps: z.int().nonnegative().nullable(),
 			undecoded: z.int().nonnegative().nullable(),
 			units: z.int().nonnegative().nullable(),
-			/** What is still being judged; only for a review of the new shape (`packet.published@2`). */
+			/** What is still being judged; only for a review published as `packet.published@2`. */
 			pending: ReviewPendingSchema.optional(),
 			message: z.string().max(1000),
 		}),
@@ -138,7 +138,7 @@ const FinishedReviewSchema = z.strictObject({
 	}),
 	needJudgment: z.int().nonnegative(), complete: z.boolean(),
 	gaps: z.int().nonnegative(), undecoded: z.int().nonnegative(),
-	/** What is still being judged; only for a review of the new shape (`packet.published@2`). */
+	/** What is still being judged; only for a review published as `packet.published@2`. */
 	pending: ReviewPendingSchema.optional(),
 });
 /** An exact request's projection, read after subscribing to Records, then whenever its events change it. */

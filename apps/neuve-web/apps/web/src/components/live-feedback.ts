@@ -6,7 +6,7 @@ import type { FeedbackSink } from "@workspace/ui/neuve/review-desk/feedback/atom
 import { sendFeedback } from "@/server/feedback"
 
 /**
- * The live desk's feedback sink (M5 S7, 10.100): one answer goes to Records
+ * The live desk's feedback sink: one answer goes to Records
  * through the BFF's command, as the person git names. Once Records has the
  * answer, that is the result: the route's data is read again in the
  * background, and a failed reload never turns a saved answer into an error.

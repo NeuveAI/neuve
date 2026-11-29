@@ -72,7 +72,7 @@ export function initDesk() {
     peek = byId("peek"),
     legend = byId("desk-legend");
   const hots = [...frame.querySelectorAll<HTMLButtonElement>(".hot")];
-  // The paragraph's links to the numbered callouts (round 6.1). They are
+  // The paragraph's links to the numbered callouts. They are
   // plain text until armed: only where the capture shows (wider than 640px)
   // do they become buttons, so on a phone nothing claims a card it can't show.
   const refs = [...document.querySelectorAll<HTMLElement>(".ref")];
@@ -121,7 +121,7 @@ export function initDesk() {
     stopTracking?.();
     let first = true;
     // Re-placed while open, as the page scrolls or resizes; only the first
-    // placement plays the entrance (review 13, B4).
+    // placement plays the entrance.
     stopTracking = autoUpdate(hot, peek, () => {
       const entering = first;
       first = false;
@@ -194,7 +194,7 @@ export function initDesk() {
     );
     triggers().forEach((h) => h.setAttribute("aria-expanded", "false"));
     if (returnFocus && n) {
-      // Focus goes back to the opener without reopening the card (review 10, B1).
+      // Focus goes back to the opener without reopening the card.
       restoring = true;
       (opener ?? hots.find((h) => Number(h.dataset.n) === n))?.focus({
         preventScroll: true,
@@ -208,9 +208,9 @@ export function initDesk() {
     opener = el as HTMLElement;
     n === openN ? close() : open(n);
   };
-  // The owner (11 November): the numbered callouts open on hover, not on a
-  // click. A tap still toggles one on touch screens, keyboard focus opens one,
-  // and Escape closes it; aria-expanded follows every path.
+  // The numbered callouts open on hover, not on a click. A tap still toggles
+  // one on touch screens, keyboard focus opens one, and Escape closes it;
+  // aria-expanded follows every path.
   let lastPointer = "";
   let restoring = false;
   let hoverClose: ReturnType<typeof setTimeout> | undefined;
@@ -243,8 +243,8 @@ export function initDesk() {
     });
   });
   // A card opened from the keyboard closes once focus leaves the callouts, the
-  // legend and the card (review 10, N1). The legend counts as part of the desk,
-  // or a tap on it would open its card and close it at once (review 11, B3).
+  // legend and the card. The legend counts as part of the desk, or a tap on it
+  // would open its card and close it at once.
   [...hots, ...refs, peek, legend].forEach((el) =>
     el.addEventListener("focusout", () =>
       setTimeout(() => {

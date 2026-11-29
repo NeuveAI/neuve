@@ -47,13 +47,12 @@ import {
 } from "./records.server"
 
 /**
- * The live pages' loads and the desk's commands (M5 S3), over records-core.
- * A load reads the standing packet of either shape through `PublishedPackets`
- * (`readStanding`; RD1, RD3),
- * people's dispositions and comments beside it, and the diff from git, then
- * hands them to the projection. A command records the person git names in
- * the repository (ID1) through `HumanCommands`, whose append rules decide;
- * the BFF decides nothing else (1.7).
+ * The live pages' loads and the desk's commands, over records-core. A load
+ * reads the standing packet of either shape through `PublishedPackets`
+ * (`readStanding`), people's dispositions and comments beside it, and the
+ * diff from git, then hands them to the projection. A command records the
+ * person git names in the repository through `HumanCommands`, whose append
+ * rules decide; the BFF decides nothing else.
  */
 
 const NO_BATCH = { status: "empty", reason: "no-batch" } as const
@@ -86,7 +85,7 @@ export const rangeOf = (cycleId: string) =>
 const standing = (cycleId: string | undefined) =>
   Effect.gen(function* () {
     if (cycleId === undefined) return undefined
-    // The repository's git decides each proof record's currency at this read (11.10, 11.18).
+    // The repository's git decides each proof record's currency at this read.
     const packet = yield* PublishedPackets.readStanding(cycleId, {
       repository: repository(),
     })
@@ -192,7 +191,7 @@ const listedPaths = (
   ),
 ]
 
-/** The newest cycle's standing packet: what `/` opens (RD3). */
+/** The newest cycle's standing packet: what `/` opens. */
 const newest = Effect.flatMap(PublishedPackets.newestPacketCycle, standing)
 
 const registration = (actorId: string) =>
@@ -219,7 +218,7 @@ const peopleOf = (actors: Iterable<string>, viewing: Person | undefined) =>
     return people
   })
 
-/** The person git names in the repository (10.5, ID1), as the harness reads them. */
+/** The person git names in the repository, as the harness reads them. */
 const gitPerson = async (at: string) => {
   const human = Option.getOrUndefined(await Effect.runPromise(gitHuman(at)))
   return human?._tag === "Human"
@@ -227,7 +226,7 @@ const gitPerson = async (at: string) => {
     : undefined
 }
 
-/** The person git names in the repository, as Records knows them (ID1). */
+/** The person git names in the repository, as Records knows them. */
 export const viewer = async (at: string) => {
   const person = await gitPerson(at)
   if (!person) return undefined
@@ -696,7 +695,7 @@ export const EARLIER_UNITS_MAX = 16
 
 /**
  * People's standing decisions on the earlier units a changed unit's lineage
- * names (14.12): each one the decider still stands by there
+ * names: each one the decider still stands by there
  * (`Dispositions.current`), on a unit of an earlier review (`changed`; an
  * unchanged one's decision is carried instead, and one of the same review
  * is no earlier version). Each person's verdict on a head once. They close
@@ -884,7 +883,7 @@ export const deskReady = (
 export async function deskLoad(
   unitId: string,
   options: {
-    /** Feedback (10.100): what its controls answer on, while the owner's setting is on. */
+    /** Feedback: what its controls answer on, while the owner's setting is on. */
     readonly feedback?: boolean
     /** A reload of the page the reader is on (`deskRead`). */
     readonly stay?: boolean
@@ -918,8 +917,6 @@ export async function deskLoad(
   return deskReady(read, repo, sources)
 }
 
-/* ── Commands (ID1) ─────────────────────────────────────── */
-
 /** Lines on one side, as Records anchors a comment. */
 export interface CommandAnchor {
   path: string
@@ -940,7 +937,7 @@ const requirePerson = async () => {
 /**
  * The dock's decision. A comment it carries is on the lines of the marker
  * the composer showed attached when the unit owns them, else on the whole
- * unit (10.102); Records' append rules decide the rest.
+ * unit; Records' append rules decide the rest.
  */
 export async function recordDecision(input: {
   unitId: string

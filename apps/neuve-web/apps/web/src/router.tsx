@@ -68,7 +68,7 @@ export function getRouter() {
     routeTree,
     scrollRestoration: true,
     // The desk's own scroll container starts at the top of each unit,
-    // instead of inheriting the previous unit's position (round 3, item 10).
+    // instead of inheriting the previous unit's position.
     scrollToTopSelectors: ["[data-desk-scroll]"],
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

@@ -141,8 +141,6 @@ export const DeskMainBoard: Story = {
   args: deskAt("revoke-live", { open: "conflict", comments: "seeded" }),
 }
 
-/* ── Floating layers: anchored to the pin, placed against the viewport ── */
-
 const scrollRoot = (canvasElement: HTMLElement) =>
   canvasElement.querySelector<HTMLElement>("main > div")!
 
@@ -362,8 +360,6 @@ export const NeighborExpanded: Story = {
   args: deskAt("revoke-live", { state: { neighborOpen: true } }),
 }
 
-/* ── Diff layout and wrapping ─────────────────────────── */
-
 /** Split: removed and added rows side by side; pins on the new-side row. */
 export const Split: Story = {
   args: deskAt("revoke-live", { layout: "split" }),
@@ -413,7 +409,7 @@ function diffToolbar(canvas: ReturnType<typeof within>) {
 }
 
 /**
- * The toolbar's only meta is "N/M viewed" (round 6): no unit stats beside
+ * The toolbar's only meta is "N/M viewed": no unit stats beside
  * it, and no standing note about Split's width.
  */
 export const ToolbarMeta: Story = {
@@ -571,14 +567,11 @@ export const SplitFallsBackWhenNarrow: Story = {
   },
 }
 
-/* ── Rail ──────────────────────────────────────────────── */
-
-/** The rail collapsed to its 60px icon column. */
 /**
  * The rail echoes an agent's review as the 16px mark only (avatar + verdict
  * icon; the words are for screen readers), with no lane note: the review is
- * said in words once, in the unit's review card (round 4.3). A one-hunk unit
- * reads "1 hunk".
+ * said in words once, in the unit's review card. A one-hunk unit reads
+ * "1 hunk".
  */
 export const RailReviewMarks: Story = {
   args: deskAt("index-writes"),
@@ -615,6 +608,7 @@ export const RailReviewMarks: Story = {
   },
 }
 
+/** The rail collapsed to its 60px icon column. */
 export const RailCollapsed: Story = {
   args: deskAt("revoke-live", { rail: "collapsed" }),
 }
@@ -632,8 +626,6 @@ export const RailShortcut: Story = {
     await waitFor(() => expect(nav).not.toHaveAttribute("data-collapsed"))
   },
 }
-
-/* ── Viewed files ──────────────────────────────────────── */
 
 /**
  * Files marked viewed before a reload stay viewed: browser storage is read on
@@ -678,8 +670,6 @@ export const ViewedAfterReload: Story = {
   },
 }
 
-/* ── Agents ────────────────────────────────────────────── */
-
 export const AgentsOpen: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
@@ -689,8 +679,6 @@ export const AgentsOpen: Story = {
     )
   },
 }
-
-/* ── Threads ───────────────────────────────────────────── */
 
 /** An open thread: Maya's comment and Implementer 1's reply. */
 export const ThreadOpen: Story = {
@@ -891,8 +879,6 @@ export const ThreadProgression: Story = {
   },
 }
 
-/* ── New commit mid-review (Cycle.dc.html) ─────────────── */
-
 /** A new commit landed: the dark notice, Later / What changed. */
 export const NewCommitNotice: Story = {
   args: deskAt("revoke-new-commit"),
@@ -918,8 +904,6 @@ export const NewCommitLater: Story = {
   },
 }
 
-/* ── Units in other lanes (Lanes.dc.html) ──────────────── */
-
 /** Suggested: Agent approved · Request changes or Agree. */
 export const SuggestedUnit: Story = {
   args: deskAt("suggested"),
@@ -936,7 +920,7 @@ export const SuggestedRequestingChanges: Story = {
 
 /**
  * Agentic review: the agent sent it back. You can Comment or Request
- * changes, never approve: approvals there are the agent's (13.25).
+ * changes, never approve: approvals there are the agent's.
  */
 export const AgenticUnit: Story = {
   args: deskAt("agentic"),
@@ -964,7 +948,7 @@ export const AgenticRequestByKeyboard: Story = {
     const text = await canvas.findByRole("textbox", {
       name: "What needs to change",
     })
-    // Blank, ⌘↵ sends nothing: a request says what to change (10.69).
+    // Blank, ⌘↵ sends nothing: a request says what to change.
     text.focus()
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}")
     await expect(
@@ -1010,8 +994,6 @@ export const StaticGeneratedDiff: Story = {
 export const StaticGeneratedDiffOpen: Story = {
   args: deskAt("static", { state: { generatedOpen: true } }),
 }
-
-/* ── Dock ──────────────────────────────────────────────── */
 
 export const Composing: Story = {
   args: deskAt("revoke-live", {
@@ -1104,7 +1086,7 @@ export const ApprovedLastUndecidedOlderReview: Story = {
 }
 
 /**
- * Unit switch (round 3, item 10): the clicked rail row is selected with a
+ * Unit switch: the clicked rail row is selected with a
  * spinner; after 150ms without arrival the current unit dims to 45%. Arrival
  * remounts the desk at the top of the new unit.
  */
@@ -1125,7 +1107,7 @@ export const SwitchingUnit: Story = {
 }
 
 /**
- * Review F3: the host router settled back on this unit (Back during a
+ * The host router settled back on this unit (Back during a
  * switch, or a superseded navigation): pendingUnitId is null, so the
  * switching state clears and the desk is never left dimmed.
  */
@@ -1161,9 +1143,9 @@ export const SwitchDrivenByRouter: Story = {
 }
 
 /**
- * The dock never covers code at the end of the unit (round 3, item 11): the
- * last file ends at least 24px above the dock, and the scroll padding
- * matches the measured dock height.
+ * The dock never covers code at the end of the unit: the last file ends at
+ * least 24px above the dock, and the scroll padding matches the measured
+ * dock height.
  */
 export const DockClearance: Story = {
   play: async ({ canvasElement }) => {
@@ -1175,7 +1157,7 @@ export const DockClearance: Story = {
     await waitFor(() => {
       const dock = canvasElement
         // The dock bar's body (its fill; the bar draws its shadow as a
-        // filter since round 7).
+        // filter).
         .querySelector<HTMLElement>("[data-dock-body]")
         ?.getBoundingClientRect()
       const cards = hosts(canvasElement)
@@ -1358,7 +1340,7 @@ export const RangedResponsibility: Story = {
   },
 }
 
-/* ── The dock hands focus across its states ───────────────
+/*
  * A dock step asks the state it leads to (on this unit) to take focus, and
  * the request waits for a live decision however long the server takes. It
  * ends without moving focus when the decision fails, when focus moves
@@ -1533,16 +1515,14 @@ export const DockOnePressWithCardOpen: Story = {
   },
 }
 
-/* ── Typing in the dock ────────────────────────────────── */
-
 /**
  * Types into a dock composer's text one key at a time and fails if the
  * desk scrolled or the composer moved. The browser's caret reveal acts only
  * on trusted keys, which a play can't send, so the play checks what it
  * acts on: the text sits inside the desk's view, clear of the scroll
- * padding, so the reveal has nothing to scroll. Before the fix the padding
- * (the dock's height) covered the dock's own text, and every keystroke
- * scrolled the desk toward the unit's end. The composer keeps its bottom
+ * padding, so the reveal has nothing to scroll. If the padding (the dock's
+ * height) covered the dock's own text, every keystroke would scroll the desk
+ * toward the unit's end. The composer keeps its bottom
  * edge: when a line wraps it grows upward, and only what is inside it moves
  * (the button row under the text). Nothing outside it moves, except where
  * the draft offer leaves on the first key (`offer`): the text takes its
@@ -1605,7 +1585,7 @@ const longAgenticDesk = {
 }
 
 /**
- * The owner's case: "Comment on this unit" on a long unit, mid-scroll.
+ * "Comment on this unit" on a long unit, mid-scroll.
  * Typing scrolls nothing and moves nothing around it.
  */
 export const DockTypingHoldsTheDesk: Story = {
@@ -1763,8 +1743,6 @@ export const DockTypingGrowsInView: Story = {
   },
 }
 
-/* ── Phone width ───────────────────────────────────────── */
-
 /** A 375×812 phone (the desk meta's viewport): the column is the page's width. */
 const PHONE = {
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -1784,9 +1762,9 @@ async function expectPhoneWidth(doc: Document, width = 375) {
 
 /**
  * Everything at phone width stays inside the page: nothing scrolls it
- * sideways. Before the fix the read-only neighbor's Show button overran the
- * page by 36px; on a phone that widens the layout viewport, which zooms the
- * page out and pushes the sticky dock partly below the screen. The play
+ * sideways. On a phone, an element past the edge widens the layout viewport,
+ * which zooms the page out and pushes the sticky dock partly below the
+ * screen. The play
  * scrolls into the unit, where the dock floats over the code, and asserts
  * the dock sits wholly on screen.
  */
@@ -1896,10 +1874,8 @@ export const PhoneNeighborFits: Story = {
 
 /**
  * The header on a phone: two rows, the logomark and controls, then the
- * breadcrumb on one line. Before the fix it wrapped onto four rows, 180px
- * tall at 375 (202px at 320) with the controls on rows of their own. Every
- * control stays on screen with its name, the agents' count and the commit
- * whole; the branch shortens instead of wrapping.
+ * breadcrumb on one line. Every control stays on screen with its name, the
+ * agents' count and the commit whole; the branch shortens instead of wrapping.
  */
 async function expectHeaderFits(canvasElement: HTMLElement, width: number) {
   const doc = canvasElement.ownerDocument
@@ -1978,9 +1954,7 @@ export const PhoneHeaderFits320: Story = {
 
 /**
  * The decided dock at 320: what you did on the first row, Undo and the way
- * on (Next unit or Back to batch) on the second, all inside the page. Before
- * the fix the bar kept one row and the way on ran 4–34px past the page,
- * which scrolled it sideways.
+ * on (Next unit or Back to batch) on the second, all inside the page.
  */
 async function expectDecidedDockFits(canvasElement: HTMLElement, name: RegExp) {
   const doc = canvasElement.ownerDocument
@@ -2050,8 +2024,6 @@ export const PhoneApprovedLastUndecided: Story = {
   },
 }
 
-/* ── Tabbing through the dock ──────────────────────────── */
-
 /** The dock's controls in tab order (none sets a positive tabindex). */
 function dockStops(dock: HTMLElement) {
   return [
@@ -2069,11 +2041,10 @@ function dockStops(dock: HTMLElement) {
 /**
  * Tabs from `start` through every control in the dock to its last, then
  * back, and fails if the desk scrolled. The desk's scroll padding reserves
- * the dock's height so landings clear it; before the fix that padding also
- * covered the dock's own buttons, so focusing one (Tab from a composer to
- * its Cancel) scrolled the desk to uncover it: 478px on a long unit. With
- * focus back out of the dock the padding returns, so landings still clear
- * the dock.
+ * the dock's height so landings clear it. If that padding also covered the
+ * dock's own buttons, focusing one (Tab from a composer to its Cancel) would
+ * scroll the desk to uncover it. With focus back out of the dock the padding
+ * returns, so landings still clear the dock.
  */
 async function expectTabbingHoldsTheDesk(
   canvasElement: HTMLElement,

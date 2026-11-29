@@ -1,5 +1,5 @@
 /*
- * "Start a review" on the empty batch overview (M5 ST1–ST4): what the host
+ * "Start a review" on the empty batch overview: what the host
  * loads before the reader presses it, and the running state it shows while
  * the requested review works. The BFF fills these from git and Records; the
  * mock pages and stories pass fixtures.
@@ -7,7 +7,7 @@
 
 /**
  * The pipeline's stages, in receipt order: the fixed review shape's `Stage`
- * in `packages/harness/src/budget.ts` (12.41). The web app does not import
+ * in `packages/harness/src/budget.ts`. The web app does not import
  * the harness for this; a test in `apps/web` keeps the two lists equal.
  */
 export const REVIEW_STAGES = [
@@ -23,7 +23,7 @@ export const REVIEW_STAGES = [
 export type ReviewStage = (typeof REVIEW_STAGES)[number]
 
 /**
- * What the press will review, shown before it starts (ST2, 10.103): a feature
+ * What the press will review, shown before it starts: a feature
  * branch against its base, or the branch the repository works on directly
  * (main) against its remote-tracking copy (origin/main).
  */
@@ -40,14 +40,14 @@ export interface ReviewStartPreview {
   route: string
 }
 
-/** Where a requested review is (ST3, ST4). */
+/** Where a requested review is. */
 export type RunningPhase =
   /** Waiting for the running worker to pick it up. */
   | { kind: "queued" }
   /** No worker is running for this repository. */
   | { kind: "no-worker" }
   /**
-   * The running worker lacks the route's sign-in and holds the job (10.17).
+   * The running worker lacks the route's sign-in and holds the job.
    * `account` is set for a Claude Code route: `credential` is then the
    * worker's own sentence on the account's state and the command that fixes
    * it, shown whole.
@@ -97,9 +97,8 @@ const IN_TURN: ReadonlyArray<ReviewStage> = ["precompute", "frame", "map"]
  * scope-change judges and the frame, Map's manifest and map, one Find per
  * lens, one Verify per finding, Link's fill and its link, one Publish per
  * run, written when the run's publisher ends), so one completion never
- * finishes a stage. The orders below were measured on 12 November 2026 over
- * the `stage.completed@1` events of 250 runs of today's pipeline in the pi
- * worktree's Records:
+ * finishes a stage. The orders below hold over the `stage.completed@1`
+ * events of 250 measured runs:
  *
  * - Precompute, Frame and Map run in turn: no stage's completion came before
  *   the last of the stage before it. Each is done once a later stage has a

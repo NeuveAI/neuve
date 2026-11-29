@@ -38,7 +38,7 @@ import {
 import { withDeliverySettings } from "@workspace/ui/neuve/story-kit/settings"
 
 /**
- * Review delivery on the desk (Delivery.dc.html, round 4). One dial with
+ * Review delivery on the desk (Delivery.dc.html). One dial with
  * four stops; the cited facts never change, higher stops add layers, and
  * Guided trades the diff for the change checked against its ticket. Stories
  * read an in-memory workspace setting (never the one stored in this
@@ -66,7 +66,7 @@ export const Facts: Story = {
   },
 }
 
-/** Briefed: today's cited claims, one per line; nothing else is added. */
+/** Briefed: the cited claims, one per line; nothing else is added. */
 export const Briefed: Story = { args: { initialDeliveryStop: "briefed" } }
 
 /** Explained: the same paragraph, the flow and the terms from owned lines. */
@@ -262,12 +262,10 @@ export const ApproveInstead: Story = {
   },
 }
 
-/* ── No agent verdict on a human-required unit (10.122) ── */
-
 /**
  * At Guided on a human-required unit R1 also sent back, before the human
- * decides: the desk shows no agent verdict there (10.122). R1's request
- * stays in the unit's context in Records (4.14) and is to reach the desk only
+ * decides: the desk shows no agent verdict there. R1's request stays in the
+ * unit's context in Records and is to reach the desk only
  * as a reviewer finding; no R1 review card renders, and the dock's suggested
  * review is the only verdict shown. Every review mark on the desk is the
  * suggestion's (goDeliveryAgentRequestedDeskFixture).
@@ -414,7 +412,7 @@ export const GuidedFlowOpensSource: Story = {
 }
 
 /**
- * Human-suggested (Option A): the agent's review is one card. The review
+ * Human-suggested: the agent's review is one card. The review
  * mark leads (R1, check, "R1 approved"; provenance on the avatar), then the
  * reason and the evidence. At Guided the ticket's rows wait inside the card
  * behind "Why" with the computed count; there's no separate card, no
@@ -545,7 +543,7 @@ export const GuidedHumanSuggestedNoDisposition: Story = {
 const SCOPE = "Scope: Revoked links keep working for open sessions"
 
 /**
- * Scope fallback (S2): SHR-212 has a scope but no "Done when". Ring marks,
+ * Scope fallback: SHR-212 has a scope but no "Done when". Ring marks,
  * Covered / Not covered / No evidence, a computed "2 of 3 not covered",
  * and the suggested review still ends a human-required unit.
  */
@@ -576,10 +574,11 @@ export const GuidedScopeDark: Story = {
   globals: { theme: "dark" },
 }
 
-/* ── The Scope card's checkpoints (11.23) ─────────────────
- * Unmet checkpoints (Missing, Out of date, Conflicting) sit under the item
- * they fail; every other one is one count row at the card's foot, a native
- * disclosure grouped by item. The agent's word never changes with them.
+/*
+ * The Scope card's checkpoints. Unmet checkpoints (Missing, Out of date,
+ * Conflicting) sit under the item they fail; every other one is one count row
+ * at the card's foot, a native disclosure grouped by item. The agent's word
+ * never changes with them.
  */
 
 /** The foot's count row, by its accessible name. */
@@ -612,7 +611,7 @@ export const GuidedScopeCheckpoints: Story = {
     // The agent's word stays: a checkpoint is not a verdict.
     for (const status of ["Covered", "Not covered", "No evidence"])
       await expect(within(card).getByText(status)).toBeInTheDocument()
-    // One unmet list only: the met items look as before.
+    // One unmet list only: the met items keep their usual look.
     await expect(
       within(card).queryAllByRole("list", { name: /unmet checkpoint/ })
     ).toHaveLength(1)
@@ -684,7 +683,7 @@ export const GuidedScopeCheckpointsDark: Story = {
   globals: { theme: "dark" },
 }
 
-/** Every checkpoint met: every item looks as before; the foot counts them. */
+/** Every checkpoint met: every item keeps its usual look; the foot counts them. */
 export const GuidedScopeAllMet: Story = {
   args: { data: scopeAllMetDeskFixture, initialDeliveryStop: "guided" },
   play: async ({ canvasElement }) => {
@@ -809,15 +808,15 @@ export const GuidedScopeAgentReview: Story = {
 /** The Gathered scope card's region name: the label and the intent line. */
 const GATHERED = "Gathered scope: Retry index writes when SQLite reports busy"
 
-/** The subtitle of an unlinked gathered scope, verbatim (user, 2026-10-14). */
+/** The subtitle of an unlinked gathered scope, verbatim. */
 const UNLINKED =
   "No ticket or doc is linked to this change, so this briefing and any suggested review come from the code and its history alone."
 
 /**
  * No usable ticket: the harness gathered the scope from the change, its
- * history, the blast radius and an earlier review (round-4.md, "Scope is
- * always gathered"). "Gathered scope" over the intent, no ticket id, ring
- * marks, Source/History/Graph pins, and the suggested review still follows.
+ * history, the blast radius and an earlier review. "Gathered scope" over the
+ * intent, no ticket id, ring marks, Source/History/Graph pins, and the
+ * suggested review still follows.
  */
 export const GuidedGatheredScope: Story = {
   args: { data: gatheredDeliveryDeskFixture, initialDeliveryStop: "guided" },
@@ -896,7 +895,7 @@ export const GuidedGatheredUnlinkedDark: Story = {
 }
 
 /**
- * The line inside the agent's review card (user, 2026-10-14): it names that
+ * The line inside the agent's review card: it names that
  * review, as read on screen (the link's hidden "(R1, go to review)" aside).
  */
 const UNLINKED_REVIEW =
@@ -1161,7 +1160,7 @@ export const GuidedCheckMissing: Story = {
  * Agentic review: the agent's review card says the verdict once ("R2
  * requested changes"); the check's rows follow as reasons, with no
  * suggested review; the dock says what it covers and offers Comment and
- * Request changes, never an approval (13.25).
+ * Request changes, never an approval.
  */
 export const GuidedAgentic: Story = {
   args: {
@@ -1187,7 +1186,7 @@ export const GuidedAgentic: Story = {
 
 /**
  * Static automation: no agent review; the dock shows the check's result,
- * once, with no action (13.25).
+ * once, with no action.
  */
 export const GuidedStatic: Story = {
   args: {
@@ -1264,7 +1263,7 @@ export const SuggestedReviewSent: StoryObj = {
   },
 }
 
-/* ── Only the stops a unit has ─────────────────────────────
+/*
  * A unit offers only the stops it has content for (the payload's
  * `stops`). The dial keeps its four places; a stop not offered is a
  * disabled radio the arrow keys skip. A reader whose default is Guided sees

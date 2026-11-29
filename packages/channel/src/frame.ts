@@ -84,7 +84,6 @@ const PlanSchema = z.object({
 	approved: z.object({ by: text, at: z.number() }).optional(),
 }) satisfies z.ZodType<Plan>;
 
-// Comments on a plan.
 const fileLine = z.object({ line: id, text });
 const send = z.object({ at: z.number(), submission: id, entry: id.optional() });
 const PlanCommentSchema = z.object({
@@ -107,7 +106,6 @@ const PlanCommentSchema = z.object({
 		z.object({ kind: z.literal("agent"), id: text, model: text, at: z.number(), text }),
 	])),
 }) satisfies z.ZodType<PlanComment>;
-// End of comments on a plan.
 
 const AgentFailureSchema = z.object({
 	role: z.enum(["implementer", "reviewer"]),

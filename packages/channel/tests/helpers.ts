@@ -143,7 +143,6 @@ export function faux() {
 
 export type Log = { level: string; event: string; fields?: Record<string, unknown> }[];
 
-/** One channel over a real SQLite file, real shells, and real Git, reopenable like a restart. */
 /** A closed channel's file as it stands. SQLite on macOS refuses a plain read-only open once a clean close has deleted the WAL. */
 export const closedDatabase = (path: string): DatabaseSync => {
 	const uri = pathToFileURL(path);
@@ -151,6 +150,7 @@ export const closedDatabase = (path: string): DatabaseSync => {
 	return new DatabaseSync(uri.href, {readOnly: true});
 };
 
+/** One channel over a real SQLite file, real shells, and real Git, reopenable like a restart. */
 export class Fixture {
 	readonly envs = new Map<string, NodeExecutionEnv>();
 	readonly log: Log = [];

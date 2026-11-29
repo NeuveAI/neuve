@@ -7,8 +7,8 @@ import type {
 
 /*
  * What the home page (`/`) shows: every review's batches, newest review
- * first, each with its batch digest (14.30, 14.31), its units by lane, what
- * waits on the reader (14.33) and where its review stands.
+ * first, each with its batch digest, its units by lane, what waits on the
+ * reader and where its review stands.
  */
 
 /** One batch as the home page shows it. */
@@ -23,7 +23,7 @@ export interface HomeBatch extends ReviewBatch {
   digest?: string
   /** The digest's account of what was verified, as plain text. */
   toCheck?: string
-  /** What the batch removes, disables or narrows (13.19), one sentence each. */
+  /** What the batch removes, disables or narrows, one sentence each. */
   removes?: Array<string>
   /** Human units it asks a person about, decided or not (`needYou` waits). */
   asked: number

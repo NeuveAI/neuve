@@ -17,7 +17,7 @@
  *          (instant). Below 861px "Show all N units" opens the group in a
  *          sheet: scrim, then the sheet rises y 24 → 0, opacity 0 → 1
  *          (detail 240ms, emphasized decelerate); it closes at once
- *    0ms   unit switch (round 3): the clicked row selects at once and its
+ *    0ms   unit switch: the clicked row selects at once and its
  *          lane glyph becomes a spinner (workingSpin 900ms turn); the desk
  *          dims the old unit to 45% (switchDim 160ms) once the switch has
  *          taken 150ms (switchWait; review-desk-screen); arrival remounts
@@ -137,7 +137,7 @@ export const HostPendingUnitContext = React.createContext<
 >(undefined)
 
 /**
- * The unit being switched to, or null (round 3, item 10; review F3/N1).
+ * The unit being switched to, or null.
  * Derived, never mirrored: with a router host it is the router's pending
  * location (so Back, superseded navigations, errors and refreshes of the
  * current unit settle it); without one it is the clicked unit.
@@ -201,8 +201,8 @@ const DOCK_CHIP: Partial<
  * A rail card's tag: the disposition standing on its unit, in the words the
  * dock shows for it, so a card says the same open or not. The open card
  * reads the dock first, which also holds what only it knows (a decision
- * just sent or undone, a comment), then its decision signal, before the
- * standing disposition, as it did before every card showed one.
+ * just sent or undone, a comment), then its decision signal, then the
+ * standing disposition.
  */
 export function railCardChip(
   unit: Pick<RailUnit, "disposition">,

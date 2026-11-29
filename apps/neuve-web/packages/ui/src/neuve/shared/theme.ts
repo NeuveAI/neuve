@@ -2,7 +2,7 @@
  * Theme switching without React state.
  *
  * The theme lives on <html> as the `.dark` class (shadcn convention) and in
- * localStorage. Light is the default (user decision), so the first paint is
+ * localStorage. Light is the default, so the first paint is
  * light unless the reader pinned dark. Components never read the theme: icons
  * and labels swap through the `dark:` variant, which keeps server and client
  * markup identical.

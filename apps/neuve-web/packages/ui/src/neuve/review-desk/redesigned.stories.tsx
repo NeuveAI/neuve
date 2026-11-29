@@ -185,12 +185,10 @@ export const GuidedRowStatuses: Story = {
   },
 }
 
-/* ── Guided rows without proof, and the agent's readings ── */
-
 const SCOPE = "Scope: Share low-risk reads"
 
 /**
- * The owner's case: no row of the checkout has proof recorded. Each keeps
+ * No row of the checkout has proof recorded. Each keeps
  * its status, says Missing as the checkpoints do, and shows under its line
  * what the agent read in the changed lines, with those lines pinned once.
  */
@@ -277,8 +275,6 @@ export const AgenticReviewMessage: Story = {
     await expect(canvas.queryByText(LINE)).toBeNull()
   },
 }
-
-/* ── Each section's own verdict inside one unit ──────────── */
 
 /**
  * The rows of a joined unit: one region per change, named by its title,
@@ -498,8 +494,6 @@ export const AgenticSectionsDecided: Story = {
   },
 }
 
-/* ── Briefed and Explained from the briefing step ────────── */
-
 /** The terms on screen, by their words: each `dt` the briefing lists. */
 const termsShown = (canvasElement: HTMLElement) =>
   Array.from(canvasElement.querySelectorAll("dt")).map(
@@ -665,8 +659,6 @@ export const BriefingGap: Story = {
     await visible(canvas.getByText(BRIEFING_GAP_NOTE))
   },
 }
-
-/* ── Cited phrases and their markers ─────────────────────── */
 
 /**
  * A paragraph's links and chips in reading order, by what each names: a

@@ -1,5 +1,5 @@
 /*
- * Whether the branch has moved past the head a batch reviewed (10.103): the
+ * Whether the branch has moved past the head a batch reviewed: the
  * overview offers the next review only then. A head that differs is not
  * enough. Checking out an unrelated branch, or resetting behind the reviewed
  * head, is not new work since the review.

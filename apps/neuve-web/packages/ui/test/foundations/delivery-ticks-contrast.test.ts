@@ -1,5 +1,5 @@
 /**
- * Delivery ticks contrast (round 6, DialTitle.dc.html B): the glyph's
+ * Delivery ticks contrast (DialTitle.dc.html B): the glyph's
  * filled and hollow ticks are non-text graphics that carry the stop's depth
  * (WCAG 1.4.11, ≥ 3.05:1, the 3:1 minimum plus contrast.test.ts's rendering
  * margin) on every fill they are drawn on, in both themes. The glyph's name

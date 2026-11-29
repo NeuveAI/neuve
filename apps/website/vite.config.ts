@@ -5,8 +5,8 @@ import { defineConfig, type Plugin, type ViteDevServer } from "vite";
 /**
  * The landing site: a static page. `vite build` writes the client assets to
  * dist/, `vite build --ssr` writes the renderer to dist-ssr/, and
- * scripts/prerender.ts fills dist/index.html with the rendered page and
- * writes dist/_headers. Nothing runs on a server.
+ * scripts/prerender.ts fills dist/index.html with the rendered page. Nothing
+ * runs on a server.
  */
 /** `vite dev` renders the page into index.html as the build does, so dev serves the real page. */
 function renderInDev(): Plugin {

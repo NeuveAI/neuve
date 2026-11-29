@@ -34,7 +34,7 @@ export type NeuveDestination =
   | { to: "unit"; unitId: string }
   /** What a new commit asks of the reviewer (commit lineage). */
   | { to: "changes"; commit: string; fromRevisionId?: string }
-  /** Workspace settings (round 4: the Review delivery section). */
+  /** Workspace settings (the Review delivery section). */
   | { to: "settings" }
 
 export type NeuveMode = "live" | "mock"

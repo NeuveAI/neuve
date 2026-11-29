@@ -68,8 +68,8 @@ export interface DeliveryDialProps {
   edge?: "card" | "line"
   /**
    * Popover only: page, the card surface (default); dock, the decision
-   * dock's dark surface, for the dial opened from the dock's glyph (round
-   * 7): the dock fill, a dock-hover thumb, dock-muted stops and dock-fg on
+   * dock's dark surface, for the dial opened from the dock's glyph: the
+   * dock fill, a dock-hover thumb, dock-muted stops and dock-fg on
    * hover and the checked stop. Its shadow and its inverse focus ring come
    * from the dock it opens in (its drop-shadow filter and data-surface).
    */

@@ -31,8 +31,6 @@ function resolve(query: string): string {
   })
 }
 
-/* ── matchMedia ─────────────────────────────────────────────────────── */
-
 const nativeMatchMedia = window.matchMedia.bind(window)
 /**
  * Query lists someone listens to. Held strongly, like the browser holds a
@@ -110,8 +108,6 @@ window.matchMedia = (query: string) => {
   if (!FEATURE.test(query)) return nativeMatchMedia(query)
   return new ShimQuery(query)
 }
-
-/* ── CSS media rules ────────────────────────────────────────────────── */
 
 const original = new WeakMap<CSSMediaRule, string>()
 /**

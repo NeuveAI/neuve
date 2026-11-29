@@ -5,9 +5,9 @@ import type { SavedFeedback } from "@workspace/ui/neuve/types"
 import { recordFeedback } from "./feedback.server"
 
 /*
- * The desk's feedback command (M5 S7, 10.100): a server function over
+ * The desk's feedback command: a server function over
  * feedback.server.ts; the desk load carries the read. It is a POST behind
- * the CSRF middleware in src/start.ts (ID2), recorded as the person git
+ * the CSRF middleware in src/start.ts, recorded as the person git
  * names in the repository. Records' append rules check the target and the answer again;
  * a refusal comes back as an error the control announces.
  */
@@ -45,7 +45,7 @@ export const Submission = z.discriminatedUnion("on", [
     ...common,
     grade: Grade.optional(),
     between: Grade.optional(),
-    // The note's rubric (10.107): each row optional; an unanswered row is
+    // The note's rubric: each row optional; an unanswered row is
     // left out, never sent as yes. The check row is asked only when the
     // reference has a check.
     saysWhy: YesNo.optional(),

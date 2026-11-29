@@ -10,7 +10,7 @@ import type { AvatarSize } from "@workspace/ui/neuve/shared/person-avatar"
 import type { AgentRole, BranchAgent } from "@workspace/ui/neuve/types"
 
 /**
- * An agent's avatar (changes/round-4.md § Review identity, Verdicts.dc.html):
+ * An agent's avatar (Verdicts.dc.html):
  * one SVG on a 24 × 29.2 grid (viewBox 0 -1.2 24 29.2), so the antenna, the
  * dashed edge and the id scale together at every size.
  *
@@ -28,8 +28,8 @@ import type { AgentRole, BranchAgent } from "@workspace/ui/neuve/types"
  * attached to the avatar. Connection status lives beside it (the agents
  * popover's dot and label; the header's "N agents · M live").
  *
- * ANIMATION STORYBOARD: comment pin states (round-4.md § Comment pins,
- * Verdicts.dc.html "Comment pins · state around the avatar")
+ * ANIMATION STORYBOARD: comment pin states (Verdicts.dc.html "Comment pins ·
+ * state around the avatar")
  *
  *    0ms   hover / focus / open: a ring fades in just OUTSIDE the dashed
  *          edge, with the same opening under the antenna (140ms, standard
@@ -60,7 +60,7 @@ const AGENT_SIZE: Record<AvatarSize, string> = {
  */
 export type AgentPinState = "rest" | "hover" | "focus" | "open" | "resolved"
 
-/** Ring fade in / out (ms): round-4.md § Comment pins. */
+/** Ring fade in / out (ms). */
 const PIN_RING = { enter: TIMING.pinRing, exit: TIMING.pinRingExit } as const
 
 /**

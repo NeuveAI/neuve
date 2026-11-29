@@ -29,8 +29,6 @@ export function createDeferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-// Layout helpers
-
 interface PrepareLayoutTarget<LAnnotation> {
   forceRenderOverride: true | undefined;
   updateExternalDiff(fileDiff: FileDiffMetadata): boolean;

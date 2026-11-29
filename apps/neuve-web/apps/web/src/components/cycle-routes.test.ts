@@ -1,8 +1,8 @@
 /**
- * The cycle addresses Ace's review cards open (contract section 5):
+ * The cycle addresses Ace's review cards open:
  * `/cycles/<cycle>` is the home list scoped to that review, so a person sees
- * every batch and the whole cycle's lanes, never only its first batch
- * (NEU-434); `/cycles/<cycle>/desk` opens the unit the cycle's desk entry
+ * every batch and the whole cycle's lanes, never only its first batch;
+ * `/cycles/<cycle>/desk` opens the unit the cycle's desk entry
  * chooses across all its batches. Both keep the coding workspace's
  * `returnTo`, so "Return to channel" survives a review opened in its own
  * tab. The loaders run as the router runs them, with the BFF's reads

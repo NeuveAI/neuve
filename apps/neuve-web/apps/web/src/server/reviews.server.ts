@@ -31,8 +31,7 @@ import { NoStore, readRecords, repository } from "./records.server"
  * The Reviews page's load (`/`): every review of the repository, newest run
  * first, ten to a page, through records-core's `ReviewList`. What waits on
  * a person, and the "Waiting on you" filter, are counted over the newest
- * `WAITING_CAP` reviews in one read; its span says how many it read, so we
- * see when a store-wide count is worth building.
+ * `WAITING_CAP` reviews in one read; its span says how many it read.
  *
  * A unit waits on a person while Records' closure rule
  * (`Dispositions.judgeDispositions`) still needs a person's act on it: a
@@ -44,7 +43,7 @@ import { NoStore, readRecords, repository } from "./records.server"
  * link's `laterThan`, leads from it to a unit that opens, which counts in
  * its own review instead. Nor does any unit of a review a later published
  * review's range holds (`replacedOf`): that review reviewed the same
- * changes, so only the newest review per branch counts (14.33). A review
+ * changes, so only the newest review per branch counts. A review
  * whose every human unit is taken over is older: its row asks for nothing
  * and says a newer review replaced it. The BFF decides nothing: Records says
  * each review's state, lanes, lineage and dispositions, and git says how
@@ -78,7 +77,7 @@ export const LANE_ORDER: ReadonlyArray<ReviewLane> = [
   "static-automation",
 ]
 
-/** A unit the review never assessed reads as human-suggested (10.100). */
+/** A unit the review never assessed reads as human-suggested. */
 export const laneOf = (lane: RecordedLane) =>
   lane === null ? "human-suggested" : LANE[lane]
 
@@ -203,7 +202,7 @@ export const rebasedOf = (
  * The reviews a later review replaces: one opened later, with every batch
  * published, whose base is at or before the earlier base and whose head is
  * at or past the earlier head. It reviewed the same changes, and decisions
- * carry to the units that didn't change (14.12). A later review that
+ * carry to the units that didn't change. A later review that
  * published nothing, or stopped short of its batches, may not hold what the
  * earlier one asks.
  */
@@ -228,7 +227,7 @@ export const replacedOf = (
 
 /**
  * Whether "Waiting on you" lists a review, given its units that wait
- * (14.33) and how its range ended. A review still open is listed while
+ * and how its range ended. A review still open is listed while
  * anything of it waits; a landed or gone one (its commits rewritten, maybe
  * landed under new hashes) only while a human-required unit waits, since a
  * person still decides it.
@@ -473,8 +472,7 @@ export const standingOf = (
     const notRead = new Set<string>()
     for (const [unitId, sections] of judgements)
       if (excludedSections(sections) !== undefined) notRead.add(unitId)
-    // What this load read, so the span shows when a Records read that
-    // answers all of it at once is worth building.
+    // What this load read, for the span.
     yield* Effect.annotateCurrentSpan({
       "neuve.reviews.successor-walks": walks,
       "neuve.reviews.successor-reviews": cache.size,

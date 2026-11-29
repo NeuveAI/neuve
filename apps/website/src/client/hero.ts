@@ -23,14 +23,12 @@ import {
  * It pauses when less than that quarter is in view (or, on a screen
  * shorter than the stage, less than half the screen holds it) and
  * resumes from the same moment when it is back: the clock, the frame
- * loop and the rows' transitions stop, so nothing runs off-screen (the
- * owner's ask).
+ * loop and the rows' transitions stop, so nothing runs off-screen.
  *
  * Four phases, staggered: each one completes and rests (about 0.9s,
  * nothing moving) before the next begins, and inside a phase its items
  * start one after another (staggered, so some overlap) so the eye can
- * follow each. Second pass, after the owner found the first slow-down
- * still too quick.
+ * follow each.
  *
  *  0.0s   the range: every changed line as a + or − glyph, at rest
  *  0.6s   GATHER: lines gather into 26 parts (review units), one every
@@ -388,9 +386,9 @@ export function initHero(freezeAt: number | null) {
         ctx.fillRect(x, tr.y - 8, 1.5, tr.h + 16);
       }
     });
-    // The text around the canvas follows the same clock. The owner left the
-    // counts implicit (no covered, verified or counted figures); only the
-    // findings that reach the last step are counted.
+    // The text around the canvas follows the same clock. It shows no covered,
+    // verified or counted figures; only the findings that reach the last step
+    // are counted.
     youN.textContent = String(
       verified.filter(
         (_, v) => t > TIMING.you + v * TIMING.youEach + TIMING.youDur,
@@ -445,7 +443,7 @@ export function initHero(freezeAt: number | null) {
   // reader opens at rest is never left paused.
   let held: Animation[] = [];
   // Only a running loop collects: leaving the stage reports every 5% step,
-  // and a later call must not drop what the first one paused (review 18b).
+  // and a later call must not drop what the first one paused.
   const halt = () => {
     const wasRunning = raf !== 0;
     cancelAnimationFrame(raf);

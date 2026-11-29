@@ -1,13 +1,13 @@
-// Why (23 October 2026): the overview counted every human-required unit as waiting on the person and
-// listed it under "Needs your decision", ignoring decisions the desk already showed. A unit waits only
-// while no person has a current decision on it, by the same rule the desk uses: records-core's
+// Why: the overview must not count every human-required unit as waiting on the person or list it
+// under "Needs your decision" while ignoring decisions the desk shows. A unit waits only while no
+// person has a current decision on it, by the same rule the desk uses: records-core's
 // `judge` (a retracted disposition, or one recorded in an earlier cycle, is not current) read through
 // the BFF's `humanDispositions`. This runs that chain on a real store in a temporary directory: the
 // human commands record, `judge` reads, the projection decides what waits. A comment alone and an
 // agent's disposition are not a person's decision.
-// Why (23 October 2026, the batch menu): the header's menu says how many units of each batch still
+// Why, for the batch menu: the header's menu says how many units of each batch still
 // need the person; it must agree with the overview's own count, so it is read through the same rule.
-// Why (23 October 2026, the overview's unit rows): every laned unit is listed with the review that
+// Why, for the overview's unit rows: every laned unit is listed with the review that
 // stands on it. On human-required work only a person's decision shows; elsewhere the standing one,
 // the agent's unless a person's overrides it. The same `judge` chain decides it.
 import { mkdtempSync, rmSync } from "node:fs"
@@ -176,7 +176,7 @@ const overviewOf = (
           disposition: undefined,
           judgement: yield* Dispositions.judge(unit.unitId),
           citations: CITATIONS,
-          // Records gives every unit its checkpoints (11.16).
+          // Records gives every unit its checkpoints.
           checkpoints: [],
           proofCurrency: {},
         })

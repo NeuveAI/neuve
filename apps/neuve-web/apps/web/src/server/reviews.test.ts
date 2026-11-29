@@ -1,14 +1,14 @@
-// Why (25 October 2026, counting rule of 13 November): the Reviews page tells the owner what waits
+// Why: the Reviews page tells the owner what waits
 // on a person across every review. A human-required or human-suggested unit waits while Records'
 // closure rule leaves it open (the agent's disposition closes human-suggested work), and a unit the
-// review never assessed reads as human-suggested (10.100), never as a lane of its own or as
+// review never assessed reads as human-suggested, never as a lane of its own or as
 // human-required. Agentic and static-automation units never wait; nor does a unit no agent read or
 // one a newer review took over. Each batch's "to decide" must agree with its row's squares. A
 // review that has no batch yet (still running, or failed before publishing) is named by its
 // commit's subject. These pin that projection on the shape Records' review list returns; the
 // Records reads behind it run on real stores in `reviews-standing.test.ts`.
 //
-// Why (21 November 2026, NEU-433 and NEU-434): "Waiting on you" became the default list. Which
+// Why: "Waiting on you" is the default list. Which
 // reviews it holds and in what order decide what a person opens first, so they are pinned here: a
 // review a later review's range holds is never counted beside it, a landed review stays only while
 // a human-required unit waits, and human-required work comes first. A cycle's own address counts

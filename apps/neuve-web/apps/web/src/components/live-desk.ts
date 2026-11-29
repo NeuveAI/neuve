@@ -18,9 +18,9 @@ import {
 } from "@/server/review-commands"
 
 /**
- * The live desk's sinks (M5 §3.3, §6): the dock's decision, its comment and
+ * The live desk's sinks: the dock's decision, its comment and
  * undo, and line comments go to Records through the BFF's commands, as the
- * person git names (ID1). After each one the route's data is read again, so
+ * person git names. After each one the route's data is read again, so
  * the desk shows what Records holds. Comments live in a memory repository the
  * desk fills from the loaded records, never in browser storage.
  */

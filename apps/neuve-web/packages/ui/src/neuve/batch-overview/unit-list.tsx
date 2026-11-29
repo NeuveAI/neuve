@@ -52,8 +52,6 @@ import type {
 
 const STROKE = 1.75
 
-/* ── One unit row ─────────────────────────────────────────── */
-
 /**
  * A unit no agent read: its state in words, and the rule that marked it as
  * a tooltip on real hover or keyboard focus, which also describes the mark
@@ -155,8 +153,6 @@ function UnitRows({
     </ul>
   )
 }
-
-/* ── The units, grouped by lane ───────────────────────────── */
 
 const OTHER_LANES: ReadonlyArray<Exclude<ReviewLane, "human-required">> = [
   "human-suggested",

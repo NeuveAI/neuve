@@ -1,8 +1,8 @@
 /* ─────────────────────────────────────────────────────────
  * ANIMATION STORYBOARD — Delivery dial glyph bars (jig only)
  *
- * Four bars after the desk's title (DialTitle.dc.html, option B), filled up
- * to the stop. Story-local until the values are approved.
+ * Four bars after the desk's title (DialTitle.dc.html), filled up to the
+ * stop. Story-local.
  *
  *    0ms   the first bar that changes starts on SPRING.snappy: its fill
  *          grows from the base (scaleY) and fades in (opacity)
@@ -71,8 +71,6 @@ import type {
   DeliverySettingsAtom,
   DeliveryStop,
 } from "@workspace/ui/neuve/shared/delivery"
-
-/* ─── Bars: the glyph after the title ─────────────────────────────────── */
 
 /** Bar heights, short to tall (DialTitle.dc.html: 5 + 3 per bar). */
 const BAR_HEIGHTS = [5, 8, 11, 14] as const
@@ -233,8 +231,6 @@ function JigGlyph({ bars }: { bars: BarsController }) {
   )
 }
 
-/* ─── The panel ───────────────────────────────────────────────────────── */
-
 const slider = (
   value: number,
   min: number,
@@ -345,8 +341,6 @@ function readout(values: PanelValues) {
   )
 }
 
-/* ─── The stack's height over a change (the readout) ──────────────────── */
-
 /** The stack's visual height (transform included). */
 function stackHeight(root: ParentNode) {
   return (
@@ -422,8 +416,6 @@ function HeightReadout() {
     </figure>
   )
 }
-
-/* ─── The jig ─────────────────────────────────────────────────────────── */
 
 /** How long the readout traces the stack after a change (ms). */
 const TRACE_LENGTH = 1200
@@ -626,8 +618,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/* ─── Play helpers ────────────────────────────────────────────────────── */
-
 function dial(canvasElement: HTMLElement) {
   return within(dialGroup(canvasElement)!)
 }
@@ -707,8 +697,6 @@ async function ready(canvasElement: HTMLElement) {
     last = height
   }
 }
-
-/* ─── Stories ─────────────────────────────────────────────────────────── */
 
 /** The jig: tune with the panel, press Play, copy the values. */
 export const Jig: Story = {}
@@ -1309,8 +1297,6 @@ export const PhasedIsTheDefault: StoryObj = {
   },
 }
 
-/* ─── The default desk: nothing past the stack, leaving layers in place ── */
-
 /** A plain desk (no jig) at `stop`. */
 function plainDesk(stop: DeliveryStop) {
   return (
@@ -1458,8 +1444,6 @@ export const ReducedLeavesInPlace: StoryObj = {
   },
 }
 
-/* ─── Guards: each fails without the fix it names ─────────────────────── */
-
 /** Something a play does in the desk's own jotai store. */
 interface DeskCommand {
   inDesk: (set: Setter) => void
@@ -1493,12 +1477,12 @@ deskChoreographyAtom.onMount = (write) => {
 }
 
 /**
- * A leaving layer's fade never restarts (review r5-phased-1, F1). Briefed →
- * Guided; once the diff has started fading, its parent re-renders. The fade
- * carries on: the diff is at most MORPH_START_OPACITY (+0.05) when the morph
- * starts and gone (≤1%) from the next frame. Re-running the layer's
- * choreography on the new removal callback restarts the fade from where it
- * is, and the diff is still near opaque as the morph starts.
+ * A leaving layer's fade never restarts. Briefed → Guided; once the diff has
+ * started fading, its parent re-renders. The fade carries on: the diff is at
+ * most MORPH_START_OPACITY (+0.05) when the morph starts and gone (≤1%) from
+ * the next frame. Re-running the layer's choreography on the new removal
+ * callback restarts the fade from where it is, and the diff is still near
+ * opaque as the morph starts.
  */
 export const LeaveNeverRestarts: StoryObj = {
   render: () => (
@@ -1563,13 +1547,13 @@ function PreviewHarness() {
 }
 
 /**
- * The settings preview's morph ends where it ends: no snap after it (review
- * r5-phased-1, F3). Per frame, the stack's height is monotonic and settles
+ * The settings preview's morph ends where it ends: no snap after it. Per
+ * frame, the stack's height is monotonic and settles
  * at its last morphed height. Covers every change to Guided (flow and terms
  * leave) and Guided → Explained and Facts (the check card leaves; its top
  * margin is the margin case). Without phased layers containing their
  * children's margins (flow-root), a popped layer leaves that margin behind
- * until it's removed: 428 → 416, 329 → 309.
+ * until it's removed.
  */
 export const PreviewEndsWithoutSnap: StoryObj = {
   render: () => (

@@ -40,7 +40,7 @@ export const SLOTS = [
 /**
  * Preloads for the fonts the first screen paints with. Without them the browser
  * finds the fonts only once the stylesheet has arrived, and the headline paints
- * in the fallback face first (modern-web-guidance: optimize-preload-priority).
+ * in the fallback face first.
  */
 export const fontPreloads = (hrefs: string[]) =>
   hrefs.map(

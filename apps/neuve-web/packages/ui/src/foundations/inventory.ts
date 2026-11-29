@@ -9,8 +9,6 @@
 /** Source text by path (packages/ui/src/… or apps/web/src/…). */
 export type Sources = Record<string, string>
 
-/* ── Tokens in globals.css ──────────────────────────────────────────── */
-
 export interface Token {
   /** Without the leading dashes: "nv-ink". */
   name: string
@@ -80,8 +78,6 @@ export function radiusScale(
     }
   )
 }
-
-/* ── Classes the components use ─────────────────────────────────────── */
 
 /** String literals in TS/TSX (approximate: enough for class strings). */
 const STRING = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g
@@ -230,8 +226,6 @@ export function literalClasses(
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
-/* ── Lucide icons ───────────────────────────────────────────────────── */
-
 export interface IconUse {
   /** The export the code imports: "ArrowRightIcon". */
   name: string
@@ -291,8 +285,6 @@ export function iconInventory(sources: Sources): Array<IconUse> {
     })
     .sort((a, b) => a.name.localeCompare(b.name))
 }
-
-/* ── Notes beside the motion tokens ─────────────────────────────────── */
 
 /**
  * The comment written beside each token in lib/motion.ts, by table and key:

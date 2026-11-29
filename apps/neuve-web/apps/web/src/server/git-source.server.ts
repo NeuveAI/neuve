@@ -23,11 +23,11 @@ import type {
 } from "./projection"
 
 /**
- * The diff's contents for the desk (M5 RD4, 10.34): git objects at the
+ * The diff's contents for the desk: git objects at the
  * range's merge base and head, never the working tree, so untracked and
  * ignored files never reach the desk. Through the harness's git-objects
  * subpath, the reads the harness's own Precompute makes. Each hunk's changed
- * lines come from the shared review rules (10.21), as the harness's own
+ * lines come from the shared review rules, as the harness's own
  * owned ranges do, so the desk and the harness agree on what a hunk changes.
  */
 

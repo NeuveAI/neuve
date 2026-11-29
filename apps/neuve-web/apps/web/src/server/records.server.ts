@@ -20,14 +20,14 @@ import { git } from "./git.server"
 import { notifyRecordsChanged } from "./records-changes.server"
 
 /**
- * The BFF's one door to Records (M5 RD2, 1.7). Records is a library over one
- * SQLite file (8.3), opened here for one page load or one command and closed
+ * The BFF's one door to Records. Records is a library over one
+ * SQLite file, opened here for one page load or one command and closed
  * after it, as the CLI does; the web events alone hold one connection open
  * while tabs listen (`holdRecords`). Nothing here decides anything: callers
  * run records-core's read model and commands through it.
  */
 
-/** The variable that points the BFF at another repository's Records (RD2). */
+/** The variable that points the BFF at another repository's Records. */
 export const REPOSITORY_VARIABLE = "NEUVE_REPOSITORY"
 
 /** The repository the BFF reads: the override when set, else the one it started in. */

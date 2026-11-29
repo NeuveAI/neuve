@@ -12,7 +12,7 @@ import type {
  * Where inline review comments live.
  *
  * The interface is a set of jotai atoms so components read and write records
- * the same way regardless of the backing store. Today's implementations are
+ * the same way regardless of the backing store. The implementations here are
  * local (browser storage, or memory for stories and tests). A BFF-backed
  * implementation can provide the same atoms on top of server state (for
  * example jotai-tanstack-query) without touching the Review desk.
@@ -89,7 +89,7 @@ function repositoryOver(
 }
 
 /**
- * Stored records, validated one by one: a record that no longer matches the
+ * Stored records, validated one by one: a record that does not match the
  * schema is dropped (and reported) without taking the valid ones with it, so
  * the next save never writes over them.
  */

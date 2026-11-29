@@ -8,7 +8,7 @@ import { visible } from "@workspace/ui/neuve/story-kit/play"
 import type { ReviewDeskData } from "@workspace/ui/neuve/types"
 
 /**
- * Explained as the harness writes it (10.60): before and after paragraphs
+ * Explained as the harness writes it: before and after paragraphs
  * and its terms, as written, in the briefing. Real units carry this shape
  * and no flow diagram, so the desk here drops the designed unit's flow and
  * its line-tied terms and keeps prose written for the same change.
@@ -54,7 +54,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 /**
- * The Explained stop, in the briefing (merged briefing, 25 October): Before
+ * The Explained stop, in the briefing: Before
  * beside After, the change's links folded into one line under them, then
  * its terms. No second card says it again.
  */

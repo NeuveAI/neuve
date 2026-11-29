@@ -32,7 +32,7 @@ const STROKE = 1.75
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`
 
-/** The digest's words, with `**Label:**` bold (10.140). */
+/** The digest's words, with `**Label:**` bold. */
 function Emphasized({ text }: { text: string }) {
   return emphasisParts(text).map((part, index) =>
     part.strong ? (
@@ -46,7 +46,7 @@ function Emphasized({ text }: { text: string }) {
 }
 
 /**
- * What the batch asks of the reader (14.33), in the Reviews row's words:
+ * What the batch asks of the reader, in the Reviews row's words:
  * "2 to decide" while units wait on them, "Decided" once a decision stands
  * on each, nothing when it asks for no person's decision.
  */
@@ -65,17 +65,17 @@ function WaitingMark({ batch }: { batch: HomeBatch }) {
 }
 
 /**
- * One batch of a review: its title (opening its batch overview), what waits
- * on the reader, its batch digest, what it removes, disables or narrows
- * (13.19), what to check, its units by lane, and the way into its review
- * desk. An older review's batch asks for nothing and reads quieter.
+ * One batch of a review: its title (opening its batch overview), what waits on
+ * the reader, its batch digest, what it removes, disables or narrows, what to
+ * check, its units by lane, and the way into its review desk. An older review's
+ * batch asks for nothing and reads quieter.
  */
 export function BatchCard({
   batch,
   older = false,
 }: {
   batch: HomeBatch
-  /** A newer review holds its units (14.33). */
+  /** A newer review holds its units. */
   older?: boolean
 }) {
   const removes = batch.removes ?? []

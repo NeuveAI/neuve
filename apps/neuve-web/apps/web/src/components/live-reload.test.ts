@@ -1,4 +1,4 @@
-// Why (12 November 2026): a newer review that replaces the one on screen must not move the reader
+// Why: a newer review that replaces the one on screen must not move the reader
 // when the live stream reloads the page, and every other load must still follow the work (an old
 // link, the first load, the server's render, a navigation, back and forward, a hard refresh). The
 // router's cause cannot tell these apart on its own, so the root marks its reload; these tests pin

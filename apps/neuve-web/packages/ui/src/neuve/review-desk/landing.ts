@@ -4,11 +4,10 @@ import { atomWithStorage } from "jotai/utils"
 import type { LineRange } from "@workspace/ui/neuve/types"
 
 /**
- * Round 3 cross-component contract: where the reviewer is in the diff, and
- * where something asked to take them.
+ * Cross-component contract: where the reviewer is in the diff, and where
+ * something asked to take them.
  *
- * Written once by the supervisor so the briefing, the rail and the diff can be
- * built in parallel. Owners:
+ * Owners:
  *
  *   landingAtom      written by briefing citation chips, briefing phrases and
  *                    the rail Files tab;
@@ -23,7 +22,7 @@ import type { LineRange } from "@workspace/ui/neuve/types"
  * unit or for a file it does not render; a citation into a file outside the
  * diff opens the source sheet instead of landing.
  *
- * Design source: Sticky.dc.html in the canvas (round 3).
+ * Design source: Sticky.dc.html in the canvas.
  */
 
 export interface LandingTarget {
@@ -35,7 +34,7 @@ export interface LandingTarget {
   ranges?: Array<LineRange>
   /**
    * "if-needed": lines already in view are not scrolled to; they only take
-   * the landing tint (a margin pin opening its card, round 5b). "none": the
+   * the landing tint (a margin pin opening its card). "none": the
    * caller has scrolled already (a section step brings its row in); the
    * lines only take the tint.
    */
@@ -60,7 +59,7 @@ export const landOnAtom = atom(
 
 /**
  * Lines a briefing phrase describes, lit while the phrase has real hover or
- * keyboard focus (round 5), as a pointed-at marker pin lights its lines.
+ * keyboard focus, as a pointed-at marker pin lights its lines.
  * Written by the briefing, read by the diff (the same --nv-lit hint tint).
  * `phrase` names the phrase that lit them, so only it clears them.
  */
@@ -90,7 +89,7 @@ export const viewedFilesAtom = atomWithStorage<Record<string, true>>(
 
 /**
  * The viewed record, read through useSyncExternalStore. jotai 3's
- * useAtomValue no longer re-renders after subscribing, so it misses the record
+ * useAtomValue does not re-render after subscribing, so it misses the record
  * atomWithStorage (getOnInit false) loads on mount; read viewed files with this.
  */
 export function useViewedFiles(): Readonly<Record<string, true>> {

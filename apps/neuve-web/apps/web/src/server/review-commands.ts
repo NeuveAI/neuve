@@ -9,10 +9,10 @@ import {
 } from "./desk.server"
 
 /*
- * The desk's commands (M5 §1.3, ID1): the dock's decision, its comment and
+ * The desk's commands: the dock's decision, its comment and
  * undo, and a line comment, each recorded in Records as the person git names
  * in the repository, never as an agent session. They are POST server
- * functions behind the CSRF middleware in src/start.ts (ID2). Refusals from
+ * functions behind the CSRF middleware in src/start.ts. Refusals from
  * Records' rules come back as errors the dock shows in its error line.
  */
 

@@ -4,10 +4,9 @@ import type { StoreLocation } from "@neuve/records-core"
 import { heldReviewsPath } from "@neuve/harness/held-reviews"
 
 /**
- * "Records changed", pushed (8.3's "watching a sequence number"; 0016: the push only wakes
- * subscribers, who then read). A change is a hint and carries nothing: the subscriber reads the
- * mark after it. Locally the hint is records-core's store watch (`Store.watchChanges`); hosted, the
- * repository's Durable Object will push each committed append through the same port.
+ * "Records changed", pushed: the push only wakes subscribers, who then read. A change is a hint
+ * and carries nothing: the subscriber reads the mark after it. The hint is records-core's
+ * store watch (`Store.watchChanges`).
  */
 export interface RecordsChanges {
   /**

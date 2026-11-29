@@ -44,7 +44,7 @@ export const LanesAgentic: Story = {
   decorators: [withBatchOverviewState({ activeLane: "agentic-review" })],
 }
 /**
- * The live batch (2026-10-06): one unit per lane and an empty static lane,
+ * The live batch: one unit per lane and an empty static lane,
  * which keeps a 6px stub. Lane lines that are raw readiness slugs never show.
  */
 export const LanesWithEmptyLane: Story = {
@@ -79,7 +79,7 @@ function tooltipText(doc: Document) {
 }
 
 /**
- * Contextual briefing: icon-only citation chips, as on the desk (round 5),
+ * Contextual briefing: icon-only citation chips, as on the desk,
  * named and tooltipped by kind and target; and the recorded limitations
  * folded into one disclosure with a count.
  */
@@ -125,7 +125,7 @@ export const HeroWithLimitations: Story = {
 /**
  * A contextual briefing with a describing phrase: the overview has no diff
  * to land in, so the phrase reads as its words, and the phrase and the
- * chips stay inside their paragraph (round 5).
+ * chips stay inside their paragraph.
  */
 export const HeroBriefingWithPhrase: Story = {
   decorators: [withBatchOverviewState()],
@@ -163,7 +163,7 @@ export const HeroDigestSections: Story = {
 }
 
 /**
- * A digest whose lines lead with bold labels (10.140): each label is bold
+ * A digest whose lines lead with bold labels: each label is bold
  * and its line keeps its break; a phrase that names a unit still opens it.
  */
 export const HeroDigestBold: Story = {
@@ -221,8 +221,8 @@ export const NeedsYourJudgment: Story = {
 }
 
 /**
- * The live row whose cells once collided: fixed
- * columns, ellipsis, the full text in a tooltip.
+ * A live row with long cells: fixed columns, ellipsis, the full text in a
+ * tooltip.
  */
 export const JudgmentCellsTruncate: Story = {
   render: () => (

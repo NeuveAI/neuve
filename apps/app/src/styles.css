@@ -1,5 +1,5 @@
 @import "@ace/ui/css";
-/* Neuve's look over Ace (decision 12.15): after Ace's sheet, so its values win. */
+/* Neuve's look over Ace: after Ace's sheet, so its values win. */
 @import "@ace/ui/neuve.css";
 @source "./**/*.{ts,tsx}";
 

@@ -15,8 +15,8 @@ Object.assign(globalThis, { location: new URL(`${origin}/`) });
 const { register } = await import("../src/review-destination");
 const cards = await import("../src/review-card");
 
-// The integrated run found card links still going through a stand-in that opened a second
-// browser tab; cards and the new-commit row must reach the channel's Review tab and nothing else.
+// Why: cards and the new-commit row must reach the channel's Review tab and nothing else, never a
+// second browser tab.
 test("card links open the channel's Review tab, never a browser tab", () => {
   const windows: unknown[] = [];
   Object.assign(globalThis, {
@@ -40,7 +40,7 @@ test("card links open the channel's Review tab, never a browser tab", () => {
     release();
     expect(opened).toEqual([`${batch}/desk`]);
     expect(windows).toEqual([]);
-    // The stand-in opener is gone, so nothing can import it again.
+    // The cards module has no opener of its own to import.
     expect("openReview" in cards).toBe(false);
   } finally {
     delete (globalThis as { window?: unknown }).window;

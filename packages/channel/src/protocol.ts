@@ -100,7 +100,6 @@ export const ReviewFeedDefinition = {
 	initial: (): ReviewFeedState => ({ positions: {}, rows: {}, notices: {} }),
 } as const;
 
-// Approval requests.
 export type ApprovalAsked = RuntimeApprovalAsked;
 type ApprovalDecision = "allow" | "deny";
 export type ApprovalPath = Extract<ApprovalAsked, { kind: "wider-access" }>["paths"][number]["target"];
@@ -211,8 +210,6 @@ export const PLAN_ENTER_QUESTIONS = [{
 /** Tools whose pending call is a question card the person answers. */
 export const QUESTION_TOOLS: ReadonlySet<string> = new Set(["question", PLAN_ENTER_TOOL]);
 
-// Comments on a plan.
-
 /**
  * A person's comment on lines of one of the chat's plans, with the replies under it. A person
  * keeps comments and replies with the plan, then sends all of their own kept ones at once, as one
@@ -277,10 +274,6 @@ export type PlanCommentsSent = {
  * only into that comment's thread, and only for a comment on one of its own chat's plans.
  */
 export const PLAN_COMMENT_TOOL = "plan_comment_answer";
-
-// End of comments on a plan.
-
-// Builds: the agents the host starts for an approved plan, and what they say to each other.
 
 /** A role the host stores on a chat it started for an approved plan; never read from a message's author. */
 export type AgentRole = "implementer" | "reviewer";
@@ -438,8 +431,6 @@ export const AGENT_MODEL_TOOL = "set_agent_model";
 export type AgentMessageArgs = { to: AgentRole; part?: string; text: string };
 
 export type PlanSummary = { branches: string[]; humanRequired?: number; waiting?: boolean };
-
-// End of builds.
 
 export type Chat = {
 	id: ChatId;
@@ -688,7 +679,7 @@ export type Request =
 	 * and a replaced one; approving an approved version again changes nothing.
 	 */
 	| { op: "plan-approve"; chat?: ChatId; author: string; plan: string; hash: string }
-	// Comments on a plan. Each refuses an agent author: agents answer with PLAN_COMMENT_TOOL.
+	// Every plan-comment request refuses an agent author; agents answer with PLAN_COMMENT_TOOL.
 	/**
 	 * Keep a comment on lines of version `hash` of plan `plan`, as the person read it. `lines` are
 	 * consecutive, 1-based, with their exact text in that version, and `quote` is inside them; the
@@ -729,7 +720,6 @@ export type Request =
 	 * plan. A retried `requestId` answers as the first send.
 	 */
 	| { op: "plan-comments-send"; chat?: ChatId; author: string; plan: string; requestId?: string }
-	// End of comments on a plan.
 	/** Add, or `remove`, the author's reaction to a human message or agent reply. */
 	| { op: "react"; chat?: ChatId; author: string; entry: EntryId; emoji: string; remove?: boolean }
 	/** Replace the author's own human message with a tombstone, for people and later model context. */

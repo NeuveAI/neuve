@@ -35,8 +35,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/* ── Play helpers: verdict marks and rendered contrast ──── */
-
 /** Each review mark's words ("You approved"), without the avatar's text. */
 function verdictWords(root: ParentNode) {
   return [...root.querySelectorAll<HTMLElement>("[data-review-mark]")].map(
@@ -346,7 +344,7 @@ export const StatusWithoutVerdictDark: Story = {
 }
 
 /**
- * A registered revision pair (`/changes/<sha>` live, round 3): one divided
+ * A registered revision pair (`/changes/<sha>`): one divided
  * list per revision with lane glyph, title, the verdict mark ("You
  * approved", "R1 requested changes") or muted status words, and a chevron;
  * no raw lane slugs, no bordered cards. The play opens a row to its hunks

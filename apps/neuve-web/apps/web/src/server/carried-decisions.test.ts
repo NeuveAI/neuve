@@ -1,4 +1,4 @@
-// Why (12 November 2026, the owner's ruling): a person's earlier decision on a unit whose sections
+// Why: a person's earlier decision on a unit whose sections
 // are all unchanged carries and closes it, so it never asks for a new decision. Every place the desk
 // asks "has a person decided this unit" must agree for a carried decision, a fresh one, and a fresh
 // one given after a carried one: the overview's "Needs your decision" and counts, the decided rows,
@@ -434,8 +434,8 @@ test("a decision given after a carried one stands instead, with no mark, and not
 
 test("a carried decision the person undid leaves the unit waiting on them everywhere", () => {
   // Why: Records keeps the retracted carried decision among the unit's carried copies, so a desk
-  // keyed on the copies alone left the unit in "Decided" with no mark and out of the meter while
-  // the overview counted it as needing a decision.
+  // keyed on the copies alone would leave the unit in "Decided" with no mark and out of the meter
+  // while the overview counts it as needing a decision.
   const event = carried("e-carried", OWNER, "approve")
   // After the retraction Records' judgement holds no person's decision on it.
   const admins = unit(
@@ -580,7 +580,7 @@ test("a carried approval held back leaves the unit waiting, and the gap that say
   expect(overview).not.toHaveProperty("decided")
   expect(desk.humanDecidedUnitIds).toEqual([])
   // Where the overview says the batch's limitations, in Records' words; a
-  // unit's other gaps stay with the unit as before.
+  // unit's other gaps stay with the unit.
   expect(overview.contextualBriefing?.limitations).toContain(detail)
   expect(overview.contextualBriefing?.limitations).not.toContain(
     "Something about expiry."
@@ -590,8 +590,8 @@ test("a carried approval held back leaves the unit waiting, and the gap that say
 })
 
 test("every note Records writes about a unit reaches its page, never why no agent decided it", () => {
-  // Why: the unit page once showed two kinds of gap only, so what the publisher withheld, cut or
-  // could not carry (in its own words) reached no page; the undecided kinds' cause is never shown.
+  // Why: what the publisher withheld, cut or could not carry must reach the unit page in its own
+  // words, not only two kinds of gap; the undecided kinds' cause is never shown.
   const admins = unit(
     "u-admins",
     "Admins can extend an expired link",
@@ -617,8 +617,8 @@ test("every note Records writes about a unit reaches its page, never why no agen
     gap("g4", "comment-withheld", "Another unit's.", ["u-expiry"]),
     gap("g5", "run-gap", "The run's own.", []),
   ]
-  // A review in the new shape (`packet.published@2`): today's shows only
-  // what it showed before (`desk-new-shape.test.ts`).
+  // A review in the new shape (`packet.published@2`); a `packet.published@1`
+  // one shows only what Records could not carry (`desk-new-shape.test.ts`).
   const base = contextOf([expiry(), admins], gaps)
   const batch = { ...base.batch, gaps: [] }
   const context = {
@@ -648,8 +648,8 @@ test("every note Records writes about a unit reaches its page, never why no agen
 })
 
 test("comments that name no lines show once: on the change they name, else on the whole unit", () => {
-  // Why: a comment with no lines, an agent's or a person's, reached no page (the unit page dropped
-  // every unanchored comment), so a finding the overview links to could be missing from its unit.
+  // Why: a comment with no lines, an agent's or a person's, must reach its unit's page, or a
+  // finding the overview links to would be missing from its unit.
   const agentComment = (id: string, payload: object) => ({
     kind: "comment.recorded@3",
     id,
@@ -748,8 +748,8 @@ test("comments that name no lines show once: on the change they name, else on th
 })
 
 test("a whole-unit comment the person's own fresh request for changes rests on carries its mark", () => {
-  // Why: the person's fresh disposition is not in the packet, so the mark of the request a comment
-  // rests on reached only the agent's and a carried one; a fresh request's comment had none.
+  // Why: the person's fresh disposition is not in the packet, so the load must read it for a fresh
+  // request's comment to carry that request's mark, as the agent's and a carried one's do.
   const admins = unit(
     "u-admins",
     "Admins can extend an expired link",
@@ -788,8 +788,8 @@ test("a whole-unit comment the person's own fresh request for changes rests on c
 })
 
 test("a unit's hunk count is one rule on the overview, the rail and the unit page", () => {
-  // Why: the rail counted any unit but the open one as one hunk (git was read for the open unit
-  // alone) and the overview counted files, so "1 hunk" in a list became "2 hunks" once opened.
+  // Why: the rail, the overview and the open unit count a unit's hunks by one rule, so "1 hunk" in
+  // a list never becomes "2 hunks" once opened.
   const OTHER_PATH = "src/sharing/expiry.ts"
   const twoHunks = [
     { oldStart: 1, oldLines: 1, newStart: 1, newLines: 2 },
@@ -853,10 +853,10 @@ test("a unit's hunk count is one rule on the overview, the rail and the unit pag
 })
 
 test("every rail card carries the disposition the meter counts, whichever unit is open", () => {
-  // Why (NEU-445): a rail card showed its tag only while open, from the open
-  // unit's dock. The tag now comes from the disposition standing on each
-  // unit, the one the meter counts, so a person's decision, theirs or
-  // another's, is on its card whether it is open or not.
+  // Why: a rail card's tag comes from the disposition standing on each
+  // unit, the one the meter counts, not from the open unit's dock, so a
+  // person's decision, theirs or another's, is on its card whether it is
+  // open or not.
   const admins = unit(
     "u-admins",
     "Admins can extend an expired link",

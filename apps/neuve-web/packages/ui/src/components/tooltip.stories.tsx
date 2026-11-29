@@ -76,7 +76,7 @@ export const Hover: Story = {
 /**
  * Keyboard focus opens it at once, with the focus ring on the trigger: Radix
  * marks it "instant-open" and it appears without the hover fade, even with
- * motion allowed (a deliberate accessibility choice, round 6).
+ * motion allowed (a deliberate accessibility choice).
  */
 export const FocusVisible: Story = {
   globals: { reducedMotion: "full" },

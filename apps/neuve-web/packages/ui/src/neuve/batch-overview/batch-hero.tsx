@@ -169,7 +169,7 @@ function DigestText({
                 </span>
               )
             const chip = (
-              // In the briefing a chip shows only its kind icon (round 5),
+              // In the briefing a chip shows only its kind icon,
               // as on the desk; its name and its tooltip say the kind and
               // the target. It opens the source sheet: there is no diff
               // here to light.
@@ -266,7 +266,7 @@ function overallWords(obligation: DigestObligation) {
 }
 
 /**
- * Each ticket item across the batch's units (10.87): its words and its
+ * Each ticket item across the batch's units: its words and its
  * status over the units that need it, then its units by their own status,
  * each a link to the unit.
  */

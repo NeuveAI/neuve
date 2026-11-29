@@ -46,8 +46,6 @@ import { withDeliverySettings } from "@workspace/ui/neuve/story-kit/settings"
 import { useStoryRepository } from "@workspace/ui/neuve/story-kit/store"
 import type { ReviewDeskData, ReviewLane } from "@workspace/ui/neuve/types"
 
-/* ── The composition ───────────────────────────────────── */
-
 export interface DeskAtProps extends ReviewDeskScreenProps {
   /** Records the fresh per-mount comment store starts with. */
   comments?: ReadonlyArray<ReviewCommentRecord>
@@ -72,11 +70,9 @@ export function DeskAt({
   return wrap ? wrap(desk) : desk
 }
 
-/* ── Named units ───────────────────────────────────────── */
-
 /** The fixture units a desk story or board twin can open. */
 export const DESK_UNITS = {
-  /** Revoke cuts off open sessions (Main, the round-2 boards). */
+  /** Revoke cuts off open sessions (Main). */
   revoke: reviewDeskFixture,
   /** The same unit with its live agents, threads and records. */
   "revoke-live": reviewDeskLiveFixture,
@@ -177,8 +173,6 @@ export function deskAt(
     }),
   }
 }
-
-/* ── The shared meta ───────────────────────────────────── */
 
 /** Extra viewports desk stories use (`globals.viewport.value`). */
 export const DESK_VIEWPORTS = {

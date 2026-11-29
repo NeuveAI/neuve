@@ -12,7 +12,7 @@ const sameRevision = (a: string, b: string) =>
 
 /**
  * The branch has moved past the head this batch reviewed: the next review is
- * the one strong action on the page (10.103). The host passes a ready start
+ * the one strong action on the page. The host passes a ready start
  * only when its head descends from the reviewed one. While that review runs,
  * the notice says so instead. Nothing shows when the branch still points at
  * the reviewed head.

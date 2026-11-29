@@ -100,7 +100,7 @@ export interface DiffSurfaceProps {
     /**
      * The engaged lines are the composer's selection: outlined at 1px, a
      * host-level state so a row the live drag has not reached yet never
-     * shows the 2px marker outline (round 5c).
+     * shows the 2px marker outline.
      */
     engagedTone?: "composer"
   }
@@ -149,7 +149,7 @@ const LAND_FRAMES = 12
  * every row at once (owned-range folds open, rows decorated read-only).
  */
 export const WHOLE_FILE_VIRTUAL_ROWS = 3000
-/** Gap rows and Pierre's separators share the round-3 gap row height. */
+/** Gap rows and Pierre's separators share one row height. */
 const GAP_ROW_HEIGHT = 32
 const METRICS = { ...DIFF_METRICS, hunkSeparatorHeight: GAP_ROW_HEIGHT }
 /** Numbered skeleton rows before the renderer attaches (SSR, first frame). */
@@ -718,7 +718,7 @@ export function DiffSurface({
 }
 
 /**
- * Gutter numbers and code bars, never a blank band (round 3 item 6): the
+ * Gutter numbers and code bars, never a blank band: the
  * first rows numbered, then the bar pattern down the whole reserved height.
  */
 function SkeletonRows({

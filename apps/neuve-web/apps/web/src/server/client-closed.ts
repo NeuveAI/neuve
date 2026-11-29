@@ -9,7 +9,7 @@
  * aborted at the same moment with `ClientClosed`: the work still stops at
  * every point it did, and h3 reads the reason as an HTTP error it was handed
  * (status 499, the client closed the request), which it answers without
- * logging. Any other failure is untouched and logs as before.
+ * logging. Any other failure is untouched and still logs.
  */
 
 /** The 499 status: the client closed the request before the answer. */
