@@ -1,4 +1,4 @@
-// Why (NEU-148): `neuve relations prepare <base>..<head>` stores both sides of a range before a
+// Why: `neuve relations prepare <base>..<head>` stores both sides of a range before a
 // review, so the review's readings, which decide from what is stored, find them. Checked here: with
 // the real engine, that it stores what a review reads (the merge base, not the given base) and that
 // a second run only reads it back; with a gated fake engine, that it joins a read another caller has
@@ -407,7 +407,7 @@ test("a run started while another caller reads the head joins that read: one eng
   expect(s.engine.spawns()).toEqual([s.head, s.mergeBase]);
 }, 120_000);
 
-// Why: the exit codes are the command's contract for scripts (the gates lane's evaluations).
+// Why: the exit codes are the command's contract for scripts.
 test("exit 0 when both sides are stored, 1 when a side failed, 2 for a usage error", async () => {
   await hostedBudget();
   const s = setup();

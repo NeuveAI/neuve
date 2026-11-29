@@ -725,7 +725,7 @@ test("import statement bytes are checked like a leaf's range", async () => {
       message: expect.stringContaining("begins or ends with a comment"),
     },
   });
-  // The limit of these checks, kept as a reviewer found it: a range that also takes the code
+  // The limit of these checks: a range that also takes the code
   // before the import on its line is well formed by position (it starts and ends at leaves, cuts
   // none, and its lines are its bytes' lines), so the reader accepts it. That a range is exactly
   // one import statement is the engine's fact, pinned by its own tests; the reader cannot know it.

@@ -1,10 +1,10 @@
-// Why: the readers lane stores an entry for a lockfile, a declared-generated file or a file
-// Linguist's lists mark with `excluded` and no reading, and Records decodes every stored entry with
-// this one schema. It must keep `excluded`, its `by` and its unknown keys, still read an entry
-// without it or without `by` (stored before decision 14.18), read a reason a later build may add
-// (the name is open, so an older build still decodes it) while refusing one that is not a name,
-// and not refuse an entry that also holds `undecided`, which only the publisher may refuse: on
-// read it would cost the section its trail.
+// Why: the harness stores an entry for a lockfile, a declared-generated file or a file Linguist's
+// lists mark with `excluded` and no reading, and Records decodes every stored entry with this one
+// schema. It must keep `excluded`, its `by` and its unknown keys, still read an entry without it or
+// without `by` (as earlier builds stored it), read a reason a later build may add (the name is
+// open, so an older build still decodes it) while refusing one that is not a name, and not refuse
+// an entry that also holds `undecided`, which only the publisher may refuse: on read it would cost
+// the section its trail.
 import { expect, test } from "bun:test";
 import { AssessedSection } from "@neuve/records-schema";
 

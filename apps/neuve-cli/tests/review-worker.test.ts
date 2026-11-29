@@ -1,4 +1,4 @@
-// Why: this build enqueues reviews as `review.run@2`, which builds before 12.24 never take, and a
+// Why: this build enqueues reviews as `review.run@2`, which older builds never take, and a
 // project has one worker socket. When an older build's worker (started by the installed copy's
 // hooks) holds it, a review queued from the workspace must still be run by this build's worker,
 // with no manual step, once the older one idles out; and with no worker at all, at once. Real

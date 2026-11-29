@@ -1,9 +1,9 @@
 // Why: the web app's Reviews page lists every review of a repository, ten at a time, from this one
 // read. These pin what the owner sees (newest run first, each review's state and its packet of
 // record's batches in the manifest's order, a request that started nothing left out) and what keeps
-// the page cheap as reviews accumulate: pages that never repeat a review, and one manifest blob read
-// per review, never the whole packet. Since 10.127 a unit counts as decided once any person decided it
-// (the page tracks no viewer's own share), so an agent's disposition must not count; feedback counts
+// the page cheap as reviews accumulate: pages that never repeat a review, and one manifest blob
+// read per review, never the whole packet. A unit counts as decided once any person decided it (the
+// page tracks no viewer's own share), so an agent's disposition must not count; feedback counts
 // whoever gave it.
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Layer, Option } from "effect";
@@ -590,7 +590,7 @@ test("decided reads every person's standing decision, never an agent's; feedback
   expect([...read.feedback].sort()).toEqual([a.cycleId, b.cycleId].sort());
 });
 
-// Why (22 November 2026, NEU-460): "Clear" on the Reviews page is a person's event, never a deletion,
+// Why: "Clear" on the Reviews page is a person's event, never a deletion,
 // and the repository's latest clear or its undo decides the default list. The event must pass the
 // log's strict parse as appended, and the read must follow the latest one: a clear's time, then
 // nothing once undone, then a later clear's time.

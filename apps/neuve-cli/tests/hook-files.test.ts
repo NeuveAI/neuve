@@ -648,7 +648,7 @@ test("capture settings that link to nothing stop setup before anything is writte
   );
 });
 
-// Reason: a hook file named for an agent setup isn't setting up is left alone, and the person is told (owner, 24 November 2026).
+// Reason: a hook file named for an agent setup isn't setting up is left alone, and the person is told.
 test("a hook file named for an agent setup isn't setting up is left alone and said so", async () => {
   const { setUp, said, root } = await scene();
   expect(await setUp()).toBe(0);

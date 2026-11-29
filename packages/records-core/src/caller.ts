@@ -25,7 +25,7 @@ import {
 } from "./sessions.ts";
 
 /**
- * The variable each supported harness sets to its session ID in the shells it runs (8.13). Claude
+ * The variable each supported harness sets to its session ID in the shells it runs. Claude
  * Code sets `CLAUDE_CODE_SESSION_ID`, the session ID its hooks report. Codex sets `CODEX_THREAD_ID`,
  * the thread ID its rollout (transcript) file is named after. Only these are read, and only a value
  * that names a live session its hooks recorded counts, so a variable that is not the hooks' session
@@ -38,12 +38,12 @@ export const DECLARED_SESSION_VARIABLES: Readonly<
   codex: "CODEX_THREAD_ID",
 };
 
-/** How a `neuve` call was tied to an agent session (D23), or why it was not. Nothing here guesses. */
+/** How a `neuve` call was tied to an agent session, or why it was not. Nothing here guesses. */
 export type CallerResolution =
   | {
       readonly _tag: "Linked";
       /**
-       * `declared` (8.13): the process table could not be read, and a session ID the harness set in
+       * `declared`: the process table could not be read, and a session ID the harness set in
        * the environment named a live session here. It is trusted less than ancestry.
        */
       readonly method: "ancestry" | "override" | "declared";
@@ -114,7 +114,7 @@ const parseOverride = (
 };
 
 /**
- * The session a harness declared in the environment (8.13), used only when the process table cannot
+ * The session a harness declared in the environment, used only when the process table cannot
  * be read. A declared ID counts only when it names a live session of that harness recorded here by
  * its hooks, and its actor is that session's fingerprint (harness and session ID), exactly as the
  * hooks register it. Shells inherit their parents' variables, so when two harnesses both declare a
@@ -165,7 +165,7 @@ const declaredSession = (
  * process-table snapshot is walked from the process upward, and the nearest ancestor recorded as a live
  * session's owner names it. An Ace channel worker owns one live session for its chats. The chat
  * variable selects a chat of that channel. When the table cannot be read, a standalone harness's
- * declared session ID may name the session (8.13).
+ * declared session ID may name the session.
  */
 export const resolveCaller = (
   location: StoreLocation,

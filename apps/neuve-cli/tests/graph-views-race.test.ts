@@ -2,7 +2,7 @@
 // ending removes them once empty, so another use's next `mkdtemp` can find a level gone (ENOENT) or
 // going (EINVAL on macOS). The view must then make the levels again and stay in the temporary
 // folder, not fall back to another place. This forces both forms at the exact call, every run,
-// instead of hoping a timing race shows them. From the front-door slice's fifth review.
+// instead of hoping a timing race shows them.
 import { afterEach, expect, mock, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";

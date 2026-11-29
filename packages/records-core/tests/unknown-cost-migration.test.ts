@@ -1,4 +1,4 @@
-// Why: migration 9 (10.85) recreates the stage and run projections so a run's cost can be null,
+// Why: migration 9 recreates the stage and run projections so a run's cost can be null,
 // unknown, on the ChatGPT plan. A store that already holds receipts must come through it with every
 // receipt still projected, its cost kept, and its minimum writer raised, so an older CLI cannot
 // write receipts it cannot read; only a real store at the previous version shows that.

@@ -120,7 +120,7 @@ export class JobStateConflict extends Data.TaggedError("JobStateConflict")<{
 }> {}
 
 /**
- * A job this build leaves to the newer build: its kind is unknown (8.19), or replacing its
+ * A job this build leaves to the newer build: its kind is unknown, or replacing its
  * metadata would remove newer fields.
  */
 export class JobHeldByNewerBuild extends Data.TaggedError(
@@ -137,7 +137,7 @@ export class InvalidJobPayload extends Data.TaggedError("InvalidJobPayload")<{
   readonly message: string;
 }> {}
 
-/** Storage and version-gate failures (D2) any queue operation can meet. */
+/** Storage and version-gate failures any queue operation can meet. */
 export type QueueError =
   | JobHeldByNewerBuild
   | SqlError
@@ -148,10 +148,10 @@ export type QueueError =
   | WriterTooOld;
 
 /**
- * The dial-2 job queue (8.12) over the Records `jobs` table. Callers see only this service, so a
+ * The job queue over the Records `jobs` table. Callers see only this service, so a
  * shared or hosted setup can put `PersistedQueue` or BullMQ behind it. Every operation is one write
  * transaction (`BEGIN IMMEDIATE`). There is no lock, lease or visibility timeout: only the singleton
- * worker (8.2) takes jobs, so a job is active exactly while that worker runs it, and a job left active
+ * worker takes jobs, so a job is active exactly while that worker runs it, and a job left active
  * by a dead worker is recovered by `recoverStalled` when the next worker starts.
  */
 export class JobQueue extends Context.Service<
@@ -166,8 +166,8 @@ export class JobQueue extends Context.Service<
     /**
      * Makes due delayed jobs waiting, then moves the most urgent waiting job of `kinds` to active:
      * the lowest `JOB_POLICIES` priority first, then oldest or newest first as the kind's order says.
-     * The worker asks once per slot, with that slot's kinds (10.31). Jobs in `except` are passed
-     * over: the worker holds them while what they need is missing (10.17).
+     * The worker asks once per slot, with that slot's kinds. Jobs in `except` are passed
+     * over: the worker holds them while what they need is missing.
      * A failed `beforeClaim` leaves the selected job untouched.
      */
     readonly take: <E = never>(
@@ -205,7 +205,7 @@ export class JobQueue extends Context.Service<
       attempt: number,
     ) => Effect.Effect<Job, QueueError | JobNotFound | JobStateConflict>;
     /**
-     * At worker start: every active job was left by a dead worker (8.2). Each goes back to waiting,
+     * At worker start: every active job was left by a dead worker. Each goes back to waiting,
      * or fails when it is past its stall limit or the stalled attempt was its last.
      */
     readonly recoverStalled: Effect.Effect<
@@ -289,8 +289,8 @@ const PAYLOAD_SCHEMAS: Partial<Record<JobKind, z.ZodType>> = {
 };
 
 /**
- * The take query's kind filter and ordering, read from `JOB_POLICIES` rather than stored on the row
- * (10.31): priority ascending, then sequence, negated for kinds taken newest first. Every value is
+ * The take query's kind filter and ordering, read from `JOB_POLICIES` rather than stored on the row:
+ * priority ascending, then sequence, negated for kinds taken newest first. Every value is
  * a bound parameter.
  */
 const takeOrder = (kinds: ReadonlyArray<JobKind>) => {
@@ -405,7 +405,7 @@ const cause = (failure: AttemptFailure, attempt: number, at: string) =>
 
 /**
  * How many runs of a key have ended, whatever their job kind, as the dedupe key prefix and state
- * say: a newer build's run of the key (`review.run@2`) is an earlier generation too (8.19). Unknown
+ * say: a newer build's run of the key (`review.run@2`) is an earlier generation too. Unknown
  * rows are counted, never decoded.
  */
 export const endedWithPrefix = (prefix: string) =>
@@ -418,7 +418,7 @@ export const endedWithPrefix = (prefix: string) =>
   });
 
 /**
- * A job a newer build enqueued under a kind this build does not know (8.19), by its dedupe key or
+ * A job a newer build enqueued under a kind this build does not know, by its dedupe key or
  * sequence: its sequence, kind and state, which is all this build reads of it. A request whose job
  * key that build already holds joins its job, which that build's worker runs.
  */
@@ -492,7 +492,7 @@ export const layer = Layer.effect(
     const write = <A, E, R>(program: Effect.Effect<A, E, R>) =>
       sql.withTransaction(Effect.andThen(assertCompatible, program));
 
-    /** A job by its sequence; none when absent or of a newer build's kind, left to it (8.19). */
+    /** A job by its sequence; none when absent or of a newer build's kind, left to it. */
     const read = (seq: number) =>
       Effect.gen(function* () {
         const [row] = yield* sql`SELECT ${sql.literal(COLUMNS)} FROM jobs
@@ -788,7 +788,7 @@ export const layer = Layer.effect(
       const at = yield* nowIso;
       return yield* write(
         Effect.gen(function* () {
-          // A newer build's active job is its own to recover (8.19), as its worker left it.
+          // A newer build's active job is its own to recover, as its worker left it.
           const rows = yield* sql`SELECT ${sql.literal(COLUMNS)} FROM jobs
             WHERE state = 'active' AND ${sql.in("kind", KNOWN_JOB_KINDS)} ORDER BY job_seq`;
           const recovered: Array<RecoveredJob> = [];
@@ -847,7 +847,7 @@ export const layer = Layer.effect(
       Effect.gen(function* () {
         yield* assertCompatible;
         if (filter.states.length === 0) return [];
-        // A newer build's job kinds are not listed: this build cannot decode or run them (8.19).
+        // A newer build's job kinds are not listed: this build cannot decode or run them.
         const rows = yield* sql`SELECT ${sql.literal(COLUMNS)} FROM jobs
           WHERE ${sql.in("state", filter.states)} AND ${sql.in("kind", KNOWN_JOB_KINDS)}
           ORDER BY job_seq LIMIT ${filter.limit}`;

@@ -84,7 +84,7 @@ export interface StartOptions {
 }
 
 /**
- * The starter (D19). Every process that writes the spool or enqueues a job calls this after its
+ * The starter. Every process that writes the spool or enqueues a job calls this after its
  * write is durable. It sends "wake" over one connection: a worker that answers or accepts is
  * running; otherwise a worker is spawned, detached. The spawned worker claims the socket under
  * SQLite's write lock (see `Worker.run`), so concurrent starters may each spawn one and exactly one

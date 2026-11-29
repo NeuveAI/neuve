@@ -4,7 +4,7 @@ import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { mintUlid } from "./ids.ts";
 
 /**
- * Actor identity without auth (D21, 6.6). A fingerprint is sha256 over the canonical JSON of a version
+ * Actor identity without auth. A fingerprint is sha256 over the canonical JSON of a version
  * tag, the actor's kind and its identifying inputs. The kind is part of the hashed input, so an agent
  * fingerprint can never equal a human one whatever its harness or session, and canonical JSON keeps
  * every input separate. It is for attribution only.
@@ -88,7 +88,7 @@ export const humanFingerprint = (email: string) =>
 /**
  * Stands in for the actor of a change when no actor can be named: the hook could not read the process
  * table, or several sessions claimed it. It is never registered, so it never appears as an agent or a
- * human; a commit carrying it records that its actor is unknown rather than guessing (D23).
+ * human; a commit carrying it records that its actor is unknown rather than guessing.
  */
 export const UNRESOLVED_ACTOR = fingerprint("unresolved");
 
@@ -120,14 +120,14 @@ export const aliasWords = (actorId: string, count: number): string => {
   return words.join("-");
 };
 
-/** The three-word alias every actor starts from (D22). */
+/** The three-word alias every actor starts from. */
 export const baseAlias = (actorId: string) =>
   aliasWords(actorId, BASE_ALIAS_WORDS);
 
 /**
  * Aliases for every actor sharing one base alias, given in registration order (earliest first). The
  * first holder keeps the three words; each later one takes the shortest longer alias no earlier
- * holder has (D22). The result depends only on the set and its order, so a rebuild reproduces it.
+ * holder has. The result depends only on the set and its order, so a rebuild reproduces it.
  */
 export const assignAliases = (
   holders: ReadonlyArray<string>,

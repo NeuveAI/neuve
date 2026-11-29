@@ -9,7 +9,7 @@ import {
 } from "./location.ts";
 
 /**
- * The byte-storage port (11.12): where the bytes of file-placed blobs live, apart from their rows.
+ * The byte-storage port: where the bytes of file-placed blobs live, apart from their rows.
  * Rows, placement, retention and tombstones stay in Records (`BlobStore`); this port only keeps
  * bytes by content hash. It is shaped so a hosted object store, such as a Cloudflare Durable Object
  * or an R2 or S3 bucket, can implement it as well as the local file system does:

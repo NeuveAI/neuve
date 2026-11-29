@@ -31,8 +31,8 @@ import {
 afterAll(removeTemporaryDirectories);
 
 /**
- * The live rule as it was before its checks were narrowed to what names the row: the second check
- * read every carried copy the row's actor recorded. The reference every read here is checked against.
+ * The live rule without its checks narrowed to what names the row: the second check reads every
+ * carried copy the row's actor recorded. The reference every read here is checked against.
  */
 const liveBeforeNarrowing = (alias: string) =>
   `NOT EXISTS (SELECT 1 FROM projection_supersessions s JOIN events e ON e.id = s.by_event_id

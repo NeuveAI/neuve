@@ -1,7 +1,7 @@
-// Why (design `records-evictable-outputs`, decision 12.45): declaring a kind recomputable is the
-// switch that makes its rows evictable, so declaring the wrong kind must be refused where it can be
-// seen: a kind with an output a model produced, or one an event names. Declaring is called by its
-// producer on every run, so a repeated declaration must write nothing, and a new cap is an update.
+// Why: declaring a kind recomputable is the switch that makes its rows evictable, so declaring the
+// wrong kind must be refused where it can be seen: a kind with an output a model produced, or one
+// an event names. Declaring is called by its producer on every run, so a repeated declaration must
+// write nothing, and a new cap is an update.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { Computations } from "../src/index.ts";

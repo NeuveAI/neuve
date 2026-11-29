@@ -32,8 +32,8 @@ const linkedSchema = z.strictObject({
   graphBinary: z.string(),
 });
 /**
- * Versions 1 and 2 also named a Graph cache in the working tree (and version 1 the old ledger path
- * and ACP harness), which nothing reads any more. They stay readable until setup rewrites them.
+ * Versions 1 and 2 also named a Graph cache in the working tree (and version 1 a ledger path and an
+ * ACP harness), fields nothing reads. They stay readable until setup rewrites them.
  */
 const legacyInstallationSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2)]),

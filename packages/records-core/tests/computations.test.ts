@@ -1,4 +1,4 @@
-// Why: "never recompute" (5.4) and content addressing fail silently: a store that recomputes, binds
+// Why: "never recompute" and content addressing fail silently: a store that recomputes, binds
 // a second output, loses a failed attempt's record, or serves bytes that no longer match their hash
 // still returns plausible results. These cases pin lookup-before-run, attempt history, one shared
 // in-flight attempt, the permanent binding, and that tampered bytes are refused on read and by fsck.

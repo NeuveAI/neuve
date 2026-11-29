@@ -15,8 +15,8 @@ import { unprotectedRawBlob } from "./raw-capture-parts.ts";
 export { blobPath } from "./byte-storage.ts";
 
 /**
- * Blobs up to this size keep their bytes in the database row; larger ones go to byte storage (D11,
- * 11.12), which is the local file system today. SQLite's guidance is that small blobs read faster
+ * Blobs up to this size keep their bytes in the database row; larger ones go to byte storage,
+ * which is the local file system today. SQLite's guidance is that small blobs read faster
  * from the database than from separate files, so inline blobs stay inline whatever byte storage
  * holds the larger ones.
  */
@@ -101,12 +101,12 @@ export interface PutRequest {
   readonly restore?: "never";
   readonly bytes: Uint8Array;
   readonly mediaType: string;
-  /** The producer sets the class (proposal §7); durable wins when the same bytes arrive as both. */
+  /** The producer sets the class; durable wins when the same bytes arrive as both. */
   readonly retention: BlobRetention;
 }
 
 export interface PutResult {
-  /** `restored`: the bytes had been pruned and are kept again, as a new capture (8.10). */
+  /** `restored`: the bytes had been pruned and are kept again, as a new capture. */
   readonly status: "stored" | "existing" | "restored";
   readonly blob: BlobRow;
 }
@@ -121,7 +121,7 @@ export interface PrunedBlob {
 }
 
 /**
- * What promoting a blob to durable found (8.10): `promoted` from raw capture, already `durable`,
+ * What promoting a blob to durable found: `promoted` from raw capture, already `durable`,
  * `pruned` (the bytes are gone, so nothing can keep them), or `missing` (no row for the hash).
  * Promoting again answers `durable`, so a replayed promotion changes nothing.
  */
@@ -137,9 +137,9 @@ export type BlobRead =
   | { readonly _tag: "Pruned"; readonly blob: BlobRow };
 
 /**
- * The content-addressed blob store (5.3, D11). It owns the rows: hash, size, media type, placement,
- * retention and tombstones. A file blob's bytes go through the byte-storage port (11.12,
- * `byte-storage.ts`); inline blobs keep theirs in the row. The store computes every hash itself and
+ * The content-addressed blob store. It owns the rows: hash, size, media type, placement,
+ * retention and tombstones. A file blob's bytes go through the byte-storage port
+ * (`byte-storage.ts`); inline blobs keep theirs in the row. The store computes every hash itself and
  * re-hashes bytes on every read.
  *
  * Ordering keeps a committed live row from ever lacking its bytes. A new blob's bytes are stored
@@ -174,14 +174,14 @@ export class BlobStore extends Context.Service<
       hash: string,
     ) => Effect.Effect<Option.Option<BlobRow>, StoreError>;
     /**
-     * Keeps a raw capture permanently (8.10), as Publish does for the proof artefacts a published
-     * packet cites (proposal §10.2). Idempotent; it never touches the bytes.
+     * Keeps a raw capture permanently, as Publish does for the proof artefacts a published
+     * packet cites. Idempotent; it never touches the bytes.
      */
     readonly promote: (
       hash: string,
     ) => Effect.Effect<PromoteResult, StoreError>;
     /**
-     * Prunes up to `limit` raw captures captured before `cutoff`, oldest first (8.10, D26). Their
+     * Prunes up to `limit` raw captures captured before `cutoff`, oldest first. Their
      * tombstones commit first, clearing inline bytes; then, in a second transaction, each file is
      * removed while its row still reads pruned. A crash between the two leaves files beside
      * tombstones, which `removeLeftovers` finishes. Durable blobs are never selected, and the schema
@@ -345,7 +345,7 @@ export const layerOnStorage = (location: StoreLocation) =>
                 request.retention === "durable" &&
                 held.value.retention !== "durable";
               if (held.value.prunedAt !== null) {
-                // Fetched again after pruning: a new capture with its own clock (8.10).
+                // Fetched again after pruning: a new capture with its own clock.
                 yield* sql`UPDATE blobs SET pruned_at = NULL, captured_at = ${at},
                   content = ${content}, retention = ${upgrade ? "durable" : held.value.retention}
                   WHERE hash = ${hash}`;
@@ -630,6 +630,6 @@ export const layerOnStorage = (location: StoreLocation) =>
     }),
   );
 
-/** The blob store over the local file system's byte storage under `location` (11.12). */
+/** The blob store over the local file system's byte storage under `location`. */
 export const layer = (location: StoreLocation) =>
   layerOnStorage(location).pipe(Layer.provide(localFileSystem(location)));

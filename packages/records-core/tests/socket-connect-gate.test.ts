@@ -631,8 +631,9 @@ test("a host that never answers gives the unreachable floor after 2 seconds and 
   expect(claimSlots(host.path)).toEqual({ held: 0, waiting: 0 });
 });
 
-// Reason: the disclosed exception in 0016 must keep working. With no host, every claim is the
-// unreachable floor well before the 2-second connecting timeout, and no slot is left held.
+// Reason: the unreachable floor, shared work's disclosed exception, must keep working. With no
+// host, every claim is the unreachable floor well before the 2-second connecting timeout, and no
+// slot is left held.
 test("an absent host gives every claim the unreachable floor promptly", async () => {
   const directory = scratch();
   const path = join(directory, "budget.sock");

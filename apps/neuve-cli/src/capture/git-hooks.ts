@@ -14,7 +14,7 @@ import { captureEvent, defined, registration } from "./events.ts";
 export const GIT_HOOKS = ["post-commit", "post-rewrite"] as const;
 export const TRAILER_HOOK = "prepare-commit-msg";
 
-/** Git hooks cannot take flags, so the `--session` override (D23) reaches them through this variable. */
+/** Git hooks cannot take flags, so the `--session` override reaches them through this variable. */
 export const SESSION_OVERRIDE_ENV = "NEUVE_SESSION";
 
 const git = (repository: string, args: ReadonlyArray<string>) =>
@@ -39,8 +39,8 @@ const gitIdentity = (name: string | undefined, email: string | undefined) => ({
 });
 
 /**
- * Who made the change (D21, D23). A linked agent session (ancestry, override, or a session the harness
- * declared when the process table could not be read, 8.13) is the actor, and is registered again,
+ * Who made the change. A linked agent session (ancestry, override, or a session the harness
+ * declared when the process table could not be read) is the actor, and is registered again,
  * which is idempotent, so an override naming a session no hook has seen still yields a listed actor.
  * A declared link keeps its source, the variable it was read from. Only when the process table was
  * read and no recorded session owns the hook's ancestry (`none`) is the committer, a human by git
@@ -130,10 +130,10 @@ const FIELD = "%x00";
 /** How the hook reads the process table; tests pass a fixed table or one that cannot be read. */
 export type ProcessTable = () => Ancestry.Snapshot | undefined;
 
-/** The hook's environment, where `NEUVE_SESSION` and declared session IDs (8.13) are read. */
+/** The hook's environment, where `NEUVE_SESSION` and declared session IDs are read. */
 export type Environment = Readonly<Record<string, string | undefined>>;
 
-/** `post-commit`: records HEAD and links it to its session. This is the commit link in this repository (8.1). */
+/** `post-commit`: records HEAD and links it to its session. This is the commit link in this repository. */
 export const capturePostCommit = (
   repository: string,
   location: StoreLocation,
@@ -230,7 +230,7 @@ export const capturePostRewrite = (
 
 /**
  * `prepare-commit-msg`, installed only when a user opts into the `Neuve-Session` trailer for their
- * repository (8.1). It adds the session's fingerprint when the commit is linked to an agent session.
+ * repository. It adds the session's fingerprint when the commit is linked to an agent session.
  * It writes nothing to the spool.
  */
 export const addSessionTrailer = (

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 5: at most one vent per actor and session (8.8). The log itself holds the limit: a
+ * Migration 5: at most one vent per actor and session. The log itself holds the limit: a
  * partial unique index over vent events, so two appends racing past the check in `Vents.record`
  * cannot both commit, whatever idempotency keys their producers chose. `sessionId` is required on
  * every vent's attribution, so the indexed expression is never null.
@@ -19,18 +19,18 @@ export const ventMigration = Effect.gen(function* () {
 });
 
 /**
- * The key one vent is allowed per, with the actor (8.16): the vent's reconciliation ID when it carries
+ * The key one vent is allowed per, with the actor: the vent's reconciliation ID when it carries
  * one, otherwise its session. The prefixes keep a reconciliation ID from ever equalling a session ID.
  * `Log.earlierVent` queries the same expression, so the index serves it.
  */
 export const VENT_KEY_SQL = `coalesce('r:' || json_extract(envelope, '$.payload.reconciliationId'), 's:' || json_extract(envelope, '$.attribution.sessionId'))`;
 
-/** The vent kinds the limit covers: inline-text vents from before 8.17 and vents with a text blob. */
+/** The vent kinds the limit covers: inline-text vents older builds wrote and vents with a text blob. */
 export const VENT_KINDS_SQL = `kind IN ('vent.recorded@1', 'vent.recorded@2')`;
 
 /**
- * Migration 6, vent part: one vent per actor and reconciliation ID, falling back to the session
- * (8.16). Earlier vents carry no reconciliation ID, so their key stays their session and every store
+ * Migration 6, vent part: one vent per actor and reconciliation ID, falling back to the session.
+ * Earlier vents carry no reconciliation ID, so their key stays their session and every store
  * that satisfied the old index satisfies this one.
  */
 const reconciliationStatements = [

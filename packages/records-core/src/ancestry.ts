@@ -40,7 +40,7 @@ export const parseProcessTable = (text: string): Snapshot => {
 };
 
 /**
- * One snapshot of the process table from a single `ps` call (D23). Bun exposes only the parent PID,
+ * One snapshot of the process table from a single `ps` call. Bun exposes only the parent PID,
  * so walking further needs the table. Agent sandboxes may forbid listing processes; that returns
  * `undefined`, and callers fall back to the `--session` override or record no link.
  */

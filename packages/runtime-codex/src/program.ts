@@ -1,7 +1,7 @@
 /**
  * Finding the person's Codex. At run time: the path the person set, and only that, or else the
- * one `codex` the PATH resolves to. Once, when asked, discovery in the order the
- * [Codex runtime design](../../../process/proposals/codex-runtime.md#the-probe) gives: every `codex` on the PATH, then OpenAI's desktop apps, found by
+ * one `codex` the PATH resolves to. Once, when asked, discovery in this order: every `codex` on
+ * the PATH, then OpenAI's desktop apps, found by
  * their identifier and read through the manifest inside them for the program it declares. Each
  * candidate is asked the version question as the app server; the first that answers as Codex at a
  * version not marked broken is used, and every other is reported and skipped. What is looked for

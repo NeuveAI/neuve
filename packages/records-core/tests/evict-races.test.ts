@@ -1,10 +1,10 @@
-// Why (design `records-evictable-outputs`, records review 10): eviction removes files after its
-// commits and works through a page of candidates read before them, so three interleavings decide
-// whether it ever takes what it must not. A row the pass selected, evicted and computed again by
-// another process before the pass reaches it, is a fresh output: the 15-minute rule keeps it. A
-// put of bytes whose removal is pending must store them where no removal can run in between, or
-// its new row lacks its file. A mark left beside a live blob must lose the mark, never the file.
-// Each uses a real second connection to the store, paused or interleaved without sleeping.
+// Why: eviction removes files after its commits and works through a page of candidates read before
+// them, so three interleavings decide whether it ever takes what it must not. A row the pass
+// selected, evicted and computed again by another process before the pass reaches it, is a fresh
+// output: the 15-minute rule keeps it. A put of bytes whose removal is pending must store them
+// where no removal can run in between, or its new row lacks its file. A mark left beside a live
+// blob must lose the mark, never the file. Each uses a real second connection to the store, paused
+// or interleaved without sleeping.
 import { afterAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, rmSync } from "node:fs";

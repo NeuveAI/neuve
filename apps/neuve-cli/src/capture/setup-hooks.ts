@@ -125,7 +125,7 @@ const HOOK_TIMEOUT_SECONDS = 10;
 const compiled = () => Bun.main.startsWith("/$bunfs/");
 
 /**
- * One bundle per user, beside the user-level repository registry (8.6), because the agent hooks that
+ * One bundle per user, beside the user-level repository registry, because the agent hooks that
  * run it are per user too; the git hooks of every set-up repository share it.
  */
 const hookBundlePath = () =>
@@ -815,7 +815,7 @@ export const runSetupHooks = async (
   for (const line of notFound)
     await screen.step(line.mark, line.label, line.text);
   if (hooked.includes("codex")) await screen.detail([CODEX_HOOK_TRUST]);
-  // Stack sources (11.15): their own lines, so what is fetched and its caps are named.
+  // Stack sources: their own lines, so what is fetched and its caps are named.
   const [first = "", ...rest] = await setupStack({
     root,
     dryRun,

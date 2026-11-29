@@ -125,7 +125,7 @@ test("a truncated licence matches no template: cut at the end, in the middle, or
 
 /**
  * Every template's SHA-256, kept by hand and apart from the fetch: the SPDX ones were each fetched
- * again on 14 November from spdx/license-list-data at the commit source.json records, read and
+ * again from spdx/license-list-data at the commit source.json records, read and
  * compared; the local ones are this repository's own variants (licence-templates/local/README.md).
  * A template that changes, or a fetch that stores an error page, fails here.
  */

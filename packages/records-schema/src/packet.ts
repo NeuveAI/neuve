@@ -22,10 +22,6 @@ import { ProofKind } from "./proofs.ts";
  * here changed no stored output and no JSON schema an agent sends.
  */
 
-// ---------------------------------------------------------------------------------------------
-// The evidence ledger's fields a context reference carries (Investigate's stored ledger)
-// ---------------------------------------------------------------------------------------------
-
 /** Where a ledger entry's region came from: the repository, same-batch work, a stack source or a scope section. */
 export const LedgerSource = z.discriminatedUnion("origin", [
   z.strictObject({
@@ -103,10 +99,6 @@ export const LedgerRetrieval = z.strictObject({
   score: z.number().nullable(),
 });
 export type LedgerRetrieval = z.infer<typeof LedgerRetrieval>;
-
-// ---------------------------------------------------------------------------------------------
-// The units stage and Assemble's stored output
-// ---------------------------------------------------------------------------------------------
 
 /** What a local ID resolves to: a computation entry or an event, as `Citation` in Records holds it. */
 export const CitationTarget = z.strictObject({
@@ -495,10 +487,6 @@ export const AssembledBatch = z.strictObject({
 });
 export type AssembledBatch = z.infer<typeof AssembledBatch>;
 
-// ---------------------------------------------------------------------------------------------
-// Dispose's Guided basis
-// ---------------------------------------------------------------------------------------------
-
 /** One row of the Guided stop: an obligation the unit is judged against. */
 export const GuidedRow = z.strictObject({
   row: z.string(),
@@ -529,9 +517,6 @@ export const GuidedBasis = z.strictObject({
 });
 export type GuidedBasis = z.infer<typeof GuidedBasis>;
 
-// ---------------------------------------------------------------------------------------------
-// Delivery content, as each `delivery.recorded@1` references it
-// ---------------------------------------------------------------------------------------------
 // Read schemas: loose objects whose fields later Publish versions added are optional, so content
 // any earlier version stored still decodes, and fields a later version adds pass through.
 
@@ -662,10 +647,6 @@ export const BatchDigestContent = z.looseObject({
     .optional(),
 });
 export type BatchDigestContent = z.infer<typeof BatchDigestContent>;
-
-// ---------------------------------------------------------------------------------------------
-// The packet's manifest
-// ---------------------------------------------------------------------------------------------
 
 /**
  * An event the manifest names: Publish's base and key, its ID when Records holds it, and, in a
@@ -893,10 +874,6 @@ export const DisposeCitations = z.looseObject({
   citations: AssembledIndex.shape.citations,
 });
 export type DisposeCitations = z.infer<typeof DisposeCitations>;
-
-// ---------------------------------------------------------------------------------------------
-// What a `unit.recorded@3` holds, and what an `assessment.recorded@4` judged
-// ---------------------------------------------------------------------------------------------
 
 /**
  * The lines a section's enclosing span covers in its file, on the side its identity parts name

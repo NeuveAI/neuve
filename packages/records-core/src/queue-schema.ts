@@ -2,8 +2,8 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 3: the dial-2 job queue (8.12) and the worker's claim (8.2). SQLite cannot change a
- * CHECK constraint in place, so `jobs` is rebuilt: S1's states map to the dial-2 ones, and the new
+ * Migration 3: the job queue's five states and the worker's claim. SQLite cannot change a CHECK
+ * constraint in place, so `jobs` is rebuilt: migration 1's states map to the new ones, and the new
  * columns get defaults, so the append transaction's insert of (kind, dedupe_key, event_id) is
  * unchanged. Timestamps are ISO-8601 UTC text, as `Date.prototype.toISOString` writes them, so they
  * order as text.
@@ -25,8 +25,8 @@ const statements = [
     finished_at TEXT,
     last_error TEXT
   )`,
-  // A queued job with `not_before` keeps its delay as a delayed job. S1 kept no cause, so a failed
-  // job gets one saying so: the failed state always carries its cause (8.12).
+  // A queued job with `not_before` keeps its delay as a delayed job. Migration 1 kept no cause, so
+  // a failed job gets one saying so: the failed state always carries its cause.
   `INSERT INTO jobs_next (job_seq, kind, dedupe_key, event_id, state, run_at, attempts, enqueued_at,
       last_error)
     SELECT j.job_seq, j.kind, j.dedupe_key, j.event_id,
@@ -42,7 +42,7 @@ const statements = [
   `DROP TABLE jobs`,
   `ALTER TABLE jobs_next RENAME TO jobs`,
   `CREATE INDEX jobs_due ON jobs (state, run_at, job_seq)`,
-  // The live worker's claim, written under the write lock that serializes starters (8.2). The OS
+  // The live worker's claim, written under the write lock that serializes starters. The OS
   // socket is the claim; this row only says which process bound it, for status and stop.
   `CREATE TABLE worker_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),

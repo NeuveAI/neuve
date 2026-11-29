@@ -443,7 +443,7 @@ const commandUsage = (
   };
 };
 
-/** The engine's thread cap (6.10's polite CPU), one value for every Neuve process. */
+/** The engine's thread cap, so its CPU use stays bounded; one value for every Neuve process. */
 export const GRAPH_ENGINE_GO_MAX_PROCS = 2;
 
 /** Where the engine finds git: the usual system and package-manager folders, in every process. */

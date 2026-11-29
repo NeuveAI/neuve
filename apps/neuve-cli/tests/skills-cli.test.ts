@@ -137,7 +137,7 @@ const harness = async (
 
 const realSkill = () => readSkillTemplate(TEMPLATE, "0.1.0");
 
-/** The doctor's quoting (slice A's shell-quote.ts), for the repo scope's fix. */
+/** The doctor's shell quoting, for the repo scope's fix. */
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 test("a dry run lists every file with its full path and writes nothing", async () => {
@@ -909,7 +909,7 @@ test("a refusal thrown out of the command carries no terminal escapes", async ()
 });
 
 // Why: the skill check is optional, so a skill folder doctor can't read must cost one warning line,
-// never doctor's report or its exit code (it used to throw: EACCES, ENOTDIR).
+// never doctor's report or its exit code (EACCES and ENOTDIR included).
 test("a skill folder doctor can't read is one warning, and doctor still reports everything", async () => {
   const { chmod } = await import("node:fs/promises");
   const { inspectDoctor } = await import("../src/doctor.ts");
@@ -1014,7 +1014,7 @@ test("an offer that stopped on an error is not remembered, so setup asks next ti
 
 // Why: the installer points the offer's input at /dev/tty, so it can ask when it was piped in from
 // curl. Bun's stdin stream watches its descriptor with kqueue, which macOS refuses for /dev/tty
-// (EINVAL), so the offer used to fail there and install nothing. expect(1) plays the person at a
+// (EINVAL), so a stdin read there fails and installs nothing. expect(1) plays the person at a
 // real terminal; macOS ships it, and the case is skipped where it is missing.
 test.skipIf(!existsSync("/usr/bin/expect"))(
   "the offer reads its answer from /dev/tty, as the installer gives it",

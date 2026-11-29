@@ -2,28 +2,28 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 7: projections for M3's event versions (proposal §10.2, PU5). Columns the new versions
+ * Migration 7: projections for the event versions after version 1. Columns those versions
  * add to units, comments, dispositions and context references, and one row per delivery content,
  * packet, disclosed gap, stage and run. Every column a version 1 event cannot set stays null (or 0
  * for counts), so old and new events project side by side. The projector version rises with this
  * migration, and migrate rebuilds every projection from the log.
  */
 const statements = [
-  // Unit grouping (10.70) and the assessment's axes and validation gap (10.55, 10.57).
+  // Unit grouping and the assessment's axes and validation gap.
   `ALTER TABLE projection_units ADD COLUMN grouping_gap_lines INTEGER`,
   `ALTER TABLE projection_units ADD COLUMN grouping_adjustment TEXT`,
   `ALTER TABLE projection_units ADD COLUMN quadrant TEXT`,
   `ALTER TABLE projection_units ADD COLUMN complexity TEXT`,
   `ALTER TABLE projection_units ADD COLUMN validation_gap INTEGER`,
-  // A finding's kind and what it is about (10.63, 10.69).
+  // A finding's kind and what it is about.
   `ALTER TABLE projection_comments ADD COLUMN finding_kind TEXT`,
   `ALTER TABLE projection_comments ADD COLUMN finding_about TEXT`,
   `ALTER TABLE projection_comments ADD COLUMN finding_signal TEXT`,
-  // How many comments a disposition rests on and how many proof records it names (10.62, 10.69);
+  // How many comments a disposition rests on and how many proof records it names;
   // null for version 1, which can name neither.
   `ALTER TABLE projection_dispositions ADD COLUMN rests_on_count INTEGER`,
   `ALTER TABLE projection_dispositions ADD COLUMN proof_count INTEGER`,
-  // Stance and origin from 0006's contract.
+  // A context reference's stance and origin.
   `ALTER TABLE projection_context_references ADD COLUMN stance TEXT`,
   `ALTER TABLE projection_context_references ADD COLUMN origin TEXT`,
   `CREATE TABLE projection_deliveries (
@@ -64,7 +64,7 @@ const statements = [
 ];
 
 /**
- * Migration 9: a stage's and a run's cost may be unknown (10.85: the ChatGPT plan has no per-token
+ * Migration 9: a stage's and a run's cost may be unknown (the ChatGPT plan has no per-token
  * price), so `cost_micro_usd` becomes nullable. Both tables are projections: they are recreated
  * empty, and the projector version rises with this migration, so migrate rebuilds them from the log.
  */

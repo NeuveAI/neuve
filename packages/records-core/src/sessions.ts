@@ -16,11 +16,11 @@ import {
 } from "./location.ts";
 
 /**
- * Live standalone agent sessions, as small files under `<store>/sessions/`, the way entire-cli keeps session
- * state in the git common directory. Hooks read and write them without opening SQLite (D18). They hold
- * only what capture needs between hooks: the session's actor, the agent process that owns it (for
- * ancestry matching, D23) and the open turn's key. They are not records: the durable facts are the
- * spooled events, and a session's files are removed when it ends.
+ * Live standalone agent sessions, as small files under `<store>/sessions/`, the way entire-cli
+ * keeps session state in the git common directory. Hooks read and write them without opening
+ * SQLite. They hold only what capture needs between hooks: the session's actor, the agent process
+ * that owns it (for ancestry matching) and the open turn's key. They are not records: the durable
+ * facts are the spooled events, and a session's files are removed when it ends.
  */
 const ProcessIdentity = z.strictObject({
   pid: z.int().min(1),

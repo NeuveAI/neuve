@@ -33,7 +33,7 @@ const model = z
 /**
  * The fields capture reads from a Claude Code or Codex hook payload (entire-cli's
  * `agent/claudecode/types.go` and `agent/codex/types.go` list them). Unknown fields, the prompt among
- * them, are dropped by parsing and never read (D25).
+ * them, are dropped by parsing and never read.
  */
 export const HookPayload = z.object({
   session_id: text,
@@ -53,7 +53,7 @@ const TAIL_BYTES = 256 * 1024;
 
 /**
  * The model of the last assistant message in a Claude Code transcript, read from the file's tail. Only
- * that string is kept; the transcript's content is session data that S5 captures as a blob (D25).
+ * that string is kept; the transcript's content is session data that transcript capture keeps as a blob.
  */
 export const lastTranscriptModel = async (
   path: string | null | undefined,
@@ -114,7 +114,7 @@ interface Context {
 /**
  * The session's state, creating it (and registering its actor) when this is the first hook seen for
  * the session, as when hooks were installed after it started. The owner is the agent process that ran
- * this hook, recorded for ancestry matching (D23).
+ * this hook, recorded for ancestry matching.
  */
 const sessionState = ({ location, harness, payload }: Context) =>
   Effect.gen(function* () {
@@ -157,7 +157,7 @@ const turnIdempotency = (
 
 /**
  * Turns one agent hook into the events it records and updates the session's capture state. Every
- * event goes to the spool only; nothing here opens SQLite (D18).
+ * event goes to the spool only; nothing here opens SQLite.
  */
 export const captureAgentHook = (event: AgentHookEvent, context: Context) =>
   Effect.gen(function* () {

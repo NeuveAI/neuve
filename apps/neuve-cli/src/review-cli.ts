@@ -254,7 +254,7 @@ const describeRecord = (record: RunLog.RunLogRecord) => {
   }
 };
 
-/** The run's receipt from Records, the source of truth (10.32), with lists read from their blob. */
+/** The run's receipt from Records, the source of truth, with lists read from their blob. */
 const recordedReceipt = (repository: string, runId: string) =>
   execute(
     withStore(repository, "read", (location) =>
@@ -810,7 +810,7 @@ const recordedLine = async (repository: string, runId: string) => {
 export const followLine = (record: RunLog.RunLogRecord) =>
   terminalGuard([`${String(record.at ?? "")} ${describeRecord(record)}`]);
 
-/** Why a review job waits: the running worker lacks its route's credential (10.17). */
+/** Why a review job waits: the running worker lacks its route's credential. */
 const heldReason = (repository: string, location: StoreLocation, seq: number) =>
   Effect.gen(function* () {
     const claim = yield* withStore(repository, "read", Worker.readClaim).pipe(
@@ -996,7 +996,7 @@ export const requestRangeReview = async (
       : values.route === undefined
         ? Request.settingsRoute()
         : await execute(Request.resolveNamedRoute(values.route, directory));
-    // --leads: keyword leads (the default while the lanes climb runs) or hybrid leads (10.119).
+    // --leads: keyword leads (the default) or hybrid leads.
     const leadsChoice = z.enum(["bm25", "hybrid"]).safeParse(values.leads);
     if (values.leads !== undefined && !leadsChoice.success)
       throw new Error(argumentRefusal("--leads", "bm25 or hybrid"));
@@ -1045,7 +1045,7 @@ export const requestRangeReview = async (
             (candidate) => candidate.dedupeKey === request.dedupeKey,
           );
           if (job === undefined) {
-            // A newer build queued this range's review under its own job kind (8.19).
+            // A newer build queued this range's review under its own job kind.
             const newer = yield* JobQueue.newerJob({
               dedupeKey: request.dedupeKey,
             });
@@ -1335,7 +1335,7 @@ const precomputed = (repository: string, runId: string, at?: StoreLocation) => {
               ? scopeKey
               : undefined,
           );
-          // The masked raw captures of fetched items (10.8): what a capture keeps, never the
+          // The masked raw captures of fetched items: what a capture keeps, never the
           // unmasked text agents read.
           const captures = new Map<string, string>();
           for (const source of Option.isSome(scope) ? scope.value.sources : [])
@@ -1449,7 +1449,7 @@ const manifestLines = (
  * The guard on what `review show`, `review recompose` and `review`'s follow mode write to the
  * terminal as text: every line, one at a time, goes through `terminalSafe`, which removes terminal
  * escape sequences, control characters other than tab, and bidirectional overrides, and keeps
- * every other character, so text without them prints byte for byte as before. Line by line, so a
+ * every other character, so text without them prints byte for byte unchanged. Line by line, so a
  * sequence left open in one line can never reach the next. It stops stored text (a model's, a
  * provider's, a tool's or a repository's) from driving the terminal anywhere in the output. It does
  * not stop a line break in stored text from starting a line: only the packet section prevents that
@@ -1567,7 +1567,7 @@ export const showOutput = async (
     resolved ?? (await execute(resolveStoreLocation(repository)));
   const receipt = await recordedReceipt(repository, runId);
   const stored = await precomputed(repository, runId);
-  // Understand's change map, the partition plan and Investigate's ledgers (H6), from Records.
+  // Understand's change map, the partition plan and Investigate's ledgers, from Records.
   const outputs = await execute(
     withStore(repository, "read", (store) =>
       StageView.runStageOutputs(runId).pipe(
@@ -1577,7 +1577,7 @@ export const showOutput = async (
       ),
     ),
   );
-  // The published packet (H8), as Records' read model reads it (M5 RD1): batches, units, lanes,
+  // The published packet, as Records' read model reads it: batches, units, lanes,
   // Guided rows, reviews, comments, dispositions, closure, resolved citations and the run's gaps.
   // Either shape: the cycle's packet of record, the run's own being its newest publication.
   const packet = await execute(
@@ -1667,7 +1667,7 @@ export const showOutput = async (
 };
 
 /**
- * A cycle's metrics through its packet of record (H8): unit-level counts take only the units the
+ * A cycle's metrics through its packet of record: unit-level counts take only the units the
  * cycle's standing packet names, so a superseded packet's units are never counted twice.
  */
 const cycleReviewStats = (repository: string, cycleId: string) =>
@@ -1680,7 +1680,7 @@ const cycleReviewStats = (repository: string, cycleId: string) =>
     ),
   );
 
-/** Null is a route with no per-token price (the ChatGPT plan, 10.85). */
+/** Null is a route with no per-token price (the ChatGPT plan). */
 const usdOf = (microUsd: number | null) =>
   microUsd === null ? "USD unknown" : `$${(microUsd / 1_000_000).toFixed(4)}`;
 const secondsOf = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -1731,7 +1731,7 @@ const formatStats = (stats: ReviewStats.ReviewStats) => {
   return lines.join("\n");
 };
 
-/** The day-one counts that are facts of events (10.55, 10.62, 10.63, 10.70), one definition each. */
+/** The day-one counts that are facts of events, one definition each. */
 const dayOneLines = (stats: ReviewStats.ReviewStats) => {
   const withoutProof = stats.agentDispositions
     .filter((row) => row.verdict === "approve" && row.withoutProof > 0)
@@ -1759,7 +1759,7 @@ const showStats = async (
       ? await execute(
           withStore(repository, "read", (store) =>
             Effect.gen(function* () {
-              // Store-wide, too, only every cycle's packet of record counts (H8).
+              // Store-wide, too, only every cycle's packet of record counts.
               const units = yield* PublishedPackets.recordUnits();
               return yield* ReviewStats.reviewStats({ units });
             }).pipe(Effect.provide(Blobs.layer(store))),

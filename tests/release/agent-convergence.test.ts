@@ -46,7 +46,7 @@ const run = async (args: string[], env: NodeJS.ProcessEnv) => {
     stop();
   }
 };
-// F44: converge after a same-prefix late unlink or a cross-prefix unlink before install completes.
+// Converge after a same-prefix late unlink or a cross-prefix unlink before install completes.
 for (const shell of ["sh", "dash"].filter((shell) => Bun.which(shell)))
   for (const order of ["A-B", "B-A"])
     for (const action of ["uninstall", "rollback"])
@@ -55,7 +55,7 @@ for (const shell of ["sh", "dash"].filter((shell) => Bun.which(shell)))
         "before-finish",
         "before-finish-enable-error",
       ])
-        test(`F44 incomplete agent converges: ${shell}/${order}/${action}/${schedule}`, async () => {
+        test(`incomplete agent converges: ${shell}/${order}/${action}/${schedule}`, async () => {
           const f = await systemdFixture();
           try {
             const [first, last] = order.split("-"),

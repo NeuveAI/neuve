@@ -456,8 +456,8 @@ test("host loss fails a real preparation attempt and the worker retries it", asy
   }
 }, 30000);
 
-// Why these exist: a killed worker left children spinning for hours on the owner's Mac, and nothing
-// else in the suite notices a process that outlives the test which started it.
+// Why: a killed worker's children must not keep running, and nothing else in the suite notices a
+// process that outlives the test which started it.
 test.each([
   ["names itself", "0"],
   ["names no one", "1"],
@@ -647,7 +647,7 @@ test("a worker whose store fails stops its child before it exits", async () => {
   }
 }, 30000);
 
-// Why: a failed heavy child used to discard the cause, hiding the Graph command that failed.
+// Why: a failed heavy child must keep its cause, so the Graph command that failed is named.
 test("a preparation failure names its bounded cause chain on one line", async () => {
   const repo = await fixtureRepository();
   const executable = await fakeExecutable("prepared-service-answered");

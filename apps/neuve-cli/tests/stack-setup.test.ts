@@ -1,4 +1,4 @@
-// Why: `neuve setup stack` is the consent step for network and disk work (SC1): it must name what
+// Why: `neuve setup stack` is the consent step for network and disk work: it must name what
 // it will fetch and the caps before anything is queued, a dry run must change nothing, and turning
 // it off must stop every later fetch path, which reads the repository's stack.json.
 import { afterEach, expect, test } from "bun:test";

@@ -324,7 +324,7 @@ for (const status of [401, 403] as const) {
   });
 }
 
-// A plain HTTP 401 on Codex's own login keeps main's outcome: ruling 17.19 covers Neuve's sign-in only.
+// A plain HTTP 401 on Codex's own login is an ordinary failure: only Neuve's own sign-in can be a refused account.
 test("a terminal HTTP 401 on Codex's own login is not a refused account", async () => {
   const fake = codex();
   await run(fake, (session, read) =>

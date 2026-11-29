@@ -1,4 +1,4 @@
-// Why: projections are only trustworthy if they are a pure function of the log (D7). This checks that
+// Why: projections are only trustworthy if they are a pure function of the log. This checks that
 // projections maintained in the append transaction equal a replay, and that two stores fed the same
 // events, appended at different times and in different batches, project to identical checksums.
 import { afterAll, expect, test } from "bun:test";
@@ -38,9 +38,9 @@ test("rebuild reproduces the appended projections, and equal logs project identi
   expect(other.afterCombined).toBe(report.afterCombined);
 });
 
-// Why (S3 prerequisite a): `seq` is not causal across capture paths (D18), so two stores holding the
-// same events appended in different orders must project identically: the newest assessment's lane, the
-// newest model, the first alias holder, and the current dispositions decided by supersedes links.
+// Why: `seq` is not causal across capture paths, so two stores holding the same events appended in
+// different orders must project identically: the newest assessment's lane, the newest model, the
+// first alias holder, and the current dispositions decided by supersedes links.
 test("the same events appended in different orders project identically", async () => {
   const w = workflowEvents();
   const { registrations: r, structure: s, turns: t, dispositions: d } = w;
@@ -115,9 +115,9 @@ test("the same events appended in different orders project identically", async (
   expect(first.actors.find(([id]) => id === agent)?.[2]).toBe("model-new");
 });
 
-// Why (S3 review B1): an actor's kind and identity must come from its earliest registration by ULID,
-// not from whichever registration was appended first, or a later conflicting registration could turn
-// an agent into a human (or back) depending on capture order.
+// Why: an actor's kind and identity must come from its earliest registration by ULID, not from
+// whichever registration was appended first, or a later conflicting registration could turn an
+// agent into a human (or back) depending on capture order.
 test("conflicting registrations for one actor project the earliest one in either order", async () => {
   const id = "c".repeat(64);
   const earlier = envelope(

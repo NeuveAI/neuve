@@ -1,5 +1,5 @@
 import { SqlClient } from "effect/sql/SqlClient";
-// Why (12.35, 8.19): carried claims must support correction/retraction without changing old readers'
+// Why: carried claims must support correction/retraction without changing old readers'
 // shared projections. Their findings and dispositions must remain present in review statistics.
 import { afterAll, expect, test } from "bun:test";
 import { RecordEvent } from "@neuve/records-schema";
@@ -164,7 +164,7 @@ test("review statistics include log-only carried dispositions and findings", asy
   ).toEqual([["defect", "code", 1]]);
 });
 
-// Why (8.19): even an optional supersession must not let a log-only kind alter old projections.
+// Why: even an optional supersession must not let a log-only kind alter old projections.
 test("judgement telemetry with causation leaves shared projections unchanged", async () => {
   const location = freshLocation();
   const data = cycleEvents(1);

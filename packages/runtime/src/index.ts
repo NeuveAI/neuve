@@ -1,7 +1,7 @@
 /**
- * Runtime and account contracts follow the [Claude subscription design](../../../process/proposals/claude-subscription-route.md#2-one-runtime-contract-and-an-account-registry).
- * [Decision 12.59](../../../process/decisions.md#area-12-ace-style-pi-transition-28-october-2026)
- * requires isolated loops behind this shared contract. This package holds no runtime implementation.
+ * The runtime and account contracts every runtime implements: each runtime keeps its own agent loop,
+ * isolated behind this shared contract and the account registry. This package holds no runtime
+ * implementation.
  */
 export * from "./account.ts";
 export * from "./defaults.ts";

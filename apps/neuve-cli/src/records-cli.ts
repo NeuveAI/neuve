@@ -279,7 +279,7 @@ const table = (
   );
 };
 
-/** The computation store's part of `stats`: what the owner judges after a day of dogfooding. */
+/** The computation store's part of `stats`. */
 const formatStore = (store: Admin.StoreStats["store"]) => {
   const { database, computations, transcripts } = store;
   const attempts = Object.entries(computations.attempts)

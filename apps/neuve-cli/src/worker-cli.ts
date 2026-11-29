@@ -255,7 +255,7 @@ const isRefused = (value: unknown): value is { readonly refused: string } =>
 
 /**
  * What `neuve jobs` says about review jobs: the range each one reviews, and why a waiting one waits
- * when the running worker lacks its route's credential (10.17).
+ * when the running worker lacks its route's credential.
  */
 const reviewNotes = (repository: string, jobs: ReadonlyArray<JobQueue.Job>) =>
   Effect.gen(function* () {
@@ -462,7 +462,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         );
         return 0;
       }
-      // A dropped review abandons its run: its run folder goes (proposal §1).
+      // A dropped review abandons its run: its run folder goes.
       const abandoned = isReviewRun(dropped.kind)
         ? await execute(
             Effect.gen(function* () {
@@ -589,7 +589,7 @@ const workerLogger = Logger.make((options) => {
 
 /**
  * `neuve worker prepare-commit` (not in the help: the worker runs it): one commit's preparation in
- * a child process of the worker, at nice 10, over the same store (10.20, 6.10).
+ * a child process of the worker, at nice 10, over the same store.
  */
 const prepareCommitChild = (
   repository: string,
@@ -767,12 +767,12 @@ const runForeground = (
       ),
     );
     // Each review job runs only where its route's credential is available: the key variable for
-    // the Anthropic route, the Neuve sign-in for the OpenAI route; otherwise it is held (10.17).
+    // the Anthropic route, the Neuve sign-in for the OpenAI route; otherwise it is held.
     const review = HarnessHandler.workerHandlers({ location, repository });
     yield* Effect.logInfo(
       "review.run jobs are admitted per job: each runs only when this worker has its route's credential (values not read)",
     );
-    // Precompute's background work (10.20, 10.53): commit preparation and the cycle's scope fetch.
+    // Precompute's background work: commit preparation and the cycle's scope fetch.
     // Neither needs a model key, so every worker runs them.
     const precompute = {
       "commit.prepare": HarnessCommitPrepare.commitPrepareHandler({
@@ -784,14 +784,14 @@ const runForeground = (
         location,
         command: Starter.currentCliCommand(),
       }),
-      // Hybrid leads (10.118): only while search.hybrid.prepare is on; behind the gate.
+      // Hybrid leads: only while search.hybrid.prepare is on; behind the gate.
       "commit.hybrid": HarnessCommitHybrid.commitHybridHandler({
         repository,
         storeDirectory: location.directory,
         workers: HarnessHybridModels.hybridWorkers,
       }),
       "scope.fetch": HarnessScope.scopeFetchHandler({ repository, location }),
-      // Stack sources (11.15): fetch and index in children at nice 10, behind the gate.
+      // Stack sources: fetch and index in children at nice 10, behind the gate.
       "stack.fetch": HarnessStack.stackFetchHandler({
         repository,
         location,
@@ -807,7 +807,7 @@ const runForeground = (
       prepareWorkerStore(location),
       // Once this worker holds the socket and has recovered stalled jobs, it records whether it can
       // run review jobs and sweeps the run folders of review jobs that ended without it. The daily
-      // prune also sweeps run folders (8.10).
+      // prune also sweeps run folders.
       Worker.run({
         location,
         build: Starter.currentWorkerBuild(),
@@ -842,7 +842,7 @@ const runForeground = (
           HarnessRelations.relationsReadsInFlight,
           (searches, relations) => searches + relations,
         ),
-        // The Graph cache keeps the queue's and the active branches' bases (10.115).
+        // The Graph cache keeps the queue's and the active branches' bases.
         eachTurn: HarnessGraphDeclare.graphBasesTurn(location, repository),
         admit: HarnessHandler.admitReview(location),
       }).pipe(
@@ -883,7 +883,7 @@ const describeSlotJob = (job: Worker.SlotJob | null | undefined) =>
 
 /**
  * The status lines for the worker's jobs: one per slot, or, from a worker on a build before the two
- * slots (10.31), its single current job. A worker that did not answer shows none.
+ * slots, its single current job. A worker that did not answer shows none.
  */
 const slotLines = (live: unknown): ReadonlyArray<string> => {
   if (typeof live !== "object" || live === null) return ["jobs           -"];

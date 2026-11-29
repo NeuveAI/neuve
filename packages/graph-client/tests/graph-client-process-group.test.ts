@@ -46,9 +46,9 @@ const pidFrom = async (path: string): Promise<number> => {
 };
 
 describe("engine process group", () => {
-  // A timed-out or aborted inspection used to SIGTERM the engine's pid only, leaving a long
-  // `git grep` child scanning as an orphan. The engine now leads its own process group and the
-  // whole group is stopped: SIGTERM, then SIGKILL for an engine that does not exit.
+  // Stopping only the engine's pid would leave a long `git grep` child scanning as an orphan. The
+  // engine leads its own process group and the whole group is stopped: SIGTERM, then SIGKILL for an
+  // engine that does not exit.
   test.each(["orphan-child", "orphan-child-stubborn"])(
     "an aborted inspection leaves no engine child running (%s)",
     async (mode) => {

@@ -1,7 +1,7 @@
 // Why: an upgrade changes a person's machine and repositories from a record, once, with nobody
 // watching. No step of this version is added or dropped yet, so these cases drive the runner with
 // fake step lists, at the boundary that matters: what the record says against what runs and what
-// is written. Each failure of the slice's done-when has a case: a step added and one dropped, a
+// is written. Each way an upgrade can go wrong has a case: a step added and one dropped, a
 // second run, a step that asks without a terminal, a record from a newer version, a run stopped
 // midway, and a listed repository whose folder is gone. That last one is dropped from the list,
 // which must never drop a repository on a volume that isn't mounted now, or one whose store lives.

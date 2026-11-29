@@ -554,7 +554,7 @@ const reading = Effect.gen(function* () {
   // Keys not known only. Why the walk stays for this path alone: an old-shape unit has no section
   // keys to match on, so the store-wide rule cannot tell which units hold its change, and the
   // publisher always asks with keys, so it never comes here. The change is then the units
-  // connected to the given ones, as before the store-wide rule: through lineage links that count
+  // connected to the given ones: through lineage links that count
   // at least one unchanged change (`unchanged >= 1`, whatever the entry's `relation`), both ways:
   // a `lineage.recorded@1` is attributed to its successor and then its earlier units, so the unit
   // index finds it from either side. Each unit belongs to one set, read once; a set past

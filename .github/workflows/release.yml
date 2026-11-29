@@ -133,13 +133,8 @@ jobs:
     needs: prepare
     strategy:
       fail-fast: false
-      # Releases ship for Macs with Apple silicon only, from v0.1.0 (owner, 17 November 2026: "Just
-      # need to get Mac build out"). The installer on Linux says the release has no Linux build yet.
-      # Bringing Linux back is these two matrix rows:
-      #   - target: linux-x64
-      #     runner: ubuntu-22.04
-      #   - target: linux-arm64
-      #     runner: ubuntu-22.04-arm
+      # Releases ship for Macs with Apple silicon only. The installer on Linux says the release has
+      # no Linux build yet.
       matrix:
         include:
           - target: darwin-arm64

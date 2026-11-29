@@ -1,9 +1,9 @@
-// Why (H4b, 11.2): a proof record wrongly decoded, or wrongly treated as current, would pass as proof.
-// These check the boundaries of `proof.recorded@1` (what decodes, what is refused, and that a rebuild
+// Why: a proof record wrongly decoded, or wrongly treated as current, would pass as proof. These
+// check the boundaries of `proof.recorded@1` (what decodes, what is refused, and that a rebuild
 // reproduces its projection, and that the log refuses a record whose artefact bytes are missing or
-// not what it says) and the currency rule of 11.10 from real git objects: current only when
-// none of the unit's owned files changed after the record's commit up to the head; stale, with the
-// reason, for a later change, a commit outside the head's history and an unknown commit.
+// not what it says) and the currency rule from real git objects: current only when none of the
+// unit's owned files changed after the record's commit up to the head; stale, with the reason, for
+// a later change, a commit outside the head's history and an unknown commit.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

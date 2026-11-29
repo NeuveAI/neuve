@@ -1055,7 +1055,7 @@ describe("install guard strictness", () => {
     await expect(attempt(join(root, "scratch-check"))).rejects.toThrow(
       "in check mode (",
     );
-    // Outside it, the guards' verdict no longer holds: the prefix now writes into the shared copy.
+    // Outside it, the guards' verdict doesn't hold: the prefix writes into the shared copy.
     const markers = ["NODE_ENV", "NEUVE_MODE", "CI"] as const;
     const saved = markers.map((name) => [name, process.env[name]] as const);
     for (const name of markers) delete process.env[name];

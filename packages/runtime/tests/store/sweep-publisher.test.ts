@@ -94,7 +94,7 @@ function race(home: string) {
   };
 }
 
-// Reason: F4, once a publisher wins the atomic rename, the sweep cannot traverse its live claim.
+// Reason: once a publisher wins the atomic rename, the sweep cannot traverse its live claim.
 test("publication wins while a sweep is paused at taking its temporary claim", async () => {
   const { home, close } = scratch();
   const children = race(home);
@@ -116,7 +116,7 @@ test("publication wins while a sweep is paused at taking its temporary claim", a
   }
 });
 
-// Reason: F4, recursive removal may hold only a tombstone, including deletion just before publication.
+// Reason: recursive removal may hold only a tombstone, including deletion just before publication.
 for (const schedule of ["held", "deleted"]) {
   test(`add survives a sweep with its temporary claim ${schedule} before publication`, async () => {
     const { home, close } = scratch();
@@ -153,7 +153,7 @@ for (const schedule of ["held", "deleted"]) {
   });
 }
 
-// Reason: F4, losing either the writing claim or the completed claim twice must fail with no live account.
+// Reason: losing either the writing claim or the completed claim twice must fail with no live account.
 for (const schedule of ["publishing", "writing"]) {
   for (const losses of schedule === "publishing" ? [2] : [1, 2]) {
     test(`add loses its claim during ${schedule} ${losses} time(s) and recovers or refuses`, async () => {

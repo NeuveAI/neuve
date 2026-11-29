@@ -1,8 +1,8 @@
 // Why: Graph's temporary views go in folders of Neuve's own outside the Git folder. Each level must
 // be a private folder of this user's, made by Neuve or refused; nothing may be followed through a
 // link; a planted folder must never be deleted; an ended view is unregistered in the repository it
-// belongs to before it goes; and every level is removed once empty. These are the reviewer's
-// reproductions, at the temporary folder (the same checks guard the folder at a volume's top).
+// belongs to before it goes; and every level is removed once empty. The cases run at
+// the temporary folder; the same checks guard the folder at a volume's top.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {

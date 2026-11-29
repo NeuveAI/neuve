@@ -7,7 +7,7 @@
 //   than the repository still indexes: links inside `.git` to another volume made the Graph
 //   engine refuse the repository, and a temporary view on another volume did too.
 // Each runs the real setup from source; its first index needs the built Graph engine. The file
-// imports nothing setup added since, so it runs against older builds too.
+// imports only what older builds of setup also have, so it runs against them too.
 import { afterAll, expect, test } from "bun:test";
 import { statSync } from "node:fs";
 import {

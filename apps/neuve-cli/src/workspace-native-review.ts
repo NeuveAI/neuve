@@ -330,7 +330,7 @@ export function nativeReviewCallbacks(
                 ),
               ),
             );
-            // A recovered request may still be waiting: a worker of this build takes it (12.24).
+            // A recovered request may still be waiting: a worker of this build takes it.
             await keepWorker({ project, job: recovered.job });
             const status = await nativeReviewStatus(project, recovered, link);
             const admission = await admissionDetails(prepared, true);
@@ -352,7 +352,7 @@ export function nativeReviewCallbacks(
             );
           if (!result.job.eventId)
             throw new Error("Records admitted a job without its run identity");
-          // `review.run@2`, which only a worker of this build takes, so one is kept for it (12.24).
+          // `review.run@2`, which only a worker of this build takes, so one is kept for it.
           await keepWorker({ project, job: result.job.seq });
           const status = await nativeReviewStatus(
             project,

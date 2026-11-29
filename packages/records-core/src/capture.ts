@@ -1,6 +1,6 @@
 /**
  * The part of Records that hooks use: the spool, capture state, process ancestry, identity and the
- * worker starter. None of it opens SQLite (D18), and importing it loads no SQL client, so a hook
+ * worker starter. None of it opens SQLite, and importing it loads no SQL client, so a hook
  * stays small and fast.
  */
 export * as Ancestry from "./ancestry.ts";

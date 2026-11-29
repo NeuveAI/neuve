@@ -1,5 +1,5 @@
-// Why: the vent limits (8.8, 8.16) are the only guard against an agent flooding Records with vents,
-// and losing one is silent: every extra vent still reads as a success. Vent text expiring (8.17) is
+// Why: the vent limits are the only guard against an agent flooding Records with vents,
+// and losing one is silent: every extra vent still reads as a success. Vent text expiring is
 // just as silent when it fails, since the text keeps reading back. These cases pin that a second vent
 // keeps the first as an ordinary outcome and stores nothing of itself, that the limit is per actor and
 // reconciliation ID (falling back to the session), that the log's unique index refuses a bypass, that

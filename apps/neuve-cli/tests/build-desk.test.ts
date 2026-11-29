@@ -60,7 +60,7 @@ test("a failed web build leaves nothing at the output", async () => {
   expect((await readdir(root)).sort()).toEqual(["nested"]);
 });
 
-// Why: no standalone build may write the shared installed copy (12.24), by any spelling of it.
+// Why: no standalone build may write the shared installed copy, by any spelling of it.
 test("a standalone desk build refuses the shared copy", () => {
   const home = process.env["HOME"] ?? "";
   expect(() => refuseSharedOutput(join(home, ".local/lib/neuve/desk"))).toThrow(

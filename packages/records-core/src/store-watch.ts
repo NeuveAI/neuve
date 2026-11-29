@@ -99,17 +99,17 @@ export const PROBE_WRITES_MAX = 100_000;
 // is stat'ed before it is watched, so a replacement between the two leaves a stale identity that the
 // replacement's own event in the parent corrects.
 //
-// Adding or closing any watch in a process briefly blinds the process's other watches (measured by
-// the lane's reviewer on the internal disk: closing one watch and writing beside another lost the
-// write 12 times in 100, adding one 11 in 100). So after any change to the set of watches, every
-// watch that remains proves itself live again: the child writes a probe file,
-// `.neuve-watch-probe-<pid>-<round>`, in each watched folder once per event-loop turn (setImmediate,
-// no timer) until that watch reports it, then removes it. The probes' own events are never
-// reported. Each round names its probe afresh, so an event of an earlier round's write proves
+// Adding or closing any watch in a process briefly blinds the process's other watches (measured on
+// macOS on an internal disk: closing one watch and writing beside another lost the write 12 times
+// in 100, adding one 11 in 100). So after any change to the set of watches, every watch that
+// remains proves itself live again: the child writes a probe file,
+// `.neuve-watch-probe-<pid>-<round>`, in each watched folder once per event-loop turn
+// (setImmediate, no timer) until that watch reports it, then removes it. The probes' own events are
+// never reported. Each round names its probe afresh, so an event of an earlier round's write proves
 // nothing. Once every watch has reported, the child looks at the folders again, since an event lost
 // while it was blind may have been a folder appearing or going; if nothing changed, it reports one
-// change (the first time, `ready`), so the caller re-reads and nothing written in the gap is lost. A
-// folder that disappears is also reported at once. For the watch on the git common directory the
+// change (the first time, `ready`), so the caller re-reads and nothing written in the gap is lost.
+// A folder that disappears is also reported at once. For the watch on the git common directory the
 // probe sits there for the few milliseconds a round takes. A watch that has not reported its probe
 // after `probeWrites` writes ends the child.
 const storeObserver = `const {watch, statSync, realpathSync, writeFileSync, unlinkSync} = require("node:fs");
@@ -277,10 +277,10 @@ const relativeAlso = (path: string) => {
  * ends it and resolves when it has exited.
  *
  * `ready` means live. Bun's `fs.watch` gives no stream-started signal and misses a write made right
- * after `watch()` returns (the desk lane measured, on its own watcher, 10 to 12 of 40 runs on the
- * internal disk and 5 of 40 on LaCie missing a write in the first 10 ms; one probe write alone was
- * lost 1 run in 8), and adding or closing a watch briefly blinds the others in the same process (the
- * reviewer measured 11 and 12 in 100 on the internal disk). So after every change to its set of
+ * after `watch()` returns (on one watcher, 10 to 12 of 40 runs on the internal disk and 5 of 40 on
+ * an external disk missed a write in the first 10 ms; one probe write alone was
+ * lost 1 run in 8), and adding or closing a watch briefly blinds the others in the same process (11
+ * and 12 runs in 100 on the internal disk). So after every change to its set of
  * watches, the child has each one report a probe file before it relies on it, then looks at the
  * folders again and reports one change. `ready` resolves after the first such round, the parent's
  * watch included whether or not the store exists yet; the store folder appearing, disappearing or

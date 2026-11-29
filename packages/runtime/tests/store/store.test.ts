@@ -881,7 +881,7 @@ test("concurrent removals await this process's session finalizers", async () => 
   }
 });
 
-// Reason: F3, the filesystem mutation itself must stay bound to its generation across processes.
+// Reason: the filesystem mutation itself must stay bound to its generation across processes.
 for (const operation of ["drop", "state"]) {
   test(`a stale ${operation} across processes preserves the active replacement record and folder`, async () => {
     const { home, close } = scratch();

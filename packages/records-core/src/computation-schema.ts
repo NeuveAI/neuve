@@ -2,11 +2,11 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 4: the computation store (M2 S5, proposal §3). Blobs are content-addressed by sha256;
+ * Migration 4: the computation store. Blobs are content-addressed by sha256;
  * a blob up to `INLINE_MAX_BYTES` keeps its bytes in `content`, a larger one in a file under
- * `<store>/blobs/` (D11). A pruned raw capture keeps its row, without bytes, as its tombstone.
- * Computations are keyed by the hash of their inputs (D9) and bind the output of their first
- * successful attempt permanently, so the table is append-only; every attempt is kept (D12), and a
+ * `<store>/blobs/`. A pruned raw capture keeps its row, without bytes, as its tombstone.
+ * Computations are keyed by the hash of their inputs and bind the output of their first
+ * successful attempt permanently, so the table is append-only; every attempt is kept, and a
  * finished attempt never changes. Actor activity gains the token totals of `turn.summarized`; the
  * projector version rises with this migration, so migrate rebuilds it.
  */
@@ -104,15 +104,15 @@ export const eventNames = (prefix: "computation:" | "blob:", id: string) =>
 
 /**
  * Migration 20: outputs of a kind its producer declares recomputable may be evicted under a byte
- * cap for that kind (design `records-evictable-outputs`). Additive: two tables, three lookup
- * indexes, and the three "never delete" triggers replaced by conditional ones in the same
- * transaction. A build that does not know it never deletes, so the triggers allow it nothing new.
+ * cap for that kind. Additive: two tables, three lookup indexes, and the three "never delete"
+ * triggers replaced by conditional ones in the same transaction. A build that does not know it
+ * never deletes, so the triggers allow it nothing new.
  *
  * A delete is allowed only in the order eviction runs: the computation row first (it names its
  * attempt), then the key's attempts, then the blob, which must already be marked in
  * `blob_removals`. Every condition is checked here, so raw SQL is refused as the code is:
  * - the kind is declared recomputable in `computation_kinds`;
- * - no attempt of the key holds a model or usage (decision 12.45);
+ * - no attempt of the key holds a model or usage;
  * - no event names `computation:<key>` (see `eventNames`);
  * - an attempt goes only once its key has no computation row, and never while running;
  * - a blob goes only when marked for removal, durable and unpruned, named by no computation or

@@ -46,11 +46,11 @@ const run = async (args: string[], env: NodeJS.ProcessEnv) => {
     stop();
   }
 };
-// F39 known limit: a late unlink after the winner finishes needs one ordinary repair.
+// Known limit: a late unlink after the winner finishes needs one ordinary repair.
 for (const shell of ["sh", "dash"].filter((shell) => Bun.which(shell)))
   for (const order of ["A-B", "B-A"])
     for (const action of ["uninstall", "rollback"])
-      test(`F39 known limit late unlink, recoverable: ${shell}/${order}/${action}`, async () => {
+      test(`known limit: late unlink, recoverable: ${shell}/${order}/${action}`, async () => {
         const f = await systemdFixture();
         try {
           const [first, last] = order.split("-"),
@@ -131,10 +131,10 @@ try{
         }
       }, 30_000);
 
-// F39 known limit: a late stop/disable preserves files but leaves the winner inactive/disabled.
+// Known limit: a late stop/disable preserves files but leaves the winner inactive/disabled.
 for (const shell of ["sh", "dash"].filter((shell) => Bun.which(shell)))
   for (const action of ["rollback-stop", "rollback-disable"])
-    test(`F39 known limit late manager mutation, recoverable: ${shell}/${action}`, async () => {
+    test(`known limit: late manager mutation, recoverable: ${shell}/${action}`, async () => {
       const order = "A-B";
       const f = await systemdFixture();
       try {

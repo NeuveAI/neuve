@@ -421,10 +421,8 @@ test("an agent's decision, a copy and a retraction that withdrew nothing are not
   ]);
 });
 
-// ---------------------------------------------------------------------------------------------
 // The same change is a section key. A person's acts about a new unit are those on the
 // connected units that hold at least one of its section keys.
-// ---------------------------------------------------------------------------------------------
 
 /** A version 3 unit holding `keys`, its sections blob stored, in a fresh cycle and batch. */
 const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {

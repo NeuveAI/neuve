@@ -39,13 +39,13 @@ const check = (
 const PAGE = 256;
 
 /**
- * The computation store checked against itself and the log, inside fsck's transaction (proposal §3,
- * Integrity): every event reference resolves to a blob (present or pruned) or a finished computation;
- * every computation's key hashes its material and binds a durable, unpruned output through a
- * succeeded attempt; and every inline blob's bytes hash to its name. File blobs are checked after the
- * transaction by `blobFileCheck`, so file reads never hold the write lock; the rows it needs are
- * returned here, with the removals an eviction recorded (`blob_removals`). An evicted output leaves
- * nothing else behind for these checks to find.
+ * The computation store checked against itself and the log, inside fsck's transaction: every event
+ * reference resolves to a blob (present or pruned) or a finished computation; every computation's
+ * key hashes its material and binds a durable, unpruned output through a succeeded attempt; and
+ * every inline blob's bytes hash to its name. File blobs are checked after the transaction by
+ * `blobFileCheck`, so file reads never hold the write lock; the rows it needs are returned here,
+ * with the removals an eviction recorded (`blob_removals`). An evicted output leaves nothing else
+ * behind for these checks to find.
  */
 export const computationChecks = (
   references: ReadonlyArray<{ readonly seq: number; readonly ref: Reference }>,
@@ -343,7 +343,7 @@ export interface ComputationStats {
   };
   /** Token totals per agent actor, from `turn.summarized`, largest first. */
   readonly agents: ReadonlyArray<AgentTokens>;
-  /** Raw-capture retention (D26): what is past the 30-day cutoff now, and the tombstones so far. */
+  /** Raw-capture retention: what is past the 30-day cutoff now, and the tombstones so far. */
   readonly retention: {
     readonly cutoff: string;
     readonly due: { readonly blobs: number; readonly bytes: number };

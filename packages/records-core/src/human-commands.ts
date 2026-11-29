@@ -17,12 +17,13 @@ import { currentFeedback } from "./rules.ts";
 import { unitRanges } from "./unit-ranges.ts";
 
 /**
- * A person's review work on a published packet (M5 §1.3, ID1): record a disposition, retract it, and
- * record a review comment on a unit's owned lines. Each command takes the person as git names them
- * (10.5), registers them as a human actor (idempotent, so once), and appends in one transaction, so
- * the append transaction's workflow rules decide as they do for every writer: only a registered
- * human approves human-required work, and only a disposition's author replaces or retracts it.
- * Callers (the web app's BFF) decide nothing else. Identity is attribution, not access (0009).
+ * A person's review work on a published packet: record a disposition, retract it, and record a
+ * review comment on a unit's owned lines. Each command takes the person as git names them,
+ * registers them as a human actor (idempotent, so once), and appends in one transaction, so the
+ * append transaction's workflow rules decide as they do for every writer: only a registered human
+ * approves human-required work, and only a disposition's author replaces or retracts it. Callers
+ * (the web app's BFF) decide nothing else. Identity is attribution, not access (architecture record
+ * 0009).
  */
 
 /** The person acting, as git names them: `user.email` and, when set, `user.name`. */
@@ -56,7 +57,7 @@ export interface Anchor {
 
 /**
  * A new review comment: its text and, when it is about particular lines, the owned lines it is
- * anchored to. Without an anchor it is on the whole unit (10.102).
+ * anchored to. Without an anchor it is on the whole unit.
  */
 export interface NewComment {
   readonly body: string;
@@ -237,9 +238,9 @@ const appended = (events: ReadonlyArray<Record<string, unknown>>) =>
 
 /**
  * Records a person's disposition on a unit's owned work in its cycle: an approval, or a request for
- * changes resting on the comments it names and the new comments it records first (10.69). It
+ * changes resting on the comments it names and the new comments it records first. It
  * replaces the person's own current disposition on the unit, if any. On human-required work the
- * append transaction refuses an approval unless the actor is a registered human (4.5).
+ * append transaction refuses an approval unless the actor is a registered human.
  */
 export const recordDisposition = (input: {
   readonly person: Person;
@@ -383,7 +384,7 @@ export const retractDisposition = (input: {
 
 /**
  * Records a person's review comment on lines the unit owns, or on the whole unit when it names no
- * lines (10.102); informational until a disposition rests on it.
+ * lines; informational until a disposition rests on it.
  */
 export const recordComment = (input: {
   readonly person: Person;
@@ -421,13 +422,13 @@ export const recordComment = (input: {
   );
 
 /**
- * Records a person's feedback (vocabulary: Feedback; M5 FB1–FB4): one answer on the sheet's scales
- * on a unit, a finding, a context reference or a digest, named by its event ID, with whether the
- * harness's call was visible. It is attributed to the target's own cycle, batch and units. A second
- * answer on the same target is a correction: it supersedes the person's current answer, so the
- * first answer and the final one are both kept. Feedback is never a disposition and changes nothing
- * in the review (FB3): this appends only the registration and one `feedback.recorded@2`, whose
- * answer on a reference may carry the note's rubric and the harness's grade the person saw (10.107).
+ * Records a person's feedback (vocabulary: Feedback): one answer on the sheet's scales on a unit, a
+ * finding, a context reference or a digest, named by its event ID, with whether the harness's call
+ * was visible. It is attributed to the target's own cycle, batch and units. A second answer on the
+ * same target is a correction: it supersedes the person's current answer, so the first answer and
+ * the final one are both kept. Feedback is never a disposition and changes nothing in the review:
+ * this appends only the registration and one `feedback.recorded@2`, whose answer on a reference may
+ * carry the note's rubric and the harness's grade the person saw.
  *
  * Not idempotent across calls: each call mints a fresh event ID and keys the event by it, so a
  * retried or double submit records a second answer, which supersedes the first as a correction.
@@ -496,7 +497,7 @@ export const recordFeedback = (input: {
 
 /**
  * Clears the repository's default review list ("Clear"), or undoes the latest clear (`restore`),
- * as the person git names (10.5). Nothing is deleted: the repository's latest such event decides
+ * as the person git names. Nothing is deleted: the repository's latest such event decides
  * what "Waiting on you" holds (`ReviewList.cleared`). Each call is a new event, so a repeat is a
  * later clear.
  */
