@@ -138,12 +138,12 @@ export const ScopeSource = z.strictObject({
   title: z.string(),
   sections: z.array(Section),
   /**
-   * The pin of fetched external text (11.17): the SHA-256 of the text read and the provider's
+   * The pin of fetched external text: the SHA-256 of the text read and the provider's
    * version or update time when its answer gives one. Absent in snapshots fetched before pins.
    */
   sha256: z.string().optional(),
   version: z.string().nullable().optional(),
-  /** The masked raw capture of fetched external text (10.8), with what it masked. */
+  /** The masked raw capture of fetched external text, with what it masked. */
   capture: z
     .strictObject({ blob: z.string(), masked: z.record(z.string(), z.int()) })
     .nullable(),
@@ -214,12 +214,12 @@ type RangeScope = z.infer<typeof RangeScope>;
 
 export const SCOPE_RECIPE = "neuve-scope-v1";
 
-/** The one scope source no cycle has: Neuve reads no code host yet (9.13). */
+/** The one scope source no cycle has: Neuve reads no code host yet. */
 export const NO_PR_TEXT =
   "The pull request's description wasn't read: Neuve doesn't read code hosts yet.";
 
 /**
- * Scope gaps as a reader sees them. A cycle's snapshot is never fetched again (3.12), so a
+ * Scope gaps as a reader sees them. A cycle's snapshot is never fetched again, so a
  * snapshot stored before its gaps were written for readers keeps the old wording; it is
  * translated where the gap is disclosed, as is Precompute's line for a snapshot it could not fetch,
  * whose error stays in the run log as the cause.
@@ -241,18 +241,18 @@ export const SCOPE_FETCH_BOUND_MS = 60_000;
 
 const MAX_TICKETS = 20;
 const MAX_DOCUMENT_BYTES = 262_144;
-/** A proxied tool's page shown to an agent, in bytes: the result cap less its frame (10.18). */
+/** A proxied tool's page shown to an agent, in bytes: the result cap less its frame. */
 const RESULT_BYTES = PAGE_BODY_BYTES;
 
 const sha256 = (text: string | Uint8Array) =>
   createHash("sha256").update(text).digest("hex");
 
-/** The SHA-256 of fetched text, as a source's pin holds it (11.17). */
+/** The SHA-256 of fetched text, as a source's pin holds it. */
 export const textHash = sha256;
 
 /**
  * Fields a provider's answer may name its item's last update or version by, in order: an update
- * time first, since the freshness check can trust one as a validator (11.18), then a version.
+ * time first, since the freshness check can trust one as a validator, then a version.
  */
 const VERSION_FIELDS = [
   "updatedAt",
@@ -266,7 +266,7 @@ const VERSION_FIELDS = [
 ] as const;
 
 /**
- * The provider's version or update time of an item, when its answer gives one (11.17): the first of
+ * The provider's version or update time of an item, when its answer gives one: the first of
  * `VERSION_FIELDS` holding a short string or a number, on the item itself: at the answer's top level,
  * or inside the one object an answer wraps the item in (`{ "issue": { ... } }`). A field of a related
  * object (an assignee, a project) is never the item's, so nothing deeper is read. Null when none is.
@@ -1764,9 +1764,9 @@ export const snapshotSpec = (
   externalIdentity?: string,
 ): Computations.ComputationSpec => ({
   op: SCOPE_SNAPSHOT_OP,
-  // 2: this build's snapshot reads the cycle's explicit scope selection and has new fields. Builds
-  // before 12.24 still fetch version 1 for every cycle they see, the transition's included (their
-  // `scope.fetch` job is a kind they take), so the two never share a stored snapshot (12.24).
+  // Version 2 reads the cycle's explicit scope selection and has fields version 1 lacks. A build
+  // that fetches version 1 does so for every cycle it sees, so the two never share a stored
+  // snapshot.
   opVersion: 2,
   // The one input is the cycle: the snapshot belongs to it alone (see the module comment).
   inputs: { cycle: `cycle:${cycleId}` },
@@ -2092,7 +2092,7 @@ export const deleteCycleScope = (location: StoreLocation, cycleId: string) =>
   });
 
 /**
- * The cycles whose unmasked scope copy is due (10.79): no run in the cycle for 7 days, measured
+ * The cycles whose unmasked scope copy is due: no run in the cycle for 7 days, measured
  * from Records; a folder whose cycle Records does not know falls back to its modification time.
  */
 const dueScopeCopies = (location: StoreLocation) =>
@@ -2115,7 +2115,7 @@ const dueScopeCopies = (location: StoreLocation) =>
     return due;
   });
 
-/** The idle sweep of unmasked scope copies, run by the daily `retention.prune` (10.79). */
+/** The idle sweep of unmasked scope copies, run by the daily `retention.prune`. */
 export const scopeCopySweep = (location: StoreLocation) => ({
   name: "cycle scope copies",
   wanted: Effect.map(dueScopeCopies(location), (due) => due.length > 0),

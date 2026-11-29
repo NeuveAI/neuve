@@ -192,8 +192,7 @@ test("each translated vendor pattern has an input where the translation matches 
   // differently. For each translated row, one input built from the row's own reasons shows it:
   // the translation matches and the unchanged pattern read as JavaScript does not. That Ruby
   // matches too is asserted, not computed here: no Ruby runs in this test. Ruby's answers on
-  // these constructs were checked against Ruby 2.6 outside the test, by the implementer and by
-  // the reviewer.
+  // these constructs were checked against Ruby 2.6 outside the test.
   for (const [index, row] of VENDOR_PATTERNS.entries()) {
     if (row.js === undefined) continue;
     const ours = VENDOR_REGEXPS[index]!.regexp;

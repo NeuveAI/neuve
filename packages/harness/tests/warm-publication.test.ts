@@ -52,7 +52,7 @@ test("a local warm hit after the disclosed floor needs no publication host", asy
     floor: "unreachable",
   });
 });
-// B4: this is the real snapshot handoff, with a joined subscriber and no index materialization.
+// This is the real snapshot handoff, with a joined subscriber and no index materialization.
 test("a warm snapshot appearing before the grant has a readable joined publication", async () => {
   const root = mkdtempSync(join(tmpdir(), "warm-publication-")),
     prior = process.env.NEUVE_BUDGET_DIRECTORY,

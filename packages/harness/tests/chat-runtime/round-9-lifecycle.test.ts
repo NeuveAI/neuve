@@ -27,7 +27,7 @@ const route = {
   continuation: { runtime: account().runtime, key: "/shared" },
 };
 
-// O1: a runtime violating the fork identity contract must never transfer source ownership.
+// A runtime violating the fork identity contract must never transfer source ownership.
 test("a fork reporting its source id is closed before any head or request is written", async () => {
   let invalid = true;
   const run = await fixture({
@@ -122,7 +122,8 @@ const accountFailures = [
   },
 ];
 for (const phase of ["resume", "fallback fork"] as const) {
-  // O2: account failures are terminal at either acquisition boundary and must never trigger another open.
+  // Account failures are terminal at either acquisition boundary and must never trigger another
+  // open.
   test(`typed account failures on ${phase} keep their text and stop acquisition`, async () => {
     for (const failure of accountFailures) {
       let armed = false;
@@ -173,7 +174,7 @@ for (const phase of ["resume", "fallback fork"] as const) {
   });
 }
 
-// O3: cleanup defects cannot retain a live entry, held tool handler, or the worker's heads writer.
+// Cleanup defects cannot retain a live entry, held tool handler, or the worker's heads writer.
 test("a failing finalizer releases held calls and permits another turn and worker close", async () => {
   let fail = true;
   const run = await fixture({
@@ -238,7 +239,7 @@ test("a failing finalizer releases held calls and permits another turn and worke
   }
 });
 
-// F10: acquireRelease masks cancellation until its acquisition and late-registered release finish.
+// acquireRelease masks cancellation until its acquisition and late-registered release finish.
 for (const fails of [false, true]) {
   test(`close joins pending acquisition and its ${fails ? "failing" : "successful"} late finalizer while aborting the generation promptly`, async () => {
     const acquire = Promise.withResolvers<void>();
@@ -322,7 +323,7 @@ for (const fails of [false, true]) {
 }
 
 for (const toolUse of [false, true]) {
-  // Ruling 25(b): a native receipt can precede pi publication; pin it and replay only later input.
+  // A native receipt can precede pi publication; pin it and replay only later input.
   test(`an uncommitted ${toolUse ? "tool" : "answer"} receipt pins its newest checkpoint on a second bridge`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "chat-runtime-r9-ahead-"));
     let registry: RuntimeRegistryShape | undefined;

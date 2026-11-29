@@ -19,7 +19,7 @@ import {
 } from "./settled.ts";
 
 /**
- * The readings' side of per-batch publication (NEU-148, WP8): which batches a review has, which
+ * The readings' side of per-batch publication: which batches a review has, which
  * reading tasks each one waits on, and one batch as the publisher (`publishSettled`) takes it, or
  * why it is not settled. Pure: the port methods (`readings/collect.ts`, `batches` and `settle`) read
  * the stored outputs and hand them here. Nothing here decides a lane, a verdict or a disposition:
@@ -243,7 +243,7 @@ export const settleBatch = (input: {
   }
   // A briefing cut at the cut-off holds its batch as not reached while a follow-on is left, which
   // writes only what is missing; a final run publishes it with code's text and the `briefing-cut`
-  // gap (round 27).
+  // gap.
   if (record.briefing?.state === "cut" && !input.final)
     return notSettled(
       "not-reached",

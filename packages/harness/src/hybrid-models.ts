@@ -26,7 +26,7 @@ import {
 import type { HybridRuntime } from "./search-config.ts";
 
 /**
- * The worker's model processes for hybrid leads (10.117, the overseer's call of 24 October 2026):
+ * The worker's model processes for hybrid leads:
  * one chunk encoder (EmbeddingGemma 2 through the semantic client) and one reranker
  * (Qwen3-Reranker-0.6B, `reranker_worker.py`), each a long-lived Python process at nice 10 on this
  * machine's device, started on first need and closed after `MODEL_IDLE_MS` without a call. Calls
@@ -45,8 +45,7 @@ const NICENESS = 10;
 const KILL_GRACE_MS = 2_000;
 /**
  * Chunks per request on Apple's GPU: 16 long chunks took the driver to 14 GB of this Mac's 24,
- * and failed under memory pressure; 4 encode as many tokens a second in about 4.5 GB (measured
- * 24 October 2026).
+ * and failed under memory pressure; 4 encode as many tokens a second in about 4.5 GB.
  */
 export const MPS_BATCH_ITEMS = 4;
 

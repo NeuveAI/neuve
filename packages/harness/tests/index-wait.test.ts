@@ -5,7 +5,7 @@ import {
   outlineExecutable,
 } from "../src/graph-outline.ts";
 // A lookup waits at most a short bound on the one shared build of a tree's search index, and the
-// build carries on when its only waiter stops waiting (record 0016). The build is held with a
+// build carries on when its only waiter stops waiting. The build is held with a
 // deferred so each wait is deterministic:
 // - `uses` git greps the tree with the reason `index-building` while the build is held, and a later
 //   lookup takes the index the same build made;
@@ -407,7 +407,7 @@ test.skipIf(graphPrerequisite.skip)(
 );
 
 test.skipIf(graphPrerequisite.skip)(
-  "uses with every shown file's chunks ready answers as before, on both routes",
+  "uses with every shown file's chunks ready answers the pinned text, on both routes",
   async () => {
     graphPrerequisite.require();
     const result = await traced("ready-layer", () =>
@@ -434,7 +434,7 @@ test.skipIf(graphPrerequisite.skip)(
         return { grepped, indexed };
       }),
     );
-    // What `a52a4846`, before the bound on enclosing regions, answered for this call on this fixture.
+    // The pinned answer for this call on this fixture, with every shown file's chunks ready.
     const before = {
       text: [
         '<data-315ba123e37cbf3e064ec1bc91a80d588937d9d2df27f0c0bff05f5649d3c595 kind="occurrences" identifier="widgetCount">',

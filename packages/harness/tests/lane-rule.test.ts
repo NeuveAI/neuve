@@ -1,15 +1,15 @@
-// Why (10.137): the public-surface candidate raises a unit to a person when it adds something people
-// outside it come to rely on. It must read only the lines the unit itself adds, from the hunks'
-// own text, and fire on an exported name, a flag, an environment variable or an option, but not on
-// tests, Go's internal packages, unexported Go names, or a method on an unexported type. And it may
-// only raise a lane, never lower one, so the owner's desk guard cannot break through it. Its sibling
-// counts an export only where it crosses a package's public entry, read at the range's head with
-// the same function the composition would use, so nothing after the reviewed revision is read.
-// Rule 3's code risk floors come after it: a floor never lowers a lane, for every lane and floor,
-// since a floor that lowered would send work away from a person; and with the removal floor off,
-// rule 3 equals rule 2 on the same inputs. Rule 4 (14.28) reads kept findings as moves on the
-// matrix; with no moves it is rule 3. Rule 5 (14.34) adds the moves a confirmed request for changes
-// gives, on both axes; with no such move it is rule 4.
+// The public-surface candidate raises a unit to a person when it adds something people outside it
+// come to rely on. It reads only the lines the unit itself adds, from the hunks' own text, and
+// fires on an exported name, a flag, an environment variable or an option, but not on tests, Go's
+// internal packages, unexported Go names, or a method on an unexported type. It may only raise a
+// lane, never lower one, so the owner's desk guard cannot break through it. Its sibling counts an
+// export only where it crosses a package's public entry, read at the range's head with the same
+// function the composition would use, so nothing after the reviewed revision is read. Rule 3's code
+// risk floors come after it: a floor never lowers a lane, for every lane and floor, since a floor
+// that lowered would send work away from a person; and with the removal floor off, rule 3 equals
+// rule 2 on the same inputs. Rule 4 reads kept findings as moves on the matrix; with no moves it is
+// rule 3. Rule 5 adds the moves a confirmed request for changes gives, on both axes; with no such
+// move it is rule 4.
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -182,7 +182,7 @@ test("the live public-surface raise only lifts an agent's or automation's unit, 
     lane: "agentic",
     hits: [],
   });
-  // It is live now (10.140): no longer a candidate, so no round can apply it twice.
+  // The raise is live, so it is no candidate and cannot apply twice.
   expect(Object.keys(LANE_CANDIDATES)).toEqual(["public-surface-entry"]);
 });
 
@@ -526,8 +526,7 @@ test("a code risk floor never lowers a lane, and with the removal floor off rule
 });
 
 /**
- * Lane rule 3's `laneOf`, frozen as it stood at `25ff5e89` (before the matrix), as the oracle that
- * rule 4 with no moves must equal byte for byte.
+ * Lane rule 3's `laneOf`, kept as the oracle that rule 4 with no moves must equal byte for byte.
  */
 const rule3LaneOf = (assessment: Parameters<typeof laneOf>[0]) => {
   const quadrant =
@@ -621,9 +620,8 @@ const move = (
   cites,
 });
 
-// Reason (14.28, rule 4 = rule 3 without moves): the matrix replaced the switch, and stored rule 3
-// lanes must recompute unchanged, so with no move (absent or empty) every quadrant, lean, gap and
-// cite pattern gives exactly the old lane, note, quadrant and flag.
+// Stored rule 3 lanes recompute unchanged, so with no move (absent or empty) every quadrant, lean,
+// gap and cite pattern gives exactly rule 3's lane, note, quadrant and flag.
 test("with no moves, lane rule 4's laneOf is rule 3's byte for byte", () => {
   for (const assessment of wider) {
     const oracle = rule3LaneOf(assessment);
@@ -632,8 +630,8 @@ test("with no moves, lane rule 4's laneOf is rule 3's byte for byte", () => {
   }
 });
 
-// Reason (14.28): each cell of the matrix is the lane 4.2 and 10.82 give it, and a move raises its
-// axis one step, to the top level, so the cell it lands in decides the lane.
+// Each cell of the matrix gives its lane, and a move raises its axis one step, to the top level, so
+// the cell it lands in decides the lane.
 test("each cell of the matrix gives its lane, and a move raises its axis to the top", () => {
   const base = (
     complexity: "low" | "high",
@@ -706,10 +704,10 @@ test("each cell of the matrix gives its lane, and a move raises its axis to the 
       ).toBeGreaterThanOrEqual(LANE_ORDER.indexOf(laneOf(assessment).lane));
 });
 
-// Reason (ruling 2, 10.9): a kept finding's cites are cited evidence on its axis, so a section high
-// and hard by a move keeps human-required through a gap only when both axes are cited; without the
-// cites the gap still sends it to human-suggested.
-test("a move's cites count as cited evidence for 10.9", () => {
+// A kept finding's cites are cited evidence on its axis, so a section high and hard by a move keeps
+// human-required through a gap only when both axes are cited; without the cites the gap still sends
+// it to human-suggested.
+test("a move's cites count as cited evidence, so its gap cannot lower a cited high and hard section", () => {
   const uncited = {
     complexity: { level: "low" as const, factors: [{ cites: [] }] },
     validation: {
@@ -741,7 +739,8 @@ test("a move's cites count as cited evidence for 10.9", () => {
     movement: [move("ease-of-validation", ["tests.1"])],
   });
   expect(mixed.lane).toBe("human-required");
-  // The 10.55 flag: high by a cited move, with a validation gap, sent to human-suggested.
+  // Evidence of high complexity with a validation gap: high by a cited move, sent to
+  // human-suggested.
   const flagged = laneOf({ ...uncited, movement: [move("complexity")] });
   expect([flagged.lane, flagged.highComplexityValidationGap]).toEqual([
     "human-suggested",
@@ -766,7 +765,7 @@ test("only a request for changes resting on a confirmed claim gives moves, one p
   expect(confirmedMoveOf(null, [])).toEqual([]);
   // A request for changes resting on no confirmed claim is undecided (disagreed), never a move.
   expect(confirmedMoveOf("request-changes", [])).toEqual([]);
-  // 14.34, both axes: one move each, both citing every claim the request rests on.
+  // Both axes: one move each, both citing every claim the request rests on.
   expect(CONFIRMED_AXES).toEqual(["complexity", "ease-of-validation"]);
   expect(confirmedMoveOf("request-changes", ["correctness.1", "c2"])).toEqual(
     confirmed(["correctness.1", "c2"]),
@@ -776,7 +775,7 @@ test("only a request for changes resting on a confirmed claim gives moves, one p
 // A section Assess called high and easy, with a confirmed request for changes, is high and hard
 // and human-required, with or without a validation gap, since the confirmed claims' cites count as
 // cited evidence on both axes.
-test("plant 101's shape: a confirmed request for changes with easy validation and high complexity is human-required", () => {
+test("a confirmed request for changes with easy validation and high complexity is human-required", () => {
   const plant = {
     complexity: {
       level: "high" as const,
@@ -804,7 +803,7 @@ test("plant 101's shape: a confirmed request for changes with easy validation an
     "high complexity, hard to validate: human-required; a confirmed defect raises its complexity and makes it hard to validate, since its fix must be validated again (14.34)",
   );
   // With gaps on both axes and nothing the reading cited: only the confirmed claims' cites are
-  // cited evidence, on both axes, so it stays human-required (10.9).
+  // cited evidence, on both axes, so it stays human-required.
   const gapped = laneOf({
     ...plant,
     gaps: [{ axis: "ease-of-validation" }, { axis: "complexity" }],
@@ -821,10 +820,10 @@ test("plant 101's shape: a confirmed request for changes with easy validation an
   expect([hard.quadrant, hard.lane]).toEqual([moved.quadrant, moved.lane]);
 });
 
-// Reason (4.2 and 14.34, both axes): low and hard alone is human-suggested, so a confirmed request
-// for changes also raises complexity: on a low, easy section it is high and hard, human-required,
-// whether the confirmed claims came from a kept finder defect about code (whose own move already
-// raised complexity) or from a Lane review alone (the release lane's clean-account case).
+// Low and hard alone is human-suggested, so a confirmed request for changes also raises complexity:
+// on a low, easy section it is high and hard, human-required, whether the confirmed claims came
+// from a kept finder defect about code (whose own move already raised complexity) or from a Lane
+// review alone.
 test("a confirmed request for changes with low complexity is human-required, from a finder's or a Lane review's claims", () => {
   const low = {
     complexity: {
@@ -867,8 +866,8 @@ test("a confirmed request for changes with low complexity is human-required, fro
   );
 });
 
-// Reason (14.34): the moves are stored on the section's assessment, so the lanes eval and the replay
-// recompute the lane from the entry alone: recordedLane must read them, and refuse one it cannot.
+// The moves are stored on the section's assessment, so the lanes eval and the replay recompute the
+// lane from the entry alone: recordedLane reads them, and refuses one it cannot.
 test("recordedLane reads a stored confirmed request's moves, and refuses one it cannot read", () => {
   const assess = {
     complexity: {
@@ -916,7 +915,7 @@ test("recordedLane reads a stored confirmed request's moves, and refuses one it 
     expect(() =>
       recordedLane({ assess: { ...assess, movement: [bad] }, lane }, []),
     ).toThrow("A stored move is not one the lane rule reads");
-  // An undecided entry is human-required whatever moves it holds (14.4).
+  // An undecided entry is human-required whatever moves it holds.
   expect(
     recordedLane(
       {
@@ -980,10 +979,10 @@ test("the removal floor comes from code facts, a row with no movement holds no m
     ).toThrow("A stored move is not one the lane rule reads");
 });
 
-// Reason: with no assessment, an entry's lane must come from what it records, never a default: an
-// undecided entry goes to a person, required; an excluded file (a lockfile or declared-generated
-// file) keeps today's lane for it, human-suggested; an entry that is neither cannot be placed, and
-// placing it anywhere would invent a lane.
+// With no assessment, an entry's lane comes from what it records, never a default: an undecided
+// entry goes to a person, required; an excluded file (a lockfile or declared-generated file) is
+// human-suggested; an entry that is neither cannot be placed, and placing it anywhere would invent
+// a lane.
 test("an entry with no assessment is human-required when undecided, human-suggested when excluded, and an error otherwise", () => {
   const lane = { floors: [] };
   expect(

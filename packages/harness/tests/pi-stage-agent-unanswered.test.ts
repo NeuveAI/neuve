@@ -1,4 +1,4 @@
-// Why: one refused reading call ended a real review. A step whose spec says `unanswered: "fail"`
+// A step whose spec says `unanswered: "fail"`
 // must end failed on a model call the provider could not answer, so its caller records its part
 // as not done, and must still hold when the account itself failed. Each case says what it guards.
 // The production agent step runs on a real pi harness over SQLite (`pi/stages/fixture.ts`) and,
@@ -256,10 +256,10 @@ for (const kind of ["auth", "sign_in", "binding", "plan_quota"] as const)
     expect(withOption.sent).toBe(1);
   }, 60_000);
 
-// Guards today's behaviour: without the option, a refused request still holds. The rest of the
-// unchanged hold is covered by `pi-stage-agent.test.ts` ("a call the provider refused holds the
-// step with the route's typed failure through a close and reopen, …") and
-// `pi-stage-agent-claim.test.ts` ("a waiter behind a holder that held claims again …").
+// Guards the default: without the option, a refused request holds. The rest of the hold is covered
+// by `pi-stage-agent.test.ts` ("a call the provider refused holds the step with the route's typed
+// failure through a close and reopen, …") and `pi-stage-agent-claim.test.ts` ("a waiter behind a
+// holder that held claims again …").
 test("without the option, a refused request still holds", async () => {
   const held = await holdOf("unanswered-default", "invalid_request", false);
   expect(held.checkpoint).toMatchObject({

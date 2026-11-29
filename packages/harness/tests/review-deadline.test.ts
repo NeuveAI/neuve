@@ -1,9 +1,9 @@
-// Why: replay runs over large trees get a longer lifetime while the owner's reviews keep 10 minutes.
-// The lifetime comes from a settings file, so a settings file without it must freeze exactly the
-// budgets it froze before (the owner's run keys stay put); one with it must reach the frozen run and
-// move its cut-off with it; a run with more time must never join a shorter run's key, yet reuse its
-// completed stages, the partition plan and so Investigate among them; and the attempt must stop at
-// its own run's lifetime, never past the job's bound.
+// Why: replay runs over large trees get a longer lifetime while the owner's reviews keep 10
+// minutes. The lifetime comes from a settings file, so a settings file without it must freeze
+// exactly the budgets it froze before (the owner's run keys stay put); one with it must reach the
+// frozen run and move its cut-off with it; a run with more time must never join a shorter run's
+// key, yet reuse its completed stages and the partition plan; and the attempt must stop at its own
+// run's lifetime, never past the job's bound.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

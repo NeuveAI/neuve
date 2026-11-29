@@ -370,7 +370,7 @@ test("describeHunks keeps the captured hunk and query data when a shared symlink
   }
 }, 30000);
 
-// Main at 95e5710e captured this exact blob fixture; Graph replaces only the parser capability and language labels.
+// A captured blob fixture; Graph replaces only the parser capability and language labels.
 const MAIN_STRADDLING_HUNKS: ReadonlyArray<HunkRecord> = [
   {
     path: "aaa.txt",

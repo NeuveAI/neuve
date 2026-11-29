@@ -3,7 +3,7 @@ import { Computations } from "@neuve/records-core";
 
 /**
  * One model step's claim on its computation key, held for as long as its conversation runs in
- * this process (record 0016, `architecture/decisions/0016-shared-work.md`).
+ * this process (`architecture/decisions/0016-shared-work.md`).
  *
  * `begin` starts the step's own `store.run(spec, compute)`. The store's run is the claim: it looks
  * the key up, asks the budget host for it over a socket, makes every other caller with the key

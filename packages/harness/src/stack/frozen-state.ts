@@ -28,15 +28,15 @@ import {
 import type { StackRun } from "./tools.ts";
 
 /**
- * The stack state a review cycle reads (proposal SC8, conflict X11): which entries the range's base
+ * The stack state a review cycle reads: which entries the range's base
  * and head pin, which of them were ready in the store, with their tree OIDs, source levels and
  * whether each tree was indexed, recorded at the cycle's first run with the stack tools on. It is a
  * computation keyed by the cycle and the range's two commits, so every rerun in the cycle reads
- * exactly that state and cached results stay valid (5.4); the next cycle takes the store as it is
+ * exactly that state and cached results stay valid; the next cycle takes the store as it is
  * then. Nothing here exists, and nothing is frozen, while the stack tools are off.
  *
  * Each run also records the cycle's hold in the store (`holds.json`), so eviction keeps what the
- * frozen state names until the cycle has had no run for 7 days (10.79).
+ * frozen state names until the cycle has had no run for 7 days.
  */
 
 /** Whether the user's settings turn the stack tools on: off unless `stack.tools` is true. */
@@ -124,7 +124,7 @@ export const FrozenStackState = z.strictObject({
 });
 export type FrozenStackState = z.infer<typeof FrozenStackState>;
 
-/** The frozen state's computation: one per cycle and range, never recomputed (5.4). */
+/** The frozen state's computation: one per cycle and range, never recomputed. */
 export const frozenStackSpec = (
   cycleId: string,
   range: { readonly baseOid: string; readonly headOid: string },
@@ -259,7 +259,7 @@ export const readStackState = async (options: {
 };
 
 /**
- * The cycle's hold on what its frozen state names, refreshed by every run (10.79's 7 days count
+ * The cycle's hold on what its frozen state names, refreshed by every run (its 7 days count
  * from the last run). Returns how many holds are in force in the store after it.
  */
 export const holdFrozenState = async (options: {

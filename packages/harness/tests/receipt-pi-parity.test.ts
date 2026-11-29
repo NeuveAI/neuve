@@ -1,5 +1,5 @@
 // Why: accepting Claude receipts must not change stored or printed pi receipts, including old
-// routes without account metadata. The original hashes came from receipt.ts at 8a29d1f8.
+// routes without account metadata.
 import { expect, test } from "bun:test";
 import { canonicalJson, sha256Hex } from "@neuve/records-core";
 import { RunReceipt } from "@neuve/records-schema";

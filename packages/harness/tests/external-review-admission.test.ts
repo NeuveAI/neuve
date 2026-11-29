@@ -57,7 +57,7 @@ const item = GitHubExternalRefSchema.parse({
   number: 711,
   url: "https://github.com/githubnext/ace/pull/711",
 });
-// The body is the real public GitHub REST response read on 30 October 2026, with unrelated fields removed.
+// The body is a real public GitHub REST response, with unrelated fields removed.
 const response: unknown = JSON.parse(
   readFileSync(
     join(import.meta.dir, "fixtures/github-pr-body-711.json"),

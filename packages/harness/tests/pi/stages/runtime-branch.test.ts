@@ -1,4 +1,5 @@
-// Why: dispatch must preserve provider agreement and run loop-owning accounts through real attempt wiring.
+// Dispatch must preserve provider agreement and run loop-owning accounts through real attempt
+// wiring.
 import { expect, spyOn, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { AccountName, RuntimeUnavailable } from "@neuve/runtime";

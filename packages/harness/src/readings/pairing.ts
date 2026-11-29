@@ -1,7 +1,7 @@
 import type { ManifestHunk } from "../manifest.ts";
 
 /**
- * Pairing rows (NEU-148 WP6, round 10): for a section whose change removes rows, the other lines of
+ * Pairing rows: for a section whose change removes rows, the other lines of
  * the same declaration that name what a removed row named, shown beside the section with their line
  * numbers. A removed line that released something (a listener, a timer, a handle, a reader) pairs
  * with the line that set it up; without that line a reading shows the removal and nothing it pairs
@@ -41,7 +41,7 @@ import type { ManifestHunk } from "../manifest.ts";
  */
 
 /**
- * At most this many pairing rows per section. Measured (round 10): the deleted-line plant whose
+ * At most this many pairing rows per section. Measured: the deleted-line plant whose
  * set-up line ranks lowest (a timer's `setTimeout`, named on five lines of its function) needs five;
  * on ladder 25 six rows per section grow the largest reading by about 1,200 characters.
  */

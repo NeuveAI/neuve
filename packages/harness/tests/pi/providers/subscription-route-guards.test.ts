@@ -1,4 +1,4 @@
-// Why: a subscription route must fail before direct consumers inspect credentials, files or transport.
+// A subscription route must fail before direct consumers inspect credentials, files or transport.
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import {

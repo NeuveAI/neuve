@@ -1,10 +1,10 @@
-// Why: the web app's BFF links only the `request`, `git-objects` and `held-reviews` subpaths (M5,
-// HX1, S4). If an import added anywhere under them reached ACP, MCP, a model provider, the parser or
-// sigstore, the web app would link that code without any error. This walks each subpath's static
-// import graph (value imports only; type-only imports are erased) from the file `package.json`
-// exports and checks that none of that code is in it. The package's main entry is walked too, as a
-// control: the same walk must find that code there, or a broken walk would pass trivially. The
-// Graph source parsing runs in a separate executable, called only when structure is requested.
+// Why: the web app's BFF links only the `request`, `git-objects` and `held-reviews` subpaths. If an
+// import added anywhere under them reached ACP, MCP, a model provider, the parser or sigstore, the
+// web app would link that code without any error. This walks each subpath's static import graph
+// (value imports only; type-only imports are erased) from the file `package.json` exports and
+// checks that none of that code is in it. The package's main entry is walked too, as a control: the
+// same walk must find that code there, or a broken walk would pass trivially. The Graph source
+// parsing runs in a separate executable, called only when structure is requested.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

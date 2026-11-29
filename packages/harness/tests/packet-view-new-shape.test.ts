@@ -1,14 +1,12 @@
-// Why: `neuve review show` is how a person checks a review from the terminal, and a missing line is
-// a silent half-truth. Over the new-shape cycle Records' tests build (two cumulative packets of one
-// run), the lines a person relies on must be there and true: each unit's lane, the section the
+// `neuve review show` is how a person checks a review from the terminal, and a missing line is a
+// silent half-truth. Over the new-shape cycle Records' tests build (two cumulative packets of one
+// run), the lines a person relies on are there and true: each unit's lane, the section the
 // public-surface raise moved with its trail, the section no agent decided with its cause, what is
 // still being judged and the not-decided counts, the impact finding's effect, the lineage line and
-// every one of the large unit's 1,100 owned ranges. And for today's shape nothing a person reads may
-// change but what was changed on purpose: the old-shape review prints the text the base build
-// printed (the fixture file was produced once by the base commit's printer over this same fixture,
-// its random IDs named by order), except that each unit's title is now in quotes and each batch's
-// focus is under a `focus:` label, so no stored title or focus can pass for a line or mark the
-// printer writes itself; those four lines of the fixture were edited by hand to match.
+// every one of the large unit's 1,100 owned ranges. The old-shape review prints the fixture file's
+// text, its random IDs named by order, with each unit's title in quotes and each batch's focus
+// under a `focus:` label, so no stored title or focus can pass for a line or mark the printer
+// writes itself.
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -160,7 +158,7 @@ test("a new-shape packet prints each unit's lane, its sections' trails, the coun
   expect(text).not.toContain("b1.u1");
   expect(text).not.toContain("b2.u1");
 
-  // The gaps this packet names, and the one Records does not hold, disclosed as today.
+  // The gaps this packet names, and the one Records does not hold, disclosed.
   expect(lines).toContain("gaps this packet names (gap.disclosed@1)");
   expect(text).toContain("The second gap.");
   expect(text).not.toContain("The first-only gap.");
@@ -608,11 +606,10 @@ test("an old-shape packet prints no control byte, and no stored line can pass fo
   );
 });
 
-// Why: the rule may move only stored lines that begin a line; a clean one-line value in each
-// inline field prints as it always has. The fixture text covers a rationale, comment bodies (with
-// and without evidence) and gap details; these cover the facts and an ownership disclosure, which
-// it does not hold.
-test("a clean one-line value in each inline field prints as it always has", async () => {
+// The rule moves only stored lines that begin a line; a clean one-line value in each inline field
+// prints unchanged. The fixture text covers a rationale, comment bodies (with and without evidence)
+// and gap details; these cover the facts and an ownership disclosure, which it does not hold.
+test("a clean one-line value in each inline field prints unchanged", async () => {
   const { oldRead } = await read();
   if (oldRead?.kind !== "packet.published@1")
     throw new Error("expected the old-shape packet");
@@ -694,12 +691,12 @@ const readWith = async (
   return { fixture, second: read.second, first: read.first };
 };
 
-// Why: the working words stay internal (the owner's ruling): no line a person reads names a
-// section, a floor, a backstop, a reading group or an impact kind. Over every shape the fixture
-// takes (plain with its undecided change and lineage, pending in the first publication, an
-// excluded file, a carried decision standing and one retracted since, a code rule's raise), a raise
-// by a stored floor reads as a code rule, and a carried decision a person retracted after the
-// packet was frozen is still listed, marked as no longer standing, and never named by the closure.
+// The working words stay internal: no line a person reads names a section, a floor, a backstop, a
+// reading group or an impact kind. Over every shape the fixture takes (plain with its undecided
+// change and lineage, pending in the first publication, an excluded file, a carried decision
+// standing and one retracted since, a code rule's raise), a raise by a stored floor reads as a code
+// rule, and a carried decision a person retracted after the packet was frozen is still listed,
+// marked as no longer standing, and never named by the closure.
 test("a code rule's raise and a carried decision that no longer stands read in plain words, and no new-shape line holds an internal word", async () => {
   const plain = await read();
   if (plain.second?.kind !== "packet.published@2" || plain.first === undefined)

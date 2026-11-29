@@ -1,9 +1,9 @@
-// Why: the two answers are model output, and the lane and verdict are computed from them, so code's
-// checks must catch every hard problem (a missing or repeated section row, an index that names
-// nothing, a cite that does not resolve, a request with no defect comment, an approval beside a
-// defect comment or a not-met row, a comment off its section's lines, a row the file was not given,
-// a met row on proof that does not converge, an answer that is not the schema), and repair must
-// drop what cannot stand without ever turning a request for changes into an approval or the reverse.
+// The two answers are model output, and the lane and verdict are computed from them, so code's
+// checks catch every hard problem (a missing or repeated section row, an index that names nothing,
+// a cite that does not resolve, a request with no defect comment, an approval beside a defect
+// comment or a not-met row, a comment off its section's lines, a row the file was not given, a met
+// row on proof that does not converge, an answer that is not the schema), and repair drops what
+// cannot stand without ever turning a request for changes into an approval or the reverse.
 import { expect, test } from "bun:test";
 import {
   ANSWER_BOUNDS,
@@ -380,9 +380,9 @@ test("Lane review: an answer that is not the schema is a problem and leaves ever
   }
 });
 
-// Why (round 1 fixes): an approval must never survive the removal of the evidence against it.
-// Every breach is judged on the answer as written; repair then drops what cannot stand, and an
-// unanchorable defect stays as a question so it keeps a fate.
+// An approval never survives the removal of the evidence against it. Every breach is judged on the
+// answer as written; repair then drops what cannot stand, and an unanchorable defect stays as a
+// question so it keeps a fate.
 const one = readingIndex({
   files: [
     {
@@ -727,8 +727,8 @@ test("line numbers past the bound, or a range that ends before it starts, name n
   expect(one.resolve("0n10-10000000")).toMatchObject({ kind: "lines" });
 });
 
-// Why (follow-ups): a stored repaired answer is read again, so it must stay a valid answer: it
-// parses under its own schema, and repairing or expanding it again gives the same judgements.
+// A stored repaired answer is read again, so it stays a valid answer: it parses under its own
+// schema, and repairing or expanding it again gives the same judgements.
 const bareSections = readingIndex({
   files: [{ index: 0, path: "src/a.ts", rows: [] }],
   sections: [
@@ -943,10 +943,9 @@ test("an orphan's words land on the first answered section", () => {
   expect(laneReviewRepair(raw, four).unanswered).toEqual([0]);
 });
 
-// Reason: an impact entry is shown as a one-line summary, which the records refuse without a
-// letter or digit; such text must go back to the reading once, and code's repair must drop it.
-// Reason (round 2g fix): an impact entry with no words used to cost a turn and then lose its effect;
-// now it costs neither, and keeps its effect and cites under code's words.
+// An impact entry is shown as a one-line summary, which the records refuse without a letter or
+// digit. An impact entry with no words costs no turn, and keeps its effect and cites under code's
+// words.
 test("Assess: an impact entry whose text has no letter or digit is counted and kept in code's words for its effect", () => {
   const answer = {
     ...assess([cls([0, 1])]),
@@ -996,12 +995,11 @@ test("Assess: an impact entry whose text has no letter or digit is counted and k
   }
 });
 
-// Reason (round 2f, second amendment): a size slip must not cost a turn or a group. The caps keep
-// an answer short in what the model is told, but text over its bound is clipped for storage and
-// counted, and a list over its cap is kept whole and counted, never sent back; dropping a
-// requirement nothing proves could let an approval through. Only past a list's sanity ceiling is
-// an answer not the schema. The Lane review keeps its comment bound as a reason to withhold that
-// comment alone.
+// A size slip must not cost a turn or a group. The caps keep an answer short in what the model is
+// told, but text over its bound is clipped for storage and counted, and a list over its cap is kept
+// whole and counted, never sent back; dropping a requirement nothing proves could let an approval
+// through. Only past a list's sanity ceiling is an answer not the schema. The Lane review keeps its
+// comment bound as a reason to withhold that comment alone.
 test("bounds: over-long text is clipped and counted, an over-cap list is kept whole and counted, neither sent back", () => {
   const sound = assess([cls([0], "l", "e", { F: [0], R: [0] }), cls([1])]);
   expect(AssessAnswer.safeParse(sound).success).toBe(true);
@@ -1161,10 +1159,9 @@ test("bounds: over-long text is clipped and counted, an over-cap list is kept wh
   expect(withheld!.judgement.unsure[0]!.length).toBe(200);
 });
 
-// Reason (round 2h): the round's smaller caps and bounds must behave as round 2f's did: counted
-// (`over-cap`, `clipped-text`), never a turn, nothing dropped; and an answer exactly at every cap and
-// bound is counted for nothing.
-test("Assess (round 2h): at each new cap and bound nothing is counted; one past it is counted, costs no turn and drops nothing", () => {
+// Each cap and bound is counted (`over-cap`, `clipped-text`), never a turn, nothing dropped; and an
+// answer exactly at every cap and bound is counted for nothing.
+test("Assess: at each cap and bound nothing is counted; one past it is counted, costs no turn and drops nothing", () => {
   const B = ANSWER_BOUNDS;
   const two = ["0n12", "0n13"];
   const factor = { f: "connections", t: "f".repeat(B.factorText), cites: two };
@@ -1346,12 +1343,11 @@ test("Assess (round 2h): at each new cap and bound nothing is counted; one past 
   }
 });
 
-// Reason (round 2h): the `added` effect leaves the model's list without breaking what is stored. A
-// new answer that gives it is not the schema (as a code-only effect or factor kind was in round
-// 2f): the strict submit tool's constrained sampling cannot write it, and on a route without that it
-// costs the one send-back any value off the list costs, never a decision. A stored answer of the
-// older version that holds one still reads, and expands as it did.
-test("Assess (round 2h): an `added` impact entry is not the schema for a new answer; a stored older answer holding one still reads, as it did", () => {
+// The `added` effect is not on the model's list, without breaking what is stored. A new answer that
+// gives it is not the schema: the strict submit tool's constrained sampling cannot write it, and on
+// a route without that it costs the one send-back any value off the list costs, never a decision. A
+// stored answer of the older version that holds one still reads, and expands as it did.
+test("Assess: an `added` impact entry is not the schema for a new answer; a stored older answer holding one still reads, as it did", () => {
   const added = {
     ...assess([cls([0]), cls([1])]),
     impact: [
@@ -1375,7 +1371,7 @@ test("Assess (round 2h): an `added` impact entry is not the schema for a new ans
         impact: [{ ...added.impact[0]!, effect }],
       }).success,
     ).toBe(true);
-  // Stored by the older version: it reads, and the entry expands as round 2g expanded it.
+  // Stored by the older version: it reads, and the entry expands.
   expect(StoredAssessAnswer.safeParse(added).success).toBe(true);
   const [first, second] = assessExpand(added, index);
   expect(first!.judgement.impact).toEqual([
@@ -1392,9 +1388,8 @@ test("Assess (round 2h): an `added` impact entry is not the schema for a new ans
   ]).toEqual([...assessExpand({ ...added, impact: [] }, index)]);
 });
 
-// Reason: the probe could not say why its first Assess answer was sent back; each problem must carry
-// a class from a closed list, the same words still going to the reading, and counts by class hold
-// no cite or text of the answer.
+// Each problem carries a class from a closed list, the same words still going to the reading, and
+// counts by class hold no cite or text of the answer.
 test("each problem has a class from the closed list, and the counts carry no cite or text", () => {
   const bad = {
     ...assess(
@@ -1450,9 +1445,8 @@ test("each problem has a class from the closed list, and the counts carry no cit
     expect(PROBLEM_CLASSES).toContain(issue.class);
 });
 
-// Reason (round 2g): an empty string used to make zod refuse the whole answer, and that refusal was
-// counted nowhere. Now it is accepted, counted, and never sent back, and an empty field never helps
-// the reading: no empty reason, line, comment or note can turn a refusal into an approval.
+// An empty string is accepted, counted, and never sent back, and an empty field never helps the
+// reading: no empty reason, line, comment or note can turn a refusal into an approval.
 test("Assess: an empty cite, text, reason, gap or proof ID is counted, never sent back, and never lowers a section's lane", () => {
   const answer = {
     factors: [{ f: "connections", t: "", cites: ["0n12", ""] }],
@@ -1549,9 +1543,9 @@ test("Lane review: an empty checked line, comment, note, row ID or cite is count
   expect(besideJudged.verdict).toBe("unsure");
   expect(besideJudged.comments).toEqual([]);
 
-  // A request whose only defect is empty rests on none, as one resting only on withheld defects:
-  // it is unsure in the first repair, never confirmed, and no turn is spent on it. Repairing the
-  // stored answer again changes nothing and counts nothing (N2).
+  // A request whose only defect is empty rests on none, as one resting only on withheld defects: it
+  // is unsure in the first repair, never confirmed, and no turn is spent on it. Repairing the
+  // stored answer again changes nothing and counts nothing.
   const request = review(V({ r: [0] }), [{ t: "" }]);
   const requestIssues = laneReviewIssues(request, one);
   expect(
@@ -1597,8 +1591,8 @@ test("Lane review: an empty checked line, comment, note, row ID or cite is count
   expect(laneReviewRepair(repaired, one).answer).toEqual(repaired);
 });
 
-// Reason: the round 30 ruling. Each row gives its reading beside its status; a met code refuses
-// keeps that reading behind code's words, never as a status, and repair stays idempotent.
+// Each row gives its reading beside its status; a met code refuses keeps that reading behind code's
+// words, never as a status, and repair stays idempotent.
 test("Lane review: a row's reading is kept and clipped, and a met code refuses keeps it behind code's words", () => {
   const met = review(
     V({ a: [0, 1] }),
@@ -1672,8 +1666,8 @@ test("Lane review: a row's reading is kept and clipped, and a met code refuses k
   expect(kept.reading.startsWith(MET_READING)).toBe(false);
 });
 
-// Reason: the round 30 keys. Answers stored before readings must still read, as they did, with no
-// reading; and the Missing state reads how many proof records the reading listed for the file.
+// Answers stored before readings still read, as they did, with no reading; and the Missing state
+// reads how many proof records the reading listed for the file.
 test("Lane review: an answer stored before readings reads as it did, and each judgement counts its file's proof records", () => {
   const old = review(
     V({ a: [0, 1] }),

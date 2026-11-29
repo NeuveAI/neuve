@@ -153,11 +153,11 @@ export const stageRouteError = (
 ) => routeRuntimeError(route, ownsLoop, missing);
 
 /**
- * One agent context of a review stage as a native pi task (0014). It keys the step and reuses a
+ * One agent context of a review stage as a native pi task. It keys the step and reuses a
  * stored output without a model call; otherwise it creates a conversation it owns, binds the
  * conversation's route (the runtime's `bindAgentRoute`), selects its kind's extension and tools,
  * and submits the task. pi's generation and tool tasks run every model call and tool call. Between
- * pi's runs this task applies the context's bounded policy, unchanged (§3.4, 10.11, 10.42):
+ * pi's runs this task applies the context's bounded policy, unchanged:
  *
  * - a run that ends in text gets the open items, at most three times;
  * - an accepted submission ends the context; more than two failed ones end it with code's repair,
@@ -172,7 +172,7 @@ export const stageRouteError = (
  * - the run's cut-off aborts the conversation, which keeps what pi committed, and the step keeps
  *   its partial output for this run only.
  *
- * The output is stored under the step's computation key, as before, and the stage record is
+ * The output is stored under the step's computation key, and the stage record is
  * disclosed in Records (`recordStage`).
  */
 
@@ -180,7 +180,7 @@ export const AgentStepInput = z.strictObject({
   kind: AgentKind,
   /** The kind's own parameters, parsed when the step is prepared (run.ts). */
   params: z.json(),
-  /** The run's cut-off (10.42): durable, so a resumed step stops at the same time. */
+  /** The run's cut-off: durable, so a resumed step stops at the same time. */
   cutoffAt: z.number(),
   deadline: z.number().optional(),
 });
@@ -191,7 +191,7 @@ export type AgentStepInput = {
   readonly deadline?: number | undefined;
 };
 
-/** The step's estimate of its first request (UN9) and the route's count of it, where it counts. */
+/** The step's estimate of its first request and the route's count of it, where it counts. */
 type Estimate = { readonly estimated: number; readonly counted: number | null };
 
 type Running = {
@@ -311,7 +311,7 @@ export const agentStepTask = (
   /** Steps this process started or took up again: the others resume turns a crash left. */
   const taken = new Set<number>();
   /**
-   * Each step's claim on its key (record 0016): the conversation runs inside the `compute` of the
+   * Each step's claim on its key: the conversation runs inside the `compute` of the
    * step's own `store.run`, so one run per key calls the model and every other caller subscribes.
    */
   const claims =
@@ -505,7 +505,7 @@ export const agentStepTask = (
     };
   };
 
-  /** The step's estimate of its first request (UN9, 10.35), with the route's count where it has one. */
+  /** The step's estimate of its first request, with the route's count where it has one. */
   const estimate = async (
     agent: ResolvedAgent,
     signal: AbortSignal,
@@ -526,7 +526,7 @@ export const agentStepTask = (
       step.spec.system + step.spec.task + JSON.stringify(tools),
     ).length;
     const estimated = estimateTokens(bytes);
-    // A count that fails leaves the estimate uncounted, as before.
+    // A count that fails leaves the estimate uncounted.
     const counted =
       services.countTokens === undefined
         ? null
@@ -685,7 +685,7 @@ export const agentStepTask = (
 
   /**
    * Ends the step with its record: completed, or aborted with an interrupted record. `cause` says
-   * what interrupted it: the run's cut-off (10.42), or its owner's abort before the cut-off (the
+   * what interrupted it: the run's cut-off, or its owner's abort before the cut-off (the
    * attempt's deadline, the run stopped, a sibling's failure), which captures and the task's
    * outcome name as such; the record's status is `interrupted` either way.
    */
@@ -831,7 +831,7 @@ export const agentStepTask = (
   };
 
   /**
-   * The run's cut-off (10.42), or its owner's abort, reached a running context: pi aborts the
+   * The run's cut-off, or its owner's abort, reached a running context: pi aborts the
    * conversation, which keeps every committed turn and turns an answer in flight into an aborted
    * entry; what the context recorded is kept for this run only, disclosed.
    */
@@ -1206,7 +1206,7 @@ export const agentStepTask = (
     );
 
   /**
-   * Whether this process holds the step's claim on its key (record 0016), begun when it holds
+   * Whether this process holds the step's claim on its key, begun when it holds
    * none: before the conversation opens, and when a phase that can submit to the model runs in a
    * process that holds nothing for it (a resumed run). While it waits, pi sends nothing for its
    * conversation: each request waits in the kind extension's `beforeRequest` hook (`tools.ts`) on
@@ -1674,7 +1674,7 @@ export const agentStepTask = (
             context,
           );
         // Invalid submissions are answered with their problems and retried at most twice, as the
-        // final generation is; past that, code's repair, else the backstop (§3.5).
+        // final generation is; past that, code's repair, else the backstop.
         if (
           scan.failed.length > (step.spec.retries ?? MAX_INVALID_SUBMISSIONS)
         ) {
@@ -1738,7 +1738,7 @@ export const agentStepTask = (
             settled,
             context,
           );
-          // An overflow goes to the final generation, as before, never to a hold.
+          // An overflow goes to the final generation, never to a hold.
           if (
             failure?.kind === "context_overflow" ||
             (last !== undefined &&
@@ -1754,7 +1754,7 @@ export const agentStepTask = (
               context,
             );
           // A refusal is recorded with its category (the hook) and the stage goes on without that
-          // turn's output (§3.5), as after a text reply.
+          // turn's output, as after a text reply.
           if (!isRefusal(last)) {
             if (holdsFor(step, settled, failure))
               return hold(runtime, at, settled, failure, context);
@@ -2408,7 +2408,7 @@ export const agentStepTask = (
   }
 };
 
-/** The final generation's output schema: the submit tool's, as the route sends it (10.11). */
+/** The final generation's output schema: the submit tool's, as the route sends it. */
 const finalSchema = (step: Step) => {
   const schema = copyJson(wireSchema(step.spec.submit.schema).schema);
   if (schema === null || typeof schema !== "object" || Array.isArray(schema))

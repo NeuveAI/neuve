@@ -83,7 +83,8 @@ const failedTurn = async (
   };
 };
 
-// Why: restart changes a round in place and tool writes replace parsed state. Both must keep newer fields.
+// Restart changes a round in place and tool writes replace parsed state. Both must keep newer
+// fields.
 test("contractStore reads strict additions and preserves them through restart and tool-state updates", async () => {
   const w = await setup("compatible-store", [failedTurn]);
   w.fake.onClose(async () => {});
@@ -124,7 +125,7 @@ test("contractStore reads strict additions and preserves them through restart an
 });
 
 for (const ending of ["completed", "failed", "aborted"] as const) {
-  // Why: provider resume, contract-step reopen and each terminal copy must preserve the source's newer fields.
+  // Provider resume, contract-step reopen and each terminal copy must preserve the source's newer fields.
   test(`provider-held resume retains newer fields in the ${ending} partial`, async () => {
     let reached = () => {};
     const executing = new Promise<void>((resolve) => {
@@ -211,7 +212,7 @@ for (const ending of ["completed", "failed", "aborted"] as const) {
 
 for (const additive of [false, true]) {
   for (const field of ["agent", "toolState", "rounds"] as const) {
-    // Why: invalid known fields must fail both persistent reads and updates, even beside newer fields.
+    // Invalid known fields must fail both persistent reads and updates, even beside newer fields.
     test(`malformed ${field} with additive=${additive} leaves storage unchanged`, async () => {
       // Lower case: the name is in the step's operation name, which a computation key checks.
       const w = await setup(
@@ -287,7 +288,7 @@ for (const additive of [false, true]) {
   }
 }
 
-// Why: ambiguous array updates must refuse atomically, using the same exception path as pi tools.
+// Ambiguous array updates must refuse atomically, using the same exception path as pi tools.
 test("an unpreservable contract update leaves the stored document unchanged", async () => {
   const w = await setup("compatible-refusal", [failedTurn]);
   w.fake.onClose(async () => {});

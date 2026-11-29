@@ -5,7 +5,7 @@ import {
   type RuntimeCapabilities,
   type RuntimeCapability,
 } from "@neuve/runtime";
-// Why (0014, the pi port's restart and policy boundaries): an agent step runs on pi's own generation
+// An agent step runs on pi's own generation
 // and tool tasks, so the stage's bounded policy has to hold through pi's native boundaries. These
 // run the production agent step, its kind's static extension and the runtime's route bindings on a
 // real Harness over SQLite, with pi-ai's faux provider as the transport and a real Records store:

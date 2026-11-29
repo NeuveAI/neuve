@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-// Regression cases from capacity review 1. These exercise real adapter and runtime boundaries.
+// These exercise real adapter and runtime boundaries.
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -330,7 +330,7 @@ test("slowing cuts once on a second slow window in a row, and a level that stays
   for (let n = 0; n < 8; n++) tripled.window(3_000);
   expect(tripled.slowing()).toBe(1);
   expect(tripled.limit.limit).toBe(5);
-  // The reviewer's case: a first window at 0.3 s, then a steady 0.9 s.
+  // A first window at 0.3 s, then a steady 0.9 s.
   const steady = limiter();
   steady.window(300);
   for (let n = 0; n < 8; n++) steady.window(900);
@@ -369,7 +369,7 @@ test("floor is transient, disclosed, and lowers only background children", async
 });
 
 import * as os from "node:os";
-// Why: the macOS case with a real grant once took a background class instead, and no test noticed.
+// Why: on macOS a real grant must not take a background class.
 test("a real grant on macOS lowers only a background child's CPU priority", async () => {
   const platform = spyOn(os, "platform").mockReturnValue("darwin");
   const budget = new Scheduler(4, 4, 4);

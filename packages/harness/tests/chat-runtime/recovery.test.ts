@@ -207,7 +207,7 @@ for (const when of ["already aborted", "while pi runs the tool"]) {
       finishTool();
       expect((await work).status).toBe("done");
       expect(run.executed).toEqual([1]);
-      // Ruling 27: no completed turn precedes the original input.
+      // No completed turn precedes the original input.
       expect(run.fake.opened[1]?.start).toEqual({ kind: "new" });
       expect(run.fake.requests[1]?.input).toEqual([
         { type: "text", text: "hold" },
@@ -231,7 +231,7 @@ for (const when of ["already aborted", "while pi runs the tool"]) {
   });
 }
 
-// Ruling 25(b): without a receipt, repeated partial failures recover fresh without inventing a handoff.
+// Without a receipt, repeated partial failures recover fresh without inventing a handoff.
 test("partial-only recovery opens fresh, so it never forks at an unmirrored point", async () => {
   const run = await fixture();
   try {
@@ -263,7 +263,7 @@ test("partial-only recovery opens fresh, so it never forks at an unmirrored poin
 });
 
 for (const mismatch of ["owner", "digest", "missing head", "resume failure"]) {
-  test(`ruling 25(b): a partial-only ${mismatch} opens fresh without a handoff`, async () => {
+  test(`a partial-only ${mismatch} opens fresh without a handoff`, async () => {
     const run = await fixture();
     try {
       run.fake.frames.push({

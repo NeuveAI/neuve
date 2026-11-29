@@ -5,8 +5,8 @@ import {
   type OutlineSource,
 } from "../src/graph-outline.ts";
 import { runLogTracer } from "../src/run-log.ts";
-// Why: a review must finish even when another process owns preparation's index lease.
-// Adapted from review 2's real-Git/SQLite lock probe. The oracles are events (the lease holder still
+// A review must finish even when another process owns preparation's index lease.
+// The oracles are events (the lease holder still
 // alive, a logged yield), not wall-clock aborts, so a loaded machine cannot fail them.
 import { afterAll, expect, test } from "bun:test";
 import {

@@ -198,7 +198,7 @@ test("reaching C before front uses code fallbacks and still records the inline f
   await coverage(result, true);
 }, 60_000);
 
-// Why (NEU-148): no review step reads the leads, so Frame, Map and Publish must all run while they
+// No review step reads the leads, so Frame, Map and Publish must all run while they
 // are still being searched; and the review owns that work, so it must not end before it does, or
 // the leads would stop being stored.
 test("Frame, Map and Publish run while the range's leads are held, and the review ends only after them", async () => {
@@ -254,7 +254,7 @@ test("Frame, Map and Publish run while the range's leads are held, and the revie
   await coverage(result);
 }, 60_000);
 
-// Why (NEU-148): the leads task exists so Frame waits for neither the leads nor the head tree's
+// The leads task exists so Frame waits for neither the leads nor the head tree's
 // index. Release the index at Map, since the later readings can need it, and hold the leads until
 // Publish. A Frame or Map that waited for either would never be sent.
 test("Frame and Map are sent while the head-index prefetch and the leads are both held", async () => {
@@ -329,7 +329,7 @@ test("Frame and Map are sent while the head-index prefetch and the leads are bot
     { agent: "map", chunksDone: 0, leadsStored: false },
   ]);
   expect(leadsStoredAtPublish).toBe(false);
-  // The head index goes first (NEU-148): the leads computation starts only once the prefetch has
+  // The head index goes first: the leads computation starts only once the prefetch has
   // ended, so the held blob was already chunked when it started. Started beside the prefetch, it
   // would have started while the blob was still held.
   expect(doneAtLeads).toBeGreaterThan(0);
@@ -357,7 +357,7 @@ test("Frame and Map are sent while the head-index prefetch and the leads are bot
   ]);
 }, 60_000);
 
-// Why (NEU-148): the leads wait for the head-index prefetch to end, and a failed one must not skip
+// The leads wait for the head-index prefetch to end, and a failed one must not skip
 // them: it is written and dropped, and the leads start after it. Nothing else would notice a change
 // that starts them beside the prefetch again, or only after a ready one.
 test("a failed head-index prefetch is written and dropped, and the leads start after it", async () => {
@@ -438,7 +438,7 @@ test("a failed head-index prefetch is written and dropped, and the leads start a
   await coverage(result);
 }, 60_000);
 
-// Why (NEU-148): lead search has no reader in the review, so its failure must never fail it or
+// Lead search has no reader in the review, so its failure must never fail it or
 // change what it publishes; its end is in the run log, not on the reader's surface.
 test("a failed lead search still publishes every hunk, and the packet says nothing of it", async () => {
   const result = await run("leads-failed", {
@@ -459,7 +459,7 @@ test("a failed lead search still publishes every hunk, and the packet says nothi
   await coverage(result);
 }, 60_000);
 
-// Why (NEU-148): stopping a review must end the leads work it owns, logged, and publish nothing.
+// Stopping a review must end the leads work it owns, logged, and publish nothing.
 test("stopping the review while its leads run aborts them and publishes nothing", async () => {
   const result = await run("leads-stopped", {
     abortReview: true,
@@ -745,7 +745,7 @@ test("Verify drops a consolidation claim without evidence anchors", async () => 
   expect(comments).toEqual([]);
 }, 60_000);
 
-// A file added at head has no old blob. Verify must report the missing source, as on main.
+// A file added at head has no old blob. Verify must report the missing source.
 test("Verify reports evidence missing at the cited revision", async () => {
   const { task, decision, comments } = await consolidation("missing");
   expect(task).toContain(
@@ -1127,7 +1127,7 @@ test("a claim on another reading group reaches the same batch", async () => {
 }, 60_000);
 
 // A Lane review can ask for its changed file and an unchanged caller in one read_many.
-// The file fits that tool's cap but previously consumed the review's whole budget.
+// The file fits that tool's cap and must not consume the review's whole budget.
 test("Lane review reads the caller after a large range in one tool call", async () => {
   const path = "src/retries.ts";
   const caller = "src/schedule.ts";

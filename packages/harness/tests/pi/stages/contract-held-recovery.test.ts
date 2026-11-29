@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-// Why: pre-change provider holds must be reclassified before a reopened run can spend usage.
+// Provider holds saved by older builds must be reclassified before a reopened run can spend usage.
 import { expect, spyOn, test } from "bun:test";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { z } from "zod";
@@ -167,7 +167,7 @@ for (const change of [
     { _tag: "RuntimeUnavailable", account: route.account.name },
   ].map((failure) => ({ failure })),
 ]) {
-  // Why: corruption must reject admission and restore before any capability lookup, probe or send.
+  // Corruption must reject admission and restore before any capability lookup, probe or send.
   test(`corrupt held failure refuses recovery: ${JSON.stringify(change)}`, async () => {
     // Named by a hash of the change: the name is in the step's operation name, which a computation
     // key checks.
@@ -275,7 +275,8 @@ for (const change of [
     },
   },
 ]) {
-  // Why: a saved future hold must survive restore and explicit/automatic admission without spending usage.
+  // A saved future hold must survive restore and explicit/automatic admission without spending
+  // usage.
   test(`future hold stays unchanged: ${JSON.stringify(change)}`, async () => {
     // Named by a hash of the change: the name is in the step's operation name, which a computation
     // key checks.
@@ -348,7 +349,7 @@ for (const change of [
 
 for (const refusal of accountRefusals) {
   for (const recovery of ["provider-policy", "explicit-account"] as const) {
-    // Why: a known hold whose account becomes refused must not be rewritten, probed or admitted automatically.
+    // A known hold whose account becomes refused must not be rewritten, probed or admitted automatically.
     test(`${refusal._tag} refused account retains its saved ${recovery} hold through restore and both admissions`, async () => {
       const w = await setup(
         `refused-${refusal._tag.toLowerCase()}-${recovery}`,
@@ -409,7 +410,7 @@ for (const refusal of accountRefusals) {
   }
 }
 
-// Why: refusal before a stage opens has no continuation identity, and must survive reopening.
+// Refusal before a stage opens has no continuation identity, and must survive reopening.
 test("an unopened refused-account hold survives restore and both admissions without an identity", async () => {
   const w = await setup("refused-before-stage-open", []);
   try {
@@ -455,7 +456,7 @@ for (const refusal of accountRefusals) {
   for (const phase of ["open", "running", "final"] as const) {
     for (const recovery of ["provider-policy", "explicit-account"] as const) {
       for (const admission of ["automatic", "explicit"] as const) {
-        // Why: every saved phase, including holds written by cf0fe480, must recover without a probe or repeated completed turn.
+        // Every saved phase, including holds written by cf0fe480, must recover without a probe or repeated completed turn.
         test(`${refusal._tag} ${phase} account refusal with ${recovery} recovers through ${admission} admission`, async () => {
           const refuse: Script = async (turn) => {
             w.fake.capabilityError(refusal);
@@ -601,7 +602,7 @@ for (const refusal of accountRefusals) {
   }
 }
 
-// Why: a known account refusal must obey the run's cut-off while still refused.
+// A known account refusal must obey the run's cut-off while still refused.
 test("a refused account hold reaches its cut-off without opening or probing", async () => {
   const w = await setup("readable-hold-cutoff", []);
   try {
@@ -621,7 +622,7 @@ test("a refused account hold reaches its cut-off without opening or probing", as
   }
 });
 
-// Why: cf0fe480 must retain a newly written refusal as an opaque hold, with both admissions blocked and no probe.
+// Build cf0fe480 must retain a newly written refusal as an opaque hold, with both admissions blocked and no probe.
 test("cf0fe480 reads AccountStoreRefused as an opaque hold and keeps the persisted bytes", async () => {
   const w = await setup("store-refusal-older-reader", []);
   const extracted = join(import.meta.dir, `.r48-reader-${randomUUID()}`);

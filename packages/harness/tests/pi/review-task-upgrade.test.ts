@@ -1,4 +1,4 @@
-// Why (NEU-148): the review task's checkpoints name stage keys of the new shape (a manifest without
+// The review task's checkpoints name stage keys of the new shape (a manifest without
 // leads), since version 5 the readings' plan task, which version 4's `find+fill` phase did the
 // work of, and since version 6 the publish phase's batches and their waiters; so a review stored
 // mid-run by an earlier version must restart from Precompute and never resume into a phase whose
@@ -71,7 +71,7 @@ test("a review stored by the earlier version restarts from Precompute", () => {
   expect(migrated.input).toEqual(input as never);
 });
 
-// Why: a version-4 review stored in `find+fill` would resume into a phase that no longer plans, and
+// A version-4 review stored in `find+fill` would resume into a phase that no longer plans, and
 // would never get the readings it was to prepare there; it restarts from Precompute instead.
 test("a review stored by version 4 in find+fill restarts from Precompute", () => {
   const { definition } = reviewTask(port);

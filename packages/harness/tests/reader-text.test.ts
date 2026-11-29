@@ -8,15 +8,12 @@ import {
   put,
   storeFixture,
 } from "./fixtures/link.ts";
-// Why (the owner, 23 October 2026): a real batch's briefing listed "Recorded limitations" that code
-// wrote with internal codes, such as "no PR text: Neuve reads no code host in M3", a reference by
-// its handle and scope handle, and "History is not consulted in M3 (10.3)". A reader can't act on
-// a milestone code, a decision number or a handle. Nothing else catches it: every check passes and
-// the text reads fine to whoever wrote it. This guard runs a realistic Assemble and Publish (a unit
-// that owns nothing, one never assessed, one whose review was cut off, a missing digest, a scope
-// source Records can't hold, a candidate batch that never assembled), reads the packet back as the
-// desk does, and fails on any internal ID in the published prose. Citations are left out: a link's
-// target, a cite list and inline code may carry IDs by design.
+// A reader can't act on a milestone code, a decision number or a handle in published prose, and no
+// other check catches one: the text reads fine to whoever wrote it. This guard runs a realistic
+// Assemble and Publish (a unit that owns nothing, one never assessed, one whose review was cut off,
+// a missing digest, a scope source Records can't hold, a candidate batch that never assembled),
+// reads the packet back as the desk does, and fails on any internal ID in the published prose.
+// Citations are left out: a link's target, a cite list and inline code may carry IDs by design.
 import { expect, test } from "bun:test";
 
 import { PublishedPackets } from "@neuve/records-core";
@@ -134,7 +131,7 @@ const offenders = (texts: ReadonlyArray<string>) =>
     return found.length === 0 ? [] : [{ text, found }];
   });
 
-test("the guard sees the strings the owner flagged, and leaves citations and code alone", () => {
+test("the guard sees milestone codes, decision numbers and handles in prose, and leaves citations and code alone", () => {
   expect(
     internalIdsIn("no PR text: Neuve reads no code host in M3"),
   ).not.toEqual([]);

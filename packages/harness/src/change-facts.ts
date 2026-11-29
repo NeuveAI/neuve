@@ -4,10 +4,10 @@ import type { Declarations } from "./declarations.ts";
 import type { HunkRecord } from "./hunks.ts";
 
 /**
- * Change facts (10.22, PC3): size, spread, deletion-only hunks, new, deleted or renamed and binary
+ * Change facts: size, spread, deletion-only hunks, new, deleted or renamed and binary
  * files, and the files the repository declares as tests, documentation or generated. They are
  * citable facts for the assessment, each with an ID and a plain statement, never combined into a
- * score: Assemble's lanes stay judgement over cited evidence (4.2, foundation 06).
+ * score: lanes stay judgement over cited evidence.
  */
 
 export const ChangeFact = z.strictObject({

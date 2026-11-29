@@ -44,7 +44,7 @@ import {
 } from "./fixtures/stack/repos.ts";
 
 /**
- * Why: the fetch path is where untrusted bytes enter the user's disk (SC5–SC7). Each rule here
+ * Why: the fetch path is where untrusted bytes enter the user's disk. Each rule here
  * fails silently if broken: a wrong hash or a crafted archive would simply be stored, a private
  * name would simply be looked up publicly, a path-based add would quietly change file bytes, a
  * filtered tree would quietly fetch what it left out, and the caps and budget would quietly let
@@ -258,7 +258,7 @@ const fixture = async (
 };
 
 describe("stack.fetch", () => {
-  test("stores verified package contents byte for byte, read-only, and refuses what SC7 refuses", async () => {
+  test("stores verified package contents byte for byte, read-only, and refuses a wrong hash, a crafted archive, a missing package and a private name", async () => {
     if (!canBind) return;
     const lock = bunLock(
       [

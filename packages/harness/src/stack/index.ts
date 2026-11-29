@@ -1,5 +1,5 @@
 /**
- * Stack sources (decision 11.15): the user-level store of a repository's framework and dependency
+ * Stack sources: the user-level store of a repository's framework and dependency
  * sources, its fetch and index jobs, the cycle's frozen stack state and the harness's stack tools.
  */
 export * from "./capability.ts";

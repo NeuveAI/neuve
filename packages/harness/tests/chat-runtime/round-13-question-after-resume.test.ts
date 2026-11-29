@@ -1,5 +1,6 @@
 import { LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
-// Regression reason: A question stays answerable after scheduling resumes and delivers that answer to the runtime.
+// Why: a question stays answerable after scheduling resumes and delivers that answer to the
+// runtime.
 import { expect, test } from "bun:test";
 import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
 import {

@@ -1623,7 +1623,7 @@ describe("strict tool arguments", () => {
   });
 });
 
-// Regression: a terminal telemetry append must not prevent the transport's terminal event.
+// A terminal telemetry append must not prevent the transport's terminal event.
 test("a failed terminal telemetry write cannot hang a model call", async () => {
   const token = tokenCommand(scratch, "lease-log-failure");
   const { models, model } = routed({ binding: bindingOf() }, [], {

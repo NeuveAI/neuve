@@ -18,7 +18,7 @@ export const coverageStage = (ctx: RunContext["Service"]) =>
     "precompute",
     {
       op: "harness.coverage",
-      // 2: the range manifest holds no leads or index (NEU-148).
+      // 2: the range manifest holds no leads or index.
       opVersion: 2,
       inputs: {
         base: `git-commit:${ctx.range.baseOid}`,

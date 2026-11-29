@@ -1,4 +1,4 @@
-// Why: an unclean exit or reused PID must not leave preparation yielding indefinitely.
+// An unclean exit or reused PID must not leave preparation yielding indefinitely.
 import { afterAll, expect, test } from "bun:test";
 import {
   existsSync,

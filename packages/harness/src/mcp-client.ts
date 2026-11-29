@@ -18,7 +18,7 @@ import {
 import { convertMcpInputSchema } from "./toolkit.ts";
 
 /**
- * The MCP client service (10.51): the official TypeScript SDK's v2 client
+ * The MCP client service: the official TypeScript SDK's v2 client
  * (`@modelcontextprotocol/client` 2.3.1, within the 10-day release-age policy) wrapped in an Effect
  * service. One connection per server per scope: the scope is a run, or a cycle's scope fetch, and
  * the connection closes with it, so a proxied tool lives only as long as the work that uses it.
@@ -26,7 +26,7 @@ import { convertMcpInputSchema } from "./toolkit.ts";
  * At connection the server's tools are listed and only those the user allowed, and the server does
  * not mark as writing or destructive, are kept; each one's
  * input schema is converted to zod with `z.fromJSONSchema`, and a lossy conversion refuses the tool
- * with the reason (10.53, `convertMcpInputSchema`). Results are untrusted data.
+ * with the reason (`convertMcpInputSchema`). Results are untrusted data.
  */
 
 export class IntegrationUnavailable extends Data.TaggedError(
@@ -221,7 +221,7 @@ export const connect = (
         continue;
       }
       // The user's list is required, and the server's own hints can still refuse: a tool the
-      // server says writes or destroys is never proxied, whatever the list says (10.53).
+      // server says writes or destroys is never proxied, whatever the list says.
       const writes = [
         ...(tool.annotations?.readOnlyHint === false
           ? ["readOnlyHint: false"]

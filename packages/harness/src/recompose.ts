@@ -19,7 +19,7 @@ import { reviewRunHandler } from "./handler.ts";
 import type { Receipt } from "./receipt.ts";
 
 /**
- * Recompose (10.137, 10.139): a completed run's review run again, as a new run in the store it is
+ * Recompose: a completed run's review run again, as a new run in the store it is
  * given, reusing every stored stage. Its use is scoring a candidate change to placement, titles or
  * the digest on the replay cases without a new review: the store is a scratch copy of a case's,
  * never the case's own, and the new run's records (its stages, gaps and published packet) go only to

@@ -506,7 +506,7 @@ export const batchWaiterTask = (
 export const settledNote = (summary: SectionsPublishSummary) =>
   `packet ${summary.complete ? "complete" : "incomplete"}${summary.ordinal === null ? "" : ` (publication ${summary.ordinal})`}: ${summary.counts.batches} batch(es), ${summary.counts.units} unit(s); pending ${summary.pending.batches} batch(es), ${summary.pending.sections} section(s); ${summary.frozen.length} already published, ${summary.refused.length} refused${summary.manifest === null ? "" : `; manifest blob ${summary.manifest.slice(0, 12)}`}`;
 
-/** The follow-on runs a review may ask for (14.6). */
+/** The follow-on runs a review may ask for. */
 export const FOLLOW_ON_CAP = 8;
 
 /**

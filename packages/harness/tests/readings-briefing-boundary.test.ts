@@ -1,6 +1,5 @@
-// Why (NEU-148 round 27): the regression this round closes is a new-shape unit published with Facts
-// only. From the settler, through the real publisher, to the packet Records reads, every section of
-// a unit outside the generated batch has Briefed and Explained, or its unit carries a briefing gap
+// From the settler, through the real publisher, to the packet Records reads, every section of a
+// unit outside the generated batch has Briefed and Explained, or its unit carries a briefing gap
 // that says why; the digest the briefing wrote reaches the overview with links to units.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
@@ -68,7 +67,7 @@ const expectNoFactsOnly = (read: Awaited<ReturnType<typeof publishedRead>>) => {
   expect(checked).toBeGreaterThan(0);
 };
 
-// Reason: the Facts-only regression must not return unseen.
+// No unit outside the generated batch publishes Facts only.
 test("written: no unit outside the generated batch publishes Facts only, and the digest is the agent's with unit links", async () => {
   const out = settle(briefingsFor("written"));
   const read = await publishedRead(out);
@@ -76,7 +75,7 @@ test("written: no unit outside the generated batch publishes Facts only, and the
   const sections = read.batches
     .flatMap((b) => b.units)
     .flatMap((u) => u.sections ?? []);
-  // Every read section carries the model's Briefed (round 27b).
+  // Every read section carries the model's Briefed.
   expect(
     sections.filter((s) => s.content?.briefed?.includes(MARKS.model)),
   ).toHaveLength(3);
@@ -98,22 +97,22 @@ test("written: no unit outside the generated batch publishes Facts only, and the
   );
 });
 
-// Reason: a failed briefing is code's text and a gap the desk shows, never silent Facts.
+// A failed briefing is code's text and a gap the desk shows, never silent Facts.
 test("failed: every affected unit carries the briefing-failed gap, and the digest says code put it together", async () => {
   const read = await publishedRead(settle(briefingsFor("failed")));
   expectNoFactsOnly(read);
   const main = read.batches.find((b) =>
     b.digest?.limitations?.includes(DIGEST_FAILED),
   )!;
-  // One per unit, and one for the digest (review item 5).
+  // One per unit, and one for the digest.
   expect(
     main.gaps.filter((g) => g.payload.kind === "briefing-failed").length,
   ).toBe(main.units.length + 1);
 });
 
-// Reason: round 27b's citations. From the settler through the real publisher to what Records reads:
-// code's same-batch references reach both units as markers on their lines, and every Briefed link
-// resolves to the lines it names.
+// From the settler through the real publisher to what Records reads: code's same-batch references
+// reach both units as markers on their lines, and every Briefed link resolves to the lines it
+// names.
 test("a same-batch reference by code, each range's hunk, the unit lead and the Briefed links reach Records' read resolved, and the gates' measure passes", async () => {
   // count's group saw a confirmed caller of count on helper's changed line (src/parse.ts:4); helper
   // is in another unit of the same batch.
@@ -218,9 +217,9 @@ test("a same-batch reference by code, each range's hunk, the unit lead and the B
   ).toEqual([]);
 });
 
-// Reason: the coordinator's rulings on line cites and titles. A phrase's cite of a hunk's lines
-// (`h…@4`) and each section's behaviour title reach Records' read as written; each unit is titled by
-// its first section's behaviour title, never by its file. Records resolves the cite.
+// A phrase's cite of a hunk's lines (`h…@4`) and each section's behaviour title reach Records' read
+// as written; each unit is titled by its first section's behaviour title, never by its file.
+// Records resolves the cite.
 test("a cite of a hunk's lines and the sections' behaviour titles reach Records' read, the cite resolved", async () => {
   const written = briefingsFor("written");
   const line = helper.owned.find((r) => r.side === "new")!.startLine;

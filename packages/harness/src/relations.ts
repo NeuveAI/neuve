@@ -1,5 +1,5 @@
 /**
- * Graph relations for a review (NEU-148 WP11): one stored relations index per commit
+ * Graph relations for a review: one stored relations index per commit
  * (`relations-index.ts`), a relation slice per changed symbol at each side (`relations-slices.ts`),
  * and both sides of a range stored before a review (`relations-prepare.ts`).
  *

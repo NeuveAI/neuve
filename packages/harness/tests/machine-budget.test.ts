@@ -69,7 +69,7 @@ const answered = (durationMs: number, firstTokenMs = 1_400) => ({
   retryAfter: false,
 });
 
-// Why: the owner's bounds. Climb by half to 32 before the first cut, by one after; never outside 4..32.
+// Why: climb by half to 32 before the first cut, by one after; never outside 4..32.
 test("the adaptive limit climbs 8, 12, 18, 27, 32, steps by one after a cut, and a long sweep stays in 4..32", () => {
   let now = 0;
   const events: Numbers[] = [];
@@ -124,7 +124,7 @@ test("the adaptive limit climbs 8, 12, 18, 27, 32, steps by one after a cut, and
   expect(fixed.limit).toBe(24);
 });
 
-// Why: the old limiter cut here, because whole-stream duration tracks output length.
+// Why: whole-stream duration tracks output length, so mixed call lengths are no slowing signal.
 test("mixed 4 s and 40 s calls with a steady time to answer never cut, and the limit climbs", () => {
   let now = 0;
   const events: Numbers[] = [];

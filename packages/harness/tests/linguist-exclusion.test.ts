@@ -1,7 +1,7 @@
 // Why: a file Linguist's lists mark (the `linguist` reader's suggestions, which carry `standard`)
-// skips the model readings (decision 14.18), so Map must exclude it with the right reason and the
+// skips the model readings, so Map must exclude it with the right reason and the
 // `by` that decided it, below a lockfile name and a repository declaration; the decision must carry
-// that `by` into the entry it writes, with today's lane for an excluded file; and the change facts
+// that `by` into the entry it writes, with an excluded file's lane; and the change facts
 // must not say the repository declared what only Linguist marked.
 import { expect, test } from "bun:test";
 import { changeFacts } from "../src/change-facts.ts";
@@ -66,7 +66,7 @@ test("mapExclusion: a lockfile name first, then the repository's declaration, th
   ).toBeUndefined();
 });
 
-test("buildMapManifest: the two new reasons with the `by` of the suggestion that decided; a lockfile keeps the repository's `by` or its name, never Linguist's", () => {
+test("buildMapManifest: the two Linguist reasons with the `by` of the suggestion that decided; a lockfile keeps the repository's `by` or its name, never Linguist's", () => {
   const m = buildMapManifest(
     manifest([
       declared("bun.lock", [LINGUIST_GENERATED]),
@@ -93,7 +93,7 @@ test("buildMapManifest: the two new reasons with the `by` of the suggestion that
   expect(m.entries.map((entry) => entry.path)).toEqual(["src/a.ts"]);
 });
 
-test("decide: an excluded file of either new reason is settled with no reading and today's lane; `by` is carried into the entry when given, and left out when not", () => {
+test("decide: an excluded file of either Linguist reason is settled with no reading and an excluded file's lane; `by` is carried into the entry when given, and left out when not", () => {
   for (const reason of ["linguist-generated", "linguist-vendored"] as const) {
     expect(OUTCOMES.some((row) => row.excluded === reason)).toBe(true);
     const withBy = decideSection(
@@ -144,7 +144,7 @@ test("change facts: the repository's declaration keeps its words; a file only Li
   expect(statementOf(facts, "file:both.js.declared-generated")).toBe(
     `the repository declares it generated (${REPOSITORY.by}), and GitHub Linguist's vendored list marks it (${LINGUIST_VENDORED.by})`,
   );
-  // The value still cites every suggestion, as before.
+  // The value cites every suggestion.
   expect(
     facts.find((fact) => fact.id === "file:both.js.declared-generated")?.value,
   ).toEqual([REPOSITORY.by, LINGUIST_VENDORED.by]);
@@ -154,7 +154,7 @@ test("change facts: the repository's declaration keeps its words; a file only Li
   );
 });
 
-test("change facts: with no Linguist mark the range's words are what they were", () => {
+test("change facts: with no Linguist mark the range's words are the repository's own", () => {
   const facts = factsOf(
     new Map<string, ReadonlyArray<Suggestion>>([["own.ts", [REPOSITORY]]]),
   );

@@ -21,7 +21,7 @@ import {
 } from "./search-index.ts";
 
 /**
- * Hybrid leads (9.61, 10.117): the benchmark's R(H3-E0), live. For one query:
+ * Hybrid leads: the benchmark's R(H3-E0), live. For one query:
  *
  * 1. BM25 and E0 (exact cosine over the tree's local vectors) rank every chunk; each list's head is
  *    cut at 256k tokens and no fewer than 50 items, its deep list at 512k. Token counts are the
@@ -36,7 +36,7 @@ import {
  *    Each (query, document) score is stored under the benchmark's pair key with this machine's
  *    device, so a pair is scored once.
  *
- * Every result names its place in each source and the fused list (3.4). Each step is a span (10.97).
+ * Every result names its place in each source and the fused list. Each step is a span.
  */
 
 export const RRF_K = 60;
@@ -241,7 +241,7 @@ export interface HybridParts {
   readonly reranker: PairReranker;
 }
 
-/** Hybrid timings (10.97): one value per hunk and step, by `harness.hybrid.step`. */
+/** Hybrid timings: one value per hunk and step, by `harness.hybrid.step`. */
 export const HYBRID_METRICS = {
   step: Metric.histogram("harness.hybrid.step.duration", {
     description: "One step of a hunk's hybrid leads",
@@ -493,9 +493,9 @@ export const rerankHead = (
   ).pipe(Effect.map((value) => value.scores));
 
 /**
- * The hybrid retriever over a tree whose local vectors are complete. Commit time only (10.118): a
+ * The hybrid retriever over a tree whose local vectors are complete. Commit time only: a
  * review reads its leads stored and never runs it. Its results are the tree's chunks, so every
- * lead is citable by path and lines (3.4).
+ * lead is citable by path and lines.
  */
 export const hybridRetriever = (
   repository: string,

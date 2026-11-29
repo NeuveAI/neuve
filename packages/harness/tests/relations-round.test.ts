@@ -137,7 +137,7 @@ const settled = () =>
 /** A wait no read here comes near, for rounds whose reads must be seen to finish. */
 const LONG_WAIT_MS = 60_000;
 
-// Why: record 0016 — one run per key; every other caller subscribes to it.
+// Why: one run per key; every other caller subscribes to it.
 test("two concurrent rounds of the same commits make one engine run per commit", async () => {
   const { runtime, repository, graphDirectory, source, mode, release, spawns } =
     setup();
@@ -251,9 +251,9 @@ const slotHolder = (
 /** Callers queued for Graph's slot. Observed only; the slot is driven through `withGraphSlot`. */
 const queued = () => slotsForTests.state().waiting;
 
-// Why: record 0013 — one engine at a time in a process, so a relations read never runs beside a
-// Graph search; a read a round still waits on goes before background Graph work, and once every
-// wait has ended it falls behind waited-on work.
+// Why: one engine at a time in a process, so a relations read never runs beside a Graph search; a
+// read a round still waits on goes before background Graph work, and once every wait has ended it
+// falls behind waited-on work.
 test("a relations read and a Graph slot holder do not run side by side, and the read is waited on only while a round waits", async () => {
   const { runtime, repository, graphDirectory, source, spawns } = setup();
   const started: string[] = [];
@@ -373,12 +373,13 @@ test("an engine without the capability, or none at all, is graph-unavailable", a
   expect(missing.head).toEqual({ gap: "graph-unavailable", tag: null });
 }, 120_000);
 
-// Why: v5 stores what each site shows and the languages the engine declared for call lines; an index
-// stored under v4 has neither, so its caller's first line must never be read as a call's line.
+// Why: the current recipe stores what each site shows and the languages the engine declared for
+// call lines; an index stored under an older one has neither, so its caller's first line must never
+// be read as a call's line.
 test("an index stored under the previous recipe is not found, and the round computes", async () => {
   const { runtime, repository, graphDirectory, source, spawns } = setup();
   const current = relationsSpec(HEAD, source);
-  // The same spec with the recipe this lane replaced: every other field is today's.
+  // The same spec with the previous recipe: every other field is the current one's.
   const previous: Computations.ComputationSpec = JSON.parse(
     JSON.stringify(current).replace(
       `"recipe":"${RELATIONS_RECIPE}"`,

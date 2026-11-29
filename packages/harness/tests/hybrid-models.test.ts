@@ -2,7 +2,7 @@ import { captureOutlineSource } from "../src/graph-outline.ts";
 // Why: the fakes in hybrid-leads.test.ts stand in for two real processes whose failure would be
 // silent at the review: an encoder that returns vectors of the wrong model or device, a reranker
 // whose identity or prompt drifted from the benchmark's, or processes that leak or never report
-// what they cost (10.97). With the models on this machine (the environment names them), this runs
+// what they cost. With the models on this machine (the environment names them), this runs
 // the real encoder and reranker on a small repository and a scratch store, never a live one.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";

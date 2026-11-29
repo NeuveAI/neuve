@@ -331,7 +331,7 @@ test("physical Anthropic refusal continues with one counted attempt and gap per 
   }
 });
 
-// Regression: the production transport records the call before afterResponse runs.
+// The production transport records the call before afterResponse runs.
 test("production call logging preserves the refusal gap through reopen", async () => {
   const endpoint = openEndpoint();
   const variable = "NEUVE_PARITY_REFUSAL_LOG_KEY";

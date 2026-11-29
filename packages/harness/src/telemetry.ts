@@ -19,20 +19,19 @@ import {
 import type { RunLog } from "./run-log.ts";
 
 /**
- * The harness's telemetry layer (10.97): every timing is an OpenTelemetry span, span event or
+ * The harness's telemetry layer: every timing is an OpenTelemetry span, span event or
  * metric through Effect's tracing and `Metric` module, named after OpenTelemetry's semantic
  * conventions for generative AI (`gen_ai.*`) where they name the measure, and `harness.*`
  * otherwise. Runtime measures use Bun's performance API (`performance.now`,
  * `perf_hooks.monitorEventLoopDelay`). The run log is the local sink: the run-log tracer writes each
  * kept span with its events (run-log.ts), and each attempt ends with a `metric` record per series
  * (`writeMetrics`). OTLP stays an optional copy when the owner names an endpoint (settings.ts).
- * Attributes carry names, counts, offsets and identifiers only, never prompt, source or tool text
- * (10.16).
+ * Attributes carry names, counts, offsets and identifiers only, never prompt, source or tool text.
  */
 
 // Span names
 
-/** The wait for one of the run's call slots (10.27), a child of the model call's span. */
+/** The wait for one of the run's call slots, a child of the model call's span. */
 export const SLOT_WAIT_SPAN = "harness.call-slot.wait";
 /** One tool call inside a model call (toolkit.ts). */
 export const TOOL_CALL_SPAN = "harness.tool-call";

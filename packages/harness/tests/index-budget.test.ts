@@ -404,8 +404,8 @@ for (const holdBackground of [false, true])
 // The batch that holds the grant when the marker lands gives it back at its end, and the rest of
 // its slice may still take one more bounded batch (cpuBatch re-admits them on the next tick, with
 // no checkpoint between): so "nothing held" is asserted once the preparation is parked at its
-// checkpoint, not at the instant of the first release, which raced that re-admission on a loaded
-// two-CPU runner.
+// checkpoint, not at the instant of the first release, which can race that re-admission on a
+// loaded runner.
 for (const lease of [false, true])
   test(`a review marker releases a background batch with IndexLease=${lease}`, async () => {
     const directory = join(root, `marker-${lease}`);

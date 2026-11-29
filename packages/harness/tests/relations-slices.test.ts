@@ -31,7 +31,7 @@ import {
  * also checked for the class order: the readers and the sections read the first rows, and a
  * trusted row must never sit behind a name-only one. And every call checks the shared view (one per
  * index object): the caller paths and a second slicing build no view, and give byte for byte what
- * a view built afresh from a copy of the index gives, as each call did before views were shared.
+ * a view built afresh from a copy of the index gives.
  * Every view is sealed when built, so a slice that changed one would throw here.
  */
 const relationSlices = (
@@ -1766,9 +1766,9 @@ test("trusted callers that sort past the cap by path are shown first and counted
   ]);
 });
 
-// Why: Graph's name-only match of a TypeScript receiver call to a method of the caller's own file
-// was right 2 times of 10 by hand, while name-only matches of other shapes along an import were
-// mostly right; the support rule drops exactly that shape, counts it, and keeps every other.
+// Graph's name-only match of a TypeScript receiver call to a method of the caller's own file is
+// usually wrong, while name-only matches of other shapes along an import are mostly right; the
+// support rule drops exactly that shape, counts it, and keeps every other.
 test("a TypeScript name-only match to a method of the caller's own file is dropped and counted; every other shape is kept", async () => {
   const index = await build({
     files: [

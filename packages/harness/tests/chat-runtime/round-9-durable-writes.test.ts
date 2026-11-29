@@ -23,8 +23,8 @@ type Cut = {
   partial?: true;
   outcome: "resume" | "fork" | "new";
 };
-// These are disk/transcript snapshots for the head cuts in durable-writes.md B, rather than a process kill.
-// B17's real Harness submissions are covered in round-12.test.ts; question commits use the CLI test.
+// These are disk and transcript snapshots for the head cuts, rather than a process kill.
+// Real Harness submissions are covered in round-12.test.ts; question commits use the CLI test.
 const cuts: Cut[] = [
   {
     pair: "B6 receipt before first pi assistant",
@@ -302,7 +302,7 @@ const cuts: Cut[] = [
   },
 ];
 
-// Rulings 25(b)/26: these later explicit requests resume only completed heads, otherwise fork or open fresh.
+// These later explicit requests resume only completed heads, otherwise fork or open fresh.
 test("every durable-write crash cut recovers from a completed or pre-input point on a second bridge", async () => {
   for (const cut of cuts) {
     const directory = await mkdtemp(join(tmpdir(), "chat-runtime-r9-table-"));

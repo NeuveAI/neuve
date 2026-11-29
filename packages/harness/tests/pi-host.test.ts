@@ -1,6 +1,6 @@
 import type { FrontInput, FrontResult } from "../src/pi/stages/front-task.ts";
 import {} from "../src/budget.ts";
-// Why: the review host owns a run's lifecycle boundaries over pi's native durability: one review
+// The review host owns a run's lifecycle boundaries over pi's native durability: one review
 // task per run admitted across claims, Understand and independent batches as owned child tasks,
 // Publish after the cut-off with what the stages kept, a stop that aborts, and an agent step that
 // holds on a provider failure, survives `Harness.close` without an abort and resumes its own
@@ -1178,7 +1178,7 @@ test("the attempt's measurements are read from the capture journal the route's o
   expect(byName.get("turn-latency")?.["turns"]).toBe(2);
 });
 
-// Reason: a briefing's calls are bound as Verify, so their route telemetry would count as Verify.
+// A briefing's calls are bound as Verify, so their route telemetry would count as Verify.
 test("a briefing's route calls write the brief stage on their telemetry; its binding and other readings stay verify", async () => {
   const rows: Array<RunLogRecord> = [];
   const runLog: RunLog = {
@@ -1466,7 +1466,7 @@ test("resume recovers a committed cut-off flag with a missing marker", async () 
   expect(markers[0]?.at).toBe(new Date(cutoffAt).toISOString());
 });
 
-// Why: every stopped run must reach Publish, with coverage when it was bound and a gap otherwise.
+// Every stopped run must reach Publish, with coverage when it was bound and a gap otherwise.
 test.each(["manifest", "all"] as const)(
   "missing Precompute facts with %s coverage still reaches Publish",
   async (missingPrecompute) => {
@@ -1499,7 +1499,7 @@ test.each(["manifest", "all"] as const)(
   15_000,
 );
 
-// Why: bulk output and cached native batches must survive collection in change-map order.
+// Bulk output and cached native batches must survive collection in change-map order.
 // A cut-off report writes a control record in production, and that sink can also fail.
 test("cutoff timer failures contain a throwing report sink", async () => {
   const records: RunLogRecord[] = [];

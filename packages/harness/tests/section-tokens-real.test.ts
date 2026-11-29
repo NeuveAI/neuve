@@ -1,10 +1,10 @@
-// Why: the token rules were built and reviewed on records made by hand; this file runs them on
-// Graph's own records, through the real tokens read, and the stored rules through the real store.
-// Real records differ from hand-built ones in ways a stand-in lexer cannot show (a byte-order mark
-// outside every leaf, a line feed inside a block comment, Python's per-module statements, the
-// engine's directive flags), and the stored key must keep a judgement read with tokens apart from
-// one read without, and never keep a retryable one. Each test names the result it pins and why.
-// Engine tests run where `NEUVE_GRAPH_OUTLINE_EXECUTABLE` names an engine that declares tokens.
+// This file runs the token rules on Graph's own records, through the real tokens read, and the
+// stored rules through the real store. Real records differ from hand-built ones in ways a stand-in
+// lexer cannot show (a byte-order mark outside every leaf, a line feed inside a block comment,
+// Python's per-module statements, the engine's directive flags), and the stored key must keep a
+// judgement read with tokens apart from one read without, and never keep a retryable one. Each test
+// names the result it pins and why. Engine tests run where `NEUVE_GRAPH_OUTLINE_EXECUTABLE` names
+// an engine that declares tokens.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -127,7 +127,7 @@ const sourceOf = (executable: string): OutlineSource => {
 const root = mkdtempSync(join(tmpdir(), "section-tokens-real-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-// --- One read of many texts, and the rules on a one-file change -------------------------------
+// One read of many texts, and the rules on a one-file change.
 
 interface Text {
   readonly path: string;
@@ -227,7 +227,7 @@ const layoutHolding = (rules: ReadonlyArray<SectionRuleJudgement>) =>
     )
     .map((judgement) => judgement.rule);
 
-// --- The layout reference, on real tokens ------------------------------------------------------
+// The layout reference, on real tokens.
 
 interface LayoutCase {
   readonly name: string;
@@ -236,7 +236,7 @@ interface LayoutCase {
   readonly head: string;
   readonly changesWithGaps: boolean | null;
 }
-/** The graph lane's reference cases (`census-1-reference/layout-cases.jsonl`), copied here. */
+/** The graph lane's layout reference cases. */
 const LAYOUT_CASES: ReadonlyArray<LayoutCase> = readFileSync(
   join(import.meta.dir, "fixtures/layout-cases.jsonl"),
   "utf8",
@@ -437,7 +437,7 @@ test.skipIf(graph.skip)(
   120_000,
 );
 
-// --- imports-only on real tokens -----------------------------------------------------------------
+// imports-only on real tokens.
 
 /** Relations answering every added import with `answer`, as a slice-less round would. */
 const relationsAnswering = (
@@ -655,7 +655,7 @@ test.skipIf(graph.skip)(
 test.skipIf(graph.skip)(
   "imports-only on real tokens: ordinary TypeScript, Python and Go bindings fit their files, `import x = require(...)` and Python's `import a.b.c` included; a binding Graph cuts from raw text is not evaluated",
   async () => {
-    // Why: the rule now refuses a binding whose names hold whitespace or whose spelled local name
+    // Why: the rule refuses a binding whose names hold whitespace or whose spelled local name
     // is no identifier of its file; the engine's ordinary records must pass that check, or the
     // rule would stop deciding real imports. Python's \`import os . path\` is the engine's known
     // defect: while its binding's local holds a space, the rule must not decide it.
@@ -699,7 +699,7 @@ test("the nearest manifest is told from the tree's paths: the importer's own fol
   expect(nearest("tools/x/main.go", "tools/go.mod")).toBe(true);
 });
 
-// --- The outline read without the option -------------------------------------------------------
+// The outline read without the option.
 
 test.skipIf(graph.skip)(
   "the outline read without the option is as before: its key is the old key and its observation has no tokens",
@@ -775,7 +775,7 @@ test.skipIf(graph.skip || !olderEngine)(
   120_000,
 );
 
-// --- Stored: the key, a retryable read, an engine without tokens, relations ---------------------
+// Stored: the key, a retryable read, an engine without tokens, relations.
 
 const repository = join(root, "repo");
 const git = (...args: Array<string>) => {
@@ -987,8 +987,8 @@ test.skipIf(graph.skip)(
       else process.env.NEUVE_BUDGET_DIRECTORY = previous;
     }
     expect(failed.rulesRetryable).toEqual(["graph-unavailable"]);
-    // Round 9b: what is built from these judgements keys on the key they are stored under, which
-    // names each blob that went without; the stable key holds none of them.
+    // What is built from these judgements keys on the key they are stored under, which names each
+    // blob that went without; the stable key holds none of them.
     expect(failed.rulesRunKey).not.toBe(failed.rulesKey);
     expect(failed.tokensRead?.counts).toMatchObject({
       available: 0,
@@ -1143,7 +1143,7 @@ test.skipIf(relationsGraph.skip)(
           total: 1,
           trusted: 1,
           // The site's line: the call's own (`return home() + gone();`) on an engine that declares
-          // call lines for TypeScript, as this one does; the caller's first line (3) before.
+          // call lines for TypeScript, as this one does; otherwise the caller's first line (3).
           first: { path: "src/use.ts", line: 4 },
         },
       },
@@ -1220,7 +1220,7 @@ test.skipIf(relationsGraph.skip)(
   240_000,
 );
 
-// --- `unsupported` with a stand-in engine ------------------------------------------------------
+// `unsupported` with a stand-in engine.
 
 /**
  * A stand-in engine that declares outlines and no tokens, as the client's tests build one: its

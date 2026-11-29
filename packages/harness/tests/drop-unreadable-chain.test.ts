@@ -1,7 +1,7 @@
 // Why: a drop must always leave its gap, even when the new chain cannot be read. A review dropped
 // mid-Publish asks the new publisher which batches it appended that no packet names; when that
-// chain's stored bytes are damaged, the drop used to fail and write no gap at all, after the job
-// was already dropped and its run folder gone. These reproduce it through `dropActiveJob`: a
+// chain's stored bytes are damaged, the drop must not fail and write no gap at all, after the job
+// was already dropped and its run folder gone. These drive it through `dropActiveJob`: a
 // publication stopped after its batches, its stored plan's bytes then overwritten, and a worker
 // socket that answers `dropping` for a review job left waiting. Binding that socket needs a host
 // that allows it; the Claude sandbox does not, so there the tests are skipped.

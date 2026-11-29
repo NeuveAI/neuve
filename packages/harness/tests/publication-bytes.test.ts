@@ -1,14 +1,12 @@
-// Why (NEU-148, the worker's memory): publishing a 100 MB tree index it had just built took the
-// review worker from 2.9 to 5.3 GB, because `publish` parsed a full copy of the value and then
-// joined the magic and the envelope into one more buffer. The builder's own value is now published
-// as it is when parsing it would give it back exactly, and the file is written in two parts. What
-// must not change: every byte of the file (compared with what `60513de0` wrote: the magic, then
-// the envelope with the schema's parse of the value); a value parsing would change (an extra key, a
-// missing default, another key order, a wrong type) is handled exactly as before; the byte bound
-// refuses at the same count; and readers still parse and reject what does not fit.
+// `publish` writes the builder's own value as it is when parsing it would give it back exactly, so
+// a large tree index is not copied, and it writes the file in two parts. What must not change:
+// every byte of the file (the magic, then the envelope with the schema's parse of the value); a
+// value parsing would change (an extra key, a missing default, another key order, a wrong type) is
+// parsed or refused; the byte bound refuses at the same count; and readers still parse and reject
+// what does not fit.
 //
 // No memory assertion: a heap figure in one test process is not stable enough to fail only on a
-// copy. The evidence for the memory is a re-measurement of plant 201.
+// copy.
 import { afterAll, expect, mock, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
@@ -84,7 +82,7 @@ const HEADER = [
   "previous",
   "host",
 ] as const;
-/** What `60513de0`'s `publish` wrote for this value: the magic, then the envelope of its parse. */
+/** What a `publish` through the parse writes for this value: the magic, then the envelope of its parse. */
 const before = (file: Buffer, schema: z.ZodType, value: unknown) => {
   const stored = deserialize(file.subarray(PUBLICATION_MAGIC.length)) as Record<
     string,
@@ -125,7 +123,7 @@ const withBudget = async <A>(
 const ENGINE = existsSync(outlineExecutable());
 
 test.skipIf(!ENGINE)(
-  "a tree index and an outline read publish the bytes 60513de0 wrote; the index without a parse",
+  "a tree index and an outline read publish the bytes the parse gives; the index without a parse",
   // The build gives one `declared` array to every chunk of a file under a declaration, and, built
   // from stored chunkings, the same decoded chunking to two files of the same text, so their chunks
   // share `headingPath` and `callables`. The published value must still fit exactly and give the
@@ -299,7 +297,7 @@ test.skipIf(!ENGINE)(
           // A publish that met a standing copy of its key writes nothing and returns that copy.
           if (path === undefined) continue;
           // The tree index is published without a parse. An outline's observation has its
-          // provider's keys in another order than the schema's, so it is parsed, as before.
+          // provider's keys in another order than the schema's, so it is parsed.
           const kind = path.includes("/shared-indexes-v4/")
             ? "index"
             : "outline";
@@ -311,7 +309,7 @@ test.skipIf(!ENGINE)(
                 settled(serialize(schema.parse(value))),
               ),
             ).toBe(true);
-          // Either way, every byte is what the parse of it gave before, up to how an integer is held.
+          // Either way, every byte is what its parse gives, up to how an integer is held.
           const file = readFileSync(path),
             earlier = before(file, schema, value);
           expect(
@@ -371,7 +369,7 @@ const publishOne = (
   };
 };
 
-test("a value that parsing would change is parsed, or refused before anything is written, as before", async () => {
+test("a value that parsing would change is parsed, or refused before anything is written", async () => {
   const cases: Array<{
     name: string;
     schema: z.ZodType<{ readonly publication: string }>;
@@ -543,7 +541,7 @@ test("a discriminated union fits exactly only by the option its tag names", () =
   const files = new Map([["a.ts", { lines: 3 }]]);
   expect(fitsExactly(Observed, { kind: "available", files })).toBe(true);
   expect(fitsExactly(Observed, { kind: "unavailable" })).toBe(true);
-  // Another key order, an extra key, a tag no option names, a wrong value: parsed as before.
+  // Another key order, an extra key, a tag no option names, a wrong value: parsed.
   expect(fitsExactly(Observed, { files, kind: "available" })).toBe(false);
   expect(fitsExactly(Observed, { kind: "unavailable", files })).toBe(false);
   expect(fitsExactly(Observed, { kind: "other" })).toBe(false);
@@ -562,11 +560,11 @@ test("a discriminated union fits exactly only by the option its tag names", () =
   ).toBe(true);
 });
 
-// Why (records review of `b9c0deda`): the tree index gives one `declared` array to every chunk of a
-// file and one `headingPath` to every window of a section. `serialize` writes an object reachable
-// from two places once and points back to it, while the parse copies it at each place, so publishing
-// such a value as it is wrote fewer bytes than `60513de0` and the byte bound counted fewer. Such a
-// value must take the parse: the same bytes, and the bound refusing at the same count.
+// The tree index gives one `declared` array to every chunk of a file and one `headingPath` to every
+// window of a section. `serialize` writes an object reachable from two places once and points back
+// to it, while the parse copies it at each place, so publishing such a value as it is would write
+// fewer bytes than the parse and the byte bound would count fewer. Such a value must take the
+// parse: the same bytes, and the bound refusing at the same count.
 const TreePublication = z.strictObject({
   publication: z.uuid(),
   outcome: z.strictObject({
@@ -644,13 +642,13 @@ const sharedIndex = (publication: string) => {
     },
   };
 };
-test("a value reaching one array from two places is parsed: the bytes and the bound of 60513de0", async () => {
+test("a value reaching one array from two places is parsed: the bytes and the bound of the parse", async () => {
   const value = sharedIndex(randomUUID());
   // Valid, and with each place given its own array it fits: only the sharing sends it to the parse.
   expect(TreePublication.safeParse(value).success).toBe(true);
   expect(fitsExactly(TreePublication, TreePublication.parse(value))).toBe(true);
   expect(fitsExactly(TreePublication, value)).toBe(false);
-  // What `60513de0` wrote is the parse's copy, which no longer shares the array, so it is longer.
+  // The parse's copy does not share the array, so it is longer.
   expect(serialize(TreePublication.parse(value)).length).toBeGreaterThan(
     serialize(value).length,
   );
@@ -712,11 +710,11 @@ test("a value reaching one array from two places is parsed: the bytes and the bo
   });
 });
 
-// Why (re-review of the cache round, latent): the parse hands a `z.unknown`, `z.any`, `z.custom` or
-// `z.instanceof` value back as it is, so the walk does not see the objects inside it. One of them
-// also reached from a walked field, which the parse copies, gave fewer bytes than the parse while
-// the fit check said it fits. Such a value must take the parse; a typed array, which holds no object
-// a walked field can reach, keeps the value as it is.
+// The parse hands a `z.unknown`, `z.any`, `z.custom` or `z.instanceof` value back as it is, so the
+// walk does not see the objects inside it. One of them also reached from a walked field, which the
+// parse copies, would give fewer bytes than the parse while the fit check says it fits. Such a
+// value must take the parse; a typed array, which holds no object a walked field can reach, keeps
+// the value as it is.
 test("an object inside a value the parse hands back as it is takes the parse when shared", async () => {
   const O = z.strictObject({ x: z.number() });
   const shared = { x: 1 },
@@ -796,10 +794,10 @@ test("an object inside a value the parse hands back as it is takes the parse whe
   }
 });
 
-// Why (re-review of the cache round's second fix, latent): a map reached through a schema that is
-// parsed rather than walked (a refined, lazy or union map) was compared key by key on identity, so
-// an object key the parse hands back as it is hid an object a walked field also reaches, and the
-// fit check said it fits with fewer bytes than the parse. Such a key must take the parse; a key the
+// A map reached through a schema that is parsed rather than walked (a refined, lazy or union map)
+// is compared key by key on identity, so an object key the parse hands back as it is could hide an
+// object a walked field also reaches, and the fit check would say it fits with fewer bytes than the
+// parse. Such a key must take the parse; a key the
 // parse copies still fits when its copy is equal.
 test("a map key the parse hands back as it is takes the parse when it reaches a shared object", async () => {
   const O = z.strictObject({ x: z.number() });
@@ -856,7 +854,7 @@ test("a map key the parse hands back as it is takes the parse when it reaches a 
   ).toBe(true);
 });
 
-// Why (review verdicts and review, latent): `undefined` under `.optional()` is kept as it is only
+// `undefined` under `.optional()` is kept as it is only
 // when the inner schema takes no part in absence. Over a default or a prefault, zod's parse gives
 // that value; `.exactOptional()` refuses `undefined`. Each must be published exactly as the parse
 // gives it, or refused.
@@ -915,7 +913,7 @@ test("undefined under a defaulted, prefaulted or exact optional behaves exactly 
   });
 });
 
-// Why (records review): a container with a refinement must never be walked as if it had none, or
+// A container with a refinement must never be walked as if it had none, or
 // its refinement would not run and a value zod refuses would be published.
 test("a refined container whose refinement refuses is refused, as by the parse", async () => {
   const withValue = (value: z.ZodType) =>

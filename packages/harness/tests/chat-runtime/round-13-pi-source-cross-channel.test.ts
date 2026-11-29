@@ -1,10 +1,10 @@
-// Regression reason: A recovered pi message must preserve its target gate even across independent task-id stores.
+// Why: a recovered pi message must preserve its target gate even across independent task-id stores.
 import { expect, test } from "bun:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { CapturedStorage } from "./captured-storage.ts";
 import { context, fixture, until } from "./fixture.ts";
 
-// Ruling 28: a re-run `message` tool reaching another chat is automatic and releases nothing.
+// A re-run `message` tool reaching another chat is automatic and releases nothing.
 // The attach-time abort covers only loop-owning sources. A pi-account source keeps pi's
 // behaviour, so its recovered `message` tool runs again and delivers
 // `message:<source channel>:<source task>` to another channel's separate Harness, whose gate

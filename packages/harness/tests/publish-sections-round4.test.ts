@@ -1,7 +1,6 @@
-// Why: the defects the independent review found in round 3. A person's acts are ordered by their
-// full event IDs, never a millisecond; a retraction counts only when it withdrew the person's
-// standing decision; a held refusal is about files, named only while one of them is missing; and
-// the refusal named is the one handed in last.
+// A person's acts are ordered by their full event IDs, never a millisecond; a retraction counts
+// only when it withdrew the person's standing decision; a held refusal is about files, named only
+// while one of them is missing; and the refusal named is the one handed in last.
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -124,7 +123,6 @@ const review = () => {
   return { s, first, configuration, nextCycle, gapKinds };
 };
 
-// R3-3: a decision made in the same millisecond as the retraction before it is the later act.
 test("a decision in the same millisecond as the person's retraction before it carries", async () => {
   const r = review();
   const result = await r.s.run(
@@ -191,8 +189,6 @@ test("a decision in the same millisecond as the person's retraction before it ca
   expect(result.judged.closed).toBe(true);
 }, 20_000);
 
-// R3-2, the reviewer's probe: a retraction of a decision the person had already superseded
-// withdrew nothing; their request for changes still carries.
 test("a retraction of an already superseded approval leaves the request for changes carrying", async () => {
   const r = review();
   const result = await r.s.run(
@@ -227,7 +223,6 @@ test("a retraction of an already superseded approval leaves the request for chan
     ).toEqual([[anaId, "request-changes"]]);
 }, 20_000);
 
-// R3-2: a retraction of the person's standing decision is their last act: nothing carries.
 test("a retraction of the standing request for changes carries nothing", async () => {
   const r = review();
   const result = await r.s.run(
@@ -275,7 +270,7 @@ const generatorNow = () => {
 /** `minutes` ahead of the ID generator's clock, as a publisher's plan clock can be. */
 const ahead = (minutes: number) => atTime(generatorNow() + minutes * 60_000);
 
-// Why: the publisher mints a carried decision on its own clock, which can run ahead of the clock a
+// The publisher mints a carried decision on its own clock, which can run ahead of the clock a
 // person's command runs on, so their retraction of it can sort before it by ID. The retraction
 // still withdrew it: nothing of theirs carries to the next configuration and the human-required
 // unit is open; a fresh decision they record after the retraction stands and carries.
@@ -409,9 +404,7 @@ const approvedThenA = (r: ReturnType<typeof review>, ahead: boolean) =>
     return { approval, onA, carried: onA.carriedDecisions[0]! };
   });
 
-// Why (the reviewer's X): a person's acts are ordered by when they entered the store. An approval
-// minted on a clock ahead, carried onto A and withdrawn there by a retraction that sorts before it
-// by ID, is withdrawn: nothing carries to B and the human-required unit stays open.
+// A person's acts are ordered by when they entered the store.
 test("an approval minted on a clock ahead, withdrawn on the configuration it was carried to, does not carry again", async () => {
   const run = (ahead: boolean) => {
     const r = review();
@@ -452,8 +445,8 @@ test("an approval minted on a clock ahead, withdrawn on the configuration it was
   });
 }, 30_000);
 
-// Why (the reviewer's X3): the person's request for changes on A, replacing the approval carried
-// there, is their later act whatever the approval's ID says: the request carries to B.
+// The person's request for changes on A, replacing the approval carried there, is their later act
+// whatever the approval's ID says.
 test("a request for changes replacing a carried approval minted on a clock ahead is what carries", async () => {
   const run = (ahead: boolean) => {
     const r = review();
@@ -490,9 +483,8 @@ test("a request for changes replacing a carried approval minted on a clock ahead
   ]);
 }, 30_000);
 
-// Why (the mirror): a retraction minted on a clock ahead, then a fresh approval by command on the
-// real clock. The approval entered the store after the retraction, so it is the person's last act
-// and carries to B.
+// The approval entered the store after the retraction, so it is the person's last act and carries
+// to B.
 test("a fresh approval after a retraction minted on a clock ahead carries", async () => {
   const r = review();
   const result = await r.s.run(
@@ -547,8 +539,7 @@ const carriedOf = (unit: PublishedPackets.ReadUnit) =>
 const closed = (unit: PublishedPackets.ReadUnit) =>
   Effect.map(Dispositions.judge(unit.unitId), (judged) => judged.closed);
 
-// Why (B4c, the reviewer's note 8): the copy on A withdrawn after B carried the approval on.
-// B's copy is the same decision, so C does not carry it.
+// B's copy is the same decision as the one withdrawn on A, so C does not carry it.
 test("an approval withdrawn on A after B carried it is not carried by C", async () => {
   const r = review();
   const result = await r.s.run(
@@ -654,8 +645,8 @@ const cById = (): SettledBatch => {
   };
 };
 
-// R3-1, probe p8: a refused batch published under another key stops being named once its files
-// are in the packet, and a complete packet names no refusal.
+// A refused batch published under another key stops being named once its files are in the packet,
+// and a complete packet names no refusal.
 test("a refused batch published with an extra file is not named by the complete packet", async () => {
   const store = scratch();
   const { a, b, c } = threeBatches();
@@ -684,7 +675,6 @@ test("a refused batch published with an extra file is not named by the complete 
   expect(result.named).toEqual([]);
 }, 20_000);
 
-// Note: the refusal named is the one handed in last: X, then Y, then X names X.
 test("refused by X, then Y, then X: the packet names X, and a repeat appends nothing", async () => {
   const store = scratch();
   const { a, b } = threeBatches();
@@ -715,8 +705,8 @@ test("refused by X, then Y, then X: the packet names X, and a repeat appends not
   expect(result.named[0]).toContain("review lane");
 }, 20_000);
 
-// Note: a packet naming the last of a series, stopped after its plan and replayed, writes the
-// same manifest, even with another refusal handed in between.
+// A packet naming the last of a series, stopped after its plan and replayed, writes the same
+// manifest, even with another refusal handed in between.
 test("a packet naming the last held refusal replays to the same manifest", async () => {
   const T = Date.UTC(2026, 10, 12, 18, 0, 0);
   const cycleId = mintUlid();

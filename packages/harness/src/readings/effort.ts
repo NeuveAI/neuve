@@ -9,7 +9,7 @@ import { removesDeclaration } from "./code-facts.ts";
 import type { PlanSection, ReadingPlan } from "./plan.ts";
 
 /**
- * The effort each reading step runs at (NEU-148), decided by code when the plan's reading tasks are
+ * The effort each reading step runs at, decided by code when the plan's reading tasks are
  * listed, from the plan alone, never from a model's answer. Each reading task carries it in its
  * input and each of its steps in its parameters, and the step sets it on its spec (`AgentSpec`'s
  * `effort`), so its key and its requests follow it, and a resumed or re-read step asks for the same.
@@ -41,9 +41,8 @@ export const CLAIM_EFFORT: ReadingEffort = "high";
 
 /**
  * The most effort Assess and a Lane review run at when nothing names theirs, without effort by risk.
- * From the planted cases scored at three settings (`coordination/neu-148/reports/readers-1.md`,
- * "High against high"): medium is no further from high, plant by plant, than high is from itself,
- * at about half the reading tokens. One line to change.
+ * On planted cases scored at three settings, medium is no further from high, case by case, than
+ * high is from itself, at about half the reading tokens.
  */
 export const READING_EFFORT: RouteEffort = "medium";
 

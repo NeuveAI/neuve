@@ -1,6 +1,6 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
 import { References } from "effect";
-// Why: the queue must discover work without hooks, and immutable file facts must survive
+// The queue must discover work without hooks, and immutable file facts must survive
 // cycles, changed heads and older stores. Real Git and SQLite expose missed reuse and key drift.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -330,7 +330,7 @@ test("the worker discovers valid preparation jobs from a review range with baseR
   );
 });
 
-// Why: an abort must leave completed file and lead computations reusable, without
+// An abort must leave completed file and lead computations reusable, without
 // binding a partial answer as the immutable full leads of the range.
 test("an interrupted lead round retains completed facts without caching partial leads", async () => {
   const controller = new AbortController();
@@ -391,7 +391,7 @@ test("an interrupted lead round retains completed facts without caching partial 
   expect(result.files).toEqual([{ n: 2 }]);
 }, 60_000);
 
-// Why: a lead round may contain thousands of hunks. Controlled waits expose the
+// A lead round may contain thousands of hunks. Controlled waits expose the
 // number of active searches, including whether cancellation leaves the pool running.
 test("Graph lead searches use a bounded pool and stop that pool on abort", async () => {
   let active = 0;
@@ -525,7 +525,7 @@ test("Graph lead searches use a bounded pool and stop that pool on abort", async
   // Measured 1.695-3.995 s at load 5-18; 10x slowest, at least 30 s, rounded up to 5 s.
 }, 40_000);
 
-// Why: preparation and a review share computations in the worker. Cancelling the
+// Preparation and a review share computations in the worker. Cancelling the
 // preparation must not fail a still-running review that joined its attempt.
 test("a review retains shared code facts after the preparation subscriber is cancelled", async () => {
   const result = await Effect.runPromise(
@@ -597,7 +597,7 @@ test("a review retains shared code facts after the preparation subscriber is can
   expect(result.status).toBe("shared");
 }, 60_000);
 
-// Why: a rewritten branch may expose arbitrarily many historical commits. Admission
+// A rewritten branch may expose arbitrarily many historical commits. Admission
 // must bound historical work while still preparing the exact review range.
 test("a history above 58 commits queues only the range facts", async () => {
   const commands = Array.from(
@@ -802,7 +802,7 @@ test("a failed keyword fallback stops Graph and leaves no CPU grant held", async
   expect((await budget.observe()).held).toBe(0);
 });
 
-// Why: on a one-thread machine keyword fallback must finish before Graph occupies that thread.
+// On a one-thread machine keyword fallback must finish before Graph occupies that thread.
 test("one-thread Graph leads prepare fallback before starting Graph CPU work", async () => {
   const budget = new Scheduler(1, 1, 4);
   const release = Promise.withResolvers<void>();

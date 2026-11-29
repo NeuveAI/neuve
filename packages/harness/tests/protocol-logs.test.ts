@@ -1,4 +1,4 @@
-// Why: a lane reads a Codex chat's protocol log from its channel's folder, so the file must be
+// A lane reads a Codex chat's protocol log from its channel's folder, so the file must be
 // where the name says, readable by its owner only, and keep each session's lines apart when
 // chats run at once. A write that fails must be reported, once, and never break the session.
 import { expect, test } from "bun:test";

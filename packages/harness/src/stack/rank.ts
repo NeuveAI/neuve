@@ -3,7 +3,7 @@ import type { EcosystemCapability, Pin } from "./capability.ts";
 import { STACK_LIMITS } from "./settings.ts";
 
 /**
- * Ranking by use (proposal SC3): one bounded `git grep -F` over a revision's tree for the quoted
+ * Ranking by use: one bounded `git grep -F` over a revision's tree for the quoted
  * reference forms each capability states for its entries, with 2 threads, at nice 10 and with its
  * output capped; it starts behind the heavy-work gate because the whole fetch job does. Each entry's
  * rank is the number of tracked files that reference it. Manifests and lockfiles are left out, since

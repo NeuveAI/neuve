@@ -1,8 +1,8 @@
-// Why (NEU-148, the probe): a section reading runs inside a real review as a durable task beside the
-// finders. It must never fail the review, never judge a section it could not read, never read a
-// section a third time, and check each distinct defect claim once. These drive the production
-// reading task and agent step on a real pi Harness over memory storage, with pi-ai's faux provider
-// as the model (no network) and a real Records store for the stored answers.
+// A section reading runs inside a real review as a durable task. It must never fail the review,
+// never judge a section it could not read, never read a section a third time, and check each
+// distinct defect claim once. These drive the production reading task and agent step on a real pi
+// Harness over memory storage, with pi-ai's faux provider as the model (no network) and a real
+// Records store for the stored answers.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -840,7 +840,7 @@ const resultOf = (outcome: { status: string; result?: unknown }) => {
   return outcome.result as ReadingTaskResult;
 };
 
-// Reason: failed twice means not judged, never a third call and never a judgement.
+// Failed twice means not judged, never a third call and never a judgement.
 test("a reading answered whole needs no re-read; one that leaves two sections reads them once more, and a section left again is failed", async () => {
   // Every section answered: no re-read.
   const whole = await (await world("whole", {})).read("assess");
@@ -878,7 +878,7 @@ test("a reading answered whole needs no re-read; one that leaves two sections re
   ]);
 }, 60_000);
 
-// Reason: one failed reading must never fail the review, nor read as a review that ran out of time.
+// One failed reading must never fail the review, nor read as a review that ran out of time.
 test("a reading whose steps fail or fault still ends completed, with every section failed and no cut-short record; one the cut-off stops records that", async () => {
   for (const fail of ["failed", "faulted"] as const) {
     const run = await world(`broken-${fail}`, { fail });
@@ -931,7 +931,7 @@ test("a reading whose steps fail or fault still ends completed, with every secti
   expect(late.sent).toHaveLength(0);
 }, 60_000);
 
-// Reason: the first real probe run lacked this. A reading step whose model call the provider could
+// A reading step whose model call the provider could
 // not answer ends failed through its spec's option (`unanswered: "fail"`): its sections are not
 // judged (`failed`), its row's failure label is the route failure's kind, and the review is not
 // held. A step stopped by the account itself (`isAccountFailure`) still holds: the reading waits,
@@ -980,7 +980,7 @@ test("a reading step the provider could not answer ends failed with its route fa
   }
 }, 120_000);
 
-// Reason: one check per distinct claim, and an unchecked claim is never a confirmed one.
+// One check per distinct claim, and an unchecked claim is never a confirmed one.
 test("identical defect claims make one check, a replayed claims phase starts none twice, and keep, drop and a backstop are confirmed, refuted and unconfirmed", async () => {
   const run = await world("claims", {
     defects: [
@@ -1052,7 +1052,7 @@ test("identical defect claims make one check, a replayed claims phase starts non
   expect(claimVerdict(undefined)).toBe("unconfirmed");
 }, 90_000);
 
-// Reason: a claim whose check the cut-off kept from running was not reached; it is never
+// A claim whose check the cut-off kept from running was not reached; it is never
 // "unconfirmed", and no check is started for it once the cut-off has passed.
 test("past the cut-off the claims phase starts no check and records each claim as not reached", async () => {
   const run = await world("claims-late", {
@@ -1109,7 +1109,7 @@ test("past the cut-off the claims phase starts no check and records each claim a
   ]);
 }, 60_000);
 
-// Reason: the probe must say why readings failed without any provider text. A failed step's outcome
+// The probe must say why readings failed without any provider text. A failed step's outcome
 // gives its route failure's kind, else its tag, as a label; anything that is not a short word of
 // letters and underscores is unknown, and the message never comes through.
 test("a failed step's label is its failure kind or its tag, a label that is not a short word is unknown, and the message never comes through", () => {
@@ -1145,7 +1145,7 @@ test("a failed step's label is its failure kind or its tag, a label that is not 
   ).toBe("unknown");
 });
 
-// Reason (round 2f, second amendment): a size slip must not cost a turn or a group, and the probe
+// A size slip must not cost a turn or a group, and the probe
 // must be able to say why an answer was sent back. A factor over its text bound, or more
 // requirements than the cap, is accepted on the first call, stored (clipped, or whole) and counted;
 // it never costs a second model call.
@@ -1166,7 +1166,7 @@ test("an over-long factor or an over-cap requirement list is accepted on the fir
       storedOutput(at.ctx, result.steps[0]!, AssessStored),
     );
     if (assess === "long-factor") {
-      // Clipped to the factor's bound (80 characters since round 2h); one long word has no word
+      // Clipped to the factor's bound (80 characters); one long word has no word
       // boundary to cut at, so it is cut at the bound, ending with the ellipsis.
       expect(stored.answer.factors[0]!.t).toBe(`${"x".repeat(79)}\u2026`);
       expect(stored.problems.first).toEqual({ "clipped-text": 1 });
@@ -1178,7 +1178,7 @@ test("an over-long factor or an over-cap requirement list is accepted on the fir
   }
 }, 60_000);
 
-// Reason (round 2f, second amendment D1): a submission zod refuses is sent back without reaching
+// A submission zod refuses is sent back without reaching
 // the step's checks, so the stored counts must still say the first answer was not the schema.
 // The composition reads it from what the step recorded for each answer (`AgentResult.submissions`).
 test("a first answer not of the schema, then a good one, stores not-the-schema under first", async () => {
@@ -1200,7 +1200,7 @@ const paramsOf = (step: { readonly input: unknown }) =>
     map?: string;
   };
 
-// Reason: a reading must not fail the review, nor run without the Frame, because Map was late. A
+// A reading must not fail the review, nor run without the Frame, because Map was late. A
 // Lane review created before the Frame and the Map waits on the front task, then reads with the keys
 // its result holds; when that task ends without them, or the cut-off comes first, it is not reached.
 test("a Lane review given the front task waits on it and reads with its keys; with a null key, a failed or stopped front task, or the cut-off first, it ends not reached", async () => {
@@ -1283,7 +1283,7 @@ test("a Lane review given the front task waits on it and reads with its keys; wi
   expect(late.sent).toHaveLength(0);
 }, 90_000);
 
-// Reason: that is the point of the round. An Assess task reads from the plan alone, so it starts
+// An Assess task reads from the plan alone, so it starts
 // at once, with no Frame or Map in the store, while the front task still runs; it only stops by
 // itself, before a model step, when it can see the front task ended with no Frame or Map.
 test("an Assess task given the front task reads at once with no Frame or Map in the store, and stops before a step once the front task ended without them", async () => {
@@ -1363,7 +1363,7 @@ test("an Assess task given the front task reads at once with no Frame or Map in 
   ]);
 }, 90_000);
 
-// Reason: the binding refuses a second bind of a conversation at another effort, so a resumed step
+// The binding refuses a second bind of a conversation at another effort, so a resumed step
 // or a re-read that asked for another effort than its read would fail the reading. And a reading's
 // own `task.inputs` row is where the Frame and Map it read are named, in either input form.
 test("a reading's read, re-read and claim checks bind at the efforts its input carries, each step prepared again from its stored input binds at the same, and a Lane review's own row names its Frame and Map", async () => {
@@ -1486,7 +1486,7 @@ test("a reading's read, re-read and claim checks bind at the efforts its input c
     `lane-review.${review.group.id}:low:low`,
     `${check}:high:high`,
   ]);
-  // Given its Frame and Map in its input (today's form), its own row names them.
+  // Given its Frame and Map in its input, its own row names them.
   expect(
     review.rows.find(
       (row) => row.type === "task.inputs" && row["taskId"] === reviewed.id,
@@ -1500,7 +1500,7 @@ test("a reading's read, re-read and claim checks bind at the efforts its input c
   });
 
   // At the route's effort with no claim effort (effort by risk off, no step-effort setting): every
-  // step binds at the route's, and every binding is stored as before, with no effort of its own.
+  // step binds at the route's, and every binding is stored with no effort of its own.
   const plain = await world("effort-plain", {
     defects: [{ s: 1, t: "KEEP-CLAIM: count misses the last item" }],
   });
@@ -1606,7 +1606,6 @@ const wireAnswer = (
 
 const WIRE_KEY = "NEUVE_TEST_READINGS_WIRE_KEY";
 
-// Reason (the scheduler lane's review of its mechanism): two links held only by reading the code.
 // This drives the real reading task and the real agent step, through the real `readingBinds`
 // wrapper and the routes' binding owner, with the attempt's own provider factory against a local
 // endpoint: the spec's effort, the bind, the stored binding, each request body and each

@@ -68,18 +68,18 @@ import {
 } from "./relations-index.ts";
 
 /**
- * The `commit.prepare` handler (10.20, 10.75, PC13, PC15): code-only work as each commit lands, in
- * the worker's background slot, so a review starts from stored facts. No model work (PC16).
+ * The `commit.prepare` handler: code-only work as each commit lands, in
+ * the worker's background slot, so a review starts from stored facts. No model work.
  *
  * 1. The commit's hunks against its first parent, with enclosing symbols, Q1 queries and change
  *    facts, as one computation keyed by the two trees; the chunks of every changed blob are
  *    computed on the way, keyed by blob (the search index's per-blob cache).
  * 2. Each hunk's top leads against the parent tree, keyed by its file's two blobs and query
  *    (`leads.ts`), which is what a later review reuses: from the retriever the user's settings name
- *    for leads, as a review's request resolves it (10.108), when it is BM25 or Graph. Graph's lead
+ *    for leads, as a review's request resolves it, when it is BM25 or Graph. Graph's lead
  *    searches are the slow part of a review's preparation, so they are moved here, off the review's
  *    waiting path; within a time budget, so the job ends inside its deadline and leaves the rest to
- *    the review. E0 and frozen leads stay at the review: E0 is model work (PC16) and keyed on the
+ *    the review. E0 and frozen leads stay at the review: E0 is model work and keyed on the
  *    base's vectors, a frozen candidate's on the range. Reviews subscribe to keys this child
  *    holds. This child is inside one background CPU grant, so it skips any key another caller
  *    holds and leaves the work to that caller.
@@ -91,7 +91,7 @@ import {
  * rebase that share trees, blobs or hunks compute each once, and the queue takes the newest head
  * first (`JOB_POLICIES`). Commits that only differ in their message reuse everything.
  *
- * Nice 10 (10.20, 6.10): both steps run in a child process of the worker, `neuve worker
+ * Nice 10: both steps run in a child process of the worker, `neuve worker
  * prepare-commit`, started at nice 19 (`cpuChildSettings`); the child refuses to work below nice 10
  * (`requirePreparationPriority`). Only its CPU priority is lowered, so the chunking, parsing and BM25
  * build yield the CPU to the worker's review slot and to the user, not only the git subprocesses.
@@ -588,7 +588,7 @@ export const prepareCommit = (
     const wanted = queried.slice(0, MAX_LEAD_HUNKS);
     let leads = { computed: 0, reused: 0, failed: 0, deferred: 0 };
     let index: { chunks: number; cached: boolean; buildMs: number } | undefined;
-    // Commit time is code work only (10.75): BM25's and Graph's leads.
+    // Commit time is code work only: BM25's and Graph's leads.
     if (
       parent !== undefined &&
       wanted.length > 0 &&
@@ -1039,14 +1039,14 @@ export const commitPrepareHandler =
           message: `job ${job.seq} has no commit.recorded@1 event`,
           retryable: false,
         });
-      // A commit that changes a declared lockfile refreshes its stack sources (11.15); never fails.
+      // A commit that changes a declared lockfile refreshes its stack sources; never fails.
       yield* refreshOnCommit(options.repository, event.payload);
       // The gate is passed before the child starts, holding nothing (see the module comment).
       yield* runPreparationChild(
         options,
         prepareCommitArgs(options.repository, event.payload),
       );
-      // The commit's hybrid leads run as their own job (10.118), only while the settings turn
+      // The commit's hybrid leads run as their own job, only while the settings turn
       // hybrid preparation on; enqueueing never fails the preparation.
       yield* enqueueHybrid(event.payload);
     });

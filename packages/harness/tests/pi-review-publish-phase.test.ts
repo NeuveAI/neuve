@@ -1,10 +1,9 @@
-// Why (NEU-148, WP8, the publish phase): with the readings on, a review publishes each batch as soon
-// as it is settled, through records' `publishSettled`, by one waiter task per batch chained in batch
-// order (the scheduler lane's shape, `design/publish-waiter-0016.md`, amended), and ends with one
-// `ending: true` call after every waiter ended; a batch not reached by the cut-off is never
-// published partially, and the run asks once for its follow-on run. These tests drive the real
-// review task, plan task and waiter task on a real pi Harness with scripted readings and checks.
-// Every publication uses the real `publishSettled` and Records store.
+// With the readings on, a review publishes each batch as soon as it is settled, through records'
+// `publishSettled`, by one waiter task per batch chained in batch order, and ends with one `ending:
+// true` call after every waiter ended; a batch not reached by the cut-off is never published
+// partially, and the run asks once for its follow-on run. These tests drive the real review task,
+// plan task and waiter task on a real pi Harness with scripted readings and checks. Every
+// publication uses the real `publishSettled` and Records store.
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
@@ -886,11 +885,7 @@ const gapKinds = async (store: Store, packet: Packet) => {
     : [];
 };
 
-// Reason: with the readings off, or on without the builder (the probe's shape), the review commits,
-// creates and publishes exactly as before the publish phase existed: the old packet (`publish`),
-// no waiter, no `publishSettled` call, whether or not the publish phase's port is given.
-
-// Reason: the per-batch rule. Readings that end out of order still publish in batch order, one
+// Readings that end out of order still publish in batch order, one
 // serial call at a time, each packet superseding the last; the one ending call comes after every
 // waiter and is the only complete packet; the old packet is never published.
 test("three batches settled out of order publish in batch order, one call at a time, ending complete", async () => {
@@ -1025,7 +1020,7 @@ test("the next waiter publishes an earlier batch whose settlement first failed",
   expect(await batchesOf(store, first)).toEqual(["Retry policy", "Guards"]);
 });
 
-// Reason: the cut-off of the scheduler's amended shape. The review commits to Publish once its
+// The review commits to Publish once its
 // readings ended and then waits for every waiter: a waiter that wakes after that publishes
 // nothing (`late`), the calls never overlap, and the ending call publishes the rest in one packet.
 test("waiters that wake after the review is at Publish end late; the ending call publishes their batches", async () => {
@@ -1045,7 +1040,7 @@ test("waiters that wake after the review is at Publish end late; the ending call
   expect(packets[1]!.payload.complete).toBe(true);
 });
 
-// Reason: the gate ("a replay publishes identical packets") and record 0016. The same review run
+// A replay publishes identical packets: the same review run
 // again over the same Records writes nothing new; one stopped between two publications and resumed
 // writes exactly the packets and keyed IDs of an uninterrupted run.
 test("a replayed review and one resumed after a crash write identical packets and no duplicate", async () => {
@@ -1108,7 +1103,7 @@ test("a replayed review and one resumed after a crash write identical packets an
   expect(await observedIn(crashedStore)).toEqual(once);
 });
 
-// Reason: a stopped review publishes nothing more: a stop while a waiter's call is about to start
+// A stopped review publishes nothing more: a stop while a waiter's call is about to start
 // ends the review aborted, its waiters stopped, and no ending call is made.
 test("a review stopped while a waiter publishes makes no ending call", async () => {
   const store = scratch({ cycleId: CYCLE });
@@ -1125,7 +1120,7 @@ test("a review stopped while a waiter publishes makes no ending call", async () 
   );
 });
 
-// Reason: WP8's hazards and 14.6. A review whose time ends with one batch not reached publishes the
+// A review whose time ends with one batch not reached publishes the
 // settled batches, never the partial one, ends with `ending: true`, and asks for exactly one
 // follow-on run; none on a quota refusal; and with no follow-on left (past the cap, or an ask that
 // fails), the last run settles what was not reached (human-required, by the builder) and publishes it.
@@ -1218,7 +1213,7 @@ test("at the cut-off the settled batches publish, the partial one never does, an
   });
 });
 
-// Reason: WP8's hazards. A unit of a batch not yet published has no disposition and is counted only
+// A unit of a batch not yet published has no disposition and is counted only
 // as pending, never among the units waiting on a person; and a batch's own gap is not repeated in
 // later packets, while each packet names each run gap once.
 test("a pending unit is never counted as waiting on a person, and gaps are not repeated", async () => {
@@ -1282,7 +1277,7 @@ const batchIdsOf = async (store: Store, packet: Packet) => {
     : [];
 };
 /**
- * 14.6's zero reversals along a chain: each packet supersedes the one before it and holds its
+ * Zero reversals along a chain: each packet supersedes the one before it and holds its
  * batches, the same recorded events in the same order, as a prefix.
  */
 const expectNoReversal = async (store: Store) => {
@@ -1301,7 +1296,7 @@ const expectNoReversal = async (store: Store) => {
 const FOLLOW_ON_RUN = "01KA0000000000000000000002";
 const NEXT_RUN = "01KA0000000000000000000003";
 
-// Reason: a person never sees a range that cannot be reviewed. A review whose cut-off comes before
+// A person never sees a range that cannot be reviewed. A review whose cut-off comes before
 // any batch is decided ends properly: its stages carry the cut-off (its receipt says `timed-out`, so
 // the next request starts the next generation rather than joining a completed review), one packet
 // says nothing is decided and why, and one follow-on is asked. The next generation, given time,
@@ -1349,7 +1344,7 @@ test("a review cut off with nothing settled ends timed-out with a gap, and the n
   ]);
 });
 
-// Reason: 14.6. With some batches settled by the cut-off, they are published and the rest stay
+// With some batches settled by the cut-off, they are published and the rest stay
 // pending under a gap that says so; the follow-on publishes the rest, never writing a published
 // batch again, and its last packet is complete: zero reversals along the chain.
 test("a review cut off with some batches settled publishes them, and the follow-on completes with no reversal", async () => {
@@ -1395,13 +1390,13 @@ test("a review cut off with some batches settled publishes them, and the follow-
   ]);
 });
 
-// Reason: the defect (plant 108). A follow-on whose clock is already past its cut-off reaches
+// A follow-on whose clock is already past its cut-off reaches
 // Publish with no batches by Front (no Frame or Map). It never fails, so it never fails every
 // attempt with no receipt: it ends with a cut-off stage (its receipt says `timed-out`), one ending
 // call that adds no batch and says why with the chain's pending counts unchanged, and, only once
 // that call is stored, one ask for the next follow-on (a fresh run with its own clock). That next
-// run, given time, completes. One whose readings' plan was cut off goes on per batch instead
-// (round 18): its batches are not reached, and it asks for the next follow-on the same way.
+// run, given time, completes. One whose readings' plan was cut off goes on per batch instead:
+// its batches are not reached, and it asks for the next follow-on the same way.
 test("a follow-on past its cut-off with no batches ends with a gap, never a retryable failure", async () => {
   for (const frontFallback of [false, true]) {
     const store = scratch({ cycleId: CYCLE });
@@ -1487,11 +1482,11 @@ test("a follow-on past its cut-off with no batches ends with a gap, never a retr
   }
 });
 
-// Reason: records' one ending call per run and the B1 order (the ask only after the stored ending
-// call). For a follow-on with no batches, a failed read of the chain's totals or a failed ending
-// call is a real error, not a lack of time: the run fails, to be retried, with no `ended` commit,
-// no ask and no packet. The retried attempt (a new review task, as the host admits after a failed
-// one) makes the ending call and only then asks.
+// Records takes one ending call per run, and the ask comes only after the stored ending call. For a
+// follow-on with no batches, a failed read of the chain's totals or a failed ending call is a real
+// error, not a lack of time: the run fails, to be retried, with no `ended` commit, no ask and no
+// packet. The retried attempt (a new review task, as the host admits after a failed one) makes the
+// ending call and only then asks.
 test("a follow-on's failed ending call fails the run; the retry makes the call and then asks", async () => {
   for (const failing of ["endingFails", "chainTotalsFails"] as const) {
     const store = scratch({ cycleId: CYCLE });
@@ -1537,7 +1532,7 @@ test("a follow-on's failed ending call fails the run; the retry makes the call a
   }
 });
 
-// Reason: the timeline lane's note. The read of whether a follow-on is left is caught as the ask
+// The read of whether a follow-on is left is caught as the ask
 // is: when it fails, none is left (a logged outcome), and Publish still makes its ending call, as
 // the last run the review is allowed.
 test("a failed read of the follow-on cap counts as a successor that may exist: the ending call is made and the ask decides", async () => {
@@ -1564,10 +1559,10 @@ test("a failed read of the follow-on cap counts as a successor that may exist: t
   expect(last.payload.counts.pending).toEqual({ batches: 1, sections: 1 });
 });
 
-// Reason (round 18, replacing ruling 5b's old-packet fallback for a plan that failed): with the
-// readings on and the plan dropped, a review never quietly publishes the old packet. A first run and
-// a follow-on alike publish per batch from the batches the readers give for the dropped plan (no
-// reading waits, every section the person's), and the run's gap says the plan failed.
+// With the readings on and the plan dropped, a review never quietly publishes the old packet. A
+// first run and a follow-on alike publish per batch from the batches the readers give for the
+// dropped plan (no reading waits, every section the person's), and the run's gap says the plan
+// failed.
 test("a dropped plan: a first run and a follow-on each publish per batch, never the old packet, with the gap that says the plan failed", async () => {
   for (const generation of [0, 1]) {
     const store = scratch({ cycleId: CYCLE });
@@ -1592,9 +1587,9 @@ test("a dropped plan: a first run and a follow-on each publish per batch, never 
   }
 });
 
-// Reason: records' B2 by every path. A follow-on run whose Front ends with no Frame or Map goes
+// A follow-on run whose Front ends with no Frame or Map goes
 // straight to Publish: it never publishes the old packet over the per-batch chain, and never fails;
-// a first run in the same state publishes the old packet as before.
+// a first run in the same state publishes the old packet.
 test("a follow-on run whose Front has no Frame or Map ends cut short instead of publishing the old packet", async () => {
   const first = done(
     await runReview(scratch({ cycleId: CYCLE }), {
@@ -1656,7 +1651,7 @@ const expectNoSectionReversal = async (store: Store) => {
   return packets;
 };
 
-// Reason (14.6, round 14's chain under one run key): a follow-on reuses what is decided. Run 1
+// A follow-on reuses what is decided. Run 1
 // decides batch A and leaves B and C not reached; the follow-on
 // of the same run key, leaves A's batch key, its recorded batch, its unit IDs, lanes and verdicts
 // byte-equal, and decides only B and C, all through the real `publishSettled` on a real store.

@@ -10,10 +10,10 @@ import { readCaptureJournal } from "./capture/journal.ts";
 import type { JournalLine } from "./capture/types.ts";
 
 /**
- * The attempt's wire measurements (proposal §2.5), read from the run's capture journal: each agent
+ * The attempt's wire measurements, read from the run's capture journal: each agent
  * call's request as the provider actually sent it, its status and how it ended, on either route.
- * They keep the names and fields the route's wire log gave them, so earlier runs and these compare.
- * Calls without an agent (Precompute's and Understand's code steps make none) are not turns.
+ * They keep the names and fields of the route's wire log, so stored runs compare with these.
+ * Calls without an agent (code steps such as Precompute's) are not turns.
  */
 
 const record = (value: unknown): Record<string, unknown> | undefined =>

@@ -21,15 +21,15 @@ import type { StageServices } from "./services.ts";
 
 /**
  * The range's leads, and the head tree's index, as work the review starts and no review step waits
- * for (NEU-148). Its owner is the review task: it creates this task in the commit that creates the
+ * for. Its owner is the review task: it creates this task in the commit that creates the
  * front task, once Precompute stored the range manifest, and never waits for it or reads its outcome.
  *
  * - **Keys.** The leads are the `harness.range-leads` computation, keyed by the range manifest, the
  *   leads retriever and the index recipe (`rangeLeadsSpec`). The head index is `treeIndex`'s one run
- *   per tree and recipe (record 0016): this task is a subscriber like any other caller, so a
- *   finder's `uses` that comes first or later joins the same run, never a second one. The base index
+ *   per tree and recipe: this task is a subscriber like any other caller, so a
+ *   `uses` lookup that comes first or later joins the same run, never a second one. The base index
  *   is built only when lead search needs it (a hunk whose leads are not stored), inside the leads.
- * - **The head index first, the leads after it.** Finders wait for the head index (their `uses` and
+ * - **The head index first, the leads after it.** Lookups wait for the head index (`uses` and
  *   `defs` join its build) and nothing waits for the leads, so the head index is built alone and the
  *   leads, with the base index they build, start only once it has ended, ready or failed. Two trees
  *   built at once share most blobs' chunks, and whichever build claims a blob first computes it at
@@ -45,7 +45,7 @@ import type { StageServices } from "./services.ts";
  * - **The cut-off.** At the review's cut-off the task stops its own work and completes as `cutoff`;
  *   the host's backstop would abort it a grace later otherwise.
  * - **The worker process exits.** The task is durable: the next attempt of the review resumes it and
- *   finds what was stored. A claim held by the dead process ended with its connection (0016).
+ *   finds what was stored. A claim held by the dead process ended with its connection.
  * - **A failure** (the index, the retriever, the store) never fails or delays the review and is not
  *   on the reader's surface: the task completes with `failed`. Each end is written to the run log
  *   with its key (`range.leads`, `index.prefetch`), never with source text.
@@ -98,13 +98,13 @@ export const leadsKey = (ctx: RunContext["Service"], manifest: string) =>
 
 /**
  * Prefetches the head tree's index, then computes the range's leads. The prefetch runs first and
- * alone, at the rank the review's own tools build at (the stage runner's), so a finder's `uses` or
- * `defs` that joins it waits at the rank it would have built at itself, and no other tree's build
+ * alone, at the rank the review's own tools build at (the stage runner's), so a `uses` or `defs`
+ * lookup that joins it waits at the rank it would have built at itself, and no other tree's build
  * started here competes with it or claims its blobs' chunks at a lower rank. The leads start only
  * when the prefetch has ended, ready or failed, and run behind the review; their base index then
  * reuses the chunks the head build stored. The order changes when work runs, never what it
  * computes, so the leads' key and stored output are the same. A failed prefetch is written and
- * dropped: `uses` then answers `index-unavailable` as before, from its own attempt, and the leads
+ * dropped: `uses` then answers `index-unavailable` from its own attempt, and the leads
  * still run. A stop or the cut-off during the prefetch ends this work there, before the leads.
  */
 export const leadsWork = (ctx: RunContext["Service"], manifestKey: string) =>

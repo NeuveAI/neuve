@@ -1,8 +1,8 @@
-// Why (10.137, 10.139): recompose scores candidates by running a completed review again on a scratch
-// copy of its store. A networkless one must have no model, client or sign-in to reach, or a stored
-// output that is missing would quietly cost a call; a step it cannot reuse must stop it as a
-// refusal, never a retry; and it must refuse a run whose stages are not all stored, and a store
-// whose waiting review job it would run in its own place.
+// Why: recompose scores candidates by running a completed review again on a scratch copy of its
+// store. A networkless one must have no model, client or sign-in to reach, or a stored output that
+// is missing would quietly cost a call; a step it cannot reuse must stop it as a refusal, never a
+// retry; and it must refuse a run whose stages are not all stored, and a store whose waiting review
+// job it would run in its own place.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -119,9 +119,9 @@ test("recompose refuses an unknown run, a run that did not complete, and a store
   expect(refusals.waiting).toContain("review job(s) waiting or running");
 });
 
-// Why (27 October): a recompose appends the reviews it redoes as its own generation's records, which
-// only a scratch copy may hold; a repository's own store must be refused first, and so must a store
-// whose place git cannot answer for. The run asked for is unknown: its refusal would say so.
+// Why: a recompose appends the reviews it redoes as its own generation's records, which only a
+// scratch copy may hold; a repository's own store must be refused first, and so must a store whose
+// place git cannot answer for. The run asked for is unknown: its refusal would say so.
 test("recompose refuses a store in a git directory before it looks up the run, and refuses when git cannot answer", async () => {
   const repository = join(directory, "own");
   Bun.spawnSync(["git", "init", "-q", repository]);

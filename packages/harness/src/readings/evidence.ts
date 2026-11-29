@@ -10,7 +10,7 @@ import type { PlanSection, ReadingPlan } from "./plan.ts";
 import { readingOrder } from "./reading.ts";
 
 /**
- * What a reading group is shown of who calls its changed code (NEU-148 WP6, rounds 6 and 9): for
+ * What a reading group is shown of who calls its changed code: for
  * each changed symbol of a section on the head side, at most one caller row from a file that is not
  * a test file and one test row from a test file, each with its path, its line when Graph gave one,
  * that line's text at the head commit, and what that line shows (`shows`, the graph lane's
@@ -24,18 +24,17 @@ import { readingOrder } from "./reading.ts";
  *
  * Decided once per group and run, from the relations already stored when the group's first read is
  * prepared (`pi/stages/reading-task.ts`), and stored, so both readings of the group, their re-reads
- * and its claim checks are shown the same rows. Given the head gate (round 20), the readings wait on
- * it first, so the head's relations computed during the review, up to the readings' bound, are
- * stored by then; the decision records how the gate ended (`gate`). Pure here: the caller reads the
- * stored relations, the declarations and the source lines.
+ * and its claim checks are shown the same rows. The readings wait on the head gate first, so the
+ * head's relations computed during the review, up to the readings' bound, are stored by then; the
+ * decision records how the gate ended (`gate`). Pure here: the caller reads the stored relations,
+ * the declarations and the source lines.
  *
  * Which symbols need evidence: for every changed line of the section on the head side, the
  * innermost symbol that encloses it among the slice's symbols (all of them when several share the
  * smallest span); and for every pure removal (`removalPlaces`), the innermost symbols of the two
  * head lines it sits between and of the pair. A section that only removes lines keeps its gap.
  *
- * The gap is "no caller shown" (the coordinator's ruling of 13 November, its reading of decision
- * 14.19, which the owner may overrule). A section has relation evidence (`shown`) only when its head
+ * The gap is "no caller shown". A section has relation evidence (`shown`) only when its head
  * side was read, every changed line there lies inside a symbol, at least one symbol needs evidence,
  * no cap left a caller row out, and every such symbol has a caller row that lifts (`rowLifts`): from
  * a file that a declaration the reader followed classifies as not a test (`testStatusOf`
@@ -44,12 +43,10 @@ import { readingOrder } from "./reading.ts";
  * head commit. A row that shows only its caller (`caller`, the calling function's first line or
  * none) is context ("called from this function") and lifts nothing, nor does a row matched by name
  * only, nor one from a file whose test status the reader could not settle (`undecided`: unknown
- * means no lift). That a row lifts only on its own line is the coordinator's ruling, and that a
- * `reference` row lifts as a call does is the coordinator's of round 13 (the engine at `5cfab8c`
- * meets the bar for references).
+ * means no lift). A `reference` row lifts as a call does.
  *
- * Test rows are context and nothing else (the owner's ruling of 13 November, decision 14.19: a
- * recognised test is a hint for the model, never evidence in code). They are chosen and shown under the same caps, after
+ * Test rows are context and nothing else: a recognised test is a hint for the model, never evidence
+ * in code. They are chosen and shown under the same caps, after
  * every caller row of the group, and never count for or against a section's lift: a test row past
  * the cap is left out and changes no state, and a section with test rows only keeps its gap.
  *
@@ -59,8 +56,7 @@ import { readingOrder } from "./reading.ts";
  * caller row past the group's cap), `partial` (some rows shown), `no-evidence` (read, nothing
  * supported to show).
  *
- * The lift is the readings' behaviour, not a switch (the owner's ruling, round 13): with the
- * readings on it applies; with them off (`review.sectionReadings: "off"`) no decision is made.
+ * The lift is the readings' behaviour, not a switch: with the readings on it applies; with them off (`review.sectionReadings: "off"`) no decision is made.
  *
  * A section is `shown` only when the plan knows its span lost no symbol (`symbolRemoved` false,
  * from the sections lane's `symbols-removed` fact). A span that lost a symbol keeps its gap whatever
@@ -96,32 +92,7 @@ import { readingOrder } from "./reading.ts";
 
 /**
  * Part of the decision's key and its stored form: change it whenever what a group is shown would
- * change. 2: a row is shown only with its line's text; every changed line's innermost symbol needs
- * both rows; a symbol's own call is no caller; `over-cap`; the decision's `outcome`.
- * 3: a pure removal's place at the head needs evidence as a changed line does; at most
- * `CANDIDATES_PER_KIND` call sites are tried per symbol and kind.
- * 4: a section whose span lost a symbol, or where that is not known, keeps its gap.
- * 5: test callers are told only among each symbol's first twenty showable callers.
- * 6: every removed row's head symbol (`removedHeads`) needs both rows; one not attributed keeps the
- * gap.
- * 7: only a row whose edge the engine resolved lifts the gap (`lifts`); another is shown as
- * unconfirmed context (`confirmed`).
- * 8: a stored `shown` section must hold confirmed rows only; a plan's removed row no symbol takes
- * in is not attributed.
- * 9: a row lifts when Graph resolved it or matched it by the receiver's type (`matched`); a row
- * that does not say how it was matched is not shown; every shown caller is told test or not by the
- * slice, not only the first twenty; a stored `shown` section holds at least one row.
- * 10: a caller whose call site is in another file than its own gives no row.
- * 11: the decision records whether the head index's site lines are the calls' own lines
- * (`callLines`); while they are not, no section is `shown`. Each row names the function that calls
- * (`from`).
- * 12: each row stores what its line shows (`shows`), and a `caller` row may have no line; a section
- * lifts on its caller rows alone (`rowLifts`); test rows are context, chosen after every caller row
- * of the group, and count neither for nor against a lift; the decision records the switch (`lift`)
- * in place of `callLines`. A decision stored under 11 fails this literal and is refused.
- * 13: the lift is no longer a switch (the decision's `lift` is gone); a `reference` row lifts as a
- * `call` row does; a caller row from a file whose test status the reader could not settle is marked
- * `undecided` and lifts nothing; the test files are read from the whole head tree.
+ * change. A decision stored under another recipe fails this literal and is refused.
  */
 export const EVIDENCE_RECIPE = "neuve-reading-evidence-v13";
 
@@ -168,8 +139,7 @@ export const EvidenceOutcome = z.enum([
 export type EvidenceOutcome = z.infer<typeof EvidenceOutcome>;
 
 /**
- * How the head gate the group's readings waited on ended (NEU-148 round 20, `relations-task.ts`
- * `headGateOf`), as its result says: the head's relations `stored`, `failed`, its `cutoff` (the
+ * How the head gate the group's readings waited on ended (`relations-task.ts` `headGateOf`), as its result says: the head's relations `stored`, `failed`, its `cutoff` (the
  * readings' bound or the review's came first), the review's packet `published` first, or the
  * review `stopped`. Its own list, so this module takes only types from the relations modules; the
  * reading task checks it against the gate's result type.
@@ -292,8 +262,7 @@ export type SectionEvidence = z.infer<typeof SectionEvidence>;
 
 /**
  * A section's blast radius as the head side of its relations slice gives it, recorded and never
- * read by the lane rule (decision 14.22: no threshold until its parts are measured; the readers'
- * ruling of round 28 records them first). Counts only, over the symbols the section needs evidence
+ * read by the lane rule: it sets no threshold until its parts are measured. Counts only, over the symbols the section needs evidence
  * for (`needing`, every one, not only the `SYMBOLS_PER_SECTION` a reading is shown), each from one
  * field of the slice's `SliceSymbol`:
  * - `symbols`: how many such symbols;
@@ -346,7 +315,7 @@ export const GroupEvidence = z
      */
     reach: z.array(SectionReach).optional(),
     /**
-     * How the head gate the readings waited on had ended when the group decided (round 20). Absent
+     * How the head gate the readings waited on had ended when the group decided. Absent
      * when they waited on none (readings given no gate, a decision from before), so a person reads
      * the gap as before.
      */
@@ -377,10 +346,10 @@ export const notRead = (
 
 /**
  * Why a section keeps code's relations gap, as the person reads it (`readings/decide.ts`): the
- * callers were `unavailable` (today's words), or the head's relations were not stored when the
+ * callers were `unavailable` (code's default words), or the head's relations were not stored when the
  * group decided because the head gate ended first at its cut-off with the head's read running
  * (`computing`) or not yet started (`not-started`), or the review's packet was `published` or the
- * review `stopped` first. When the head's relations were read (round 23), the section's own
+ * review `stopped` first. When the head's relations were read, the section's own
  * evidence state names it: no caller shows how it is used (`no-evidence`), callers for part of it
  * (`partial`), too many functions to show their callers (`over-cap`), or shown whole and held
  * (`held`).
@@ -391,7 +360,7 @@ export type RelationsGapCause =
   | "partial"
   | "over-cap"
   /**
-   * The read did not reach the section's file (round 23): `not-read` in general, or, where the
+   * The read did not reach the section's file: `not-read` in general, or, where the
    * stored data says why, a submodule pointer (`submodule-pointer`).
    */
   | "not-read"
@@ -401,7 +370,7 @@ export type RelationsGapCause =
   | "published"
   | "stopped"
   /**
-   * The hold (round 22, `collect.ts`): the callers were read, shown whole to both readings, and
+   * The hold (`collect.ts`): the callers were read, shown whole to both readings, and
    * the gap is kept while what they lift is measured.
    */
   | "held";
@@ -483,7 +452,7 @@ type Section = Pick<
 >;
 
 /**
- * Where a section's pure removals sit at the head (round 6c). A removal is a run of removed rows
+ * Where a section's pure removals sit at the head. A removal is a run of removed rows
  * the section owns, in one block of a hunk's changed rows, that holds no added row the section also
  * owns (a replacement's added rows already sit in their own symbol). It sits between two head
  * lines: `line`, the last new-side line before the block, and `line + 1`, the new-side line right
@@ -685,10 +654,7 @@ export const CANDIDATES_PER_KIND = 5;
 
 /**
  * Whether Graph's match of a caller may be trusted: it resolved the call, or matched it by the
- * receiver's type (`matched`), in the caller's own file or from another. Both receiver-type shapes
- * were hand-checked on a real index of this repository: from another file, 34 of 34 and 20 of 20
- * right; inside the caller's own file, 40 of 40 and, with a receiver other than `this` or `self`,
- * 20 of 20 (`coordination/neu-148/reviews/graph-9b-receiver-type-hand-check.md`). A match by name
+ * receiver's type (`matched`), in the caller's own file or from another. A match by name
  * only, which can point at another function of the same name, is never trusted; nor is a row that
  * does not say how it was matched (a slice from an older build). Trust alone lifts nothing: a row
  * lifts only as `rowLifts` says.
@@ -945,7 +911,7 @@ export const chooseRows = (
         needed.symbols.length > 0 &&
         !needed.outside &&
         !removal.undetermined &&
-        // A section that only removes lines keeps its gap (decision 4), and so does one whose span
+        // A section that only removes lines keeps its gap, and so does one whose span
         // lost a symbol, or where that is not known: its callers are on the base side, not read.
         section.owned.some((range) => range.side === "new") &&
         section.symbolRemoved === false &&

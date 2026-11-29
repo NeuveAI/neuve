@@ -12,7 +12,7 @@ import {
 } from "@neuve/runtime";
 import { fixture, FakeRuntime } from "./fixture.ts";
 
-// O2: the real store can reject admission before a resumed session reaches the runtime.
+// The real store can reject admission before a resumed session reaches the runtime.
 test("a removed account's typed open failure reaches the person when the next message resumes", async () => {
   const home = mkdtempSync(join(tmpdir(), "chat-runtime-r9-store-"));
   const scope = Scope.makeUnsafe();

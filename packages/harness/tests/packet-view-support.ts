@@ -144,7 +144,7 @@ export const bothShapes = async (
 /**
  * `review show`'s lines with the fixture's random parts named by order of first appearance: each
  * ULID, each short ID (`…` and its last ten characters) and each hex digest, so text printed from
- * a fresh store compares with text printed once from the base build.
+ * a fresh store compares with the fixture's stored text.
  */
 export const normalized = (lines: ReadonlyArray<string>) => {
   const names = new Map<string, string>();

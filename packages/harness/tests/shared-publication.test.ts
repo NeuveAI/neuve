@@ -32,7 +32,7 @@ const allFiles = (root: string): string[] =>
 const payloads = (root: string) =>
   allFiles(root).filter((name) => /^[0-9a-f-]{36}$/.test(basename(name)));
 
-// B3: a failure is immutable in the push; a different source key remains pinned without a clock.
+// A failure is immutable in the push; a different source key remains pinned without a clock.
 for (const mode of [
   "retry",
   "superseded",

@@ -206,7 +206,7 @@ test("a missing journal object invalidates an otherwise unchanged close receipt"
   });
 });
 
-// Receipt removal now trusts the stopped writer's capture and never opens its closed database.
+// Receipt removal trusts the stopped writer's capture and never opens its closed database.
 test("an unreadable source can be removed by its ended receipt", async () => {
   const fixture = await endedNative("RECEIPT-UNREADABLE");
   chmodSync(fixture.database, 0o000);

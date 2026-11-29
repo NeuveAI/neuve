@@ -505,9 +505,8 @@ const childHolding = async (s: ReturnType<typeof setup>) => {
   return { child, line };
 };
 
-// Why: record 0016 — one run per key across processes. The step runs in the preparation child; a
-// review's round in the worker, another process, must join the read the child started, never run
-// a second engine.
+// Why: one run per key across processes. The step runs in the preparation child; a review's round
+// in the worker, another process, must join the read the child started, never run a second engine.
 test("a round in one process joins the read the preparation step started in another", async () => {
   const s = setup("trunk", "README.md");
   s.engine.mode("gated");

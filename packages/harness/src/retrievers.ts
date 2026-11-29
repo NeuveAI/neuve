@@ -173,7 +173,7 @@ export const retrieverFor = (
         break;
       }
       case "hybrid":
-        // 10.118: hybrid leads are computed at commit time (`commit-hybrid.ts`) and only read here.
+        // Hybrid leads are computed at commit time (`commit-hybrid.ts`) and only read here.
         return yield* Effect.fail(
           new RetrieverUnavailable(
             "hybrid leads are computed at commit time and read stored; a review never searches them",
@@ -211,7 +211,7 @@ export const e0CoverageOf = (scope: RetrieverScope) =>
  * Starts the slow parts of the run's search tools in the background once the range is known, so
  * they are ready by Investigate: Graph's base snapshot (up to about a minute on the benchmark's
  * bases) and E0's vectors and model (about 12 s to load). Each step is a `harness.prewarm` span
- * (10.97) in a child fiber of the caller's: it reaches the run's tracer, and it ends with the run,
+ * in a child fiber of the caller's: it reaches the run's tracer, and it ends with the run,
  * so its span ends before the run's exporters close. It reports its failure; nothing waits on it,
  * and a search that comes first waits on the same work.
  */

@@ -1,5 +1,5 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: 10.108 moves Graph's lead searches to commit time and records where a Graph search's time
+// Why: Graph's lead searches run at commit time, and the worker records where a Graph search's time
 // and CPU go. Both rest on the real engine: its search `stats`, its process's resource usage, and
 // a lead stored under the key a review then looks up. A fake engine would prove only the parser
 // (graph-client's own tests do that). This runs the worker's own commit preparation child

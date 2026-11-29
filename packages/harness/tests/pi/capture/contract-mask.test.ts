@@ -12,8 +12,8 @@ import { Json } from "../../../src/pi/capture/types.ts";
 import { withholdReasoning } from "../../../src/pi/capture/mask.ts";
 import { contractContexts } from "../../../src/pi/capture/contract-context.ts";
 
-// Read as a stored context is (`readData`): the stored tool state predates the finding's group
-// moving off the submission, which the compatible read strips.
+// Read as a stored context is (`readData`): the stored tool state still carries each finding's
+// group, which the compatible read strips.
 const state = () =>
   readData(
     ContractState,
@@ -132,9 +132,9 @@ test("a saved command start masks the same input as its finish", async () => {
   expect(JSON.stringify({ run, sessions })).not.toContain(secret);
 });
 
-// Why: pi must continue to read stored state emitted by the pre-extraction validators.
-test("tool state stored at 60599135 still parses through docs", () => {
-  // A finding's group is set by code at dedupe now, not submitted, so the compatible read drops
+// Why: pi must keep reading tool state that an older build's validators stored.
+test("tool state an older build stored still parses through docs", () => {
+  // A finding's group is set by code at dedupe, not submitted, so the compatible read drops
   // only that key from the stored findings and keeps everything else.
   const { findings, ...rest } = storedToolState;
   const expected = {
@@ -195,7 +195,7 @@ test("live and retained contract capture reads newer fields and excludes them fr
   expect(JSON.stringify(source)).toContain("unmasked-future-secret");
 });
 
-// Why: masking a declared revision used to make a valid capture fail parsing.
+// Why: masking a declared revision must never make a valid capture fail parsing.
 test("tool-state masking preserves protocol and identities and bounds narrative replacements", async () => {
   const original = state();
   const before = structuredClone(original);

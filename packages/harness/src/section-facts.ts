@@ -35,7 +35,7 @@ import { repositoryOwner } from "./budget/owner.ts";
 
 /**
  * Change facts per section: what happened to a section's declaration, read from the hunks, the
- * stored structures of both blobs and the repository's declarations. Facts are evidence (10.22):
+ * stored structures of both blobs and the repository's declarations. Facts are evidence:
  * nothing here scores, ranks or weighs them, and none is folded into another. Each fact names the
  * stored fields it was read from (`evidence`), and a fact that cannot be told from what is stored
  * says so (`value` null, with `reason`) and is never given a default.
@@ -85,7 +85,6 @@ import { repositoryOwner } from "./budget/owner.ts";
  * Pure and synchronous, except `storedSectionFacts`, which reads the structures and stores the
  * result under `harness.section-facts@1`.
  */
-/** 2: public names are no longer facts; the stored structure lost its default-export mark. */
 export const SECTION_FACTS_RECIPE = "neuve-section-facts-v2";
 
 export const SectionFactName = z.enum([

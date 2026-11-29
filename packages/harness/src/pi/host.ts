@@ -52,9 +52,9 @@ import {
 } from "./storage.ts";
 
 /**
- * One run's native pi host (0014): the harness over the run's own storage, with the review task
+ * One run's native pi host: the harness over the run's own storage, with the review task
  * admitted once per run and resumed on every claim of its job. The job queue still owns the run's
- * lifecycle (10.13); this host only opens, admits, watches and closes.
+ * lifecycle; this host only opens, admits, watches and closes.
  */
 
 /**
@@ -104,7 +104,7 @@ export class HostOpenFailed extends Error {
 }
 
 /**
- * A section reading's priority (NEU-148), which takes the place of its stage's: the readings band
+ * A section reading's priority, which takes the place of its stage's: the readings band
  * by its rank, and a re-read or a later turn as continued. Nothing for any other conversation.
  */
 const readingPriority = (

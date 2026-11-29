@@ -29,12 +29,12 @@ export const AGENT_KINDS = [
   "scope-change",
   "frame",
   "map",
-  // The section readings (NEU-148), and the check of a Lane review's defect claim: its own kind,
+  // The section readings, and the check of a Lane review's defect claim: its own kind,
   // since a kind's tool declarations are frozen by its first step and a claim's check has no tools.
   "assess",
   "lane-review",
   "verify-claim",
-  // The briefing (NEU-148 round 27): a part of a reading group's sections, or a batch's digest.
+  // The briefing: a part of a reading group's sections, or a batch's digest.
   "brief",
 ] as const;
 export const AgentKind = z.enum(AGENT_KINDS);

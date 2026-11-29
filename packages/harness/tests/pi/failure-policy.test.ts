@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { CorruptRecord } from "@neuve/records-core";
 import { runtimeFailurePolicy } from "../../src/pi/failure-policy.ts";
 
-// Why: a known malformed variant must not silently become an indefinite compatibility hold.
+// A known malformed variant must not silently become an indefinite compatibility hold.
 for (const failure of [
   { _tag: "AccountNotFound" },
   { _tag: "TurnFailed", account: 17, reason: "future" },
@@ -37,7 +37,7 @@ for (const failure of [
   });
 }
 
-// Why: tags and reason enums belong to the schema; prose and unrelated fields never select a policy.
+// Tags and reason enums belong to the schema; prose and unrelated fields never select a policy.
 for (const failure of [
   { _tag: "FutureFailure" },
   { _tag: "TurnFailed", account: "fake-claude", reason: "future" },
@@ -62,7 +62,7 @@ test("runtime policy reads additive fields on a known valid failure", () => {
   ).toEqual({ action: "fail", retryable: false });
 });
 
-// Why: an unopened stage on a refused account must hold in every retry and final-turn mode.
+// An unopened stage on a refused account must hold in every retry and final-turn mode.
 test("runtime policy holds AccountNeedsNewerBuild before opening a stage", () => {
   for (const final of [false, true])
     for (const internalRetries of [false, true])

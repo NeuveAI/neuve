@@ -49,7 +49,7 @@ import type { KindParams } from "./run.ts";
 import type { StageServices } from "./services.ts";
 
 /**
- * The briefing of one reading group (NEU-148 round 27, `design/readers-briefings.md`): one durable
+ * The briefing of one reading group: one durable
  * task, `brief.<group>`, that `create` makes beside the group's Assess and Lane review, owned by the
  * review. It waits durably on the front task (for the Frame and the Map) and its own group's Assess
  * only, independently of Lane review and Verify; then starts every part of the group at
@@ -256,7 +256,7 @@ export const briefingAgent = async (
       params.manifest,
       signal,
     );
-    // The group's stored relation evidence (round 27b): its confirmed caller rows into the batch's
+    // The group's stored relation evidence: its confirmed caller rows into the batch's
     // other read sections become the sections' linked lines.
     const [evidenceKey] = params.evidence ?? [];
     const batchOf = batchOfSections(plan, map.groups);
@@ -763,7 +763,7 @@ export const briefingTask = (
             sections: [...part.sections],
             ...(part.digest ? { digest: true } : {}),
             assess: ownAssess.steps,
-            // The group's relation evidence (round 27b): its links in the batch.
+            // The group's relation evidence: its links in the batch.
             ...(ownAssess.evidence === undefined
               ? {}
               : { evidence: [ownAssess.evidence] }),

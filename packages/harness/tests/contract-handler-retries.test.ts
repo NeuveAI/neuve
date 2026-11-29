@@ -1225,9 +1225,8 @@ const anthropicEndpoint = (seen: string[]) =>
     );
   }) as typeof globalThis.fetch;
 
-// Why (ruling 48 addendum 9, Opus's final review 4 reproduction 2): the Neuve root turning
-// group-writable under a live worker store must not hold, count or fail an API-key review. On
-// main an API-key review never depends on the accounts folder check.
+// Why: the Neuve root turning group-writable under a live worker store must not hold, count or
+// fail an API-key review, which never depends on the accounts folder check.
 test("an API-key review commits on its first claim after the live store's root turns 0775", async () => {
   const run = await world("contract-queue-api-key-live-store-0775");
   const repository = run.ctx.repository;

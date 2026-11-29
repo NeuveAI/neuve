@@ -1,7 +1,7 @@
-// Why: the integration boundary fails silently in every direction that matters (10.51–10.53, 10.24):
-// a write tool or a tool whose schema zod cannot keep would still answer, a variable the user did
-// not list would still reach the server, and an identifier left in a capture would still be stored.
-// This runs the real SDK client against a local stdio MCP server (tests/fixtures/scope-server.ts).
+// Why: the integration boundary fails silently in every direction that matters: a write tool or a
+// tool whose schema zod cannot keep would still answer, a variable the user did not list would
+// still reach the server, and an identifier left in a capture would still be stored. This runs the
+// real SDK client against a local stdio MCP server (tests/fixtures/scope-server.ts).
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

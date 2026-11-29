@@ -59,7 +59,7 @@ import { readSettings, telemetryMode } from "./settings.ts";
 import { writeMetrics } from "./telemetry.ts";
 
 /**
- * The `commit.hybrid` job (10.117, 10.118): a prepared commit's hybrid leads, in the worker's
+ * The `commit.hybrid` job: a prepared commit's hybrid leads, in the worker's
  * background slot behind the heavy-work gate, on the worker's long-lived model processes (their
  * own processes at nice 10). It runs only while the settings turn hybrid preparation on
  * (`search.hybrid.prepare`), which stays off outside measured slots.
@@ -73,11 +73,11 @@ import { writeMetrics } from "./telemetry.ts";
  *    not started past `HYBRID_BUDGET_MS`, so an attempt ends inside its deadline.
  * 3. The commit's own changed chunks, so the next commit's parent tree is ready.
  *
- * Every step is a span (10.97); the job's span carries the counts.
+ * Every step is a span; the job's span carries the counts.
  */
 
 /**
- * Where commit-time hybrid work writes its spans and metrics (10.97): one JSON-lines log per commit
+ * Where commit-time hybrid work writes its spans and metrics: one JSON-lines log per commit
  * job or first pass, beside the store's run logs, as a review's run log holds its own. Small: span
  * metadata and counts only, never source.
  */
@@ -124,7 +124,7 @@ export const withHybridLog = <A, E, R>(
 
 /** At most this many missing chunks are encoded by one job; beyond it the base needs its first pass. */
 export const HYBRID_ENCODE_CAP = 4_000;
-/** Hunks reranked at once: the reranker's bound (the overseer's call, 24 October 2026). */
+/** Hunks reranked at once: the reranker's bound. */
 export const HYBRID_HUNK_CONCURRENCY = 2;
 /** No hunk starts past this much of an attempt, so it ends within the 10-minute deadline. */
 export const HYBRID_BUDGET_MS = 7 * 60_000;
@@ -133,7 +133,7 @@ export const HYBRID_BUDGET_MS = 7 * 60_000;
 export interface HybridWorkers {
   readonly encoder: ChunkEncoder;
   readonly reranker: PairReranker;
-  /** E0 queries on the encoder's own process (one E0 process, the overseer's call). */
+  /** E0 queries on the encoder's own process (one E0 process). */
   readonly encodeQuery?: QueryEncoder | undefined;
   /** Closes the encoder, so the reranker runs within the resident limit. */
   readonly releaseEncoder?: (() => Effect.Effect<void>) | undefined;
@@ -255,7 +255,7 @@ export const overLimits = (
 /**
  * A job that paused on the machine's limits: the queue runs it again after `pauseMs`, without
  * counting the attempt, and it resumes where it was (everything it stored is reused). A pause
- * never fails the job for good (the overseer's call, 24 October 2026).
+ * never fails the job for good.
  */
 export class HybridPaused extends Data.TaggedError("HybridPaused")<{
   readonly message: string;
@@ -264,8 +264,8 @@ export class HybridPaused extends Data.TaggedError("HybridPaused")<{
 
 /**
  * A job that reached its budget with hunks left: the queue runs it again after a short delay,
- * without counting the attempt, and it carries on from what it stored (the overseer's call, 25
- * October 2026). Keyword fallback at a review then only means "not ready yet".
+ * without counting the attempt, and it carries on from what it stored. Keyword fallback at a review
+ * then only means "not ready yet".
  */
 export class HybridContinues extends Data.TaggedError("HybridContinues")<{
   readonly message: string;
@@ -402,7 +402,7 @@ export const prepareHybrid = (
     const changed = new Set(
       hunks.flatMap((hunk) => (hunk.newOid === null ? [] : [hunk.newOid])),
     );
-    // Within the budget, as before: past it, the next commit's job completes its parent.
+    // Within the budget: past it, the next commit's job completes its parent.
     if ((yield* elapsed()) <= budget) {
       const { index: next } = yield* indexOf(repository, commit.tree, source);
       const pending = (yield* missingAmong(
@@ -663,7 +663,7 @@ export const hybridSetup = (storeDirectory: string) =>
 
 /**
  * Enqueues a prepared commit's hybrid job, only while hybrid preparation is on in the settings.
- * Never fails: a commit's preparation does not depend on it (the overseer's condition).
+ * Never fails: a commit's preparation does not depend on it.
  */
 export const enqueueHybrid = (commit: {
   readonly oid: string;
@@ -863,8 +863,7 @@ export const prepareTreeVectors = (
 /**
  * How many of a range's commits (merge base to head) still have a `commit.hybrid` job waiting,
  * delayed or running: hunks of those commits may get keyword leads in a review requested now. A
- * measured hybrid review is requested only once this is zero (the overseer's call, 24 October
- * 2026); the request prints it and the review's Precompute span records it.
+ * measured hybrid review is requested only once this is zero; the request prints it and the review's Precompute span records it.
  */
 export const pendingHybrid = (
   repository: string,

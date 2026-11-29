@@ -5,7 +5,7 @@ import { Data } from "effect";
 import { GIT_CONFIG, TransportRefused, checkUrl } from "./transport.ts";
 
 /**
- * Git for the stack store (proposal SC2, SC5, SC7). Every tree is its own small bare repository,
+ * Git for the stack store. Every tree is its own small bare repository,
  * written once and never repacked, garbage-collected or checked with `fsck`; eviction deletes its
  * directory. Every command runs with `GIT_CONFIG` on top of an empty system and global
  * configuration and the scrubbed environment, so hooks, symlinks, credential helpers, redirects and
@@ -51,7 +51,7 @@ export const resolveGitBinary = (): string | undefined => {
   return real.startsWith("/") ? real : found;
 };
 
-/** The commit message and identity of the commit object made for each tree (SC8's handles). */
+/** The commit message and identity of the commit object made for each tree. */
 const COMMIT_IDENTITY = {
   GIT_AUTHOR_NAME: "Neuve stack store",
   GIT_AUTHOR_EMAIL: "stack@neuve.invalid",
@@ -108,7 +108,7 @@ export const runGit = async (
 const textOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /**
- * The git floor for fetching (SC7): the CVE-2024-32002 fix, in 2.45.1 or one of its backports.
+ * The git floor for fetching: the CVE-2024-32002 fix, in 2.45.1 or one of its backports.
  * Returns the reason a version is refused, or undefined.
  */
 export const gitVersionRefusal = (versionText: string) => {
@@ -186,7 +186,7 @@ export const directoryBytes = async (path: string): Promise<number> => {
 };
 
 /**
- * A package's tree, from files already extracted under `folder` (SC2): each blob written with
+ * A package's tree, from files already extracted under `folder`: each blob written with
  * `git hash-object -w --no-filters`, so the package's own `.gitattributes` and `.gitignore` change
  * nothing, and each folder with `git mktree`, deepest first; never `git add` or `update-index --add`
  * on paths. Every file is stored with mode 100644: nothing in the store is executable. Returns the
@@ -287,7 +287,7 @@ export interface WatchdogOptions {
 }
 
 /**
- * Runs a command in its own process group under a byte and time watchdog (SC5): git cannot cap a
+ * Runs a command in its own process group under a byte and time watchdog: git cannot cap a
  * fetch, so the directory it writes is polled each second, and once it passes the cap, or the time
  * passes the timeout, the whole group gets SIGTERM and, after the grace, SIGKILL, so
  * `git-remote-https` and `index-pack` die with it.
@@ -383,7 +383,7 @@ export const runWatched = (
 
 /**
  * Fetches one commit's tree, depth 1, without blobs over the filter, into a fresh quarantine
- * repository, under the watchdog (SC5 step 1 and 2). The URL must be HTTPS to an allowed host, or
+ * repository, under the watchdog (steps 1 and 2). The URL must be HTTPS to an allowed host, or
  * the protocol rules refuse it again inside git. Then the repository is made safe to keep (step 3):
  * the `remote.<url>` section the filtered fetch wrote is removed, so the real URL does not stay, and
  * the promisor remote becomes a `file:` URL that does not exist, which `protocol.allow=never` also

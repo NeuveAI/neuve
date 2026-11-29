@@ -1,5 +1,6 @@
 import { LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
-// Regression reason: The answer-commit/result crash cut must preserve the answer, and resumed questions must remain open.
+// Why: the answer-commit/result crash cut must preserve the answer, and resumed questions must
+// remain open.
 import { expect, test } from "bun:test";
 import { CapturedStorage } from "./captured-storage.ts";
 import { context, fixture, until } from "./fixture.ts";
@@ -9,9 +10,9 @@ import {
   answer,
 } from "../../../channel/src/questions.ts";
 
-// Ruling 28 names a question answer as a person's act. The attach-time abort now settles every live
-// `question` tool in a gated Claude chat as "Tool question was aborted", so an answer the person
-// committed is never the tool's result. Claude later reads an error instead of the answer.
+// A question answer is a person's act. The attach-time abort must not settle a live `question` tool
+// in a gated Claude chat as "Tool question was aborted" once the person committed an answer, or
+// Claude would read an error instead of the answer.
 const QUESTION = {
   callId: "question-call",
   toolName: "question",

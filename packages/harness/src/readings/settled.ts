@@ -81,7 +81,7 @@ import {
 } from "./units.ts";
 
 /**
- * What the readings hand the new publisher (`publishSettled`): one `SettledBatch` per settled Map
+ * What the readings hand the batch publisher (`publishSettled`): one `SettledBatch` per settled Map
  * group, in the Map's order, built by code from the plan, the decisions, the readings' judgements
  * and their confirmed incoming claims. Nothing here publishes or calls a model. Comment bodies are
  * the one place model text is carried, and they go only into this value (and the stored decision
@@ -91,14 +91,6 @@ import {
  * one is not handed over (it is returned as unsettled with the problems, in code's words), since a
  * failure is a defect of this lane, never something to publish.
  */
-
-// ---------------------------------------------------------------------------------------------
-// The publisher's input, as the records lane's contract writes it
-// ---------------------------------------------------------------------------------------------
-
-// The home of these types is the records lane's `packages/harness/src/publish-sections.ts` (with
-// `SectionContent` and `AssessedSection` from `@neuve/records-schema`'s packet module). Neither is
-// on this branch yet: these declarations follow the contract and go away when that module is here.
 
 /** A section's own Facts, Briefed and Explained (`SectionContent` in the records' packet module). */
 export interface SectionContent {
@@ -141,7 +133,7 @@ export interface SettledBatch {
     readonly source?: "agent" | "code";
     readonly obligations?: ReadonlyArray<SettledObligation>;
   };
-  /** Same-batch references by code (round 27b, `sameBatchReferences`). */
+  /** Same-batch references by code (`sameBatchReferences`). */
   readonly references?: ReadonlyArray<SettledReference>;
   /** About this batch; `unit` indexes `units`. */
   readonly gaps?: ReadonlyArray<{
@@ -151,8 +143,8 @@ export interface SettledBatch {
     readonly unit?: number;
   }>;
   /**
-   * Agreed with the records lane after the contract: the comments left out of the batch, each with
-   * why; disclosed by a `comments-withheld` gap with their count.
+   * The comments left out of the batch, each with why; disclosed by a `comments-withheld` gap with
+   * their count.
    */
   readonly withheld?: ReadonlyArray<{
     readonly id: string;
@@ -185,9 +177,9 @@ export interface SettledSection {
   /** Its own Facts, and its Briefed and Explained (the briefing's, else code's; `briefedFrom`). */
   readonly content?: SectionContent;
   /**
-   * Each owned range's hunk ID, parallel to `ownedRanges` (round 27b, `rangeHunksFor`), so a hunk
+   * Each owned range's hunk ID, parallel to `ownedRanges` (`rangeHunksFor`), so a hunk
    * resolves to its own lines; absent where one could not be given whole (records' check
-   * `range-hunks`), and the section keeps today's resolve rule.
+   * `range-hunks`), and the section keeps the default resolve rule.
    */
   readonly rangeHunks?: ReadonlyArray<string>;
 }
@@ -195,7 +187,7 @@ export interface SettledSection {
 export interface SettledUnit {
   readonly path: string;
   readonly lane: Lane;
-  /** Agreed with the records lane after the contract: the lane rule's version (`LANE_RULE_VERSION`). */
+  /** The lane rule's version (`LANE_RULE_VERSION`). */
   readonly laneRule: number;
   /** Any order; the publisher orders them. */
   readonly sectionKeys: ReadonlyArray<string>;
@@ -212,7 +204,7 @@ export interface SettledUnit {
   readonly guided: SettledGuided;
   readonly title?: string;
   /**
-   * The unit's lead (round 27b, `unitLeadOf`): 1 to `LEAD_POINTS` code points, never cut inside a
+   * The unit's lead (`unitLeadOf`): 1 to `LEAD_POINTS` code points, never cut inside a
    * link (records' check `unit-briefed`); absent where it has none.
    */
   readonly briefed?: string;
@@ -289,14 +281,14 @@ export interface SettledGuided {
   readonly omitted: ReadonlyArray<never>;
   /**
    * On a unit an agent decided (a verdict, and no section undecided), its review. On a unit with
-   * decided and undecided sections (round 32), a summary of the decided sections alone: their worst
+   * decided and undecided sections, a summary of the decided sections alone: their worst
    * verdict, what they checked and, for a request for changes, what it rests on. Null where no
    * section was decided.
    */
   readonly review: SettledReview | null;
   /**
    * On a human-required unit an agent decided. On a human-required unit with undecided sections,
-   * only a request for changes (decision 14.4): a suggested approval would also approve the
+   * only a request for changes: a suggested approval would also approve the
    * sections no agent judged.
    */
   readonly suggestion: {
@@ -307,12 +299,12 @@ export interface SettledGuided {
   /** `<section title>: <reason>`, one per undecided section, in file order. */
   readonly notes: ReadonlyArray<string>;
   /**
-   * Each decided section's own verdict and message (round 32), in file order, only on a unit of
+   * Each decided section's own verdict and message, in file order, only on a unit of
    * more than one section: "Checked: " and its own checked line, and what a request for changes
    * rests on; plain, with no link, at most `SECTION_MESSAGE` characters, ending at a full sentence.
    */
   readonly sectionReviews?: ReadonlyArray<SettledSectionReview>;
-  /** Each undecided section's reason, with no title prefix, in file order (round 32). */
+  /** Each undecided section's reason, with no title prefix, in file order. */
   readonly sectionNotes?: ReadonlyArray<SettledSectionNote>;
 }
 
@@ -474,7 +466,7 @@ const SettledGuidedSchema = z.strictObject({
     .nullable(),
   proof: z.string(),
   notes: z.array(z.string()),
-  /** Absent on a decision stored before round 32, and on a unit of one section or none decided. */
+  /** Absent on an older stored decision, and on a unit of one section or none decided. */
   sectionReviews: z
     .array(
       z.strictObject({
@@ -484,7 +476,7 @@ const SettledGuidedSchema = z.strictObject({
       }),
     )
     .optional(),
-  /** Absent on a decision stored before round 32, and on a unit with no undecided section. */
+  /** Absent on an older stored decision, and on a unit with no undecided section. */
   sectionNotes: z
     .array(z.strictObject({ section: z.string(), note: z.string().min(1) }))
     .optional(),
@@ -650,8 +642,8 @@ export interface CollectedSection {
 }
 
 /**
- * The generated batch: lockfiles and declared-generated files, as today's code-only batch holds
- * them (`link.ts` `fillGroups`, `EXCLUDED_GROUP`). Its words are code's, the same as today's.
+ * The generated batch: lockfiles and declared-generated files, as the code-only batch holds them
+ * (`link.ts` `fillGroups`, `EXCLUDED_GROUP`). Its words are code's, the same as that batch's.
  */
 export const GENERATED_GROUP = {
   id: "generated",
@@ -689,9 +681,9 @@ type AnchorValue = z.infer<typeof Anchor>;
 
 /**
  * A section's owned ranges in the records' form: each changed line range with its file's path on
- * its side (the old path on the old side of a rename, as today's units give it), or one
+ * its side (the old path on the old side of a rename, as the units stage gives it), or one
  * `whole-nontext` range for a section with no text (a binary file, a mode-only change), on the new
- * side unless the file is deleted, as today's units stage gives a non-text hunk.
+ * side unless the file is deleted, as the units stage gives a non-text hunk.
  */
 export const ownedRangesOf = (
   section: Pick<PlanSection, "path" | "kind" | "owned" | "hunkIds">,
@@ -740,7 +732,7 @@ const HUNK_ID = /^h[0-9a-f]{15}$/;
 /**
  * A section's `rangeHunks` as records takes them: `rangeHunksOf`, when every entry is a hunk ID and
  * no one ID names ranges in two files (the old and new path of a rename); else undefined, so the
- * section keeps today's resolve rule and never refuses its batch.
+ * section keeps the default resolve rule and never refuses its batch.
  */
 export const rangeHunksFor = (
   section: Pick<PlanSection, "kind" | "owned" | "hunkIds">,
@@ -759,7 +751,7 @@ export const rangeHunksFor = (
 };
 
 // ---------------------------------------------------------------------------------------------
-// Same-batch references, by code (round 27b, `design/readers-briefing-rubric.md` 3.5)
+// Same-batch references, by code
 // ---------------------------------------------------------------------------------------------
 
 /** A context reference as the publisher takes it (`SettledReference`): an assembled one with a short ID. */
@@ -778,7 +770,7 @@ export interface ReferenceSection {
 const HEAD = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
- * A batch's same-batch references (3.5): for each section A with a confirmed caller row whose call
+ * A batch's same-batch references: for each section A with a confirmed caller row whose call
  * site (path and line) lies in an owned head-side range of another section B of the review, in
  * another unit, one pair per A and B, the first such row by path and line. A pair writes a reference
  * anchored on A's owned lines when A is in this batch, and one anchored on B's call-site line when
@@ -1123,8 +1115,8 @@ export const decideSections = (input: {
   }>;
   /**
    * Why a read section keeps code's relations gap, by identity key, where the words differ from
-   * today's (`relationsGapCause`): the head's callers were still being computed when it was read,
-   * and so on. A section it does not name reads "not available", as before.
+   * "not available" (`relationsGapCause`): the head's callers were still being computed when it was
+   * read, and so on. A section it does not name reads "not available".
    */
   readonly relationsGaps?: ReadonlyMap<string, RelationsGapCause> | undefined;
   /**
@@ -1168,7 +1160,7 @@ export const decideSections = (input: {
           ? { relationsGap: input.relationsGaps.get(section.key) }
           : {}),
         added: sectionAdded(section, hunks),
-        // The removal floor is off in this build, so its facts decide nothing.
+        // The removal floor is off, so its facts decide nothing.
         floorFacts: {
           removesDeclaration: false,
           removesPublicName: false,
@@ -1362,7 +1354,7 @@ export interface BatchRecord {
   /** The checks that failed, in code's words with keys only; empty when none did. */
   readonly problems: ReadonlyArray<string>;
   /**
-   * A settled batch's briefing (round 27): `cut` holds it until no follow-on is left
+   * A settled batch's briefing: `cut` holds it until no follow-on is left
    * (`settleBatch`); absent on a batch that is not settled.
    */
   readonly briefing?: {
@@ -1429,13 +1421,13 @@ export interface SettledInput {
    */
   readonly dropped?: boolean | undefined;
   /**
-   * What the briefings stored (round 27): each read section's Briefed and Explained and each
-   * batch's digest. Absent where the review made no briefing: code's Briefed and digest, as before.
+   * What the briefings stored: each read section's Briefed and Explained and each
+   * batch's digest. Absent where the review made no briefing: code's Briefed and digest.
    */
   readonly briefings?: SettledBriefings | undefined;
-  /** The head commit, for the same-batch references' sources (round 27b). */
+  /** The head commit, for the same-batch references' sources. */
   readonly head?: string | undefined;
-  /** The merge base (the diff's old side), for a source on removed lines (round 27b). */
+  /** The merge base (the diff's old side), for a source on removed lines. */
   readonly base?: string | undefined;
   /** Each reading group's stored relation evidence: its confirmed caller rows link sections. */
   readonly evidence?: ReadonlyArray<GroupEvidence> | undefined;
@@ -1522,7 +1514,7 @@ const lineCount = (ranges: ReadonlyArray<OwnedRange>, side: "old" | "new") =>
     0,
   );
 
-/** A section's code facts line, as today's code-filled units say what a change is. */
+/** A section's code facts line, as code-filled units say what a change is. */
 const factsLine = (title: string, ranges: ReadonlyArray<OwnedRange>) => {
   const added = lineCount(ranges, "new");
   const removed = lineCount(ranges, "old");
@@ -1538,7 +1530,7 @@ const factsLine = (title: string, ranges: ReadonlyArray<OwnedRange>) => {
 };
 
 /**
- * A section's facts as a person reads them: the plain sentence today's code-filled units give
+ * A section's facts as a person reads them: the plain sentence code-filled units give
  * (`compose.ts` `codeFacts`: lines added and removed), or, for a declaration the change removes,
  * the removal sentence (`removalSentence`), which says the same lines as a removal. Code's words
  * only, from the section's own owned rows; never the plan's change facts, which are written for the
@@ -1581,7 +1573,7 @@ const DOES = {
 /**
  * The done-when rows a unit may show: only those its own Map group (its batch) links, in the
  * Frame's order. A file whose hunks fall in two groups was given both groups' rows to judge
- * (`rowsOf` in `pi/stages/reading-task.ts`), but each unit shows its own group's alone (round 28):
+ * (`rowsOf` in `pi/stages/reading-task.ts`), but each unit shows its own group's alone:
  * the other group's rows are about other hunks.
  */
 const groupRows = (
@@ -1798,7 +1790,7 @@ export const unsureNote = (title: string, reasons: ReadonlyArray<string>) => {
 };
 
 /**
- * A section's Guided message (round 32): plain, with every `[phrase](id)` link kept as its phrase
+ * A section's Guided message: plain, with every `[phrase](id)` link kept as its phrase
  * alone, so it opens no row of another unit (Records indexes no cite in it); at most
  * `SECTION_MESSAGE` UTF-16 code units, cut after its last full sentence that fits (`boundedText`,
  * `wholeSentences`).
@@ -1839,12 +1831,12 @@ const undecidedNote = (cause: UndecidedCause, pointer: boolean) =>
   pointer && cause === "unsure" ? POINTER_NOTE : UNDECIDED_NOTES[cause];
 
 /**
- * One unit's Guided stop (10.67), by code from what the readings stored. Rows: the Frame's
+ * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
  * each at the worst status the unit's sections were given (a section with no answer for the row,
  * or no Lane review judgement, gives no-evidence). Review and suggestion where an agent decided:
  * the unit has a verdict and no section is undecided; the suggestion only on human-required work.
- * A unit with decided and undecided sections (round 32) has no verdict; its review sums up the
+ * A unit with decided and undecided sections has no verdict; its review sums up the
  * decided sections (their worst verdict, what they checked, what a request rests on), and its
  * suggestion is only a request for changes. Each undecided section's reason is a note, titled in
  * `notes` and keyed in `sectionNotes`; on a unit of more than one section, each decided section's
@@ -1963,7 +1955,7 @@ const guidedOf = (input: {
     (entry) => entry.undecided !== undefined,
   );
   const decided = unit.verdict !== null && !anyUndecided;
-  // Decided and undecided sections in one unit (round 32): its review sums up the decided ones.
+  // Decided and undecided sections in one unit: its review sums up the decided ones.
   const judged = unit.sectionKeys.flatMap((_, at) =>
     decidedAt[at] === true ? [at] : [],
   );
@@ -2009,7 +2001,7 @@ const guidedOf = (input: {
         ].join(" ");
         return {
           verdict: unit.verdict!,
-          // A Lane review that said nothing of what it checked: the approval's proof line, as before.
+          // A Lane review that said nothing of what it checked: the approval's proof line.
           message: message.length > 0 ? message : unit.proof.text,
           entries: input.entries,
         };
@@ -2065,7 +2057,7 @@ const guidedOf = (input: {
           withheld: false,
           gaps: [],
         };
-  // On human-required work. With a section no agent judged, only a request for changes (14.4): a
+  // On human-required work. With a section no agent judged, only a request for changes: a
   // suggested approval would also approve the sections no agent judged.
   const suggestion =
     review !== null &&
@@ -2254,7 +2246,7 @@ export const batchGroups = (
 /**
  * The settled batches of a run, and a record of every batch (see the module comment). Each Map
  * group with sections that own changed lines is a batch, and so is the generated batch of the
- * lockfiles and declared-generated files (today's code-only batch: `link.ts` `fillGroups`), whose
+ * lockfiles and declared-generated files (the code-only batch: `link.ts` `fillGroups`), whose
  * files leave every other batch. A batch is handed over only when every section is settled and
  * every check passes. A comment that breaks its own rules is withheld alone and disclosed; only a
  * withheld comment a request for changes rests on fails the batch, since the request would rest on
@@ -2284,7 +2276,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     ...groups.map((group) => group.id),
     ...(placed.some((s) => s.mapGroup === null) ? [null] : []),
   ];
-  // The sections a same-batch reference may name, and each section's caller rows (round 27b).
+  // The sections a same-batch reference may name, and each section's caller rows.
   const referenceSections: Array<ReferenceSection> = placed.flatMap((m) => {
     if (m.mapGroup === null || m.cause === "excluded") return [];
     const ranges = ownedRangesOf(m.section, hunks);
@@ -2300,7 +2292,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           },
         ];
   });
-  // Each hunk's rows across the review, for a Guided row's line cites (round 27b).
+  // Each hunk's rows across the review, for a Guided row's line cites.
   const heldRows = heldRowsOf(input.sections);
   const callerRows = new Map<string, ReadonlyArray<EvidenceRow>>();
   for (const evidence of input.evidence ?? [])
@@ -2405,11 +2397,11 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           where: section.identity.where,
           renamedFrom: section.identity.renamedFrom,
         },
-        // The part's behaviour title where it wrote one (round 27b); else the sections lane's label.
+        // The part's behaviour title where it wrote one; else the sections lane's label.
         title:
           input.briefings?.sections.get(section.key)?.title ?? section.title,
         ownedRanges: ranges,
-        // Each range's hunk (round 27b), so a hunk resolves to its own lines.
+        // Each range's hunk, so a hunk resolves to its own lines.
         ...(rangeHunks === undefined ? {} : { rangeHunks }),
         entry: decision.entry,
         content: {
@@ -2420,7 +2412,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
             text: readerFacts(section, ranges).slice(0, 2_000),
             cites: section.hunkIds.slice(0, 6),
           },
-          // The briefing's where it wrote them (round 27), else code's (`briefedFrom`).
+          // The briefing's where it wrote them, else code's (`briefedFrom`).
           briefed:
             briefedFrom(input.briefings?.sections.get(section.key), {
               own: briefedOf(decision.entry, sharedLean),
@@ -2568,7 +2560,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           { settled: true }
         >;
         restsOn.push(...decision.restsOn);
-        // An excluded file has no reading and no comment, as today's code-only batch has none.
+        // An excluded file has no reading and no comment, as the code-only batch has none.
         if (decision.entry.excluded !== undefined) continue;
         const collected = input.collected.get(key);
         const about = testPaths.has(section.path) ? "tests" : "code";
@@ -2861,7 +2853,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         detail: `${plural(withheld.length, "comment")} on this batch could not be shown as written, so ${withheld.length === 1 ? "it is" : "they are"} withheld.`,
       });
 
-    // Each unit's lead (round 27b): its file's lead, else its first section's Briefed. Only where
+    // Each unit's lead: its file's lead, else its first section's Briefed. Only where
     // the review made a briefing, never on the generated batch.
     const briefings = input.briefings;
     for (const [at, unit] of unitsOut.entries()) {
@@ -2903,7 +2895,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         ...(title === undefined ? {} : { title }),
       };
     }
-    // The same-batch references by code (round 27b), from the groups' confirmed caller rows.
+    // The same-batch references by code, from the groups' confirmed caller rows.
     const references =
       input.head === undefined
         ? []
@@ -2919,7 +2911,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
             })),
           });
 
-    // The briefing's gaps, one per unit whose sections' briefing failed or was cut (round 27).
+    // The briefing's gaps, one per unit whose sections' briefing failed or was cut.
     if (input.briefings !== undefined)
       for (const [at, unit] of unitsOut.entries())
         gaps.push(...briefingGaps(unit, at, input.briefings.sections));

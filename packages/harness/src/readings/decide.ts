@@ -89,7 +89,7 @@ export type CarriedFrom = JudgementLineage & { readonly run: string };
 export interface DecideInput {
   /**
    * The map excluded the section's file: no reading is made and none is waited for, so it is settled
-   * with no verdict, in today's lane for such a file (human-suggested). Its readings and claims are
+   * with no verdict, in the lane for such a file (human-suggested). Its readings and claims are
    * not read.
    */
   readonly excluded?:
@@ -234,7 +234,7 @@ const RELATIONS_GAP = {
 /**
  * Code's relations gap by its cause, one kind (`relations-unavailable`) in different words: what a
  * person reads says whether the callers were not to be had, or were still being computed when the
- * code was read (the head gate's cut-off, round 20). It forecasts nothing: past the gate's cut-off
+ * code was read (the head gate's cut-off). It forecasts nothing: past the gate's cut-off
  * the head read is kept only while the review runs, so a later review may lack the callers again.
  * A follow-on of the same chain shows the same words on purpose: the chain's decision is never
  * reversed (`relationsGapCause`).
@@ -251,7 +251,7 @@ const RELATIONS_GAPS = {
     detail:
       "The callers and tests of this code had not started being computed when it was read.",
   },
-  // The head's relations were read (round 23): the section's own state, in true words.
+  // The head's relations were read: the section's own state, in true words.
   "no-evidence": {
     ...RELATIONS_GAP,
     detail: "No caller shows how this code is used.",
@@ -451,8 +451,8 @@ const undecidedOf = (
  * undecided section is human-required. The verdict is set before the lane: a request for changes
  * when any claim on the section is confirmed, resting on those claims; else an approval when Lane
  * review approved and no claim is unconfirmed; else none. A decided section's request for changes
- * also moves both axes, to high complexity and hard validation (`confirmedMoveOf`, 14.34), so it is
- * human-required; an undecided one gets no such move, so its entry is as before (14.4).
+ * also moves both axes, to high complexity and hard validation (`confirmedMoveOf`), so it is
+ * human-required; an undecided one gets no such move, so its entry is unchanged.
  */
 export const decideSection = (input: DecideInput): DecideOutput => {
   if (input.excluded !== undefined) {

@@ -1,8 +1,8 @@
-// Why: the review request takes its requester as an input (M5, ST1), because the web app must
-// request as the person git names and never as whatever agent session started `bun run dev` (ID1).
-// This pins that boundary in the log: a given human is registered and attributed as given (not the
-// repository's own git user, which a request resolving its caller would fall back to), a given actor
-// is attributed with no registration, and an unresolved requester stays unresolved.
+// Why: the review request takes its requester as an input, because the web app must request as the
+// person git names and never as whatever agent session started `bun run dev`. This pins that
+// boundary in the log: a given human is registered and attributed as given (not the repository's
+// own git user, which a request resolving its caller would fall back to), a given actor is
+// attributed with no registration, and an unresolved requester stays unresolved.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

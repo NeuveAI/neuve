@@ -119,8 +119,8 @@ const diff = (
     };
     const added = rows.filter((row) => row.sign === "+").length;
     const deleted = rows.filter((row) => row.sign === "-").length;
-    // Typed as the hunk without `leads`, then cast once: `leads` is leaving the manifest hunk for
-    // its own computation and nothing in section identity reads it, so the fixture never names it.
+    // Typed as the hunk without `leads`, then cast once: nothing in section identity reads `leads`,
+    // so the fixture never names it.
     const hunk: Omit<ManifestHunk, "leads"> = {
       hunkId: `h${sha(`${path}\0${text}`).slice(0, 15)}`,
       ...(options.withoutContentKey
@@ -763,7 +763,7 @@ test("orderedSectionKeys and sectionKeySetHash: order and duplicates do not chan
   expect(sectionKeySetHash([])).not.toBe(sectionKeySetHash(keys));
 });
 
-test("where and renamedFrom stay out of the key: a renamed file's key differs only through its path (the rename ruling)", () => {
+test("where and renamedFrom stay out of the key: a renamed file's key differs only through its path", () => {
   const renamed = named(
     change("doc.md", BASE, HEAD, { status: "renamed", oldPath: "old.md" })
       .identities,

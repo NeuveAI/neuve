@@ -1,7 +1,7 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
-// Why: PC13 lets a review reuse the leads commit preparation searched only when the range's hunk
+// Why: a review reuses the leads commit preparation searched only when the range's hunk
 // has the same text and its file is unchanged in the range's base tree. Reusing them under any
-// other condition would hand Investigate leads for code that is not the reviewed code, and nothing
+// other condition would hand a review leads for code that is not the reviewed code, and nothing
 // downstream would notice; never reusing them would silently redo commit-time work. This prepares
 // two commits of a small repository and checks which of a range's hunks reuse their leads.
 import { afterAll, expect, test } from "bun:test";

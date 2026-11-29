@@ -76,25 +76,25 @@ export const ManifestProgress = Context.Reference<
 >("@neuve/harness/ManifestProgress", { defaultValue: () => () => {} });
 
 /**
- * The range manifest (PC1, PC13, 10.20, 10.22), computed once per range at the review request and
- * stored under its base, head and merge-base OIDs: the range diff's hunks against the merge base,
- * each with its owned ranges and sides from the shared review rules (10.21), its allowance (9.17
- * with the 9.23 floor, over 9.27's review lines), its declared kinds as suggestions (10.23) and its
- * Q1 query; and the change facts as citable facts (10.22). It is what the review's front path reads,
+ * The range manifest, computed once per range at the review request and stored under its base,
+ * head and merge-base OIDs: the range diff's hunks against the merge base, each with its owned
+ * ranges and sides from the shared review rules, its allowance (a share of the route's window with
+ * a floor, over the review lines), its declared kinds as suggestions and its Q1 query; and the
+ * change facts as citable facts. It is what the review's front path reads,
  * keyed by exactly that: no retriever. Each hunk's top leads, and what the base index searched, are
  * the range's leads (`RangeLeads` below), a computation of their own keyed by this manifest and the
- * retriever, which no review step waits for (NEU-148).
+ * retriever, which no review step waits for.
  */
 
-/** 9.17's working share, pre-registered at 50% (proposal §2.2): the allowance share. */
+/** The allowance share: the working share of the route's window each hunk's allowance takes. */
 export const ALLOWANCE_SHARE = 0.5;
-/** 9.23's floor: every hunk gets at least this many tokens. */
+/** The allowance floor: every hunk gets at least this many tokens. */
 export const ALLOWANCE_FLOOR = 4_000;
 
 const Allowance = {
   allowanceShare: z.number().gt(0).max(1),
   allowanceFloor: z.int().min(0),
-  /** The route's model window W, which 9.17 multiplies. */
+  /** The route's model window W, which the allowance share multiplies. */
   window: z.int().min(1),
 };
 
@@ -116,7 +116,7 @@ export type FrontSettings = z.infer<typeof FrontSettings>;
 export const LeadSettings = z.strictObject({
   retriever: RetrieverConfig,
   /**
-   * How long a round of Graph lead searches is waited for (0013) before a hunk takes the keyword
+   * How long a round of Graph lead searches is waited for before a hunk takes the keyword
    * search's leads, set when the leads come from Graph; `GRAPH_DEADLINE_MS` for an older request.
    */
   graphWaitMs: z.int().min(1).max(600_000).optional(),
@@ -138,7 +138,7 @@ export const searchRetriever = (leads: RetrieverConfig): Bm25Config =>
       ? leads.fallback
       : DEFAULT_RETRIEVER;
 
-/** The manifest's settings only, so its key and content never hold the leads' (NEU-148). */
+/** The manifest's settings only, so its key and content never hold the leads'. */
 export const frontSettings = (
   settings: ManifestSettings | FrontSettings,
 ): FrontSettings => ({
@@ -181,11 +181,11 @@ export const ManifestHunk = z.strictObject({
     z.strictObject({ kind: z.string(), detail: z.string() }),
   ),
   declared: z.array(Suggestion),
-  /** Whether its changed lines count in 9.27's review lines (declared generated files do not). */
+  /** Whether its changed lines count in the review lines (declared generated files do not). */
   countsTowardReviewLines: z.boolean(),
   allowance: z.strictObject({
     tokens: z.int().min(0),
-    /** The exact computed share before the floor, so each hunk can also be measured at it (9.17). */
+    /** The exact computed share before the floor, so each hunk can also be measured at it. */
     exactShare: z.number().min(0),
     floored: z.boolean(),
   }),
@@ -216,7 +216,7 @@ export type RangeManifest = z.infer<typeof RangeManifest>;
 /**
  * The range manifest's computation. Version 2 holds no leads, no index and no retriever setting:
  * they moved to the range's leads (`rangeLeadsSpec`), which nothing on the review's path reads.
- * Version 3 uses canonical Git diff settings, excluding previously config-dependent hunks.
+ * Version 3 uses canonical Git diff settings, so local configuration cannot change hunks.
  */
 export const manifestSpec = (
   range: { readonly baseOid: string; readonly headOid: string },
@@ -438,7 +438,7 @@ const timedRetriever = (retriever: Retriever): Retriever => {
       const started = performance.now();
       return Effect.ensuring(
         effect,
-        // A Graph lead search can end after the review's attempt (0013): recorded either way.
+        // A Graph lead search can end after the review's attempt: recorded either way.
         Effect.suspend(() =>
           recordLate(
             Metric.update(
@@ -465,9 +465,9 @@ const timedRetriever = (retriever: Retriever): Retriever => {
 type LeadsFallback = "deadline" | "unavailable" | "failed";
 
 /**
- * A range's round of Graph lead searches (architecture record 0013): missing hunk searches run
+ * A range's round of Graph lead searches: missing hunk searches run
  * through a bounded pool, and the range's leads wait for the pool once, at most `waitMs`; no review
- * step waits for them (NEU-148). They queue for Graph's slot as background work; an agent's search
+ * step waits for them. They queue for Graph's slot as background work; an agent's search
  * goes ahead of them. A hunk whose
  * Graph leads are ready by then gets them; any other gets the keyword search's leads, with a note
  * saying so and why, and is counted as a fallback. Graph's searches are never cut off: each keeps
@@ -648,7 +648,7 @@ const computeManifest = (
   Effect.gen(function* () {
     const report = yield* ManifestProgress;
     const { baseTree, headTree } = trees;
-    // Each sub-step is a span under Precompute's (10.97): counts and labels only, never source.
+    // Each sub-step is a span under Precompute's: counts and labels only, never source.
     const files = yield* step(
       "harness.precompute.range-diff",
       diffTrees(repository, merge, range.headOid),
@@ -795,7 +795,7 @@ interface RangeTrees {
 
 /**
  * The range manifest the review's front path reads, computed once per base, head and merge base and
- * reused afterwards (5.4).
+ * reused afterwards.
  */
 export const frontManifest = (
   repository: string,
@@ -841,7 +841,7 @@ export const frontManifest = (
     }),
   );
 
-/** One hunk's top leads: `cached` were stored before (commit preparation, PC13); `searched` now. */
+/** One hunk's top leads: `cached` were stored before (commit preparation); `searched` now. */
 export const HunkLeadsEntry = z.strictObject({
   source: z.enum(["cached", "searched"]),
   ...HunkLeads.shape,
@@ -849,9 +849,9 @@ export const HunkLeadsEntry = z.strictObject({
 export type HunkLeadsEntry = z.infer<typeof HunkLeadsEntry>;
 
 /**
- * The range's leads (PC13, 10.108, 0013): each hunk's top leads from the configured retriever over
+ * The range's leads: each hunk's top leads from the configured retriever over
  * the range's base index, and what that index held. Keyed by the range manifest, the retriever
- * settings and the index recipe; no review step reads them (NEU-148). `neuve review show`, the
+ * settings and the index recipe; no review step reads them. `neuve review show`, the
  * harness comparison's evaluations and later reviews of the same hunks (through each hunk's own
  * leads key, `leads.ts`) do.
  */
@@ -873,7 +873,7 @@ export const RangeLeads = z.strictObject({
     searched: z.int().min(0),
     /** Cached leads whose file at that path differs in the base tree. */
     stale: z.int().min(0),
-    /** Hybrid leads only: hunks whose hybrid leads were not ready, which hold BM25's (10.118). */
+    /** Hybrid leads only: hunks whose hybrid leads were not ready, which hold BM25's. */
     fallback: z.int().min(0).optional(),
   }),
   /** Every manifest hunk, in its order; null for one with no query or no leads. */
@@ -895,7 +895,7 @@ export const rangeLeadsSpec = (
   config: {
     retriever: settings.retriever,
     index: indexRecipe(source),
-    // A Graph round's leads may be the keyword search's past the round's wait (0013).
+    // A Graph round's leads may be the keyword search's past the round's wait.
     ...(settings.retriever.id === "graph"
       ? {
           graphLeads: {
@@ -904,7 +904,7 @@ export const rangeLeadsSpec = (
           },
         }
       : {}),
-    // Hybrid leads are read stored, never computed here (10.118); a hunk without them gets BM25's.
+    // Hybrid leads are read stored, never computed here; a hunk without them gets BM25's.
     ...(settings.retriever.id === "hybrid"
       ? { hybridLeads: { fallback: DEFAULT_RETRIEVER } }
       : {}),
@@ -912,8 +912,8 @@ export const rangeLeadsSpec = (
 });
 
 /**
- * A range manifest as version 1 stored it, with each hunk's leads and the index inline: what a run
- * from before NEU-148 left. Readers only (`neuve review show`); nothing computes it any more.
+ * A range manifest as version 1 stored it, with each hunk's leads and the index inline: what older
+ * runs left. Readers only (`neuve review show`); nothing computes it.
  */
 export const legacyManifestSpec = (
   range: { readonly baseOid: string; readonly headOid: string },
@@ -959,7 +959,7 @@ export const LegacyRangeManifest = z.strictObject({
 });
 export type LegacyRangeManifest = z.infer<typeof LegacyRangeManifest>;
 
-/** An older manifest as the two it is now: the manifest, and its leads. */
+/** An older manifest split in two: the manifest, and its leads. */
 export const splitLegacyManifest = (
   key: string,
   legacy: LegacyRangeManifest,
@@ -1004,9 +1004,9 @@ const computeLeads = (
     const merge = manifest.range.mergeBase;
     const baseTree = manifest.range.baseTree;
     const range = manifest.range;
-    // Leads: reused where PC13's key matches; the base index is built only for the rest.
+    // Leads: reused where the hunk's leads key matches; the base index is built only for the rest.
     const leads = new Map<string, HunkLeadsEntry>();
-    /** Hunks whose Graph leads were not ready in time: they hold the keyword search's (0013). */
+    /** Hunks whose Graph leads were not ready in time: they hold the keyword search's. */
     const fellBack = new Set<string>();
     const missing: Array<HunkRecord> = [];
     yield* step(
@@ -1078,7 +1078,7 @@ const computeLeads = (
         }),
       );
       // Hybrid leads not stored by commit preparation are not ready: the keyword search's leads,
-      // disclosed on the hunk and counted as fallbacks (10.118).
+      // disclosed on the hunk and counted as fallbacks.
       const hybrid = settings.retriever.id === "hybrid";
       const built = yield* step(
         "harness.leads.retriever",
@@ -1192,7 +1192,7 @@ const computeLeads = (
       );
     }
     // Leads found ready (stored by commit preparation or an earlier review), computed by the
-    // review, or the keyword search's in place of Graph's not ready in time (10.108, 0013).
+    // review, or the keyword search's in place of Graph's not ready in time.
     for (const source of ["ready", "computed", "fallback"] as const) {
       const count = [...leads].filter(([hunkId, entry]) =>
         fellBack.has(hunkId)
@@ -1274,7 +1274,7 @@ const computeLeads = (
 
 /**
  * The range's leads, computed once per manifest, retriever and index recipe, and reused afterwards.
- * One run per key (record 0016, through the computation store): a second caller subscribes.
+ * One run per key (through the computation store): a second caller subscribes.
  */
 export const rangeLeads = (
   repository: string,
@@ -1285,7 +1285,7 @@ export const rangeLeads = (
   const spec = rangeLeadsSpec(manifest.key, settings, source);
   return Effect.gen(function* () {
     // A hybrid review records how many of the range's commits still had their hybrid leads
-    // queued or running when it read them (the overseer's call): a measured one shows zero.
+    // queued or running when it read them: a measured one shows zero.
     if (settings.retriever.id === "hybrid") {
       const sql = yield* Effect.serviceOption(SqlClient);
       if (Option.isSome(sql)) {

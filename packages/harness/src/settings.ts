@@ -26,7 +26,7 @@ import { StepEffort, activeStepEffort } from "./route.ts";
 import { isCompiled } from "./compiled.ts";
 
 /**
- * The user's own Neuve settings, outside any repository (10.32, proposal §2.1 and §3.8). Only this
+ * The user's own Neuve settings, outside any repository. Only this
  * file can turn on the OTLP export, so a repository's `.env` or environment, which Bun loads in
  * development, can never send a worker's spans anywhere. The path is built from the home directory
  * only: no environment variable such as `XDG_CONFIG_HOME` chooses it.
@@ -54,23 +54,23 @@ export const Settings = z.strictObject({
         .optional(),
     })
     .optional(),
-  /** Stack sources (11.15): off switch, total cap, git hosts, private default registry. */
+  /** Stack sources: off switch, total cap, git hosts, private default registry. */
   stack: StackSettings.optional(),
   /**
    * `route`: the route a review runs on when `neuve review` names none, and the one a worker checks
-   * it can serve (10.85, 10.17); the Anthropic route when absent. `claude` is the Claude
-   * subscription through Claude Code's own sign-in (12.59): the built-in `claude` account, exactly
+   * it can serve; the Anthropic route when absent. `claude` is the Claude
+   * subscription through Claude Code's own sign-in: the built-in `claude` account, exactly
    * what `neuve review --route claude` freezes. Accounts added with `neuve auth add` are named only
    * with `--route <name>`. `effort`: the effort every review
-   * this user requests freezes into its route, whichever route it names; the route's own (`medium`,
-   * 10.19) when absent. Research runs set `high` in a settings file of their own (10.126).
+   * this user requests freezes into its route, whichever route it names; the route's own (`medium`)
+   * when absent. Research runs set `high` in a settings file of their own.
    * `deadline`: the lifetime in minutes every review this user requests freezes into its budgets,
    * from the 10-minute default up to the longest a review job allows; 10 when absent. Replay runs
    * over large trees set a longer one, so Investigate leaves Assemble and Dispose time to run.
    * `reasoningSummaries`: telemetry for reading runs only, off when absent. On the OpenAI route,
    * every agent turn also stores the model's reasoning summary; the model never sees it again, but
    * the run's stages key apart from a measured run's.
-   * `responsibilitySections` (10.109): the units stage cuts each file's changed lines at the file's
+   * `responsibilitySections`: the units stage cuts each file's changed lines at the file's
    * own structure (an import block, a declaration, a function, a test, a heading section), read from
    * the structures Precompute stored. On unless false.
    * `stepEffort`: the effort a kind of step runs at instead of `effort` (`frame`, `map`,
@@ -100,16 +100,16 @@ export const Settings = z.strictObject({
       /** Retired. Scope and tests are part of every Lane review. */
       sectionReadingsScopeAndTests: z.boolean().optional(),
       /**
-       * Ignored (round 13): the call-line lift is the readings' behaviour, not a switch, so it
+       * Ignored: the call-line lift is the readings' behaviour, not a switch, so it
        * applies whenever the readings are on (`readings/evidence.ts`). Still parsed so a settings
-       * file that names it is not refused; cleanup deletes it.
+       * file that names it is not refused.
        */
       sectionReadingsCallsLiftGap: z.boolean().optional(),
       /**
        * `true`, beside the section readings: a section a code rule decides (`ruleDecisionsOf` in
-       * `section-rules.ts`, decision 14.17) gets no model reading; the plan lists it unread with
+       * `section-rules.ts`) gets no model reading; the plan lists it unread with
        * cause `rule-decided` and the rule's decision. Read only when the readings are on, whatever
-       * their mode. Absent or false: the plan, the readings and every key are exactly as before.
+       * their mode. Absent or false: the plan, the readings and every key are unchanged.
        * NOT FOR USE YET: until the readings' settled entry for a rule-decided section exists, such a
        * section is treated downstream as unreadable (no text to read), not as the rule decided it.
        */
@@ -122,7 +122,7 @@ export const Settings = z.strictObject({
     })
     .optional(),
   /**
-   * Investigate's search tools beyond BM25 (10.89) and the retriever its leads come from, with
+   * Investigate's search tools beyond BM25 and the retriever its leads come from, with
    * what each needs on this machine (`search-config.ts`). Absent: BM25 only, as before. The paths
    * are never part of a computation key; the identities they resolve to are.
    */
@@ -145,7 +145,7 @@ export const Settings = z.strictObject({
         })
         .optional(),
       /**
-       * Hybrid leads (10.117-10.119): fused Graph, BM25 and E0 leads, reranked, computed at commit
+       * Hybrid leads: fused Graph, BM25 and E0 leads, reranked, computed at commit
        * time on this machine. Self-contained, so setting it up never gives reviews' agents E0 or
        * Graph search (those stay `e0` and `graph`): the Python that runs both models, E0's snapshot,
        * the reranker's, and Graph's engine (the installed one beside the CLI when unnamed).
@@ -237,7 +237,7 @@ export const readSettings = (
 
 export type TelemetryMode = "off" | "logs" | "otlp";
 
-/** Resolve the owner's switch before opening a log or constructing an exporter (12.55). */
+/** Resolve the owner's switch before opening a log or constructing an exporter. */
 export const telemetryMode = (
   settings: Option.Option<Settings>,
   compiled = isCompiled(),
@@ -260,7 +260,7 @@ export const otlpTarget = (
     : Option.none<string>();
 
 /**
- * The run's telemetry (12.55): when on, its tracer writes to the run log. In OTLP mode,
+ * The run's telemetry: when on, its tracer writes to the run log. In OTLP mode,
  * spans also go to OTLP (`<baseUrl>/v1/traces`) and the attempt's
  * metrics, from `registry`, to `<baseUrl>/v1/metrics`. The run log receives the metrics at the
  * attempt's end while telemetry is on (telemetry.ts). The OTLP exporters are built from those explicit options

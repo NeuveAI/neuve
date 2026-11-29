@@ -81,7 +81,7 @@ export type PublishGap = {
   readonly detail: string;
   readonly cause?: string | undefined;
 };
-/** One batch of the review as its waiter knows it (NEU-148, the publish phase). */
+/** One batch of the review as its waiter knows it (the publish phase). */
 export type ReviewBatch = {
   /** `batchKeyOf(paths)`: the batch's key, which names its waiter. */
   readonly key: string;
@@ -139,10 +139,10 @@ type Read = Awaited<
 export interface ReviewStagesPort {
   readonly front: StartChild<FrontInput, FrontResult>;
   readonly leads?: StartChild<LeadsInput, LeadsResult>;
-  /** The range's commits' relations, which no step waits for (NEU-148); given only with readings on. */
+  /** The range's commits' relations, which no step waits for; given only with readings on. */
   readonly relations?: StartChild<RelationsInput, RelationsResult>;
   /**
-   * The head gate the readings wait on (NEU-148 round 20, `headGateOf`): the head's relations to the
+   * The head gate the readings wait on (`headGateOf`): the head's relations to the
    * readings' bound. Given with `relations`, created in the same commit.
    */
   readonly headGate?: StartChild<RelationsInput, RelationsResult>;
@@ -177,11 +177,11 @@ export interface ReviewStagesPort {
    */
   readonly readingsPlan?: StartChild<ReadingsPlanInput, ReadingsPlanResult>;
   /**
-   * The publish phase (NEU-148, WP8), given only when the run's frozen configuration has the
+   * The publish phase, given only when the run's frozen configuration has the
    * readings: one waiter per batch (`pi/stages/batch-waiter-task.ts`), the call to records'
    * `publishSettled`, and the ask for the follow-on run. The review publishes through them only
-   * when the readings port also gives `batches` and `settle`; otherwise it publishes as before
-   * (`publish`). A run publishes through one of the two, never both.
+   * when the readings port also gives `batches` and `settle`; otherwise it publishes through
+   * `publish`. A run publishes through one of the two, never both.
    */
   readonly batchWaiter?: StartChild<BatchWaiterInput, BatchWaiterResult>;
   /**
@@ -215,7 +215,7 @@ export interface ReviewStagesPort {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly followOn?: (signal?: AbortSignal) => Promise<FollowOnAnswer>;
-  /** The model readings of the changed sections (NEU-148); absent, the review has none. */
+  /** The model readings of the changed sections; absent, the review has none. */
   readonly readings?: {
     readonly prepare: (
       input: Omit<ReadingsPrepareInput, "front"> & {
@@ -515,7 +515,7 @@ let reviewsRunning = 0;
  *
  * Where the count can stay up: a host that closes while its review waits (an interrupted or held
  * claim) runs no phase that could see it, and a phase that returns without progress is faulted by
- * pi after it returned. Then the caches stay held until the process exits, as before this count.
+ * pi after it returned. Then the caches stay held until the process exits.
  * A read of the task that fails after a phase counts the review as ended; if it still runs, its
  * next phase counts it again, and the release in between only costs a rebuild.
  */
@@ -822,7 +822,7 @@ export const reviewTask = (
     version: REVIEW_TASK_VERSION,
     initial: () => ({ phase: "precompute" }),
     // An older live review starts again from Precompute; every stage it completed is keyed, so what
-    // the new shape still reads is reused, and what moved is computed again once.
+    // the current shape still reads is reused, and what moved is computed again once.
     migrate: (input) => ({
       input: input as unknown as ReviewTaskInput,
       checkpoint: { phase: "precompute" },
@@ -1254,7 +1254,7 @@ export const reviewTask = (
                 name: r.name,
                 outcome: ended[index],
               })),
-              // Only a cut plan says so, so the input is as before otherwise.
+              // Only a cut plan says so; no other input carries it.
               ...(at.publishing?.planCut === true ? { planCut: true } : {}),
             },
             runtime,

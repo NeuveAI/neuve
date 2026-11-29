@@ -11,7 +11,7 @@ import {
 import { SIGSTORE_TRUSTED_ROOT } from "./sigstore-trusted-root.ts";
 
 /**
- * Where an entry's upstream tree is, and how much that is proven (proposal SC4). In order:
+ * Where an entry's upstream tree is, and how much that is proven. In order:
  *
  * 1. **Attested upstream**: a SLSA provenance attestation that passes real Sigstore verification:
  *    the bundle's certificate chains to the Sigstore root, its transparency-log entry checks, the

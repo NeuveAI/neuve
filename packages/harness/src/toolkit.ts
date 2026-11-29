@@ -67,13 +67,13 @@ export interface ToolOutcome extends RuntimeToolOutcome {
   readonly child?: ChildRequest | undefined;
 }
 
-/** 10.18's cap on a tool result, which every tool has unless it declares another. */
+/** The cap on a tool result, which every tool has unless it declares another. */
 export const TOOL_RESULT_CAP = {
   tokens: TOOL_RESULT_TOKENS,
   bytes: TOOL_RESULT_BYTES,
 } as const;
 
-/** `read_many`'s larger cap (budget.ts `READ_MANY_RESULT_TOKENS`), the owner's ruling of 12 November. */
+/** `read_many`'s larger cap (budget.ts `READ_MANY_RESULT_TOKENS`). */
 export const READ_MANY_CAP = {
   tokens: READ_MANY_RESULT_TOKENS,
   bytes: READ_MANY_RESULT_BYTES,
@@ -89,7 +89,7 @@ export interface ToolSpec<I = unknown> extends Omit<
 > {
   readonly handle: (input: I, call?: ToolCall) => Effect.Effect<ToolOutcome>;
   readonly available?: false;
-  /** A larger result cap the tool declares (`ResultCap`); absent, 10.18's `TOOL_RESULT_CAP`. */
+  /** A larger result cap the tool declares (`ResultCap`); absent, `TOOL_RESULT_CAP`. */
   readonly resultCap?: ResultCap | undefined;
 }
 
@@ -303,7 +303,7 @@ export const toolInputRefusal = (
 };
 
 /**
- * A tool result as the agent reads it: the text and the budget line, held to the hard cap (10.18),
+ * A tool result as the agent reads it: the text and the budget line, held to the hard cap,
  * or to the larger cap its tool declares. A result that still exceeds it, which the tools' paging
  * should prevent, is cut with a note the agent can act on.
  */
@@ -328,7 +328,7 @@ export const nearCap = (
   cap.bytes;
 
 /**
- * How one MCP tool's input schema converts to zod (10.53): converted with `z.fromJSONSchema`, then
+ * How one MCP tool's input schema converts to zod: converted with `z.fromJSONSchema`, then
  * converted back with `z.toJSONSchema` and compared keyword by keyword. A schema whose validation
  * keywords do not all survive the round trip would let the proxied tool accept input its own schema
  * refuses, or refuse what it accepts, so it is refused rather than used lossily.

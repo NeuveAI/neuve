@@ -55,7 +55,7 @@ export const STAGES_EXTENSION = "neuve.stages";
 export const reviewStages = (services: StageServices): ReviewStages => {
   const { ctx } = services;
   const run = stageRun(services);
-  // The section readings' probe (NEU-148), only when the run's configuration has its block: a
+  // The section readings' probe, only when the run's configuration has its block: a
   // reading step's binding then carries its kind and rank.
   const readingsConfig = ctx.config.readings;
   const bound = readingBinds(services, run, readingsConfig !== undefined);
@@ -77,7 +77,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
       ? undefined
       : readingsPort(services, reading, readingsConfig, briefing),
   );
-  // The publish phase (NEU-148): readings on means the review publishes per batch.
+  // The publish phase: readings on means the review publishes per batch.
   const settled = settledStages(services, readings.port.readings);
 
   return {
@@ -252,7 +252,7 @@ export const reviewStages = (services: StageServices): ReviewStages => {
         }),
         signal,
       );
-      // Kept findings end at their recorded comments, or a code-written reason (12.41).
+      // Kept findings end at their recorded comments, or a code-written reason.
       for (const finding of summary.findings)
         services.capture({
           type: "lead.fate",

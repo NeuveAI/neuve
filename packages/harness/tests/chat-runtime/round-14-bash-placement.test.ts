@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { CapturedStorage } from "./captured-storage.ts";
 import { context, fixture, until } from "./fixture.ts";
 
-// A steer keeps its admission origin after task-scoped placement by an allowlisted read run under ruling 28b.
+// A steer keeps its admission origin after task-scoped placement by an allowlisted read run.
 for (const delayed of [false, true])
   for (const author of ["person", "agent@source"]) {
     test(`${author} steer, delayed=${delayed}: placement preserves release and delivery`, async () => {

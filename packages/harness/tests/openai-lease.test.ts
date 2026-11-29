@@ -1,4 +1,4 @@
-// Why: 10.129 runs reviews on cloud machines that share one ChatGPT sign-in whose refresh token
+// Why: reviews run on cloud machines that share one ChatGPT sign-in whose refresh token
 // rotates. Each machine must hold no sign-in: it asks one refresher for access tokens through a
 // program, and keeps them in memory only. What could go wrong lives at the process boundary, which
 // no type checks: a machine that runs the program on every request, keeps a token past its expiry,
@@ -162,7 +162,7 @@ const busy = (runs: number, body: string) => {
 };
 
 // Why: one refresher serves every machine and every model call, so under load it exits 75 often;
-// failing the lease at once ended recomposes and restarted whole review attempts.
+// failing the lease at once would end recomposes and restart whole review attempts.
 test("a busy refresher (exit 75) is asked again after a short wait, and nothing else is retried", async () => {
   const delays = [20, 20, 20];
   const recovers = busy(2, lease("leased-secret-9", Date.now() + 60 * 60_000));
@@ -194,8 +194,8 @@ test("a busy refresher (exit 75) is asked again after a short wait, and nothing 
   expect([cut.code, cut.transient]).toEqual(["lease", true]);
   expect(late.runs()).toBe(1);
 
-  // Why: the review found a wait that fit the deadline could leave the last run a few milliseconds,
-  // which then failed as "did not finish within 0 s" instead of reporting the busy refresher.
+  // Why: a wait that fits the deadline could leave the last run a few milliseconds,
+  // which would then fail as "did not finish within 0 s" instead of reporting the busy refresher.
   // The wait (100 to 300 ms) fits this deadline, but would leave the retry under a second.
   const squeezed = busy(99, "");
   const kept = await failure(
@@ -271,8 +271,8 @@ const parent = (child: string, body: string) => {
   };
 };
 
-// Why: the review found the time limit only killed the program itself, so a child that kept its
-// output open (a script that runs curl or modal without exec) held a review machine indefinitely.
+// Why: a time limit that killed only the program itself would let a child that keeps its output
+// open (a script that runs curl or modal without exec) hold a review machine indefinitely.
 test("the time limit, the output cap and the program's exit stop the children it started too", async () => {
   // Each child sleeps 140 s, far past this test's 20 s: a lease that waited for one fails by that
   // timeout, so no elapsed time is asserted.

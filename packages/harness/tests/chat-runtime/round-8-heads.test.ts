@@ -283,7 +283,7 @@ test("every recovery target and input follows the conversation head across Stop,
     ).wait(context);
     run.fake.frames.push({ text: "recovered" });
     expect((await run.submit("next input")).status).toBe("done");
-    // Ruling 25(b): both incomplete turns require a pinned fork.
+    // Both incomplete turns require a pinned fork.
     expect(run.fake.failures).toEqual([]);
     expect(run.fake.opened[2]?.start).toEqual({
       kind: "resume",

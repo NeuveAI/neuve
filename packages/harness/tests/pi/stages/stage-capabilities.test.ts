@@ -1,4 +1,4 @@
-// Why: running its own loop is all a coding chat needs, but a review stage also needs a submit tool
+// Running its own loop is all a coding chat needs, but a review stage also needs a submit tool
 // to end its round, a held stage to resume inside its turn, and each request's usage for its context
 // ceiling. A runtime that runs its own loop without those must be refused for stages, by name, both
 // when a request freezes and when its stage opens, before any session or model request.
@@ -12,7 +12,7 @@ import { world } from "./fixture.ts";
 
 const lacking = ["toolEndsTurn", "resumeInTurn", "perMessageUsage"] as const;
 
-// Reason: the freeze must refuse before any work is recorded, naming each missing capability.
+// The freeze must refuse before any work is recorded, naming each missing capability.
 test("freezing a Claude route refuses a loop-owning runtime that lacks what stages need", async () => {
   const fake = fakeRuntime([]);
   const capabilities = fake.registry.capabilities(route.account.name);
@@ -50,7 +50,7 @@ test("freezing a Claude route refuses a loop-owning runtime that lacks what stag
   expect(fake.probes()).toBe(0);
 });
 
-// Reason: a stage opened from an earlier freeze must refuse too, without a session or a model call;
+// A stage opened from an earlier freeze must refuse too, without a session or a model call;
 // one missing capability is enough.
 for (const missing of lacking)
   test(`a Claude stage refuses a loop-owning runtime without ${missing}`, async () => {
@@ -83,7 +83,7 @@ for (const missing of lacking)
     }
   });
 
-// Reason: the worker now registers the Codex runtime, so a review naming an account on it reaches
+// The worker registers the Codex runtime, so a review naming an account on it reaches
 // this check with Codex's own declared capabilities: refused by name, before any session.
 test("freezing a route on the Codex runtime's capabilities refuses it, naming what it lacks", async () => {
   const { capabilities: codex } = await import("@neuve/runtime-codex");

@@ -1,6 +1,6 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
 // Why: the shared Graph service queues each call by its class and stops waiting at the caller's
-// deadline (the engine's exit 75) while the search runs on and keeps its answer (0013). A review's
+// deadline (the engine's exit 75) while the search runs on and keeps its answer. A review's
 // search must ask as interactive with the review's remaining wait, background work as background
 // with none, and an exit 75 must come back as Graph still working (a disclosed fallback, recorded on
 // the search's span), never as Graph unavailable, or reviews would report a broken Graph whenever

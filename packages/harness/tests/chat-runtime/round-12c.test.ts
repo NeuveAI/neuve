@@ -21,9 +21,9 @@ class HeldAbortStorage extends CapturedStorage {
   }
 }
 
-// Reason: Ruling 28b must abort a recovered bash even if a prior attach died before its mark. Reopen must
+// A recovered bash is aborted even if a prior attach died before its mark. Reopen must
 // repeat the abort, and attach must not expose the channel while a mark is uncommitted.
-test("B18: an uncommitted attach abort leaves the saved tool safe to abort on another reopen", async () => {
+test("an uncommitted attach abort leaves the saved tool safe to abort on another reopen", async () => {
   const storage = new CapturedStorage();
   const source = await fixture({
     storage,

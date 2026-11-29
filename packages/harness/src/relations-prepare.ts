@@ -6,7 +6,7 @@ import type { OutlineSource } from "./graph-outline.ts";
 import { relationsComputation, relationsGapOf } from "./relations-index.ts";
 
 /**
- * Both sides of a range stored before a review (`neuve relations prepare <base>..<head>`, NEU-148).
+ * Both sides of a range stored before a review (`neuve relations prepare <base>..<head>`).
  * A review's readings decide their evidence at their start from what is stored (`storedRelations`),
  * and only commit preparation (a commit made here, still a branch tip) or the review's own
  * relations task, which ends after the readings decided, stores a side. So the first review of any

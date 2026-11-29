@@ -20,7 +20,7 @@ const LEVELS = ["done-when", "scope", "gathered"] as const;
 export const MAX_ROWS = 20;
 
 /**
- * The rows a unit's Guided stop is judged on (10.67, DI5): the ticket's "Done when" items, else its
+ * The rows a unit's Guided stop is judged on: the ticket's "Done when" items, else its
  * scope, else a gathered scope. The obligations of the unit's batch that name one of its hunks, and
  * those that name no hunk, which apply to all the batch's work (so a ticket's "Done when" item that
  * Understand mapped to no hunk is never hidden by an obligation that names one); then only those on
@@ -136,7 +136,7 @@ export const anchorResolves = (
   if (owned) return true;
   return checks.references.some((reference) => {
     const source = reference.source;
-    // A stack source is never under review (3.5, SC7): no finding anchors in its region.
+    // A stack source is never under review: no finding anchors in its region.
     if (source.origin === "scope" || source.origin === "stack") return false;
     const side = referenceSide(source, checks.sideOf);
     return (
@@ -149,9 +149,7 @@ export const anchorResolves = (
   });
 };
 
-// ---------------------------------------------------------------------------------------------
-// The lane, applied after the verdict (10.33; 4.5, 4.13, 4.14)
-// ---------------------------------------------------------------------------------------------
+// The lane, applied after the verdict.
 
 interface LaneOutcome {
   /** The verdict recorded as the agent's disposition, or none. */
@@ -161,7 +159,7 @@ interface LaneOutcome {
 }
 
 /**
- * What a lane-blind verdict becomes (4.5, 4.14; vocabulary: decision dock): on agentic and
+ * What a lane-blind verdict becomes: on agentic and
  * human-suggested work, a disposition; on human-required work, a suggested review, and a request
  * for changes also recorded as the agent's disposition, which reaches the person as context; on
  * static-automation work, which closes without a disposition, only a request for changes.
@@ -188,7 +186,7 @@ export const applyLane = (
 };
 
 /**
- * The proof an approval cites (10.83): for each validation requirement, the proof records it rests
+ * The proof an approval cites: for each validation requirement, the proof records it rests
  * on with their coverage, or a plain statement that proof is not recorded. Written by code from the
  * assessment, after the lane-blind review, so the reviewer never saw the coverage grades.
  */
@@ -223,7 +221,7 @@ export const requirementsProof = (
             ? `"${r.requirement.slice(0, 120)}": proof is not recorded.`
             : `"${r.requirement.slice(0, 120)}" rests on ${r.proof.length} proof record(s) (${r.coverage}).`,
         );
-  // The records themselves are the disposition's `proof` citations (10.83).
+  // The records themselves are the disposition's `proof` citations.
   return { proof, text: `Proof: ${lines.join(" ")}` };
 };
 
@@ -258,7 +256,7 @@ export const LinkedReview = z.strictObject({
     findings: z
       .array(
         z.strictObject({
-          // Retained reviews predate the finding ledger (12.41).
+          // Retained reviews predate the finding ledger.
           id: z.string().min(1).optional(),
           anchor: z.strictObject({
             path: z.string(),

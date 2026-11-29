@@ -1,9 +1,8 @@
 // Why: the provider refuses a request whose answer schema is outside its subset, and that holds the
-// whole review (the first probe run: an Assess answer sent back, then its final answer asked for in
-// structured form, refused with `invalid_json_schema` because the rows were tuples). So each reading
-// kind's submit schema is built into its wire form exactly as the provider layer builds it, for the
-// submit tool and for the structured final answer, with the functions it uses, and held to the
-// strict subset: and a value in that form reads back through the same path and passes zod.
+// whole review. So each reading kind's submit schema is built into its wire form exactly as the
+// provider layer builds it, for the submit tool and for the structured final answer, with the
+// functions it uses, and held to the strict subset: and a value in that form reads back through the
+// same path and passes zod.
 import { expect, test } from "bun:test";
 import type { z } from "zod";
 import {
@@ -70,7 +69,7 @@ const specs: ReadonlyArray<readonly [string, AgentSpec<unknown>]> = [
       turnLimit: 2,
     }).spec as AgentSpec<unknown>,
   ],
-  // Scope and tests (round 11): each reading's own form, held to the same subset.
+  // Scope and tests: each reading's own form, held to the same subset.
   [
     "assess, scope and tests",
     assessStep({
@@ -247,7 +246,7 @@ test("a value in the strict form, nulls where a field is absent, reads back and 
           {
             f: 1,
             checked: "Read it.",
-            // Each row gives its reading beside its status (answer version 6, the row-reading round).
+            // Each row gives its reading beside its status.
             rows: [
               {
                 row: "D1",
@@ -386,10 +385,10 @@ test("Verify keeps the anchor locations inside the task budget and computation k
   );
 });
 
-// Why (round 2f): the answers became classes (Assess) and lists by verdict (Lane review), and the
-// bounds moved from what zod refuses to what code clips and counts. The provider must still be told
-// every bound in words, and each new list must be a plain list of integers inside a small object,
-// never a tuple, in both wire forms.
+// Why: Assess answers are classes and Lane review answers are lists by verdict, with bounds that
+// code clips and counts rather than zod refusing them. The provider must still be told every bound
+// in words, and each list must be a plain list of integers inside a small object, never a tuple, in
+// both wire forms.
 test("the class and verdict-list shapes are lists of integers in small objects, and every cap is still stated to the model", () => {
   const [assess, review] = specs.map(([, spec]) => spec);
   const node = (schema: Record<string, unknown>, ...path: Array<string>) =>
@@ -413,7 +412,7 @@ test("the class and verdict-list shapes are lists of integers in small objects, 
       expect(list["type"]).toBe("array");
       expect(node(form, "classes", "[]", key, "[]")["type"]).toBe("integer");
     }
-    // Round 2h: the smaller caps and bounds, each stated to the model in both forms.
+    // The smaller caps and bounds, each stated to the model in both forms.
     expect(node(form, "classes", "[]", "F")["description"]).toBe(
       "at most 4 items",
     );
@@ -439,7 +438,7 @@ test("the class and verdict-list shapes are lists of integers in small objects, 
     expect(node(form, "classes", "[]", "gaps", "[]", "t")["description"]).toBe(
       "at most 60 characters",
     );
-    // Round 2h: an impact entry is only for existing behaviour that changes.
+    // An impact entry is only for existing behaviour that changes.
     expect(node(form, "impact", "[]", "effect")["enum"]).toEqual([
       "narrowed",
       "disabled",

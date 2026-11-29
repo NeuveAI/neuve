@@ -1,7 +1,7 @@
-// Why: the raw-capture mask ran over serialized JSON, so an email right after an escape (`\nann@…`)
-// took the escape's letter with it and left records that no longer parse (6 of 14,260, review
-// parity §7). These pin the stored-record boundary: masking over parsed strings keeps every record
-// readable with its keys and escapes, and input that is not JSON is reported, not repaired.
+// Why: a mask over serialized JSON would let an email right after an escape (`\nann@…`) take the
+// escape's letter with it and leave records that do not parse. These pin the stored-record
+// boundary: masking over parsed strings keeps every record readable with its keys and escapes, and
+// input that is not JSON is reported, not repaired.
 import { expect, test } from "bun:test";
 import {
   maskJson,

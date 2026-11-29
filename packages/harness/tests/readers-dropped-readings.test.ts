@@ -1,11 +1,9 @@
-// Why (NEU-148, readers round 18, the release retest's item ii): when the section readings' plan
-// failed admission (a repository path over the budget host's limit), the review went on with no
-// section readings and said nothing, so a person read a packet that looked like the redesign's. Every
-// drop of the plan now publishes per batch from a plan that stands in for it, every section the
-// person's with the builder's note, and one run gap that says how the plan ended; "nothing to read"
-// and the off switch say nothing. These drive the real review task, the real plan task with the
-// real readings port and the real batch waiters, and publish through the real `publishSettled` on
-// a real Records store, with stand-in front, finder, fill, link and old-packet stages.
+// When the section readings' plan is dropped (it failed admission, failed or was cut), every batch
+// publishes from a plan that stands in for it, every section the person's with the builder's note,
+// and one run gap that says how the plan ended; "nothing to read" and the off switch say nothing.
+// These drive the real review task, the real plan task with the real readings port and the real
+// batch waiters, and publish through the real `publishSettled` on a real Records store, with
+// stand-in front, finder, fill, link and old-packet stages.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -295,7 +293,7 @@ const runReview = async (
       )).computation.key;
     }),
   );
-  // The Frame collect reads for each unit's Guided rows (round 25).
+  // The Frame collect reads for each unit's Guided rows.
   const frameKey = await plain(
     Effect.gen(function* () {
       const computations = yield* Computations.ComputationStore;
@@ -513,10 +511,10 @@ const runReview = async (
   }
 };
 
-// Reason: the defect. The readings' plan fails admission inside the real review: the review still
-// publishes per batch through the real publisher, never the old packet, the packet carries the one
-// gap with its exact text, and every section is human-required with the builder's note, with no
-// agent's disposition anywhere.
+// The readings' plan fails admission inside the real review: the review still publishes per batch
+// through the real publisher, never the old packet, the packet carries the one gap with its exact
+// text, and every section is human-required with the builder's note, with no agent's disposition
+// anywhere.
 test.skipIf(graph.skip)(
   "a readings plan refused admission publishes every section to a person, with the gap that says the plan failed",
   async () => {
@@ -557,8 +555,8 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason: no false alarms. A range with nothing to read, and the off switch, publish the old packet
-// as before: no section-readings gap, no per-batch packet.
+// No false alarms. A range with nothing to read, and the off switch, publish the old packet: no
+// section-readings gap, no per-batch packet.
 test.skipIf(graph.skip)(
   "nothing to read, and the readings off, publish as before with no section-readings gap",
   async () => {
@@ -588,9 +586,9 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason (review N1): no silent drop. A dropped plan whose batches cannot be formed (the stored Map
-// holds none of the changed hunks), or a run with the readings port but no publish phase, publishes
-// the old packet; it carries the line that no reading ran, and only that section-readings line.
+// No silent drop. A dropped plan whose batches cannot be formed (the stored Map holds none of the
+// changed hunks), or a run with the readings port but no publish phase, publishes the old packet;
+// it carries the line that no reading ran, and only that section-readings line.
 test.skipIf(graph.skip)(
   "a dropped plan with no batch to publish, or no publisher, puts the no-readings line on the old packet",
   async () => {
@@ -637,9 +635,9 @@ const sectionKeysOf = (
     batch.units.flatMap((unit) => unit.sections.map((section) => section.key)),
   );
 
-// Reason (round 31, the reviewer's addendum): a plan cut at the cut-off is "not reached", as a cut
-// reading is. With a successor, the stand-in plan's batches all wait: nothing is decided, every
-// batch is pending, the run asks for its follow-on, and the gap says the sections wait.
+// A plan cut at the cut-off is "not reached", as a cut reading is. With a successor, the stand-in
+// plan's batches all wait: nothing is decided, every batch is pending, the run asks for its
+// follow-on, and the gap says the sections wait.
 test.skipIf(graph.skip)(
   "a first run whose plan is cut publishes nothing decided, holds every batch, and asks one follow-on",
   async () => {
@@ -663,9 +661,9 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason (the reviewer's addendum): with no successor, the cut plan's batches settle by the last-run
-// rule: every section human-required, cause not-reached, no disposition, the gap saying a person
-// decides each one; no follow-on is asked.
+// With no successor, the cut plan's batches settle by the last-run rule: every section
+// human-required, cause not-reached, no disposition, the gap saying a person decides each one; no
+// follow-on is asked.
 test.skipIf(graph.skip)(
   "a run with no successor whose plan is cut settles every section as human-required, not reached",
   async () => {
@@ -696,9 +694,9 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason (the reviewer's addendum, and round 31's reversal check): a follow-on whose plan is cut
-// off holds its batches and asks again, so the chain never stalls; when a later run's real plan
-// decides, nothing decided earlier is reversed (the cut runs decided no section, by key).
+// A follow-on whose plan is cut off holds its batches and asks again, so the chain never stalls;
+// when a later run's real plan decides, nothing decided earlier is reversed (the cut runs decided
+// no section, by key).
 test.skipIf(graph.skip)(
   "a follow-on whose plan is cut holds every batch and asks again; the real plan then decides with no reversal",
   async () => {
@@ -738,9 +736,9 @@ test.skipIf(graph.skip)(
   240_000,
 );
 
-// Reason (round 32): a missing readings document does not prove a cut-off. A `prepare` that throws
-// leaves none too; its plan failed, so the run settles every section as the person's at once, asks
-// no follow-on, and the gap says the plan failed, never that a cut-off happened.
+// A missing readings document does not prove a cut-off. A `prepare` that throws leaves none too;
+// its plan failed, so the run settles every section as the person's at once, asks no follow-on, and
+// the gap says the plan failed, never that a cut-off happened.
 test.skipIf(graph.skip)(
   "a prepare that throws settles every section as failed, asks no follow-on, and says the plan failed",
   async () => {

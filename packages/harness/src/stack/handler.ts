@@ -45,7 +45,7 @@ import {
 } from "./telemetry.ts";
 
 /**
- * The worker's stack jobs (proposal SC1, SC6). `stack.fetch` and `stack.index` run in the
+ * The worker's stack jobs. `stack.fetch` and `stack.index` run in the
  * background slot; each handler waits at the heavy-work gate holding nothing, then starts a child
  * process of the worker (`neuve worker stack-fetch` or `stack-index`) at nice 10 in the scrubbed
  * environment, so the downloads, git fetches, extraction, ranking grep and index builds yield to
@@ -191,9 +191,9 @@ const runChild = (
 
 /**
  * A stack job's log, `<store>/stack-logs/<kind>-<job seq>.jsonl`: the run-log tracer's sink for the
- * job's span and its events, and the job's metrics at its end (10.97), as the scope job keeps its
+ * job's span and its events, and the job's metrics at its end, as the scope job keeps its
  * own log. Kept beside the repository's run logs, not among them, since no run owns it. Each new
- * job's log prunes those older than 30 days, raw captures' retention (8.10), so one file per job
+ * job's log prunes those older than 30 days, raw captures' retention, so one file per job
  * never piles up.
  */
 export const STACK_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -417,7 +417,7 @@ export const stackFetchHandler =
         );
         return;
       }
-      // From here the job does work: its span, events and metrics go to its log (10.97).
+      // From here the job does work: its span, events and metrics go to its log.
       yield* Effect.gen(function* () {
         const gitPath = yield* gitPathOf();
         const input: ChildFetchInput = {
@@ -547,7 +547,7 @@ export const isDeclaredStackFile = (path: string) => {
 };
 
 /**
- * The refresh from `commit.prepare` (SC1): when a commit changes a file a capability declares, a
+ * The refresh from `commit.prepare`: when a commit changes a file a capability declares, a
  * `stack.fetch` for that commit, keyed by the declared files' blobs, so a rebase that carries one
  * lockfile through many commits fetches once. Every fetch path draws on the same head-only budget,
  * which the fetch itself applies. Never fails the commit's preparation.

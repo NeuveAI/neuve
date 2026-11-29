@@ -1,7 +1,6 @@
-// Why: an outline read of a whole size group was one shared publication by value, and on this
-// repository one was 294 MB against a 128 MiB limit. The run that computed it then failed its own
-// caller, who retried. The holder must keep its answer, and a read must come in parts that fit,
-// each its own shared work (record 0016), run a few at a time within the CPU budget.
+// Why: an outline read of a whole size group as one shared publication by value can pass the
+// 128 MiB publication limit and fail its own caller. The holder must keep its answer, and a read
+// must come in parts that fit, each its own shared work, run a few at a time within the CPU budget.
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -276,7 +275,7 @@ test.skipIf(graph.skip)(
       );
       expect(new Set(keys).size).toBe(parts.length);
       expect(keys).not.toContain(outlineReadKey(files, source).key);
-      // The whole group fits one part under the real limit: the read it always was.
+      // The whole group fits one part under the real limit: one read.
       expect(outlineParts(files, {}, policy.maximumBytes)).toHaveLength(1);
       const calls = engine(false);
       try {

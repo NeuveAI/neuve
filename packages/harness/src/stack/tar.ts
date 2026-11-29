@@ -3,7 +3,7 @@ import { CollisionCheck, cleanPath, pathRefusal } from "./paths.ts";
 
 /**
  * A reader for the published archives of registries (npm's `.tgz`): gzip, then tar in its ustar,
- * pax and GNU long-name forms. It is Neuve's own so every rule of SC7 is applied before a byte is
+ * pax and GNU long-name forms. It is Neuve's own so every path rule is applied before a byte is
  * written: only regular files and folders are accepted; links, devices and FIFOs refuse the
  * archive, as do the path rules in `paths.ts`. Nothing in an archive is ever run.
  */

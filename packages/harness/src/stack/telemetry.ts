@@ -1,12 +1,12 @@
 import { Metric } from "effect";
 
 /**
- * Stack sources' telemetry (10.97): every timing is an OpenTelemetry span, span event or metric
+ * Stack sources' telemetry: every timing is an OpenTelemetry span, span event or metric
  * through Effect, never a bespoke record. Tool calls already run in `harness.tool-call` spans
  * (toolkit.ts), which the stack tools annotate and time here; the fetch and index jobs run in
  * `harness.stack.fetch` and `harness.stack.index` spans in the worker, with one span event per
  * entry, tree or stop, written to the job's log by the run-log tracer (stack/handler.ts).
- * Attributes carry names, counts, sizes and identifiers only, never fetched text (10.16).
+ * Attributes carry names, counts, sizes and identifiers only, never fetched text.
  */
 
 export const STACK_SPANS = {

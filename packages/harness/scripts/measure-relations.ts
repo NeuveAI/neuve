@@ -1,5 +1,5 @@
 /**
- * Measures one commit's relations index (NEU-148 WP11) against a scratch store under TMPDIR: the
+ * Measures one commit's relations index against a scratch store under TMPDIR: the
  * engine's compact snapshot read, the index build and its storage, then the same computation again
  * against the same store (a stored read). The cold pass includes making the scratch store's private
  * Graph clone of the repository, which the engine reads. Prints one JSON line with both passes. The

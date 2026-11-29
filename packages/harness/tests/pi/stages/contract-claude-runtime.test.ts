@@ -311,7 +311,7 @@ async function setup(
   };
 }
 
-// Why: one-turn stages must run the submit in their only message before the runtime backstop acts.
+// One-turn stages must run the submit in their only message before the runtime backstop acts.
 test("Claude one-turn stage submits in its only message without final generation", async () => {
   const round = turn([
     { callId: "only-submit", name: "submit_frame", input: { answer: 5 } },
@@ -356,7 +356,7 @@ test("Claude one-turn stage submits in its only message without final generation
   }
 });
 
-// Why: exhausting a one-turn stage with text must still allow its separate structured final generation.
+// Exhausting a one-turn stage with text must still allow its separate structured final generation.
 test("Claude one-turn text stage returns its supplied final output", async () => {
   const first = turn([]);
   const final = turn([], { structured: { answer: 3 }, reopen: true });
@@ -392,7 +392,7 @@ test("Claude one-turn text stage returns its supplied final output", async () =>
   }
 });
 
-// Why: a one-turn stage whose only submit fails its check ends that round from the tool. Claude Code
+// A one-turn stage whose only submit fails its check ends that round from the tool. Claude Code
 // ends a turn only on a result it isn't told is an error, so the refusal must reach it unflagged;
 // the stage then runs its final generation instead of failing the run.
 test("Claude one-turn stage with a refused submit returns its final generation", async () => {
@@ -452,7 +452,8 @@ test("Claude one-turn stage with a refused submit returns its final generation",
   }
 });
 
-// Why: allowing the limit's own message to settle must still reject further output and apply the final-generation policy.
+// Allowing the limit's own message to settle must still reject further output and apply the
+// final-generation policy.
 test("Claude one-turn backstop rejects further output and the engine runs its final generation", async () => {
   const first = turn([]);
   const entries = first.entries;
@@ -506,7 +507,7 @@ test("Claude one-turn backstop rejects further output and the engine runs its fi
   }
 });
 
-// Why: a streamed call can be announced before its assistant frame supplies the saved point.
+// A streamed call can be announced before its assistant frame supplies the saved point.
 test("Claude partial-stream failure requires explicit resume without running a tool", async () => {
   const round = turn([], { invoked: [] });
   const entries = round.entries;
@@ -601,7 +602,7 @@ test("Claude partial-stream failure requires explicit resume without running a t
   }
 });
 
-// Why: MCP cancellation before the assistant frame buffers an errored settlement in the real adapter.
+// MCP cancellation before the assistant frame buffers an errored settlement in the real adapter.
 for (const status of ["completed", "provider-failed"] as const) {
   test(`Claude buffered MCP cancellation keeps the ${status} turn outcome`, async () => {
     const entered = Promise.withResolvers<void>();
@@ -712,7 +713,7 @@ for (const status of ["completed", "provider-failed"] as const) {
   });
 }
 
-// Why: Claude settles undelegated siblings before turn.finished after an accepted submission.
+// Claude settles undelegated siblings before turn.finished after an accepted submission.
 test("Claude submission cancels an uninvoked sibling without a protocol error", async () => {
   const submit = {
     callId: "submit",
@@ -756,7 +757,7 @@ test("Claude submission cancels an uninvoked sibling without a protocol error", 
   }
 });
 
-// Why: final generations expose tools to Claude but the engine must refuse them without effects.
+// Final generations expose tools to Claude but the engine must refuse them without effects.
 test("Claude final-turn tools are refused and the turn ends cleanly", async () => {
   const first = turn([{ callId: "allowed", name: "probe", input: { n: 1 } }]);
   const final = turn([{ callId: "refused", name: "probe", input: { n: 2 } }], {
@@ -810,7 +811,7 @@ test("Claude final-turn tools are refused and the turn ends cleanly", async () =
   }
 });
 
-// Why: a committed tool-result carrier is the restart boundary, so its tools must never run twice.
+// A committed tool-result carrier is the restart boundary, so its tools must never run twice.
 test("Claude resumes between rounds at the carrier without repeating a tool", async () => {
   const crashed = Promise.withResolvers<void>();
   let interrupted = false;

@@ -17,7 +17,7 @@ import {
 } from "./search-index.ts";
 
 /**
- * The frozen-candidate seam (10.89, suggested in the 9.57 review): a candidate's leads read from a
+ * The frozen-candidate seam: a candidate's leads read from a
  * file instead of searched, under the candidate's own name and the file's SHA-256 in the leads key,
  * so the end-to-end check's frozen R(H3-E0) or R(H1-E0) leads never pass for BM25's.
  *
@@ -28,7 +28,7 @@ import {
  * diff text (`diffText`). A row is
  * matched to the range's harness hunk on the same path by diff text, else by header, else by
  * overlapping lines. Each region becomes a search
- * result at the base tree with the 10.45 metadata of the shared chunk it overlaps most; a region
+ * result at the base tree with the metadata of the shared chunk it overlaps most; a region
  * not in the base tree is skipped. A hunk no row matches gets the fallback retriever's leads.
  */
 

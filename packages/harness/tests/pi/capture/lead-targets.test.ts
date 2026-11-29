@@ -1,6 +1,6 @@
-// Why: a lead attached to two units reaches Publish once per target, and the ledger kept one final
-// fate per lead from whichever event came last: a unit withheld after another was published, or a
-// late hand-off, erased the publication and reopened the lead. This drives the stage producer's
+// Why: a lead attached to two units reaches Publish once per target, so a unit withheld after
+// another was published, or a late hand-off, must not erase the publication and reopen the lead,
+// whichever event comes last. This drives the stage producer's
 // event shape through the public leaf (journal, direct export, folder reader) in both orders.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
