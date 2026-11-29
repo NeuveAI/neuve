@@ -11,7 +11,9 @@ import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
+  writeFileSync,
   realpathSync,
   symlinkSync,
   rmSync,
@@ -359,6 +361,44 @@ test("a pruned capture is refused by name", async () => {
   const done = exportDumpFrom(isolatedRepo, run, join(base, "datasets-pruned"));
   expect(done.code).toBe(2);
   expect(done.stderr).toContain("raw capture pruned on");
+});
+
+test("a refused filing prints its public reason, by run and by capture", async () => {
+  const run = "01M5V9FNPH0GA6XREDPJR5KWCH";
+  const capture = await stored(run);
+  runLog(run, [admitted, snapshot(capture), completed]);
+  const root = join(base, "datasets-refiled");
+  const first = exportDump(run, root);
+  expect(first.code).toBe(0);
+  const record = join(JSON.parse(first.stdout).directory, "export.json");
+  const filed = JSON.parse(readFileSync(record, "utf8"));
+  writeFileSync(
+    record,
+    JSON.stringify({ ...filed, retention: { policy: "another policy" } }),
+  );
+  const refusal =
+    "neuve: the folder was filed with another source, retention or redaction\n";
+  const byRun = exportDump(run, root);
+  expect([byRun.code, byRun.stderr]).toEqual([2, refusal]);
+  const byCapture = Bun.spawnSync(
+    [
+      "bun",
+      CLI,
+      "review",
+      "export-dump",
+      "--capture",
+      capture,
+      "--store",
+      location.directory,
+      "--root",
+      root,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  expect([byCapture.exitCode, byCapture.stderr.toString()]).toEqual([
+    2,
+    refusal,
+  ]);
 });
 
 test("its arguments are checked before the store is read", () => {

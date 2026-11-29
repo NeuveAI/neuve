@@ -462,7 +462,125 @@ for (const partial of [false, true])
         [],
       ),
     ).toThrow();
+    const longer = JSON.parse(
+      JSON.stringify(native.content).replace(
+        /reasoning summary, (\d+) characters/,
+        (_, characters: string) =>
+          `reasoning summary, ${Number(characters) + 1} characters`,
+      ),
+    );
+    expect(() =>
+      reconcileProviderOutput(
+        portable,
+        projected,
+        { ...native, content: longer },
+        [],
+      ),
+    ).toThrow();
   });
+
+test("portable comparison counts only withheld reasoning and the empty join", () => {
+  const S = (n: number) => `<withheld: reasoning summary, ${n} characters>`;
+  const E = (n: number) => `<withheld: encrypted reasoning, ${n} characters>`;
+  const usage = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+  };
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const thinking = (text: string, thinkingSignature = E(9)) =>
+    Json.parse([{ type: "thinking", thinking: text, thinkingSignature }]);
+  const item = (fields: object) =>
+    JSON.stringify({ type: "reasoning", id: "i", ...fields });
+  const agrees = (decoded: Json, native: Json) => {
+    try {
+      reconcileProviderOutput(
+        call("openai-responses", []),
+        {
+          content: decoded,
+          responseId: "r",
+          responseModel: null,
+          usage,
+          finish: null,
+          diagnostics: [],
+        } as never,
+        {
+          content: native,
+          usage: { ...usage, cost },
+          responseId: "r",
+          stopReason: "error",
+        } as never,
+        [],
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const cases: ReadonlyArray<[string, Json, Json, boolean]> = [
+    ["empty join", thinking(""), thinking(S(0)), true],
+    ["empty join against text", thinking(""), thinking(S(5)), false],
+    ["joined parts", thinking(`${S(3)}\n\n${S(4)}`), thinking(S(9)), true],
+    ["joined deltas", thinking(`${S(3)}${S(4)}`), thinking(S(7)), true],
+    [
+      "joined parts of another length",
+      thinking(`${S(3)}\n\n${S(4)}`),
+      thinking(S(8)),
+      false,
+    ],
+    ["unwithheld space", thinking(" "), thinking(S(1)), false],
+    ["unwithheld newlines", thinking("\n\n"), thinking(S(2)), false],
+    ["unwithheld ideographic space", thinking("　"), thinking(S(1)), false],
+    [
+      "concatenated signature",
+      thinking(S(0), `${E(3)}${E(4)}`),
+      thinking(S(0), E(7)),
+      true,
+    ],
+    ["empty signature", thinking(S(0), ""), thinking(S(0), E(500)), false],
+    ["blank signature", thinking(S(0), "  "), thinking(S(0), E(500)), false],
+    [
+      "redacted with an empty signature",
+      thinking("[Reasoning redacted]", ""),
+      thinking(S(20)),
+      false,
+    ],
+    [
+      "redacted with a withheld signature",
+      thinking("[Reasoning redacted]"),
+      thinking(S(20)),
+      true,
+    ],
+    [
+      "item with an empty summary part",
+      thinking(S(0), item({ summary: [{ type: "summary_text", text: "" }] })),
+      thinking(S(0), E(50)),
+      false,
+    ],
+    [
+      "item with empty encrypted content",
+      thinking(S(0), item({ summary: [], encrypted_content: "" })),
+      thinking(S(0), E(50)),
+      false,
+    ],
+    [
+      "item with withheld parts and content",
+      thinking(
+        S(3),
+        item({
+          summary: [{ type: "summary_text", text: S(3) }],
+          encrypted_content: E(9),
+        }),
+      ),
+      thinking(S(3), E(50)),
+      true,
+    ],
+  ];
+  for (const [name, decoded, native, expected] of cases)
+    expect([name, agrees(decoded, native)]).toEqual([name, expected]);
+});
 
 test("portable context preserves model semantics and user JSON", () => {
   const value = Json.parse({
