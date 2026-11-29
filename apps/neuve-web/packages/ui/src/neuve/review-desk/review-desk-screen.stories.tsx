@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, fireEvent, waitFor, within } from "storybook/test"
 
 import {
+  crowdedRangesDeskFixture,
   goDeliveryDeskFixture,
   longFileDeskFixture,
   POLICY_COMMENT_ID,
@@ -33,6 +34,8 @@ import {
   diffHosts as hosts,
   diffRoot,
   expectAttached,
+  fileCard,
+  fileRoot,
   floatingCard,
   headerRows,
   mainColumn,
@@ -2131,6 +2134,31 @@ export const DockTabHoldsTheRestDock: Story = {
       canvasElement,
       userEvent,
       dockStops(dock)[0]!
+    )
+  },
+}
+
+/**
+ * The unit's file at real volume, inside the desk: Owned ranges folds other
+ * units' changes into gap rows; Whole file gives each of their runs an owner
+ * chip that links to its unit.
+ */
+export const CrowdedRanges: Story = {
+  args: { data: crowdedRangesDeskFixture },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const file = crowdedRangesDeskFixture.files[0]!.path
+    await fileRoot(canvasElement, file)
+    const card = fileCard(canvasElement, file)
+    await waitFor(() =>
+      expect(card.querySelectorAll("[data-gap-row]")).toHaveLength(5)
+    )
+    await userEvent.click(
+      within(card).getByRole("radio", { name: "Whole file" })
+    )
+    await waitFor(() =>
+      expect(canvas.getAllByRole("link", { name: /Open unit$/ })).toHaveLength(
+        12
+      )
     )
   },
 }

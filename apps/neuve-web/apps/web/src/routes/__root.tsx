@@ -37,8 +37,7 @@ import type { PageChange, PageEvent } from "@/server/live-events"
 import { codingReturnFrom } from "@/components/coding-return"
 import { liveReload } from "@/components/live-reload"
 
-/** The mock pages render fixtures: nothing there follows Records. */
-const isMock = (pathname: string) => /^\/mock(?:\/|$)/.test(pathname)
+/** `/workspace` hands over to Ace: it shows nothing from Records. */
 const isCodingRedirect = (pathname: string) => pathname === "/workspace"
 
 export const Route = createRootRoute({
@@ -46,8 +45,7 @@ export const Route = createRootRoute({
   // older than the mark it is compared with. A store that cannot be read
   // leaves the pages as they load, with nothing to follow.
   beforeLoad: async ({ location }): Promise<{ live: LiveMark | null }> => {
-    if (isMock(location.pathname) || isCodingRedirect(location.pathname))
-      return { live: null }
+    if (isCodingRedirect(location.pathname)) return { live: null }
     try {
       return { live: await loadLiveMark() }
     } catch {
@@ -285,11 +283,10 @@ function CodingReturnLink() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const live = Route.useRouteContext({ select: (context) => context.live })
-  const mock = useLocation({
-    select: (location) =>
-      isMock(location.pathname) || isCodingRedirect(location.pathname),
+  const redirecting = useLocation({
+    select: (location) => isCodingRedirect(location.pathname),
   })
-  useLiveRecords(!mock)
+  useLiveRecords(!redirecting)
   useReloadOnMark(live)
   // Embedded in Ace's Review tab: each settled route, the title and a spare
   // Escape go to Ace. On the app's own address it does nothing.
@@ -306,7 +303,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body>
         <LiveStatusProvider status={status}>
           <NeuveLinkProvider component={RouterLink}>
-            {!mock && <CodingReturnLink />}
+            {!redirecting && <CodingReturnLink />}
             {children}
           </NeuveLinkProvider>
         </LiveStatusProvider>

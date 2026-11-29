@@ -4,7 +4,7 @@ import type {
 } from "@workspace/ui/neuve/shared/delivery"
 
 /**
- * Sample languages "observed in the workspace" for the mock settings page and
+ * Sample languages "observed in the workspace" for the settings page and
  * stories. Fixture data only: production lists come from provider
  * observation, and this list defines no product scope.
  */
@@ -15,7 +15,7 @@ export const sampleWorkspaceLanguages: Array<DeliveryLanguageInfo> = [
   { id: "hcl", name: "HCL", fileTypes: [".tf"] },
 ]
 
-/** Sample refinements for the mock page and stories (Go and HCL refined). */
+/** Sample refinements for stories (Go and HCL refined). */
 export const sampleDeliverySettings: DeliverySettings = {
   workspaceDefault: "briefed",
   byLanguage: { go: "explained", hcl: "guided" },

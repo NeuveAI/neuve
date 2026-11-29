@@ -18,7 +18,7 @@ import type {
 
 /**
  * Provides a fresh in-memory settings atom per mount through the contract's
- * Provider (as the `/mock` layout does), or `source` when given.
+ * Provider, or `source` when given.
  */
 export function WithDeliverySettings({
   settings = sampleDeliverySettings,

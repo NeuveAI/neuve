@@ -119,7 +119,7 @@ export const UNIT_IMPLEMENTERS: Readonly<Record<string, string>> = {
 
 /**
  * Human-required units in rail order, with their scope and implementer. The
- * story desks and the `/mock` pages share this rail: the Go unit (round 4)
+ * story desks share this rail: the Go unit (round 4)
  * is third and the Scope unit (round 4.2) fourth, as their positions say.
  */
 const HUMAN_REQUIRED_UNITS: Array<RailUnit> = [
@@ -1434,8 +1434,8 @@ export const multiBatchDeskFixture: ReviewDeskData = {
 }
 
 /* ── Named overview variants ─────────────────────────────
- * Stories and the `/mock` routes import these instead of building variants
- * inline, so the canvas and the Pen can reuse the same data.
+ * Stories import these instead of building variants inline, so the canvas and
+ * the Pen can reuse the same data.
  */
 
 /* ── Inline review comments ──────────────────────────────
@@ -1580,12 +1580,6 @@ export const agentReviewCommentFixtures: Array<ReviewCommentRecord> = [
     createdAt: "2026-10-03T10:30:00.000Z",
     status: "open",
   },
-]
-
-/** Every seeded comment on the sample desk: people's and agents'. */
-export const mockReviewCommentFixtures: Array<ReviewCommentRecord> = [
-  ...reviewCommentFixtures,
-  ...agentReviewCommentFixtures,
 ]
 
 /**
@@ -2720,23 +2714,9 @@ export const unlinkedSuggestedNoReviewerDeskFixture: ReviewDeskData = {
 }
 
 /**
- * Every desk the `/mock` pages serve, by unit id. They share the batch's
- * rail, so stories and the app show the same four human-required units.
- */
-export const mockDeskFixtures: Array<ReviewDeskData> = [
-  reviewDeskWithNewCommitFixture,
-  goDeliveryDeskFixture,
-  scopeDeliveryDeskFixture,
-  suggestedUnitFixture,
-  agenticUnitFixture,
-  staticUnitFixture,
-]
-
-/**
  * The main unit with a file several units touch at real volume (the owner's
  * InteractionManager.ts case): Owned ranges folds the other units' lines
  * into gap rows; Whole file shows them muted, each with its owner chip.
- * `/mock/review/revoke-cuts-off-open-sessions?variant=crowded`.
  */
 export const crowdedRangesDeskFixture: ReviewDeskData = {
   ...reviewDeskWithNewCommitFixture,
@@ -2774,19 +2754,6 @@ export const crowdedRangesDeskFixture: ReviewDeskData = {
     }),
     ...reviewDeskWithNewCommitFixture.files,
   ],
-}
-
-/**
- * The Index-writes unit with the other scopes its delivery stories show, by
- * the name `/mock/review/<unit>?variant=` takes (Storybook is the source).
- * Each is the same unit in the same lane, so the batch, the rail and the
- * overview stay as they are; the stories' lane variants stay in Storybook.
- * `crowded` is the main unit with a real-volume file several units touch.
- */
-export const mockDeskVariants: Record<string, ReviewDeskData> = {
-  gathered: gatheredDeliveryDeskFixture,
-  unlinked: unlinkedGatheredDeliveryDeskFixture,
-  crowded: crowdedRangesDeskFixture,
 }
 
 /**

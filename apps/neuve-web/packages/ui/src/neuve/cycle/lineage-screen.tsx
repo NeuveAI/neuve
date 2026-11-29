@@ -440,7 +440,7 @@ type ReviewActorAgent = Extract<ReviewActor, { kind: "agent" }>["agent"]
  * The viewer when a load comes without the desk's reviewer: the viewer
  * author's id, the words "You" and initials taken from the id (the rule for
  * any registered person), or the person marked as you in the fixture
- * lineage. Loads from the BFF and the mock carry the reviewer.
+ * lineage.
  */
 export function lineageViewer(
   lineage: CommitLineage | RegisteredCommitLineage

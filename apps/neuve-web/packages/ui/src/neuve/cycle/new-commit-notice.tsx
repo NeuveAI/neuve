@@ -27,7 +27,7 @@ import {
   OFFSET,
   SCALE,
 } from "@workspace/ui/lib/motion"
-import { NeuveLink, useNeuveMode } from "@workspace/ui/neuve/shared/nav-link"
+import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
 import { noticeAtom } from "@workspace/ui/neuve/review-desk/atoms"
 import { regionTransition } from "@workspace/ui/neuve/shared/view-transitions"
 import type { NewCommitEvent } from "@workspace/ui/neuve/types"
@@ -49,11 +49,10 @@ export function NewCommitNotice({ event }: { event: NewCommitEvent }) {
   const notice = useAtomValue(noticeAtom)
   const setNotice = useSetAtom(noticeAtom)
   const reduce = useReducedMotion()
-  const mode = useNeuveMode()
   const changes = {
     to: "changes",
     commit: event.commit,
-    ...(mode === "live" ? { fromRevisionId: event.reviewing } : {}),
+    fromRevisionId: event.reviewing,
   } as const
   const previous = useRef(event.commit)
   // Effect: synchronizes the external notice store when a new backend branch observation arrives.

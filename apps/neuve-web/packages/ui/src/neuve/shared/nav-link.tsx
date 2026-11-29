@@ -6,10 +6,6 @@ import * as React from "react"
  * Screens describe *where* a link goes; the host decides *how* to get there.
  * The app injects a TanStack Router `Link` adapter; Storybook uses the plain
  * anchor fallback below.
- *
- * Mode: the app serves real pages at `/`, and fixture-backed sample pages
- * under `/mock`. Every link resolves inside the mode it was rendered in, so
- * a mock page only ever links to mock pages.
  */
 export type NeuveDestination =
   /** The repository's reviews, `/`: a page of "Waiting on you", or of every review (`all`). */
@@ -23,9 +19,8 @@ export type NeuveDestination =
   | {
       to: "overview"
       /**
-       * One batch of a review. Live pages always name it: without it, `/`
-       * opens the Reviews page. The `/mock` pages have one batch, so they
-       * ignore it.
+       * One batch of a review. Pages always name it: without it, `/`
+       * opens the Reviews page.
        */
       batchId?: string
       /** A section of the overview, e.g. the lane bar. */
@@ -37,8 +32,6 @@ export type NeuveDestination =
   /** Workspace settings (the Review delivery section). */
   | { to: "settings" }
 
-export type NeuveMode = "live" | "mock"
-
 export type NeuveLinkProps = Omit<
   React.ComponentPropsWithoutRef<"a">,
   "href"
@@ -48,36 +41,9 @@ export type NeuveLinkProps = Omit<
 
 export type NeuveLinkComponent = React.ComponentType<NeuveLinkProps>
 
-const NeuveModeContext = React.createContext<NeuveMode>("live")
-
-/** Pages under `/mock` wrap their tree in mode "mock". */
-export function NeuveModeProvider({
-  mode,
-  children,
-}: {
-  mode: NeuveMode
-  children: React.ReactNode
-}) {
-  return (
-    <NeuveModeContext.Provider value={mode}>
-      {children}
-    </NeuveModeContext.Provider>
-  )
-}
-
-export function useNeuveMode(): NeuveMode {
-  return React.useContext(NeuveModeContext)
-}
-
-export function destinationHref(
-  destination: NeuveDestination,
-  mode: NeuveMode = "live"
-) {
-  const base = mode === "mock" ? "/mock" : ""
+export function destinationHref(destination: NeuveDestination) {
   switch (destination.to) {
     case "reviews": {
-      // The mock pages have no Reviews page: their home is the mock batch.
-      if (mode === "mock") return "/mock"
       const query = new URLSearchParams()
       if (destination.filter) query.set("filter", destination.filter)
       if (destination.page && destination.page > 1)
@@ -86,24 +52,20 @@ export function destinationHref(
       return `/${search}${destination.section ? `#${destination.section}` : ""}`
     }
     case "overview": {
-      const page =
-        mode === "live" && destination.batchId
-          ? `/batch/${destination.batchId}`
-          : base || "/"
+      const page = destination.batchId ? `/batch/${destination.batchId}` : "/"
       return `${page}${destination.section ? `#${destination.section}` : ""}`
     }
     case "unit":
-      return `${base}/review/${destination.unitId}`
+      return `/review/${destination.unitId}`
     case "changes":
-      return `${base}/changes/${destination.commit}${mode === "live" && destination.fromRevisionId ? `?${new URLSearchParams({ fromRevisionId: destination.fromRevisionId })}` : ""}`
+      return `/changes/${destination.commit}${destination.fromRevisionId ? `?${new URLSearchParams({ fromRevisionId: destination.fromRevisionId })}` : ""}`
     case "settings":
-      return `${base}/settings`
+      return "/settings"
   }
 }
 
 function AnchorLink({ destination, ...props }: NeuveLinkProps) {
-  const mode = useNeuveMode()
-  return <a href={destinationHref(destination, mode)} {...props} />
+  return <a href={destinationHref(destination)} {...props} />
 }
 
 const NeuveLinkContext = React.createContext<NeuveLinkComponent>(AnchorLink)

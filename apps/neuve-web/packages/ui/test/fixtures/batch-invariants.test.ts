@@ -25,7 +25,6 @@ import {
   goDeliveryDeskFixture,
   goDeliveryInLane,
   longFileDeskFixture,
-  mockDeskFixtures,
   newCommitFixture,
   observedCommitLoadFixture,
   reviewDeskFixture,
@@ -134,7 +133,17 @@ const REVIEWS_PAGES: Record<string, ReviewsData> = {
   linkExpiryOlderReviewsFixture,
 }
 
-/** Every desk of the acme batch a story or `/mock` page renders. */
+/** One desk per sample unit. They share the batch's rail. */
+const batchDesks = [
+  reviewDeskWithNewCommitFixture,
+  goDeliveryDeskFixture,
+  scopeDeliveryDeskFixture,
+  suggestedUnitFixture,
+  agenticUnitFixture,
+  staticUnitFixture,
+]
+
+/** Every desk of the acme batch a story renders. */
 const DESKS: Record<string, ReviewDeskData> = {
   reviewDeskFixture,
   reviewDeskLiveFixture,
@@ -165,7 +174,7 @@ const DESKS: Record<string, ReviewDeskData> = {
   unlinkedSuggestedNoReviewerDeskFixture:
     batch.unlinkedSuggestedNoReviewerDeskFixture,
   ...Object.fromEntries(
-    mockDeskFixtures.map((desk) => [`mock:${desk.unit.id}`, desk])
+    batchDesks.map((desk) => [`desk:${desk.unit.id}`, desk])
   ),
 }
 
@@ -633,7 +642,7 @@ describe("overview and desk agree", () => {
       expect(row.title).toBe(rail.title)
       expect(row.hunks).toBe(rail.hunkCount)
       expect(row.agentId).toBe(rail.agentId)
-      const unitDesk = mockDeskFixtures.find((d) => d.unit.id === row.id)
+      const unitDesk = batchDesks.find((d) => d.unit.id === row.id)
       if (!unitDesk) continue
       expect(row.files).toBe(unitDesk.files.length)
       expect(row.markers).toBe(Object.keys(unitDesk.markers).length)
@@ -719,7 +728,7 @@ describe("one reviewer identity", () => {
   test("everything the reviewer authored carries the same identity", () => {
     const records = [
       ...batch.reviewCommentFixtures,
-      ...batch.mockReviewCommentFixtures,
+      ...batch.agentReviewCommentFixtures,
       ...batch.longFileCommentFixtures,
       batch.crossSideCommentFixture,
     ]

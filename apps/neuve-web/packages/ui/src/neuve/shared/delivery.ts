@@ -148,9 +148,8 @@ export type DeliverySettingsAtom = WritableAtom<
 >
 
 /**
- * Which settings atom a subtree reads. The real setting by default; the
- * `/mock` layout provides its sample atom, so the mock settings page and the
- * mock desk share one sample setting that never reaches the real one.
+ * Which settings atom a subtree reads. The real setting by default; stories
+ * provide their own, so they never touch it.
  */
 const DeliverySettingsAtomContext =
   React.createContext<DeliverySettingsAtom>(deliverySettingsAtom)

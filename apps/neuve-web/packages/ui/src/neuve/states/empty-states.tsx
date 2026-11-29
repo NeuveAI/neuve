@@ -23,7 +23,7 @@ import type { DeskBatchContext } from "@workspace/ui/neuve/types"
 /**
  * No review batch yet. On the batch overview it offers "Start a review": a
  * button whose handler asks the assigned harness to register a batch (the
- * backend wires it; the mock pages use a stand-in). Elsewhere (desk,
+ * backend wires it). Elsewhere (desk,
  * lineage) it only says why there is nothing to show.
  *
  * With `start` (the live overview) it shows the branch it will

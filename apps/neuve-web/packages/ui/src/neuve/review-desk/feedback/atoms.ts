@@ -1,6 +1,5 @@
 import * as React from "react"
 import { atom, useAtomValueRawSync } from "jotai"
-import type { WritableAtom } from "jotai"
 import { atomWithStorage } from "jotai/utils"
 
 import type {
@@ -68,32 +67,13 @@ export const feedbackSettingAtom = atomWithStorage<FeedbackSetting>(
   cookieStorage
 )
 
-export type FeedbackSettingAtom = WritableAtom<
-  FeedbackSetting,
-  [FeedbackSetting],
-  void
->
-
-/**
- * Which setting atom a subtree reads: the cookie by default; the `/mock`
- * layout and stories provide their own, so they never touch the real one.
- */
-const FeedbackSettingAtomContext =
-  React.createContext<FeedbackSettingAtom>(feedbackSettingAtom)
-
-export const FeedbackSettingAtomProvider = FeedbackSettingAtomContext.Provider
-
-export function useFeedbackSettingAtom(): FeedbackSettingAtom {
-  return React.useContext(FeedbackSettingAtomContext)
-}
-
 /**
  * The setting, read through useSyncExternalStore: jotai 3's useAtomValue
  * misses the value atomWithStorage loads on mount (see useDeliverySettings).
  * A malformed stored value reads as off.
  */
 export function useFeedbackSetting(): FeedbackSetting {
-  const value: unknown = useAtomValueRawSync(useFeedbackSettingAtom())
+  const value: unknown = useAtomValueRawSync(feedbackSettingAtom)
   return typeof value === "object" &&
     value !== null &&
     "enabled" in value &&
