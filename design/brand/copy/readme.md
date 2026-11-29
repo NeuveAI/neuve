@@ -60,7 +60,7 @@ The order is install, then the model provider, then `neuve setup`, then review. 
   ```
 
   `neuve review desk` lands with #20. Until it's on `main`, drop its line from the block and name no command for the desk.
-- **Working on Neuve itself:** "To build Neuve from source or work from a checkout, see [CONTRIBUTING.md](CONTRIBUTING.md)." The checkout commands move there (13.13). Until the one-line install works, this link is also the way to try Neuve.
+- **Working on Neuve itself:** "To build Neuve from source or work from a checkout, see [CONTRIBUTING.md](../../../CONTRIBUTING.md)." The checkout commands move there (13.13). Until the one-line install works, this link is also the way to try Neuve.
 
 ## Packages
 

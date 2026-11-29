@@ -48,7 +48,7 @@ The [architecture overview](architecture/README.md) explains how they fit togeth
 | [`packages/records-schema`](packages/records-schema), [`packages/records-core`](packages/records-core) | The system of records: its schemas, and the library over one SQLite file per repository |
 | [`packages/review-rules`](packages/review-rules) | The rules the harness and the web app share for what a review unit owns |
 | [`packages/graph-client`](packages/graph-client), [`packages/semantic-client`](packages/semantic-client) | The validated boundaries to Neuve Graph and to the semantic workers |
-| [`packages/runtime`](packages/runtime), [`packages/runtime-claude`](packages/runtime-claude), [`packages/runtime-codex`](packages/runtime-codex) | The account and runtime contracts, the runtime that runs reviews on a Claude subscription through Claude Code, and the client for Codex's app server that a Codex runtime is to be built on |
+| [`packages/runtime`](packages/runtime), [`packages/runtime-claude`](packages/runtime-claude), [`packages/runtime-codex`](packages/runtime-codex) | The account and runtime contracts, the runtime that runs reviews on a Claude subscription through Claude Code, and the runtime that drives Codex through its app server |
 | [`packages/evaluation`](packages/evaluation) | Evaluation cases and evaluators |
 | [`apps/website`](apps/website) | The neuve.ai site, which also serves the one-line installer from [`scripts/install.sh`](scripts/install.sh) |
 
@@ -66,7 +66,7 @@ Tests that need the Neuve Graph engine skip when it isn't built. To run them too
 
 ## How review works
 
-Every change to Neuve, a maintainer's or yours, gets an independent reviewer who did not write it. The reviewer works from the change's goal and definition of done, not from the author's account, and follows the [adversarial review standard](process/adversarial-review-standard.md). Maintainers also run a Neuve review on each pull request's range, and the reviewer confirms or refutes each of Neuve's findings.
+Every change to Neuve, a maintainer's or yours, gets an independent reviewer who did not write it. The reviewer works from the change's goal and definition of done, not from the author's account, and follows the [adversarial review standard](process/adversarial-review-standard.md). Maintainers also run a Neuve review on each pull request's range, and the reviewer sends back the findings that hold up.
 
 | Finding | Effect |
 | --- | --- |

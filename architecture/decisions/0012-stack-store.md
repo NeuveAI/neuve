@@ -1,6 +1,6 @@
 # 0012: The stack store, a third kind of persistence
 
-Status: accepted, 21 October 2026. Source: decisions [11.14 and 11.15](../../process/decisions.md#area-11-verification-and-review-delivery-19-october-2026), which accept the [stack-context proposal](../../process/proposals/stack-context.md) (its rows SC2, SC5, SC6 and SC7, and conflict X12). It adds to [0004](0004-persistence-and-range-immutability.md), whose two kinds of persistence stay as they are.
+Status: accepted, 21 October 2026. Source: decisions [11.14 and 11.15](../../process/decisions.md#area-11-verification-and-review-delivery-19-october-2026). The store is built in `packages/harness/src/stack/`. It adds to [0004](0004-persistence-and-range-immutability.md), whose two kinds of persistence stay as they are.
 
 ## Context
 
@@ -20,7 +20,7 @@ Persistence gains a third kind: a **rebuildable user-level cache of third-party 
 - **Never Records data.** Records holds no stack bytes and no stack index. It references a stack source by tree OID and the index recipe, and a cited excerpt is kept with its context reference, as scope excerpts are (3.12), so a citation outlives an eviction. Captured tool results keep their bodies under the capture rules (10.8, 10.24).
 - **Write once, delete to evict.** Each tree is its own repository: written once, never repacked, garbage-collected or checked with `fsck`. Package trees are built blob by blob (`git hash-object -w --no-filters`, `git mktree`), never by path. An upstream tree keeps its filtered pack with a promisor that cannot be reached and `GIT_NO_LAZY_FETCH=1`, so nothing it left out is ever fetched. Eviction deletes a tree's directory, folder and index; nothing else changes.
 - **The index is a cache, not a computation.** One persisted BM25 index per tree, built in the background with the repository index's chunker and parameters and keyed by its recipe; a search sums the statistics of the distinct trees of a stack state. A new recipe rebuilds; nothing is migrated.
-- **Untrusted inputs.** Nothing in the store is ever run. Everything enters through the fetch rules of SC7: URLs Neuve builds, HTTPS only, hashes that must match, extraction that refuses `.git` components, links and collisions, a scrubbed environment and no credentials.
+- **Untrusted inputs.** Nothing in the store is ever run. Everything enters through these fetch rules: URLs Neuve builds, HTTPS only, hashes that must match, extraction that refuses `.git` components, links and collisions, a scrubbed environment and no credentials.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # 0007: Batches, units, lanes and cycles
 
-Status: accepted, 16 October 2026; revised 23 October 2026 and for NEU-148, November 2026. Source: decisions [1.10, 2.8, 4.1–4.14, 10.4, 10.9, 10.55–10.59, 10.109, 10.110, 10.120, 11.1, 11.8, 11.16–11.21, 13.23 and 14.3–14.6, 14.12, 14.13 and 14.19](../../process/decisions.md).
+Status: accepted, 16 October 2026; revised 23 October 2026 and for NEU-148, November 2026. Source: decisions [1.10, 2.8, 4.1–4.14, 10.9, 10.55–10.59, 10.109, 10.110, 10.120, 11.1, 11.8, 11.16–11.21, 13.23 and 14.3–14.6, 14.12, 14.13 and 14.19](../../process/decisions.md).
 
 ## Batches and reading groups
 
@@ -20,7 +20,7 @@ Frame sets the goal and done-when conditions. Map groups the changed files by in
 | **High complexity** | Agentic or human-suggested | Human-required |
 
 - **Assessment.** The agent judges each axis at two levels with cited factors and no numeric scores, weighing movement signals into the axis they bear on (10.56, 10.57). A gap sends a section to human-suggested, except that evidence of high and hard on both axes keeps it human-required (4.4, 10.9, 10.55). Missing callers are a gap on every section not declared test, documentation or generated, until trusted call rows show how the code is used. Work no agent could judge (a reading failed twice, unsure, too large, unreadable, a finding neither confirmed nor refuted, or a request for changes whose every finding was refuted) is human-required, with its cause recorded and counted, and the note "No agent decision in this run".
-- **Static automation** is assessed against validation requirements: a unit qualifies when its applicable kinds of proof converge on meeting its requirements (10.58, 11.1); none in M3 until proof recording lands (10.4, 11.8). A test's existence, or a test that calls the changed code, is never a kind of proof here (14.19); whether a recorded, current test run under 11.20 counts is unchanged.
+- **Static automation** is assessed against validation requirements: a unit qualifies when its applicable kinds of proof converge on meeting its requirements (10.58, 11.1, 10.82). A test's existence, or a test that calls the changed code, is never a kind of proof here (14.19); whether a recorded, current test run under 11.20 counts is unchanged.
 - **Checkpoints.** Each validation requirement reaches the reader as a checkpoint: named in the unit's briefing and marked on the owned lines that meet it (10.110). Assemble anchors it to those lines when the batch is created and pins any external source it rests on; a requirement that reaches no owned line is anchored to the unit as a whole and disclosed (11.17). Code sets its proof state from its proof records and their currency: Missing, Out of date, Conflicting, Proven or Thin, in that order (11.16, 11.19); Proven needs a current test run wherever the behaviour can be tested (11.20). A ticket item no requirement covers is tied to one when the batch is created, or shown as a Missing checkpoint (11.21). Every run checks currency and pinned sources again (11.18).
 - **Best effort, always.** If gaps prevent a confident assessment, the section goes to human-suggested, with no special label. Work no agent could judge at all is the one exception: it goes to human-required with one plain note.
 - **Pre-generated dispositions.**

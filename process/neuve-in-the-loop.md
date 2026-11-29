@@ -23,13 +23,11 @@ The two parts are the [vocabulary's inner development loop and final review](../
 
 Dogfooding here means gathering telemetry and other data on the commands the loop really runs: the inner loop's scope retrieval and the final review. It never means extra `neuve review` runs inside the inner loop. It all stays on this machine: nothing is sent anywhere ([14.39](decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026)). Nothing is copied out by hand. Neuve keeps its own record: the review cycle, receipt and run log in the review worktree's store (`.git/neuve/`), and the inner loop's sessions through Records' background capture. Making that capture more relevant and cheaper is a backlog scope in Linear.
 
-The per-round capture folders, impact records and ledger of 9 to 14 November are history. They stay in the transition's storage folder and are no longer written.
-
 ## Which Neuve runs
 
 Lanes run the released `neuve`, installed and upgraded through the official channel: the release's install script puts it in `~/.neuve`, and `neuve upgrade` brings it to the latest release. Lanes never use a source checkout or a lane's own build: the build doing the review must not be the code under review, and its worker must not depend on a worktree that keeps changing.
 
-So a change to Neuve, the shipped skill included, reaches the lanes with the next release, not with a merge to main. The copy `bun run install:cli` builds from source into `~/.local` is no longer what lanes run, and `bun run check:installed`, which reports on that source-built copy only, is no longer part of `bun run check`.
+So a change to Neuve, the shipped skill included, reaches the lanes with the next release, not with a merge to main. The copy `bun run install:cli` builds from source into `~/.local` is not what lanes run.
 
 A review runs on whichever worker is already up for the store. `neuve review` hands its job to that worker, and `bun workspace` from the LaCie checkout starts one from source. Neither the run log nor the receipt names the worker's build yet.
 

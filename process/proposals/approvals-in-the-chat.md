@@ -64,7 +64,7 @@ Every line below was read on 23 November 2026 at `20203f4`.
 | The command line drives a chat with the same requests as the app, with the person as author, so a message's author cannot tell the two apart | [`cli.ts`](../../apps/neuve-host/src/cli.ts), lines 683-689 and 727-731 |
 | A chat's folder is its lane's worktree, or the project checkout when it has none | `channel.ts`, lines 803-813 |
 | Ace tells every agent never to edit the checkout and to start a lane first. A runtime with its own tools has the `lane` tool withheld and is told to write in its working folder instead, which on a project is the checkout | [`room.ts`](../../packages/channel/src/room.ts), lines 254-256; `transcript.ts`, line 202 |
-| `ApprovalView` in the shared interface package is exported and used nowhere | [`approval.tsx`](../../packages/ui/src/components/requests/approval.tsx); [`index.ts`](../../packages/ui/src/index.ts), line 53 |
+| `ApprovalView` in the shared interface package is exported and used nowhere | `approval.tsx`; [`index.ts`](../../packages/ui/src/index.ts), line 53 |
 
 So today a person's Codex chat on a project already writes the project checkout, with nothing asked.
 
