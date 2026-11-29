@@ -247,7 +247,7 @@ for (const mode of ["hosted", "floor"]) {
 
     test("the built page and its scripts, styles, fonts and favicon load under the project base", async () => {
       if (!app) throw new Error("No coding listener");
-      const page = await fetch(new URL(base + "mock", app.url));
+      const page = await fetch(new URL(base + "settings", app.url));
       expect(page.status).toBe(200);
       expect(page.headers.get("content-security-policy")).toContain(
         "frame-ancestors 'self'",
@@ -286,7 +286,7 @@ for (const mode of ["hosted", "floor"]) {
 
     test("the built listener refuses a rebinding Host on pages, commands, events and static files", async () => {
       for (const path of [
-        base + "mock",
+        base + "settings",
         new URL(readCommand).pathname,
         base + "api/events",
         base + "favicon.svg",
