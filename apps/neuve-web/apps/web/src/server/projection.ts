@@ -5,7 +5,7 @@ import type {
   ReviewOrigin,
 } from "@neuve/records-schema"
 import { Checkpoints } from "@neuve/records-core"
-import { anchorWithinOwned } from "@neuve/review-rules"
+import { anchorWithinOwned, pathOfSide, textLines } from "@neuve/review-rules"
 import type { PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
@@ -182,9 +182,17 @@ export interface HunkHeader {
   readonly newLines: number
 }
 
-/** Git's hunks of listed units' files, by old and by new path: what a hunk count reads. */
+/** A changed file's paths as git's diff gives them. */
+export interface FilePaths {
+  readonly oldPath: string | null
+  readonly newPath: string | null
+}
+
+/** Git's files that listed units own lines in, by old and by new path, with their hunks. */
 export type HunkHeaders = Readonly<
-  Partial<Record<string, ReadonlyArray<HunkHeader>>>
+  Partial<
+    Record<string, FilePaths & { readonly hunks: ReadonlyArray<HunkHeader> }>
+  >
 >
 
 /** What git holds for a unit's files and its references' cited lines (tracked work only). */
@@ -194,9 +202,9 @@ export interface Sources {
   /** By old and by new path. */
   readonly files: Readonly<Partial<Record<string, SourceFile>>>
   /**
-   * Git's hunks of every file the batch's listed units own lines in (the
-   * rail's), so each unit's count is read as the open unit's is. Absent, the
-   * open unit's `files` are the only ones read.
+   * Git's hunks of every file the batch's units own lines in, so each unit's
+   * files and hunks are counted as the open unit's are. Absent, the open
+   * unit's `files` are the only ones read.
    */
   readonly hunks?: HunkHeaders
   /** A cited blob's lines, by blob OID. */
@@ -390,7 +398,7 @@ export interface PacketContext {
    * (it does only while batches are pending).
    */
   readonly runGoing?: boolean
-  /** Git's hunks of the batch's listed units' files, when the load read them (`hunkCount`). */
+  /** Git's hunks of the batch's units' files, when the load read them (`unitFiles`). */
   readonly hunks?: HunkHeaders
 }
 
@@ -766,7 +774,7 @@ const hunkMarker = (
   const file = sources?.files[resolution.path]
   const contents =
     range.side === "deletions" ? file?.oldContents : file?.newContents
-  const lines = (contents ?? "").split("\n")
+  const lines = textLines(contents ?? "")
   const code = lines.slice(range.start - 1, range.end).map((text, offset) => ({
     number: range.start + offset,
     text,
@@ -1093,17 +1101,21 @@ const linkedSegments = (
     }
     const { phrase, id } = piece
     const resolution = found.get(id)
-    if (resolution?.kind === "hunk" && targets.paths.has(resolution.path)) {
+    const filePath =
+      resolution?.kind === "hunk"
+        ? shownPath(targets.sources?.files, resolution.path)
+        : ""
+    if (resolution?.kind === "hunk" && targets.paths.has(filePath)) {
       const range = hunkRange(resolution)
       if (range) {
         segments.push({
           kind: "phrase",
           text: phrase,
-          target: { kind: "lines", filePath: resolution.path, range },
+          target: { kind: "lines", filePath, range },
         })
         // It lands on its first range; a pin over any of its ranges counts.
         const pin = phrasePin(
-          resolution.path,
+          filePath,
           hunkLines(resolution, range.side),
           targets
         )
@@ -1676,12 +1688,15 @@ export const diffFile = (
   const file = sources.files[path]
   if (!file) return undefined
   const changed = changedLines(file)
-  const oldLines = file.oldContents.split("\n")
-  const newLines = file.newContents.split("\n")
+  const oldLines = textLines(file.oldContents)
+  const newLines = textLines(file.newContents)
+  const oldPath = pathOfSide(file, "old")
+  const inFile = (range: { path: string; side: "old" | "new" }) =>
+    range.path === pathOfSide(file, range.side)
   const owned: Array<OwnedChangedSource> = []
   let exact = true
   for (const range of unit.recorded?.payload.ownedRanges ?? []) {
-    if (range.path !== path || range.kind !== "lines") continue
+    if (range.kind !== "lines" || !inFile(range)) continue
     const set = range.side === "old" ? changed.old : changed.new
     const all = range.side === "old" ? oldLines : newLines
     for (let line = range.startLine; line <= range.endLine; line++)
@@ -1703,7 +1718,7 @@ export const diffFile = (
       // leaves out (its pin names the lane).
       const laneWords = laneWordsOf(batch, other)
       return ownedLines(other)
-        .filter((range) => range.path === path)
+        .filter(inFile)
         .map((range) => ({
           unitId: other.unitId,
           title: titleOf(batch, other),
@@ -1720,7 +1735,7 @@ export const diffFile = (
       id: section.id,
       title: section.title,
       ranges: section.ownedRanges.flatMap((range) =>
-        range.kind === "lines" && range.path === path
+        range.kind === "lines" && inFile(range)
           ? [
               {
                 side: range.side,
@@ -1736,6 +1751,7 @@ export const diffFile = (
   const deletions = file.hunks.reduce((sum, hunk) => sum + hunk.deleted, 0)
   return {
     path,
+    ...(oldPath === path ? {} : { oldPath }),
     patch: patchOf(file),
     additions,
     deletions,
@@ -1764,15 +1780,28 @@ const unitPaths = (unit: Unit) => [
   ...new Set((unit.recorded?.payload.ownedRanges ?? []).map((r) => r.path)),
 ]
 
-/** The hunks a hunk count reads: the listed units' files git read, else the open unit's. */
+/**
+ * The path the desk shows a recorded path's file under: a renamed file shows
+ * once, under its new path, though its removed lines are recorded under the
+ * old one (`pathOfSide`). A path git's files don't name stands as it is.
+ */
+const shownPath = (
+  files: Readonly<Partial<Record<string, FilePaths>>> | undefined,
+  path: string
+) => {
+  const file = files?.[path]
+  return file ? pathOfSide(file, "new") : path
+}
+
+/** The files a unit owns lines in, each once, by the path the desk shows. */
+const unitFiles = (
+  unit: Unit,
+  files: Readonly<Partial<Record<string, FilePaths>>> | undefined
+) => [...new Set(unitPaths(unit).map((path) => shownPath(files, path)))]
+
+/** The hunks a count reads: the batch's units' files git read, else the open unit's. */
 const headersOf = (sources: Sources): HunkHeaders =>
-  sources.hunks ??
-  Object.fromEntries(
-    Object.entries(sources.files).map(([path, file]) => [
-      path,
-      file?.hunks ?? [],
-    ])
-  )
+  sources.hunks ?? sources.files
 
 /**
  * How many of git's hunks the unit's owned lines fall in: the one rule for a
@@ -1780,13 +1809,14 @@ const headersOf = (sources: Sources): HunkHeaders =>
  * git's hunks (a load that read none), the files it owns lines in.
  */
 const hunkCount = (unit: Unit, hunks: HunkHeaders | undefined) => {
-  if (!hunks) return unitPaths(unit).length
+  const files = unitFiles(unit, hunks)
+  if (!hunks) return files.length
   let count = 0
-  for (const path of unitPaths(unit)) {
-    const inFile = hunks[path]
+  for (const path of files) {
+    const inFile = hunks[path]?.hunks
     if (!inFile) continue
     const owned = (unit.recorded?.payload.ownedRanges ?? []).filter(
-      (range) => range.path === path
+      (range) => shownPath(hunks, range.path) === path
     )
     count += inFile.filter((hunk) =>
       owned.some((range) =>
@@ -1800,7 +1830,7 @@ const hunkCount = (unit: Unit, hunks: HunkHeaders | undefined) => {
       )
     ).length
   }
-  return Math.max(count, unitPaths(unit).length > 0 ? 1 : 0)
+  return Math.max(count, files.length > 0 ? 1 : 0)
 }
 
 const commentRecord = (
@@ -1816,8 +1846,7 @@ const commentRecord = (
   if (!file || file.binary) return undefined
   const side = sideOf(anchor.side)
   const contents = side === "deletions" ? file.oldContents : file.newContents
-  const lines = contents
-    .split("\n")
+  const lines = textLines(contents)
     .slice(anchor.startLine - 1, anchor.endLine)
     .map((text, offset) => ({
       side,
@@ -1831,7 +1860,7 @@ const commentRecord = (
     unitId: unit.unitId,
     revision,
     anchor: {
-      filePath: anchor.path,
+      filePath: file.path,
       range: { start: anchor.startLine, end: anchor.endLine, side },
       hunk: hunkAt(file, side, anchor.startLine),
       lines,
@@ -2311,13 +2340,19 @@ const attributionOf = (
  * no owned ranges to name it by. A unit whose title code wrote (the seam's
  * `titledByCode`) is named this way too.
  */
-const untitledOf = (unit: Unit, facts: LaneFacts): LaneUnit["untitled"] => {
+const untitledOf = (
+  unit: Unit,
+  facts: LaneFacts,
+  hunks: HunkHeaders | undefined
+): LaneUnit["untitled"] => {
   if ((unit.judgement.assessed && !facts.titledByCode(unit)) || !unit.recorded)
     return undefined
   const ranges = unit.recorded.payload.ownedRanges
-  const files = unitPaths(unit).map((path): UntitledFile => {
+  const files = unitFiles(unit, hunks).map((path): UntitledFile => {
     const lines = ranges.flatMap((range) =>
-      range.kind === "lines" && range.path === path ? [range] : []
+      range.kind === "lines" && shownPath(hunks, range.path) === path
+        ? [range]
+        : []
     )
     const added = lines.filter((range) => range.side !== "old")
     return {
@@ -2336,10 +2371,11 @@ const laneUnit = (
   lane: Exclude<ReviewLane, "human-required">,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders | undefined,
   human: Pick<HumanWork, "people" | "viewer"> | undefined
 ): LaneUnit => {
   const disposition = unit.disposition
-  const untitled = untitledOf(unit, facts)
+  const untitled = untitledOf(unit, facts, hunks)
   const { raisedFrom } = unitLaneFacts(unit, lane, facts)
   const named = {
     id: unit.unitId,
@@ -2383,6 +2419,7 @@ const elsewhereOf = (
   batch: Batch,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders | undefined,
   /** People's names and the viewer, for a person's decision on a row; none without people's work. */
   human?: Pick<HumanWork, "people" | "viewer">
 ): Array<ElsewhereLane> =>
@@ -2397,7 +2434,7 @@ const elsewhereOf = (
         label: RAIL_LABEL[lane],
         count: units.length,
         units: units.map((unit) =>
-          laneUnit(batch, unit, lane, agents, facts, human)
+          laneUnit(batch, unit, lane, agents, facts, hunks, human)
         ),
       }
     }
@@ -2412,6 +2449,7 @@ const notReadOf = (
   batch: Batch,
   agents: Map<string, Pick<BranchAgent, "id" | "short" | "name" | "role">>,
   facts: LaneFacts,
+  hunks: HunkHeaders,
   human?: Pick<HumanWork, "people" | "viewer">
 ): Array<LaneUnit & { lane: ReviewLane }> =>
   batch.units.flatMap((unit) => {
@@ -2426,7 +2464,7 @@ const notReadOf = (
     const laneWords = laneWordsOf(batch, unit)
     return [
       {
-        ...laneUnit(batch, unit, lane, agents, facts, human),
+        ...laneUnit(batch, unit, lane, agents, facts, hunks, human),
         ...(laneWords ? { laneWords } : {}),
         lane,
       },
@@ -2452,7 +2490,7 @@ const railUnits = (
   batch.units
     .filter((unit) => laneOf(unit) === "human-required")
     .map((unit) => {
-      const untitled = untitledOf(unit, facts)
+      const untitled = untitledOf(unit, facts, hunks)
       const decision = personDecision(unit, facts)
       return {
         id: unit.unitId,
@@ -2487,7 +2525,12 @@ export const deskBatchContext = (
   revision: context.range.headOid,
   batchId: context.batch.batchId,
   batchTitle: context.batch.recorded?.payload.title ?? context.batch.local,
-  elsewhere: elsewhereOf(context.batch, batchReviewers(context.batch), facts),
+  elsewhere: elsewhereOf(
+    context.batch,
+    batchReviewers(context.batch),
+    facts,
+    context.hunks
+  ),
   agents: EMPTY_AGENTS,
 })
 
@@ -2720,7 +2763,7 @@ export const overviewData = (
   const overviewUnits: Array<OverviewUnit> = units.flatMap((unit) => {
     const lane = laneOf(unit)
     if (lane === undefined) return []
-    const untitled = untitledOf(unit, facts)
+    const untitled = untitledOf(unit, facts, context.hunks)
     const excluded = facts.excluded(unit)
     const entry = {
       id: unit.unitId,
@@ -2785,14 +2828,14 @@ export const overviewData = (
         reference.payload.markerKind === "conflict" ||
         reference.payload.markerKind === "decision-signal"
     )
-    const untitled = untitledOf(unit, facts)
+    const untitled = untitledOf(unit, facts, context.hunks)
     return {
       id: unit.unitId,
       title: titleOf(batch, unit),
       ...(untitled ? { untitled } : {}),
       ...unitLaneFacts(unit, "human-required", facts),
       ...(conflict ? { signal: { text: "Context conflicts" } } : {}),
-      files: unitPaths(unit).length,
+      files: unitFiles(unit, context.hunks).length,
       hunks: hunkCount(unit, context.hunks),
       markers: unit.references.length,
     }
@@ -3114,7 +3157,7 @@ const linesPin = (
   const excerpt =
     contents === undefined
       ? []
-      : contents.split("\n").slice(anchor.range.start - 1, anchor.range.end)
+      : textLines(contents).slice(anchor.range.start - 1, anchor.range.end)
   return {
     kind: "source",
     label: anchor.path.split("/").at(-1) ?? anchor.path,
@@ -3144,7 +3187,8 @@ export const deskData = (
   for (const reference of unit.references) {
     markers[reference.id] = referenceMarker(unit, reference, titles, sources)
     const { anchor, owned } = anchorFor(unit, reference)
-    const list = anchorsByPath.get(anchor.path) ?? []
+    const path = shownPath(sources.files, anchor.path)
+    const list = anchorsByPath.get(path) ?? []
     const side = sideOf(anchor.side)
     list.push({
       markerKey: reference.id,
@@ -3155,22 +3199,23 @@ export const deskData = (
         ? { range: { start: anchor.startLine, end: anchor.endLine, side } }
         : {}),
     })
-    anchorsByPath.set(anchor.path, list)
+    anchorsByPath.set(path, list)
   }
   const found = resolutions(unit.citations)
   for (const { marker, anchor } of checkpointsOf(unit)) {
     markers[marker.key] = marker
     if (!anchor) continue
-    const list = anchorsByPath.get(anchor.path) ?? []
+    const path = shownPath(sources.files, anchor.path)
+    const list = anchorsByPath.get(path) ?? []
     list.push({
       markerKey: marker.key,
       side: anchor.range.side,
       lineNumber: anchor.range.start,
       range: anchor.range,
     })
-    anchorsByPath.set(anchor.path, list)
+    anchorsByPath.set(path, list)
   }
-  const files = unitPaths(unit).flatMap((path) => {
+  const files = unitFiles(unit, sources.files).flatMap((path) => {
     const file = diffFile(
       path,
       unit,
@@ -3442,7 +3487,7 @@ export const deskData = (
   // whichever rail group lists it.
   const group = inLane.map((other) => other.unitId)
   const attribution = attributionOf(unit, revision, agents, human, facts)
-  const notRead = notReadOf(batch, agents, facts, human)
+  const notRead = notReadOf(batch, agents, facts, headersOf(sources), human)
   // Each person's decision on an earlier version of a changed unit, as a
   // quiet note: it closes nothing and counts for nothing.
   const earlierDecisions = (human.earlier ?? []).map((work) => {
@@ -3500,7 +3545,7 @@ export const deskData = (
     },
     railUnits: rail,
     ...(carried.length > 0 ? { carriedUnits: carried } : {}),
-    elsewhere: elsewhereOf(batch, agents, facts, human),
+    elsewhere: elsewhereOf(batch, agents, facts, headersOf(sources), human),
     ...(notRead.length > 0 ? { notReadUnits: notRead } : {}),
     batchUnits: batchUnits(batch),
     agents: EMPTY_AGENTS,

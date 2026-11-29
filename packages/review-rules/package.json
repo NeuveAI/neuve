@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./comment-anchor": "./src/comment-anchor.ts",
     "./comment-thread": "./src/comment-thread.ts",
     "./file-lines-anchor": "./src/file-lines-anchor.ts"
   },

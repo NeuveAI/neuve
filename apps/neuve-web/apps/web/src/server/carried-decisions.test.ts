@@ -825,7 +825,14 @@ test("a unit's hunk count is one rule on the overview, the rail and the unit pag
     "Admins can extend an expired link",
     "human-required"
   )
-  const hunks = { [OTHER_PATH]: twoHunks, [PATH]: SOURCES.files[PATH]!.hunks }
+  const hunks = {
+    [OTHER_PATH]: {
+      oldPath: OTHER_PATH,
+      newPath: OTHER_PATH,
+      hunks: twoHunks,
+    },
+    [PATH]: SOURCES.files[PATH]!,
+  }
   const context = { ...contextOf([expiryUnit, admins]), hunks } as PacketContext
   const overview = overviewData(context, human(), factsOf({}))
   const onAdmins = deskData(

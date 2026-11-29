@@ -7,7 +7,7 @@ import {
   reviewExtension,
   type ReviewOutcome,
 } from "../../src/pi/review-task.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -103,7 +103,8 @@ const gitIn =
 export const runReview = async (options: {
   readonly directory: string;
   readonly base: Record<string, string>;
-  readonly head: Record<string, string>;
+  /** The paths the change writes; null deletes one. */
+  readonly head: Record<string, string | null>;
   readonly message: string;
   readonly answer: Answer;
   readonly cutoffAfterMs?: number;
@@ -145,8 +146,12 @@ export const runReview = async (options: {
   const repository = join(options.directory, "repo");
   Bun.spawnSync(["git", "init", "-q", "-b", "main", repository]);
   const git = gitIn(repository);
-  const commit = (message: string, files: Record<string, string>) => {
+  const commit = (message: string, files: Record<string, string | null>) => {
     for (const [path, text] of Object.entries(files)) {
+      if (text === null) {
+        rmSync(join(repository, path));
+        continue;
+      }
       mkdirSync(join(repository, path, ".."), { recursive: true });
       writeFileSync(join(repository, path), text);
     }
