@@ -1,28 +1,17 @@
+// Modified by Neuve AI in 2026: remove the VirtualizedFile and code editor prediction cases. See NOTICE.md.
+
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
-import { VirtualizedFile } from '../src/components/VirtualizedFile';
 import { VirtualizedFileDiff } from '../src/components/VirtualizedFileDiff';
 import { Virtualizer } from '../src/components/Virtualizer';
 import { DEFAULT_VIRTUAL_FILE_METRICS } from '../src/constants';
-import { Editor } from '../src/editor/editor';
-import type { EditorType } from '../src/editor/types';
 import type { DiffLineAnnotation, LineAnnotation } from '../src/types';
 import { parseDiffFromFile } from '../src/utils/parseDiffFromFile';
 import { createRoot, installDom, wait, waitFor } from './domHarness';
 
-class TestVirtualizedFile extends VirtualizedFile<string> {
-  getAnnotationsForTest() {
-    return this.getLatestAnnotations();
-  }
-
-  getRenderedContentForTest() {
-    return this.getRenderedFile();
-  }
-}
-
 class TestVirtualizedFileDiff extends VirtualizedFileDiff<string> {
   getAnnotationsForTest() {
-    return this.getLatestAnnotations();
+    return this.lineAnnotations;
   }
 
   getRenderedContentForTest() {
@@ -68,7 +57,7 @@ function installFrameHarness() {
 
 // Start beyond the real virtualizer's visibility margin, then move with the
 // scroll container. Row measurements are supplied because jsdom has no layout.
-function createOffscreenFixture(kind: 'file' | 'diff') {
+function createOffscreenFixture() {
   const harness = installFrameHarness();
   const root = createRoot({ height: 600 });
   const content = document.createElement('div');
@@ -138,17 +127,11 @@ function createOffscreenFixture(kind: 'file' | 'diff') {
   let layoutOptions: { collapsed?: boolean; diffStyle?: 'split' | 'unified' } =
     {};
   const createInstance = () =>
-    kind === 'file'
-      ? new TestVirtualizedFile(
-          { ...options, ...layoutOptions },
-          virtualizer,
-          metrics
-        )
-      : new TestVirtualizedFileDiff(
-          { ...options, ...layoutOptions },
-          virtualizer,
-          metrics
-        );
+    new TestVirtualizedFileDiff(
+      { ...options, ...layoutOptions },
+      virtualizer,
+      metrics
+    );
   let instance = createInstance();
   // Scroll anchoring uses offsetHeight as well as the bounding rectangle.
   Object.defineProperty(container, 'offsetHeight', {
@@ -157,20 +140,15 @@ function createOffscreenFixture(kind: 'file' | 'diff') {
   let onRender = spyOn(instance, 'onRender');
   const consoleError = spyOn(console, 'error').mockImplementation(() => {});
 
-  // The file omits a final empty editor line; the diff includes a final
-  // newline so it has no extra "no newline" metadata row. Both initially have
-  // three rows.
+  // The diff includes a final newline so it has no extra "no newline"
+  // metadata row. It initially has three rows.
   let file = { name: 'offscreen.txt', contents: 'first\nsecond\nthird' };
   let fileDiff = parseDiffFromFile(null, {
     ...file,
     contents: `${file.contents}\n`,
   });
   const render = (lineAnnotations?: DiffLineAnnotation<string>[]) => {
-    if (instance instanceof TestVirtualizedFile) {
-      instance.render({ file, fileContainer: container, lineAnnotations });
-    } else {
-      instance.render({ fileDiff, fileContainer: container, lineAnnotations });
-    }
+    instance.render({ fileDiff, fileContainer: container, lineAnnotations });
   };
   const expectHidden = (height: number) => {
     harness.flushFrames(10);
@@ -293,13 +271,13 @@ test('an empty virtualizer settles with the controlled frame queue', () => {
   }
 });
 
-describe.each(['file', 'diff'] as const)(
+describe.each(['diff'] as const)(
   'off-screen %s placeholder',
   (kind) => {
     let fixture: ReturnType<typeof createOffscreenFixture>;
 
     beforeEach(() => {
-      fixture = createOffscreenFixture(kind);
+      fixture = createOffscreenFixture();
       fixture.mount();
       expect(
         fixture.container.shadowRoot?.querySelector('[data-placeholder]')
@@ -431,171 +409,5 @@ describe.each(['file', 'diff'] as const)(
         expect(fixture.instance.height).toBe(120);
       });
     }
-  }
-);
-
-// Model a following item's DOM position from the preceding item's rendered
-// height. Reading the following instance's cached top then checks that the
-// virtualizer notices height changes and updates downstream layout.
-function createFollowingFile(
-  fixture: ReturnType<typeof createOffscreenFixture>
-) {
-  const container = document.createElement('diffs-container');
-  fixture.container.after(container);
-  const instance = new VirtualizedFile(
-    { disableFileHeader: true },
-    fixture.virtualizer
-  );
-  container.getBoundingClientRect = () => {
-    const previous = fixture.container.getBoundingClientRect();
-    const placeholder =
-      fixture.container.shadowRoot?.querySelector<HTMLElement>(
-        '[data-placeholder]'
-      );
-    const top =
-      previous.top +
-      (placeholder == null
-        ? previous.height
-        : parseFloat(placeholder.style.height));
-    return {
-      x: previous.x,
-      left: previous.left,
-      right: previous.right,
-      width: previous.width,
-      top,
-      y: top,
-      bottom: top + instance.height,
-      height: instance.height,
-      toJSON() {
-        return {};
-      },
-    };
-  };
-  Object.defineProperty(container, 'offsetHeight', {
-    get: () => instance.height,
-  });
-  instance.render({
-    file: { name: 'following.txt', contents: 'following item' },
-    fileContainer: container,
-  });
-  fixture.dom.triggerIntersectionObserver(container, true);
-  return { instance, container };
-}
-
-describe.each(['file', 'split', 'unified'] as const)(
-  'off-screen %s prediction',
-  (surface) => {
-    test.each([false, true])(
-      'removes dismissed ghost rows from the placeholder (wrapperDirty=%s)',
-      async (wrapperDirty) => {
-        const fixture = createOffscreenFixture(
-          surface === 'file' ? 'file' : 'diff'
-        );
-        const anchor = { line: 1, character: 'second'.length };
-        const editor = new Editor<EditorType, string>(
-          surface === 'file' ? 'file' : 'file-diff',
-          {
-            editPrediction: {
-              provider: {
-                predict() {
-                  return Promise.resolve({
-                    edits: [
-                      {
-                        range: { start: anchor, end: anchor },
-                        newText: '\nghostOne();\nghostTwo();',
-                      },
-                    ],
-                    newCursor: { line: 3, character: 'ghostTwo();'.length },
-                  });
-                },
-              },
-            },
-          }
-        );
-        let following: ReturnType<typeof createFollowingFile> | undefined;
-        try {
-          fixture.mount();
-          if (surface !== 'file') {
-            fixture.setLayout({ diffStyle: surface });
-            fixture.replaceContents(
-              'first\nsecond\nthird',
-              'first\nbefore\nthird'
-            );
-          }
-          await fixture.show('second');
-          editor.edit(fixture.instance);
-          const hasEditableContent = () =>
-            Array.from(
-              fixture.container.shadowRoot?.querySelectorAll<HTMLElement>(
-                '[data-content]'
-              ) ?? []
-            ).some(
-              (element) =>
-                element.contentEditable === 'true' ||
-                element.getAttribute('contenteditable') === 'true'
-            );
-          await waitFor(() => {
-            fixture.flushFrames(10);
-            return hasEditableContent();
-          });
-          expect(hasEditableContent()).toBe(true);
-          following = createFollowingFile(fixture);
-          await wait(0);
-          fixture.flushFrames(10);
-          const baselineHeight = fixture.instance.height;
-          const baselineTop = 10_000 + baselineHeight;
-          expect(following.instance.top).toBe(baselineTop);
-
-          editor.setSelections([
-            { start: anchor, end: anchor, direction: 'none' },
-          ]);
-          await waitFor(
-            () => {
-              fixture.flushFrames(10);
-              return editor.__getGhostTextRows().size > 0;
-            },
-            { timeout: 2_000 }
-          );
-          expect(editor.__getGhostTextRows()).toEqual(new Map([[1, 2]]));
-          expect(fixture.instance.height).toBe(baselineHeight + 40);
-          expect(following.instance.top).toBe(baselineTop + 40);
-
-          fixture.virtualizer.scrollTo({ top: 0 });
-          fixture.hide();
-          fixture.dom.triggerIntersectionObserver(following.container, false);
-          fixture.expectHidden(baselineHeight + 40);
-
-          if (wrapperDirty) {
-            // A pending full repaint paints the placeholder before this pass
-            // reconciles it. The repaint must not leave the old height behind.
-            fixture.virtualizer.markDOMDirty();
-          }
-          editor.setOptions({ editPrediction: undefined });
-          expect(editor.__getGhostTextRows().size).toBe(0);
-          expect(fixture.frames.size).toBeGreaterThan(0);
-          fixture.flushFrames(10);
-          expect(fixture.consoleError).not.toHaveBeenCalled();
-          expect(fixture.frames.size).toBe(0);
-          expect(fixture.flushFrames(10)).toBe(0);
-          expect({
-            instanceHeight: fixture.instance.height,
-            placeholderHeight: fixture.placeholderHeight(),
-          }).toEqual({
-            instanceHeight: baselineHeight,
-            placeholderHeight: baselineHeight,
-          });
-          // After a placeholder resizes, following items reposition from the
-          // content ResizeObserver, which jsdom does not provide. The clean-pass
-          // variant checks the virtualizer's own change notification instead.
-          if (!wrapperDirty) {
-            expect(following.instance.top).toBe(baselineTop);
-          }
-        } finally {
-          editor.cleanUp();
-          following?.instance.cleanUp();
-          fixture.cleanup();
-        }
-      }
-    );
   }
 );

@@ -1,3 +1,5 @@
+// Modified by Neuve AI in 2026: register custom languages through RegisteredCustomLanguages now that registerCustomLanguage is removed. See NOTICE.md.
+
 import {
   afterAll,
   afterEach,
@@ -10,7 +12,7 @@ import {
 } from 'bun:test';
 import { bundledLanguages } from 'shiki';
 
-import { parseDiffFromFile, registerCustomLanguage } from '../src';
+import { parseDiffFromFile } from '../src';
 import { RegisteredCustomLanguages } from '../src/highlighter/languages/constants';
 import * as sharedHighlighter from '../src/highlighter/shared_highlighter';
 import { disposeHighlighter } from '../src/highlighter/shared_highlighter';
@@ -152,7 +154,7 @@ describe('WorkerPoolManager cache priming', () => {
       const mismatch =
         'attachResolvedLanguages: No returned grammar declares "tf" as its name or an alias.';
       if (rejectLanguage) {
-        registerCustomLanguage('tf', bundledLanguages.hcl);
+        RegisteredCustomLanguages.set('tf', bundledLanguages.hcl);
         spyOn(console, 'error').mockImplementation(() => {});
       }
       try {

@@ -37,6 +37,7 @@ import {
   unsureOneNoteDeskFixture,
   unsureTwoNotesDeskFixture,
 } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
+import { checkHeading } from "@workspace/ui/neuve/review-desk/delivery/criteria-card"
 import { DEFAULT_DELIVERY_SETTINGS } from "@workspace/ui/neuve/shared/delivery"
 import { deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
 import type { DeskAt } from "@workspace/ui/neuve/story-kit/desk"
@@ -546,6 +547,69 @@ export const ExplainedPerSection: Story = {
       "sharedWork",
       "probeCache",
     ])
+  },
+}
+
+/** The five changes, each briefed in two claims: its briefing, then its Facts. */
+const twoClaimsPerSection = {
+  ...briefedPerSectionDeskFixture,
+  unit: {
+    ...briefedPerSectionDeskFixture.unit,
+    sections: briefedPerSectionDeskFixture.unit.sections!.map((section) => ({
+      ...section,
+      briefing: [
+        ...(section.briefing ?? []),
+        { kind: "text" as const, text: "\n\n" },
+        ...(section.facts ?? []),
+      ],
+    })),
+  },
+}
+
+/** At phone width the rows stack: each change's title over its claims. */
+export const BriefedPerSectionPhone: Story = {
+  args: deskAt(twoClaimsPerSection, { rail: "collapsed" }),
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const [first] = await waitFor(() => {
+      const rows = changeRows(canvasElement)
+      expect(rows.length).toBeGreaterThan(1)
+      return rows
+    })
+    const heading = within(first!).getByRole("heading", { level: 2 })
+    const claims = within(first!).getByRole("list")
+    await visible(heading)
+    // Stacked: the claims start under the title, not beside it.
+    await expect(claims.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      heading.getBoundingClientRect().bottom - 1
+    )
+  },
+}
+
+/** Explained per change at phone width: Before over After, each labelled. */
+export const ExplainedPerSectionPhone: Story = {
+  args: deskAt(briefedPerSectionDeskFixture, {
+    stop: "explained",
+    rail: "collapsed",
+  }),
+  globals: { viewport: { value: "phone", isRotated: false } },
+}
+
+/**
+ * Guided per change: the rows, then the check against the ticket, which says
+ * what each item lacks, so the briefing lists no checkpoints.
+ */
+export const GuidedPerSection: Story = {
+  args: deskAt(briefedPerSectionDeskFixture, { stop: "guided" }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() => expect(changeRows(canvasElement).length).toBe(5))
+    await visible(
+      canvas.getByRole("region", {
+        name: checkHeading(briefedPerSectionDeskFixture.delivery!.check!),
+      })
+    )
+    await expect(canvas.queryByRole("list", { name: "Checkpoints" })).toBeNull()
   },
 }
 

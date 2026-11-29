@@ -1,4 +1,4 @@
-/* Modified by Neuve AI in 2026: style overlays, skeletons and ranged review rows. See NOTICE.md. */
+/* Modified by Neuve AI in 2026: style overlays, skeletons and ranged review rows; remove the code editor active-line rules. See NOTICE.md. */
 
 @layer base, theme, rendered, unsafe;
 
@@ -637,7 +637,7 @@
 
     &:where(
       [data-gutter-buffer][data-selected-line],
-      [data-column-number]:is([data-selected-line], [data-editor-active-line])
+      [data-column-number][data-selected-line]
     ) {
       --mix-selection-light: 75%;
       --mix-selection-dark: 60%;
@@ -682,18 +682,6 @@
     }
   }
 
-  /* The editor's active line sits above selection, but hover remains the final
-   * line-background treatment. */
-  [data-line][data-editor-active-line],
-  [data-column-number][data-editor-active-line] {
-    --diffs-computed-editor-active-line-bg: color-mix(
-      in lab,
-      var(--diffs-computed-selected-line-bg)
-        var(--diffs-editor-active-line-source-mix, 100%),
-      var(--diffs-selection-emphasis-mix-target)
-    );
-  }
-
   @media (pointer: fine) {
     [data-line][data-hovered],
     [data-gutter-buffer][data-hovered],
@@ -719,7 +707,7 @@
   }
 
   [data-gutter-buffer][data-selected-line],
-  [data-column-number]:is([data-selected-line], [data-editor-active-line]) {
+  [data-column-number][data-selected-line] {
     color: var(--diffs-selection-number-fg);
   }
 

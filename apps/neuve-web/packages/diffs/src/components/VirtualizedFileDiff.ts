@@ -1,7 +1,6 @@
-// Modified by Neuve AI in 2026: position overlay annotations in virtualized diffs. See NOTICE.md.
+// Modified by Neuve AI in 2026: position overlay annotations in virtualized diffs; remove the code editor and CodeView integration and the members only CodeView read. See NOTICE.md.
 
 import { DEFAULT_COLLAPSED_CONTEXT_THRESHOLD } from '../constants';
-import type { TextDocument } from '../editor/textDocument';
 import type {
   BaseDiffOptions,
   DiffLineAnnotation,
@@ -10,13 +9,9 @@ import type {
   FileDiffMetadata,
   Hunk,
   HunkSeparators,
-  NumericScrollLineAnchor,
-  PendingCodeViewLayoutReset,
   RenderRange,
   RenderWindow,
   SelectionSide,
-  StickySpecs,
-  ThemeTypes,
   VirtualFileMetrics,
 } from '../types';
 import { areDiffTargetsEqual } from '../utils/areDiffTargetsEqual';
@@ -45,11 +40,9 @@ import {
   getLeadingHunkSeparatorLayout,
   getTrailingExpandedRegion,
   getTrailingHunkSeparatorLayout,
-  isAdditionLineRenderable,
 } from '../utils/virtualDiffLayout';
 import type { AnnotationOverlayAnchor } from '../managers/AnnotationOverlayManager';
 import type { WorkerPoolManager } from '../worker';
-import type { CodeView } from './CodeView';
 import {
   FileDiff,
   type FileDiffOptions,
@@ -87,12 +80,6 @@ interface DiffLayoutCache {
   // Measured height for the file annotation row. Starts at 0 so
   // unmeasured annotations behave like all other unmeasured annotations.
   fileAnnotationHeight: number;
-  // Ghost text rows folded into `heightDeltas`. `ghostTextRows` is the editor's
-  // own map (zero-based new-file line -> rows), replaced rather than mutated, so
-  // identity alone says whether anything changed. `ghostTextRowsByIndex` is the
-  // same data keyed by this view's row index, which the deltas use.
-  ghostTextRows: ReadonlyMap<number, number>;
-  ghostTextRowsByIndex: Map<number, number>;
 }
 
 interface ResetLayoutCacheOptions {
@@ -101,25 +88,12 @@ interface ResetLayoutCacheOptions {
   resetRenderRange?: boolean;
 }
 
-interface PendingLoadedDiff {
-  expectedDiff: FileDiffMetadata;
-  nextDiff: FileDiffMetadata;
-  files: LoadedPartialDiffContents;
-}
-
-interface PendingExpansion {
-  hunkIndex: number;
-  direction: ExpansionDirections;
-  expansionLineCountOverride: number | undefined;
-}
-
 interface PendingRender {
   latestDiff: FileDiffMetadata;
   diff: FileDiffMetadata;
 }
 
 export const VIRTUALIZED_FILE_DIFF_LAYOUT_CHECKPOINT_INTERVAL = 3_000;
-const NO_GHOST_TEXT_ROWS: ReadonlyMap<number, number> = new Map();
 
 let instanceId = -1;
 
@@ -128,7 +102,6 @@ export class VirtualizedFileDiff<
   Caret = undefined,
 > extends FileDiff<LAnnotation, Caret> {
   override readonly __id: string = `little-virtualized-file-diff:${++instanceId}`;
-  public readonly renderType = 'virtualized';
 
   public top: number | undefined;
   public height: number = 0;
@@ -141,26 +114,20 @@ export class VirtualizedFileDiff<
     checkpoints: [],
     totalLines: 0,
     fileAnnotationHeight: 0,
-    ghostTextRows: NO_GHOST_TEXT_ROWS,
-    ghostTextRowsByIndex: new Map(),
   };
   private isVisible: boolean = false;
   private isSetup: boolean = false;
-  private virtualizer: Virtualizer | CodeView<LAnnotation, Caret>;
+  private virtualizer: Virtualizer;
   private layoutDirty = true;
   private forceRenderOverride: true | undefined;
-  private currentCollapsed: boolean | undefined;
-  private pendingHydratedDiff: PendingLoadedDiff | undefined;
-  private pendingExpansions: PendingExpansion[] | undefined;
   // Remember which diff the layout was calculated from, even when only a
   // placeholder is rendered. Async highlighting clears this through rerender()
-  // so layout can use the newly available content. CodeView updates it during
-  // its layout pass.
+  // so layout can use the newly available content.
   private pendingRender: PendingRender | undefined;
 
   constructor(
     options: FileDiffOptions<LAnnotation, Caret> | undefined,
-    virtualizer: Virtualizer | CodeView<LAnnotation, Caret>,
+    virtualizer: Virtualizer,
     metrics?: Partial<VirtualFileMetrics>,
     workerManager?: WorkerPoolManager,
     isContainerManaged = false
@@ -232,22 +199,12 @@ export class VirtualizedFileDiff<
     if (
       lineAnnotations == null ||
       !this.isNewAnnotations(lineAnnotations) ||
-      (lineAnnotations.length === 0 && this.getLatestAnnotations().length === 0)
+      (lineAnnotations.length === 0 && this.lineAnnotations.length === 0)
     ) {
       return false;
     }
     super.setLineAnnotations(lineAnnotations);
     return true;
-  }
-
-  protected override syncEditSessionAnnotationsFromEditor(
-    lineAnnotations: DiffLineAnnotation<LAnnotation>[]
-  ): boolean {
-    if (super.syncEditSessionAnnotationsFromEditor(lineAnnotations)) {
-      this.forceRenderOverride = true;
-      return true;
-    }
-    return false;
   }
 
   private setFileAnnotationHeight(nextHeight: number): boolean {
@@ -299,12 +256,6 @@ export class VirtualizedFileDiff<
   override setOptions(
     options: FileDiffOptions<LAnnotation, Caret> | undefined
   ): void {
-    if (this.isAdvancedMode()) {
-      throw new Error(
-        'VirtualizedFileDiff.setOptions cannot be used inside CodeView. Update CodeView options instead.'
-      );
-    }
-
     if (options == null) return;
     const { options: previousOptions } = this;
     const optionsChanged = !areOptionsEqual(previousOptions, options);
@@ -327,19 +278,9 @@ export class VirtualizedFileDiff<
     if (optionsChanged) {
       this.forceRenderOverride = true;
     }
-    if (optionsChanged && this.isSimpleMode()) {
+    if (optionsChanged) {
       this.virtualizer.instanceChanged(this, layoutChanged);
     }
-  }
-
-  override setThemeType(themeType: ThemeTypes): void {
-    if (this.isAdvancedMode()) {
-      throw new Error(
-        'VirtualizedFileDiff.setThemeType cannot be used inside CodeView. Update CodeView options instead.'
-      );
-    }
-
-    super.setThemeType(themeType);
   }
 
   private resetLayoutCache({
@@ -351,17 +292,11 @@ export class VirtualizedFileDiff<
     this.cache.fileAnnotationHeight = 0;
     this.cache.heightDeltas.clear();
     this.cache.measuredHeightDeltaTotal = 0;
-    this.cache.ghostTextRows = NO_GHOST_TEXT_ROWS;
-    if (this.cache.ghostTextRowsByIndex.size > 0) {
-      this.cache.ghostTextRowsByIndex.clear();
-    }
     this.invalidateDerivedLayoutCache(
       includeEstimatedHeights,
       resetRenderRange
     );
-    // NOTE(amadeus): In CodeView we intentionally batch computes to all happen
-    // at the same time, so we shouldn't trigger this there.
-    if (forceSimpleRecompute && this.isSimpleMode()) {
+    if (forceSimpleRecompute) {
       this.computeApproximateSize();
     }
   }
@@ -386,61 +321,6 @@ export class VirtualizedFileDiff<
     }
   }
 
-  // Fold the ghost text rows the editor is showing below lines into the height
-  // deltas. Ghost text sits in a margin below the row, which measuring never
-  // includes, so the rows are added here on top of the row's own height, and
-  // removed again when the ghost text changes or goes away, even for rows that
-  // are not rendered right now. The editor keys by new-file line; the deltas
-  // are keyed by this view's row index, so lines are translated the same way
-  // getLinePosition does. The editor only reports lines that have a rendered
-  // row (it draws a prediction all or nothing); the translation is undefined
-  // only for a diff without hunks.
-  private applyGhostTextRows(
-    fileDiff: FileDiffMetadata,
-    ghostTextRows: ReadonlyMap<number, number>
-  ): boolean {
-    const {
-      cache: {
-        heightDeltas,
-        ghostTextRows: folded,
-        ghostTextRowsByIndex: previous,
-      },
-      metrics: { lineHeight },
-    } = this;
-    if (folded === ghostTextRows) {
-      return false;
-    }
-    const diffStyle = this.getDiffStyle();
-    const next = new Map<number, number>();
-    for (const [line, rows] of ghostTextRows) {
-      const indexes = this.getLineIndexForDiff(fileDiff, line + 1, 'additions');
-      if (indexes == null) {
-        continue;
-      }
-      next.set(diffStyle === 'split' ? indexes[1] : indexes[0], rows);
-    }
-    let changed = false;
-    for (const rowIndex of new Set([...previous.keys(), ...next.keys()])) {
-      const delta =
-        ((next.get(rowIndex) ?? 0) - (previous.get(rowIndex) ?? 0)) *
-        lineHeight;
-      if (delta === 0) {
-        continue;
-      }
-      const nextDelta = (heightDeltas.get(rowIndex) ?? 0) + delta;
-      if (nextDelta === 0) {
-        heightDeltas.delete(rowIndex);
-      } else {
-        heightDeltas.set(rowIndex, nextDelta);
-      }
-      this.cache.measuredHeightDeltaTotal += delta;
-      changed = true;
-    }
-    this.cache.ghostTextRows = ghostTextRows;
-    this.cache.ghostTextRowsByIndex = next;
-    return changed;
-  }
-
   // Measure rendered lines and update height cache.
   // Called after render to reconcile estimated vs actual heights.
   // Definitely need to optimize this in cases where there aren't any custom
@@ -449,7 +329,6 @@ export class VirtualizedFileDiff<
     let hasHeightChange = false;
     const {
       options: { overflow = 'scroll' },
-      metrics: { lineHeight },
     } = this;
     // A placeholder may have a prepared layout before any content has
     // rendered.
@@ -463,31 +342,20 @@ export class VirtualizedFileDiff<
       return hasHeightChange;
     }
     this.top = this.getVirtualizedTop();
-    hasHeightChange = this.applyGhostTextRows(
-      fileDiff,
-      this.editor?.__getGhostTextRows() ?? NO_GHOST_TEXT_ROWS
-    );
-    // Folding replaces the row-index map; measure against the newly folded
-    // counts so reconciliation does not overwrite their height contribution.
-    const { ghostTextRowsByIndex } = this.cache;
     const measureAllRows =
       overflow !== 'scroll' ||
-      this.getLatestAnnotations().length > 0 ||
+      this.lineAnnotations.length > 0 ||
       this.isResizeDebuggingEnabled();
-    // Ghost-row changes affect placeholders too, but placeholders have no DOM
-    // rows to measure. After the last annotation is removed, keep measuring
-    // rendered rows until their previously cached heights have been corrected.
+    // Placeholders have no DOM rows to measure. After the last annotation is
+    // removed, keep measuring rendered rows until their previously cached
+    // heights have been corrected.
     if (
       this.placeHolder != null ||
       (!measureAllRows &&
         this.cache.heightDeltas.size === 0 &&
         this.cache.fileAnnotationHeight === 0)
     ) {
-      if (hasHeightChange) {
-        this.computeApproximateSize(true);
-        this.setPlaceholderHeight(this.height);
-      }
-      return hasHeightChange;
+      return false;
     }
     const diffStyle = this.getDiffStyle();
     const codeGroups =
@@ -512,12 +380,6 @@ export class VirtualizedFileDiff<
       if (codeGroup == null) continue;
       const content = codeGroup.children[1];
       if (!(content instanceof HTMLElement)) continue;
-      // The ghost prediction margin sits on the additions row. When the two
-      // split columns share one grid, the deletions row stretches to that
-      // taller track, so measuring it would count the rows twice; the
-      // additions row is authoritative for a row pair with ghost text.
-      const skipsGhostRows =
-        diffStyle === 'split' && codeGroup === this.codeDeletions;
       for (const line of content.children) {
         if (!(line instanceof HTMLElement)) continue;
 
@@ -525,16 +387,13 @@ export class VirtualizedFileDiff<
         if (lineIndexAttr == null) continue;
 
         const lineIndex = parseLineIndex(lineIndexAttr, diffStyle);
-        const ghostRows = ghostTextRowsByIndex.get(lineIndex) ?? 0;
-        if (skipsGhostRows && ghostRows > 0) continue;
         const previousDelta = this.cache.heightDeltas.get(lineIndex) ?? 0;
         // With no annotations or wrapping, only stale custom measurements need
-        // DOM reads. Ghost rows already have known heights from the editor.
-        if (!measureAllRows && previousDelta === ghostRows * lineHeight) {
+        // DOM reads.
+        if (!measureAllRows && previousDelta === 0) {
           continue;
         }
-        let measuredHeight =
-          line.getBoundingClientRect().height + ghostRows * lineHeight;
+        let measuredHeight = line.getBoundingClientRect().height;
         let hasMetadata = false;
         // Annotations or noNewline metadata increase the size of the their
         // attached line
@@ -581,108 +440,6 @@ export class VirtualizedFileDiff<
     }
     return this.render();
   };
-
-  // Virtualized renders bypass FileDiff's queued render handler. Apply line
-  // state deferred during the refresh once managers target the rebuilt rows.
-  public override flushManagers(): void {
-    super.flushManagers();
-    if (this.lineStateRefreshPending) {
-      this.flushDeferredLineState();
-    }
-  }
-
-  // CodeView positions every item before updating the DOM. Recalculate this
-  // item's layout whenever its content or position changes.
-  public updateCodeViewLayout(
-    fileDiff: FileDiffMetadata,
-    top: number,
-    reset?: PendingCodeViewLayoutReset,
-    lineAnnotations?: DiffLineAnnotation<LAnnotation>[]
-  ): number {
-    let resetLayoutCache = false;
-    let resetEstimatedHeights = false;
-    const {
-      pendingExpansions,
-      pendingHydratedDiff,
-      options: { collapsed = false },
-    } = this;
-
-    // Hydrate the `isPartial: true` diff if we have a pending hydration
-    if (pendingHydratedDiff != null) {
-      this.pendingHydratedDiff = undefined;
-      if (pendingHydratedDiff.expectedDiff === fileDiff) {
-        // We intentionally keep diff equality referential,
-        // and treat it as a mutation
-        Object.assign(fileDiff, pendingHydratedDiff.nextDiff);
-        this.setHydratedState(pendingHydratedDiff.files);
-        this.installHydratedSessionDiff(fileDiff);
-        this.forceRenderOverride = true;
-        resetLayoutCache = true;
-        resetEstimatedHeights = true;
-      }
-    }
-
-    // Go ahead and apply any queued expansion changes
-    if (pendingExpansions != null) {
-      this.pendingExpansions = undefined;
-      for (const {
-        hunkIndex,
-        direction,
-        expansionLineCountOverride,
-      } of pendingExpansions) {
-        this.hunksRenderer.expandHunk(
-          hunkIndex,
-          direction,
-          expansionLineCountOverride
-        );
-        this.forceRenderOverride = true;
-        resetEstimatedHeights = true;
-      }
-    }
-
-    const diffChanged = this.updateExternalDiff(fileDiff, lineAnnotations);
-    const {
-      pendingRenderDiff,
-      layoutDiffChanged,
-      renderedDiffChanged,
-      annotationsChanged,
-    } = this.updatePendingRender(fileDiff, lineAnnotations);
-    if (
-      !this.forceRenderOverride &&
-      (diffChanged || renderedDiffChanged || annotationsChanged)
-    ) {
-      this.forceRenderOverride = true;
-    }
-
-    if (reset?.resetDiffLayoutCache === true || layoutDiffChanged) {
-      resetLayoutCache = true;
-    }
-    if (
-      layoutDiffChanged ||
-      (reset?.resetDiffLayoutCache === true &&
-        reset.includeEstimatedDiffHeights)
-    ) {
-      resetEstimatedHeights = true;
-    }
-    if (reset?.metrics != null) {
-      this.metrics = computeVirtualFileMetrics(reset.metrics);
-      resetLayoutCache = true;
-      resetEstimatedHeights = true;
-    }
-    if (this.currentCollapsed !== collapsed) {
-      this.currentCollapsed = collapsed;
-      resetLayoutCache = true;
-    }
-    if (resetLayoutCache) {
-      this.resetLayoutCache({ includeEstimatedHeights: resetEstimatedHeights });
-    } else if (resetEstimatedHeights) {
-      this.invalidateDerivedLayoutCache(true);
-    }
-
-    this.top = top;
-    this.computeApproximateSize(false, pendingRenderDiff);
-    return this.height;
-  }
 
   public getLinePosition(
     lineNumber: number,
@@ -815,197 +572,16 @@ export class VirtualizedFileDiff<
     return position;
   }
 
-  public getEditorViewport(): HTMLElement | Document | undefined {
-    return this.virtualizer.type === 'simple'
-      ? this.virtualizer.getRoot()
-      : this.virtualizer.getContainerElement();
-  }
-
-  public getNumericScrollAnchor(
-    localViewportTop: number
-  ): NumericScrollLineAnchor | undefined {
-    const fileDiff = this.getLayoutDiff();
-    if (fileDiff == null) {
-      return undefined;
-    }
-
-    const {
-      disableFileHeader = false,
-      expandUnchanged = false,
-      collapsed = false,
-      collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
-    } = this.options;
-    if (collapsed) {
-      return undefined;
-    }
-
-    const diffStyle = this.getDiffStyle();
-    const hunkSeparators = this.getHunkSeparatorType();
-
-    this.approximateLayoutCheckpoints(fileDiff);
-    const checkpoint = this.getLayoutCheckpointBeforeTop(localViewportTop);
-    let top =
-      checkpoint?.top ??
-      getVirtualFileHeaderRegion(this.metrics, disableFileHeader) +
-        this.cache.fileAnnotationHeight;
-    let anchor: NumericScrollLineAnchor | undefined;
-
-    // This may end up being quite expensive on extremely large files, we may
-    // need to figure out how to anchor on different regions, or utilize
-    // renderRange to shortcut this for us somehow
-    iterateOverDiff({
-      diff: fileDiff,
-      diffStyle,
-      startingLine: checkpoint?.renderedLineIndex ?? 0,
-      expandedHunks: expandUnchanged
-        ? true
-        : this.hunksRenderer.getExpandedHunksMap(),
-      collapsedContextThreshold,
-      callback: ({
-        hunkIndex,
-        hunk,
-        collapsedBefore,
-        collapsedAfter,
-        deletionLine,
-        additionLine,
-      }) => {
-        const lineIndex =
-          diffStyle === 'split'
-            ? (additionLine?.splitLineIndex ?? deletionLine?.splitLineIndex)
-            : (additionLine?.unifiedLineIndex ??
-              deletionLine?.unifiedLineIndex);
-        if (lineIndex == null) {
-          throw new Error(
-            'VirtualizedFileDiff.getNumericScrollAnchor: missing line index data'
-          );
-        }
-
-        if (collapsedBefore > 0) {
-          const separator = getLeadingHunkSeparatorLayout({
-            type: hunkSeparators,
-            metrics: this.metrics,
-            hunkIndex,
-            hunkSpecs: hunk?.hunkSpecs,
-          });
-          if (separator != null) {
-            top += separator.totalHeight;
-          }
-        }
-
-        if (top >= localViewportTop) {
-          if (deletionLine != null) {
-            anchor = {
-              lineNumber: deletionLine.lineNumber,
-              side: 'deletions',
-              top,
-            };
-          } else if (additionLine != null) {
-            anchor = {
-              lineNumber: additionLine.lineNumber,
-              side: 'additions',
-              top,
-            };
-          }
-          if (anchor != null) {
-            return true;
-          }
-        }
-
-        const lineHeight = this.getLineHeight(
-          lineIndex,
-          (additionLine?.noEOFCR ?? false) || (deletionLine?.noEOFCR ?? false)
-        );
-        top += lineHeight;
-
-        if (collapsedAfter > 0) {
-          const separator = getTrailingHunkSeparatorLayout({
-            type: hunkSeparators,
-            metrics: this.metrics,
-          });
-          if (separator != null) {
-            top += separator.totalHeight;
-          }
-        }
-
-        return false;
-      },
-    });
-
-    return anchor;
-  }
-
-  public getVirtualizedHeight(): number {
-    return this.height;
-  }
-
-  public getAdvancedStickySpecs(
-    windowSpecs?: RenderWindow
-  ): StickySpecs | undefined {
-    const fileDiff = this.getLayoutDiff();
-    if (this.top == null || fileDiff == null) {
-      return undefined;
-    }
-    if (this.options.collapsed === true) {
-      return { topOffset: this.top, height: this.height };
-    }
-    const renderRange =
-      windowSpecs != null
-        ? this.computeRenderRangeFromWindow(fileDiff, this.top, windowSpecs)
-        : this.renderRange;
-    if (renderRange == null) {
-      return undefined;
-    }
-    const { bufferBefore, bufferAfter, totalLines } = renderRange;
-    // Rendered items flow contiguously in the sticky container with no buffer
-    // spacers, so a header-only item (totalLines === 0, none of its rows fall
-    // inside the window) must report where its header actually sits in that
-    // flow, which depends on which side of the window its content is on:
-    //  - content ABOVE the window (item starts above window.top): the header
-    //    sits at the item's bottom so the following item connects, so offset by
-    //    bufferAfter.
-    //  - content BELOW the window (item starts at/after window.top, e.g. a
-    //    trailing header peeking in at the bottom): the header renders at the
-    //    item's top with nothing after it, so no offset. Always adding
-    //    bufferAfter here made getStickyBounds over-measure the sticky
-    //    container for that trailing case.
-    let headerOnlyOffset = 0;
-    if (totalLines === 0) {
-      const activeWindow = windowSpecs ?? this.virtualizer.getWindowSpecs();
-      if (this.top < activeWindow.top) {
-        headerOnlyOffset = bufferAfter;
-      }
-    }
-    return {
-      topOffset: this.top + bufferBefore + headerOnlyOffset,
-      height: this.height - (bufferBefore + bufferAfter),
-    };
-  }
-
   override cleanUp(recycle = false): void {
-    const hadGhostTextRows = this.cache.ghostTextRows.size > 0;
-    if (hadGhostTextRows) {
-      this.layoutDirty = true;
-    }
-    const shouldRecomputeLayout =
-      recycle &&
-      this.isAdvancedMode() &&
-      this.fileContainer != null &&
-      (hadGhostTextRows ||
-        !areDiffTargetsEqual(this.getRenderedDiff(), this.getLatestDiff()));
-    if (this.fileContainer != null && this.isSimpleMode()) {
-      this.getSimpleVirtualizer()?.disconnect(this.fileContainer);
+    if (this.fileContainer != null) {
+      this.virtualizer.disconnect(this.fileContainer);
     }
     if (!recycle) {
       this.resetLayoutCache({ includeEstimatedHeights: true });
-      this.pendingExpansions = undefined;
-      this.pendingHydratedDiff = undefined;
     }
     this.pendingRender = undefined;
     this.isSetup = false;
     super.cleanUp(recycle);
-    if (shouldRecomputeLayout) {
-      this.virtualizer.instanceChanged(this, true);
-    }
   }
 
   override expandHunk = (
@@ -1017,22 +593,13 @@ export class VirtualizedFileDiff<
       return;
     }
     this.loadFilesIfNecessary();
-    if (this.isAdvancedMode()) {
-      this.pendingExpansions ??= [];
-      this.pendingExpansions.push({
-        hunkIndex,
-        direction,
-        expansionLineCountOverride,
-      });
-    } else {
-      this.hunksRenderer.expandHunk(
-        hunkIndex,
-        direction,
-        expansionLineCountOverride
-      );
-      this.resetLayoutCache({ includeEstimatedHeights: true });
-      this.computeApproximateSize();
-    }
+    this.hunksRenderer.expandHunk(
+      hunkIndex,
+      direction,
+      expansionLineCountOverride
+    );
+    this.resetLayoutCache({ includeEstimatedHeights: true });
+    this.computeApproximateSize();
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(this, true);
   };
@@ -1044,134 +611,20 @@ export class VirtualizedFileDiff<
     if (this.fileDiff !== expectedDiff || !expectedDiff.isPartial) {
       return;
     }
-    // CodeView component requires careful control for anchor
-    // fixing on re-renders, and thus we cannot apply the
-    // next diff immediately. Instead we clone and stage it for
-    // CodeView layout to consume at render time.
-    if (this.isAdvancedMode()) {
-      const nextDiff = hydratePartialDiff('clone', expectedDiff, files);
-      await awaitWithTimeout(() => this.primeHighlightCache(nextDiff));
-      if (this.fileDiff !== expectedDiff) {
-        return;
-      }
-      this.pendingHydratedDiff = {
-        expectedDiff,
-        nextDiff,
-        files,
-      };
-    } else {
-      hydratePartialDiff('merge', expectedDiff, files);
-      this.setHydratedState(files);
-      if (!this.installHydratedSessionDiff(expectedDiff)) {
-        await awaitWithTimeout(() => this.primeHighlightCache(expectedDiff));
-        if (this.fileDiff !== expectedDiff) {
-          return;
-        }
-      }
-      this.resetLayoutCache({ includeEstimatedHeights: true });
-      this.computeApproximateSize();
-    }
-    this.forceRenderOverride = true;
-    this.virtualizer.instanceChanged(this, true);
-  }
-
-  protected override loadFilesIfNecessary(): void {
-    if (this.pendingHydratedDiff != null) {
-      if (this.pendingHydratedDiff.expectedDiff === this.fileDiff) {
-        return;
-      }
-      this.pendingHydratedDiff = undefined;
-    }
-
-    super.loadFilesIfNecessary();
-  }
-
-  // In advanced (CodeView) mode, expansions are staged in pendingExpansions
-  // until the next layout consume, so the renderer's expansion map lags a
-  // just-requested reveal. Account for the staged expansions so callers (the
-  // editor's caret-scroll retry) see the post-consume visibility.
-  override isLineRenderable(lineNumber: number): boolean {
-    if (super.isLineRenderable(lineNumber)) {
-      return true;
-    }
-    const { pendingExpansions } = this;
-    const fileDiff = this.getRenderedDiff();
-    if (
-      pendingExpansions == null ||
-      pendingExpansions.length === 0 ||
-      fileDiff == null
-    ) {
-      return false;
-    }
-    const {
-      expansionLineCount = 100,
-      collapsedContextThreshold = DEFAULT_COLLAPSED_CONTEXT_THRESHOLD,
-    } = this.options;
-    const staged = new Map(this.hunksRenderer.getExpandedHunksMap());
-    for (const expansion of pendingExpansions) {
-      const region = {
-        ...(staged.get(expansion.hunkIndex) ?? { fromStart: 0, fromEnd: 0 }),
-      };
-      const count = expansion.expansionLineCountOverride ?? expansionLineCount;
-      if (expansion.direction === 'up' || expansion.direction === 'both') {
-        region.fromStart += count;
-      }
-      if (expansion.direction === 'down' || expansion.direction === 'both') {
-        region.fromEnd += count;
-      }
-      staged.set(expansion.hunkIndex, region);
-    }
-    return isAdditionLineRenderable({
-      fileDiff,
-      lineNumber,
-      expandedHunks: staged,
-      collapsedContextThreshold,
-    });
-  }
-
-  /**
-   * Invalidate layout after an edit session changed the rendered row set
-   * without a line-count change (a mid-session region change or the exit
-   * recompute): estimated heights bake the hunk shapes in, and nothing else
-   * invalidates them now that editing does not flip expandUnchanged. Public
-   * so CodeView can run it when reaping a session whose instance was already
-   * released.
-   */
-  public invalidateEditSessionLayout(): void {
-    this.getSimpleVirtualizer()?.markDOMDirty();
-    this.resetLayoutCache({
-      forceSimpleRecompute: this.isSimpleMode(),
-      includeEstimatedHeights: true,
-      resetRenderRange: false,
-    });
-    if (!this.isSimpleMode()) {
-      this.computeApproximateSize(true);
-    }
-    this.getSimpleVirtualizer()?.requestHeightReconcile(this);
-  }
-
-  // Session region changes need the same invalidation a document change
-  // gets. The virtualizer is told the layout changed (rendered rows and
-  // heights moved) and defers the actual render through its own queue; a
-  // released instance stops at the cache invalidation and the host relayout
-  // covers it.
-  protected override escalateEditSessionRender(): void {
-    this.invalidateEditSessionLayout();
-    if (!this.enabled || this.fileDiff == null) {
+    hydratePartialDiff('merge', expectedDiff, files);
+    this.setHydratedState(files);
+    await awaitWithTimeout(() => this.primeHighlightCache(expectedDiff));
+    if (this.fileDiff !== expectedDiff) {
       return;
     }
+    this.resetLayoutCache({ includeEstimatedHeights: true });
+    this.computeApproximateSize();
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(this, true);
-  }
-
-  protected override shouldSelfHealEditSession(): boolean {
-    // CodeView sessions retain their editor association while rendering is
-    // suspended; CodeView itself runs the exit recompute when it reaps one.
-    return !this.isAdvancedMode() && super.shouldSelfHealEditSession();
   }
 
   public setVisibility(visible: boolean): void {
-    if (this.isAdvancedMode() || this.fileContainer == null) {
+    if (this.fileContainer == null) {
       return;
     }
     this.renderRange = undefined;
@@ -1193,79 +646,19 @@ export class VirtualizedFileDiff<
     ) {
       return;
     }
-    const latestDiff = this.getLatestDiff();
+    const latestDiff = this.fileDiff;
     const nextRenderDiff =
       latestDiff == null
         ? undefined
         : this.hunksRenderer.getDiffForNextRender(latestDiff);
-    // A completed async highlight can change which diff the next simple
-    // virtualizer render will commit. CodeView refreshes this during layout.
-    if (this.isSimpleMode()) {
-      this.pendingRender = undefined;
-    }
+    // A completed async highlight can change which diff the next virtualizer
+    // render will commit.
+    this.pendingRender = undefined;
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(
       this,
       !areDiffTargetsEqual(this.getRenderedDiff(), nextRenderDiff)
     );
-  }
-
-  // The editor changed the ghost text rows it shows below lines. Ask the
-  // virtualizer for a layout pass, which folds them in (see
-  // applyGhostTextRows). Layout state only changes inside that pass.
-  public syncGhostTextRows(): void {
-    const codeView = this.getAdvancedVirtualizer();
-    if (codeView != null) {
-      codeView.capturePendingLayoutAnchor();
-      this.layoutDirty = true;
-      codeView.instanceChanged(this, true);
-    } else {
-      this.getSimpleVirtualizer()?.requestHeightReconcile(this);
-    }
-  }
-
-  // Normally triggered by the host when the document line count changes.
-  override applyDocumentChange(
-    textDocument: TextDocument<'file-diff', LAnnotation>,
-    newLineAnnotations?: DiffLineAnnotation<LAnnotation>[],
-    shouldUpdateBuffer = false
-  ): void {
-    const { renderRange: previousRenderRange } = this;
-    // Capture the scroll anchor before the synchronous hunk rebuild and
-    // measured-height wipe below; the host's next frame resolves it against
-    // the new geometry so on-screen rows do not shift.
-    this.getAdvancedVirtualizer()?.capturePendingLayoutAnchor();
-    super.applyDocumentChange(textDocument, newLineAnnotations);
-    this.getSimpleVirtualizer()?.markDOMDirty();
-    this.resetLayoutCache({
-      forceSimpleRecompute: this.isSimpleMode(),
-      includeEstimatedHeights: true,
-      resetRenderRange: false,
-    });
-
-    const fileDiff = this.getRenderedDiff();
-    if (!this.isSimpleMode()) {
-      this.computeApproximateSize(true);
-    } else if (
-      shouldUpdateBuffer &&
-      previousRenderRange != null &&
-      fileDiff != null
-    ) {
-      // Update the buffers caused by the line-count change to ensure the host
-      // scrolls to the correct position before re-rendering.
-      const windowSpecs = this.virtualizer.getWindowSpecs();
-      const renderRange = this.computeRenderRangeFromWindow(
-        fileDiff,
-        this.top ?? 0,
-        windowSpecs
-      );
-      if (renderRange.bufferAfter !== previousRenderRange.bufferAfter) {
-        this.updateBuffers(renderRange);
-      }
-    }
-
-    this.forceRenderOverride = true;
-    this.virtualizer.instanceChanged(this, true);
   }
 
   // Compute the approximate size from the cached baseline estimate plus any
@@ -1290,11 +683,6 @@ export class VirtualizedFileDiff<
       this.layoutDirty = false;
       return;
     }
-    this.applyGhostTextRows(
-      fileDiff,
-      this.editor?.__getGhostTextRows() ?? NO_GHOST_TEXT_ROWS
-    );
-
     const { disableFileHeader = false, collapsed = false } = this.options;
     const headerRegion = getVirtualFileHeaderRegion(
       this.metrics,
@@ -1317,7 +705,7 @@ export class VirtualizedFileDiff<
     this.layoutDirty = false;
   }
 
-  // CodeView calculates its next layout before updating the DOM. This keeps every
+  // A render calculates its layout before updating the DOM. This keeps every
   // layout calculation within that frame tied to the same diff.
   private getLayoutDiff(): FileDiffMetadata | undefined {
     return this.pendingRender?.diff ?? this.getRenderedDiff();
@@ -1445,7 +833,7 @@ export class VirtualizedFileDiff<
       return false;
     }
     if (targetChanged) {
-      this.updateExternalDiff(nextFileDiff, lineAnnotations);
+      this.updateExternalDiff(nextFileDiff);
     }
 
     const {
@@ -1456,8 +844,7 @@ export class VirtualizedFileDiff<
     } = (() => {
       if (
         this.pendingRender != null &&
-        this.pendingRender.latestDiff ===
-          (this.getLatestDiff(nextFileDiff) ?? nextFileDiff)
+        this.pendingRender.latestDiff === nextFileDiff
       ) {
         return {
           pendingRenderDiff: this.pendingRender.diff,
@@ -1477,32 +864,23 @@ export class VirtualizedFileDiff<
 
     if (!isSetup) {
       this.computeApproximateSize(false, pendingRenderDiff);
-      const virtualizer = this.getSimpleVirtualizer();
+      const { virtualizer } = this;
       this.top ??= this.getVirtualizedTop();
-      if (this.isAdvancedMode()) {
-        this.isVisible = true;
-      } else {
-        if (virtualizer == null) {
-          throw new Error(
-            'VirtualizedFileDiff.render: simple virtualizer is not available'
-          );
-        }
-        virtualizer.connect(fileContainer, this);
-        this.isVisible = virtualizer.isInstanceVisible(
-          this.top ?? 0,
-          this.height
-        );
-      }
+      virtualizer.connect(fileContainer, this);
+      this.isVisible = virtualizer.isInstanceVisible(
+        this.top ?? 0,
+        this.height
+      );
       this.isSetup = true;
     } else {
       this.top ??= this.getVirtualizedTop();
-      if (this.layoutDirty && this.isSimpleMode()) {
-        this.getSimpleVirtualizer()?.markDOMDirty();
+      if (this.layoutDirty) {
+        this.virtualizer.markDOMDirty();
         this.computeApproximateSize(false, pendingRenderDiff);
       }
     }
 
-    if (!this.isVisible && this.isSimpleMode() && (!dataChanged || !isSetup)) {
+    if (!this.isVisible && (!dataChanged || !isSetup)) {
       if (fileInput != null) {
         this.deletionFile = oldFile;
         this.additionFile = newFile;
@@ -1549,16 +927,14 @@ export class VirtualizedFileDiff<
     // auto-reconciles renders it initiated. Queue a measured-height
     // reconciliation for every applied content render so line deltas
     // (wrapped lines, annotation heights) survive layout resets.
-    if (this.isSimpleMode()) {
-      this.getSimpleVirtualizer()?.requestHeightReconcile(this);
-    }
+    this.virtualizer.requestHeightReconcile(this);
   }
 
   private updatePendingRender(
     nextFileDiff: FileDiffMetadata,
     lineAnnotations: DiffLineAnnotation<LAnnotation>[] | undefined
   ) {
-    const latestDiff = this.getLatestDiff(nextFileDiff) ?? nextFileDiff;
+    const latestDiff = nextFileDiff;
     const previousRenderedDiff = this.getRenderedDiff();
     const { pendingRender } = this;
     const previousLayoutDiff = pendingRender?.diff ?? previousRenderedDiff;
@@ -1581,47 +957,14 @@ export class VirtualizedFileDiff<
     };
   }
 
-  public syncVirtualizedTop(): void {
-    this.top = this.getVirtualizedTop();
-  }
-
-  protected override shouldDisableVirtualizationBuffers(): boolean {
-    return this.isAdvancedMode() || super.shouldDisableVirtualizationBuffers();
-  }
-
-  // This WebKit dom manipulation scroll fix is not applicable in virtualized
-  // environments, so we avoid the performance hit even on Webkit
-  protected override shouldGuardRebuildScroll(): boolean {
-    return false;
-  }
-
-  private isSimpleMode(): boolean {
-    return this.virtualizer.type === 'simple';
-  }
-
-  private isAdvancedMode(): boolean {
-    return this.virtualizer.type === 'advanced';
-  }
-
   private getVirtualizedTop(): number {
-    if (this.virtualizer.type === 'advanced') {
-      return this.virtualizer.getLocalTopForInstance(this);
-    }
     return this.fileContainer != null
       ? this.virtualizer.getOffsetInScrollContainer(this.fileContainer)
       : 0;
   }
 
-  private getSimpleVirtualizer(): Virtualizer | undefined {
-    return this.virtualizer.type === 'simple' ? this.virtualizer : undefined;
-  }
-
-  private getAdvancedVirtualizer(): CodeView<LAnnotation, Caret> | undefined {
-    return this.virtualizer.type === 'advanced' ? this.virtualizer : undefined;
-  }
-
   private isResizeDebuggingEnabled(): boolean {
-    return this.getSimpleVirtualizer()?.config.resizeDebugging ?? false;
+    return this.virtualizer.config.resizeDebugging ?? false;
   }
 
   private getDiffStyle(): 'split' | 'unified' {
@@ -1853,12 +1196,11 @@ export class VirtualizedFileDiff<
 
   // Find the nearest sparse layout checkpoint at or before a scroll offset.
   // Render-range scans start from this checkpoint so variable-height diffs
-  // only replay nearby rows. When `hunkLineCount` is provided, step backward
-  // to a rendered hunk boundary so buffer calculations can reuse absolute hunk
-  // offsets safely.
+  // only replay nearby rows. It steps backward to a rendered hunk boundary so
+  // buffer calculations can reuse absolute hunk offsets safely.
   private getLayoutCheckpointBeforeTop(
     top: number,
-    hunkLineCount?: number
+    hunkLineCount: number
   ): DiffLayoutCheckpoint | undefined {
     let low = 0;
     let high = this.cache.checkpoints.length - 1;
@@ -1876,10 +1218,6 @@ export class VirtualizedFileDiff<
       } else {
         high = mid - 1;
       }
-    }
-
-    if (hunkLineCount == null) {
-      return resultIndex >= 0 ? this.cache.checkpoints[resultIndex] : undefined;
     }
 
     for (let index = resultIndex; index >= 0; index--) {

@@ -64,7 +64,7 @@ Every Atom, Component and Pattern names its code twin and Storybook story in its
 | Atoms | Delivery / Line chip | 2 | `neuve/review-desk/delivery/flow-card.tsx` | `screens-review-desk-delivery--explained` | twin |
 | Atoms | Delivery / Flow node | 3 | `neuve/review-desk/delivery/flow-card.tsx` | `screens-review-desk-delivery--explained` | twin |
 | Atoms | Delivery / Flow edge | 1 | `neuve/review-desk/delivery/flow-card.tsx` | `screens-review-desk-delivery--explained` | twin |
-| Atoms | Delivery / Term chip | 1 | `neuve/review-desk/delivery/terms-card.tsx`, `neuve/review-desk/delivery/explained-prose.tsx` | `screens-review-desk-delivery--explained`, `screens-real-packet-briefing--joined-explained` | twin |
+| Atoms | Delivery / Term chip | 1 | `neuve/review-desk/delivery/terms-card.tsx`, `neuve/review-desk/delivery/explained-prose.tsx` | `screens-review-desk-delivery--explained`, `screens-review-desk-redesigned-review--explained-per-section` | twin |
 | Atoms | States / Skeleton · Atom | 1 | `components/skeleton.tsx` | `primitives-skeleton--breathing` | twin |
 | Atoms | Shared / Lane glyph | 5 | `neuve/shared/lane-glyph.tsx` | `shared--lane-glyphs` | twin |
 | Atoms | Shared / Brand | 2 | `neuve/shared/logo.tsx`, `neuve/shared/brand-mark.tsx` | `shared--brand` | twin |
@@ -108,13 +108,13 @@ Every Atom, Component and Pattern names its code twin and Storybook story in its
 | Components | Margin / Checkpoint peek | 6 | `neuve/review-desk/checkpoint-parts.tsx` | `screens-review-desk-checkpoints--every-state`, `screens-review-desk-checkpoints--shared-line` | twin |
 | Components | Margin / Checkpoint card | 6 | `neuve/review-desk/checkpoint-parts.tsx`, `neuve/review-desk/floating.tsx` | `screens-review-desk-checkpoints--card-open` | twin |
 | Components | Desk / Checkpoint row | 5 | `neuve/review-desk/checkpoint-parts.tsx`, `neuve/review-desk/briefing.tsx` | `screens-review-desk-checkpoints--every-state` (only a checkpoint no line meets is a row; the rest are pins) | twin |
-| Components | Desk / Claim bullet | 1 | `neuve/review-desk/briefing.tsx` | `screens-real-packet-briefing--joined` | twin |
-| Components | Desk / Claim | 1 | `neuve/review-desk/briefing.tsx`, `neuve/review-desk/briefing-claims.ts` | `screens-review-desk-briefing-links--claim-per-line`, `screens-real-packet-briefing--joined` | twin |
-| Components | Delivery / Before and After | 3 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-real-packet-briefing--joined-explained`, `screens-review-desk-explained--prose`, `screens-real-packet-briefing--joined-explained-phone` | twin |
-| Components | Delivery / Before and After header | 1 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-real-packet-briefing--joined-explained` | twin |
-| Components | Delivery / Explained term | 1 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-real-packet-briefing--joined-explained` | twin |
-| Components | Desk / Section row | 9 | `neuve/review-desk/section-rows.tsx` | `screens-real-packet-sections--rows`, `screens-real-packet-sections--split`, `screens-real-packet-sections--phone` … | twin |
-| Components | Margin / Section title | 3 | `neuve/review-desk/section-rows.tsx` | `screens-real-packet-sections--margin-title-holds` | twin |
+| Components | Desk / Claim bullet | 1 | `neuve/review-desk/briefing.tsx` | `screens-review-desk-briefing-links--claim-per-line` | twin |
+| Components | Desk / Claim | 1 | `neuve/review-desk/briefing.tsx`, `neuve/review-desk/briefing-claims.ts` | `screens-review-desk-briefing-links--claim-per-line` | twin |
+| Components | Delivery / Before and After | 3 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-review-desk-redesigned-review--explained-per-section`, `screens-review-desk-explained--prose` | twin |
+| Components | Delivery / Before and After header | 1 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-review-desk-redesigned-review--explained-per-section` | twin |
+| Components | Delivery / Explained term | 1 | `neuve/review-desk/delivery/explained-prose.tsx` | `screens-review-desk-redesigned-review--explained-per-section` | twin |
+| Components | Desk / Section row | 9 | `neuve/review-desk/section-rows.tsx` | `screens-review-desk-sections--rows`, `screens-review-desk-sections--split`, `screens-review-desk-sections--phone` … | twin |
+| Components | Margin / Section title | 3 | `neuve/review-desk/section-rows.tsx` | `screens-review-desk-sections--margin-title-holds` | twin |
 | Components | Delivery / Dial | 29 | `neuve/shared/delivery-dial.tsx` | `shared-delivery-dial--compact`, `shared-delivery-dial--compact-narrow`, `shared-delivery-dial--mini-follows` … | twin |
 | Components | Delivery / Title glyph | 13 | `neuve/review-desk/delivery/delivery-title-dial.tsx` | `screens-review-desk-delivery-title-dial--rest`, `screens-review-desk-delivery-title-dial--hover-tooltip`, `screens-review-desk-delivery-title-dial--keyboard-focus` … | twin |
 | Components | Delivery / Source excerpt | 1 | `neuve/review-desk/delivery/criteria-card.tsx` | `screens-review-desk-delivery--guided-excerpt` | twin |
@@ -167,7 +167,7 @@ Every Atom, Component and Pattern names its code twin and Storybook story in its
 | Patterns | Desk / Review card | 5 | `neuve/review-desk/briefing.tsx` | `screens-review-desk-delivery--human-suggested-briefed`, `screens-review-desk-delivery--guided-human-suggested`, `screens-review-desk-delivery--guided-human-suggested-why-open` … | twin |
 | Patterns | Desk / Feedback layer | 6 | `neuve/review-desk/feedback/feedback-controls.tsx` | `screens-real-packet-feedback--reference-rubric`, `screens-real-packet-feedback--reference-rubric-keyboard`, `screens-real-packet-feedback--layer-stays-with-its-card-wide` … | twin |
 | Patterns | Desk / Briefing header | 2 | `neuve/review-desk/briefing.tsx` | `screens-review-desk--rest`, `screens-review-desk-delivery--guided-human-suggested` | twin |
-| Patterns | Desk / Briefing row | 6 | `neuve/review-desk/briefing.tsx`, `neuve/review-desk/briefing-claims.ts` | `screens-real-packet-briefing--joined`, `screens-real-packet-briefing--joined-facts`, `screens-real-packet-briefing--joined-explained` … | twin |
+| Patterns | Desk / Briefing row | 6 | `neuve/review-desk/briefing.tsx`, `neuve/review-desk/briefing-claims.ts` | `screens-review-desk-redesigned-review--briefed-per-section`, `screens-review-desk-redesigned-review--explained-per-section` | twin |
 | Patterns | Margin / Context card | 7 | `neuve/review-desk/context-margin.tsx` | `review-desk-context-margin-l0-l2--card-documentation`, `review-desk-context-margin-l0-l2--card-committed-graph`, `review-desk-context-margin-l0-l2--card-conflicting-intent` … | twin |
 | Patterns | Margin / Source sheet | 7 | `neuve/review-desk/source-sheet.tsx` | `review-desk-source-sheet-l3--captured-source`, `review-desk-source-sheet-l3--ticket`, `review-desk-source-sheet-l3--verification-evidence` … | twin |
 | Patterns | Margin / Thread card | 9 | `neuve/review-desk/thread-card.tsx` | `screens-review-desk--thread-open`, `review-desk-context-margin-l0-l2--thread-queued`, `review-desk-context-margin-l0-l2--thread-sent` … | twin |

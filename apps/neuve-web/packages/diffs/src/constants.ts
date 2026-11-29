@@ -1,8 +1,8 @@
+// Modified by Neuve AI in 2026: remove the CodeView layout, scroll and file metrics defaults. See NOTICE.md.
+
 import type {
-  CodeViewLayout,
   HunkExpansionRegion,
   RenderRange,
-  SmoothScrollSettings,
   ThemesType,
   VirtualFileMetrics,
 } from './types';
@@ -62,23 +62,6 @@ export const DEFAULT_VIRTUAL_FILE_METRICS: VirtualFileMetrics = {
   lineHeight: 20,
   diffHeaderHeight: 44,
   spacing: 8,
-};
-
-export const DEFAULT_CODE_VIEW_FILE_METRICS: VirtualFileMetrics = {
-  ...DEFAULT_VIRTUAL_FILE_METRICS,
-  hunkLineCount: 1,
-};
-
-export const DEFAULT_CODE_VIEW_LAYOUT: CodeViewLayout = {
-  paddingTop: 8,
-  paddingBottom: 8,
-  gap: 8,
-};
-
-export const DEFAULT_SMOOTH_SCROLL_SETTINGS: SmoothScrollSettings = {
-  omega: 0.015,
-  positionEpsilon: 0.5,
-  velocityEpsilon: 0.05,
 };
 
 export const DEFAULT_EXPANDED_REGION: HunkExpansionRegion = Object.freeze({

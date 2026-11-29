@@ -54,7 +54,6 @@
     "./globals.css": "./src/styles/globals.css",
     "./lib/*": "./src/lib/*.ts",
     "./components/*": "./src/components/*.tsx",
-    "./hooks/*": "./src/hooks/*.ts",
     "./fixtures/*": "./src/fixtures/*.ts",
     "./neuve/types": "./src/neuve/types.ts",
     "./neuve/citation-name": "./src/neuve/citation-name.ts",

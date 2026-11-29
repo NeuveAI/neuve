@@ -1,7 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
-import { realSectionsDeskFixtures } from "@workspace/ui/fixtures/real-sections.fixtures"
+import {
+  rangedFile,
+  undecidedSectionDeskFixture,
+} from "@workspace/ui/fixtures/lanes-desk.fixtures"
+import { briefedPerSectionDeskFixture } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
 import { DEFAULT_DELIVERY_SETTINGS } from "@workspace/ui/neuve/shared/delivery"
 import type { DeskAt } from "@workspace/ui/neuve/story-kit/desk"
 import { deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
@@ -15,18 +19,44 @@ import { pause } from "@workspace/ui/neuve/story-kit/play"
 import type { DiffSection, ReviewDeskData } from "@workspace/ui/neuve/types"
 
 /**
- * A unit's separate changes (10.109) on a real review: units of one file
- * whose changes in one lane were joined, each change a section with its own
- * row above its lines (Main.dc.html, approved 24 October 2026).
+ * A unit's separate changes: units of one file whose changes in one lane were
+ * joined, each change a section with its own row above its lines.
  */
-const desks = Object.values(realSectionsDeskFixtures)
 const sectionsOf = (desk: ReviewDeskData): Array<DiffSection> =>
   desk.files[0]?.responsibility?.sections ?? []
-const withSections = desks.filter((desk) => sectionsOf(desk).length > 1)
-/** Three sections, with removed and added lines. */
-const three = withSections.find((desk) => sectionsOf(desk).length === 3)!
-/** Seven sections of a new test file. */
-const seven = withSections.find((desk) => sectionsOf(desk).length === 7)!
+
+const LONG_OLD = Array.from(
+  { length: 120 },
+  (_, i) => `export const policy${i + 1} = ${i + 1}`
+)
+const longChange = (at: number, section: string) => ({
+  at,
+  remove: 2,
+  add: Array.from(
+    { length: 30 },
+    (_, i) => `export const ${section.replace(/-/g, "_")}${i + 1} = ${at + i}`
+  ),
+  owner: "owned" as const,
+  section,
+})
+
+/** Three long sections, each with removed and added lines, long enough to scroll. */
+const three: ReviewDeskData = {
+  ...undecidedSectionDeskFixture,
+  files: [
+    rangedFile({
+      path: undecidedSectionDeskFixture.files[0]!.path,
+      unitId: undecidedSectionDeskFixture.unit.id,
+      old: LONG_OLD,
+      sections: undecidedSectionDeskFixture.unit.sections!,
+      changes: undecidedSectionDeskFixture.unit.sections!.map((section, i) =>
+        longChange(20 + i * 40, section.id)
+      ),
+    }),
+  ],
+}
+/** Five sections of a test file. */
+const five = briefedPerSectionDeskFixture
 
 /** A section's first new line, where its lines light and land. */
 const firstNew = (section: DiffSection) =>
@@ -51,7 +81,7 @@ const sectionRows = (canvasElement: HTMLElement) =>
   )
 
 const meta = {
-  title: "Screens/Real packet/Sections",
+  title: "Screens/Review desk/Sections",
   ...deskMeta(three, {}, { settings: DEFAULT_DELIVERY_SETTINGS }),
 } satisfies Meta<typeof DeskAt>
 
@@ -136,11 +166,11 @@ export const HoverLightsItsLines: Story = {
  * stepping; at the last section focus takes the step back up.
  */
 export const StepsFromTheKeyboard: Story = {
-  args: deskAt(seven),
+  args: deskAt(five),
   play: async ({ canvasElement }) => {
     const rows = await sectionRows(canvasElement)
     const root = await diffRoot(canvasElement)
-    const sections = sectionsOf(seven)
+    const sections = sectionsOf(five)
     within(rows[0]!).getByRole("button", { name: "Next section" }).focus()
     await userEvent.keyboard("{Enter}")
     await waitFor(() =>

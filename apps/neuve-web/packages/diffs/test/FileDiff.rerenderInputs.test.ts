@@ -1,9 +1,9 @@
+// Modified by Neuve AI in 2026: remove the code editor tests. See NOTICE.md.
+
 import { afterAll, expect, test } from 'bun:test';
 
 import { disposeHighlighter, FileDiff, parseDiffFromFile } from '../src';
-import type { FileDiffMetadata, HighlightedToken } from '../src/types';
 import { installDom, wait, waitFor } from './domHarness';
-import { createEditorInstance } from './editorTestUtils';
 
 afterAll(async () => {
   await disposeHighlighter();
@@ -32,13 +32,6 @@ async function waitForStableRow(
     await wait(25);
   }
   return row;
-}
-
-function createDiff(name: string, marker: string): FileDiffMetadata {
-  return parseDiffFromFile(
-    { name, contents: 'const base = 0;\n' },
-    { name, contents: `const ${marker} = 1;\n` }
-  );
 }
 
 // FileDiff.render stored deletionFile/additionFile from the render input even
@@ -123,46 +116,6 @@ test('parsed unkeyed diffs with the same filename render fresh contents', async 
     expect(secondDiff.cacheKey).toBeUndefined();
   } finally {
     instance?.cleanUp();
-    cleanup();
-  }
-});
-
-test('a dirty unkeyed session remains authoritative when the same object is re-passed', async () => {
-  const { cleanup } = installDom();
-  const externalDiff = createDiff('same.ts', 'firstMarker');
-  const externalAdditionLines = externalDiff.additionLines;
-  const fileContainer = document.createElement('div');
-  document.body.appendChild(fileContainer);
-  const instance = new FileDiff<undefined>({ disableFileHeader: true });
-
-  try {
-    instance.render({ fileDiff: externalDiff, fileContainer });
-    await waitForStableRow(fileContainer);
-    const detach = instance.__attachEditor(createEditorInstance('file-diff'));
-    instance.updateRenderCache(
-      new Map<number, HighlightedToken[]>([
-        [0, [[0, '', 'const editedMarker = 3;']]],
-      ]),
-      'light'
-    );
-
-    instance.render({
-      fileDiff: externalDiff,
-      fileContainer,
-      forceRender: true,
-    });
-    await waitFor(
-      () =>
-        fileContainer.shadowRoot?.textContent?.includes('editedMarker') === true
-    );
-
-    expect(instance.fileDiff).toBe(externalDiff);
-    expect(externalDiff.additionLines).toBe(externalAdditionLines);
-    expect(externalDiff.additionLines.join('')).toContain('firstMarker');
-    expect(externalDiff.additionLines.join('')).not.toContain('editedMarker');
-    detach();
-  } finally {
-    instance.cleanUp();
     cleanup();
   }
 });

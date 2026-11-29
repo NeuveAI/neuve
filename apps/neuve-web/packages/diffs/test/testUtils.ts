@@ -1,8 +1,15 @@
+// Modified by Neuve AI in 2026: add prepareLayout, which replaces the removed CodeView layout pass in layout tests. See NOTICE.md.
+
 import type { ElementContent, Element as HASTElement } from 'hast';
 
+import type { VirtualizedFileDiff } from '../src/components/VirtualizedFileDiff';
 import { DEFAULT_COLLAPSED_CONTEXT_THRESHOLD } from '../src/constants';
 import type { HunksRenderResult } from '../src/renderers/DiffHunksRenderer';
-import type { FileDiffMetadata, ParsedPatch } from '../src/types';
+import type {
+  DiffLineAnnotation,
+  FileDiffMetadata,
+  ParsedPatch,
+} from '../src/types';
 
 // Async test helpers
 
@@ -20,6 +27,52 @@ export function createDeferred<T>(): Deferred<T> {
     reject = promiseReject;
   });
   return { promise, resolve, reject };
+}
+
+// Layout helpers
+
+interface PrepareLayoutTarget<LAnnotation> {
+  forceRenderOverride: true | undefined;
+  updateExternalDiff(fileDiff: FileDiffMetadata): boolean;
+  updatePendingRender(
+    fileDiff: FileDiffMetadata,
+    lineAnnotations: DiffLineAnnotation<LAnnotation>[] | undefined
+  ): {
+    pendingRenderDiff: FileDiffMetadata;
+    layoutDiffChanged: boolean;
+    renderedDiffChanged: boolean;
+    annotationsChanged: boolean;
+  };
+  resetLayoutCache(options: { includeEstimatedHeights?: boolean }): void;
+  computeApproximateSize(force: boolean, fileDiff: FileDiffMetadata): void;
+}
+
+// Prepares a VirtualizedFileDiff's layout for a diff placed at `top` without
+// rendering it, so layout tests can read heights, render ranges and
+// checkpoints directly. Returns the computed height.
+export function prepareLayout<LAnnotation>(
+  instance: VirtualizedFileDiff<LAnnotation>,
+  fileDiff: FileDiffMetadata,
+  top = 0,
+  lineAnnotations?: DiffLineAnnotation<LAnnotation>[]
+): number {
+  const target = instance as unknown as PrepareLayoutTarget<LAnnotation>;
+  const diffChanged = target.updateExternalDiff(fileDiff);
+  const {
+    pendingRenderDiff,
+    layoutDiffChanged,
+    renderedDiffChanged,
+    annotationsChanged,
+  } = target.updatePendingRender(fileDiff, lineAnnotations);
+  if (diffChanged || renderedDiffChanged || annotationsChanged) {
+    target.forceRenderOverride = true;
+  }
+  if (layoutDiffChanged) {
+    target.resetLayoutCache({ includeEstimatedHeights: true });
+  }
+  instance.top = top;
+  target.computeApproximateSize(false, pendingRenderDiff);
+  return instance.height;
 }
 
 // Assertion helpers
