@@ -114,9 +114,10 @@ export const Settings = z.strictObject({
     })
     .optional(),
   /**
-   * The retrievers beyond BM25 and the one Precompute's leads come from, with what each needs on
-   * this machine (`search-config.ts`). Absent: BM25 only. The paths
-   * are never part of a computation key; the identities they resolve to are.
+   * What hybrid search needs on this machine (`hybrid`), and two retrievers' identities a request
+   * still freezes (`graph`, `e0`). Nothing here turns search on for a review: only
+   * `neuve review --hybrid-search` does. The paths are never part of a computation key; the
+   * identities they resolve to are.
    */
   search: z
     .strictObject({
@@ -124,10 +125,7 @@ export const Settings = z.strictObject({
       graph: z
         .strictObject({ executable: z.string().min(1).optional() })
         .optional(),
-      /**
-       * E0: the Python and model snapshot `@neuve/semantic-client` runs, and the
-       * Records store that holds the chunk vectors under the benchmark's encoding contract.
-       */
+      /** E0: frozen into the request when its paths are absolute; nothing reads it. */
       e0: z
         .strictObject({
           python: z.string().min(1),
@@ -137,8 +135,8 @@ export const Settings = z.strictObject({
         })
         .optional(),
       /**
-       * Hybrid leads: fused Graph, BM25 and E0 leads, reranked, computed at commit
-       * time on this machine. Self-contained, needing neither `e0` nor `graph`: the Python that runs both models, E0's snapshot,
+       * Hybrid search: fused Graph, BM25 and E0 results, reranked, computed on this machine ahead
+       * of a review. Self-contained, needing neither `e0` nor `graph`: the Python that runs both models, E0's snapshot,
        * the reranker's, and Graph's engine (the installed one beside the CLI when unnamed).
        * `prepare` turns the commit-time model work on; it is off unless set, and on only in
        * measured slots.
@@ -174,7 +172,7 @@ export const Settings = z.strictObject({
             .optional(),
         })
         .optional(),
-      /** Where the preloaded leads come from: BM25 (default), a live retriever, or a frozen file. */
+      /** Ignored: still parsed so a settings file that holds it is not refused. */
       leads: z
         .union([
           z.enum(["bm25", "e0", "graph", "hybrid"]),

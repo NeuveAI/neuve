@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Logger } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Logger } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
   Blobs,
@@ -26,21 +26,13 @@ import {
   enqueueRangePreparation,
 } from "../src/commit-prepare.ts";
 import {
-  graphLeadsRound,
   defaultManifestSettings,
   fileHunks,
-  leadsByHunk,
-  rangeManifest,
+  frontManifest,
 } from "../src/manifest.ts";
 import { diffTrees } from "../src/git-objects.ts";
-import {
-  cachedLeads,
-  hunkLeads,
-  HunkLeads,
-  LEAD_CONCURRENCY,
-  legacyLeadsSpec,
-} from "../src/leads.ts";
-import { DEFAULT_RETRIEVER, type Retriever } from "../src/retriever.ts";
+import { cachedLeads, HunkLeads, legacyLeadsSpec } from "../src/leads.ts";
+import { DEFAULT_RETRIEVER } from "../src/retriever.ts";
 import { indexRecipe, jsonComputation } from "../src/search-index.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "precompute-ahead-"));
@@ -107,7 +99,7 @@ test("a second cycle reuses all file facts and a new head computes only the chan
       "reuse",
       Effect.gen(function* () {
         const settings = defaultManifestSettings(1_000_000);
-        const first = yield* rangeManifest(
+        const first = yield* frontManifest(
           repository,
           { baseOid: base, headOid: head },
           settings,
@@ -115,14 +107,14 @@ test("a second cycle reuses all file facts and a new head computes only the chan
         );
         const counts1 = yield* fileAttempts;
         // The stage wrapper fetches scope per cycle; the code manifest has no cycle identity.
-        const cycle2 = yield* rangeManifest(
+        const cycle2 = yield* frontManifest(
           repository,
           { baseOid: base, headOid: head },
           settings,
           captureOutlineSource(),
         );
         const counts2 = yield* fileAttempts;
-        const changed = yield* rangeManifest(
+        const changed = yield* frontManifest(
           repository,
           { baseOid: base, headOid: next },
           settings,
@@ -145,12 +137,6 @@ test("a second cycle reuses all file facts and a new head computes only the chan
   expect(
     result.changed.value.hunks.find((h) => h.path === "one.ts")?.text,
   ).toContain("+export const one = 3;");
-  const two = result.changed.value.hunks.find((h) => h.path === "two.ts");
-  expect(
-    two === undefined
-      ? undefined
-      : leadsByHunk(result.changed.leads.value).get(two.hunkId)?.source,
-  ).toBe("cached");
   // Measured 2.876-5.243 s at load 7.93-17.90; 10x slowest, at least 30 s, rounded up to 5 s.
 }, 55_000);
 
@@ -330,201 +316,6 @@ test("the worker discovers valid preparation jobs from a review range with baseR
   );
 });
 
-// An abort must leave completed file and lead computations reusable, without
-// binding a partial answer as the immutable full leads of the range.
-test("an interrupted lead round retains completed facts without caching partial leads", async () => {
-  const controller = new AbortController();
-  const exit = await Effect.runPromiseExit(
-    inStore(
-      "interrupted",
-      Effect.gen(function* () {
-        const store = yield* Computations.ComputationStore;
-        return yield* rangeManifest(
-          repository,
-          { baseOid: base, headOid: head },
-          defaultManifestSettings(1_000_000),
-          captureOutlineSource(),
-        ).pipe(
-          Effect.provideService(Computations.ComputationStore, {
-            ...store,
-            // Each hunk's leads are stored; the range's leads are cut off before they are.
-            run: (spec, compute) =>
-              store.run(
-                spec,
-                spec.op === "harness.range-leads"
-                  ? Effect.andThen(
-                      compute,
-                      Effect.andThen(
-                        Effect.sync(() => controller.abort()),
-                        Effect.never,
-                      ),
-                    )
-                  : compute,
-              ),
-          }),
-        );
-      }),
-    ),
-    { signal: controller.signal },
-  );
-  expect(Exit.hasInterrupts(exit)).toBe(true);
-  const result = await Effect.runPromise(
-    inStore(
-      "interrupted",
-      Effect.gen(function* () {
-        const manifest = yield* rangeManifest(
-          repository,
-          { baseOid: base, headOid: head },
-          defaultManifestSettings(1_000_000),
-          captureOutlineSource(),
-        );
-        return { manifest, files: yield* fileAttempts };
-      }),
-    ),
-  );
-  // The manifest was complete and is reused; the range's leads are computed again from the
-  // hunks' leads the first attempt stored.
-  expect(result.manifest.status).toBe("reused");
-  expect(result.manifest.value.hunks).toHaveLength(2);
-  expect(result.manifest.leads.status).toBe("computed");
-  expect(result.manifest.leads.value.counts.cached).toBeGreaterThan(0);
-  expect(result.files).toEqual([{ n: 2 }]);
-}, 60_000);
-
-// A lead round may contain thousands of hunks. Controlled waits expose the
-// number of active searches, including whether cancellation leaves the pool running.
-test("Graph lead searches use a bounded pool and stop that pool on abort", async () => {
-  let active = 0;
-  let maximum = 0;
-  let started = 0;
-  const graph: Retriever = {
-    tree: "test-tree",
-    description: {
-      id: "controlled",
-      family: "graph",
-      config: DEFAULT_RETRIEVER,
-      index: indexRecipe(captureOutlineSource()),
-    },
-    search: () =>
-      Effect.gen(function* () {
-        active++;
-        started++;
-        maximum = Math.max(maximum, active);
-        yield* Effect.sleep(25);
-        return {
-          results: [],
-          millis: 25,
-          coverage: { chunks: 0, excluded: {} },
-        };
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            active--;
-          }),
-        ),
-      ),
-  };
-  const budget = new Scheduler(LEAD_CONCURRENCY * 2, LEAD_CONCURRENCY, 4);
-  const graphConcurrency = Math.max(1, LEAD_CONCURRENCY - 1);
-  const keyword: Retriever = {
-    ...graph,
-    description: { ...graph.description, keyed: { arm: "keyword" } },
-    search: () =>
-      Effect.succeed({
-        results: [],
-        millis: 0,
-        coverage: { chunks: 0, excluded: {} },
-      }),
-  };
-  const managed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provideService(CpuWork, {
-        budget,
-        priority: { class: "interactive", position: "understand", stage: 0 },
-        inherited: false,
-      }),
-    );
-  const round = (waitMs: number) =>
-    Effect.gen(function* () {
-      const hunks = yield* fileHunks(
-        repository,
-        yield* diffTrees(repository, base, head),
-        captureOutlineSource(),
-      );
-      const sample = hunks[0]!;
-      if (sample.query === null)
-        throw new Error("The fixture must produce a query");
-      const query = sample.query;
-      const many = Array.from({ length: 12 }, (_, index) => ({
-        ...sample,
-        hunkId: `test-${index}`,
-        query: { ...query, sha256: `query-${index}` },
-      }));
-      return yield* graphLeadsRound(
-        waitMs,
-        many,
-        graph,
-        keyword,
-        DEFAULT_RETRIEVER,
-      );
-    });
-  const result = await Effect.runPromise(
-    inStore("bounded", managed(round(5_000))),
-  );
-  expect(result.leads.size).toBe(12);
-  expect(maximum).toBe(graphConcurrency);
-  expect(active).toBe(0);
-  started = 0;
-  const controller = new AbortController();
-  // Cancel after the pool starts, rather than depending on disk scheduling.
-  const interruptedGraph = {
-    ...graph,
-    search: () =>
-      Effect.gen(function* () {
-        started++;
-        if (started === graphConcurrency) controller.abort();
-        yield* Effect.sleep(10_000);
-        return {
-          results: [],
-          millis: 0,
-          coverage: { chunks: 0, excluded: {} },
-        };
-      }),
-  };
-  const exit = await Effect.runPromiseExit(
-    inStore(
-      "bounded-abort",
-      managed(
-        Effect.gen(function* () {
-          const hunks = yield* fileHunks(
-            repository,
-            yield* diffTrees(repository, base, head),
-            captureOutlineSource(),
-          );
-          return yield* graphLeadsRound(
-            5_000,
-            Array.from({ length: 12 }, (_, i) => ({
-              ...hunks[0]!,
-              hunkId: `abort-${i}`,
-              query:
-                hunks[0]!.query === null
-                  ? null
-                  : { ...hunks[0]!.query, sha256: `abort-${i}` },
-            })),
-            interruptedGraph,
-            keyword,
-            DEFAULT_RETRIEVER,
-          );
-        }),
-      ),
-    ),
-    { signal: controller.signal },
-  );
-  expect(Exit.hasInterrupts(exit)).toBe(true);
-  expect(started).toBe(graphConcurrency);
-  // Measured 1.695-3.995 s at load 5-18; 10x slowest, at least 30 s, rounded up to 5 s.
-}, 40_000);
-
 // Preparation and a review share computations in the worker. Cancelling the
 // preparation must not fail a still-running review that joined its attempt.
 test("a review retains shared code facts after the preparation subscriber is cancelled", async () => {
@@ -549,7 +340,7 @@ test("a review retains shared code facts after the preparation subscriber is can
             ),
         };
         const owner = yield* Effect.forkChild(
-          rangeManifest(
+          frontManifest(
             repository,
             { baseOid: base, headOid: head },
             defaultManifestSettings(1_000_000),
@@ -559,7 +350,7 @@ test("a review retains shared code facts after the preparation subscriber is can
         yield* Deferred.await(started);
         const joined = yield* Deferred.make<void>();
         const consumer = yield* Effect.forkChild(
-          rangeManifest(
+          frontManifest(
             repository,
             { baseOid: base, headOid: head },
             defaultManifestSettings(1_000_000),
@@ -632,243 +423,3 @@ test("a history above 58 commits queues only the range facts", async () => {
     `commit.prepare@2:range:${base}:${cappedHead}`,
   ]);
 });
-
-import { CpuWork, cpuWork } from "../src/budget/cpu.ts";
-import { Scheduler } from "../src/budget/scheduler.ts";
-import { LeadConcurrency } from "../src/leads.ts";
-
-test("Graph waits without CPU permits while keyword fallback runs and keeps its finished leads", async () => {
-  const budget = new Scheduler(8, 4, 8);
-  const preparation = await budget.admit({
-    owner: "other-preparation",
-    priority: { class: "preparation", position: "new", stage: 0 },
-    resource: { kind: "cpu", permits: 4 },
-  });
-  const owners: string[] = [];
-  const admit = budget.admit.bind(budget);
-  budget.admit = (request, signal) => {
-    owners.push(request.owner);
-    return admit(request, signal);
-  };
-  let graphFinished = false;
-  const releaseGraph = Promise.withResolvers<void>();
-  const make = (slow: boolean): Retriever => ({
-    tree: "round3-tree",
-    description: {
-      id: "round3",
-      family: slow ? "graph" : "lexical",
-      config: DEFAULT_RETRIEVER,
-      index: indexRecipe(captureOutlineSource()),
-      keyed: { arm: slow ? "graph" : "keyword" },
-    },
-    search: () =>
-      Effect.gen(function* () {
-        if (slow) {
-          yield* Effect.promise(() => releaseGraph.promise);
-          graphFinished = true;
-        }
-        return yield* cpuWork(
-          "fixture.search",
-          Effect.succeed({
-            results: [],
-            millis: 0,
-            coverage: { chunks: 0, excluded: {} },
-          }),
-        );
-      }),
-  });
-  try {
-    const result = await Effect.runPromise(
-      inStore(
-        "shared-grant",
-        Effect.gen(function* () {
-          const hunks = yield* fileHunks(
-            repository,
-            yield* diffTrees(repository, base, head),
-            captureOutlineSource(),
-          );
-          const result = yield* graphLeadsRound(
-            20,
-            hunks,
-            make(true),
-            make(false),
-            DEFAULT_RETRIEVER,
-          ).pipe(
-            Effect.provideService(LeadConcurrency, 3),
-            Effect.provideService(CpuWork, {
-              budget,
-              priority: {
-                class: "interactive",
-                position: "understand",
-                stage: 0,
-              },
-              inherited: false,
-            }),
-            Effect.timeoutOption(300),
-          );
-          expect(Option.getOrUndefined(result)?.fellBack.size).toBe(2);
-          expect(graphFinished).toBe(false);
-          expect(owners).toHaveLength(2);
-          expect((yield* Effect.promise(() => budget.observe())).held).toBe(4);
-          releaseGraph.resolve();
-          yield* Effect.forEach(hunks, (hunk) => hunkLeads(hunk, make(true)));
-          const stored = yield* cachedLeads(
-            hunks[0]!,
-            DEFAULT_RETRIEVER,
-            indexRecipe(captureOutlineSource()),
-            {
-              arm: "graph",
-            },
-          );
-          return Option.isSome(stored);
-        }),
-      ),
-    );
-    expect(result).toBe(true);
-    expect((await budget.observe()).held).toBe(4);
-  } finally {
-    releaseGraph.resolve();
-    await preparation.release();
-  }
-}, 10000);
-
-// A fallback storage failure must settle its Graph sibling and leave no CPU grant held.
-test("a failed keyword fallback stops Graph and leaves no CPU grant held", async () => {
-  const budget = new Scheduler(6, 4, 4);
-  let active = 0;
-  const graph: Retriever = {
-    tree: "failure-tree",
-    description: {
-      id: "slow",
-      family: "graph",
-      config: DEFAULT_RETRIEVER,
-      index: indexRecipe(captureOutlineSource()),
-      keyed: { arm: "slow" },
-    },
-    search: () =>
-      Effect.gen(function* () {
-        active++;
-        yield* Effect.sleep(1000);
-        return {
-          results: [],
-          millis: 0,
-          coverage: { chunks: 0, excluded: {} },
-        };
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            active--;
-          }),
-        ),
-      ),
-  };
-  const keyword: Retriever = {
-    ...graph,
-    description: { ...graph.description, keyed: { arm: "failed" } },
-    search: () => Effect.fail(new Error("storage failed")),
-  };
-  const exit = await Effect.runPromiseExit(
-    inStore(
-      "failed-fallback",
-      Effect.gen(function* () {
-        const hunks = yield* fileHunks(
-          repository,
-          yield* diffTrees(repository, base, head),
-          captureOutlineSource(),
-        );
-        return yield* graphLeadsRound(
-          20,
-          hunks,
-          graph,
-          keyword,
-          DEFAULT_RETRIEVER,
-        ).pipe(
-          Effect.provideService(LeadConcurrency, 3),
-          Effect.provideService(CpuWork, {
-            budget,
-            priority: {
-              class: "interactive",
-              position: "understand",
-              stage: 0,
-            },
-            inherited: false,
-          }),
-        );
-      }),
-    ),
-  );
-  expect(Exit.isFailure(exit)).toBe(true);
-  expect(active).toBe(0);
-  expect((await budget.observe()).held).toBe(0);
-});
-
-// On a one-thread machine keyword fallback must finish before Graph occupies that thread.
-test("one-thread Graph leads prepare fallback before starting Graph CPU work", async () => {
-  const budget = new Scheduler(1, 1, 4);
-  const release = Promise.withResolvers<void>();
-  let keywordFinished = false;
-  const make = (graph: boolean): Retriever => ({
-    tree: "single-thread-tree",
-    description: {
-      id: "single-thread",
-      family: graph ? "graph" : "lexical",
-      config: DEFAULT_RETRIEVER,
-      index: indexRecipe(captureOutlineSource()),
-      keyed: { arm: graph ? "graph" : "keyword" },
-    },
-    search: () =>
-      cpuWork(
-        "single-thread.search",
-        Effect.gen(function* () {
-          if (graph) {
-            expect(keywordFinished).toBe(true);
-            yield* Effect.promise(() => release.promise);
-          } else keywordFinished = true;
-          return {
-            results: [],
-            millis: 0,
-            coverage: { chunks: 0, excluded: {} },
-          };
-        }),
-      ),
-  });
-  try {
-    await Effect.runPromise(
-      inStore(
-        "single-thread",
-        Effect.gen(function* () {
-          const hunks = yield* fileHunks(
-            repository,
-            yield* diffTrees(repository, base, head),
-            captureOutlineSource(),
-          );
-          const graph = make(true);
-          const result = yield* graphLeadsRound(
-            20,
-            hunks,
-            graph,
-            make(false),
-            DEFAULT_RETRIEVER,
-          ).pipe(
-            Effect.provideService(LeadConcurrency, 4),
-            Effect.provideService(CpuWork, {
-              budget,
-              priority: {
-                class: "interactive",
-                position: "understand",
-                stage: 0,
-              },
-              inherited: false,
-            }),
-          );
-          expect(result.fellBack.size).toBe(2);
-          release.resolve();
-          yield* Effect.forEach(hunks, (hunk) => hunkLeads(hunk, graph));
-        }),
-      ),
-    );
-    expect((await budget.observe()).held).toBe(0);
-  } finally {
-    release.resolve();
-  }
-}, 60_000);

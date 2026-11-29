@@ -1,17 +1,16 @@
 import { captureOutlineSource } from "../src/graph-outline.ts";
 // Why: hybrid leads are computed at commit time and only read by a review, so every way they can go
 // wrong is silent at the review: a lead from an unready tree, a rerank that ignores the reranker's
-// order, provenance that names the wrong source, a lead that is not a chunk the packet can cite, a
-// review that waits on or runs a model, or a hunk without hybrid leads that gets keyword leads
-// under the hybrid name. This prepares commits of a small repository with fake model workers (the
-// real ones need model weights) and checks what the commit job stores and what the review reads.
+// order, provenance that names the wrong source, or a lead that is no chunk of the tree it was
+// ranked in. This prepares commits of a small repository with fake model workers (the real ones need
+// model weights) and checks what the commit job stores under the key a review looks up.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Effect, Layer, Option, Tracer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import {
   Blobs,
   Computations,
@@ -23,9 +22,9 @@ import {
   pendingHybrid,
   prepareHybrid,
   prepareNextBase,
+  prepareRange,
   type HybridEnvironment,
 } from "../src/commit-hybrid.ts";
-import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { E0_DIMENSIONS, type E0Runtime } from "../src/e0.ts";
 import { treeOf } from "../src/git-objects.ts";
 import type { GraphRuntime } from "../src/graph-search.ts";
@@ -37,11 +36,9 @@ import {
 } from "../src/hybrid-vectors.ts";
 import type { GraphPool, PairReranker } from "../src/hybrid.ts";
 import { benchChunkSpec } from "../src/e0.ts";
-import {
-  defaultManifestSettings,
-  leadsByHunk,
-  rangeManifest,
-} from "../src/manifest.ts";
+import { cachedLeads } from "../src/leads.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
+import { indexRecipe } from "../src/search-index.ts";
 import type { GraphConfig, SearchResult } from "../src/retriever.ts";
 import { indexOf } from "../src/retrievers.ts";
 import { hybridConfigFor } from "../src/search-config.ts";
@@ -195,7 +192,25 @@ const environment = (
   ...(encodeCap === undefined ? {} : { encodeCap }),
 });
 
-test("commit-time hybrid leads are stored ready, reranked, with provenance, and only read by the review", async () => {
+/** What a review of a range finds stored for its hunks, by first new line. */
+const storedFor = (baseOid: string, headOid: string) =>
+  Effect.gen(function* () {
+    const source = captureOutlineSource();
+    const manifest = yield* frontManifest(
+      repository,
+      { baseOid, headOid },
+      defaultManifestSettings(1_000_000),
+      source,
+    );
+    return yield* Effect.forEach(manifest.value.hunks, (hunk) =>
+      Effect.map(cachedLeads(hunk, config, indexRecipe(source)), (stored) => ({
+        hunk,
+        stored: Option.getOrUndefined(stored),
+      })),
+    );
+  });
+
+test("commit-time hybrid leads are stored under the review's key, reranked, with provenance", async () => {
   Bun.spawnSync(["git", "init", "-q", repository]);
   const notes =
     "# Values\n\ncomputeValue labels each value.\n\nTOO LONG for the model, as a fake refusal.\n";
@@ -258,24 +273,10 @@ test("commit-time hybrid leads are stored ready, reranked, with provenance, and 
           yield* header(c2),
         );
         const rerankedAfterAgain = calls.reranked;
-        const settings = {
-          ...defaultManifestSettings(1_000_000),
-          retriever: config,
-        };
         // c1..c2: the line-5 hunk is c2's hunk exactly, so its hybrid leads are ready.
-        const ready = yield* rangeManifest(
-          repository,
-          { baseOid: c1, headOid: c2 },
-          settings,
-          captureOutlineSource(),
-        );
-        // c2..c3: c3 was never prepared, so its hunk falls back to keyword leads, disclosed.
-        const fallback = yield* rangeManifest(
-          repository,
-          { baseOid: c2, headOid: c3 },
-          settings,
-          captureOutlineSource(),
-        );
+        const ready = yield* storedFor(c1, c2);
+        // c2..c3: c3 was never prepared, so nothing is stored for its hunk.
+        const missing = yield* storedFor(c2, c3);
         return {
           unready,
           firstPass,
@@ -286,9 +287,8 @@ test("commit-time hybrid leads are stored ready, reranked, with provenance, and 
           again,
           rerankedAfterFirst,
           rerankedAfterAgain,
-          ready: ready.value,
-          readyLeads: ready.leads.value,
-          fallback: fallback.leads.value,
+          ready,
+          missing,
           base,
         };
       }),
@@ -316,13 +316,9 @@ test("commit-time hybrid leads are stored ready, reranked, with provenance, and 
   expect(result.again.leads).toMatchObject({ computed: 0, reused: 1 });
   expect(result.rerankedAfterAgain).toBe(result.rerankedAfterFirst);
 
-  const hunk = result.ready.hunks.find(
-    (entry) => entry.newStart <= 5 && entry.newStart + entry.newLines > 5,
-  )!;
-  const ranked = leadsByHunk(result.readyLeads).get(hunk.hunkId);
-  expect(ranked?.source).toBe("cached");
-  expect(result.readyLeads.settings.retriever.id).toBe("hybrid");
-  expect(result.readyLeads.counts.fallback).toBe(0);
+  const ranked = result.ready.find(
+    ({ hunk }) => hunk.newStart <= 5 && hunk.newStart + hunk.newLines > 5,
+  )!.stored;
   const leads = ranked!.results;
   expect(leads.length).toBeGreaterThan(0);
   // The reranker's order: scores never rise down the list, and the top lead is the one it prefers.
@@ -360,10 +356,7 @@ test("commit-time hybrid leads are stored ready, reranked, with provenance, and 
   // The refused notes chunk reached the leads through Graph alone, so provenance shows both.
   expect(leads.some((lead) => refused.has(lead.identity.chunkId))).toBe(true);
 
-  const later = result.fallback.hunks.find((entry) => entry.leads !== null)!;
-  expect(later.leads!.results[0]!.retrieval.retriever).toBe("bm25");
-  expect(later.leads!.note).toContain("Hybrid leads were not ready");
-  expect(result.fallback.counts.fallback).toBe(1);
+  expect(result.missing.map((entry) => entry.stored)).toEqual([undefined]);
 }, 60_000);
 
 test("a hunk whose Graph search fails is fused without Graph, and its lead says so", async () => {
@@ -390,13 +383,7 @@ test("a hunk whose Graph search fails is fused without Graph, and its lead says 
           parents: [parent],
           tree: yield* treeOf(repository, head),
         });
-        const manifest = yield* rangeManifest(
-          repository,
-          { baseOid: parent, headOid: head },
-          { ...defaultManifestSettings(1_000_000), retriever: config },
-          captureOutlineSource(),
-        );
-        return { report, manifest: manifest.leads.value };
+        return { report, stored: yield* storedFor(parent, head) };
       }),
     ).pipe(
       Effect.provide(
@@ -407,10 +394,7 @@ test("a hunk whose Graph search fails is fused without Graph, and its lead says 
     ),
   );
   expect(outcome.report.leads.computed).toBe(1);
-  const lead = outcome.manifest.hunks.find(
-    (hunk) => hunk.leads !== null,
-  )!.leads!;
-  expect(lead.source).toBe("cached");
+  const lead = outcome.stored.find((entry) => entry.stored)!.stored!;
   expect(lead.note).toContain(
     "Graph had no answer (failed: the engine exited)",
   );
@@ -418,23 +402,60 @@ test("a hunk whose Graph search fails is fused without Graph, and its lead says 
     expect(result.retrieval.sources!.graph).toBeNull();
 }, 60_000);
 
-// Why: a measured hybrid review is requested only once the range's commits have no hybrid
-// preparation left, and its Precompute span shows that count. A count that took in other ranges'
-// commits or finished jobs would let a measured review freeze fallbacks it did not need, or hold
-// one back for nothing.
-test("a hybrid review counts its range's commits whose hybrid preparation is still queued or running", async () => {
+// Why: commit-time results are keyed per commit's blob pair, so a file two commits of a range
+// touched has none for the range. Preparing the range must store every hunk's result under the key a
+// review of it looks up, including past the per-commit hunk cap.
+test("preparing a range stores what a review of it looks up, where its commits did not", async () => {
+  const c1 = run("rev-parse", "HEAD~2");
+  const twice = commit("line 40 again", {
+    "values.ts": values({ 40: `export const value40 = 40;` }),
+  });
+  const location = storeLocationIn(join(directory, "store-range"));
+  const outcome = await Effect.runPromise(
+    Effect.andThen(
+      Store.prepareForWrite,
+      Effect.gen(function* () {
+        const base = (yield* indexOf(
+          repository,
+          yield* treeOf(repository, c1),
+          captureOutlineSource(),
+        )).index;
+        yield* encodeChunks(repository, base.chunks, encoder);
+        const before = yield* storedFor(c1, twice);
+        const { prepareNext: _next, ...given } = environment(
+          graphAnswer("notes.md"),
+        );
+        const report = yield* prepareRange(given, {
+          baseOid: c1,
+          headOid: twice,
+        });
+        return { before, report, after: yield* storedFor(c1, twice) };
+      }),
+    ).pipe(
+      Effect.provide(
+        Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
+      ),
+      Effect.provide(Store.layer(location, { create: true })),
+      Effect.provide(BunFileSystem.layer),
+    ),
+  );
+  expect(outcome.before.every((entry) => entry.stored === undefined)).toBe(
+    true,
+  );
+  expect(outcome.report.status).toBe("prepared");
+  expect(outcome.after.length).toBeGreaterThan(0);
+  expect(outcome.after.every((entry) => entry.stored !== undefined)).toBe(true);
+  run("reset", "-q", "--hard", "HEAD~1");
+}, 60_000);
+
+// Why: a review requested while commits are still being prepared does not read what lands later, so
+// the request says how many of the range's commits are still waiting. Other ranges' commits and
+// finished jobs must not be counted.
+test("the range's commits whose preparation is still queued or running are counted", async () => {
   const c1 = run("rev-parse", "HEAD~2");
   const c2 = run("rev-parse", "HEAD~1");
   const c3 = run("rev-parse", "HEAD");
   const location = storeLocationIn(join(directory, "store-pending"));
-  const records: Array<RunLogRecord> = [];
-  const log = {
-    path: "",
-    write: (record: RunLogRecord) => {
-      records.push(JSON.parse(JSON.stringify(record)) as RunLogRecord);
-    },
-    read: () => records,
-  };
   const counted = await Effect.runPromise(
     Effect.andThen(
       Store.prepareForWrite,
@@ -457,42 +478,15 @@ test("a hybrid review counts its range's commits whose hybrid preparation is sti
         if (Option.isSome(taken))
           yield* queue.complete(taken.value.seq, taken.value.attempts);
         yield* enqueue(c2);
-        const range = { baseOid: c1, headOid: c3 };
-        const pending = yield* pendingHybrid(repository, range);
-        yield* rangeManifest(
-          repository,
-          range,
-          {
-            ...defaultManifestSettings(1_000_000),
-            retriever: config,
-          },
-          captureOutlineSource(),
-        );
-        return { pending, taken: Option.map(taken, (job) => job.dedupeKey) };
+        return yield* pendingHybrid(repository, { baseOid: c1, headOid: c3 });
       }),
     ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          JobQueue.layer,
-          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-        ),
-      ),
+      Effect.provide(JobQueue.layer),
       Effect.provide(Store.layer(location, { create: true })),
       Effect.provide(BunFileSystem.layer),
-      Effect.provideService(Tracer.Tracer, runLogTracer(log)),
     ),
   );
-  // The newest commit's job is taken first, so c3's is the finished one.
-  expect(Option.getOrUndefined(counted.taken)).toBe(`commit.hybrid:${c3}`);
-  expect(counted.pending).toEqual({ commits: 2, pending: 1 });
-  // The count is on the leads' own span: the leads read the hybrid preparation, the manifest doesn't.
-  const span = records.find(
-    (record) => record.type === "span" && record["name"] === "harness.leads",
-  );
-  expect(span?.["attributes"]).toMatchObject({
-    "harness.hybrid.range_commits": 2,
-    "harness.hybrid.pending_commits": 1,
-  });
+  expect(counted).toEqual({ commits: 2, pending: 1 });
 }, 60_000);
 
 // Why: on this machine one model is resident at a time, so a job encodes and asks every query
@@ -588,9 +582,8 @@ test("under a one-model limit the job encodes and asks first, then reranks one h
   expect(overlapped).toBe(false);
 }, 60_000);
 
-// Why: a job that runs out of its budget with hunks left carries on rather than hand them to
-// keyword fallback, so fallback only means "not ready yet"; but a run that could store nothing must
-// not requeue itself forever.
+// Why: a job that runs out of its budget with hunks left carries on rather than leave them
+// unsearched; but a run that could store nothing must not requeue itself forever.
 test("a job out of budget continues with the hunks left, and stops continuing when it cannot progress", async () => {
   const head = run("rev-parse", "HEAD");
   const parent = run("rev-parse", "HEAD^");

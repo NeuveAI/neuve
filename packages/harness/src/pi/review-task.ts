@@ -27,7 +27,6 @@ import { enqueueTelemetry, type RunLog } from "../run-log.ts";
 import type { ReviewRunInput } from "./contracts.ts";
 import { definePolicyTask as defineTask } from "./failure-policy.ts";
 import type { FrontInput, FrontResult } from "./stages/front-task.ts";
-import type { LeadsInput, LeadsResult } from "./stages/leads-task.ts";
 import type {
   ReadingsPlanInput,
   ReadingsPlanResult,
@@ -138,7 +137,6 @@ type Read = Awaited<
 >;
 export interface ReviewStagesPort {
   readonly front: StartChild<FrontInput, FrontResult>;
-  readonly leads?: StartChild<LeadsInput, LeadsResult>;
   /** The range's commits' relations, which no step waits for; given only with readings on. */
   readonly relations?: StartChild<RelationsInput, RelationsResult>;
   /**
@@ -649,7 +647,7 @@ export const reviewTask = (
       inputs: read,
     });
   /**
-   * To Publish, at once: it never waits for the leads task. The review's outcome, once Publish
+   * To Publish, at once: it never waits for the relations task. The review's outcome, once Publish
    * commits it, holds as `completing` while that task, which the review owns, still runs, and the
    * review becomes terminal when it ends (pi-durable, "Finishing").
    */
@@ -902,7 +900,6 @@ export const reviewTask = (
           );
         const created: {
           front?: TaskId<FrontResult>;
-          leads?: TaskId<LeadsResult>;
           relations?: TaskId<RelationsResult>;
           headGate?: TaskId<RelationsResult>;
           plan?: TaskId<ReadingsPlanResult>;
@@ -914,21 +911,8 @@ export const reviewTask = (
               { cutoffAt: task.input.cutoffAt, precompute: facts.key },
               runtime.taskId,
             );
-            // The leads only of a manifest Precompute enriched: a coverage-only one has no queries.
-            // Nothing in the review waits for this child or reads its outcome; the review owns it,
-            // so its own outcome holds as `completing` until the child ends.
-            const leads =
-              prepared.facts === undefined || stages.leads === undefined
-                ? undefined
-                : await stages.leads(
-                    tx,
-                    {
-                      manifest: prepared.facts.output.manifest,
-                      cutoffAt: task.input.cutoffAt,
-                    },
-                    runtime.taskId,
-                  );
-            // Like the leads: never waited for or read, held by the review's `completing`.
+            // Never waited for or read: the review owns it, so its own outcome holds as
+            // `completing` until the child ends.
             const relations =
               stages.relations === undefined
                 ? undefined
@@ -968,7 +952,6 @@ export const reviewTask = (
                     runtime.taskId,
                   );
             created.front = front;
-            if (leads !== undefined) created.leads = leads;
             if (relations !== undefined) created.relations = relations;
             if (headGate !== undefined) created.headGate = headGate;
             if (plan !== undefined) created.plan = plan;
@@ -991,10 +974,6 @@ export const reviewTask = (
         inputs(runtime, created.front, "front", {
           precompute: `computation:${facts.key}`,
         });
-        if (created.leads !== undefined)
-          inputs(runtime, created.leads, "leads", {
-            manifest: `computation:${facts.output.manifest}`,
-          });
         if (created.relations !== undefined)
           inputs(runtime, created.relations, "relations", {
             manifest: `computation:${facts.output.manifest}`,
@@ -1463,7 +1442,7 @@ export const reviewTask = (
                 },
                 runtime.signal,
               );
-        // With the leads task still running this outcome holds as `completing` (see `toPublish`).
+        // With the relations task still running this outcome holds as `completing` (see `toPublish`).
         await commit(runtime, "publish", "terminal", () =>
           runtime.commit(async (tx) => {
             // The packet is stored: the relations task stops reads nobody here needs any more.

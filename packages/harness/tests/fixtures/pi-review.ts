@@ -35,7 +35,7 @@ import {
   mintUlid,
   storeLocationIn,
 } from "@neuve/records-core";
-import { defaultConfig } from "../../src/config.ts";
+import { defaultConfig, type PipelineConfig } from "../../src/config.ts";
 import { RangeManifest, type ManifestHunk } from "../../src/manifest.ts";
 import { McpClients, mcpClientsLayer } from "../../src/mcp-client.ts";
 import { storedOutput } from "../../src/pipeline.ts";
@@ -107,6 +107,16 @@ export const runReview = async (options: {
   readonly message: string;
   readonly answer: Answer;
   readonly cutoffAfterMs?: number;
+  /** Changes the run's configuration once the range is committed and the store is open. */
+  readonly configure?: (input: {
+    readonly repository: string;
+    readonly baseOid: string;
+    readonly headOid: string;
+    readonly config: PipelineConfig;
+    readonly records: Context.Context<
+      Computations.ComputationStore | Blobs.BlobStore
+    >;
+  }) => Promise<PipelineConfig>;
   readonly abortReview?: boolean;
   readonly abortBeforeFill?: boolean;
   readonly precomputeDeadline?: boolean;
@@ -119,14 +129,10 @@ export const runReview = async (options: {
     harness: Harness,
     start: () => Promise<TaskId<ReviewOutcome>>,
   ) => Promise<TaskId<ReviewOutcome>>;
-  /** Wraps the range's leads computation (`harness.range-leads`), to hold or fail it. */
-  readonly leads?: <A, E, R>(
-    compute: Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, unknown, R>;
   /**
    * Wraps the chunking (`harness.blob-chunks`) of the blobs at these paths: the store work a tree's
-   * index is built from, so an unchanged path holds the head-index prefetch and nothing the
-   * manifest chunks. Give the test a tree no earlier test in the file built, or the prefetch
+   * index is built from, so an unchanged path holds the head-index build and nothing the
+   * manifest chunks. Give the test a tree no earlier test in the file built, or the build
    * answers from memory and never reaches it.
    */
   readonly chunks?: {
@@ -164,18 +170,16 @@ export const runReview = async (options: {
     ),
   );
   const store = Context.get(built, Computations.ComputationStore);
-  const { leads, chunks } = options;
+  const { chunks } = options;
   const wrapOf = (spec: Computations.ComputationSpec) =>
-    spec.op === "harness.range-leads"
-      ? leads
-      : spec.op === "harness.blob-chunks" &&
-          chunks?.paths.includes(
-            String((spec.config as { path?: unknown } | undefined)?.path),
-          )
-        ? chunks.wrap
-        : undefined;
+    spec.op === "harness.blob-chunks" &&
+    chunks?.paths.includes(
+      String((spec.config as { path?: unknown } | undefined)?.path),
+    )
+      ? chunks.wrap
+      : undefined;
   const records =
-    leads === undefined && chunks === undefined
+    chunks === undefined
       ? built
       : Context.add(built, Computations.ComputationStore, {
           ...store,
@@ -198,7 +202,7 @@ export const runReview = async (options: {
   const runId = mintUlid();
   const log = openRunLog(location, runId);
   const defaults = defaultConfig();
-  const config =
+  const bounded =
     options.readingMaxFiles === undefined || defaults.readings === undefined
       ? defaults
       : {
@@ -211,6 +215,16 @@ export const runReview = async (options: {
             },
           },
         };
+  const config =
+    options.configure === undefined
+      ? bounded
+      : await options.configure({
+          repository,
+          baseOid,
+          headOid,
+          config: bounded,
+          records,
+        });
   const ctx = {
     location,
     repository,

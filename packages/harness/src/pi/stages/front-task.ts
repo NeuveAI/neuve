@@ -14,15 +14,12 @@ import { MapManifest } from "../../review-map.ts";
 import {
   codeStage,
   ScopeChangeStored,
-  lookupContext,
   storedOutput,
   recordStageStart,
   type StageRecord,
 } from "../../pipeline.ts";
-import { prewarmSearch } from "../../retrievers.ts";
 import { zeroUsage, credentialName } from "../../route.ts";
 import { freezeSnapshot, type Stratum } from "../../scope.ts";
-import { scopeOf } from "../../lookups.ts";
 import { logTimed, scopedLogSpan, waitSpans } from "../../log-span.ts";
 import { RunControlDoc, composeOnAbort } from "../control.ts";
 import { definePolicyTask as defineTask } from "../failure-policy.ts";
@@ -70,7 +67,6 @@ export const frontTask = (
 ): Task<FrontInput, FrontCheckpoint, FrontResult, object> => {
   const { ctx } = services;
   const waits = waitSpans(ctx.log);
-  let prewarmed = false;
   const freshness = async (
     task: { readonly input: FrontInput },
     runtime: Runtime,
@@ -541,25 +537,6 @@ export const frontTask = (
           { precompute: task.input.precompute, setup },
           runtime.signal,
         );
-        if (ctx.config.search !== undefined && !prewarmed) {
-          prewarmed = true;
-          await services.run(
-            prewarmSearch(
-              scopeOf(lookupContext(ctx, view)),
-              ctx.config.search,
-              ctx.records,
-              (record) =>
-                ctx.log.write({
-                  ...record,
-                  type:
-                    typeof record["type"] === "string"
-                      ? record["type"]
-                      : "prewarm",
-                }),
-            ),
-            runtime.signal,
-          );
-        }
         if (ctx.recompose === undefined) {
           const prepared = await run.preview(
             stepInput("frame", {}, task.input.cutoffAt),

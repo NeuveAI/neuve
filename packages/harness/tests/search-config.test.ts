@@ -36,9 +36,9 @@ const configured = (explicit?: string) =>
         graph: explicit === undefined ? {} : { executable: explicit },
         hybrid: {
           device: "cpu",
-          python: "/python",
-          e0: { snapshot: "/e0", worker: "/encoder.py" },
-          reranker: { snapshot: "/reranker", worker: reranker },
+          python: "/bin/sh",
+          e0: { snapshot: root, worker: "/encoder.py" },
+          reranker: { snapshot: root, worker: reranker },
           ...(explicit === undefined
             ? {}
             : { graph: { executable: explicit } }),
@@ -80,7 +80,7 @@ for (const scenario of [
       (scenario === "workspace" ? workspace : installed);
     expect(runtime.graph?.executable).toBe(expected);
     expect(runtime.hybrid?.graph.executable).toBe(expected);
-    expect(runtime.problems).toEqual({});
+    expect(runtime.problem).toBeUndefined();
   });
 
 /** As the rule decides it: a file the current user can run. */
@@ -124,27 +124,20 @@ for (const scenario of [
       runnable(source)
     ) {
       expect(runtime.graph?.executable).toBe(source);
-      expect(runtime.problems.graph_search).toBeUndefined();
       return;
     }
     expect(runtime.graph).toBeUndefined();
     expect(runtime.hybrid).toBeUndefined();
-    for (const problem of [
-      runtime.problems.graph_search,
-      runtime.problems.hybrid,
-    ]) {
-      expect(problem).toContain(
-        scenario === "explicit"
-          ? "no Graph engine at"
-          : scenario === "environment"
-            ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file."
-            : "Neuve Graph binary is unavailable",
-      );
-      // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
-      if (scenario === "environment") expect(problem).not.toContain(missing);
-      else
-        expect(problem).toContain(
-          scenario === "explicit" ? missing : installed,
-        );
-    }
+    const problem = runtime.problem;
+    expect(problem).toContain(
+      scenario === "explicit"
+        ? "no Graph engine at"
+        : scenario === "environment"
+          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file."
+          : "Neuve Graph binary is unavailable",
+    );
+    // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
+    if (scenario === "environment") expect(problem).not.toContain(missing);
+    else
+      expect(problem).toContain(scenario === "explicit" ? missing : installed);
   });

@@ -28,7 +28,6 @@ import {
   type ReviewStagesPort,
 } from "../src/pi/review-task.ts";
 import type { FrontInput, FrontResult } from "../src/pi/stages/front-task.ts";
-import type { LeadsInput, LeadsResult } from "../src/pi/stages/leads-task.ts";
 import type {
   RelationsInput,
   RelationsResult,
@@ -136,32 +135,7 @@ const frontTask = (
         context,
       ),
   });
-const leads = defineTask<LeadsInput, { phase: "run" }, LeadsResult>({
-  name: "test.leads",
-  version: 1,
-  initial: () => ({ phase: "run" }),
-  phases: {
-    run: (_task, runtime, context) =>
-      runtime.commit(
-        () => ({
-          status: "terminal",
-          outcome: {
-            status: "completed",
-            result: { status: "stored", key: "leads-key" },
-          },
-        }),
-        context,
-      ),
-  },
-  abort: (_task, runtime, context) =>
-    runtime.commit(
-      () => ({
-        status: "terminal",
-        outcome: { status: "aborted", reason: "stopped" },
-      }),
-      context,
-    ),
-});
+
 /**
  * A stand-in for the relations task: held until `released` (or its abort), then stored. It writes
  * `relations.end` as it ends and `relations.aborted` when pi aborts it.
@@ -572,7 +546,6 @@ const runReview = async (options: {
   const plan = observe(readingsPlanTask(log, readings), "plan");
   const port: ReviewStagesPort = {
     front: childOf(front),
-    leads: childOf(leads),
     ...(options.relations ? { relations: childOf(relations) } : {}),
     precompute: async () => ({
       record: record("precompute", "precompute"),
@@ -608,7 +581,7 @@ const runReview = async (options: {
   registry.install(
     defineExtension({
       name: "test.stages",
-      tasks: [front, leads, relations, reading, plan],
+      tasks: [front, relations, reading, plan],
     }),
   );
   registry.install(reviewExtension(task));
@@ -736,9 +709,9 @@ const KEYS = {
   mapKey: "map-key",
   manifestKey: "manifest-key",
 };
-// Task IDs on a fresh store: the front is 7, the leads 8 and, with the port, the plan 9, created
-// in the same commit; the readings follow.
-const PLAN = 9;
+// Task IDs on a fresh store: the front is 7 and, with the port, the plan 8, created in the same
+// commit; the readings follow.
+const PLAN = 8;
 
 const THREE: ReadonlyArray<ReadingEnd> = [
   "completed",
@@ -997,7 +970,7 @@ test("when Frame falls back, no reading starts and the review publishes its fall
   expect(kind(run, "test.reading")).toEqual([]);
 }, 30_000);
 
-// The relations task is started in Precompute's commit beside the leads and
+// The relations task is started in Precompute's commit beside the front and
 // nothing in the review waits for it. Held until Publish's commit has landed, it moves none of
 // Frame, Map, Link or Publish: the review's commits up to Link's wait, the
 // schedule and what it publishes are a run's without it. The review owns it, so the review stays
@@ -1012,8 +985,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   expect(pre).toHaveLength(1);
   expect(pre[0]!.created).toEqual([
     { kind: "test.front", id: 7 },
-    { kind: "test.leads", id: 8 },
-    { kind: "test.relations", id: 9 },
+    { kind: "test.relations", id: 8 },
   ]);
   // No checkpoint or wait names it: the commits are a run's without it.
   expect(upToLinkWait(run)).toEqual(upToLinkWait(absent));
@@ -1021,7 +993,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
     states(absent).map((s) => s.phase),
   );
   for (const { state } of states(run))
-    expect((state?.["on"] as number[] | undefined) ?? []).not.toContain(9);
+    expect((state?.["on"] as number[] | undefined) ?? []).not.toContain(8);
   expect(run.seen.published).toEqual(absent.seen.published);
   // Its input row names the manifest alone.
   expect(
@@ -1031,7 +1003,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   ).toEqual([
     {
       type: "task.inputs",
-      taskId: 9,
+      taskId: 8,
       owner: review,
       kind: "relations",
       inputs: { manifest: "computation:manifest-key" },
@@ -1043,7 +1015,7 @@ test("a held relations task delays nothing before Publish, and the review ends o
   before(run, "relations.end", "review.terminal");
   expect(kind(run, "test.relations")).toEqual([
     expect.objectContaining({
-      id: 9,
+      id: 8,
       owner: review,
       status: "terminal",
       outcome: { status: "completed", result: { status: "stored" } },

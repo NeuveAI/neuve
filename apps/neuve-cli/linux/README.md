@@ -6,7 +6,7 @@ The pull-request replays ran on Modal, one machine per pull request ([decision 1
 
 ## The image
 
-[`Dockerfile`](Dockerfile) (the build itself) runs [`scripts/install-linux.ts`](../scripts/install-linux.ts) (the Linux install). That install puts the same files `bun run install:cli` installs into `/opt/neuve`: the CLI, Neuve Graph and the parser's glibc binding. It leaves out the semantic workers, since the replays use `--leads bm25`. `/opt/neuve/lib/neuve/install.json` records each file's SHA-256, the Records versions, the commit the CLI came from and the Graph submodule's commit. The build command is at the top of the Dockerfile. Only linux-x64 is built: Graph needs cgo, and an arm64 build needs an arm64 builder.
+[`Dockerfile`](Dockerfile) (the build itself) runs [`scripts/install-linux.ts`](../scripts/install-linux.ts) (the Linux install). That install puts the same files `bun run install:cli` installs into `/opt/neuve`: the CLI, Neuve Graph and the parser's glibc binding. It leaves out the semantic workers, since the replays run no hybrid search. `/opt/neuve/lib/neuve/install.json` records each file's SHA-256, the Records versions, the commit the CLI came from and the Graph submodule's commit. The build command is at the top of the Dockerfile. Only linux-x64 is built: Graph needs cgo, and an arm64 build needs an arm64 builder.
 
 The image holds no sign-in.
 

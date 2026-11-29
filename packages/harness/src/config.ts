@@ -23,8 +23,8 @@ import {
   stageCapabilitiesMissing,
   type AnyRouteConfig,
 } from "./route.ts";
-import type { RetrieverConfig } from "./retriever.ts";
-import { GRAPH_DEADLINE_MS, SearchConfig } from "./search-config.ts";
+import { SearchConfig } from "./search-config.ts";
+import { HybridSearch } from "./readings/found.ts";
 import { BLOB_STRUCTURE_RECIPE, SECTIONS_RECIPE } from "./sections.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
@@ -127,11 +127,12 @@ export const PipelineConfig = z.strictObject({
    */
   precompute: ManifestSettings.optional(),
   /**
-   * The run's retrievers beyond BM25, Graph and E0, each with the identities its answers depend
-   * on, and how long the run waits on Graph. Absent: BM25 only, and the block adds nothing to the
-   * run key.
+   * The Graph and E0 identities frozen when the settings name `search.graph` or `search.e0`. No
+   * step reads them; they stay in the run key so a completed run is found again.
    */
   search: SearchConfig.optional(),
+  /** Hybrid search, only in a run asked for with it (`--hybrid-search`); absent, it is off. */
+  hybridSearch: HybridSearch.optional(),
   /** No request freezes it; a stored one may hold it, and its run keys with it. */
   stack: z.unknown().optional(),
   /**
@@ -217,10 +218,7 @@ const turnLimits = { frame: 1, map: 1, verify: 1 } satisfies Record<
 export const defaultConfig = (
   stub?: StubSettings,
   route: RouteConfig = OPUS_ROUTE,
-  search?: {
-    readonly tools?: SearchConfig | undefined;
-    readonly leads?: RetrieverConfig | undefined;
-  },
+  search?: SearchConfig,
   /**
    * The run's lifetime (`review.deadline`); the 10-minute default when absent. It is in the budgets,
    * so in the run key: a run with more time can produce what a shorter one could not. Agent stages
@@ -254,15 +252,8 @@ export const defaultConfig = (
       cutoffMs: Duration.toMillis(runCutoff(lifetime)),
     },
     ...(Object.keys(activeStub).length === 0 ? {} : { stub: activeStub }),
-    precompute: {
-      ...defaultManifestSettings(route.window),
-      ...(search?.leads === undefined ? {} : { retriever: search.leads }),
-      // Graph's lead round waits as long as a review waits on Graph at a time.
-      ...(search?.leads?.id === "graph"
-        ? { graphWaitMs: search.tools?.graphDeadlineMs ?? GRAPH_DEADLINE_MS }
-        : {}),
-    },
-    ...(search?.tools === undefined ? {} : { search: search.tools }),
+    precompute: defaultManifestSettings(route.window),
+    ...(search === undefined ? {} : { search }),
     ...(sections === undefined ? {} : { sections }),
     readings: {
       mode: "probe",
@@ -315,6 +306,9 @@ export const runSpec = (
         ? {}
         : { precompute: config.precompute }),
       ...(config.search === undefined ? {} : { search: config.search }),
+      ...(config.hybridSearch === undefined
+        ? {}
+        : { hybridSearch: config.hybridSearch }),
       ...(config.stack === undefined ? {} : { stack: config.stack }),
       ...(config.sections === undefined ? {} : { sections: config.sections }),
       ...(config.readings === undefined ? {} : { readings: config.readings }),

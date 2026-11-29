@@ -13,12 +13,12 @@ import { readSettings } from "./settings.ts";
  * The bases the store's one Graph cache keeps whatever their last use (Graph's `cache
  * declare`), declared from the worker. `cache declare` replaces the whole set, so every
  * declaration names all of them:
- * - each review still waiting or running: the merge base of its range, where it prepares Graph;
+ * - each review still waiting or running: the merge base of its range;
  * - each active branch (a local branch with a commit in the last `ACTIVE_BRANCH_DAYS`): its merge
  *   base with the default branch, or for the default branch with its upstream, the base its next
  *   review is likely to have;
  * - each commit preparation still waiting or running, or ended within `PREPARED_PARENT_KEEP_MS`:
- *   the first parent, where it searched for leads.
+ *   the first parent, where the commit's hybrid search reads.
  *
  * `ACTIVE_BRANCH_DAYS` and `PREPARED_PARENT_KEEP_MS` are starting values, to be tuned from what the
  * store-usage spans show each declared set costs (`harness.graph.declare`, `harness.graph.store.*`).

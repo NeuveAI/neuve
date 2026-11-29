@@ -120,9 +120,9 @@ Commands:
               Input is version 1 with inputs [{id,role,text,title?}] and optional
               pool {queryId,candidateIds,limit}. Source qualification is not established.
               TUNED refuses until its artifact is qualified; it never falls back to BASE.
-  hybrid prepare --rev <revision> [--repo <path>]
-              Hybrid leads' first pass: encode a tree's chunks on this machine. Heavy; run it
-              only in a measured slot. Run neuve hybrid --help for more.
+  hybrid prepare --range <base>..<head> | --rev <revision> [--repo <path>]
+              Prepare what neuve review --hybrid-search reads for a range, or encode a tree's
+              chunks. Heavy, on this machine. Run neuve hybrid --help for more.
   query       Return revision-bound retrieval and requested relationships.
 
 Options:

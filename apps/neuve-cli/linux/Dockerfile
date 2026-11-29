@@ -2,7 +2,7 @@
 # The Linux build of Neuve for the cloud replay machines (10.129): the CLI, Neuve Graph and the
 # parser's glibc binding, installed by scripts/install-linux.ts into /opt/neuve with a manifest of
 # what was installed and the commits it came from. The semantic workers are left out: the replays
-# run with --leads bm25. The image holds no sign-in; see README.md beside this file.
+# run no hybrid search. The image holds no sign-in; see README.md beside this file.
 #
 # Build from the workspace root with the Graph submodule checked out (the build context carries no
 # Git metadata, so the commits are passed in):

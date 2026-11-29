@@ -25,7 +25,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import * as L from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { capResult } from "../src/toolkit.ts";
 
@@ -140,7 +140,7 @@ test("uses through the index answers as a whole-tree git grep does, and its span
   const location = storeLocationIn(join(directory, "store"));
   const answers = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),
@@ -256,7 +256,7 @@ test("a lookup the index cannot answer exactly scans the tree and says why", asy
   const location = storeLocationIn(join(directory, "store-fallback"));
   const text = await Effect.runPromise(
     Effect.gen(function* () {
-      const manifest = (yield* rangeManifest(
+      const manifest = (yield* frontManifest(
         repository,
         { baseOid: base, headOid: head },
         defaultManifestSettings(1_000_000),

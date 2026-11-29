@@ -17,7 +17,7 @@ import { installLocalCli } from "./install-local.ts";
  *   <prefix>/lib/neuve/install.json      what was installed, by SHA-256, with the Records versions
  *                                        and the commits the CLI and Graph were built from
  *
- * The semantic workers are left out: the replays run with `--leads bm25`. A build with no Git
+ * The semantic workers are left out: the replays run no hybrid search. A build with no Git
  * metadata (an image's build context) is told its commits with `--commit` and `--graph-revision`.
  */
 

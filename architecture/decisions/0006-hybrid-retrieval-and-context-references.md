@@ -27,6 +27,15 @@ The current retrieval falls short in five ways:
 
   The difference between the two passes measures the value of the extra context.
 
+## Hybrid search in a review
+
+[Decisions 17.116 and 17.117](../../process/decisions.md#build-the-least-as-a-thin-layer) wire the semantic layer into a review behind a flag, off unless set.
+
+- **Prepared ahead.** BM25, Graph and EmbeddingGemma 2 are fused and reranked per changed hunk at commit time, behind `search.hybrid.prepare`, or for a range by `neuve hybrid prepare --range`. Results are stored per hunk, keyed by the file's two blobs, its query and the search's configuration. A review never searches.
+- **Asked per run.** `neuve review --hybrid-search` freezes the search's configuration and the hunks that had prepared results into the run's configuration, so they are in the run key, and the run reads no other hunk's results; it is refused when nothing is prepared, and says how many hunks have nothing.
+- **Shown to two readings and the claim check.** Assess, Lane review and the claim check get at most 2 excerpts per section and 12 per reading group, 20 lines and 1,200 characters each, from the merge base. A result is left out when it is in the group's own files, is no longer that blob in the merge base, covers a removed line, or repeats a caller or test row. The claim check takes the excerpts after the claim's section and cited source, in the room those leave. Excerpts are similarity, never caller evidence: no rule reads them and none is published. Framing, mapping and briefing get nothing.
+- **Never shared.** Each of those steps keys apart in a run with search. A run without it reads no result and starts no search work.
+
 ## Context-reference contract
 
 One contract, specified for every layer (semantic store, Records, package, CLI, BFF), supplies everything the context margin shows. Layers as checked in Storybook on 16 October 2026:

@@ -21,10 +21,6 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Exit } from "effect";
 import { rearmWaitingReviews } from "../src/review-worker.ts";
 import {
-  benchChunkSpec,
-  VectorStoreReader,
-} from "../../../packages/harness/src/e0.ts";
-import {
   Computations,
   Store,
   storeLocationIn,
@@ -149,70 +145,6 @@ test("re-arming reports a store it can't read instead of skipping it quietly", a
     }),
   ).toEqual([]);
   expect(said.join("\n")).toContain(location.database);
-});
-
-test("the E0 vector reader reads a whole vector and writes nothing", () => {
-  const common = join(root, `vectors-${cases++}`);
-  const location = storeLocationIn(common);
-  mkdirSync(location.directory, { recursive: true });
-  const bytes = new Uint8Array([1, 2, 3, 4]);
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  const spec = benchChunkSpec(hash, "src/file.ts");
-  const writer = new DatabaseSync(location.database);
-  writer.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE computations (key TEXT PRIMARY KEY, op TEXT, output_hash TEXT); CREATE TABLE blobs (hash TEXT PRIMARY KEY, placement TEXT, content BLOB, pruned_at TEXT)",
-  );
-  writer
-    .prepare("INSERT INTO computations VALUES (?, ?, ?)")
-    .run(Computations.computationKey(spec).key, spec.op, hash);
-  writer
-    .prepare("INSERT INTO blobs VALUES (?, 'inline', ?, NULL)")
-    .run(hash, bytes);
-  writer.close();
-  settle(location.database);
-  const reader = new VectorStoreReader(common);
-  try {
-    expect(reader.withoutLog).toBe(true);
-    expect(reader.output(spec)).toEqual(bytes);
-    expect(sidecars(location.database)).toEqual([]);
-  } finally {
-    reader.close();
-  }
-});
-
-// Why: an immutable connection caches what it read and takes no locks, so without looking again a
-// reader that stays open would miss every vector stored after it opened.
-test("the E0 vector reader sees what a writer stores after it opened", () => {
-  const common = join(root, `vectors-${cases++}`);
-  const location = storeLocationIn(common);
-  mkdirSync(location.directory, { recursive: true });
-  const writer = new DatabaseSync(location.database);
-  writer.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE computations (key TEXT PRIMARY KEY, op TEXT, output_hash TEXT); CREATE TABLE blobs (hash TEXT PRIMARY KEY, placement TEXT, content BLOB, pruned_at TEXT)",
-  );
-  writer.close();
-  settle(location.database);
-  const reader = new VectorStoreReader(common);
-  try {
-    const bytes = new Uint8Array([5, 6, 7, 8]);
-    const hash = createHash("sha256").update(bytes).digest("hex");
-    const spec = benchChunkSpec(hash, "src/later.ts");
-    expect(reader.withoutLog).toBe(true);
-    expect(reader.output(spec)).toBeUndefined();
-    const later = new DatabaseSync(location.database);
-    later
-      .prepare("INSERT INTO computations VALUES (?, ?, ?)")
-      .run(Computations.computationKey(spec).key, spec.op, hash);
-    later
-      .prepare("INSERT INTO blobs VALUES (?, 'inline', ?, NULL)")
-      .run(hash, bytes);
-    expect(reader.output(spec)).toEqual(bytes);
-    later.exec("SELECT 1");
-    later.close();
-    expect(reader.output(spec)).toEqual(bytes);
-  } finally {
-    reader.close();
-  }
 });
 
 test("a reader that must see every commit is refused, with the reason", async () => {

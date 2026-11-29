@@ -32,6 +32,7 @@ import {
   defaultConfig,
   runKeyFor,
   PipelineConfig,
+  precomputeSettings,
   routeOwnsLoop,
   sectionsConfig,
   type SectionsConfig,
@@ -42,7 +43,7 @@ import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
 import { z } from "zod";
 import { git, resolveCommit } from "./git.ts";
-import type { RetrieverConfig } from "./retriever.ts";
+import { hybridSearchFor } from "./readings/found.ts";
 import {
   ClaudeRouteConfig,
   OPUS_ROUTE,
@@ -52,7 +53,9 @@ import {
 } from "./route.ts";
 import {
   resolveSearch,
-  type LeadsChoice,
+  graphConfigFor,
+  hybridConfigFor,
+  requireHybrid,
   searchRuntimeFrom,
   type SearchConfig,
 } from "./search-config.ts";
@@ -310,20 +313,15 @@ export type ReviewOptions = {
   /** The route the run is frozen with; the Anthropic route when absent. */
   readonly route?: RouteConfig | undefined;
   /**
-   * The search tools and leads retriever the run is frozen with; from the user's settings
-   * (`search`) when absent, and BM25 only when those name none.
+   * The Graph and E0 identities the run is frozen with; from the user's settings (`search`) when
+   * absent.
    */
-  readonly search?:
-    | {
-        readonly tools?: SearchConfig | undefined;
-        readonly leads?: RetrieverConfig | undefined;
-      }
-    | undefined;
+  readonly search?: { readonly tools?: SearchConfig | undefined } | undefined;
   /**
-   * The leads retriever this review asks for over the settings' choice (`neuve review --leads`):
-   * keyword leads, or hybrid leads read stored. Ignored when `search` is given.
+   * Show the readings and claim checks excerpts from the range's prepared hybrid search results
+   * (`neuve review --hybrid-search`). Off unless set. Not read with a `frozenConfig`.
    */
-  readonly leads?: LeadsChoice | undefined;
+  readonly hybridSearch?: boolean | undefined;
   /**
    * Responsibility sections the run is frozen with; from the user's settings
    * (`review.responsibilitySections`, on unless false) when absent.
@@ -345,7 +343,6 @@ export const prepareReviewConfig = (
     ReviewOptions,
     | "location"
     | "search"
-    | "leads"
     | "sections"
     | "deadline"
     | "stub"
@@ -356,18 +353,13 @@ export const prepareReviewConfig = (
 ) =>
   Effect.gen(function* () {
     const search =
-      options.search ??
-      (yield* Effect.suspend(() => {
-        const settings = readSettings();
-        return Effect.map(
-          resolveSearch(
-            searchRuntimeFrom(settings, options.location.directory),
-            settings,
-            options.leads,
-          ),
-          ({ search: tools, leads }) => ({ tools, leads }),
-        );
-      }));
+      options.search === undefined
+        ? yield* Effect.suspend(() =>
+            resolveSearch(
+              searchRuntimeFrom(readSettings(), options.location.directory),
+            ),
+          )
+        : options.search.tools;
     const deadline =
       "deadline" in options
         ? options.deadline
@@ -527,6 +519,26 @@ export const reviewCommitCount = (
     ),
   );
 
+/** What a request with hybrid search freezes: this machine's search and the range's results. */
+const frozenHybridSearch = (
+  options: ReviewOptions,
+  range: Range,
+  config: PipelineConfig,
+) =>
+  Effect.gen(function* () {
+    const settings = yield* Effect.sync(() => readSettings());
+    const hybrid = yield* requireHybrid(
+      searchRuntimeFrom(settings, options.location.directory),
+    );
+    return yield* hybridSearchFor({
+      repository: options.repository,
+      range,
+      rangeText: options.range,
+      settings: precomputeSettings(config),
+      retriever: hybridConfigFor(hybrid, yield* graphConfigFor(hybrid.graph)),
+    });
+  });
+
 export const requestReview = (options: ReviewOptions) =>
   Effect.gen(function* () {
     const origin =
@@ -581,10 +593,22 @@ export const requestReview = (options: ReviewOptions) =>
     };
     const { localPlan: _localPlan, ...preparedConfig } = options.frozenConfig
       ? PipelineConfig.parse(options.frozenConfig)
-      : {
-          ...(yield* prepareReviewConfig(options)),
-          ...(contextIdentity ? { externalContext: contextIdentity } : {}),
-        };
+      : yield* Effect.gen(function* () {
+          const config = yield* prepareReviewConfig(options);
+          return {
+            ...config,
+            ...(contextIdentity ? { externalContext: contextIdentity } : {}),
+            ...(options.hybridSearch
+              ? {
+                  hybridSearch: yield* frozenHybridSearch(
+                    options,
+                    range,
+                    config,
+                  ),
+                }
+              : {}),
+          };
+        });
     if (options.frozenConfig !== undefined && options.runtimes !== undefined)
       yield* routeOwnsLoop(preparedConfig.route, options.runtimes);
     if (preparedConfig.externalContext !== contextIdentity)

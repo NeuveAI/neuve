@@ -14,7 +14,7 @@ import {
   Worker,
 } from "@neuve/records-core";
 import { CommitHybridPayload } from "@neuve/records-schema";
-import { commitHunks, MAX_LEAD_HUNKS } from "./commit-prepare.ts";
+import { commitHunks } from "./commit-prepare.ts";
 import { queryVector, type E0Runtime, type QueryEncoder } from "./e0.ts";
 import { mergeBase, treeOf } from "./git-objects.ts";
 import { git } from "./git.ts";
@@ -67,13 +67,14 @@ import { writeMetrics } from "./telemetry.ts";
  * 1. The commit's parent tree must have a vector for every encodable chunk. A tree missing only
  *    the chunks of a commit or two (`HYBRID_ENCODE_CAP`) is completed here; one missing more has
  *    not had its first pass over the whole tree (run in a measured slot), so no hunk gets hybrid
- *    leads and the job says so. A review then uses the keyword search's leads, disclosed and counted.
+ *    leads and the job says so. A review with hybrid search then finds none for them and says so.
  * 2. Each hunk's hybrid leads against the parent tree, at most `HYBRID_HUNK_CONCURRENCY` at once
  *    (the reranker's bound), stored under the leads key a review looks up (`leads.ts`). Hunks are
  *    not started past `HYBRID_BUDGET_MS`, so an attempt ends inside its deadline.
  * 3. The commit's own changed chunks, so the next commit's parent tree is ready.
  *
- * Every step is a span; the job's span carries the counts.
+ * Every step is a span; the job's span carries the counts. `prepareRange` runs the same steps for
+ * a range, on demand.
  */
 
 /**
@@ -122,6 +123,8 @@ export const withHybridLog = <A, E, R>(
     );
   });
 
+/** At most this many hunks of one commit are searched by its job. */
+export const MAX_LEAD_HUNKS = 500;
 /** At most this many missing chunks are encoded by one job; beyond it the base needs its first pass. */
 export const HYBRID_ENCODE_CAP = 4_000;
 /** Hunks reranked at once: the reranker's bound. */
@@ -188,6 +191,8 @@ export interface HybridEnvironment {
   readonly storeDirectory?: string | undefined;
   /** For tests: what the check reads. */
   readonly resources?: (() => Resources) | undefined;
+  /** `MAX_LEAD_HUNKS` unless given. */
+  readonly maxHunks?: number | undefined;
   /** `HYBRID_BUDGET_MS` unless given. */
   readonly budgetMs?: number | undefined;
   /**
@@ -264,8 +269,7 @@ export class HybridPaused extends Data.TaggedError("HybridPaused")<{
 
 /**
  * A job that reached its budget with hunks left: the queue runs it again after a short delay,
- * without counting the attempt, and it carries on from what it stored. Keyword fallback at a review
- * then only means "not ready yet".
+ * without counting the attempt, and it carries on from what it stored.
  */
 export class HybridContinues extends Data.TaggedError("HybridContinues")<{
   readonly message: string;
@@ -392,7 +396,7 @@ export const prepareHybrid = (
     }
     const wanted = hunks
       .filter((hunk) => hunk.query !== null)
-      .slice(0, MAX_LEAD_HUNKS);
+      .slice(0, environment.maxHunks ?? MAX_LEAD_HUNKS);
     const counts = { computed: 0, reused: 0, failed: 0, deferred: 0 };
     const elapsed = () =>
       Effect.map(Clock.currentTimeMillis, (now) => now - started);
@@ -522,7 +526,7 @@ export const prepareHybrid = (
               return;
             }
           }
-          // A hunk that fails is left to the review's keyword fallback; nothing is stored for it.
+          // Nothing is stored for a hunk that fails: a review counts it as not prepared.
           const outcome = yield* Effect.result(hunkLeads(hunk, retriever));
           if (outcome._tag === "Failure") {
             counts.failed++;
@@ -646,9 +650,7 @@ export const hybridSetup = (storeDirectory: string) =>
     if (hybrid === undefined)
       return {
         kind: "unavailable" as const,
-        reason:
-          runtime.problems["hybrid"] ??
-          "no search.hybrid in the Neuve settings",
+        reason: runtime.problem ?? "no search.hybrid in the Neuve settings",
       };
     const graph = yield* graphConfigFor(hybrid.graph);
     return {
@@ -766,7 +768,7 @@ export const commitHybridHandler =
       );
       if (outcome._tag === "Failure") {
         yield* Effect.logWarning(
-          `commit.hybrid ${commit.oid.slice(0, 12)}: no model processes (${outcome.failure.message}); its hunks fall back to keyword leads`,
+          `commit.hybrid ${commit.oid.slice(0, 12)}: no model processes (${outcome.failure.message}); its hunks have no search results`,
         );
         return;
       }
@@ -789,7 +791,7 @@ export const commitHybridHandler =
         });
       }
       yield* Effect.logInfo(
-        `commit.hybrid ${commit.oid.slice(0, 12)}: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}; encoded ${report.encoded.parent} parent and ${report.encoded.commit} commit chunk(s); leads ${report.leads.computed} computed, ${report.leads.reused} reused${report.leads.failed > 0 ? `, ${report.leads.failed} failed` : ""}${report.leads.deferred > 0 ? `, ${report.leads.deferred} left for the review's fallback` : ""}; log ${log.path}`,
+        `commit.hybrid ${commit.oid.slice(0, 12)}: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}; encoded ${report.encoded.parent} parent and ${report.encoded.commit} commit chunk(s); leads ${report.leads.computed} computed, ${report.leads.reused} reused${report.leads.failed > 0 ? `, ${report.leads.failed} failed` : ""}${report.leads.deferred > 0 ? `, ${report.leads.deferred} not searched` : ""}; log ${log.path}`,
       );
     }).pipe((work) =>
       cpuJob({ class: "preparation", position: "new", stage: 0 }, work),
@@ -861,9 +863,39 @@ export const prepareTreeVectors = (
   );
 
 /**
+ * Prepares a range's hunks against its merge base, as the commit job prepares one commit against
+ * its parent: each hunk's search, stored under the key a review with hybrid search looks up. The
+ * merge base's tree needs its vectors first (`prepareTreeVectors`). Every hunk, with no time budget,
+ * and no Graph base prepared for a next commit.
+ */
+export const prepareRange = (
+  environment: Omit<HybridEnvironment, "budgetMs" | "maxHunks" | "prepareNext">,
+  range: { readonly baseOid: string; readonly headOid: string },
+) =>
+  Effect.gen(function* () {
+    const base = yield* mergeBase(
+      environment.repository,
+      range.baseOid,
+      range.headOid,
+    );
+    return yield* prepareHybrid(
+      {
+        ...environment,
+        budgetMs: Number.POSITIVE_INFINITY,
+        maxHunks: Number.POSITIVE_INFINITY,
+        prepareNext: () => Effect.succeed({ made: false }),
+      },
+      {
+        oid: range.headOid,
+        parents: [base],
+        tree: yield* treeOf(environment.repository, range.headOid),
+      },
+    );
+  });
+
+/**
  * How many of a range's commits (merge base to head) still have a `commit.hybrid` job waiting,
- * delayed or running: hunks of those commits may get keyword leads in a review requested now. A
- * measured hybrid review is requested only once this is zero; the request prints it and the review's Precompute span records it.
+ * delayed or running: what those jobs prepare is in no review requested now.
  */
 export const pendingHybrid = (
   repository: string,

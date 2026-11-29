@@ -24,7 +24,7 @@ import {
   sharedTreeIndex,
   type LookupContext,
 } from "../src/lookups.ts";
-import { defaultManifestSettings, rangeManifest } from "../src/manifest.ts";
+import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { treeIndex } from "../src/search-index.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "harness-kinds-"));
@@ -81,7 +81,7 @@ test("a record's kinds match the tree index's declarations, and concurrent index
     Effect.andThen(
       Store.prepareForWrite,
       Effect.gen(function* () {
-        const manifest = (yield* rangeManifest(
+        const manifest = (yield* frontManifest(
           repository,
           { baseOid: base, headOid: head },
           defaultManifestSettings(1_000_000),

@@ -25,9 +25,10 @@ import {
 import {
   GRAPH_SEARCH_SPAN,
   GRAPH_WHOLE_ANSWER,
+  graphRetriever,
   graphSearchesInFlight,
 } from "../src/graph-search.ts";
-import { retrieverFor } from "../src/retrievers.ts";
+import { indexOf } from "../src/retrievers.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { graphConfigFor } from "../src/search-config.ts";
 import { writeMetrics } from "../src/telemetry.ts";
@@ -71,8 +72,6 @@ test("a review's search asks as interactive with its wait, background work as ba
     ) as { class: string | null; deadline: string | null };
   const runtime = {
     graph: { executable: engine, workDirectory: join(directory, "graph") },
-    frozen: new Map<string, string>(),
-    problems: {},
   };
   const records: Array<RunLogRecord> = [];
   const log = {
@@ -88,16 +87,18 @@ test("a review's search asks as interactive with its wait, background work as ba
     Effect.gen(function* () {
       yield* Store.prepareForWrite;
       const config = yield* graphConfigFor(runtime.graph);
-      const { retriever } = yield* retrieverFor(
-        {
-          repository,
-          source: captureOutlineSource(),
-          tree,
-          commit: base,
-          runtime,
-          graphDeadlineMs: waitMs,
-        },
+      const { index } = yield* indexOf(
+        repository,
+        tree,
+        captureOutlineSource(),
+      );
+      const retriever = graphRetriever(
+        repository,
+        index,
+        base,
         config,
+        runtime.graph,
+        waitMs,
       );
       return yield* Effect.flip(
         retriever.search({ text, sha256: "0".repeat(64), limit: 5 }),

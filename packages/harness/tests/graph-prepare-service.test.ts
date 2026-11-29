@@ -26,9 +26,10 @@ import {
   GRAPH_EVENTS,
   GRAPH_SEARCH_SPAN,
   GRAPH_WHOLE_ANSWER,
+  graphRetriever,
   graphSearchesInFlight,
 } from "../src/graph-search.ts";
-import { retrieverFor } from "../src/retrievers.ts";
+import { indexOf } from "../src/retrievers.ts";
 import { runLogTracer, type RunLogRecord } from "../src/run-log.ts";
 import { graphConfigFor } from "../src/search-config.ts";
 
@@ -69,8 +70,6 @@ test("a base's preparation takes its CPU from the service's block, kept once on 
       executable: await fakeExecutable("prepared-service-answered"),
       workDirectory: join(directory, "graph"),
     },
-    frozen: new Map<string, string>(),
-    problems: {},
   };
   const records: Array<RunLogRecord> = [];
   const log = {
@@ -86,16 +85,18 @@ test("a base's preparation takes its CPU from the service's block, kept once on 
     Effect.gen(function* () {
       yield* Store.prepareForWrite;
       const config = yield* graphConfigFor(runtime.graph);
-      const { retriever } = yield* retrieverFor(
-        {
-          repository,
-          source: captureOutlineSource(),
-          tree,
-          commit: base,
-          runtime,
-          graphDeadlineMs: GRAPH_WHOLE_ANSWER,
-        },
+      const { index } = yield* indexOf(
+        repository,
+        tree,
+        captureOutlineSource(),
+      );
+      const retriever = graphRetriever(
+        repository,
+        index,
+        base,
         config,
+        runtime.graph,
+        GRAPH_WHOLE_ANSWER,
       );
       return yield* Effect.result(
         retriever.search({ text, sha256: "0".repeat(64), limit: 5 }),
