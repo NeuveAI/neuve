@@ -1,6 +1,6 @@
 // Why: retention fails silently both ways. Pruning a durable blob or a capture still inside its 30
-// days loses data that nothing recomputes (8.10), and a prune that leaves bytes behind keeps session
-// data past its limit (5.8); either still reads as a working store. This pins what is pruned, that
+// days loses data that nothing recomputes, and a prune that leaves bytes behind keeps session
+// data past its limit; either still reads as a working store. This pins what is pruned, that
 // tombstones keep provenance (fsck stays clean), that an interrupted prune's file is finished by the
 // next one, that a stray file in the blob folders (a Finder `.DS_Store`) never stops pruning, and
 // that capturing pruned bytes again restores them as a new capture with their file.
@@ -142,7 +142,7 @@ test("a blob folder that cannot be read never stops tombstoning; the prune repor
       return {
         plan: yield* Retention.plan,
         report: yield* Retention.prune,
-        // fsck reports the folder as a failed check rather than aborting (S6 review follow-up).
+        // fsck reports the folder as a failed check rather than aborting.
         checks: yield* Admin.fsck(location),
       };
     }).pipe(

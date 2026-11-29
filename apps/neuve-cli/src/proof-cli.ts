@@ -237,7 +237,7 @@ const statsCommand = async (args: ReadonlyArray<string>) => {
           range,
           ownedPaths: values.path,
         });
-        // Coverage over every cycle's packet of record only (H8), as `neuve review stats` counts.
+        // Coverage over every cycle's packet of record only, as `neuve review stats` counts.
         const store = yield* ReviewStats.reviewStats({
           units: yield* PublishedPackets.recordUnits(),
         });

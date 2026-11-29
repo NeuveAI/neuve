@@ -11,7 +11,7 @@ import {
 
 /**
  * The Codex program set with `neuve auth program`, kept beside the account records.
- * Codex asks it first ([finding the program](../../../../process/proposals/codex-runtime.md#finding-the-program)).
+ * Codex asks it first.
  */
 const Programs = z.strictObject({
   version: z.literal(1),

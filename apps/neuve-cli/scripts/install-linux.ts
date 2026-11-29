@@ -6,10 +6,10 @@ import { checkContext, isSharedPrefix } from "../src/install-source.ts";
 import { installLocalCli } from "./install-local.ts";
 
 /**
- * The Linux install for cloud machines (10.129): what `bun run install:cli` installs, into a prefix
+ * The Linux install for cloud machines: what `bun run install:cli` installs, into a prefix
  * an image chooses, from a workspace on the machine that builds the image. It builds an image's
  * copy, never a machine's shared copy: `--prefix` has no default, the shared prefix under any
- * spelling is refused (`isSharedPrefix`), and so is check mode (12.24). An image installs a
+ * spelling is refused (`isSharedPrefix`), and so is check mode. An image installs a
  * candidate build from any commit, so it asks for no integration branch or check receipt.
  *
  *   <prefix>/bin/neuve                   the CLI, compiled for this machine's Linux

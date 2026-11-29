@@ -99,8 +99,8 @@ export const NOT_LICENCES: Record<string, string> = {
 
 /**
  * Stored Bun files with more than one licence span (two licences, or two copies of one), longer
- * text outside their licences, or licence terms no SPDX template matches, each read by hand on
- * 14 November: its whole licences in order (`licenceSpans`), and the SHA-256 of its words outside
+ * text outside their licences, or licence terms no SPDX template matches, each read by hand:
+ * its whole licences in order (`licenceSpans`), and the SHA-256 of its words outside
  * them (`uncoveredText`), so any change to either stops the build until it is read again. ICU's
  * sections with no SPDX template (its dictionary data, the time zone note, the autoconf files) and
  * README.ijg are checked only by that hash.

@@ -166,10 +166,6 @@ export const resolveRange = (repository: string, text: string) =>
     } satisfies Range;
   });
 
-// ---------------------------------------------------------------------------------------------
-// The currency rule
-// ---------------------------------------------------------------------------------------------
-
 /**
  * Whether a record counts for a unit. `current`: it observed a commit in the
  * head's history after which none of the unit's owned files changed up to the head. Anything else is
@@ -241,10 +237,10 @@ const remember = (
 
 /**
  * The currency check for one unit, as a function the harness calls per unit. `ownedPaths` are the
- * paths the unit owns on either side (H7's units will supply them). It reads commit and tree objects
- * only: the files changed between the revision and the head, from `git diff --name-only` between the
- * two OIDs, intersected with the owned paths. Renames count as a change to both paths. A checker
- * caches the diff per revision, so one unit's records cost one diff per distinct revision.
+ * paths the unit owns on either side. It reads commit and tree objects only: the files changed
+ * between the revision and the head, from `git diff --name-only` between the two OIDs, intersected
+ * with the owned paths. Renames count as a change to both paths. A checker caches the diff per
+ * revision, so one unit's records cost one diff per distinct revision.
  */
 export const currencyChecker = (options: {
   readonly repository: string;
@@ -303,7 +299,7 @@ export const currencyChecker = (options: {
 
 /**
  * The paths a range changes, from the diff between its two OIDs: the owned paths of the whole range
- * taken as one unit, for counts made before units exist (H7).
+ * taken as one unit, for counts made before units exist.
  */
 export const changedPaths = (repository: string, range: Range) =>
   Effect.map(
@@ -366,10 +362,6 @@ export const currencyFromDescription = (
     };
   return { status: "unchecked" };
 };
-
-// ---------------------------------------------------------------------------------------------
-// Recording
-// ---------------------------------------------------------------------------------------------
 
 const EXTENSION_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -909,10 +901,6 @@ export const describeRecord = (result: CallerRecordResult) => {
 export const describeWorktree = (worktree: ProofWorktree, revision: string) =>
   `recorded from a ${worktree.dirty ? "dirty" : "clean"} ${worktree.scope === "owned-paths" ? "set of owned paths" : "tracked tree"}${worktree.head === revision ? "" : ` with ${worktree.head.slice(0, 12)} checked out`}`;
 
-// ---------------------------------------------------------------------------------------------
-// Reading
-// ---------------------------------------------------------------------------------------------
-
 export interface ProofRecordView {
   readonly id: string;
   readonly recordedAt: string;
@@ -1133,10 +1121,6 @@ export const currencyCounts = (proofs: RangeProofs) => {
   }
   return counts;
 };
-
-// ---------------------------------------------------------------------------------------------
-// Retention
-// ---------------------------------------------------------------------------------------------
 
 export interface Promotion {
   readonly id: string;

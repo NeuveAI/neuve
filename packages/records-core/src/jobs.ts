@@ -11,7 +11,7 @@ export interface JobRequest {
   readonly optionalForIntegrity?: true;
 }
 
-/** The jobs an event enqueues, in the event's own append transaction (D16, 8.12). */
+/** The jobs an event enqueues, in the event's own append transaction. */
 export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
   switch (event.kind) {
     case "turn.recovery-recorded@1":
@@ -48,7 +48,7 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
       ];
     case "turn.ended@1":
     case "session.ended@1":
-      // Hooks before M2 S5 recorded no offset; such events have no segment to capture.
+      // Events from hooks that recorded no offset have no segment to capture.
       return event.payload.transcriptPath !== undefined &&
         event.payload.transcriptOffset !== undefined
         ? [
@@ -59,12 +59,13 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
           ]
         : [];
     case "review.requested@1":
-      // A second request for the same run key and generation is the same job (10.13). The stack
-      // fetch refreshes the range's stack sources, within the head-only budget (11.15); it does
+      // A second request for the same run key and generation is the same job. The stack
+      // fetch refreshes the range's stack sources, within the head-only budget; it does
       // nothing where stack sources are not set up.
       return [
         {
-          // Not `review.run`, which builds before 12.24 would take (see `REVIEW_RUN_KINDS`).
+          // Not `review.run`, which builds from before compatibility mode would take (see
+          // `REVIEW_RUN_KINDS`).
           kind: "review.run@2",
           dedupeKey: `review.run:${event.payload.runKey}:${event.payload.generation}`,
         },
@@ -100,10 +101,10 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
 };
 
 /**
- * How the queue treats one kind of job (8.12). Nothing here is a lease: `deadline` bounds one
+ * How the queue treats one kind of job. Nothing here is a lease: `deadline` bounds one
  * attempt inside the worker, and `stallLimit` bounds how often a dead worker may leave the job
  * active before it fails. `slot`, `priority` and `order` decide which waiting job the worker takes
- * next (10.31); they are read when a job is taken, so changing them needs no migration.
+ * next; they are read when a job is taken, so changing them needs no migration.
  */
 export interface JobPolicy {
   /** The worker slot that runs the kind: `interactive` for review runs, `background` otherwise. */
@@ -125,7 +126,7 @@ export interface JobPolicy {
   readonly stallLimit: number;
   /**
    * The job reads its event's whole cycle, so a worker whose build does not know every kind in that
-   * cycle holds it for a newer build instead of running without them (12.24).
+   * cycle holds it for a newer build instead of running without them.
    */
   readonly wholeCycle?: true;
 }
@@ -141,21 +142,21 @@ const exponentialWithJitter = (base: Duration.Input) =>
   Schedule.exponential(base, 2).pipe(Schedule.jittered);
 
 /**
- * Both kinds a review run is enqueued under: `review.run` by builds before 12.24, which this build
- * still runs, and `review.run@2` by this build, which builds before it never take.
+ * Both kinds a review run is enqueued under: `review.run` by builds from before compatibility mode,
+ * which this build still runs, and `review.run@2` by this build, which those builds never take.
  */
 export const REVIEW_RUN_KINDS = ["review.run", "review.run@2"] as const;
 export const isReviewRun = (kind: string) =>
   (REVIEW_RUN_KINDS as ReadonlyArray<string>).includes(kind);
 
-// One review run (10.13). Its deadline is the longest lifetime a run may be frozen with
+// One review run. Its deadline is the longest lifetime a run may be frozen with
 // (`REVIEW_RUN_MAX_DEADLINE`); the handler stops each attempt at its own run's lifetime, 10
-// minutes unless the requester's settings name a longer one (10.26), so this bounds only a
+// minutes unless the requester's settings name a longer one, so this bounds only a
 // handler that failed to stop. The run keeps its own clock from its first attempt and stops new
-// work 15 s before its lifetime ends (10.42), so the handler's stop bounds an attempt that resumed
+// work 15 s before its lifetime ends, so the handler's stop bounds an attempt that resumed
 // late. A failed attempt is usually the provider (preflight, overload): a few spaced retries, each
-// resuming the run from its stored stages and turns (10.14). The only interactive work: a review
-// never waits behind background work (10.31).
+// resuming the run from its stored stages and turns. The only interactive work: a review
+// never waits behind background work.
 const REVIEW_RUN_POLICY: JobPolicy = {
   slot: "interactive",
   priority: 1,
@@ -198,10 +199,10 @@ export const JOB_POLICIES: Readonly<Record<JobKind, JobPolicy>> = {
     deadline: Duration.minutes(33),
     stallLimit: 2,
   },
-  // The harness's commit preparation (10.20, 10.75): hunks, symbols, the search index for changed
-  // blobs, leads and change facts. The most urgent background work, because reviews read it
-  // (10.15). A rebase lands a burst of commits: the newest head is prepared first, so older commits
-  // reuse what it computed for the trees and blobs they share (PC15; the coalescing itself is the
+  // The harness's commit preparation: hunks, symbols, the search index for changed
+  // blobs, leads and change facts. The most urgent background work, because reviews read it.
+  // A rebase lands a burst of commits: the newest head is prepared first, so older commits
+  // reuse what it computed for the trees and blobs they share (the coalescing itself is the
   // handler's, through computations keyed by tree and blob).
   "commit.prepare": {
     slot: "background",
@@ -249,7 +250,7 @@ export const JOB_POLICIES: Readonly<Record<JobKind, JobPolicy>> = {
   // The same review run under the kind this build enqueues, so builds before it never take it.
   "review.run@2": REVIEW_RUN_POLICY,
 
-  // The cycle's scope snapshot (3.12, 10.53, 10.74): integration reads and git reads at the base,
+  // The cycle's scope snapshot: integration reads and git reads at the base,
   // no heavy subprocess. A review that finds it not ready runs the same keyed computation inside
   // Precompute, sharing an attempt already in flight, so it is fetched once; it is urgent for the same
   // reason commit preparation is. At the same priority, a commit burst's newest-first order sorts
@@ -257,7 +258,7 @@ export const JOB_POLICIES: Readonly<Record<JobKind, JobPolicy>> = {
   // spawn hiccup, retried a few times; a missing source is a disclosed gap, never a failure.
   "scope.fetch": SCOPE_FETCH_POLICY,
   "scope.fetch@2": SCOPE_FETCH_POLICY,
-  // Stack sources (11.15): downloads, git fetches and extraction in a child process at nice 10,
+  // Stack sources: downloads, git fetches and extraction in a child process at nice 10,
   // behind the heavy-work gate, and behind commit preparation and capture, which reviews read first.
   // The background slot runs one job at a time, so a job starts no new fetch after 3 minutes and
   // enqueues its continuation instead. What may still be in flight then is one download (2 minutes,
@@ -284,7 +285,7 @@ export const JOB_POLICIES: Readonly<Record<JobKind, JobPolicy>> = {
     deadline: Duration.minutes(30),
     stallLimit: 2,
   },
-  // A prepared commit's hybrid leads (10.117, 10.118): chunk vectors for its changed code and each
+  // A prepared commit's hybrid leads: chunk vectors for its changed code and each
   // hunk's reranked candidates, on the worker's long-lived model processes at nice 10, behind the
   // gate. Behind commit preparation and capture, which reviews read first; the newest head first,
   // as for its preparation, so a burst's older commits reuse its vectors. An attempt stops starting

@@ -69,7 +69,7 @@ export const watchRecordsDatabase = (database: string, changed: () => void) =>
   });
 
 /**
- * Where a store's worker listens and holds its lifetime lock (8.2).
+ * Where a store's worker listens and holds its lifetime lock.
  *
  * - `socket`: `/tmp/neuve-<uid>/<first 32 hex of sha256(real store path)>.sock`, always outside the
  *   repository. Neuve Graph's metadata walk refuses any socket under the Git common directory except
@@ -604,7 +604,7 @@ export const acceptedCurrentWorker = (location: StoreLocation, path: string) =>
     });
   });
 
-/** Decision 13.19: a refused contender acknowledges only an accepted current winner. */
+/** A refused contender acknowledges only an accepted current winner. */
 export const startupMayAcknowledge = (
   location: StoreLocation,
   path: string,

@@ -30,7 +30,7 @@ import { assertCompatible, readState } from "./store.ts";
 
 export interface RebuildReport {
   readonly events: number;
-  /** Events of kinds this build does not know, left to the newer build that wrote them (8.19). */
+  /** Events of kinds this build does not know, left to the newer build that wrote them. */
   readonly newerEvents: number;
   readonly before: ReadonlyArray<ProjectionChecksum>;
   readonly after: ReadonlyArray<ProjectionChecksum>;
@@ -38,7 +38,7 @@ export interface RebuildReport {
   readonly afterCombined: string;
 }
 
-/** Rebuilds every projection from the log in one write transaction, with checksums before and after (D7). */
+/** Rebuilds every projection from the log in one write transaction, with checksums before and after. */
 export const rebuild = Effect.gen(function* () {
   const sql = yield* SqlClient;
   return yield* sql.withTransaction(
@@ -134,7 +134,7 @@ const fsckChecks = Effect.gen(function* () {
     enqueued_at, started_at, finished_at, last_error FROM jobs`;
   const jobs: Array<JobRow> = [];
   const jobProblems: Array<string> = [];
-  // A newer build's job kinds are its own to check (8.19). This build counts them and keeps their
+  // A newer build's job kinds are its own to check. This build counts them and keeps their
   // dedupe keys, so an event whose job that build enqueued under its own kind still has its job.
   const newerJobs = new Set<string>();
   for (const row of jobRows) {
@@ -163,7 +163,7 @@ const fsckChecks = Effect.gen(function* () {
   let expectedCycleRows = 0;
   const references: Array<{ seq: number; ref: Reference }> = [];
   const eventIds = new Set<string>();
-  // A newer build's events (8.19): checked for what every envelope must hold, and indexed by their
+  // A newer build's events: checked for what every envelope must hold, and indexed by their
   // attribution like any other event.
   const newerEvents = new Set<number>();
   const expectIndexed = (
@@ -343,7 +343,7 @@ export interface StoreStats {
   readonly undeclaredTables: ReadonlyArray<string>;
   /**
    * Tables this build does not declare in a store whose schema is newer than this build's: the newer
-   * build's own (8.19), which it checks; not a failure here.
+   * build's own, which it checks; not a failure here.
    */
   readonly newerTables: ReadonlyArray<string>;
   /** Projection tables whose row count exceeds the distinct entities their key names; must be empty. */

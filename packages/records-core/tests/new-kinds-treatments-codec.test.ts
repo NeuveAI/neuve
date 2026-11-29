@@ -1,8 +1,8 @@
-// Why: the readers lane will store four new keys on a section's judgement entry (what produced it,
-// the code rules it rests on, the pattern it shares, that it is context of its file's unit), and
-// Records decodes every stored entry with this one schema. Each must be kept as stored, an entry
-// written before them must read exactly as it did, and a value that would make a read costly or
-// is not one of these shapes must make that one entry undecoded rather than be counted or printed.
+// Why: the harness stores four keys on a section's judgement entry (what produced it, the code
+// rules it rests on, the pattern it shares, that it is context of its file's unit), and Records
+// decodes every stored entry with this one schema. Each must be kept as stored, an entry written
+// before them must read exactly as it did, and a value that would make a read costly or is not one
+// of these shapes must make that one entry undecoded rather than be counted or printed.
 import { expect, test } from "bun:test";
 import { AssessedSection, MAX_ENTRY_RULES } from "@neuve/records-schema";
 

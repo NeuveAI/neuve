@@ -1,4 +1,4 @@
-// Why (round 2): stored records that disagree with themselves or with each other must never be
+// Why: stored records that disagree with themselves or with each other must never be
 // read without a word. A sections blob that repeats a key, a payload whose counts contradict its
 // blob, a range whose end precedes its start, and a judgements body that repeats a key are each
 // disclosed with the unit still listed and its lane kept; two recordings of one unit read as the

@@ -21,22 +21,19 @@ import { resolve } from "node:path";
  * pool on one socket, in every process, shares that socket's accept queue, so
  * the sizes must add up to less than it.
  *
- * The bound holds for host pauses shorter than the callers' own timers (the
- * shared-work claim's is 2 seconds). Past that, a caller abandons its
- * connection, but the kernel keeps it in the accept queue until the host
- * accepts it, so a hung host's queue fills by one pool's worth per timer
- * period, and once it is full later attempts are refused at once. Measured on
- * this Mac on 12 November 2026, with a host hung for a minute and 300 claims
- * through a pool of 32: 32 unreachable floors each at 2, 4 and 6 seconds and
- * the last 204 at 8 seconds, against 172 at once and 128 at 2 seconds without
- * the gate. That is the accepted cost: with a hung host, callers learn it is
- * unreachable later than before (at most about 128 ÷ pool size timer periods),
- * in exchange for no false "unreachable" while the host is alive.
+ * The bound holds for host pauses shorter than the callers' own timers (the shared-work claim's is
+ * 2 seconds). Past that, a caller abandons its connection, but the kernel keeps it in the accept
+ * queue until the host accepts it, so a hung host's queue fills by one pool's worth per timer
+ * period, and once it is full later attempts are refused at once. Measured on macOS, with a host
+ * hung for a minute and 300 claims through a pool of 32: 32 unreachable floors each at 2, 4 and 6
+ * seconds and the last 204 at 8 seconds, against 172 at once and 128 at 2 seconds without the gate.
+ * That is the accepted cost: with a hung host, callers learn it is unreachable later than without
+ * it (at most about 128 ÷ pool size timer periods), in exchange for no false "unreachable" while
+ * the host is alive.
  *
- * It is not a lock and not a claim. It decides nothing about who runs shared
- * work; the budget host's claims stay the only claim (record 0016). It only
- * keeps a burst of connections inside the listening socket's accept queue, so
- * a reachable host is not mistaken for an unreachable one.
+ * It is not a lock and not a claim. It decides nothing about who runs shared work; the budget
+ * host's claims stay the only claim. It only keeps a burst of connections inside the listening
+ * socket's accept queue, so a reachable host is not mistaken for an unreachable one.
  *
  * The key is the socket file's own path, normalised with `node:path`
  * `resolve` and never its directory, together with the pool's name, so every

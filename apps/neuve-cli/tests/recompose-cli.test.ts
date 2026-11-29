@@ -1,4 +1,4 @@
-// Why (10.137): a recompose appends a new review request and stage records to the store it runs in,
+// Why: a recompose appends a new review request and stage records to the store it runs in,
 // and a worker on a repository's own store would run its leftover jobs or rerun it with the model.
 // So it must run only on a named scratch copy: never by default in the repository's own store, and
 // never in a store that sits in any git directory, whatever the checkout's layout.

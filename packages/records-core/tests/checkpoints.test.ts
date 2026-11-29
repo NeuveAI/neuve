@@ -1,10 +1,10 @@
-// Why (11.16-11.18): a checkpoint's proof state is the reader's only view of whether a requirement
-// is proven, and nothing else re-derives it. A wrong order (Proven over Out of date, Out of date over
-// Missing), a currency taken from a stale stored value instead of git at the read, an anchor index
-// read off the wrong owned range, or a source that could not be checked read as current would each
-// show a requirement as proven when it is not. The first case pins the rule's order at its
-// boundaries; the second reads checkpoints the way the desk does, from Records and real git history
-// in which a record's commit was rebased away and a file changed after another record.
+// Why: a checkpoint's proof state is the reader's only view of whether a requirement is proven, and
+// nothing else re-derives it. A wrong order (Proven over Out of date, Out of date over Missing), a
+// currency taken from a stale stored value instead of git at the read, an anchor index read off the
+// wrong owned range, or a source that could not be checked read as current would each show a
+// requirement as proven when it is not. The first case pins the rule's order at its boundaries; the
+// second reads checkpoints the way the desk does, from Records and real git history in which a
+// record's commit was rebased away and a file changed after another record.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,7 +75,7 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
       ],
     }).state,
   ).toBe("out-of-date");
-  // Records that disagree are Conflicting (11.19), which is unmet, ahead of Proven.
+  // Records that disagree are Conflicting, which is unmet, ahead of Proven.
   const conflicting = state({ records: both }, { agree: false });
   expect(conflicting.state).toBe("conflicting");
   expect(Checkpoints.stateNote(conflicting)).toBe(
@@ -83,7 +83,7 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
   );
   expect(Checkpoints.isUnmet("conflicting")).toBe(true);
   expect(Checkpoints.isUnmet("thin")).toBe(false);
-  // Proven needs a current test run wherever a test can check the behaviour (11.20).
+  // Proven needs a current test run wherever a test can check the behaviour.
   const screenshotAndLogs = [
     { kind: "screenshot" as const, currency: current },
     { kind: "log" as const, currency: current },

@@ -31,9 +31,9 @@ const binaries = (owner: string) => ({
 });
 
 describe("installation", () => {
-  // Why: Graph's cache moved to the store, so setup stopped writing a cache path; repositories set
-  // up before that must keep answering queries until setup is run again, and a current file must
-  // not carry the old path.
+  // Why: Graph's cache lives in the store, so setup writes no cache path; a repository whose
+  // installation record still names one must keep answering queries until setup runs again, and a
+  // current record must not name one.
   test("an earlier installation naming a cache stays readable; a schema 3 record may not name it", async () => {
     for (const schemaVersion of [1, 2]) {
       const owner = await repositoryWith((owner) => ({

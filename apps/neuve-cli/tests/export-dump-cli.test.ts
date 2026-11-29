@@ -1,12 +1,12 @@
 import { stopStoreWorker } from "../../../packages/records-core/tests/worker-process.ts";
 import { scanCaptures } from "../../../packages/harness/tests/pi/capture/fixture.ts";
 import type { SqlClient } from "effect/sql/SqlClient";
-// Why (NEU-58): the replay's fresh candidate files each run's session dump for scoring with
+// Why: the replay's fresh candidate files each run's session dump for scoring with
 // `neuve review export-dump`. If it filed a snapshot the run's final close did not record (a held one
 // a later close superseded, an older one behind a malformed or failed latest close, another run's
 // behind a stale mapping), or overwrote a dataset folder, a review would be scored on the wrong
 // evidence. These run the real command over a real store: a capture stored in Records through the
-// capture lane's public API, and run logs written as the worker writes them.
+// capture's public API, and run logs written as the worker writes them.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -202,7 +202,7 @@ test("a run's latest snapshot is filed once, as its close recorded it, never an 
     close: {
       mode: "ended",
       execution: "ended",
-      // A run with no findings owes no lead fates (12.41).
+      // A run with no findings owes no lead fates.
       complete: true,
       gaps: [],
     },

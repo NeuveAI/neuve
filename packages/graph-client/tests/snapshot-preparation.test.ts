@@ -23,7 +23,7 @@ const failure = async (effect: Effect.Effect<unknown, { reason: string }>) => {
   return error;
 };
 
-// Why: full-profile prepared reads (the benchmark's G-fork arm) serve whatever snapshot was prepared
+// Why: full-profile prepared reads serve whatever snapshot was prepared
 // for a commit. A HEAD that is not the requested commit, or a receipt naming another commit or tree,
 // would silently serve another tree's graph, so preparation must refuse both and report the reuse.
 test("prepares a full-profile snapshot only when HEAD is the commit and the receipt matches it", async () => {

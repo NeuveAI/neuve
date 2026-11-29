@@ -108,7 +108,7 @@ describe.each(shells)("installer under %s", (shell) => {
     expect(fresh.stdout.trim()).toBe(join(prefix, "bin/neuve"));
   });
 
-  // Seven installer runs and four tiny releases. Measured on 14 November, one tiny install took 1.4 to 2.1 s at a load of 35, so
+  // Seven installer runs and four tiny releases. One tiny install took 1.4 to 2.1 s at a load of 35, so
   // 7 runs come to about 13 s there, within 30 s but with little room above it; at a load of 11 to 13
   // the whole case took under 4 s. 90 s keeps a margin for a heavier machine and still catches a hang.
   test("the same version is a no-op unless --force, and an older one is refused", async () => {
@@ -330,7 +330,7 @@ describe.each(shells)("installer under %s", (shell) => {
     ok(await install(context, undefined, ["--uninstall"], shell));
   });
 
-  // Six installer runs in three scratch homes. Measured on 14 November, one tiny install took 1.4 to 2.1 s at a load of 35, so
+  // Six installer runs in three scratch homes. One tiny install took 1.4 to 2.1 s at a load of 35, so
   // 6 runs come to about 11 s there, within 30 s but with little room above it; at a load of 11 to 13
   // the whole case took under 4 s. 90 s keeps a margin for a heavier machine and still catches a hang.
   test("uninstall removes a startup file the installer created once it is empty, and no other", async () => {
@@ -360,7 +360,7 @@ describe.each(shells)("installer under %s", (shell) => {
     expect(await read(join(mine.home, ".zshrc"))).toBe("");
   }, 90_000);
 
-  // Ten installer runs and seven tiny releases. Measured on 14 November, one tiny install took 1.4 to 2.1 s at a load of 35, so
+  // Ten installer runs and seven tiny releases. One tiny install took 1.4 to 2.1 s at a load of 35, so
   // 10 runs come to about 18 s there, within 30 s but with little room above it; at a load of 11 to 13
   // the whole case took under 4 s. 90 s keeps a margin for a heavier machine and still catches a hang.
   test("an installed release whose version can't be read is replaced only with --force", async () => {

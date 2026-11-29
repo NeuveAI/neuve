@@ -2,8 +2,8 @@
  * The agent programs Neuve works with, in one list: Claude Code and Codex. Each entry knows how
  * it is found and the public registry's package that installs it. Setup looks for each and
  * reports what it found; capture hooks and the Neuve skill are written only for those found; a
- * missing one is offered from npm, and only from npm (decisions 14.66 and 14.75); doctor reports
- * the same findings in the same words ([the Codex runtime design](../../../process/proposals/codex-runtime.md#setup-install-and-upgrade)).
+ * missing one is offered from npm, and only from npm; doctor reports
+ * the same findings in the same words.
  *
  * Looking runs programs, and says which: Claude Code is the `claude` the PATH resolves to, asked
  * `claude --version`. Codex is asked its version as its app server: in `find` (setup) every

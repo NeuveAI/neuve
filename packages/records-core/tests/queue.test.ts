@@ -1,8 +1,8 @@
 // Why: the job queue's state lives in SQLite and outlives every process that touches it, so its
-// transitions are a contract between the CLI, hooks and successive workers (8.12). These tests pin
-// the transitions a later worker relies on and cannot observe going wrong: de-duplication, backoff
+// transitions are a contract between the CLI, hooks and successive workers. These tests pin the
+// transitions a later worker relies on and cannot observe going wrong: de-duplication, backoff
 // written to run_at, the final failed state with its cause, stall recovery with its limit, and the
-// migration that turns S1 job rows into dial-2 rows.
+// migration that maps migration 1's job rows to the queue's five states.
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -186,7 +186,7 @@ test("jobs left active by a dead worker go back to waiting, then fail past the s
   });
 });
 
-// Why: which job a slot takes next is read from JOB_POLICIES, not stored (10.31). A wrong order is
+// Why: which job a slot takes next is read from JOB_POLICIES, not stored. A wrong order is
 // silent: a review would wait behind a burst, or a burst would drain oldest commit first. This pins
 // priority across kinds, newest first for commit preparation, oldest first otherwise, and that a
 // slot never takes another slot's kind.
@@ -238,12 +238,12 @@ test("each slot takes its most urgent job: priority first, then the kind's order
   expect(taken.interactive).toEqual(["review:1", "review:2"]);
 });
 
-test("migration 3 turns S1 job rows into dial-2 rows", async () => {
+test("migration 3 maps migration 1's job rows to the queue's five states", async () => {
   const location = freshLocation();
   const events = ["1", "2", "3", "4"].map((digit) =>
     CommitRecorded.parse(commitEvent(digit.repeat(40))),
   );
-  // A store as S1 left it: only migration 1, with one queued and one succeeded job.
+  // A store at migration 1 only, with one queued and one succeeded job.
   await runFs(
     Effect.gen(function* () {
       yield* SqliteMigrator.run({

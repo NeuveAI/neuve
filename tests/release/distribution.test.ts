@@ -2246,7 +2246,7 @@ esac
             );
             try {
               // A native install verifies and stages the archive before reaching this pause.
-              // Under the full release suite that can exceed the old 15-second limit.
+              // Under the full release suite that can take longer than 15 seconds.
               await waitForFile(paused, 45_000);
               success(await install({ ...first, env }, [], shell));
               const plist = join(
@@ -5255,9 +5255,9 @@ shift
       90_000,
     );
 
-    // F39 known limit: a bootout landing after the winner finishes unloads it; one install repairs it.
+    // Known limit: a bootout landing after the winner finishes unloads it; one install repairs it.
     test.skipIf(process.platform !== "darwin")(
-      "F39 known limit late macOS bootout, recoverable",
+      "known limit: late macOS bootout, recoverable",
       async () => {
         await forEachInstallerShell(async (shell) => {
           await using context = await fresh();
@@ -5327,7 +5327,7 @@ esac
       90_000,
     );
 
-    // F41: an owned registration must be safely unloaded before any payload disappears.
+    // An owned registration must be safely unloaded before any payload disappears.
     for (const shell of installerShells)
       for (const kind of [
         "readonly-plist",
@@ -5429,7 +5429,7 @@ esac
           25_000,
         );
 
-    // F45: neither a missing plist nor a failed print proves launchd has unloaded.
+    // Neither a missing plist nor a failed print proves launchd has unloaded.
     for (const shell of installerShells)
       for (const rollback of [false, true])
         for (const kind of [

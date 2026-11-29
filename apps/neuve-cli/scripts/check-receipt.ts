@@ -7,7 +7,7 @@ import {
 } from "../src/install-source.ts";
 
 /**
- * The receipt `bun run check` leaves for `bun run install:cli` (12.24). `start` runs before the
+ * The receipt `bun run check` leaves for `bun run install:cli`. `start` runs before the
  * phases and notes the commit when the tree is clean; `finish` runs only after every phase passed,
  * and writes the receipt when the tree is still clean at that same commit. It never fails the check.
  * `NEUVE_CHECK_RECEIPTS` names another folder to write to, for tests; an install to the shared copy

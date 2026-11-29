@@ -1,9 +1,10 @@
-// Why: `commit.hybrid` (10.118) is a job kind builds from before 12.24 cannot decode, so migration
-// 14 declares writer 13 the stores' minimum, and the migrate must keep what the store holds; a
-// write that skips opening the store is refused until it is migrated. Its payload is the commit `commit.prepare` hands over; a malformed one would fail every
-// attempt, so the queue refuses it at enqueue. Its policy keeps it behind commit preparation, which
-// reviews read first, and takes the newest head first; a wrong order is silent (a review's
-// preparation would wait behind model work).
+// Why: `commit.hybrid` is a job kind builds from before compatibility mode cannot decode, so
+// migration 14 declares writer 13 the stores' minimum, and the migrate must keep what the store
+// holds; a write that skips opening the store is refused until it is migrated. Its payload is the
+// commit `commit.prepare` hands over; a malformed one would fail every attempt, so the queue
+// refuses it at enqueue. Its policy keeps it behind commit preparation, which reviews read first,
+// and takes the newest head first; a wrong order is silent (a review's preparation would wait
+// behind model work).
 import { afterAll, expect, test } from "bun:test";
 import { Cause, Data, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";

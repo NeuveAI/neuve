@@ -19,8 +19,7 @@ export const installManifestSchema = z.strictObject({
   }),
   /**
    * The Records versions the installed CLI reads and writes (packages/records-core/src/schema.ts),
-   * which `bun run check`, `records migrate` and the worker compare against. Absent in installs from
-   * before 20 October 2026.
+   * which `bun run check`, `records migrate` and the worker compare against. Absent in older installs.
    */
   records: z
     .strictObject({
@@ -34,8 +33,8 @@ export const installManifestSchema = z.strictObject({
     .strictObject({ commit: z.string().nullable(), dirty: z.boolean() })
     .optional(),
   /**
-   * The semantic client's Python workers (E0's encoder and hybrid leads' reranker, 10.117), which
-   * a compiled CLI cannot carry inside itself. Absent in installs from before they were shipped.
+   * The semantic client's Python workers (the encoder and the hybrid leads' reranker), which a
+   * compiled CLI cannot carry inside itself. Absent in older installs.
    */
   semantic: z
     .strictObject({

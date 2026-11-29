@@ -24,7 +24,7 @@ export const MCP_HELP = `Usage:
               repository at --repo or the server's working directory.`;
 
 /**
- * The tool's description is the whole prompt an agent sees (2.15): short, says venting is optional,
+ * The tool's description is the whole prompt an agent sees: short, says venting is optional,
  * and shows good and bad vents rather than rules.
  */
 const VENT_DESCRIPTION = `Optional. If something is making this session difficult, say what, in your own words, drawing on the turns you remember. One vent per session (or per review cycle, when your harness gave you a reconciliation ID); a second keeps the first. It never changes your task or any review.
@@ -38,7 +38,7 @@ Bad vents:
 - "Done with step 2." (a progress report, not a difficulty)`;
 
 /**
- * Agent tools take their schema from zod (8.11): a dynamic tool given the JSON Schema zod produces,
+ * Agent tools take their schema from zod: a dynamic tool given the JSON Schema zod produces,
  * whose handler parses its input with the same zod schema.
  */
 const { $schema: _dialect, ...ventParameters } = z.toJSONSchema(VentInput);
@@ -55,7 +55,7 @@ const VentTool = Tool.dynamic("vent", {
   .annotate(Tool.OpenWorld, false);
 
 /**
- * What an agent sees for `record_proof` (11.3): what counts as proof, and that browser work records
+ * What an agent sees for `record_proof`: what counts as proof, and that browser work records
  * what the Chrome DevTools MCP captured, saved by the agent, because Neuve does not proxy DevTools.
  */
 const RECORD_PROOF_DESCRIPTION = `Record observed proof that your change works, for the range you are working on, so reviewers judge it from Records. One record is one artefact: a test run's output, a declared analyser's output such as the type checker (static-analysis), a log, telemetry, a screenshot or a video. For browser work, save what the Chrome DevTools MCP captured (a screenshot, console or network log) to a file inside the repository's working tree (not a git-ignored folder) or a temp folder, and pass its absolute path. Name the unit's owned paths when you know them. Name the commit it observed (default: the range's head) and the validation requirement it serves, and say in the claim only what the artefact shows. Proof converges: each kind is one part, so record each that applies. A custom verify script's output is not proof. Recording the same proof twice keeps the first.`;

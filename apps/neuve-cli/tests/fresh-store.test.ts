@@ -322,7 +322,7 @@ const scenario = async (
     if (failure) {
       // The first review gets its own child's failure; the uncertain admission's child fails too.
       (await workerEvents.next("boot")).socket!.end("fail\n");
-      // A failed first start still takes today's follow fallback, whose child fails as well.
+      // A failed first start still takes the follow fallback, whose child fails as well.
       await b!.events.next("follow");
       b!.go();
       (await workerEvents.next("boot")).socket!.end("fail\n");
@@ -400,19 +400,19 @@ const scenario = async (
   }
 };
 test(
-  "F1: two real foreground reviews await one acceptance across a changed admission read",
+  "two real foreground reviews await one acceptance across a changed admission read",
   () => scenario(false),
   // Starts real foreground reviews and workers through admission and acceptance, then cleans up.
   15_000,
 );
 test(
-  "F1: failed startup closes both foreground waiters without successful readiness",
+  "failed startup closes both foreground waiters without successful readiness",
   () => scenario(true),
   // Starts and fails real workers for both foreground waiters, then cleans up.
   15_000,
 );
 test(
-  "F1: detached review returns while its spawned worker has not opened Records",
+  "detached review returns while its spawned worker has not opened Records",
   () => scenario(false, true),
   // Starts a real detached review and cleans up its paused worker.
   15_000,

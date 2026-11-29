@@ -36,7 +36,7 @@ export const requireRepositorySetup = async (repository: string) => {
     child.exited,
   ]);
   if (code !== 0) {
-    // Throws the same "not inside a git repository" refusal review gives today.
+    // Throws the same "not inside a git repository" refusal review gives.
     await execute(resolveStoreLocation(repository));
     await Bun.write(
       Bun.stderr,

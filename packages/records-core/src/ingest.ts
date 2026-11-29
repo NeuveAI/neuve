@@ -28,7 +28,7 @@ export interface IngestReport {
   readonly appended: number;
   /** Events the log already held under the same key and content (an earlier ingestion). */
   readonly existing: number;
-  /** Second vents from an actor and session that already vented; the earlier vent is kept (8.8). */
+  /** Second vents from an actor and session that already vented; the earlier vent is kept. */
   readonly keptEarlier: number;
   /** Files moved to `spool/rejected/`, with why. */
   readonly rejected: ReadonlyArray<{
@@ -37,7 +37,7 @@ export interface IngestReport {
   }>;
 }
 
-/** Spool files waiting for ingestion, in ULID order, which is ingestion order (D18). */
+/** Spool files waiting for ingestion, in ULID order, which is ingestion order. */
 export const pendingSpoolFiles = (location: StoreLocation) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem;
@@ -60,7 +60,7 @@ const describeFault = (error: { readonly _tag: string }) => {
 };
 
 /**
- * Ingests the spool (D18): each file in ULID order is parsed and appended through `Log.append`,
+ * Ingests the spool: each file in ULID order is parsed and appended through `Log.append`,
  * then removed. Appending is idempotent by the event's key, so a file ingested twice (a crash
  * between append and removal, or two ingesters) records its event once. A file that cannot be
  * recorded is quarantined in `spool/rejected/` with its reason; one refused by an append-time

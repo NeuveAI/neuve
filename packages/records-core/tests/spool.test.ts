@@ -1,4 +1,4 @@
-// Why: hooks write the spool and the worker parses it later (D18), so the line format is a contract
+// Why: hooks write the spool and the worker parses it later, so the line format is a contract
 // between two processes and two builds. A written line must parse back to the same event, the
 // parser must refuse partial, doubled or misnamed files, and temporary files are removed only when
 // the process that wrote them is gone and was in this process table: a containerized writer's PID

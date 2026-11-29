@@ -1,6 +1,6 @@
-// Why: two other lanes build readers against `reports/records-show-shape.md`, the JSON `neuve review
-// show --run <id> --json` prints for a new-shape review, so every name it gives must be there with
-// its type on a unit, a section and the packet. For today's shape the JSON may gain only
+// Why: readers are built against the JSON `neuve review show --run <id> --json` prints for a
+// new-shape review, so every name they read must be there with its type on a unit, a section and
+// the packet. For the current shape the JSON may gain only
 // `packet.kind`: the rest is version 1's reader's packet, byte for byte. And the recorded line says
 // how many publications a run of the new shape made, while one packet reads as it always has.
 // Scratch repository, scratch HOME and store, no model credentials, so no worker starts.
@@ -361,7 +361,7 @@ test("review show --json prints a new-shape review with every name the shape fil
   expect(small["lineage"] ?? null).toBeNull();
 }, 120_000);
 
-// Why: the desk and the gates lane read two more things from `review show --json`: the decisions
+// Why: the desk reads two more things from `review show --json`: the decisions
 // people made on an earlier unit carried onto an unchanged one (the events, as `disposition` is
 // printed), and why no reading was made of a section the map excluded. A person reading the text
 // must see a carried decision as a person's, never as the review's own or as still waiting, and
@@ -483,8 +483,8 @@ test("review show prints a person's carried decision as theirs and says why an e
     );
 }, 120_000);
 
-// Why: the desk and the gates lane read how each section's judgement was made from `review show
-// --json`, so the four names `reports/records-show-shape.md` gives must be there with their types on
+// Why: the desk reads how each section's judgement was made from `review show
+// --json`, so the four names they read must be there with their types on
 // each kind of entry, and absent on an entry that stores none. The text a person reads says the
 // same in plain words and names no working word.
 test("review show prints what produced each judgement: a code rule, a pattern, context", async () => {
@@ -858,8 +858,8 @@ const guardedStore = async (hostile: string) => {
 // Why: the same defect as in the packet section, in the sections around it. A receipt's gaps,
 // disclosures and stage notes, a stage output's agent, and a scope source's title, path, gap and
 // masked capture are text a model or a repository wrote; `review show` must not let any of it
-// drive the terminal, while `--json` keeps it exactly as stored and clean text prints as before.
-test("review show's whole text output is guarded, its JSON is not, and clean text prints as before", async () => {
+// drive the terminal, while `--json` keeps it exactly as stored and clean text prints unchanged.
+test("review show's whole text output is guarded, its JSON is not, and clean text prints unchanged", async () => {
   const hostile = "\u001b[2J\u001b]0;owned\u0007\u202e";
   const { repo, home, old, request, capture } = await guardedStore(hostile);
   const control =

@@ -38,15 +38,15 @@ export const captureEventKindForKey = (key: string) => {
 export interface AppendResult {
   /**
    * `existing`: the idempotency key already held this content. `kept-earlier`: a vent from an actor
-   * that already vented under the same reconciliation ID, or the same session when there is none
-   * (8.8, 8.16); `id` and `seq` name the earlier vent. Nothing was written in either case.
+   * that already vented under the same reconciliation ID, or the same session when there is none;
+   * `id` and `seq` name the earlier vent. Nothing was written in either case.
    */
   readonly status: "appended" | "existing" | "kept-earlier";
   readonly id: string;
   readonly seq: number;
 }
 
-/** What one vent is allowed per, with its actor (8.16): its reconciliation ID, else its session. */
+/** What one vent is allowed per, with its actor: its reconciliation ID, else its session. */
 export type VentKey =
   { readonly reconciliationId: string } | { readonly sessionId: string };
 
@@ -66,7 +66,7 @@ const ventKeyText = (key: VentKey) =>
 
 /**
  * The vent an actor already recorded under a key, if any. The log's unique index allows one per actor
- * and key (8.8, 8.16); appending checks here first, so a second vent from any producer (the CLI, MCP
+ * and key; appending checks here first, so a second vent from any producer (the CLI, MCP
  * or a spooled event) is an ordinary outcome, never a storage failure.
  */
 export const earlierVent = (actorId: string, key: VentKey) =>
@@ -86,13 +86,13 @@ export const earlierVent = (actorId: string, key: VentKey) =>
  * A batch's producer may link its events through IDs it mints fresh on every attempt, so a retry names
  * the same causes by new IDs. `resolved` maps each incoming ID whose key the log holds to the ID the
  * log holds for it; links are rewritten through it before the event is compared or stored, so the
- * retry matches its stored content and new events point at the stored events (D4).
+ * retry matches its stored content and new events point at the stored events.
  */
 const relink = (
   incoming: RecordEvent,
   resolved: ReadonlyMap<string, string>,
 ): RecordEvent => {
-  // The comments a request for changes rests on are links too (10.69).
+  // The comments a request for changes rests on are links too.
   const event: RecordEvent =
     incoming.kind === "disposition.carried@1"
       ? {
@@ -183,7 +183,7 @@ const appendOne = (
       return yield* new InvalidEvent({
         message: "capture scan reason is not public wording",
       });
-    // Inline vent text could never expire (8.17): stored ones still decode, new ones are refused.
+    // Inline vent text could never expire: stored ones still decode, new ones are refused.
     if (event.kind === "vent.recorded@1")
       return yield* new InvalidEvent({
         message: `${event.id}: vent.recorded@1 keeps its text in the event, which never expires; vents now record their text as a raw capture (vent.recorded@2)`,
@@ -231,7 +231,7 @@ const appendOne = (
         });
     }
     if (event.kind === "proof.recorded@1") {
-      // A proof record must name stored bytes that are what it says they are (slice H4b).
+      // A proof record must name stored bytes that are what it says they are.
       const hash = event.refs[0].ref.slice("blob:".length);
       const [artefact] = yield* sql<{
         mediaType: string;
@@ -284,7 +284,7 @@ const appendOne = (
       });
     const seq = inserted.seq;
 
-    // Index rows, not copies: one small row per attributed unit and cycle (D6).
+    // Index rows, not copies: one small row per attributed unit and cycle.
     const unitIds = event.attribution?.unitIds ?? [];
     if (unitIds.length > 0) {
       yield* sql`INSERT INTO event_units ${sql.insert(unitIds.map((unit_id) => ({ unit_id, event_seq: seq })))}`;
@@ -370,7 +370,7 @@ export const toStored = (row: {
 
 /**
  * Events in `seq` order, filtered through the unit and cycle indexes. A newer build's events are
- * left out in the query (8.19), so a limit counts only events returned.
+ * left out in the query, so a limit counts only events returned.
  */
 export const history = (filter: HistoryFilter) =>
   Effect.gen(function* () {
@@ -405,7 +405,7 @@ export const history = (filter: HistoryFilter) =>
     );
   });
 
-/** One event by its ULID; none when it is absent or a newer build's kind (8.19). */
+/** One event by its ULID; none when it is absent or a newer build's kind. */
 export const get = (id: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -420,7 +420,7 @@ export const get = (id: string) =>
     return yield* toStored(row);
   });
 
-/** The kind of the event with this ULID when it is a newer build's, which `get` leaves out (8.19). */
+/** The kind of the event with this ULID when it is a newer build's, which `get` leaves out. */
 export const newerEventKind = (id: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -432,7 +432,7 @@ export const newerEventKind = (id: string) =>
 
 /**
  * The log's current sequence: the highest `seq` appended, 0 for an empty log. A reader that saw a
- * value learns that Records changed when it moves (8.3); one indexed read.
+ * value learns that Records changed when it moves; one indexed read.
  */
 export const currentSequence = Effect.gen(function* () {
   const sql = yield* SqlClient;

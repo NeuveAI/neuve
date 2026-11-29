@@ -1,9 +1,8 @@
-// Why (design `records-evictable-outputs`, decisions 8.10 and 12.45): eviction deletes rows, so the
-// store itself, not only the code that evicts, must refuse every delete the design protects. Raw
-// SQL, bypassing the code, tries each: an output of an undeclared kind, an output an event names,
-// an output a model produced, and the blob of an output another row still names. The one delete
-// the design allows goes through only in its order: row, attempts, then the marked blob. A mark
-// cannot be pointed at another blob afterwards.
+// Why: eviction deletes rows, so the store itself, not only the code that evicts, must refuse every
+// delete the design protects. Raw SQL, bypassing the code, tries each: an output of an undeclared
+// kind, an output an event names, an output a model produced, and the blob of an output another row
+// still names. The one delete the design allows goes through only in its order: row, attempts, then
+// the marked blob. A mark cannot be pointed at another blob afterwards.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { Computations } from "../src/index.ts";

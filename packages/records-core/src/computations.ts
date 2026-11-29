@@ -46,13 +46,13 @@ import { mintUlid } from "./ids.ts";
 import { assertCompatible, type StoreError } from "./store.ts";
 
 /**
- * Raised only in an emergency that must invalidate every stored computation at once (D10). Ordinary
+ * Raised only in an emergency that must invalidate every stored computation at once. Ordinary
  * changes raise one operation's `opVersion` instead.
  */
 export const COMPUTATION_EPOCH = 1;
 
 /**
- * The model route a computation ran on (proposal §3: provider, model ID, reasoning setting). A run
+ * The model route a computation ran on (provider, model ID, reasoning setting). A run
  * that asks for reasoning summaries names that too, so its stages key apart from a measured run's;
  * every other route leaves it out, and its keys are unchanged.
  */
@@ -64,7 +64,7 @@ const ModelRoute = z.strictObject({
 });
 
 /**
- * What identifies a computation (D9). `inputs` holds content identities only: commit and blob OIDs,
+ * What identifies a computation. `inputs` holds content identities only: commit and blob OIDs,
  * upstream computation keys (`computation:<key>`), blob hashes (`blob:<hash>`) and scope-source
  * hashes; never timestamps, run or cycle IDs, actors or absolute paths, so the same work is found
  * again across runs and cycles.
@@ -99,7 +99,7 @@ export class InvalidComputation extends Data.TaggedError("InvalidComputation")<{
   readonly message: string;
 }> {}
 
-/** The computation already has an output: it is never computed again (5.4). */
+/** The computation already has an output: it is never computed again. */
 export class ComputationExists extends Data.TaggedError("ComputationExists")<{
   readonly key: string;
 }> {}
@@ -134,7 +134,7 @@ export interface Output {
   readonly mediaType: string;
 }
 
-/** What an attempt reports besides its output: model usage counts toward cost even when it fails (2.5). */
+/** What an attempt reports besides its output: model usage counts toward cost even when it fails. */
 export interface AttemptReport {
   readonly usage?: TokenUsageType | undefined;
   readonly model?: string | undefined;
@@ -166,7 +166,7 @@ type PublicationError =
   | OutputError;
 
 /**
- * The computation store (5.3, 5.4, D9 to D13). Lookup is per computation, so a run whose inputs
+ * The computation store. Lookup is per computation, so a run whose inputs
  * partly changed reuses every computation that still matches and computes only the rest. Each
  * attempt is recorded; only the first successful one binds the output, permanently. A failed or
  * interrupted attempt stays with its cause and usage. Concurrent callers subscribe to the common
@@ -205,7 +205,7 @@ export class ComputationStore extends Context.Service<
       attempt: Attempt,
       failure: FailureReport,
     ) => Effect.Effect<void, StoreError | AttemptNotRunning>;
-    /** Looks the computation up first and runs `compute` only on a miss (5.4). */
+    /** Looks the computation up first and runs `compute` only on a miss. */
     readonly run: <E, R>(
       spec: ComputationSpec,
       compute: Effect.Effect<Output & AttemptReport, E, R>,
@@ -230,8 +230,8 @@ export class ComputationStore extends Context.Service<
     >;
     /**
      * Declares a kind recomputable with a byte cap for its outputs, as its producer does when it
-     * starts (design `records-evictable-outputs`). Idempotent; a new cap is an update. Making a kind
-     * recomputable is refused when a model produced one of its stored outputs or an event names one.
+     * starts. Idempotent; a new cap is an update. Making a kind recomputable is refused when a
+     * model produced one of its stored outputs or an event names one.
      */
     readonly declareKind: (declaration: {
       readonly op: string;

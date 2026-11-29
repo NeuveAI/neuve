@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /**
- * Migration 2: projections for capture and identity (M2 S3), and dispositions that no longer depend
+ * Migration 2: projections for capture and identity, and dispositions that do not depend
  * on append order. Projection tables are rebuilt from the log, so the changed ones are recreated
  * empty; the projector version rises with this migration, and migrate rebuilds them.
  */
@@ -48,7 +48,7 @@ export const captureMigration = Effect.gen(function* () {
 
 /**
  * Migration 6, capture part: how each commit's actor was found, and a count of commits linked only by
- * a declared session ID (8.13). The projector version rises with it, so migrate rebuilds both tables.
+ * a declared session ID. The projector version rises with it, so migrate rebuilds both tables.
  */
 const declaredLinkStatements = [
   `ALTER TABLE projection_commits ADD COLUMN link TEXT NOT NULL DEFAULT 'none'`,

@@ -1,10 +1,10 @@
-// Why: a `unit.recorded@3` keeps its owned lines in its sections blob, not in its payload, so until
-// now a person's line comment on a new-shape unit, alone or in a request for changes, read the unit
-// as owning no lines and was refused. Both now read the lines from the blob when the caller gives a
-// blob store; with none, or a blob that cannot be read, a line comment is refused with why and
-// nothing is appended. Commands that name no lines (a comment on the whole unit, an approval, a
-// request resting on whole-unit comments) need no blob store, and an old-shape unit's line comment
-// is decided exactly as before.
+// Why: a `unit.recorded@3` keeps its owned lines in its sections blob, not in its payload, so a
+// person's line comment on a new-shape unit, alone or in a request for changes, would read the unit
+// as owning no lines and be refused. Both read the lines from the blob when the caller gives a blob
+// store; with none, or a blob that cannot be read, a line comment is refused with why and nothing
+// is appended. Commands that name no lines (a comment on the whole unit, an approval, a request
+// resting on whole-unit comments) need no blob store, and an old-shape unit's line comment is
+// decided from its payload.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";

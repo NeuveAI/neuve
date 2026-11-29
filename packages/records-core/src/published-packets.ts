@@ -41,7 +41,7 @@ import { get, toStored } from "./log.ts";
 import { unitRanges } from "./unit-ranges.ts";
 
 /**
- * Published packets as Records holds them (M5 RD1, §2.1): the standing packet of a cycle (8.7), its
+ * Published packets as Records holds them: the standing packet of a cycle, its
  * manifest, every event the manifest names, the delivery content those events reference, the
  * references whole and every local ID the content cites, resolved through the assembled batch each
  * batch names, the run's disclosed gaps, and each unit's closure as `Dispositions.judge` reads it.
@@ -95,7 +95,7 @@ export interface UnitContent {
   readonly guided?: GuidedContent | undefined;
 }
 
-/** A context reference whole, as the assembled batch holds it (§2.1): what Records' summary folds together. */
+/** A context reference whole, as the assembled batch holds it: what Records' summary folds together. */
 export interface ReferenceDetail {
   /** The reference's local ID in the run, such as `r3`. */
   readonly local: string;
@@ -197,31 +197,31 @@ export interface PacketUnit {
   readonly local: string;
   readonly unitId: string;
   readonly recorded: Of<"unit.recorded@2"> | undefined;
-  /** Version 3 since checkpoints are anchored (11.17); earlier packets hold version 2. */
+  /** Version 3 since checkpoints are anchored; earlier packets hold version 2. */
   readonly assessment:
     Of<"assessment.recorded@2"> | Of<"assessment.recorded@3"> | undefined;
   /**
-   * Its validation requirements as checkpoints, each with its proof state set at this read
-   * (11.16), its anchors (11.17) and its pinned sources' status (11.18). The desk reads the state
+   * Its validation requirements as checkpoints, each with its proof state set at this read,
+   * its anchors and its pinned sources' status. The desk reads the state
    * here and never derives it.
    */
   readonly checkpoints: ReadonlyArray<Checkpoint>;
   /**
    * Each proof record its checkpoints name, by event ID, with its currency for this unit at this
-   * read (11.10): `current`, `stale` with why, or `unchecked` when no repository was given or git
+   * read: `current`, `stale` with why, or `unchecked` when no repository was given or git
    * could not answer. A record Records does not hold has no entry.
    */
   readonly proofCurrency: Readonly<Record<string, RecordCurrency>>;
   readonly content: UnitContent;
   /**
-   * The separate changes of its one file (10.109), each with its title and the lines it owns, in
+   * The separate changes of its one file, each with its title and the lines it owns, in
    * file order, as the assembled batch holds them. Absent when the batch holds none (a unit with one
    * change, or one assembled before sections) or its sections don't decode.
    */
   readonly sections?: Sections;
   readonly references: ReadonlyArray<Of<"context.referenced@2">>;
   /**
-   * Each published reference whole, by its event ID, when the assembled batch holds it (§2.1).
+   * Each published reference whole, by its event ID, when the assembled batch holds it.
    * Kept beside `references` so the events keep the shape `review show --json` has always printed.
    */
   readonly referenceDetails: Readonly<Record<string, ReferenceDetail>>;
@@ -322,7 +322,7 @@ const firstIssue = (error: z.ZodError) => {
 };
 
 /**
- * Where a page starts (M5 RD3), from the projections, one indexed read each: the cycle of the newest
+ * Where a page starts, from the projections, one indexed read each: the cycle of the newest
  * published packet, and the cycle a batch or unit was recorded in. Which packet stands in that cycle
  * is still `standingPacket`'s rule, never these tables'. A `packet.published@2` is read from the log
  * (it has no projection row), through the kind index, and the newer of the two by ULID wins.
@@ -637,7 +637,7 @@ type HeldHunks = Map<
 >;
 
 /**
- * Resolves the local IDs of one manifest batch through its assembled batch (§2.1): a ledger entry
+ * Resolves the local IDs of one manifest batch through its assembled batch: a ledger entry
  * becomes the reference it was projected into, a hunk its path, side and lines, a unit or proof its
  * event. A new-shape batch (`held` given) also resolves what its index does not name: a unit's
  * handle in the manifest to its recording, and a hunk ID to its lines in every section that holds
@@ -985,7 +985,7 @@ const CONTENT_SCHEMAS = {
 /** How a packet is read. */
 export interface ReadOptions {
   /**
-   * The repository whose git objects decide each proof record's currency (11.10). Without it every
+   * The repository whose git objects decide each proof record's currency. Without it every
    * record's currency is unchecked, so checkpoints resting on records read Out of date.
    */
   readonly repository?: string | undefined;
@@ -1014,7 +1014,7 @@ const batchEventsOf = (entry: ManifestBatch) =>
     return events;
   });
 
-/** The batch's pinned sources (11.17), with a status this build does not know read as unknown. */
+/** The batch's pinned sources, with a status this build does not know read as unknown. */
 const pinsOf = (index: AssembledIndex | undefined): ReadonlyArray<PinView> =>
   (index?.pins ?? []).map((pin) => ({
     source: pin.source,
@@ -1095,7 +1095,7 @@ const readPacket = (
       });
     const contentOf = contentReader(undecoded);
     const batches: Array<PacketBatch> = [];
-    // Currency is decided at this read, against the packet's head (11.10, 11.18).
+    // Currency is decided at this read, against the packet's head.
     const check = checkerFor(
       options.repository,
       packet.attribution.range.headOid,
@@ -1109,7 +1109,7 @@ const readPacket = (
     };
     for (const entry of manifest?.batches ?? []) {
       const events = yield* batchEventsOf(entry);
-      // The assembled batch: the manifest names it, and so does every reference event (5.3).
+      // The assembled batch: the manifest names it, and so does every reference event.
       const assembledRef =
         entry.assembled ??
         events.find((e) => e.kind === "context.referenced@2")?.refs?.[0]?.ref;
@@ -1298,9 +1298,9 @@ export const exactPacket = (packetId: string, options: ReadOptions = {}) =>
   );
 
 /**
- * A cycle's standing packet: what the desk opens for the cycle (RD3). Undefined when it has none,
- * and when its packet of record is a `packet.published@2`, which `readStanding` reads: the cycle
- * then shows no review here rather than a half-read one, or an older packet it superseded.
+ * A cycle's standing packet: what the desk opens for the cycle. Undefined when it has none, and
+ * when its packet of record is a `packet.published@2`, which `readStanding` reads: the cycle then
+ * shows no review here rather than a half-read one, or an older packet it superseded.
  */
 export const standingPacket = (cycleId: string, options: ReadOptions = {}) =>
   Effect.gen(function* () {
@@ -1339,10 +1339,6 @@ export const runPacket = (runId: string, options: ReadOptions = {}) =>
       attributes: { "neuve.run.id": runId },
     }),
   );
-
-// ---------------------------------------------------------------------------------------------
-// The read model of both packet shapes
-// ---------------------------------------------------------------------------------------------
 
 /** What the read model of both shapes may disclose: version 1's parts and the new shape's. */
 export type ReadUndecodedPart =
@@ -1904,7 +1900,7 @@ const readPacketV2 = (
         // of the same name, after the unit's stops: a phrase in a section's Briefed links as the
         // unit lead's does, and a line cite only a section's text holds is one of the unit's
         // citations. Its Facts cites are already the unit's (the unit's Facts stop joins them);
-        // its Explained cites list stays the section's, as before.
+        // its Explained cites list stays the section's.
         for (const { content: own } of sections)
           if (own !== undefined)
             stops.push(

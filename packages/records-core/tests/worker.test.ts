@@ -1,4 +1,4 @@
-// Why: "exactly one worker per repository" (8.2) only holds across real processes, which race for
+// Why: "exactly one worker per repository" only holds across real processes, which race for
 // SQLite's write lock and the OS socket; nothing in one process can show it. The first test starts
 // two worker processes on one store at once and checks that exactly one claims, that the claimant
 // ingests the spool and runs the queued job, and that its idle exit leaves no socket and no claim
@@ -266,7 +266,7 @@ require("node:net").createServer((s) => s.on("data", () => s.write("ok\\n")))
   60_000,
 );
 
-// Why: the two slots (10.31). A review enqueued behind a commit burst must start at once in the
+// Why: the two slots. A review enqueued behind a commit burst must start at once in the
 // interactive slot while the burst drains in the background slot, newest commit first, and commit
 // preparation's heavy work is never held behind the review (it prepares during the review). Nothing
 // fails when this regresses; a review just waits. The order is pinned by events, never by clock
@@ -357,8 +357,8 @@ test.skipIf(!canBind)(
   },
 );
 
-// Why: a retry that falls due while every slot that could take it is busy must not wake the loop
-// (6.10). Only a free slot's `take` promotes it, so waking for it spun the loop every 10 ms for the
+// Why: a retry that falls due while every slot that could take it is busy must not wake the loop.
+// Only a free slot's `take` promotes it, so waking for it spun the loop every 10 ms for the
 // rest of the running job, up to its 10-minute deadline. Nothing fails; the CPU just burns, so the
 // loop's turns are counted here through the queue it scans each turn.
 test.skipIf(!canBind)(

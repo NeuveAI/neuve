@@ -1,8 +1,8 @@
-// Why (H4, 11.2): the M3 event versions sit beside version 1 in one log, and a rebuild must never
-// lose an event. These check that both versions decode and project side by side, that a rebuild
-// reproduces what the append transaction projected whatever the append order, and the boundaries
-// the new versions add: the payload cap, the citation rule for requests for changes, and the
-// schema refinements that keep a record self-consistent.
+// Why: the version 2 events sit beside version 1 in one log, and a rebuild must never lose an
+// event. These check that both versions decode and project side by side, that a rebuild reproduces
+// what the append transaction projected whatever the append order, and the boundaries the new
+// versions add: the payload cap, the citation rule for requests for changes, and the schema
+// refinements that keep a record self-consistent.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -239,7 +239,7 @@ test("the new versions refuse inconsistent records and payloads over the cap", a
           verdict: "approve",
         },
       },
-      // A forged-evidence sign on a risk: forged or bogus evidence is a defect (10.63).
+      // A forged-evidence sign on a risk: forged or bogus evidence is a defect.
       {
         ...fixture.comments.bloat,
         id: mintUlid(),
@@ -349,7 +349,7 @@ test("the largest assessment the schema accepts fits the payload cap", async () 
   expect(await appendOutcome(location, [over])).toBe("InvalidEvent");
 });
 
-// Why (11.17): version 3 adds each checkpoint's kinds, agreement, anchors and sources to the same
+// Why: version 3 adds each checkpoint's kinds, agreement, anchors and sources to the same
 // 64 KB payload, with 96 bytes to spare at every bound; a bound loosened later would make Publish's
 // largest assessment unrecordable, and only measuring it shows that.
 test("the largest version 3 assessment the schema accepts fits the payload cap", async () => {

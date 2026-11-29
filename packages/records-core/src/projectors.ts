@@ -5,17 +5,17 @@ import { UNRESOLVED_ACTOR, assignAliases, baseAlias } from "./identity.ts";
 
 /**
  * Projectors: deterministic functions of (projection state, event). They read no clock and no other
- * source, and they never depend on `seq`, which is not causal across capture paths (D18): spooled
+ * source, and they never depend on `seq`, which is not causal across capture paths: spooled
  * events get theirs at ingestion while interactive commands append at once. Where one event replaces
  * another, the newer ULID wins, or the earlier one where the first holder counts; a `supersedes` link
  * wins over both. Counters only add. So any append order of the same events projects the same rows,
- * which is what rebuild relies on (D7). They run inside the append transaction and again on rebuild.
+ * which is what rebuild relies on. They run inside the append transaction and again on rebuild.
  */
 export const project = (event: RecordEvent) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     // These claims are read from the log. Projecting them into the shared tables would make an
-    // older reader's rebuild checksum disagree with the store (8.19), and an impact finding's kind
+    // older reader's rebuild checksum disagree with the store, and an impact finding's kind
     // would read as a corrupt comments row to an older build's read model. A carried disposition's
     // `supersedes` is read from the log (`liveDisposition`); comment version 3 and lineage refuse
     // one, so returning before the supersession insert loses no link they could hold.
@@ -185,7 +185,7 @@ export const project = (event: RecordEvent) =>
       case "assessment.recorded@2":
       case "assessment.recorded@3":
       case "assessment.recorded@4": {
-        // Version 3 adds the checkpoints' anchors and kinds (11.17); its row is version 2's.
+        // Version 3 adds the checkpoints' anchors and kinds; its row is version 2's.
         // Version 4 records the lane only: its axes are per section, in its judgements, so the
         // quadrant, complexity and validation-gap columns stay null, as for version 1.
         const v2 =
@@ -362,7 +362,7 @@ export const project = (event: RecordEvent) =>
         return;
       }
       case "proof.recorded@1": {
-        // Every record is kept: one row per event, never replaced (11.3).
+        // Every record is kept: one row per event, never replaced.
         const { range, cycleId, sessionId } = event.attribution;
         yield* sql`INSERT INTO projection_proofs ${sql.insert({
           event_id: event.id,
@@ -386,7 +386,7 @@ export const project = (event: RecordEvent) =>
       case "vent.recorded@1":
       case "vent.recorded@2":
         // Vents are read from the log by `neuve vents` and have no projection, so nothing that
-        // assembles review context from projections can pick one up (2.15).
+        // assembles review context from projections can pick one up.
         return;
       case "disposition.retracted@1":
         // Its only effect is the supersession recorded above.
@@ -394,7 +394,7 @@ export const project = (event: RecordEvent) =>
       case "feedback.recorded@1":
       case "feedback.recorded@2": {
         // One row per answer, never replaced; a correction's link is the supersession above. Nothing
-        // here touches a unit, a disposition or a cycle: feedback changes nothing in the review (FB3).
+        // here touches a unit, a disposition or a cycle: feedback changes nothing in the review.
         yield* sql`INSERT INTO projection_feedback ${sql.insert({
           event_id: event.id,
           cycle_id: event.attribution.cycleId,
@@ -425,7 +425,7 @@ export const project = (event: RecordEvent) =>
         // An unresolved actor is not an actor; its commits are counted from the log by link status.
         if (event.actor !== UNRESOLVED_ACTOR) {
           yield* bumpActivity(event.actor, "commits");
-          // A declared link is trusted less than ancestry (8.13), so readers can tell those apart.
+          // A declared link is trusted less than ancestry, so readers can tell those apart.
           if (event.payload.link === "declared")
             yield* bumpActivity(event.actor, "commits_declared");
         }
@@ -504,7 +504,7 @@ const bumpActivity = (actorId: string, counter: Counter) =>
     );
   });
 
-/** The model an actor last reported: the newest event by ULID that names one (D21: model per turn). */
+/** The model an actor last reported: the newest event by ULID that names one; it can change per turn. */
 const recordModel = (
   actorId: string,
   model: string | undefined,
@@ -518,7 +518,7 @@ const recordModel = (
       WHERE projection_actor_activity.model_event_id IS NULL OR excluded.model_event_id > projection_actor_activity.model_event_id`;
   });
 
-/** Re-derives the aliases of every actor sharing one base alias, in registration order (D22). */
+/** Re-derives the aliases of every actor sharing one base alias, in registration order. */
 const reassignAliases = (aliasBase: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

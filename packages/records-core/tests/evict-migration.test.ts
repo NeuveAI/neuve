@@ -1,11 +1,11 @@
-// Why (decisions 12.24, 12.56): migration 20 changes triggers on three tables of every shared store,
-// and the store is shared with builds that do not know it. A store at version 19 holding outputs
-// must come through it with every row, file and binding it held, backed up first. A build that does
-// not know the migration must keep reading and writing there: as `newer-build.test.ts` does, this
-// build stands in for it by finding the store ahead of its own schema (compatibility mode), and the
-// statements it runs to compute, reuse, fail, capture and prune are the same ones the older build
-// runs. Its writes must pass the new triggers, and its blob insert must cancel a pending removal of
-// the same bytes, which is what keeps an evicted output's re-stored file from being removed.
+// Why: migration 20 changes triggers on three tables of every shared store, and the store is shared
+// with builds that do not know it. A store at version 19 holding outputs must come through it with
+// every row, file and binding it held, backed up first. A build that does not know the migration
+// must keep reading and writing there: as `newer-build.test.ts` does, this build stands in for it
+// by finding the store ahead of its own schema (compatibility mode), and the statements it runs to
+// compute, reuse, fail, capture and prune are the same ones the older build runs. Its writes must
+// pass the new triggers, and its blob insert must cancel a pending removal of the same bytes, which
+// is what keeps an evicted output's re-stored file from being removed.
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { Data, Effect } from "effect";

@@ -1,8 +1,8 @@
 // Why: the bounds of the five new kinds (`unit.recorded@3`, `assessment.recorded@4`,
-// `comment.recorded@3`, `lineage.recorded@1`, `packet.published@2`) are the contract the harness and
-// the readers lanes write against. Each kind decodes at its bounds and refuses just past them, and
-// the two whose payloads carry open-ended counts fit the 64 KB payload cap at every bound, which
-// only measuring shows.
+// `comment.recorded@3`, `lineage.recorded@1`, `packet.published@2`) are the contract the harness
+// writes against. Each kind decodes at its bounds and refuses just past them, and the two whose
+// payloads carry open-ended counts fit the 64 KB payload cap at every bound, which only measuring
+// shows.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { PAYLOAD_MAX_BYTES, UnitSections } from "@neuve/records-schema";
@@ -283,7 +283,7 @@ test("comment version 3 holds an impact finding with its effect and summary, and
       finding({ kind: "defect", effect: undefined, summary: undefined }),
       "appended",
     ],
-    // Round 3: the impact finding's one sentence, which the desk prints in a batch briefing.
+    // The impact finding's one sentence, which the desk prints in a batch briefing.
     [
       "impact without a summary",
       finding({ summary: undefined }),
@@ -390,8 +390,8 @@ test("comment version 3 holds an impact finding with its effect and summary, and
       { causation: { supersedes: mintUlid() } },
       "InvalidEvent",
     ],
-    // Round 2: a body bounded in characters that take at most 3 bytes; round 3 lowered the bound
-    // from 11,000 to 10,600 to make room for the summary.
+    // A body bounded in characters that take at most 3 bytes, at 10,600 to leave room for the
+    // summary.
     ["a body at 10,600", { payload: { body: "b".repeat(10_600) } }, "appended"],
     [
       "a body at 10,601",
@@ -695,7 +695,7 @@ test("packet version 2 decodes at its bounds, refuses past them, and fits the pa
       },
       "InvalidEvent",
     ],
-    // Round 2: counts that contradict each other are refused, as the assessment's are.
+    // Counts that contradict each other are refused, as the assessment's are.
     [
       "more sections undecided than the review holds",
       {

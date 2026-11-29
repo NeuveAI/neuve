@@ -286,7 +286,7 @@ export const buildDesk = async (input: BuildDeskInput) => {
   }
 };
 
-/** No standalone build writes the shared installed copy (12.24): `bun run install:cli` does. */
+/** No standalone build writes the shared installed copy: `bun run install:cli` does. */
 export const refuseSharedOutput = (out: string) => {
   for (let at = resolve(out); ; at = dirname(at)) {
     if (isSharedPrefix(at))

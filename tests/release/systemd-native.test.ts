@@ -80,7 +80,7 @@ const running = async (pid: number) => {
   return stat !== "" && !/^\S+ \(.*\) Z /.test(stat);
 };
 
-// The real cgroup boundary is essential: a fake systemctl cannot reproduce F29.
+// The real cgroup boundary is essential: a fake systemctl cannot reproduce how each KillMode treats the sweep's processes.
 for (const killMode of ["process", "control-group"]) {
   test.skipIf(skipReason !== null)(
     `native systemd sweep completes queued work and idles out: KillMode=${killMode}`,

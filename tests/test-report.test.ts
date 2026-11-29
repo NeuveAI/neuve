@@ -59,7 +59,7 @@ const testCase = (status: "passed" | "failed" | "skipped") => ({
   status,
 });
 
-// Why: the two labels are the ruling's whole output; a wrong label hides a real defect as load.
+// Why: the two labels are `labelFailure`'s whole output; a wrong label hides a real defect as load.
 test("a named test passes alone only when the rerun's report has it passing", () => {
   expect(labelFailure(failure(), rerun(0, [testCase("passed")]))).toEqual({
     label: PASSED_ALONE,
@@ -225,7 +225,7 @@ const finish = async (
   };
 };
 
-// Why: the ruling keeps the run red whenever the pool failed, even if every rerun passes.
+// Why: the run stays red whenever the pool failed, even if every rerun passes.
 test("a pool failure exits non-zero even when every rerun passes alone", async () => {
   const directory = runDirectory(2);
   try {
@@ -428,7 +428,7 @@ test("JUnit from this Bun names nested describes, each rows, skips, timeouts and
 });
 
 // Why: the root runner must rerun a root file through test:root, once; rerunning its own `test` script would start
-// the whole run again inside itself (a fixture run on 13 November recursed this way until stopped).
+// the whole run again inside itself.
 test("the root runner reruns a failed root file once through test:root and a nested runner leaves the report to the outer run", async () => {
   const root = mkdtempSync(join(tmpdir(), "test-report-root-"));
   const scripts = join(import.meta.dir, "../scripts");

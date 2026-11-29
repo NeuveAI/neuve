@@ -1,7 +1,7 @@
 // Why: the desk says "N batches not reviewed" only when `cycleRunGoing` answers a definite `false`,
 // so a wrong `false` is a wrong statement to a person. A newer build may ask for a review under a
-// request kind this build cannot read, and a queued job may have no event or an event in no cycle
-// (8.19); either may be this cycle's run, so the answer must be "unknown", never `false`. The cases
+// request kind this build cannot read, and a queued job may have no event or an event in no cycle;
+// either may be this cycle's run, so the answer must be "unknown", never `false`. The cases
 // that must not turn into "unknown" are here too, so the guard does not hide every real `false`.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";

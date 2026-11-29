@@ -1,4 +1,4 @@
-// `bun run test`: the root tests and the workspace pool as before, then each failed file rerun alone and reported.
+// `bun run test`: the root tests and the workspace pool, then each failed file rerun alone and reported.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

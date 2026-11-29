@@ -126,7 +126,7 @@ export const captureMarkState = (identity: string) =>
     }
   });
 
-/** The existing reference role carries the basis without adding a field to a stored known kind (12.24). */
+/** The existing reference role carries the basis without adding a field to a stored known kind. */
 export const captureMarkBasis = (
   mark: Extract<z.infer<typeof RecordEvent>, { kind: "capture.marked@1" }>,
 ): "source-scan" | "legacy-certificates" =>

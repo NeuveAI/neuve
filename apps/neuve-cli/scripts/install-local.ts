@@ -69,7 +69,7 @@ import {
  * an interrupted install left (`install.pending.json`) names its bytes. Every install holds
  * `install-lock.sqlite`, a lock the system releases when its process ends, however it ends.
  *
- * Installing is its own mode (12.24): nothing else writes the shared copy under `~/.local`. An
+ * Installing is its own mode: nothing else writes the shared copy under `~/.local`. An
  * install there runs every guard in `planInstall` and refuses unless all pass: not in check mode,
  * a clean tree on an integration branch, an installed copy built from a strict ancestor of HEAD (or
  * none yet), and a passing `bun run check` on this exact commit. `--dry-run` prints that plan and
@@ -367,7 +367,7 @@ const WORKSPACE_RECORDS: InstalledRecords = {
 
 /**
  * Refuses to replace a copy whose manifest records a higher Records schema or writer than the build
- * being installed (8.19): that copy is a newer build's, and the stores it upgraded need it. There is
+ * being installed: that copy is a newer build's, and the stores it upgraded need it. There is
  * no override.
  */
 export const refuseDowngrade = (

@@ -3,9 +3,9 @@ import { ActorId, GitOid, Ulid } from "./envelope.ts";
 import { Sha256 } from "./computations.ts";
 
 /**
- * Proof records (11.3, 11.8; proposal §12, slice H4b): observed proof that a change works, kept in
+ * Proof records: observed proof that a change works, kept in
  * Records so the harness and the inner-loop reviewer judge a range against it. Verification is
- * convergence (11.1): one record is one kind of proof, and a requirement is solid only when every
+ * convergence: one record is one kind of proof, and a requirement is solid only when every
  * applicable kind agrees. `static-analysis` is the output of an analyser the repository declares,
  * such as a type checker or linter.
  */
@@ -96,7 +96,7 @@ export const ProofArtefact = z.strictObject({
  * The recorder's working tree when the proof was recorded: the commit checked out (`head`), and
  * whether tracked files had uncommitted changes, among the unit's owned paths when the recorder
  * named them, else anywhere in the tracked tree. A dirty tree, or a head other than the revision,
- * means the artefact may have observed code no commit holds; readers weigh it (10.63, 11.10).
+ * means the artefact may have observed code no commit holds; readers weigh it.
  */
 export const ProofWorktree = z.strictObject({
   head: GitOid,

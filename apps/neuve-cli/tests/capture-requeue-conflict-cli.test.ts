@@ -1,5 +1,5 @@
 import { stopStoreWorker } from "../../../packages/records-core/tests/worker-process.ts";
-// The owner can recover a squatted repair through send-back; a squatted first attempt ends visibly.
+// A person can recover a squatted repair through send-back; a squatted first attempt ends visibly.
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

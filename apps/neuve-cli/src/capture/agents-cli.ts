@@ -148,7 +148,7 @@ export const runAgentsCli = async (
         : short(actor.sessionId),
       actor.parentAlias ?? "-",
       String(actor.activity.turns),
-      // Commits linked only by a declared session ID are trusted less than ancestry (8.13).
+      // Commits linked only by a declared session ID are trusted less than ancestry.
       actor.activity.commitsDeclared === 0
         ? String(actor.activity.commits)
         : `${actor.activity.commits} (${actor.activity.commitsDeclared} declared)`,

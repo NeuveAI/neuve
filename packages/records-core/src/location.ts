@@ -10,11 +10,11 @@ export const STORE_DIRECTORY_MODE = 0o700;
 export const STORE_FILE_MODE = 0o600;
 
 export interface StoreLocation {
-  /** `.git/neuve/` in the git common directory, shared by every worktree of the repository (8.6). */
+  /** `.git/neuve/` in the git common directory, shared by every worktree of the repository. */
   readonly directory: string;
   readonly database: string;
   readonly spool: string;
-  /** Blobs too large to keep inline, as `sha256/<first two hex>/<remaining hex>` (D11). */
+  /** Blobs too large to keep inline, as `sha256/<first two hex>/<remaining hex>`. */
   readonly blobs: string;
 }
 

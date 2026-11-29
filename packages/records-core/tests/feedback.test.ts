@@ -1,10 +1,10 @@
-// Why (M5 S5): feedback is the owner's instrument for the climbs, and three things must hold for
+// Why: feedback is the owner's instrument for the climbs, and three things must hold for
 // its answers to be worth reading back. Decoding: the desk writes and the climbs read answers on the
 // sheet's scales through one schema, so a shape the sheet never had (a unit's scale on a finding, an
 // in-between grade beside itself, an empty answer, no record of whether the harness's call was
 // visible) must be refused, and a stored answer must decode back. Never a disposition: feedback
 // that appended as a disposition, or superseded one, would let feedback close or reopen a unit,
-// which 10.100 rules out (it changes nothing in the review). Supersession: a correction is a new
+// and feedback changes nothing in the review. Supersession: a correction is a new
 // answer, never an edit, so the read must give the first answer and the latest one, in any append
 // order, and refuse a correction that forks the chain or corrects another person's answer.
 import { afterAll, expect, test } from "bun:test";
@@ -561,7 +561,7 @@ test("a correction supersedes the person's current answer, and the read gives th
   expect(reread).toEqual(read);
 });
 
-// Why (10.107): feedback on a context reference gains the note's rubric and the harness's grade as
+// Why: feedback on a context reference gains the note's rubric and the harness's grade as
 // a second version of the answer. Version 1's answer is strict, so an older reader would refuse new
 // fields: the rubric must live only in version 2, and version 1 answers must still decode and
 // export, with every rubric row blank. The climbs count the rubric's rows, so an unanswered row

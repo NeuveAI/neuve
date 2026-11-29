@@ -1,4 +1,4 @@
-// Why (10.109): a unit can now hold several separate changes of one file, each with the lines it
+// Why: a unit can now hold several separate changes of one file, each with the lines it
 // owns. Records decodes every stored assembled batch with today's schema (published-packets.ts); if
 // the new field were required, or accepted malformed sections, every packet published before it
 // would stop decoding strictly, or a section could claim lines with no shape the desk can draw.
@@ -107,7 +107,7 @@ test("a section must name itself, its title and owned ranges in the units' own s
     );
 });
 
-// Why (pipeline 10): the desk reads each section's own content; older sections have none.
+// Why: the desk reads each section's own content; older sections have none.
 test("a section's own content is optional, and in the unit content's own shapes", () => {
   const content = {
     facts: { text: "It changes the reader.", cites: ["h1"] },

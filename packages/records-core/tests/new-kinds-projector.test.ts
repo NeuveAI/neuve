@@ -301,7 +301,7 @@ test("the new kinds fill the units table, the newest recording wins across versi
   });
   // Lineage names the earlier unit but changes nothing of its row.
   expect(read.rows.earlier).toMatchObject({ lane: "human-suggested" });
-  // Round 2: version 2 packets are read from the log; only their supersession is projected, so
+  // Version 2 packets are read from the log; only their supersession is projected, so
   // an older build's entity count of the packets table never reads them as a state copy.
   expect(read.rows.packets).toEqual([]);
   expect(read.rows.supersessions).toEqual([

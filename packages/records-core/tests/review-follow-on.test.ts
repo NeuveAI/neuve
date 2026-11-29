@@ -349,7 +349,7 @@ const refusedAsk = async (
 };
 
 test("a request whose run is not going is refused, even when its next generation is taken", async () => {
-  // Why (the reviewer's probe): after n completed, a person's request took generation n + 1 with
+  // Why: after n completed, a person's request took generation n + 1 with
   // its own job. A follow-on of n would join that job and nothing of its own would run, so the ask
   // must fail and append nothing rather than answer `Requested`.
   const { location, cycleId, runKey, asked } = await requested();

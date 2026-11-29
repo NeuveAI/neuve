@@ -1,14 +1,14 @@
 import { z } from "zod";
 
-/** Producer-minted, time-sortable identity of an event and of the entities events create (D4). */
+/** Producer-minted, time-sortable identity of an event and of the entities events create. */
 export const Ulid = z.ulid();
 
-/** A git object ID, SHA-1 or SHA-256. Ranges are fingerprinted by OIDs, never branch names (1.4). */
+/** A git object ID, SHA-1 or SHA-256. Ranges are fingerprinted by OIDs, never branch names. */
 export const GitOid = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "Expected a git object ID");
 
-/** sha256 of an actor's identifying inputs (D21). Aliases are projected, never stored on events. */
+/** sha256 of an actor's identifying inputs. Aliases are projected, never stored on events. */
 export const ActorId = z
   .string()
   .regex(/^[0-9a-f]{64}$/, "Expected an actor fingerprint");
@@ -16,7 +16,7 @@ export const ActorId = z
 /** A UTC instant as produced by `Date.prototype.toISOString`. */
 export const Instant = z.iso.datetime();
 
-/** Largest payload, in canonical JSON bytes, that an event may carry; larger content is a referenced blob (D5). */
+/** Largest payload, in canonical JSON bytes, that an event may carry; larger content is a referenced blob. */
 export const PAYLOAD_MAX_BYTES = 65_536;
 
 export const Range = z.strictObject({
@@ -27,7 +27,7 @@ export const Range = z.strictObject({
 
 const shortText = z.string().min(1).max(512);
 
-/** Units an event is attributed to. Each is indexed once, so the list must not repeat (D6). */
+/** Units an event is attributed to. Each is indexed once, so the list must not repeat. */
 export const UnitIds = z
   .array(Ulid)
   .min(1)
@@ -53,7 +53,7 @@ export const Causation = z.strictObject({
   supersedes: Ulid.optional(),
 });
 
-/** A reference to a computation or blob by content hash; records never copy what they reference (5.3). */
+/** A reference to a computation or blob by content hash; records never copy what they reference. */
 export const Reference = z.strictObject({
   ref: z
     .string()

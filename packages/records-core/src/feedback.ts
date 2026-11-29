@@ -6,12 +6,12 @@ import { get } from "./log.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
- * Reading a person's feedback back (M5 FB5): their answers per target, first and final, and the
- * export in the end-to-end check's sheet answers' shape, marked as desk answers, so each climb reads
- * desk answers the way it read the sheet. Feedback is recorded by `HumanCommands.recordFeedback`.
+ * Reading a person's feedback back: their answers per target, first and final, and the export in
+ * the end-to-end check's sheet answers' shape, marked as desk answers, so each climb reads desk
+ * answers the way it read the sheet. Feedback is recorded by `HumanCommands.recordFeedback`.
  */
 
-/** Both versions: a version 1 answer reads as version 2 with the reference rubric blank (10.107). */
+/** Both versions: a version 1 answer reads as version 2 with the reference rubric blank. */
 type Recorded = Extract<
   RecordEvent,
   { kind: "feedback.recorded@1" | "feedback.recorded@2" }
@@ -110,10 +110,6 @@ export const answers = (filter: {
     return grouped;
   }).pipe(Effect.withSpan("records.feedback.answers"));
 
-// ---------------------------------------------------------------------------------------------
-// The export in the sheet answers' shape, whose historical example is kept in the private archive.
-// ---------------------------------------------------------------------------------------------
-
 type Of<On extends FeedbackTarget> = Extract<
   Extract<RecordEvent, { kind: "feedback.recorded@2" }>["payload"],
   { on: On }
@@ -153,7 +149,7 @@ const rubric = (answer: Answer) => {
 };
 
 /**
- * A reference answer's note rubric (10.107). A row the person left unanswered, and every row of a
+ * A reference answer's note rubric. A row the person left unanswered, and every row of a
  * version 1 answer, is null: blank, never yes.
  */
 const referenceRubric = (answer: Answer) => {
@@ -189,7 +185,7 @@ const NOTES = [
 /**
  * A person's feedback in the sheet answers' shape: units with first and final answers and their
  * judged findings, margin cards (context references) with an in-between second grade, the note's
- * rubric and the harness's grade the card showed (10.107), and batch and
+ * rubric and the harness's grade the card showed, and batch and
  * unit digests with their rubric. Every answer records whether the harness's call was visible, and
  * the whole is marked as desk answers (`method: "desk"`, `decideThenReveal: false`).
  */
@@ -260,7 +256,7 @@ export const sheetAnswers = (input: {
             first: first.grade ?? null,
             firstBetween: first.between ?? null,
             firstRubric: referenceRubric(t.first),
-            // The reference is frozen once published (5.5), so its grade is one value, recorded
+            // The reference is frozen once published, so its grade is one value, recorded
             // with whichever answer saw it.
             harnessGrade: first.harnessGrade ?? final?.harnessGrade ?? null,
             firstAt: t.first.at,
@@ -331,9 +327,9 @@ export const sheetAnswers = (input: {
   );
 
 /**
- * The delivery event a digest answer names (FB1): a batch's digest, or one unit's delivery stop,
- * the newest Records holds for it. The packet read model carries a batch's and a unit's content,
- * not these event IDs.
+ * The delivery event a digest answer names: a batch's digest, or one unit's delivery stop, the
+ * newest Records holds for it. The packet read model carries a batch's and a unit's content, not
+ * these event IDs.
  */
 export const deliveryTarget = (input: {
   readonly batchId: string;

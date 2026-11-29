@@ -1,5 +1,5 @@
 // After the whole test pool drains, rerun each failed test file once, alone, and report every failure by name.
-// Ruling (13 November): the run stays non-zero whenever anything failed in the pool, whatever the reruns say.
+// The run stays non-zero whenever anything failed in the pool, whatever the reruns say.
 import {
   existsSync,
   mkdirSync,

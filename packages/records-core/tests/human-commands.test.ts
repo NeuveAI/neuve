@@ -1,9 +1,9 @@
-// Why (M5 S1): the human commands are the first path that records a person's disposition, and two
-// rules decide closure through them. The human-required approval refusal guards who decides (4.5):
-// through the commands, a person's approval closes human-required work, and an actor Records holds
-// as anything but a registered human is refused however it is named. RD5 as ruled in 10.100: a
-// recorded unit the review never assessed reads as human-suggested and closes on the agent's
-// approval unless a person adds judgement; a person's current disposition then stands (RD6).
+// Why: the human commands are the path that records a person's disposition, and two rules
+// decide closure through them. The human-required approval refusal guards who decides: through the
+// commands, a person's approval closes human-required work, and an actor Records holds as anything
+// but a registered human is refused however it is named. And a recorded unit the review never
+// assessed reads as human-suggested and closes on the agent's approval unless a person adds
+// judgement; a person's current disposition then stands.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -179,7 +179,7 @@ test("through the human commands, a person approves human-required work and nobo
   expect(await runOn(location, dispositionCount)).toBe(1);
 });
 
-test("an unassessed unit closes on the agent's approval until a person adds judgement (10.100)", async () => {
+test("an unassessed unit closes on the agent's approval until a person adds judgement", async () => {
   const location = freshLocation();
   const { w, unitId, events } = unassessedUnit();
   await runOn(location, Log.append(events));
@@ -292,7 +292,7 @@ test("an unassessed unit closes on the agent's approval until a person adds judg
   });
 });
 
-// Why (10.102): the desk's "Comment on this unit" is on the whole unit, and a comment on a context
+// Why: the desk's "Comment on this unit" is on the whole unit, and a comment on a context
 // marker takes that marker's lines. A dock comment that named no lines was once pinned to the unit's
 // first changed lines, so it read back later as a line comment. This records both kinds, through
 // the comment and through a request for changes, and reads them back from the log as stored.

@@ -1247,7 +1247,7 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  // Linux formerly compared the /proc descriptor pathname after open. macOS has no such check.
+  // Only Linux can check the opened file through its /proc descriptor; macOS has no such check.
   test.skipIf(process.platform !== "linux")(
     "Linux checked scope reads the opened file after a rename",
     async () => {

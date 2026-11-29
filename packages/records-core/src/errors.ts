@@ -5,14 +5,14 @@ export class InvalidEvent extends Data.TaggedError("InvalidEvent")<{
   readonly message: string;
 }> {}
 
-/** The payload exceeds the envelope cap; larger content belongs in a referenced blob (D5). */
+/** The payload exceeds the envelope cap; larger content belongs in a referenced blob. */
 export class PayloadTooLarge extends Data.TaggedError("PayloadTooLarge")<{
   readonly eventId: string;
   readonly bytes: number;
   readonly limit: number;
 }> {}
 
-/** The idempotency key is already held by an event with different content (D4). */
+/** The idempotency key is already held by an event with different content. */
 export class IdempotencyConflict extends Data.TaggedError(
   "IdempotencyConflict",
 )<{
@@ -25,7 +25,7 @@ export class EventIdConflict extends Data.TaggedError("EventIdConflict")<{
   readonly eventId: string;
 }> {}
 
-/** This build is older than the database's minimum writer version (D2). */
+/** This build is older than the database's minimum writer version. */
 export class WriterTooOld extends Data.TaggedError("WriterTooOld")<{
   readonly writerVersion: number;
   readonly minWriterVersion: number;
@@ -38,7 +38,7 @@ interface VersionPair {
 
 /**
  * The store is older than this build, or its initialization did not finish, and the operation ran
- * without opening it first: `prepareForRead` and `prepareForWrite` migrate it (12.24), as does
+ * without opening it first: `prepareForRead` and `prepareForWrite` migrate it, as does
  * `neuve records migrate`. `stored` is absent for an incomplete store.
  */
 export class MigrationRequired extends Data.TaggedError("MigrationRequired")<{
@@ -47,15 +47,15 @@ export class MigrationRequired extends Data.TaggedError("MigrationRequired")<{
 }> {}
 
 /**
- * A newer build migrated the store past what this build understands. Since 12.24 the gate no longer
- * raises it (such a store is used in compatibility mode); it stays for callers that name it.
+ * A newer build migrated the store past what this build understands. The gate does not raise it,
+ * since such a store is used in compatibility mode; it stays for callers that name it.
  */
 export class StoreNewer extends Data.TaggedError("StoreNewer")<{
   readonly stored: VersionPair;
   readonly current: VersionPair;
 }> {}
 
-/** The copy taken before an automatic migrate failed, so the store was left as it was (12.24). */
+/** The copy taken before an automatic migrate failed, so the store was left as it was. */
 export class BackupFailed extends Data.TaggedError("BackupFailed")<{
   readonly path: string;
   readonly message: string;
@@ -114,8 +114,8 @@ export class SpoolWriteFailed extends Data.TaggedError("SpoolWriteFailed")<{
 
 /**
  * The event breaks a review-workflow rule checked in the append transaction: only a human approves
- * human-required work, and only a disposition's author retracts or replaces it (4.5, 0009). These
- * are rules about who decides in a lane, not access control.
+ * human-required work, and only a disposition's author retracts or replaces it (architecture record
+ * 0009). These are rules about who decides in a lane, not access control.
  */
 export class WorkflowRuleViolation extends Data.TaggedError(
   "WorkflowRuleViolation",

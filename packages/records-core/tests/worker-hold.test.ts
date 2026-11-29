@@ -1,9 +1,9 @@
-// Why: 10.17 says a review job whose route's credential the worker lacks waits, says why, and is
-// never failed for good; 10.85 makes that a per-job question, since each request freezes its own
-// route. Only the worker loop and the queue together decide whether such a job is taken, counted,
-// failed or left waiting, and whether it keeps the worker alive. This runs the real loop on a real
-// store with an `admit` that refuses, and one that starts refusing after an attempt fails.
-// Binding the worker's Unix socket needs a host that allows it; the Claude sandbox does not.
+// Why: a review job whose route's credential the worker lacks waits, says why, and is never failed
+// for good; that is a per-job question, since each request freezes its own route. Only the worker
+// loop and the queue together decide whether such a job is taken, counted, failed or left waiting,
+// and whether it keeps the worker alive. This runs the real loop on a real store with an `admit`
+// that refuses, and one that starts refusing after an attempt fails. Binding the worker's Unix
+// socket needs a host that allows it; the Claude sandbox does not.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -134,7 +134,7 @@ test.skipIf(!canBind)("a held job leaves the other jobs runnable", async () => {
   expect(all.get("r3")?.state).toBe("completed");
 });
 
-// Why: a review reads its whole cycle (12.24). A worker whose build does not know every kind in that
+// Why: a review reads its whole cycle. A worker whose build does not know every kind in that
 // cycle would review it with events missing, so it must leave the job waiting for a newer build,
 // say so once, and still run reviews of cycles it fully knows.
 test.skipIf(!canBind)(

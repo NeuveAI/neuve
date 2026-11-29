@@ -140,7 +140,7 @@ export const HeavyWork = Context.Reference<HeavyWorkService>(
 );
 
 /**
- * Waiting at the heavy-work gate is excluded from a background attempt's deadline (6.10, PC15), so a
+ * Waiting at the heavy-work gate is excluded from a background attempt's deadline, so a
  * long review never times out the commit preparation behind it. The exclusion is bounded by one
  * review run's deadline per attempt: past it, a wait counts, so an attempt's wall time is at most its
  * deadline plus that bound.
@@ -223,7 +223,8 @@ export const probeHandler: JobHandler = (job) =>
 
 /**
  * Handlers this build has. A kind without one stays waiting for a build that has it, and does not
- * keep the worker alive: `commit.prepare` has no preparation to run until the M3 harness.
+ * keep the worker alive: `commit.prepare` runs only in a worker given the harness's handlers, as
+ * the CLI's worker is.
  */
 export const defaultHandlers: Partial<Record<JobKind, JobHandler>> = {
   "transcript.capture": (job) => captureTranscript(job),
@@ -238,7 +239,7 @@ export const defaultHandlers: Partial<Record<JobKind, JobHandler>> = {
 
 /**
  * The handlers a worker for the store at `location` runs: the defaults, with transcript capture told
- * where Claude Code keeps this repository's transcripts, for sessions whose start was missed (8.15).
+ * where Claude Code keeps this repository's transcripts, for sessions whose start was missed.
  */
 export const handlersFor = (
   location: StoreLocation,
@@ -261,15 +262,15 @@ export interface WorkerOptions {
   /** The version of the program this worker runs, said in its status reply. */
   readonly version?: string;
   readonly handlers?: Partial<Record<JobKind, JobHandler>>;
-  /** Exit after this long with no jobs and no open ACP session (D19). Default 60 s. */
+  /** Exit after this long with no jobs and no open ACP session. Default 60 s. */
   readonly idleTimeout?: Duration.Input;
   /** External machine-wide grants can keep an otherwise idle worker alive. */
   readonly beforeIdleExit?: Effect.Effect<boolean>;
   /** Longest wait between scans when nothing wakes the worker. Default 1 s. */
   readonly pollInterval?: Duration.Input;
   /**
-   * ACP sessions this worker holds open; the worker never idles out while one is open (D3). No
-   * ACP session exists before M3, so the default reports none.
+   * ACP sessions this worker holds open; the worker never idles out while one is open. The
+   * default reports none.
    */
   readonly openSessions?: Effect.Effect<number>;
   /**
@@ -291,7 +292,7 @@ export interface WorkerOptions {
    */
   readonly eachTurn?: Effect.Effect<unknown, unknown, JobServices>;
   /**
-   * Whether this worker can run a job it took, decided per job (10.17): a review whose route's
+   * Whether this worker can run a job it took, decided per job: a review whose route's
    * credential this process lacks is held, not run. A held job goes back to waiting without its
    * attempt counting, is passed over for `HOLD_RECHECK` and does not keep the worker alive. A
    * handler holds a job it already took by failing with an error that carries `hold: true`. An
@@ -393,7 +394,7 @@ export interface WorkerStatusReply {
   readonly version?: string;
   readonly startedAt: string;
   readonly socket: string;
-  /** Each slot's running job, or null when the slot is free (10.31). */
+  /** Each slot's running job, or null when the slot is free. */
   readonly slots: Readonly<Record<JobSlot, SlotJob | null>>;
   readonly lastProgressAt: string;
   readonly lastProgress: string;
@@ -455,7 +456,7 @@ const jsonSafe = (value: unknown): unknown => {
 };
 
 /**
- * The structured cause of a failed attempt, kept on the job (8.12). An error carrying
+ * The structured cause of a failed attempt, kept on the job. An error carrying
  * `retryable: false` ends the job at once; one carrying a positive `pauseMs` pauses it that long
  * without counting the attempt.
  */
@@ -586,7 +587,7 @@ export const withStartup = <E, R>(
       ).pipe(Scope.provide(scope));
       // Two separate commands starting a worker in the same instant can still make one print:
       // The CLI prints "neuve: The background worker didn't finish starting.\nRun the command again."
-      // A rerun works; tracked in NEU-152.
+      // A rerun works.
       if (lock === undefined) {
         // Every build takes this lock; say so when the holder is an older build's worker.
         const legacy = paths.legacy;
@@ -643,7 +644,7 @@ export const withStartup = <E, R>(
   );
 
 /**
- * The singleton worker for one repository (8.2, D17, D19).
+ * The singleton worker for one repository.
  *
  * Claim the separate lifetime database's write lock first. Under the Records write transaction,
  * refuse a live old listener, then bind the socket and record worker_state before committing.
@@ -651,7 +652,7 @@ export const withStartup = <E, R>(
  * absent path displaces a current worker, even when stopped. Nothing expires or probes a PID.
  *
  * Then: recover jobs a dead worker left active, run `afterRecovery`, and loop over spool ingestion
- * and the queue. The loop fills two slots (10.31): the interactive slot runs review runs and the
+ * and the queue. The loop fills two slots: the interactive slot runs review runs and the
  * capture slot one scan and background slot everything else, one job each at a time, so a review never waits behind a burst
  * of background work. Each free slot takes its most urgent waiting job (`JobQueue.take`); only this
  * loop takes jobs and decides idleness, so the idle exit never races a slot. While a review runs,
@@ -1055,7 +1056,7 @@ export const run = (options: WorkerOptions) =>
       }).pipe(Effect.uninterruptible),
     );
 
-    /** Jobs this worker holds (10.17), by sequence, with when to ask about each again. */
+    /** Jobs this worker holds, by sequence, with when to ask about each again. */
     const heldJobs = new Map<number, number>();
     const heldSeqs = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -1064,7 +1065,7 @@ export const run = (options: WorkerOptions) =>
       return [...heldJobs.keys()];
     });
     /**
-     * Newer kinds in the cycle of a job that reads its whole cycle (12.24). Such a job is held, once
+     * Newer kinds in the cycle of a job that reads its whole cycle. Such a job is held, once
      * logged, so a newer build's worker runs it with every event. A check that cannot be made holds
      * the job too: it never runs on a cycle this worker could not read.
      */
@@ -1229,7 +1230,7 @@ export const run = (options: WorkerOptions) =>
         }
         if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
         // A handler that says the job must wait (an error carrying `hold: true`, such as a credential
-        // lost mid-run, 10.17) has it held instead of spending its attempts. The handler's own check
+        // lost mid-run) has it held instead of spending its attempts. The handler's own check
         // decides; admission is not asked again, so the two can never disagree.
         if (isHold(Cause.findErrorOption(exit.cause))) {
           yield* hold(job);

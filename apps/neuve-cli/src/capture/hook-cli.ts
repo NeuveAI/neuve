@@ -31,7 +31,7 @@ const includes = <T extends string>(
   value: string,
 ): value is T => (list as ReadonlyArray<string>).includes(value);
 
-/** Spools each event in order, then wakes or starts the worker (D19). Never opens SQLite (D18). */
+/** Spools each event in order, then wakes or starts the worker. Never opens SQLite. */
 const spoolAll = (
   repository: string,
   location: StoreLocation,

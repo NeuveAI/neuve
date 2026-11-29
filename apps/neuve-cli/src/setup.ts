@@ -956,8 +956,8 @@ const trackedPath = async (repository: string, path: string) => {
 };
 
 /**
- * Removes what an earlier setup wrote in the working tree (`<repository>/neuve/`), now that the
- * store holds the record, only when the whole folder is provably Neuve's: it is a real folder
+ * Removes the working-tree folder (`<repository>/neuve/`) of the earlier setup layout, whose
+ * record the store holds, only when the whole folder is provably Neuve's: it is a real folder
  * holding nothing but `config.json`, `initial-index.json` and `bin/` with its two links;
  * `config.json` is Neuve's own record naming that folder's links and this repository; the links
  * are links; `initial-index.json` is the observation setup wrote; and Git tracks nothing in the

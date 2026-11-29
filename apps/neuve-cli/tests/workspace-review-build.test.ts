@@ -106,7 +106,7 @@ test("a real Vite failure leaves neither a publication nor an attempt, and chang
       'throw new Error("another failure"); export default {};',
     );
     expect(await reviewSourceKey(directory)).not.toBe(firstKey);
-    // A removed asset must differ even when its bytes matched the old deletion marker.
+    // A removed asset must change the key even when its bytes are the word a deletion hashes as.
     const asset = join(webRoot, "asset.txt");
     await writeFile(asset, "deleted");
     const staged = Bun.spawnSync(["git", "-C", directory, "add", asset]);

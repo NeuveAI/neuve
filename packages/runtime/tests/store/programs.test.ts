@@ -89,7 +89,7 @@ test("a stored account under a name that became built-in is left as stored", asy
 
 // Reason: one text for an account whose program cannot run, used by the CLI, the accounts list and
 // a chat: the runtime's fix when it wrote one, else the program and the reason, worded and
-// punctuated as the accounts list always wrote it, so Claude Code's states read exactly as before.
+// punctuated as the accounts list writes it.
 test("an unavailable program reads as the runtime's fix, else its name and the reason", () => {
   expect(
     unavailableText({
@@ -106,7 +106,7 @@ test("an unavailable program reads as the runtime's fix, else its name and the r
       program: "Claude Code",
     }),
   ).toBe("Claude Code isn't installed");
-  // A state stored before programs were named, or built where none is known, reads as before.
+  // A state stored without a program name, or built where none is known, names Claude Code.
   expect(
     unavailableText({ state: "runtime-unavailable", reason: "not-registered" }),
   ).toBe("Claude Code isn't set up for Neuve");

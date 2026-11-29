@@ -316,10 +316,9 @@ export const RuntimeEvent = z.discriminatedUnion("type", [
     maxOutputTokens: z.number().int().positive().optional(),
     usage: CallUsage,
     /**
-     * Neuve prices usage from the route's frozen price table, per
-     * [decision 10.32](../../../process/decisions.md#area-10-harness-m3-18-october-2026).
-     * The runtime fills this from the route price it is given, or null when it has none.
-     * Null for subscriptions or unknown prices, never a runtime estimate.
+     * Neuve prices usage from the route's frozen price table. The runtime fills this from the route
+     * price it is given, or null when it has none. Null for subscriptions or unknown prices, never a
+     * runtime estimate.
      */
     costUsd: z.number().nonnegative().nullable(),
   }),

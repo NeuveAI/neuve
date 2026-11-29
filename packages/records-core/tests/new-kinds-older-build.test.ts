@@ -1,4 +1,4 @@
-// Why (8.19, 12.24): an older build shares the store with this one. Over a cycle reviewed in the
+// Why: an older build shares the store with this one. Over a cycle reviewed in the
 // new shape it must skip every new kind in its log and queue readers, pass fsck, leave rebuild to
 // the newer build, show no standing packet for the cycle (the older packet the chain superseded
 // stays superseded), and refuse a person's disposition on a new unit cleanly as an unknown unit.
@@ -219,7 +219,7 @@ test("an older build skips the new kinds, passes fsck, leaves rebuild, shows no 
   expect(read.newerKind).toEqual(Option.some("unit.recorded@93"));
   expect(read.sequence).toBeGreaterThan(0);
   expect(read.checks.filter((check) => check.status === "fail")).toEqual([]);
-  // Round 2: no projection row of a new kind reads to it as a state copy (a version 2 packet
+  // No projection row of a new kind reads to it as a state copy (a version 2 packet
   // projects only its supersession).
   expect(read.stats.stateCopies).toEqual([]);
   expect(

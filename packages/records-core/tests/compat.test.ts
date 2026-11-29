@@ -1,4 +1,4 @@
-// Why: a build behind its store must keep working in compatibility mode (12.24): every reader of
+// Why: a build behind its store must keep working in compatibility mode: every reader of
 // the whole log or queue meets a newer build's event and job kinds, and must skip them instead of
 // failing, while still finding its own. And a store this build migrates or creates must pass the
 // gate of main's unchanged build (b192becf), whose rule is copied here, because main keeps writing

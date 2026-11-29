@@ -1,7 +1,6 @@
-// Why: the feedback target lists name the new unit and comment versions, and two files this lane
-// does not edit read them (the person's command and the append rule). Feedback on a
-// `unit.recorded@3` and on a `comment.recorded@3` must be accepted through both, with the
-// target's own attribution.
+// Why: the feedback target lists name the new unit and comment versions, and two other files read
+// them (the person's command and the append rule). Feedback on a `unit.recorded@3` and on a
+// `comment.recorded@3` must be accepted through both, with the target's own attribution.
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { HumanCommands, Log } from "../src/index.ts";

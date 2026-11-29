@@ -1,4 +1,4 @@
-// Why: the version gate decides whether a build may use a store at all (D2, 12.24). A store whose
+// Why: the version gate decides whether a build may use a store at all. A store whose
 // minimum writer is above this build must refuse it and stay untouched. Any other store must open:
 // an older one is migrated on open, after a backup copy taken under the write lock, by exactly one
 // of several processes opening it together; a newer one is used in compatibility mode. Migrating
@@ -235,7 +235,7 @@ test("a store closed with no WAL still takes its copy before migrating", async (
 test("a store an earlier build raised for an additive change is brought back to the declared versions", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));
-  // As the transition build before 12.24 left it: writer 15 and projector 10 shared.
+  // As a build from before compatibility mode left it: writer 15 and projector 10 shared.
   await runExisting(
     location,
     Effect.gen(function* () {
@@ -373,7 +373,7 @@ test("a store whose initialization was cut short is completed on open", async ()
     ),
   ).toEqual([{ n: 1 }]);
   expect(backupsOf(location)[0]).toMatch(/-incomplete\.sqlite$/);
-  // Decision 12.24 completed it on open: a migrate after that finds nothing to do.
+  // Opening completed it: a migrate after that finds nothing to do.
   expect(await runExisting(location, Store.migrate)).toEqual({
     applied: [],
     rebuilt: false,
@@ -433,8 +433,8 @@ test("new stores use incremental vacuum and reopening preserves the mode without
   }
 }, 15000);
 
-// A newer schema that still admits this build is a newer build's upgrade (8.19): migrate changes
-// nothing. Decision 12.24 also admits a newer projector and marks this build's writes.
+// A newer schema that still admits this build is a newer build's upgrade: migrate changes
+// nothing. Compatibility mode also admits a newer projector and marks this build's writes.
 test("a newer schema leaves this build's migrate a no-op; a newer projector stays compatible and marks writes", async () => {
   const location = freshLocation();
   await runOn(location, Log.append([commitEvent("1".repeat(40))]));

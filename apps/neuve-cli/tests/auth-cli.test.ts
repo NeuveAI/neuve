@@ -1,5 +1,5 @@
-// Why: 10.85 says the OpenAI token is never printed, and `neuve auth status` shows the account and
-// expiry only. The command's output is where a token would leak to a terminal, a pasted transcript
+// Why: the OpenAI token is never printed, and `neuve auth status` shows the account and expiry
+// only. The command's output is where a token would leak to a terminal, a pasted transcript
 // or an agent's context, and no type check covers what it prints. This writes a sign-in into a
 // scratch XDG_CONFIG_HOME (never the owner's) and reads the command's real output.
 import { afterAll, expect, test } from "bun:test";
@@ -63,7 +63,7 @@ test("auth refuses providers it has no sign-in for", () => {
   expect(out).toContain("Use openai for sign-in.");
 }, 60_000);
 
-// Why: 10.129's cloud machines hold no sign-in; one refresher runs `neuve auth lease openai` and
+// Why: cloud machines hold no sign-in; one refresher runs `neuve auth lease openai` and
 // hands each machine an access token through a pipe. This checks the lease carries the access token
 // and nothing else of the sign-in, and that a machine's token command can be that very command.
 test("auth lease prints only the access token and its expiry, and serves a token command", async () => {

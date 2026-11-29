@@ -1,5 +1,5 @@
-// Why (NEU-148): `neuve review show` reads two inputs it did not before. An older build's run keeps
-// each hunk's leads inside its manifest (an input from older builds); a newer run keeps them in
+// Why: `neuve review show` reads a hunk's leads from two places. An older build's run keeps
+// each hunk's leads inside its manifest; a newer run keeps them in
 // their own computation, which may be absent because the run still searches them or because the
 // search failed for good (an error path). Each must print what is true. Scratch repository and
 // HOME, no model credentials, so no worker starts; the stored computations are written directly.

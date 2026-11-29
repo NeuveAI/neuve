@@ -36,7 +36,7 @@ import {
   migrations,
 } from "./schema.ts";
 
-/** Storage and version-gate failures (D2, 12.24) that any operation on the store can meet. */
+/** Storage and version-gate failures that any operation on the store can meet. */
 export type StoreError =
   | SqlError
   | BackupFailed
@@ -193,8 +193,9 @@ type StoreState =
       readonly _tag: "Ready";
       readonly versions: StoreVersions;
       /**
-       * The projector whose output the projections hold (`projections_version`, 12.24). Builds from
-       * before 12.24 never write it; a store without it holds the shared `projector_version`'s.
+       * The projector whose output the projections hold (`projections_version`). Builds from before
+       * compatibility mode never write it; a store without it holds the shared
+       * `projector_version`'s.
        */
       readonly projections: number;
       readonly projectionsDeferredAt?: number;
@@ -257,7 +258,7 @@ const pair = (versions: StoreVersions) => ({
 });
 
 /**
- * Whether a newer build left the store past this one (12.24): a newer schema, a newer baseline
+ * Whether a newer build left the store past this one: a newer schema, a newer baseline
  * projector, or projections a newer projector built. This build then runs in compatibility mode: it
  * reads what it understands, writes the kinds it knows, and skips the rest.
  */
@@ -267,7 +268,7 @@ const isAhead = (state: Ready) =>
   state.projections > PROJECTOR_VERSION;
 
 /**
- * Whether opening the store with this build migrates it (12.24): its schema is older, its
+ * Whether opening the store with this build migrates it: its schema is older, its
  * projections are older than this build's projector, or its shared versions are not the ones this
  * build's declarations give. The last repairs a store an earlier build raised for an additive change,
  * and touches only what this build fully knows: a store whose schema or baseline is past this build's
@@ -287,7 +288,7 @@ const needsUpgrade = (state: Ready) => {
 };
 
 /**
- * The version gate (D2, 12.24) that every read and write runs. Only a store whose minimum writer is
+ * The version gate that every read and write runs. Only a store whose minimum writer is
  * above this build refuses it: that floor rises only with a migration that declares older writers
  * would corrupt the store. A store a newer build left ahead is used in compatibility mode. A store
  * whose schema is older than this build fails until it is migrated, which opening it with
@@ -332,7 +333,7 @@ export const assertCompatible = Effect.gen(function* () {
 /**
  * In an append transaction: when the store's baseline projector is past this build's, the rows this
  * build projects for its events are not the newer build's, so the projections are marked as this
- * build's for the newer build to rebuild when it next opens the store (12.24). Otherwise this build's
+ * build's for the newer build to rebuild when it next opens the store. Otherwise this build's
  * rows are the newer build's too, and nothing is marked.
  */
 export const markProjections = Effect.gen(function* () {
@@ -478,7 +479,7 @@ const sayOnce = (key: string, line: string) =>
   Effect.suspend(() => sharedSayOnce(key, line, say) ?? Effect.void);
 
 /**
- * The migrate (12.24), in one write transaction: a crash leaves the store as it was. Under the write
+ * The migrate, in one write transaction: a crash leaves the store as it was. Under the write
  * lock (`BEGIN IMMEDIATE`) it reads the store's state, so of several processes opening an old store
  * together one migrates and the others find nothing left to do; waiting for the lock is bounded, and
  * a long migration in another process is waited out by retrying. It refuses a store whose minimum
@@ -599,7 +600,7 @@ const prepare = (create: boolean) =>
   });
 
 /**
- * Prepares a store for writing (12.24): a database Records has never initialized is created at this
+ * Prepares a store for writing: a database Records has never initialized is created at this
  * build's versions; an older one is migrated after a backup copy; a newer one is used in
  * compatibility mode. Only a store whose minimum writer is above this build refuses it.
  */
