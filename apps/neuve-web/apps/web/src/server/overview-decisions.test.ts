@@ -135,12 +135,15 @@ const laned = (
     }
   ),
   envelope(
-    "assessment.recorded@1",
+    "assessment.recorded@3",
     { cycleId: at.cycleId, unitIds: [unitId] },
     {
       lane,
-      complexity: "high",
-      easeOfValidation: "hard",
+      quadrant: "high-hard",
+      complexity: { level: "high", factors: [] },
+      easeOfValidation: { level: "hard", requirements: [] },
+      movement: [],
+      gaps: [],
       rationale: "Needs a person",
     }
   ),

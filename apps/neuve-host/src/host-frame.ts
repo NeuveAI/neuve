@@ -28,7 +28,6 @@ const HostFrameSchema = z.union([
 	}) }),
 	z.object({ accounts: z.array(AccountStatus) }),
 	FrameSchema,
-	z.object({ hello: z.object({ user: z.string(), host: z.string(), github: z.string().optional(), team: z.string().optional(), directory: z.string().optional() }) }),
 	z.object({ people: z.record(z.string(), z.string()) }),
 	z.object({ presence: z.record(z.string(), z.array(z.object({ login: z.string(), host: z.string(), channels: z.array(z.string()), away: z.boolean() }))) }),
 	z.object({ settings: z.literal(true) }),

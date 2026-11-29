@@ -50,8 +50,7 @@ export type StateReason =
     }
   | {
       readonly state: "thin";
-      readonly why:
-        "one-kind" | "kind-not-recorded" | "no-test-run" | "assessed";
+      readonly why: "one-kind" | "kind-not-recorded" | "no-test-run";
       readonly kinds: ReadonlyArray<ProofKind>;
       /** Applicable kinds no record holds. */
       readonly absent: ReadonlyArray<ProofKind>;
@@ -69,22 +68,17 @@ export interface StateInput {
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
   }>;
-  /**
-   * The applicable kinds the agent named and whether the records agree; undefined for an
-   * assessment recorded before checkpoints, whose coverage then stands in for them.
-   */
-  readonly applicable:
-    | {
-        readonly kinds: ReadonlyArray<ProofKind>;
-        readonly agree: boolean;
-        /**
-         * Whether a test can check the behaviour; when it can't, `untested` is the agent's
-         * reason, when it is known.
-         */
-        readonly testable: boolean;
-        readonly untested?: string | undefined;
-      }
-    | { readonly assessedSolid: boolean };
+  /** The applicable kinds the agent named and whether the records agree. */
+  readonly applicable: {
+    readonly kinds: ReadonlyArray<ProofKind>;
+    readonly agree: boolean;
+    /**
+     * Whether a test can check the behaviour; when it can't, `untested` is the agent's
+     * reason, when it is known.
+     */
+    readonly testable: boolean;
+    readonly untested?: string | undefined;
+  };
   /** The pinned external sources it rests on. */
   readonly sources: ReadonlyArray<SourceStatus>;
   /** Whether the requirement names any record, held or not; true when not given. */
@@ -97,8 +91,7 @@ export interface StateInput {
  * on changed or could not be checked (a refresh comes before any judgement of what the records say);
  * Conflicting when the records disagree; Proven when two or more kinds rest on it, every applicable
  * kind is recorded and, wherever a test can check the behaviour, a current test run is among them;
- * Thin otherwise. Missing, Out of date and Conflicting are unmet. An assessment recorded before
- * checkpoints (no kinds, agreement or testability) has its assessed coverage stand in for them.
+ * Thin otherwise. Missing, Out of date and Conflicting are unmet.
  */
 export const proofState = (input: StateInput): StateReason => {
   if (input.records.length === 0)
@@ -114,10 +107,6 @@ export const proofState = (input: StateInput): StateReason => {
       sources: staleSources,
     };
   const kinds = [...new Set(input.records.map((record) => record.kind))];
-  if (!("kinds" in input.applicable))
-    return input.applicable.assessedSolid
-      ? { state: "proven", kinds }
-      : { state: "thin", why: "assessed", kinds, absent: [] };
   if (!input.applicable.agree) return { state: "conflicting", kinds };
   const absent = input.applicable.kinds.filter((kind) => !kinds.includes(kind));
   const tested = !input.applicable.testable || kinds.includes("test-run");
@@ -213,8 +202,6 @@ export const stateNote = (reason: StateReason) => {
           return `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${reason.absent.length === 0 ? "" : `; not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}`}.`;
         case "kind-not-recorded":
           return `Not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}.`;
-        case "assessed":
-          return "Its proof doesn't cover every applicable kind in agreement.";
       }
   }
 };
@@ -252,8 +239,8 @@ export interface Checkpoint {
   readonly proof: CheckpointState;
   /** What the state rests on, in plain words. */
   readonly note: string;
-  /** The applicable kinds the agent named; undefined for an assessment recorded before checkpoints. */
-  readonly kinds: ReadonlyArray<ProofKind> | undefined;
+  /** The applicable kinds the agent named. */
+  readonly kinds: ReadonlyArray<ProofKind>;
   /** Every record it names, whether Records holds it, and its currency for the unit at this read. */
   readonly records: ReadonlyArray<{
     readonly eventId: string;
@@ -263,10 +250,9 @@ export interface Checkpoint {
   }>;
   /**
    * The owned lines that meet it. Empty when it reaches no owned line: it is anchored to
-   * its unit as a whole and shows in the briefing only. Null when its assessment was recorded
-   * before anchors were.
+   * its unit as a whole and shows in the briefing only.
    */
-  readonly anchors: ReadonlyArray<AnchorLines> | null;
+  readonly anchors: ReadonlyArray<AnchorLines>;
   /** The pinned external sources it rests on, with their status. */
   readonly sources: ReadonlyArray<PinView>;
   readonly cites: ReadonlyArray<Citation>;
@@ -302,8 +288,8 @@ interface RequirementInput {
   readonly proof: ReadonlyArray<string>;
   readonly sources: ReadonlyArray<string>;
   readonly applicable: StateInput["applicable"];
-  readonly kinds: ReadonlyArray<ProofKind> | undefined;
-  readonly anchors: ReadonlyArray<AnchorLines> | null;
+  readonly kinds: ReadonlyArray<ProofKind>;
+  readonly anchors: ReadonlyArray<AnchorLines>;
 }
 
 type Checker =
@@ -413,8 +399,7 @@ const checkpointsOf = (
  * desk can show which record is out of date.
  */
 export const unitCheckpoints = (options: {
-  readonly assessment:
-    Of<"assessment.recorded@2"> | Of<"assessment.recorded@3"> | undefined;
+  readonly assessment: Of<"assessment.recorded@3"> | undefined;
   readonly recorded: Of<"unit.recorded@2"> | undefined;
   readonly pins: ReadonlyArray<PinView>;
   /**
@@ -426,30 +411,21 @@ export const unitCheckpoints = (options: {
 }) =>
   Effect.gen(function* () {
     const requirements =
-      (options.assessment?.payload.easeOfValidation.requirements as
-        | ReadonlyArray<
-            Of<"assessment.recorded@3">["payload"]["easeOfValidation"]["requirements"][number]
-          >
-        | undefined) ?? [];
+      options.assessment?.payload.easeOfValidation.requirements ?? [];
     const { checkpoints, proofCurrency } = yield* checkpointsOf(
-      requirements.map((r, index): RequirementInput => {
-        const v3 = r.kinds !== undefined;
-        return {
-          requirement: r.requirement,
-          proof: r.proof,
-          sources: r.sources ?? [],
-          applicable: v3
-            ? {
-                kinds: r.kinds,
-                agree: r.agree,
-                testable: r.testable,
-                untested: options.untested?.[index],
-              }
-            : { assessedSolid: r.coverage === "solid" },
-          kinds: v3 ? r.kinds : undefined,
-          anchors: v3 ? anchorsOf(r.anchors, options.recorded) : null,
-        };
-      }),
+      requirements.map((r, index): RequirementInput => ({
+        requirement: r.requirement,
+        proof: r.proof,
+        sources: r.sources,
+        applicable: {
+          kinds: r.kinds,
+          agree: r.agree,
+          testable: r.testable,
+          untested: options.untested?.[index],
+        },
+        kinds: r.kinds,
+        anchors: anchorsOf(r.anchors, options.recorded),
+      })),
       ownedPathsOf(options.recorded),
       options.pins,
       options.check,

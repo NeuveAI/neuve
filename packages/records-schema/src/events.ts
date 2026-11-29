@@ -21,17 +21,6 @@ import {
 } from "./envelope.ts";
 
 const title = z.string().min(1).max(512);
-const LineRange = z
-  .strictObject({
-    path: z.string().min(1).max(4_096),
-    startLine: z.int().min(1),
-    endLine: z.int().min(1),
-  })
-  .refine(
-    (range) => range.endLine >= range.startLine,
-    "endLine precedes startLine",
-  );
-
 /** Review lanes from the complexity × ease-of-validation matrix (vocabulary: Review lane). */
 export const Lane = z.enum([
   "static-automation",
@@ -205,17 +194,6 @@ export const VentText = z
   )
   .regex(/\S/, "A vent needs some text")
   .meta({ maxLength: VENT_TEXT_MAX });
-
-/**
- * A vent with its text inline in the event. Stored events of this kind still decode, but producers
- * cannot append it (see `Log.append`), because inline text could never expire with the other raw
- * captures.
- */
-export const VentRecordedInline = event(
-  "vent.recorded@1",
-  z.strictObject({ text: VentText }),
-  Attribution.extend({ sessionId: SessionId }),
-).extend({ causation: z.never().optional() });
 
 /** The harness's per-review-cycle session ID that ties a vent to the right agent session. */
 export const ReconciliationId = z.string().min(1).max(256);
@@ -402,18 +380,6 @@ export const ReviewRequested = event(
   Attribution.extend({ cycleId: Ulid, range: Range }),
 );
 
-/** A likely review or a sampled judgement, queued without publishing a review. */
-export const JudgementPreparationRequested = event(
-  "judgement.preparation.requested@1",
-  ReviewRequested.shape.payload.extend({
-    branch: z.string().min(1),
-    reviewed: z.boolean(),
-    trigger: z.enum(["head", "fetch", "pull-request", "shadow"]),
-    quietUntil: z.iso.datetime(),
-  }),
-  Attribution.extend({ cycleId: Ulid, range: Range }),
-);
-
 /** Counts are attributed to a run without changing older run.completed@1 payloads. */
 export const JudgementCounted = event(
   "judgement.counted@1",
@@ -426,65 +392,12 @@ export const JudgementCounted = event(
   }),
   Attribution.extend({ cycleId: Ulid, range: Range, runId: z.string() }),
 );
-export const JudgementShadowChecked = event(
-  "judgement.shadow-checked@1",
-  z.strictObject({
-    judgement: Sha256,
-    agreement: z.boolean(),
-    sourceReview: z.string(),
-  }),
-  Attribution.extend({ cycleId: Ulid, runId: z.string() }),
-);
 
 /** A current review batch: work reviewed together with a single focus. */
 export const BatchRecorded = event(
   "batch.recorded@1",
   z.strictObject({ title, focus: z.string().min(1).max(2_000) }),
   Attribution.extend({ cycleId: Ulid, batchId: Ulid }),
-);
-
-/** A review unit and the changed ranges it owns. */
-export const UnitRecorded = event(
-  "unit.recorded@1",
-  z.strictObject({ title, ownedRanges: z.array(LineRange).min(1).max(1_024) }),
-  Attribution.extend({ cycleId: Ulid, batchId: Ulid, unitIds: singleUnit }),
-);
-
-/** A contextual marker attributed to one or more units; the retrieved content is a referenced computation. */
-export const ContextReferenced = event(
-  "context.referenced@1",
-  z.strictObject({
-    markerKind: MarkerKind,
-    source: z.strictObject({
-      kind: z.string().min(1).max(64),
-      locator: z.string().min(1).max(4_096),
-    }),
-    summary: z.string().min(1).max(2_000),
-  }),
-  Attribution.extend({ cycleId: Ulid, unitIds: UnitIds }),
-);
-
-/** The harness's lane assessment of one unit. */
-export const AssessmentRecorded = event(
-  "assessment.recorded@1",
-  z.strictObject({
-    lane: Lane,
-    complexity: z.enum(["low", "high"]),
-    easeOfValidation: z.enum(["easy", "hard"]),
-    rationale: z.string().min(1).max(4_000),
-  }),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
-);
-
-/** An approval or request for changes on one unit's owned work, bound to the exact reviewed source. */
-export const DispositionRecorded = event(
-  "disposition.recorded@1",
-  z.strictObject({
-    verdict: Verdict,
-    reviewedHeadOid: GitOid,
-    note: z.string().min(1).max(4_000).optional(),
-  }),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
 );
 
 /**
@@ -497,18 +410,8 @@ export const DispositionRetracted = event(
   Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
 ).extend({ causation: Causation.extend({ supersedes: Ulid }) });
 
-/** A review comment, optionally anchored to lines; informational unless a disposition references it. */
-export const CommentRecorded = event(
-  "comment.recorded@1",
-  z.strictObject({
-    body: z.string().min(1).max(20_000),
-    anchor: LineRange.optional(),
-  }),
-  Attribution.extend({ cycleId: Ulid, unitIds: UnitIds }),
-);
-
-// Each new event version sits beside the one it extends, which stays in the union so stored
-// events still decode. Content larger than a field's cap goes by reference: digests, delivery
+// Each new event version sits beside the released one it extends, which stays in the union so
+// stored events still decode. Content larger than a field's cap goes by reference: digests, delivery
 // stops, ledgers and retrieved content are computations.
 
 /** A side of a diff: the base revision's lines (`old`) or the head revision's (`new`). */
@@ -778,7 +681,7 @@ export const Quadrant = z.enum([
   "high-hard",
 ]);
 
-/** The assessment's fields every version from 2 shares, around its validation requirements. */
+/** The lane assessment's fields around its validation requirements. */
 const assessmentFields = <R extends z.ZodType>(requirement: R) => ({
   lane: Lane,
   quadrant: Quadrant,
@@ -829,25 +732,6 @@ const quadrantMatches = (p: {
 const QUADRANT_MESSAGE = "quadrant does not match the axis levels";
 
 /**
- * The lane assessment with its axes, cited factors, movement signals, gaps and quadrant. Two levels
- * per axis, no scores. Gaps are per axis; telemetry counts a gap on ease of validation beside high
- * complexity.
- *
- * Its bounds keep every assessment within the 64 KB payload cap, so it never needs a reference.
- * Text takes at most 3 bytes a character (`boundedText`) and a citation at most 225 bytes, so at
- * every bound: 8 factors of 2,356 bytes, 8 requirements of 2,547, 6 movement signals of 2,362, 6 gaps
- * of 1,015, the lean at 938 and the rationale at 3,002 come to 63,640 bytes with their keys, under
- * 65,536 (the records-core test `review-events` builds that payload and measures it).
- */
-export const AssessmentRecordedV2 = event(
-  "assessment.recorded@2",
-  z
-    .strictObject(assessmentFields(ValidationRequirement))
-    .refine(quadrantMatches, QUADRANT_MESSAGE),
-  Attribution.extend({ cycleId: Ulid, unitIds: singleUnit }),
-);
-
-/**
  * A checkpoint's proof state (vocabulary: Checkpoint), set by code from the
  * proof records it rests on and their currency for its unit, never by an agent, in this order:
  * `missing`, no record it names is in Records; `out-of-date`, a record it rests on is not current
@@ -868,7 +752,7 @@ const distinct = <T>(values: ReadonlyArray<T>) =>
   new Set(values).size === values.length;
 
 /**
- * A validation requirement as a checkpoint: version 2's requirement with what
+ * A validation requirement as a checkpoint: the requirement with what
  * code needs to set its proof state at any later read (the applicable kinds the agent named and
  * whether the records agree), its anchors and the external sources it rests on. `anchors` are
  * indices into its unit's `unit.recorded@2` owned ranges: the owned line ranges that meet it,
@@ -901,11 +785,15 @@ const ValidationRequirementV3 = ValidationRequirement.extend({
 });
 
 /**
- * Version 3 of the assessment: every requirement carries its checkpoint's anchors,
- * applicable kinds, agreement and the external sources it rests on. The proof state itself is not
- * stored: code sets it when it is read, from the records named, their currency for the unit at that
- * read and the pins' status. At every bound it takes 65,440 bytes of the 64 KB
- * payload cap, which the records-core test `review-events` measures.
+ * The lane assessment with its axes, cited factors, movement signals, gaps and quadrant. Two levels
+ * per axis, no scores. Gaps are per axis; telemetry counts a gap on ease of validation beside high
+ * complexity. Every requirement carries its checkpoint's anchors, applicable kinds, agreement and
+ * the external sources it rests on. The proof state itself is not stored: code sets it when it is
+ * read, from the records named, their currency for the unit at that read and the pins' status.
+ *
+ * Its bounds keep every assessment within the 64 KB payload cap, so it never needs a reference:
+ * text takes at most 3 bytes a character (`boundedText`), and at every bound it takes 65,440 bytes,
+ * which the records-core test `review-events` measures.
  */
 export const AssessmentRecordedV3 = event(
   "assessment.recorded@3",
@@ -1488,14 +1376,9 @@ export const FeedbackTarget = z.enum([
 
 /** The event kinds each feedback target names. */
 export const FEEDBACK_TARGET_KINDS = {
-  unit: ["unit.recorded@1", "unit.recorded@2", "unit.recorded@3"],
-  finding: [
-    "comment.recorded@1",
-    "comment.recorded@2",
-    "comment.carried@1",
-    "comment.recorded@3",
-  ],
-  reference: ["context.referenced@1", "context.referenced@2"],
+  unit: ["unit.recorded@2", "unit.recorded@3"],
+  finding: ["comment.recorded@2", "comment.carried@1", "comment.recorded@3"],
+  reference: ["context.referenced@2"],
   digest: ["delivery.recorded@1"],
 } as const satisfies Record<
   z.infer<typeof FeedbackTarget>,
@@ -1587,34 +1470,16 @@ const answersSomething = (a: Record<string, unknown>) =>
   );
 const ANSWERS_SOMETHING = "feedback answers at least one scale or gives a note";
 
-/**
- * One answer on the sheet's scales: on a unit, complexity, ease of validation, lane and
- * verdict; on a finding, valid, invalid or unsure; on a reference, a grade with an optional second
- * grade when the person places it between two; on a digest, the four rubric answers. A
- * person may answer some scales and leave others, or give a note alone, but never nothing.
- */
-export const FeedbackAnswer = z
-  .discriminatedUnion("on", [
-    unitAnswer,
-    findingAnswer,
-    z
-      .strictObject({
-        on: z.literal("reference"),
-        ...feedbackFields,
-        ...referenceGradeFields,
-      })
-      .refine(inBetween, IN_BETWEEN),
-    digestAnswer,
-  ])
-  .refine(answersSomething, ANSWERS_SOMETHING);
-
 /** A note's length, as the reference rubric asks it. */
 export const NoteLength = z.enum(["too-short", "right", "too-long"]);
 
 /**
- * Version 2 of the answer: a reference's answer keeps its one grade and gains five optional
- * rubric answers on its note, and the harness's grade the person saw. Each rubric answer is left
- * out when the person did not give it, so an unanswered row reads blank, never yes:
+ * One answer on the sheet's scales: on a unit, complexity, ease of validation, lane and
+ * verdict; on a finding, valid, invalid or unsure; on a reference, a grade with an optional second
+ * grade when the person places it between two, and five optional rubric answers on its note; on a
+ * digest, the four rubric answers. A person may answer some scales and leave others, or give a note
+ * alone, but never nothing. Each rubric answer is left out when the person did not give it, so an
+ * unanswered row reads blank, never yes:
  *
  * - `saysWhy`: the note says why the reference is here;
  * - `tiedToLines`: it says what the reference means for these lines;
@@ -1624,8 +1489,7 @@ export const NoteLength = z.enum(["too-short", "right", "too-long"]);
  * - `length`: too short, right or too long.
  *
  * `harnessGrade` is the harness's grade on the reference as the card showed it, so it is given only
- * when the harness's call was visible; it is what the person saw, not an answer. Every other target's
- * answer is as in version 1, which older answers keep: they read with the rubric blank.
+ * when the harness's call was visible; it is what the person saw, not an answer.
  */
 export const FeedbackAnswerV2 = z
   .discriminatedUnion("on", [
@@ -1662,22 +1526,6 @@ export const FeedbackAnswerV2 = z
  * nothing, the final one the newest that nothing supersedes. The append transaction checks the
  * target, the attribution and that only a registered human records feedback and corrects only
  * their own.
- */
-export const FeedbackRecorded = event(
-  "feedback.recorded@1",
-  FeedbackAnswer,
-  Attribution.extend({
-    cycleId: Ulid,
-    batchId: Ulid.optional(),
-    unitIds: UnitIds.optional(),
-  }),
-).extend({ refs: z.never().optional() });
-
-/**
- * Version 2 of a person's feedback: the same event with the version 2 answer, the
- * reference rubric and the harness's grade the person saw. Desks record version 2; version 1
- * answers stay in the log and read with the rubric blank. The append transaction checks it as it
- * checks version 1.
  */
 export const FeedbackRecordedV2 = event(
   "feedback.recorded@2",
@@ -1846,7 +1694,7 @@ export const TurnRecoveryPublished = event(
   Attribution,
 );
 
-/** Every event kind Records accepts. Old versions stay in the union and are upcast on read. */
+/** Every event kind Records accepts. A version a release wrote stays in the union, so it still decodes. */
 export const RecordEvent = z.discriminatedUnion("kind", [
   ActorRegistered,
   CaptureFiled,
@@ -1859,24 +1707,16 @@ export const RecordEvent = z.discriminatedUnion("kind", [
   CycleLocalScopeSelected,
   ReviewOriginRecorded,
   ReviewRequested,
-  JudgementPreparationRequested,
   JudgementCounted,
-  JudgementShadowChecked,
   BatchRecorded,
-  UnitRecorded,
   UnitRecordedV2,
   UnitRecordedV3,
-  ContextReferenced,
   ContextReferencedV2,
-  AssessmentRecorded,
-  AssessmentRecordedV2,
   AssessmentRecordedV3,
   AssessmentRecordedV4,
   DeliveryRecorded,
-  DispositionRecorded,
   DispositionRecordedV2,
   DispositionRetracted,
-  CommentRecorded,
   CommentRecordedV2,
   CommentRecordedV3,
   CommentCarried,
@@ -1897,10 +1737,8 @@ export const RecordEvent = z.discriminatedUnion("kind", [
   TurnStarted,
   TurnEnded,
   TurnSummarized,
-  VentRecordedInline,
   VentRecorded,
   QueryRecorded,
-  FeedbackRecorded,
   FeedbackRecordedV2,
   ReviewListCleared,
   TurnRecoveryRecorded,
@@ -1930,7 +1768,6 @@ export type UndecidedCounts = z.infer<typeof UndecidedCounts>;
 export type FindingAbout = z.infer<typeof FindingAbout>;
 export type FindingSignal = z.infer<typeof FindingSignal>;
 export type FeedbackTarget = z.infer<typeof FeedbackTarget>;
-export type FeedbackAnswer = z.infer<typeof FeedbackAnswer>;
 export type FeedbackAnswerV2 = z.infer<typeof FeedbackAnswerV2>;
 export type NoteLength = z.infer<typeof NoteLength>;
 export type CheckpointState = z.infer<typeof CheckpointState>;

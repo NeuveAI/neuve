@@ -35,6 +35,7 @@ import {
   MigrationRequired,
   StoreNewer,
   StoreNotInitialized,
+  StoreTooOld,
   WriterTooOld,
 } from "./errors.ts";
 import { JOB_POLICIES, type JobPolicy } from "./jobs.ts";
@@ -143,6 +144,7 @@ export type QueueError =
   | MigrationRequired
   | StoreNewer
   | StoreNotInitialized
+  | StoreTooOld
   | WriterTooOld;
 
 /**

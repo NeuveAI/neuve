@@ -5,6 +5,7 @@ import type {
   ReviewOrigin,
 } from "@neuve/records-schema"
 import { Checkpoints } from "@neuve/records-core"
+import { anchorWithinOwned } from "@neuve/review-rules"
 import type { PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
@@ -1454,18 +1455,10 @@ const detailOf = (
  * owned anchor gives a comment on the marker its lines.
  */
 const anchorFor = (unit: Unit, event: Reference) => {
-  const owned = ownedLines(unit)
+  const owned = unit.recorded?.payload.ownedRanges ?? []
   const detail = detailOf(unit, event.id)
   const candidates = [...(detail?.anchors ?? []), event.payload.anchor]
-  const inOwned = candidates.find((anchor) =>
-    owned.some(
-      (range) =>
-        range.path === anchor.path &&
-        range.side === anchor.side &&
-        anchor.startLine >= range.startLine &&
-        anchor.endLine <= range.endLine
-    )
-  )
+  const inOwned = candidates.find((anchor) => anchorWithinOwned(owned, anchor))
   return inOwned === undefined
     ? { anchor: event.payload.anchor, owned: false }
     : { anchor: inOwned, owned: true }
@@ -1820,7 +1813,7 @@ const commentRecord = (
   const anchor = event.payload.anchor
   if (!anchor) return undefined
   const file = sources?.files[anchor.path]
-  if (!file) return undefined
+  if (!file || file.binary) return undefined
   const side = sideOf(anchor.side)
   const contents = side === "deletions" ? file.oldContents : file.newContents
   const lines = contents
@@ -2172,7 +2165,6 @@ const deliveryOf = (
   const checkpoints = guidedCheckpoints(
     unit,
     guided?.rows ?? [],
-    found,
     targets.sources
   )
   const criteria: Array<DeliveryCriterion> = [
@@ -2914,83 +2906,8 @@ const mergedLines = (
   return merged
 }
 
-/**
- * The owned lines a requirement's citations reach: a cited
- * reference's anchor on owned lines (by its event, or by its local ID), and
- * the lines of a cited hunk that this unit owns, on the new side unless it
- * owns only removed lines there (a hunk can be split between units, so every
- * range of it counts). Overlapping lines merge, so a checkpoint marks a line
- * once. A hunk's local ID resolves only when the unit's content cites it
- * too, so a requirement may reach no line and is then anchored to its unit
- * as a whole.
- */
-const checkpointAnchors = (
-  unit: Unit,
-  cites: ReadonlyArray<Cite>,
-  found: Map<string, Resolution>
-): Array<{ path: string; range: LineRange }> => {
-  const owned = ownedLines(unit)
-  const anchors: Array<{ path: string; range: LineRange }> = []
-  const reference = (eventId: string) => {
-    const event = unit.references.find((candidate) => candidate.id === eventId)
-    if (!event) return
-    const { anchor, owned: inOwned } = anchorFor(unit, event)
-    if (inOwned)
-      anchors.push({
-        path: anchor.path,
-        range: {
-          start: anchor.startLine,
-          end: anchor.endLine,
-          side: sideOf(anchor.side),
-        },
-      })
-  }
-  const ownedOf = (
-    resolution: Extract<Resolution, { kind: "hunk" }>,
-    side: "old" | "new"
-  ) =>
-    resolution.ranges.flatMap((lines) =>
-      lines.side !== side ||
-      lines.startLine === undefined ||
-      lines.endLine === undefined
-        ? []
-        : owned.flatMap((range) => {
-            if (range.path !== resolution.path || range.side !== side) return []
-            const start = Math.max(range.startLine, lines.startLine!)
-            const end = Math.min(range.endLine, lines.endLine!)
-            return start <= end
-              ? [
-                  {
-                    path: range.path,
-                    range: { start, end, side: sideOf(side) },
-                  },
-                ]
-              : []
-          })
-    )
-  for (const cite of cites) {
-    if (cite.ref !== undefined && cite.ref.startsWith("event:")) {
-      reference(cite.ref.slice("event:".length))
-      continue
-    }
-    const resolution =
-      cite.entry === undefined ? undefined : found.get(cite.entry)
-    if (resolution?.kind === "reference") reference(resolution.eventId)
-    if (resolution?.kind !== "hunk") continue
-    const added = ownedOf(resolution, "new")
-    anchors.push(...(added.length > 0 ? added : ownedOf(resolution, "old")))
-  }
-  return mergedLines(anchors)
-}
-
 /** Records' owned lines (old or new side) as the diff's range. */
-const recordsLines = (
-  anchor: Checkpoints.Checkpoint["anchors"] extends ReadonlyArray<
-    infer A
-  > | null
-    ? A
-    : never
-) => ({
+const recordsLines = (anchor: Checkpoints.Checkpoint["anchors"][number]) => ({
   path: anchor.path,
   range: {
     start: anchor.startLine,
@@ -3005,32 +2922,19 @@ const checkpointKey = (
   checkpoint: Pick<Checkpoints.Checkpoint, "number">
 ) => `checkpoint:${unit.unitId}:${checkpoint.number}`
 
-/**
- * The lines a checkpoint is anchored to: Records', or, for an
- * assessment recorded before anchors were (`anchors` null), placed from its
- * citations. Empty when it is anchored to its unit as a whole.
- */
-const checkpointLines = (
-  unit: Unit,
-  checkpoint: Checkpoint,
-  found: Map<string, Resolution>
-) =>
-  checkpoint.anchors === null
-    ? checkpointAnchors(unit, citesOf(checkpoint), found)
-    : mergedLines(checkpoint.anchors.map(recordsLines))
+/** The lines a checkpoint is anchored to; empty when it is anchored to its unit as a whole. */
+const checkpointLines = (checkpoint: Checkpoint) =>
+  mergedLines(checkpoint.anchors.map(recordsLines))
 
 /**
  * The unit's checkpoints as Records gives them, as markers:
  * one per line a checkpoint is anchored to (so each line's pin, tint and
  * card are its own), or a single marker with no anchor for one anchored to
  * its unit as a whole. Records sets the state and its note at this read;
- * the desk never derives them. Only a checkpoint whose assessment was
- * recorded before anchors were (`anchors` null) has its lines placed here,
- * from its citations.
+ * the desk never derives them.
  */
 export const checkpointsOf = (
-  unit: Unit,
-  found: Map<string, Resolution>
+  unit: Unit
 ): Array<{
   marker: ContextualMarker
   anchor?: { path: string; range: LineRange }
@@ -3073,7 +2977,7 @@ export const checkpointsOf = (
       }
     }
     const key = checkpointKey(unit, checkpoint)
-    const anchors = checkpointLines(unit, checkpoint, found)
+    const anchors = checkpointLines(checkpoint)
     if (anchors.length === 0) return [{ marker: marker(key, undefined) }]
     return anchors.map((anchor, line) => ({
       marker: marker(line === 0 ? key : `${key}:${line + 1}`, anchor),
@@ -3171,7 +3075,6 @@ const checkpointRows = (
 export const guidedCheckpoints = (
   unit: Unit,
   rows: ReadonlyArray<GuidedRowRequirements>,
-  found: Map<string, Resolution>,
   sources: Sources | undefined
 ): {
   byRow: Map<string, Array<DeliveryCheckpoint>>
@@ -3181,7 +3084,7 @@ export const guidedCheckpoints = (
   const byRow = new Map<string, Array<DeliveryCheckpoint>>()
   const unattached: Array<DeliveryCheckpoint> = []
   for (const checkpoint of unit.checkpoints) {
-    const first = checkpointLines(unit, checkpoint, found).at(0)
+    const first = checkpointLines(checkpoint).at(0)
     const entry: DeliveryCheckpoint = {
       number: checkpoint.number,
       requirement: withoutLocalIds(checkpoint.requirement),
@@ -3255,7 +3158,7 @@ export const deskData = (
     anchorsByPath.set(anchor.path, list)
   }
   const found = resolutions(unit.citations)
-  for (const { marker, anchor } of checkpointsOf(unit, found)) {
+  for (const { marker, anchor } of checkpointsOf(unit)) {
     markers[marker.key] = marker
     if (!anchor) continue
     const list = anchorsByPath.get(anchor.path) ?? []

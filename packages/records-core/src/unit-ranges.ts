@@ -19,25 +19,10 @@ import { BlobStore } from "./blobs.ts";
 type Of<K extends RecordEvent["kind"]> = Extract<RecordEvent, { kind: K }>;
 
 /** A recorded unit of any version. */
-export type UnitEvent = Of<
-  "unit.recorded@1" | "unit.recorded@2" | "unit.recorded@3"
->;
+export type UnitEvent = Of<"unit.recorded@2" | "unit.recorded@3">;
 
 export const isUnitEvent = (event: RecordEvent): event is UnitEvent =>
-  event.kind === "unit.recorded@1" ||
-  event.kind === "unit.recorded@2" ||
-  event.kind === "unit.recorded@3";
-
-/** An owned range; a version 1 unit's ranges carry no side, and match either. */
-export type UnitRange =
-  | OwnedRange
-  | {
-      readonly kind: "lines";
-      readonly side: undefined;
-      readonly path: string;
-      readonly startLine: number;
-      readonly endLine: number;
-    };
+  event.kind === "unit.recorded@2" || event.kind === "unit.recorded@3";
 
 /** Why a version 3 unit's sections blob could not be read. */
 export type UnreadableReason =
@@ -46,7 +31,7 @@ export type UnreadableReason =
 export type UnitRanges =
   | {
       readonly _tag: "Ranges";
-      readonly ranges: ReadonlyArray<UnitRange>;
+      readonly ranges: ReadonlyArray<OwnedRange>;
       /** A version 3 unit's sections as its blob holds them, read loosely. */
       readonly sections?: UnitSectionsRead["sections"] | undefined;
       /**
@@ -91,15 +76,6 @@ const firstIssue = (
 export const unitRanges = (event: UnitEvent) =>
   Effect.gen(function* () {
     switch (event.kind) {
-      case "unit.recorded@1":
-        return {
-          _tag: "Ranges",
-          ranges: event.payload.ownedRanges.map((range) => ({
-            kind: "lines" as const,
-            side: undefined,
-            ...range,
-          })),
-        } satisfies UnitRanges as UnitRanges;
       case "unit.recorded@2":
         return {
           _tag: "Ranges",

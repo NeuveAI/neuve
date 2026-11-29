@@ -40,12 +40,10 @@ export interface AgentDispositionCount {
   readonly verdict: string;
   readonly lane: string | null;
   readonly dispositions: number;
-  /** Version 2 requests for changes that name no comment they rest on. */
+  /** Requests for changes that name no comment they rest on. */
   readonly uncited: number;
-  /** Version 2 approvals that name no proof record. */
+  /** Approvals that name no proof record. */
   readonly withoutProof: number;
-  /** Version 1 dispositions, which cannot name comments or proof, so count as neither. */
-  readonly version1: number;
 }
 
 export interface BatchCost {
@@ -471,8 +469,7 @@ export const reviewStats = (
       yield* sql<AgentDispositionCount>`SELECT d.verdict, u.lane,
         count(*) AS dispositions,
         coalesce(sum(d.verdict = 'request-changes' AND d.rests_on_count = 0), 0) AS uncited,
-        coalesce(sum(d.verdict = 'approve' AND d.proof_count = 0), 0) AS without_proof,
-        coalesce(sum(d.rests_on_count IS NULL), 0) AS version1
+        coalesce(sum(d.verdict = 'approve' AND d.proof_count = 0), 0) AS without_proof
       FROM ${sql.literal(dispositionRows)} d
       JOIN projection_actors a ON a.actor_id = d.actor_id AND a.actor_kind = 'agent'
       LEFT JOIN projection_units u ON u.unit_id = d.unit_id
@@ -608,14 +605,14 @@ const proofCounts = (cycle: string | null, units: string | null = null) =>
     const [recorders] = yield* sql<{
       recorders: number;
     }>`SELECT count(DISTINCT p.actor_id) AS recorders FROM projection_proofs p WHERE ${ofCycle}`;
-    // Read from each unit's current assessment event (versions 2 and 3), one per unit; version 4's
+    // Read from each unit's current assessment event (version 3), one per unit; version 4's
     // requirements are in its judgements, which `judgedCounts` reads.
     const coverage = yield* sql<{
       coverage: string;
       requirements: number;
     }>`SELECT json_extract(r.value, '$.coverage') AS coverage, count(*) AS requirements
       FROM projection_units u JOIN events e ON e.id = u.assessment_event_id
-        AND e.kind IN ('assessment.recorded@2', 'assessment.recorded@3'),
+        AND e.kind = 'assessment.recorded@3',
         json_each(e.envelope, '$.payload.easeOfValidation.requirements') r
       WHERE (${cycle} IS NULL OR u.cycle_id = ${cycle})
         AND (${units} IS NULL OR u.unit_id IN (SELECT value FROM json_each(${units ?? "[]"})))

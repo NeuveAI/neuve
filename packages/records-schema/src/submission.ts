@@ -61,31 +61,7 @@ export const SubmittedBranchReview = z.object({
   }),
 });
 
-const DiffSide = z.enum(["additions", "deletions"]);
-const PositiveLine = z.int().min(1);
-
-/** A review comment anchored to exact lines of one submitted hunk. */
-export const ReviewCommentAnchor = z.object({
-  filePath: z
-    .string()
-    .min(1)
-    .regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/),
-  range: z.object({
-    start: PositiveLine,
-    end: PositiveLine,
-    side: DiffSide,
-    endSide: DiffSide.optional(),
-  }),
-  hunk: z.object({ index: z.int().min(0), header: z.string() }),
-  lines: z
-    .array(
-      z.object({ side: DiffSide, lineNumber: PositiveLine, text: z.string() }),
-    )
-    .min(1),
-});
-
 export type SubmittedRange = z.infer<typeof SubmittedRange>;
 export type SubmittedHunk = z.infer<typeof SubmittedHunk>;
 export type SubmittedFile = z.infer<typeof SubmittedFile>;
 export type SubmittedBranchReview = z.infer<typeof SubmittedBranchReview>;
-export type ReviewCommentAnchor = z.infer<typeof ReviewCommentAnchor>;

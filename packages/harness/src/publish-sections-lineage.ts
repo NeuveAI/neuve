@@ -49,7 +49,7 @@ export interface ComparedSection {
     readonly endLine: number;
   } | null;
   readonly side: string | undefined;
-  readonly ranges: ReadonlyArray<UnitRanges.UnitRange>;
+  readonly ranges: ReadonlyArray<OwnedRange>;
 }
 
 /** An earlier unit: its sections when it is a version 3 unit, and its ranges always. */
@@ -62,7 +62,7 @@ export interface EarlierUnit {
   readonly head: string;
   readonly lane: Lane | null;
   readonly sections: ReadonlyArray<ComparedSection> | undefined;
-  readonly ranges: ReadonlyArray<UnitRanges.UnitRange>;
+  readonly ranges: ReadonlyArray<OwnedRange>;
 }
 
 /**
@@ -135,14 +135,8 @@ export const earlierUnits = (packetId: string) =>
         if (recording === undefined) continue;
         const assessment = newest(
           on.filter(
-            (
-              e,
-            ): e is Of<
-              | "assessment.recorded@1"
-              | "assessment.recorded@2"
-              | "assessment.recorded@3"
-              | "assessment.recorded@4"
-            > => e.kind.startsWith("assessment.recorded@"),
+            (e): e is Of<"assessment.recorded@3" | "assessment.recorded@4"> =>
+              e.kind.startsWith("assessment.recorded@"),
           ),
         );
         const ranges = yield* UnitRanges.unitRanges(recording);
@@ -225,9 +219,9 @@ export interface LineageFrom {
   readonly lane: Lane | null;
 }
 
-const overlaps = (a: UnitRanges.UnitRange, b: UnitRanges.UnitRange) =>
+const overlaps = (a: OwnedRange, b: OwnedRange) =>
   a.path === b.path &&
-  (a.side === undefined || b.side === undefined || a.side === b.side) &&
+  a.side === b.side &&
   (a.kind === "whole-nontext" ||
     b.kind === "whole-nontext" ||
     (a.startLine <= b.endLine && b.startLine <= a.endLine));

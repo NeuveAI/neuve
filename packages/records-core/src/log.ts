@@ -183,11 +183,6 @@ const appendOne = (
       return yield* new InvalidEvent({
         message: "capture scan reason is not public wording",
       });
-    // Inline vent text could never expire: stored ones still decode, new ones are refused.
-    if (event.kind === "vent.recorded@1")
-      return yield* new InvalidEvent({
-        message: `${event.id}: vent.recorded@1 keeps its text in the event, which never expires; vents now record their text as a raw capture (vent.recorded@2)`,
-      });
     if (event.kind === "vent.recorded@2") {
       const earlier = yield* earlierVent(
         event.actor,

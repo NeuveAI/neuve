@@ -129,13 +129,22 @@ export const reviewEvents = () => {
       { title: "Batch", focus: "Focus" },
     ),
     envelope(
-      "unit.recorded@1",
+      "unit.recorded@2",
       `unit:${u1}:1`,
       agent,
       { cycleId, batchId, unitIds: [u1] },
       {
         title: "Unit one",
-        ownedRanges: [{ path: "src/a.ts", startLine: 1, endLine: 9 }],
+        ownedRanges: [
+          {
+            kind: "lines",
+            side: "new",
+            path: "src/a.ts",
+            startLine: 1,
+            endLine: 9,
+          },
+        ],
+        grouping: { gapLines: 20 },
       },
     ),
     envelope(
@@ -200,13 +209,16 @@ export const reviewEvents = () => {
         grouping: { gapLines: 20 },
       },
     ),
-    envelope("assessment.recorded@1", `assessment:${u1}`, agent, on(u1), {
+    envelope("assessment.recorded@3", `assessment:${u1}`, agent, on(u1), {
       lane: "agentic",
-      complexity: "low",
-      easeOfValidation: "easy",
+      quadrant: "low-easy",
+      complexity: { level: "low", factors: [] },
+      easeOfValidation: { level: "easy", requirements: [] },
+      movement: [],
+      gaps: [],
       rationale: "Small and contained.",
     }),
-    envelope("assessment.recorded@2", `assessment:${u2}`, agent, on(u2), {
+    envelope("assessment.recorded@3", `assessment:${u2}`, agent, on(u2), {
       lane: "human-suggested",
       quadrant: "high-easy",
       complexity: {
@@ -227,6 +239,11 @@ export const reviewEvents = () => {
             cites: [],
             coverage: "missing",
             proof: [],
+            kinds: ["test-run"],
+            agree: true,
+            testable: true,
+            anchors: [],
+            sources: [],
           },
         ],
       },
@@ -240,7 +257,7 @@ export const reviewEvents = () => {
       ],
       rationale: "High complexity; the validation reading has a gap.",
     }),
-    envelope("assessment.recorded@2", `assessment:${u3}`, agent, on(u3), {
+    envelope("assessment.recorded@3", `assessment:${u3}`, agent, on(u3), {
       lane: "human-required",
       quadrant: "high-hard",
       complexity: { level: "high", factors: [] },
@@ -258,7 +275,7 @@ export const reviewEvents = () => {
       rationale: "Visible everywhere and hard to validate.",
     }),
     envelope(
-      "context.referenced@1",
+      "context.referenced@2",
       `context:${cycleId}:1`,
       agent,
       { cycleId, unitIds: [u1, u2] },
@@ -266,6 +283,10 @@ export const reviewEvents = () => {
         markerKind: "same-batch",
         source: { kind: "range", locator: "b..a" },
         summary: "Shared context",
+        anchor: { path: "src/a.ts", side: "new", startLine: 1, endLine: 1 },
+        stance: "background",
+        origin: "committed",
+        provenance: { kind: "url", url: "https://example.test/context" },
       },
     ),
     envelope(
@@ -297,7 +318,7 @@ export const reviewEvents = () => {
     ),
   ];
   const comments = {
-    plain: envelope("comment.recorded@1", `comment:${u1}`, human, on(u1), {
+    plain: envelope("comment.recorded@2", `comment:${u1}`, human, on(u1), {
       body: "Looks fine.",
     }),
     defect: envelope(
@@ -334,13 +355,15 @@ export const reviewEvents = () => {
   };
   const dispositions = {
     approval: envelope(
-      "disposition.recorded@1",
+      "disposition.recorded@2",
       `disposition:${u1}`,
       agent,
       on(u1),
       {
         verdict: "approve",
         reviewedHeadOid: headOid,
+        restsOn: [],
+        proof: [],
       },
     ),
     cited: envelope(

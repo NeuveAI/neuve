@@ -48,11 +48,9 @@ import {
   canReplaceListener,
   isLive,
   jobChanged,
-  olderBuildWorkerMessage,
   olderWorkerMessage,
   OlderWorkerHeld,
   reachWorker,
-  removeStaleLegacySocket,
   serve,
   watchRecordsDatabase,
   workerPathsFor,
@@ -322,7 +320,6 @@ export {
   olderWorkerMessage,
   hasLegacyWorkerClaim,
   requireCurrentWorkerClaim,
-  olderBuildWorkerMessage,
   type Reach,
   type WorkerPaths,
   type WorkerReach,
@@ -583,26 +580,15 @@ export const withStartup = <E, R>(
       // Two separate commands starting a worker in the same instant can still make one print:
       // The CLI prints "neuve: The background worker didn't finish starting.\nRun the command again."
       // A rerun works.
-      if (lock === undefined) {
-        // Every build takes this lock; say so when the holder is an older build's worker.
-        const legacy = paths.legacy;
-        if (
-          legacy !== undefined &&
-          isLive(yield* reachWorker(legacy, undefined, "500 millis"))
-        )
-          yield* Effect.logInfo(
-            `worker ? holds ${path} (${olderBuildWorkerMessage(legacy)}); this start exits`,
-          );
-        return yield* refused;
-      }
-      const legacy = yield* Effect.result(requireCurrentWorkerClaim(location));
-      if (legacy._tag === "Failure") {
-        if (legacy.failure instanceof OlderWorkerHeld) {
-          yield* Effect.logWarning(String(legacy.failure));
+      if (lock === undefined) return yield* refused;
+      const claim = yield* Effect.result(requireCurrentWorkerClaim(location));
+      if (claim._tag === "Failure") {
+        if (claim.failure instanceof OlderWorkerHeld) {
+          yield* Effect.logWarning(String(claim.failure));
           return yield* refused;
         }
-        if (!(legacy.failure instanceof StoreChangedDuringRead))
-          return yield* Effect.fail(legacy.failure);
+        if (!(claim.failure instanceof StoreChangedDuringRead))
+          return yield* Effect.fail(claim.failure);
       }
       const reach = yield* reachWorker(path, undefined, "2 seconds");
       if (!canReplaceListener(reach)) return yield* refused;
@@ -869,17 +855,10 @@ export const run = (options: WorkerOptions) =>
                 (lock) => Effect.sync(() => lock?.close()),
               ).pipe(Scope.provide(scope)));
             if (lock === undefined) {
-              // Every build takes this lock; say so when the holder is an older build's worker.
-              const legacy = paths.legacy;
-              const older =
-                legacy !== undefined &&
-                isLive(yield* reachWorker(legacy, undefined, "500 millis"));
               return {
                 claimed: false,
                 holder: null,
-                evidence: older
-                  ? olderBuildWorkerMessage(legacy)
-                  : "its lifetime SQLite write lock is held",
+                evidence: "its lifetime SQLite write lock is held",
               } satisfies Claim;
             }
             return yield* restore(
@@ -899,17 +878,6 @@ export const run = (options: WorkerOptions) =>
                       initial === undefined
                         ? yield* reachWorker(path, undefined, "2 seconds")
                         : { _tag: "Absent" as const };
-                    const legacy =
-                      paths.legacy === undefined
-                        ? undefined
-                        : {
-                            path: paths.legacy,
-                            reach: yield* reachWorker(
-                              paths.legacy,
-                              undefined,
-                              "2 seconds",
-                            ),
-                          };
                     const [marker] = yield* sql<{
                       n: number;
                     }>`SELECT count(*) AS n FROM worker_lock_claim`;
@@ -932,14 +900,6 @@ export const run = (options: WorkerOptions) =>
                       };
                       return refused;
                     }
-                    if (legacy !== undefined && isLive(legacy.reach)) {
-                      const refused: Claim = {
-                        claimed: false,
-                        holder: holder?.pid ?? null,
-                        evidence: olderBuildWorkerMessage(legacy.path),
-                      };
-                      return refused;
-                    }
                     if (!canReplaceListener(reach)) {
                       const refused: Claim = {
                         claimed: false,
@@ -948,22 +908,8 @@ export const run = (options: WorkerOptions) =>
                       };
                       return refused;
                     }
-                    if (
-                      legacy !== undefined &&
-                      !canReplaceListener(legacy.reach)
-                    ) {
-                      const refused: Claim = {
-                        claimed: false,
-                        holder: holder?.pid ?? null,
-                        evidence: `the store's legacy socket ${legacy.path} refused the connection (${legacy.reach._tag === "Refused" ? legacy.reach.code : "?"}) and its listener is not shown gone`,
-                      };
-                      return refused;
-                    }
-                    // The lifetime lock is ours and no old listener accepts connections. Even an
-                    // unbound socket file in the store makes Neuve Graph refuse the repository.
+                    // The lifetime lock is ours and no listener accepts connections.
                     if (reach._tag === "Refused") yield* removeSocketFile;
-                    if (legacy?.reach._tag === "Refused")
-                      yield* removeStaleLegacySocket(legacy.path);
                     const disconnect =
                       initial?.disconnect ??
                       (yield* serve(

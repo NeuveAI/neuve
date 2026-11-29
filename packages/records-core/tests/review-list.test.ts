@@ -82,15 +82,22 @@ const cycle = (
       ),
       ...batch.units.flatMap(({ unitId, lane }, index) => {
         const unit = envelope(
-          "unit.recorded@1",
+          "unit.recorded@2",
           `unit:${unitId}`,
           agent,
           { cycleId, batchId: batch.batchId, unitIds: [unitId] },
           {
             title: `Unit ${index}`,
             ownedRanges: [
-              { path: `src/${index}.ts`, startLine: 1, endLine: 9 },
+              {
+                kind: "lines",
+                side: "new",
+                path: `src/${index}.ts`,
+                startLine: 1,
+                endLine: 9,
+              },
             ],
+            grouping: { gapLines: 20 },
           },
         );
         unitEvents.set(unitId, unit.id);
@@ -99,14 +106,17 @@ const cycle = (
           : [
               unit,
               envelope(
-                "assessment.recorded@1",
+                "assessment.recorded@3",
                 `assessment:${unitId}`,
                 agent,
                 { cycleId, unitIds: [unitId] },
                 {
                   lane,
-                  complexity: "low",
-                  easeOfValidation: "easy",
+                  quadrant: "low-easy",
+                  complexity: { level: "low", factors: [] },
+                  easeOfValidation: { level: "easy", requirements: [] },
+                  movement: [],
+                  gaps: [],
                   rationale: "Fixture",
                 },
               ),
@@ -507,13 +517,15 @@ test("decided reads every person's standing decision, never an agent's; feedback
       // ...and then only an agent decided it.
       yield* Log.append([
         envelope(
-          "disposition.recorded@1",
+          "disposition.recorded@2",
           `disposition:agent:${u2}`,
           agent,
           { cycleId: a.cycleId, unitIds: [u2!] },
           {
             verdict: "request-changes",
             reviewedHeadOid: sha256Hex("a:head").slice(0, 40),
+            restsOn: [],
+            proof: [],
           },
         ),
       ]);
@@ -527,13 +539,15 @@ test("decided reads every person's standing decision, never an agent's; feedback
       // An agent's later disposition on u3 leaves the person's decision standing.
       yield* Log.append([
         envelope(
-          "disposition.recorded@1",
+          "disposition.recorded@2",
           `disposition:agent:${u3}`,
           agent,
           { cycleId: a.cycleId, unitIds: [u3] },
           {
             verdict: "request-changes",
             reviewedHeadOid: sha256Hex("a:head").slice(0, 40),
+            restsOn: [],
+            proof: [],
           },
         ),
       ]);

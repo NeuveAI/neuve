@@ -37,6 +37,19 @@ interface VersionPair {
 }
 
 /**
+ * The store's schema is older than any this build migrates. Nothing opens or changes it; the
+ * message is a sentence fragment naming what does.
+ */
+export class StoreTooOld extends Data.TaggedError("StoreTooOld")<{
+  readonly schemaVersion: number;
+  readonly oldestSchemaVersion: number;
+}> {
+  override get message() {
+    return `this Records store has schema ${this.schemaVersion}, from a build before the first release, and was left unchanged; this build opens schema ${this.oldestSchemaVersion} or newer: migrate it with a 0.3 release (\`neuve records migrate\`), or move the store aside to start a new one`;
+  }
+}
+
+/**
  * The store is older than this build, or its initialization did not finish, and the operation ran
  * without opening it first: `prepareForRead` and `prepareForWrite` migrate it, as does
  * `neuve records migrate`. `stored` is absent for an incomplete store.

@@ -73,10 +73,11 @@ const numberField = (value: unknown, key: string) => {
 
 /**
  * The version gate's refusals as one sentence naming the versions and what fixes it; anything else
- * is undefined. `installed` says whether this build is an installed copy. The only refusal is
- * WriterTooOld: a breaking migration raised the store's minimum writer above this build,
- * and the fix is a build at that writer or newer. StoreNewer and MigrationRequired are kept for
- * errors raised elsewhere; their advice never asks for a step that would lock another build out.
+ * is undefined. `installed` says whether this build is an installed copy. The gate refuses with
+ * StoreTooOld (a schema this build no longer migrates) or WriterTooOld (a breaking migration raised
+ * the store's minimum writer above this build, and the fix is a build at that writer or newer).
+ * StoreNewer and MigrationRequired are kept for errors raised elsewhere; their advice never asks
+ * for a step that would lock another build out.
  */
 export const refusalFrom = (
   error: unknown,
@@ -95,6 +96,8 @@ export const refusalFrom = (
     }`,
   });
   switch (tagged._tag) {
+    case "StoreTooOld":
+      return { kind: "store-older", message: String(tagged["message"]) };
     case "WriterTooOld": {
       const have = numberField(tagged, "writerVersion");
       const needs = numberField(tagged, "minWriterVersion");

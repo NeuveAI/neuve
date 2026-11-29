@@ -101,11 +101,11 @@ const agentDecision = (
 ) => {
   if (!spec.agent) return []
   const decision = envelope(
-    "disposition.recorded@1",
+    "disposition.recorded@2",
     `disposition:${unitId}:agent`,
     agent,
     attribution,
-    { verdict: spec.agent, reviewedHeadOid: headOid }
+    { verdict: spec.agent, reviewedHeadOid: headOid, restsOn: [], proof: [] }
   )
   return spec.agentRetracted
     ? [
@@ -166,14 +166,17 @@ const oldReview = (
         }
       ),
       envelope(
-        "assessment.recorded@1",
+        "assessment.recorded@3",
         `assessment:${unitId}`,
         agent,
         on(unitId),
         {
           lane: spec.lane,
-          complexity: "low",
-          easeOfValidation: "easy",
+          quadrant: "low-easy",
+          complexity: { level: "low", factors: [] },
+          easeOfValidation: { level: "easy", requirements: [] },
+          movement: [],
+          gaps: [],
           rationale: "As the test asks.",
         }
       ),
@@ -181,13 +184,15 @@ const oldReview = (
       ...(spec.person
         ? [
             envelope(
-              "disposition.recorded@1",
+              "disposition.recorded@2",
               `disposition:${unitId}:person`,
               human,
               on(unitId),
               {
                 verdict: spec.person,
                 reviewedHeadOid: range.headOid,
+                restsOn: [],
+                proof: [],
               }
             ),
           ]

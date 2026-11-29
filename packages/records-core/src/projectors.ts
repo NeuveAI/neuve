@@ -26,9 +26,7 @@ export const project = (event: RecordEvent) =>
       event.kind === "comment.carried@1" ||
       event.kind === "comment.recorded@3" ||
       event.kind === "lineage.recorded@1" ||
-      event.kind === "judgement.preparation.requested@1" ||
-      event.kind === "judgement.counted@1" ||
-      event.kind === "judgement.shadow-checked@1"
+      event.kind === "judgement.counted@1"
     )
       return;
     const supersedes = event.causation?.supersedes;
@@ -151,14 +149,13 @@ export const project = (event: RecordEvent) =>
           event_id = excluded.event_id WHERE excluded.event_id > projection_batches.event_id`;
         return;
       }
-      case "unit.recorded@1":
       case "unit.recorded@2":
       case "unit.recorded@3": {
         const { cycleId, batchId, unitIds } = event.attribution;
         const grouping =
           event.kind === "unit.recorded@2" ? event.payload.grouping : undefined;
-        // Every recorded column comes from the newest recording by ULID, whatever its version, so
-        // a version 1 event that wins clears what an older version 2 set (any order, same row).
+        // Every recorded column comes from the newest recording by ULID, whatever its version
+        // (any order, same row).
         // Version 3 holds its ranges in its sections blob and counts them in its payload; it has
         // no grouping.
         const row = {
@@ -181,28 +178,22 @@ export const project = (event: RecordEvent) =>
           WHERE projection_units.recorded_event_id IS NULL OR excluded.recorded_event_id > projection_units.recorded_event_id`;
         return;
       }
-      case "assessment.recorded@1":
-      case "assessment.recorded@2":
       case "assessment.recorded@3":
       case "assessment.recorded@4": {
-        // Version 3 adds the checkpoints' anchors and kinds; its row is version 2's.
         // Version 4 records the lane only: its axes are per section, in its judgements, so the
-        // quadrant, complexity and validation-gap columns stay null, as for version 1.
-        const v2 =
-          event.kind === "assessment.recorded@1" ||
-          event.kind === "assessment.recorded@4"
-            ? undefined
-            : event.payload;
+        // quadrant, complexity and validation-gap columns stay null.
+        const axes =
+          event.kind === "assessment.recorded@3" ? event.payload : undefined;
         const row = {
           unit_id: event.attribution.unitIds[0],
           lane: event.payload.lane,
           assessment_event_id: event.id,
-          quadrant: v2?.quadrant ?? null,
-          complexity: v2?.complexity.level ?? null,
+          quadrant: axes?.quadrant ?? null,
+          complexity: axes?.complexity.level ?? null,
           validation_gap:
-            v2 === undefined
+            axes === undefined
               ? null
-              : v2.gaps.some((gap) => gap.axis === "ease-of-validation")
+              : axes.gaps.some((gap) => gap.axis === "ease-of-validation")
                 ? 1
                 : 0,
         };
@@ -212,31 +203,24 @@ export const project = (event: RecordEvent) =>
           WHERE projection_units.assessment_event_id IS NULL OR excluded.assessment_event_id > projection_units.assessment_event_id`;
         return;
       }
-      case "context.referenced@1":
       case "context.referenced@2": {
         const { cycleId, unitIds } = event.attribution;
-        const v2 =
-          event.kind === "context.referenced@2" ? event.payload : undefined;
         yield* sql`INSERT INTO projection_context_references ${sql.insert({
           event_id: event.id,
           cycle_id: cycleId,
           marker_kind: event.payload.markerKind,
           source_kind: event.payload.source.kind,
           unit_count: unitIds.length,
-          stance: v2?.stance ?? null,
-          origin: v2?.origin ?? null,
+          stance: event.payload.stance,
+          origin: event.payload.origin,
         })}`;
         yield* sql`INSERT INTO projection_units ${sql.insert(unitIds.map((unit_id) => ({ unit_id, context_reference_count: 1 })))}
           ON CONFLICT (unit_id) DO UPDATE SET context_reference_count = context_reference_count + 1`;
         return;
       }
-      case "comment.recorded@1":
       case "comment.recorded@2": {
         const { cycleId, unitIds } = event.attribution;
-        const finding =
-          event.kind === "comment.recorded@2"
-            ? event.payload.finding
-            : undefined;
+        const { finding } = event.payload;
         yield* sql`INSERT INTO projection_comments ${sql.insert({
           event_id: event.id,
           cycle_id: cycleId,
@@ -251,11 +235,8 @@ export const project = (event: RecordEvent) =>
           ON CONFLICT (unit_id) DO UPDATE SET comment_count = comment_count + 1`;
         return;
       }
-      case "disposition.recorded@1":
       case "disposition.recorded@2": {
         // Every disposition is kept; the current one is read through `Dispositions.current`.
-        const v2 =
-          event.kind === "disposition.recorded@2" ? event.payload : undefined;
         yield* sql`INSERT INTO projection_dispositions ${sql.insert({
           event_id: event.id,
           unit_id: event.attribution.unitIds[0],
@@ -263,9 +244,8 @@ export const project = (event: RecordEvent) =>
           actor_id: event.actor,
           verdict: event.payload.verdict,
           reviewed_head_oid: event.payload.reviewedHeadOid,
-          // Version 1 cannot name comments or proof, so it is neither cited nor uncited.
-          rests_on_count: v2?.restsOn.length ?? null,
-          proof_count: v2?.proof.length ?? null,
+          rests_on_count: event.payload.restsOn.length,
+          proof_count: event.payload.proof.length,
         })}`;
         return;
       }
@@ -383,7 +363,6 @@ export const project = (event: RecordEvent) =>
         })}`;
         return;
       }
-      case "vent.recorded@1":
       case "vent.recorded@2":
         // Vents are read from the log by `neuve vents` and have no projection, so nothing that
         // assembles review context from projections can pick one up.
@@ -391,7 +370,6 @@ export const project = (event: RecordEvent) =>
       case "disposition.retracted@1":
         // Its only effect is the supersession recorded above.
         return;
-      case "feedback.recorded@1":
       case "feedback.recorded@2": {
         // One row per answer, never replaced; a correction's link is the supersession above. Nothing
         // here touches a unit, a disposition or a cycle: feedback changes nothing in the review.

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SubmittedBranchReview } from "@neuve/records-schema";
-import { matchesOwnedSourceAnchor } from "../src/comment-anchor.ts";
+import { anchorWithinOwned } from "../src/comment-anchor.ts";
 import {
   DecisionRangesError,
   extractDecisionRanges,
@@ -13,7 +13,7 @@ import { projectSubmittedChangedRanges } from "../src/submitted-hunks.ts";
 
 // Why: the accepted and rejected inputs of the review rules on one small
 // committed submission: line accounting, overlap refusal, allocation
-// completeness and anchor matching.
+// completeness and which comment lines a unit owns.
 
 const revision = "a".repeat(40);
 const submission: SubmittedBranchReview = {
@@ -146,24 +146,43 @@ test("allocation is complete only when every changed line has one owner", () => 
   ).toThrow(ResponsibilityScopeError);
 });
 
-test("anchors match only the unit's own canonical hunk lines", () => {
-  const anchor = {
-    filePath: "src/a.ts",
-    range: { start: 2, end: 2, side: "additions" as const },
-    hunk: { index: 0, header: "@@ -1,3 +1,4 @@" },
-    lines: [{ side: "additions" as const, lineNumber: 2, text: "new" }],
-  };
-  expect(
-    matchesOwnedSourceAnchor(anchor, { hunkIds: ["h1"] }, submission),
-  ).toBe(true);
-  expect(matchesOwnedSourceAnchor(anchor, { hunkIds: [] }, submission)).toBe(
-    false,
-  );
-  expect(
-    matchesOwnedSourceAnchor(
-      { ...anchor, lines: [{ ...anchor.lines[0]!, text: "other" }] },
-      { hunkIds: ["h1"] },
-      submission,
-    ),
-  ).toBe(false);
+test("a comment's lines are owned only inside one range of the same path and side", () => {
+  const owned = [
+    {
+      kind: "lines" as const,
+      path: "src/a.ts",
+      side: "new" as const,
+      startLine: 2,
+      endLine: 4,
+    },
+    {
+      kind: "lines" as const,
+      path: "src/a.ts",
+      side: "new" as const,
+      startLine: 5,
+      endLine: 6,
+    },
+    {
+      kind: "whole-nontext" as const,
+      path: "logo.png",
+      side: "new" as const,
+    },
+  ];
+  const within = (
+    path: string,
+    side: "old" | "new",
+    startLine: number,
+    endLine: number,
+  ) => anchorWithinOwned(owned, { path, side, startLine, endLine });
+  expect(within("src/a.ts", "new", 2, 4)).toBe(true);
+  expect(within("src/a.ts", "new", 3, 3)).toBe(true);
+  // Past an edge, across two ranges, the other side, another file, backwards.
+  expect(within("src/a.ts", "new", 1, 2)).toBe(false);
+  expect(within("src/a.ts", "new", 4, 5)).toBe(false);
+  expect(within("src/a.ts", "old", 3, 3)).toBe(false);
+  expect(within("src/b.ts", "new", 3, 3)).toBe(false);
+  expect(within("src/a.ts", "new", 4, 3)).toBe(false);
+  // A whole non-text file takes any lines of its side.
+  expect(within("logo.png", "new", 40, 90)).toBe(true);
+  expect(within("logo.png", "old", 1, 1)).toBe(false);
 });

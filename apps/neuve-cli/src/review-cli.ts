@@ -1703,7 +1703,7 @@ const formatStats = (stats: ReviewStats.ReviewStats) => {
   if (stats.agentDispositions.length === 0) lines.push("  none");
   for (const row of stats.agentDispositions)
     lines.push(
-      `  ${row.verdict.padEnd(16)} ${(row.lane ?? "unassessed").padEnd(18)} ${row.dispositions}${row.verdict === "request-changes" ? `  uncited ${row.uncited}` : `  without recorded proof ${row.withoutProof}`}${row.version1 > 0 ? `  (${row.version1} version 1, which cannot cite)` : ""}`,
+      `  ${row.verdict.padEnd(16)} ${(row.lane ?? "unassessed").padEnd(18)} ${row.dispositions}${row.verdict === "request-changes" ? `  uncited ${row.uncited}` : `  without recorded proof ${row.withoutProof}`}`,
     );
   lines.push("", "time and cost per batch (stage records)");
   if (stats.batchCosts.length === 0) lines.push("  none");

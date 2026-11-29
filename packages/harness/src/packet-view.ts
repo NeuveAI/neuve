@@ -526,7 +526,7 @@ const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
       const identity = Checkpoints.requirementIdentity({
         requirement: checkpoint.requirement,
         cites: checkpoint.cites,
-        kinds: checkpoint.kinds ?? [],
+        kinds: checkpoint.kinds,
         proof: checkpoint.records.map((record) => record.eventId),
       });
       const coverage = requirements.find(

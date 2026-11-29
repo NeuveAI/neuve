@@ -297,6 +297,7 @@
         "@effect/platform-bun": "4.0.0",
         "@effect/sql-sqlite-bun": "4.0.0",
         "@neuve/records-schema": "workspace:*",
+        "@neuve/review-rules": "workspace:*",
         "@scure/bip39": "2.4.0",
         "canonicalize": "5.1.0",
         "effect": "4.0.0",

@@ -197,9 +197,7 @@ export interface PacketUnit {
   readonly local: string;
   readonly unitId: string;
   readonly recorded: Of<"unit.recorded@2"> | undefined;
-  /** Version 3 since checkpoints are anchored; earlier packets hold version 2. */
-  readonly assessment:
-    Of<"assessment.recorded@2"> | Of<"assessment.recorded@3"> | undefined;
+  readonly assessment: Of<"assessment.recorded@3"> | undefined;
   /**
    * Its validation requirements as checkpoints, each with its proof state set at this read,
    * its anchors and its pinned sources' status. The desk reads the state
@@ -1175,8 +1173,7 @@ const readPacket = (
           (e): e is Of<"unit.recorded@2"> => e.kind === "unit.recorded@2",
         );
         const assessment = mine.find(
-          (e): e is Of<"assessment.recorded@2"> | Of<"assessment.recorded@3"> =>
-            e.kind === "assessment.recorded@2" ||
+          (e): e is Of<"assessment.recorded@3"> =>
             e.kind === "assessment.recorded@3",
         );
         const held = index?.units.find((held) => held.id === unit.unit);
@@ -1430,10 +1427,7 @@ export interface ReadUnit extends Omit<
 > {
   readonly recorded: Of<"unit.recorded@2"> | ResolvedUnitV3 | undefined;
   readonly assessment:
-    | Of<"assessment.recorded@2">
-    | Of<"assessment.recorded@3">
-    | Of<"assessment.recorded@4">
-    | undefined;
+    Of<"assessment.recorded@3"> | Of<"assessment.recorded@4"> | undefined;
   /** From each section's requirements for a version 4 assessment; as `PacketUnit` otherwise. */
   readonly checkpoints: ReadonlyArray<Checkpoint | SectionCheckpoint>;
   /** In the blob's order; empty for a version 2 unit or a blob that could not be read. */
@@ -1796,13 +1790,9 @@ const readPacketV2 = (
           .filter(
             (
               e,
-            ): e is
-              | Of<"assessment.recorded@2">
-              | Of<"assessment.recorded@3">
-              | Of<"assessment.recorded@4"> =>
+            ): e is Of<"assessment.recorded@3"> | Of<"assessment.recorded@4"> =>
               (e.kind === "assessment.recorded@4" ||
-                e.kind === "assessment.recorded@3" ||
-                e.kind === "assessment.recorded@2") &&
+                e.kind === "assessment.recorded@3") &&
               e.attribution.unitIds[0] === unit.unitId,
           )
           .reduce<ReadUnit["assessment"]>(

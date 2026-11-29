@@ -726,14 +726,23 @@ test("an act on an older-shape unit counts only in a file the new unit holds", a
           },
           {
             id: mintUlid(),
-            kind: "unit.recorded@1",
+            kind: "unit.recorded@2",
             idempotencyKey: `unit:${older}`,
             actor: agent,
             occurredAt: at,
             attribution: { cycleId, batchId, unitIds: [older] },
             payload: {
               title: "Older shape",
-              ownedRanges: [{ path, startLine: 40, endLine: 42 }],
+              ownedRanges: [
+                {
+                  kind: "lines",
+                  side: "new",
+                  path,
+                  startLine: 40,
+                  endLine: 42,
+                },
+              ],
+              grouping: { gapLines: 20 },
             },
           },
           asked,

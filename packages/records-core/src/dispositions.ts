@@ -28,7 +28,7 @@ export const liveDisposition = (alias: string, before?: string) => {
   const bound = before === undefined ? "" : ` AND e.seq < ${before}`;
   return `NOT EXISTS (SELECT 1 FROM projection_supersessions s CROSS JOIN events e ON e.id = s.by_event_id
     WHERE s.target_id = ${alias}.event_id AND e.actor_id = ${alias}.actor_id
-    AND e.kind IN ('disposition.recorded@1', 'disposition.recorded@2', 'disposition.retracted@1')${bound})
+    AND e.kind IN ('disposition.recorded@2', 'disposition.retracted@1')${bound})
     AND NOT EXISTS (SELECT 1 FROM event_units u CROSS JOIN events e ON e.seq = u.event_seq
       WHERE u.unit_id = ${alias}.unit_id AND e.kind = 'disposition.carried@1' AND e.actor_id = ${alias}.actor_id
       AND json_extract(e.envelope, '$.causation.supersedes') = ${alias}.event_id${bound})`;

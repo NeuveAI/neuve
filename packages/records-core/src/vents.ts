@@ -286,12 +286,12 @@ export const list = (filter: {
       agentType: string | null;
     }>`SELECT e.seq, e.recorded_at, e.envelope, a.alias, a.harness, a.subagent_id, a.agent_type
       FROM events e LEFT JOIN projection_actors a ON a.actor_id = e.actor_id
-      WHERE e.kind IN ('vent.recorded@1', 'vent.recorded@2') AND e.recorded_at >= ${filter.since ?? ""}
+      WHERE e.kind = 'vent.recorded@2' AND e.recorded_at >= ${filter.since ?? ""}
       ORDER BY e.seq`;
     const vents: Array<VentView> = [];
     for (const row of rows) {
       const event = yield* decodeEnvelope(row.envelope, `event seq ${row.seq}`);
-      if (event.kind !== "vent.recorded@1" && event.kind !== "vent.recorded@2")
+      if (event.kind !== "vent.recorded@2")
         return yield* new CorruptRecord({
           message: `event seq ${row.seq} is indexed as a vent but holds ${event.kind}`,
         });
@@ -302,17 +302,13 @@ export const list = (filter: {
         event.attribution.runId !== filter.runId
       )
         continue;
-      // An inline vent holds its text in the event; it is shown as stored.
       let text: string | null;
       let textPrunedAt: string | null = null;
-      if (event.kind === "vent.recorded@1") text = event.payload.text;
-      else {
-        const read = yield* blobs.get(event.refs[0].ref.slice("blob:".length));
-        if (read._tag === "Pruned") {
-          text = null;
-          textPrunedAt = read.blob.prunedAt;
-        } else text = new TextDecoder().decode(read.bytes);
-      }
+      const read = yield* blobs.get(event.refs[0].ref.slice("blob:".length));
+      if (read._tag === "Pruned") {
+        text = null;
+        textPrunedAt = read.blob.prunedAt;
+      } else text = new TextDecoder().decode(read.bytes);
       vents.push({
         seq: row.seq,
         id: event.id,

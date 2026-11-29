@@ -103,7 +103,7 @@ const flag = z.union([z.literal(0), z.literal(1)]);
 /**
  * Columns stay null until the event that sets them is projected, so arrival order never loses data.
  * Grouping comes from `unit.recorded@2`; quadrant, complexity and whether a gap touched
- * ease of validation from `assessment.recorded@2`. Version 1 events leave them null.
+ * ease of validation from `assessment.recorded@3`. Other versions leave them null.
  */
 export const UnitView = z.strictObject({
   unitId: Ulid,
@@ -126,8 +126,7 @@ export const UnitView = z.strictObject({
 /**
  * Every disposition. The current one for an actor on a unit in a cycle is the newest by ULID that no
  * event supersedes, so it does not depend on the order events were appended in. `restsOnCount` is
- * how many comments a request for changes names and `proofCount` how many proof records it names;
- * both are null for version 1, which can name neither.
+ * how many comments a request for changes names and `proofCount` how many proof records it names.
  */
 export const DispositionView = z.strictObject({
   eventId: Ulid,
