@@ -16,6 +16,7 @@ import {
   fingerprintOf,
   eventWithStoredFields,
   isKnownJobKind,
+  isRetiredJobKind,
 } from "./codec.ts";
 import { jobsFor } from "./jobs.ts";
 import {
@@ -137,7 +138,15 @@ const fsckChecks = Effect.gen(function* () {
   // A newer build's job kinds are its own to check. This build counts them and keeps their
   // dedupe keys, so an event whose job that build enqueued under its own kind still has its job.
   const newerJobs = new Set<string>();
+  let retired = 0;
+  let retiredOpen = 0;
   for (const row of jobRows) {
+    if (typeof row["kind"] === "string" && isRetiredJobKind(row["kind"])) {
+      retired += 1;
+      if (row["state"] !== "completed" && row["state"] !== "failed")
+        retiredOpen += 1;
+      continue;
+    }
     if (typeof row["kind"] === "string" && !isKnownJobKind(row["kind"])) {
       if (typeof row["dedupeKey"] === "string") newerJobs.add(row["dedupeKey"]);
       else jobProblems.push(`job ${String(row["jobSeq"])}: no dedupe key`);
@@ -282,7 +291,11 @@ const fsckChecks = Effect.gen(function* () {
     status: status(jobProblems.length === 0),
     detail: summarize(
       jobProblems,
-      `${jobs.length} jobs${left(newerJobs.size)}`,
+      `${jobs.length} jobs${left(newerJobs.size)}${
+        retired === 0
+          ? ""
+          : `; ${retired} of kinds this build no longer runs, ${retiredOpen === 0 ? "all ended" : `${retiredOpen} not ended (neuve jobs lists them)`}`
+      }`,
     ),
   });
 

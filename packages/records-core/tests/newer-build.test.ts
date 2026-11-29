@@ -278,6 +278,16 @@ test("main's worker never claims or recovers the newer build's review jobs", asy
     1,
   );
   expect(taken.claimed).not.toContain("review.run@3");
+  for (const { jobSeq } of before.jobs as Array<{ jobSeq: number }>) {
+    const refused = await runOn(
+      store.location,
+      Effect.flip(withQueue((q) => q.drop(jobSeq))),
+    );
+    expect(refused).toMatchObject({
+      _tag: "JobHeldByNewerBuild",
+      kind: "review.run@3",
+    });
+  }
   expect(await newerRows(store.location)).toEqual(before);
 });
 
