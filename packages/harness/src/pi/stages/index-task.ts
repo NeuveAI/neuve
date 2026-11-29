@@ -12,8 +12,9 @@ import type { StageServices } from "./services.ts";
  * The head tree's index, which the `uses` and `defs` lookups and the relations read wait on, built
  * with or without a Graph engine as work the review starts and no step waits for. It is
  * `treeIndex`'s one run per tree, so a lookup that comes first or later joins it. The review owns
- * it: a stop ends it, and so does the review's cut-off. A failed build is written to the run log
- * and changes nothing else: a lookup then makes its own attempt.
+ * it: a stop ends it, and so does the review's cut-off. A failed build, the cut-off and a stop are
+ * each written to the run log (`index.prefetch`) with their outcome. A failed build changes nothing
+ * else: a lookup then makes its own attempt.
  */
 export const INDEX_TASK = "neuve.index";
 export type IndexInput = {
@@ -52,6 +53,7 @@ export const indexTask = (
         const cutoff = AbortSignal.timeout(
           Math.max(0, task.input.cutoffAt - runtime.now()),
         );
+        let tree: string | undefined;
         try {
           await services.run(
             withCodeWork(
@@ -63,11 +65,8 @@ export const indexTask = (
                   task.input.manifest,
                   RangeManifest,
                 );
-                yield* indexOf(
-                  ctx.repository,
-                  manifest.range.headTree,
-                  captureOutlineSource(),
-                );
+                tree = manifest.range.headTree;
+                yield* indexOf(ctx.repository, tree, captureOutlineSource());
               }),
               cutoffAt(ctx),
             ),
@@ -78,16 +77,25 @@ export const indexTask = (
           if (runtime.signal.aborted) throw error;
           ctx.log.write({
             type: "index.prefetch",
-            ok: false,
-            error: String(
-              (error as { message?: unknown }).message ?? error,
-            ).slice(0, 300),
+            manifest: task.input.manifest,
+            ...(tree === undefined ? {} : { tree }),
+            ...(cutoff.aborted
+              ? { outcome: "cutoff" }
+              : {
+                  outcome: "failed",
+                  error: String((error as { _tag?: unknown })._tag ?? "error"),
+                }),
           });
         }
         await end(runtime, context, "completed");
       },
     },
-    abort: async (_task, runtime, context) => {
+    abort: async (task, runtime, context) => {
+      ctx.log.write({
+        type: "index.prefetch",
+        manifest: task.input.manifest,
+        outcome: "stopped",
+      });
       await end(runtime, context, "aborted");
     },
   });

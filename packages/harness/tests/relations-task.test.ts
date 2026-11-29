@@ -4,7 +4,8 @@
 // small compact stream (as relations-round.test.ts does): what it stores, that it waits for the
 // head tree's index first, that it never counts as waited on, how a cut-off, a stop and each
 // failure end it, how it shares one run with a consumer's round, and what a Graph search that meets
-// its read in Graph's one slot gets.
+// its read in Graph's one slot gets. The index task that builds that index runs on the same setup:
+// how a failure, the cut-off and a stop end it.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -61,6 +62,7 @@ import {
   slotsForTests,
   withGraphSlot,
 } from "../src/graph-search.ts";
+import { indexTask } from "../src/pi/stages/index-task.ts";
 import {
   Scheduler,
   type Budget,
@@ -388,6 +390,7 @@ const setup = async (
     endRound: async () => {},
   };
   const task = relationsTask(services, options.continuedReadBoundMs);
+  const index = indexTask(services);
   /**
    * The review as this task meets it: it creates the task as owned work, then, once the test lets it
    * publish, commits its completed outcome with the publish mark, as `review-task.ts`'s Publish does,
@@ -525,7 +528,7 @@ const setup = async (
   registry.install(
     defineExtension({
       name: "test.relations",
-      tasks: [task, review, waiter],
+      tasks: [task, index, review, waiter],
     }),
   );
   const harness = await Harness.open(
@@ -554,6 +557,22 @@ const setup = async (
         ),
       context,
     )) as TaskId<RelationsResult>;
+  /** Creates the index task for the stored manifest, with its cut-off this far away. */
+  const startIndex = async (cutoffAfterMs = 600_000) =>
+    (await harness.commit(
+      (tx) =>
+        tx.createTask(
+          index,
+          { manifest: manifestKey, cutoffAt: Date.now() + cutoffAfterMs },
+          {
+            ownership: { kind: "conversation" },
+            conversationId: conversation.id,
+          },
+        ),
+      context,
+    )) as TaskId<null>;
+  const indexEnded = async (id: TaskId<null>) =>
+    (await harness.waitForTask(id, context)).state.outcome;
   /** Creates a head gate no review owns, with its cut-off (its bound) this far away. */
   const startGate = async (cutoffAfterMs = 600_000) =>
     (await harness.commit(
@@ -655,7 +674,7 @@ const setup = async (
     );
   const stored = (commit: string) =>
     run(storedOutput(relationsSpec(commit, source), RelationsIndex));
-  /** Builds the head tree's index, as the leads task's prefetch does. */
+  /** Builds the head tree's index, as the index task does. */
   const headIndex = () =>
     services.run(indexOf(repository, manifest.range.headTree, source));
   return {
@@ -668,11 +687,14 @@ const setup = async (
     services,
     harness,
     manifestKey,
+    headTree: manifest.range.headTree,
     log: logged,
     ops,
     computed,
     start,
     startGate,
+    startIndex,
+    indexEnded,
     waitOn,
     waiterStatus,
     woke,
@@ -788,9 +810,6 @@ test("the task stores the head's then the base's relations, and a round afterwar
   expect(spanAttributes(s, "harness.pi.phase")).toContainEqual(
     expect.objectContaining({ "harness.task_kind": "relations" }),
   );
-  // No index row or span of its own: the leads task owns the prefetch's.
-  expect(s.log.filter((r) => r.type === "index.prefetch")).toEqual([]);
-  expect(spanAttributes(s, "harness.index.prefetch")).toEqual([]);
   // The reads used the store's one Graph clone, the folder Graph search uses.
   const clones = readdirSync(
     join(relationsGraphDirectory(s.location), "clones"),
@@ -837,7 +856,11 @@ const heldChunks = (end: "computes" | "fails") => {
     const body: Effect.Effect<A, unknown, R> =
       end === "computes"
         ? compute
-        : Effect.fail(new Error("chunk fixture failure"));
+        : Effect.fail(
+            Object.assign(new Error("chunk fixture failure"), {
+              _tag: "ChunkFixtureFailure",
+            }),
+          );
     return Effect.andThen(
       Effect.sync(() => {
         seen.entered++;
@@ -924,6 +947,63 @@ test("at the cut-off the task ends as cutoff, each side not read named, and star
   ]);
   expect(s.ops).not.toContain("harness.graph-relations");
   expect(s.spawns()).toEqual([]);
+}, 120_000);
+
+const indexRows = (s: Setup) =>
+  s.log.filter((r) => r.type === "index.prefetch");
+
+// The review owns the index task and stays `completing` until it ends, so a failed build completes
+// it like a built one.
+test("a failed index build completes the index task and names the tree and the error", async () => {
+  const chunks = heldChunks("fails");
+  const s = await setup({ chunks: chunks.wrap });
+  const id = await s.startIndex();
+  await until(() => chunks.seen.entered === 1, "the head index to be held");
+  chunks.release();
+  expect(await s.indexEnded(id)).toEqual({ status: "completed", result: null });
+  expect(indexRows(s)).toEqual([
+    {
+      type: "index.prefetch",
+      manifest: s.manifestKey,
+      tree: s.headTree,
+      outcome: "failed",
+      error: "ChunkFixtureFailure",
+    },
+  ]);
+}, 120_000);
+
+test("at the cut-off the index task ends a build that is still running, as cutoff", async () => {
+  const chunks = heldChunks("computes");
+  const s = await setup({ chunks: chunks.wrap });
+  expect(await s.indexEnded(await s.startIndex(1_000))).toEqual({
+    status: "completed",
+    result: null,
+  });
+  expect(chunks.seen.entered).toBe(1);
+  expect(indexRows(s)).toEqual([
+    {
+      type: "index.prefetch",
+      manifest: s.manifestKey,
+      tree: s.headTree,
+      outcome: "cutoff",
+    },
+  ]);
+}, 120_000);
+
+test("a stop ends the index task's running build as stopped", async () => {
+  const chunks = heldChunks("computes");
+  const s = await setup({ chunks: chunks.wrap });
+  const id = await s.startIndex();
+  await until(() => chunks.seen.entered === 1, "the head index to be held");
+  await s.harness.abortTask(id, context);
+  expect(await s.indexEnded(id)).toEqual({
+    status: "aborted",
+    reason: "stopped",
+    result: null,
+  });
+  expect(indexRows(s)).toEqual([
+    { type: "index.prefetch", manifest: s.manifestKey, outcome: "stopped" },
+  ]);
 }, 120_000);
 
 // When the task is stopped during its read, it was the read's only subscriber, so its shared run
@@ -1153,7 +1233,7 @@ test("a stopped review still stops the task it owns, which withdraws its read", 
 // The task joins a read a round started, and starts no engine of its own for that commit.
 test("the task joins a round's read of the head", async () => {
   const s = await setup();
-  // The head index first, as the leads task builds it: a gated engine holds its CPU grant, and the
+  // The head index first, as the index task builds it: a gated engine holds its CPU grant, and the
   // tests' budget has one, so the task's own wait for the index would otherwise wait on the read.
   await s.headIndex();
   s.mode("gated");
@@ -1322,7 +1402,7 @@ const REVIEW_RANK: Priority = {
 };
 
 // Nobody waits for the relations reads, so in the review's CPU budget they rank behind the review's
-// own steps, as the leads do. With one grant held, the read asks for it first; review-ranked work
+// own steps. With one grant held, the read asks for it first; review-ranked work
 // asks after it; the grant goes to the review's work, and the engine starts only once that work
 // releases it. The budget's clock is fixed, so waiting earns no rank and the order is the ranks'
 // alone. A round that joins the read makes it waited on in Graph's slot, but its CPU request is the
@@ -1421,10 +1501,10 @@ for (const joined of [false, true])
 
 // Only the reads rank behind the review. The `uses` and `defs` lookups wait for the head index's
 // build, so it keeps the review's rank even when this task is its first caller, as it is with no
-// leads task. With nothing built before, every CPU request before the first read's other than the
+// index task. With nothing built before, every CPU request before the first read's other than the
 // clone's (the head index's build) is at the stage runner's rank, and the clone's and the two
 // reads' are at the lowered one.
-test("with no leads task, the head index this task starts is built at the review's rank, and only the clone and the reads rank behind it", async () => {
+test("with no index task, the head index this task starts is built at the review's rank, and only the clone and the reads rank behind it", async () => {
   const budget = new Scheduler(1, 1, undefined, undefined, () => 0);
   /** Every CPU request, in the order made, by owner and rank. */
   const asked: Array<{ owner: string; priority: Priority }> = [];
