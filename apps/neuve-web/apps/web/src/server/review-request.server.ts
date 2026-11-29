@@ -11,9 +11,8 @@ import { createRecords, repository } from "./records.server"
  * session, and the route is the one the user's settings name, as the CLI
  * freezes without `--route`. Range, configuration, run key and cycle
  * rules stay in the harness. `@neuve/harness` is loaded from its own package
- * (vite.config.ts), so what the request freezes, the stack tools' parser
- * among it, is what the CLI freezes: `review-request.test.ts` checks the two
- * run keys are equal.
+ * (vite.config.ts), so what the request freezes is what the CLI freezes:
+ * `review-request.test.ts` checks the two run keys are equal.
  *
  * It runs on Bun only: the harness reads git with `Bun.spawn`.
  */

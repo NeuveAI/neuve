@@ -1166,7 +1166,6 @@ test("real cross-build reader roots and registries contain zero refused shapes a
   expect(roots.length).toBeGreaterThan(80);
   for (const file of [
     "packages/harness/src/index-snapshot.ts",
-    "packages/harness/src/stack/index-meta.ts",
     "packages/harness/src/search-index.ts",
     "packages/harness/src/graph-outline.ts",
     "packages/graph-client/src/symbols.ts",

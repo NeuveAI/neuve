@@ -40,7 +40,6 @@ const frozen = (review?: unknown) =>
     undefined,
     undefined,
     undefined,
-    undefined,
     reviewDeadline(settings(review)),
   );
 
@@ -143,7 +142,6 @@ test("the request freezes the deadline it is given into the logged configuration
         range: "HEAD~1..HEAD",
         requester: { _tag: "Unresolved" },
         search: {},
-        stack: undefined,
         deadline: Duration.minutes(20),
       });
       const [event] = yield* Log.history({
@@ -177,7 +175,6 @@ test("the request freezes the deadline it is given into the logged configuration
 // Why: internal deadline fixtures shorter than the publication reserve still need valid budgets.
 test("a short internal lifetime keeps a valid cut-off and its original handler deadline", () => {
   const config = defaultConfig(
-    undefined,
     undefined,
     undefined,
     undefined,

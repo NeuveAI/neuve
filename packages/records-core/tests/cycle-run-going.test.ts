@@ -140,8 +140,10 @@ test("an unfinished job of another cycle's event, or a known job that is not a r
   // Another cycle's run is going; this cycle's answer does not move.
   expect(await going(location, other.cycleId)).toBe(true);
   expect(await going(location, cycleId)).toBe(false);
-  // A stack fetch tied to no cycle is never a review run.
+  // Neither a scope fetch nor a stored stack row tied to no cycle is a review run.
+  await runOn(location, insertJob("scope.fetch", null));
   await runOn(location, insertJob("stack.fetch", null));
+  await runOn(location, insertJob("stack.index", null, "active"));
   expect(await going(location, cycleId)).toBe(false);
 });
 

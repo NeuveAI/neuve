@@ -127,7 +127,6 @@ Queries use the Graph engine setup recorded while it runs, else the one beside t
 | --- | --- |
 | `neuve upgrade [--version vX.Y.Z]` | Installs the latest release, or the given tag, through its checksum-checked install script |
 | `neuve skills list\|install\|uninstall` | Installs the Neuve skill, which teaches Claude Code and Codex to use Neuve, for your user or in the repository (`--scope user\|repo`) |
-| `neuve setup stack` and `neuve stack list` | Fetch, in the background, a read-only copy of the dependency sources the repository's lockfiles pin, and list what a revision pins |
 | `neuve proof record\|list <base>..<head>` | Records observed proof for a range (test runs, type checks, logs, telemetry, screenshots, video) and lists it |
 | `neuve worker start\|status\|stop` | Starts, inspects or stops the repository's background worker |
 | `neuve jobs [list\|inspect\|drop]` | Lists and inspects the worker's jobs, or drops a waiting one |

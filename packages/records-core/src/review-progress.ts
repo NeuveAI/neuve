@@ -36,10 +36,15 @@ export const openReviewJobs = (limit: number) =>
       ORDER BY job_seq DESC LIMIT ${limit}`;
   }).pipe(Effect.withSpan("records.progress.open-review-jobs"));
 
-/** The known job kinds that are never a review run: such a job says nothing about a cycle's run. */
-const KNOWN_OTHER_JOB_KINDS = KNOWN_JOB_KINDS.filter(
-  (kind) => !isReviewRun(kind),
-);
+/**
+ * The job kinds that are never a review run: such a job says nothing about a cycle's run. A store
+ * may still hold `stack.fetch` and `stack.index` rows, which no worker claims.
+ */
+const KNOWN_OTHER_JOB_KINDS = [
+  ...KNOWN_JOB_KINDS.filter((kind) => !isReviewRun(kind)),
+  "stack.fetch",
+  "stack.index",
+];
 
 /**
  * Whether a review run of `cycleId` is going or queued, for the desk's "not reviewed" count. Only

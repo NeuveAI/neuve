@@ -120,11 +120,6 @@ test("the follow-on and its jobs are appended while request n's run is active", 
       dedupeKey: `review.run:${runKey}:1`,
       state: "waiting",
     },
-    {
-      kind: "stack.fetch",
-      dedupeKey: `stack.fetch:review:${runKey}:1`,
-      state: "waiting",
-    },
   ]);
   expect((await jobsOf(location, asked.id))[0]?.state).toBe("active");
   expect(await runOn(location, ReviewProgress.cycleRunGoing(cycleId))).toBe(

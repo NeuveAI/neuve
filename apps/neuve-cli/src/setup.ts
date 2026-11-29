@@ -140,7 +140,7 @@ export const SETUP_HELP = `Usage: neuve setup [--repo <path>] [--route openai|an
   It prints one line per step and ends with what is left for you as exact commands; without a
   terminal the same lines are plain and nothing is asked. --json prints only setup's record on
   standard output, the lines going to standard error.
-  Run neuve setup hooks --help and neuve setup stack --help for those.
+  Run neuve setup hooks --help for those.
 `;
 
 const executableFile = async (path: string) => {

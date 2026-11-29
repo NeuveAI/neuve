@@ -155,12 +155,8 @@ test("with only Claude Code here, setup says Codex was not found, prints its com
         codexHooks,
         "--command",
         "/opt/neuve/bin/neuve",
-        "--no-stack",
       ],
-      {
-        programs: () => found(["claude-code"]),
-        stackStore: join(root, "stack"),
-      },
+      { programs: () => found(["claude-code"]) },
     ),
   ).toBe(0);
   expect(existsSync(settings)).toBe(true);
@@ -426,10 +422,9 @@ test("rerunning setup hooks with Codex not found keeps both agents captured; onl
         codexHooks,
         "--command",
         "/opt/neuve/bin/neuve",
-        "--no-stack",
         ...extra,
       ],
-      { programs, stackStore: join(root, "stack") },
+      { programs },
     );
   const captured = async () =>
     (
@@ -465,9 +460,8 @@ test("rerunning setup hooks with Codex not found keeps both agents captured; onl
       codexHooks,
       "--command",
       "/opt/neuve/bin/neuve",
-      "--no-stack",
     ],
-    { programs: () => found(["claude-code"]), stackStore: join(root, "stack") },
+    { programs: () => found(["claude-code"]) },
   );
   expect(
     (
@@ -512,9 +506,8 @@ test("a captured agent that is gone stays listed, gets no hooks until it is foun
             codexHooks,
             "--command",
             neuve,
-            "--no-stack",
           ],
-          { programs, stackStore: join(root, "stack") },
+          { programs },
         ),
       ).toBe(0);
     } finally {
@@ -610,12 +603,8 @@ test("a capture.json that can't be read is written again, and setup hooks says s
           join(root, "codex", "hooks.json"),
           "--command",
           "/opt/neuve/bin/neuve",
-          "--no-stack",
         ],
-        {
-          programs: () => found(["claude-code"]),
-          stackStore: join(root, "stack"),
-        },
+        { programs: () => found(["claude-code"]) },
       ),
     ).toBe(0);
   } finally {

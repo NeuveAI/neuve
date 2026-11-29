@@ -8,7 +8,7 @@ The ledger grew to 13.7 GB. 2,571 full copies of the state made up 13.62 GB, aga
 
 ## Decision
 
-Persistence has two kinds, with filesystem and database abstractions under both. A third kind, the user-level cache of third-party stack sources, is outside Records and described in [0012](0012-stack-store.md).
+Persistence has two kinds, with filesystem and database abstractions under both.
 
 | Store | Holds | Identity |
 | --- | --- | --- |

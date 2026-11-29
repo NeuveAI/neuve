@@ -4,7 +4,7 @@ Part of the frame every Neuve reviewer works from, in the inner loop and in fina
 
 ## Understand the change first
 
-Before anything else, know what you are looking at. For each changed file, ask what kind of code it is: framework scaffolding or a generated file, configuration, a test, or product code, and which stack and conventions it follows. A framework's root route or a generated client is judged as that, against the framework's conventions, not line by line on its mechanics. When you are unsure, read the stack's own pinned sources, as [stack.md](stack.md) says; a finding that misreads what the file is costs the reader more than it saves.
+Before anything else, know what you are looking at. For each changed file, ask what kind of code it is: framework scaffolding or a generated file, configuration, a test, or product code, and which stack and conventions it follows. A framework's root route or a generated client is judged as that, against the framework's conventions, not line by line on its mechanics. A finding that misreads what the file is costs the reader more than it saves.
 
 Then ask three questions, in this order:
 

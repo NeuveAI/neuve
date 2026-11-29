@@ -1,10 +1,10 @@
 import { knownIndexSnapshot } from "./index-snapshot.ts";
 import { safeRead } from "@neuve/records-schema";
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { withStoreLock } from "./stack/store.ts";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { withFileLock } from "@neuve/records-core/file-lock";
 import { Context, Data, Duration, Effect } from "effect";
 import { JOB_POLICIES, type StoreLocation } from "@neuve/records-core";
 import { z } from "zod";
@@ -186,8 +186,8 @@ export const withCodeWork = <A, E, R>(
 ) =>
   Effect.acquireUseRelease(
     Effect.tryPromise(async () =>
-      withStoreLock(
-        join(location.directory, "code-work", "lifecycle"),
+      withFileLock(
+        join(location.directory, "code-work", "lifecycle", "lock"),
         async () => {
           if ((await reapActors(location.directory)).length === 0)
             await clearSnapshots(location.directory);
@@ -230,8 +230,8 @@ export const withCodeWork = <A, E, R>(
       ),
     (held) =>
       Effect.promise(async () =>
-        withStoreLock(
-          join(location.directory, "code-work", "lifecycle"),
+        withFileLock(
+          join(location.directory, "code-work", "lifecycle", "lock"),
           async () => {
             if (held.review) await rm(held.review, { force: true });
             await rm(held.actor, { force: true });

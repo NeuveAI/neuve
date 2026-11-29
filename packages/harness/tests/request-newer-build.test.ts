@@ -54,7 +54,6 @@ const again = (state: Ended, kind = "review.run@3") => {
       range: "HEAD~1..HEAD",
       requester: { _tag: "Unresolved" },
       search: {},
-      stack: undefined,
     });
   return Effect.runPromise(
     Effect.gen(function* () {

@@ -15,7 +15,12 @@ import { FindSubmission } from "../src/find-schema.ts";
 import { VerifySubmission } from "../src/verify.ts";
 import { VerifyStored } from "../src/historical-find.ts";
 import { LinkedReview } from "../src/disposition.ts";
-import { PIPELINE_VERSION, defaultConfig, runKeyFor } from "../src/config.ts";
+import {
+  PIPELINE_VERSION,
+  PipelineConfig,
+  defaultConfig,
+  runKeyFor,
+} from "../src/config.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import { PUBLISH_VERSION } from "../src/publish.ts";
 import { OPUS_ROUTE, SOL_ROUTE } from "../src/route.ts";
@@ -65,7 +70,7 @@ const EXPECTED = {
     verify: "197659c0e6f55cfe89e88eb82feb68b861a49bdf3614df21b26c1e0d10a1bb79",
     linked: "9e215f806f241f48e3c3568f302315b32f8a69dcdc263ed46a8a998e491fd658",
     assembled:
-      "838a4dc7b0e8a7dcf104201b1af0869f8826eb45bb107d2d33cbddc36c5f8430",
+      "f1e8817bf21188827092c6354fd4dfe234ea7799819bc4e693203265e17018b2",
   },
   versions: {
     FRAME_PROMPT_VERSION: 2,
@@ -84,7 +89,7 @@ test("the harness writes the packet schemas Records reads", () => {
   expect(UnitsPlan.shape.confirmation).toBe(Stored.UnitsConfirmation);
   expect(LinkedReview.shape.guided).toBe(Stored.GuidedBasis);
   expect(hash(z.toJSONSchema(AssembledBatch, { io: "input" }))).toBe(
-    "838a4dc7b0e8a7dcf104201b1af0869f8826eb45bb107d2d33cbddc36c5f8430",
+    "f1e8817bf21188827092c6354fd4dfe234ea7799819bc4e693203265e17018b2",
   );
 });
 test("new runs have distinct keys while agent keys bind retry policy and reuse across run lifetimes", () => {
@@ -121,4 +126,18 @@ test("new runs have distinct keys while agent keys bind retry policy and reuse a
       },
     }),
   );
+});
+
+// A stored request's run publishes under its own key only if what it froze still keys it.
+test("a stored request that froze a stack block keeps it and keys with it", () => {
+  const range = {
+    baseRef: "main",
+    baseOid: "a".repeat(40),
+    headOid: "b".repeat(40),
+  };
+  const config = defaultConfig(undefined, OPUS_ROUTE);
+  const block = { index: "0".repeat(32), tools: true };
+  const stored = PipelineConfig.parse({ ...config, stack: block });
+  expect(stored.stack).toEqual(block);
+  expect(runKeyFor(range, stored)).not.toBe(runKeyFor(range, config));
 });

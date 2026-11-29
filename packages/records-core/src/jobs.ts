@@ -59,19 +59,13 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
           ]
         : [];
     case "review.requested@1":
-      // A second request for the same run key and generation is the same job. The stack
-      // fetch refreshes the range's stack sources, within the head-only budget; it does
-      // nothing where stack sources are not set up.
+      // A second request for the same run key and generation is the same job.
       return [
         {
           // Not `review.run`, which builds from before compatibility mode would take (see
           // `REVIEW_RUN_KINDS`).
           kind: "review.run@2",
           dedupeKey: `review.run:${event.payload.runKey}:${event.payload.generation}`,
-        },
-        {
-          kind: "stack.fetch",
-          dedupeKey: `stack.fetch:review:${event.payload.runKey}:${event.payload.generation}`,
         },
         {
           kind: "commit.prepare@2",
@@ -258,33 +252,6 @@ export const JOB_POLICIES: Readonly<Record<JobKind, JobPolicy>> = {
   // spawn hiccup, retried a few times; a missing source is a disclosed gap, never a failure.
   "scope.fetch": SCOPE_FETCH_POLICY,
   "scope.fetch@2": SCOPE_FETCH_POLICY,
-  // Stack sources: downloads, git fetches and extraction in a child process at nice 10,
-  // behind the heavy-work gate, and behind commit preparation and capture, which reviews read first.
-  // The background slot runs one job at a time, so a job starts no new fetch after 3 minutes and
-  // enqueues its continuation instead. What may still be in flight then is one download (2 minutes,
-  // retries included) or one upstream tree (30 s each for its metadata and attestations, then a
-  // fetch the watchdog kills at 5 minutes plus a 5 s grace, then its extraction), so an attempt ends
-  // well within 15 minutes. Each attempt keeps what earlier ones stored, so a retry resumes.
-  "stack.fetch": {
-    slot: "background",
-    priority: 3,
-    order: "oldest",
-    maxAttempts: 3,
-    backoff: exponentialWithJitter("1 minute"),
-    deadline: Duration.minutes(15),
-    stallLimit: 2,
-  },
-  // The store-level index for the trees a fetch added: chunking and BM25 postings, in a child at
-  // nice 10 behind the gate. A tree already indexed is skipped, so a retry resumes.
-  "stack.index": {
-    slot: "background",
-    priority: 3,
-    order: "oldest",
-    maxAttempts: 3,
-    backoff: exponentialWithJitter("1 minute"),
-    deadline: Duration.minutes(30),
-    stallLimit: 2,
-  },
   // A prepared commit's hybrid leads: chunk vectors for its changed code and each
   // hunk's reranked candidates, on the worker's long-lived model processes at nice 10, behind the
   // gate. Behind commit preparation and capture, which reviews read first; the newest head first,

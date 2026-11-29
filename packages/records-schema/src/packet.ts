@@ -22,7 +22,7 @@ import { ProofKind } from "./proofs.ts";
  * here changed no stored output and no JSON schema an agent sends.
  */
 
-/** Where a ledger entry's region came from: the repository, same-batch work, a stack source or a scope section. */
+/** Where a ledger entry's region came from: the repository, same-batch work or a scope section. */
 export const LedgerSource = z.discriminatedUnion("origin", [
   z.strictObject({
     origin: z.enum(["repository", "same-batch"]),
@@ -37,48 +37,6 @@ export const LedgerSource = z.discriminatedUnion("origin", [
     kind: z.union([z.array(z.string()), z.literal("undeclared")]),
     /** Changed hunks of the range the region overlaps, for same-batch context. */
     sameBatch: z.array(z.string()),
-  }),
-  /**
-   * A stack source: a region of a pinned dependency's published package or upstream
-   * tree, read with the stack tools. Its repository fields name the store's tree (`revision` is the
-   * tree's commit there, `rev` is `stack`); `stack` holds its provenance and the cited lines kept as
-   * an excerpt, so a citation outlives the store losing the entry. Only while the stack tools are on.
-   */
-  z.strictObject({
-    origin: z.literal("stack"),
-    repository: z.string(),
-    revision: z.string(),
-    rev: z.literal("stack"),
-    blob: z.string(),
-    path: z.string(),
-    startLine: z.int().min(1),
-    endLine: z.int().min(1),
-    kind: z.literal("undeclared"),
-    sameBatch: z.array(z.string()).max(0),
-    stack: z.strictObject({
-      ecosystem: z.string(),
-      name: z.string(),
-      version: z.string(),
-      /** The lockfile's hash of the package. */
-      integrity: z.string(),
-      level: z.enum([
-        "package contents",
-        "attested upstream",
-        "registry-stated upstream",
-      ]),
-      /** The tree in the stack store. */
-      tree: z.string(),
-      upstream: z
-        .strictObject({
-          url: z.string(),
-          commit: z.string(),
-          directory: z.string().optional(),
-        })
-        .optional(),
-      fetchedAt: z.string(),
-      excerpt: z.string(),
-      excerptClipped: z.boolean(),
-    }),
   }),
   z.strictObject({
     origin: z.literal("scope"),

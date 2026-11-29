@@ -28,7 +28,6 @@ import { GRAPH_DEADLINE_MS, SearchConfig } from "./search-config.ts";
 import { BLOB_STRUCTURE_RECIPE, SECTIONS_RECIPE } from "./sections.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
-import { StackToolsConfig } from "./stack/settings.ts";
 
 /** A new fixed review shape gets a new run key, including for an unfinished older request. */
 export const PIPELINE_VERSION = 13;
@@ -133,11 +132,8 @@ export const PipelineConfig = z.strictObject({
    * run key.
    */
   search: SearchConfig.optional(),
-  /**
-   * The stack tools, present only when the user's settings turn them on (`stack.tools`).
-   * Absent: no stack tools, no frozen stack state, and the block adds nothing to the run key.
-   */
-  stack: StackToolsConfig.optional(),
+  /** No request freezes it; a stored one may hold it, and its run keys with it. */
+  stack: z.unknown().optional(),
   /**
    * Responsibility sections in the units stage's fill, present unless the user's settings
    * turn them off (`review.responsibilitySections`). Absent: each file's hunks are one section
@@ -228,7 +224,6 @@ export const defaultConfig = (
     readonly tools?: SearchConfig | undefined;
     readonly leads?: RetrieverConfig | undefined;
   },
-  stack?: StackToolsConfig,
   /**
    * The run's lifetime (`review.deadline`); the 10-minute default when absent. It is in the budgets,
    * so in the run key: a run with more time can produce what a shorter one could not. Agent stages
@@ -271,7 +266,6 @@ export const defaultConfig = (
         : {}),
     },
     ...(search?.tools === undefined ? {} : { search: search.tools }),
-    ...(stack === undefined ? {} : { stack }),
     ...(sections === undefined ? {} : { sections }),
     readings: {
       mode: "probe",

@@ -231,8 +231,8 @@ test("prepare-commit stops Graph's engine while its finalizer waits on a lock", 
     engine = await writtenPid(pidFile);
     const location = await Effect.runPromise(resolveStoreLocation(repo.root));
     await new Promise<void>((locked) => {
-      held = withStoreLock(
-        join(location.directory, "code-work", "lifecycle"),
+      held = withFileLock(
+        join(location.directory, "code-work", "lifecycle", "lock"),
         async () => {
           locked();
           await released;
@@ -273,7 +273,7 @@ import {
 } from "../../../packages/harness/src/budget/local.ts";
 import { runPreparationChild } from "../../../packages/harness/src/commit-prepare.ts";
 import { withCodeWork } from "../../../packages/harness/src/code-work.ts";
-import { withStoreLock } from "../../../packages/harness/src/stack/store.ts";
+import { withFileLock } from "../../../packages/records-core/src/file-lock.ts";
 
 test("a review stops preparation's detached Graph engine before releasing its grant", async () => {
   const repo = await fixtureRepository();

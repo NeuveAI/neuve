@@ -1,4 +1,3 @@
-import { captureOutlineSource } from "../../graph-outline.ts";
 import { CrossBatchClaim } from "../../readings/answers.ts";
 import { readData } from "@neuve/records-core";
 import { copyJson, type Context } from "@earendil-works/chord";
@@ -23,8 +22,6 @@ import {
   type RangeView,
 } from "../../pipeline.ts";
 import { snapshotByKey } from "../../scope.ts";
-import { readSettings } from "../../settings.ts";
-import { freezeStackRun, runStackSettings } from "../../stack/frozen-state.ts";
 import type { ToolSpec } from "../../toolkit.ts";
 import { ChangeMap } from "../../review-map.ts";
 import { candidateObligations, commitsByPath } from "../../scope-text.ts";
@@ -259,42 +256,6 @@ export const stageRun = (
     return readData(RunSetup, copyJson(doc.setup));
   };
 
-  /** The stack tools' frozen state, while they are on; the gap is written once per run. */
-  const stackOf = async (signal: AbortSignal | undefined) => {
-    const config = ctx.config.stack;
-    if (config === undefined) return undefined;
-    const stack = await run(
-      freezeStackRun({
-        source: captureOutlineSource(),
-        repository: ctx.repository,
-        storeDirectory: ctx.location.directory,
-        cycleId: ctx.cycleId,
-        range: ctx.range,
-        config,
-        settings: runStackSettings(readSettings()),
-      }),
-      signal,
-    );
-    if (
-      stack.state === undefined &&
-      !ctx.log
-        .read()
-        .some(
-          (entry) =>
-            entry.type === "gap" && entry["kind"] === "stack-unavailable",
-        )
-    )
-      ctx.log.write({
-        type: "gap",
-        stage: "frame",
-        kind: "stack-unavailable",
-        detail:
-          "The sources of the libraries this change uses couldn't be read, so context from them is missing.",
-        cause: stack.unavailable ?? "unknown",
-      });
-    return stack;
-  };
-
   const viewOf: StageRun["view"] = (from, signal) =>
     views(JSON.stringify([from.precompute, from.setup ?? null]), async () => {
       const stored = await factsOf(from.precompute, signal);
@@ -326,11 +287,9 @@ export const stageRun = (
         }),
         signal,
       );
-      const stack = await stackOf(signal);
       const setup = from.setup;
       return {
         ...built,
-        ...(stack === undefined ? {} : { stack }),
         ...(setup === undefined
           ? {}
           : {

@@ -90,7 +90,6 @@ const fixture = async () => {
     upgrade,
     list,
     config: join(store, "capture.json"),
-    stack: join(store, "stack.json"),
     claude: join(hooks.CLAUDE_CONFIG_DIR, "settings.json"),
     codex: join(hooks.CODEX_HOME, "hooks.json"),
     gitHook: (name: string) => join(repository, ".git/hooks", name),
@@ -169,7 +168,6 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
     "--session-trailer",
     "--command",
     f.copy,
-    "--no-stack",
   );
   expect(enabled.code, enabled.stderr).toBe(0);
   const [claudeBefore, codexBefore] = await Promise.all([
@@ -179,9 +177,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
   const hooks = ["prepare-commit-msg", "post-rewrite", "post-commit"];
   const original = JSON.parse(await readFile(f.config, "utf8"));
   await writeFile(f.config, JSON.stringify({ ...original, gitHooks: hooks }));
-  const stack = await readFile(f.stack, "utf8");
   const past = new Date("2020-01-01T00:00:00Z");
-  await utimes(f.stack, past, past);
   await rm(f.copy);
 
   const fromSource = await f.source("setup", "upgrade", "--no-skills");
@@ -240,13 +236,11 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
       ),
     ).toContain(written);
   }
-  expect(await readFile(f.stack, "utf8")).toBe(stack);
-  expect((await stat(f.stack)).mtimeMs).toBe(past.getTime());
   expect(
     await Bun.file(join(other.repository, ".git/neuve/capture.json")).exists(),
   ).toBe(false);
 
-  const files = [f.config, f.stack, f.claude, f.codex, ...hooks.map(f.gitHook)];
+  const files = [f.config, f.claude, f.codex, ...hooks.map(f.gitHook)];
   await Promise.all(files.map((path) => utimes(path, past, past)));
   const setup = await f.installed(
     "setup",
@@ -271,11 +265,7 @@ test("upgrade repairs dead hooks with backups, and healthy setup and upgrade lea
 test("upgrade keeps an absent Codex listed and leaves its hook file absent", async () => {
   const f = await fixture();
   await markSetUp(f.repository);
-  const enabled = await f.setupHooks(
-    "--agents",
-    "claude-code,codex",
-    "--no-stack",
-  );
+  const enabled = await f.setupHooks("--agents", "claude-code,codex");
   expect(enabled.code, enabled.stderr).toBe(0);
   await rm(f.codex);
 
@@ -330,7 +320,6 @@ test("only the compiled CLI flags capture that calls a different working install
     "claude-code",
     "--command",
     f.copy,
-    "--no-stack",
   );
   expect(enabled.code, enabled.stderr).toBe(0);
   expect(

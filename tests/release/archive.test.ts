@@ -235,7 +235,6 @@ describe.skipIf(!available)("the native release archive", () => {
       "@earendil-works/chord@1.0.0",
       "@earendil-works/pi-ai@1.0.0",
       "@earendil-works/pi-durable@1.0.0",
-      "@sigstore/verify@4.1.2",
       "standardwebhooks@1.1.1",
     ]) {
       expect(

@@ -100,6 +100,6 @@ The next Graph load to measure is commit-time hybrid lead rounds (10.117–10.11
 
 - Full-profile preparation has no incremental path: each new commit is prepared from scratch: about 34 s on the Neuve repository on 24 October, about 22.5 s after the relation-phase work of 25 October, with identical snapshots ([research 08](../../research/08-graph-full-preparation.md)). Parsing is about 5%; per-file and global relation passes are most of the rest. Reusing a file's relations exactly needs per-pass dependency tracking, the open item in ADR 0006 and 0007; research 08 records what each pass reads, as groundwork. For now, the harness prepares each commit right after its commit-time job, so the next commit finds its parent ready.
 - How long the instance stays alive when idle: measured, not chosen yet.
-- Whether the instance's cache stays beside each repository's store or becomes user-level, as the [stack store](0012-stack-store.md) is.
+- Whether the instance's cache stays beside each repository's store or becomes user-level.
 - How often leads are found ready: unknown until the ready-against-computed count has run on real reviews (the owner's answer).
 - Whether bases other than a commit's parent are prepared at commit time depends on how commit-time leads are keyed for multi-commit ranges.

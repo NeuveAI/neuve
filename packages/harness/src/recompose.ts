@@ -157,18 +157,6 @@ export const recompose = (options: {
       },
     });
     yield* Log.append([event]);
-    // The request also queues its stack fetch; a recompose reads stored stages only, so it is
-    // dropped before any worker on this store could run it.
-    const fetch = (yield* queue.list({
-      states: ["waiting", "delayed"],
-      limit: 10_000,
-    })).find(
-      (entry) =>
-        entry.kind === "stack.fetch" &&
-        entry.dedupeKey ===
-          `stack.fetch:review:${stored.payload.runKey}:${generation}`,
-    );
-    if (fetch !== undefined) yield* queue.drop(fetch.seq);
     const job = Option.getOrUndefined(yield* queue.take([...REVIEW_RUN_KINDS]));
     if (
       job === undefined ||

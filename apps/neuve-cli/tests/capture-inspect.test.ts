@@ -60,22 +60,18 @@ test("a hook calling a program that is gone is a finding, and setup hooks repair
     return path;
   };
   const setUp = (command: string) =>
-    runSetupHooks(
-      [
-        "--repo",
-        repo,
-        "--agents",
-        "claude-code",
-        "--claude-settings",
-        files["claude-code"],
-        "--codex-hooks",
-        files.codex,
-        "--command",
-        command,
-        "--no-stack",
-      ],
-      { stackStore: join(root, "stack") },
-    );
+    runSetupHooks([
+      "--repo",
+      repo,
+      "--agents",
+      "claude-code",
+      "--claude-settings",
+      files["claude-code"],
+      "--codex-hooks",
+      files.codex,
+      "--command",
+      command,
+    ]);
 
   expect(await inspectCapture(repo, hookFiles)).toEqual({
     configured: false,

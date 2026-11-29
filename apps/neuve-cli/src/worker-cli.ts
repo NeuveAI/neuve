@@ -62,7 +62,6 @@ import {
   HybridModels as HarnessHybridModels,
   Relations as HarnessRelations,
   Scope as HarnessScope,
-  Stack as HarnessStack,
 } from "@neuve/harness";
 import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
@@ -75,7 +74,6 @@ import {
 } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 import { prepareWorkerStore, warnIfPaused } from "./installed-copy.ts";
-import { runStackFetchChild, runStackIndexChild } from "./stack-cli.ts";
 import { CLI_VERSION } from "./cli-version.ts";
 
 export const WORKER_HELP = `Usage:
@@ -386,7 +384,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         );
         return refuse({
           refused: Option.isSome(newer)
-            ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the newer build that queued it.`
+            ? `The job is ${newer.value.kind} (${newer.value.state}), a kind this build does not know. Use the build that queued it.`
             : "That job ID has no job in this store.",
         });
       }
@@ -791,17 +789,6 @@ const runForeground = (
         workers: HarnessHybridModels.hybridWorkers,
       }),
       "scope.fetch": HarnessScope.scopeFetchHandler({ repository, location }),
-      // Stack sources: fetch and index in children at nice 10, behind the gate.
-      "stack.fetch": HarnessStack.stackFetchHandler({
-        repository,
-        location,
-        command: Starter.currentCliCommand(),
-      }),
-      "stack.index": HarnessStack.stackIndexHandler({
-        repository,
-        location,
-        command: Starter.currentCliCommand(),
-      }),
     };
     return yield* Effect.andThen(
       prepareWorkerStore(location),
@@ -1020,12 +1007,6 @@ export const runWorkerCli = async (
           .array(z.string().regex(/^[0-9a-f]{40,64}$/))
           .parse(values.parent ?? []),
       });
-    case "stack-fetch":
-      guardChild();
-      return runStackFetchChild(values.input);
-    case "stack-index":
-      guardChild();
-      return runStackIndexChild(values.input);
     case "run": {
       const idleSeconds = z.coerce
         .number()

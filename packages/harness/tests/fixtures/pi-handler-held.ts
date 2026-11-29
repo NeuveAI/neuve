@@ -378,7 +378,6 @@ const observed = await Effect.runPromise(
         deadline: policy === "deadline" ? Duration.millis(15_050) : undefined,
         stub: { turnLimit: 1 },
         search: {},
-        stack: undefined,
       });
       const queue = yield* JobQueue.JobQueue;
       if (policy?.startsWith("close-")) {

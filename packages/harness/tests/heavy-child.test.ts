@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 import { Effect, Deferred } from "effect";
 import {
   Log,
@@ -98,84 +97,6 @@ test("dropping a running preparation during a review stops its child", async () 
     expect(interrupted).toBe(true);
     expect(existsSync(marker)).toBe(true);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}, 15000);
-
-test("cancelled stack fetch handler lets its child stop the detached fetch group", async () => {
-  const { stackFetchHandler } = await import("../src/stack/handler.ts");
-  const { emptyRepoStack, writeRepoStack } =
-    await import("../src/stack/repo-state.ts");
-  const { Fiber } = await import("effect");
-  const root = mkdtempSync(join(tmpdir(), "heavy-child-term-"));
-  const location = storeLocationIn(join(root, "store"));
-  const marker = join(root, "group-pid");
-  const term = join(root, "term");
-  const script = join(root, "child.ts");
-  const watched = fileURLToPath(
-    new URL("../src/stack/git-store.ts", import.meta.url),
-  );
-  writeFileSync(
-    script,
-    `
-    import { runWatched } from ${JSON.stringify(watched)};
-    const controller = new AbortController();
-    process.on("SIGTERM", () => { Bun.write(${JSON.stringify(term)}, "TERM"); controller.abort(); });
-    await runWatched(["/bin/sh", "-c", ${JSON.stringify(`echo $$ > '${marker}'; exec sleep 60`)}], { PATH:"/usr/bin:/bin" }, {
-      watch: ${JSON.stringify(root)}, capBytes:10000000, timeoutMs:60000, killGraceMs:5000, signal:controller.signal,
-    }).catch(() => {});
-    process.exit(0);
-  `,
-  );
-  let group = 0;
-  try {
-    await writeRepoStack(location.directory, emptyRepoStack(true));
-    value(
-      await runIn(location)(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const queue = yield* JobQueue.JobQueue;
-            const queued = yield* queue.enqueue({
-              kind: "stack.fetch",
-              dedupeKey: "term",
-              payload: { reason: "setup", revisions: ["a".repeat(40)] },
-            });
-            const job = queued.job;
-            const fiber = yield* Effect.forkChild(
-              stackFetchHandler({
-                repository: root,
-                location,
-                home: root,
-                command: [process.execPath, "--no-env-file", script],
-              })(job),
-            );
-            for (let n = 0; !existsSync(marker) && n < 200; n++)
-              yield* Effect.sleep("10 millis");
-            expect(existsSync(marker)).toBe(true);
-            group = Number(
-              yield* Effect.promise(() => Bun.file(marker).text()),
-            );
-            yield* Fiber.interrupt(fiber);
-          }),
-        ).pipe(
-          Effect.provide(JobQueue.layer),
-          Effect.provide(Computations.layer),
-        ),
-      ),
-    );
-    expect(existsSync(term)).toBe(true);
-    let alive = true;
-    try {
-      process.kill(-group, 0);
-    } catch {
-      alive = false;
-    }
-    expect(alive).toBe(false);
-  } finally {
-    if (group > 0)
-      try {
-        process.kill(-group, "SIGKILL");
-      } catch {}
     rmSync(root, { recursive: true, force: true });
   }
 }, 15000);

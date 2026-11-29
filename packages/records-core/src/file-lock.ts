@@ -194,7 +194,7 @@ const recover = async (lock: string, seen: Observation, marker: string) => {
 };
 
 /**
- * Exclusive PID/UUID lock shared with the stack store. Recovery rechecks the dead marker under
+ * Exclusive PID/UUID lock. Recovery rechecks the dead marker under
  * a recovery guard; release retains the published inode and removes only our marker or a matching inode after a read failure. Work must await publication before return.
  * An ownerless legacy lock is never taken over: its writer may still be alive between create and write.
  */

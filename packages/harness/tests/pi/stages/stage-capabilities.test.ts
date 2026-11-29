@@ -30,7 +30,6 @@ test("freezing a Claude route refuses a loop-owning runtime that lacks what stag
     prepareReviewConfig({
       location: storeLocationIn("/unused"),
       search: {},
-      stack: undefined,
       route,
       runtimes: registry,
     }),
@@ -92,7 +91,6 @@ test("freezing a route on the Codex runtime's capabilities refuses it, naming wh
     prepareReviewConfig({
       location: storeLocationIn("/unused"),
       search: {},
-      stack: undefined,
       route,
       runtimes: { ...fake.registry, capabilities: () => Effect.succeed(codex) },
     }),

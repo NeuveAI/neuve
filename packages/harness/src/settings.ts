@@ -21,7 +21,6 @@ import { z } from "zod";
 import { JOB_POLICIES } from "@neuve/records-core";
 import { RUN_LIFETIME } from "./budget.ts";
 import { runLogTracer, type RunLog } from "./run-log.ts";
-import { StackSettings } from "./stack/settings.ts";
 import { StepEffort, activeStepEffort } from "./route.ts";
 import { isCompiled } from "./compiled.ts";
 
@@ -54,8 +53,8 @@ export const Settings = z.strictObject({
         .optional(),
     })
     .optional(),
-  /** Stack sources: off switch, total cap, git hosts, private default registry. */
-  stack: StackSettings.optional(),
+  /** Ignored: still parsed so a settings file that holds it is not refused. */
+  stack: z.unknown().optional(),
   /**
    * `route`: the route a review runs on when `neuve review` names none, and the one a worker checks
    * it can serve; the Anthropic route when absent. `claude` is the Claude

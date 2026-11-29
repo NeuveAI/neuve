@@ -23,9 +23,6 @@ export const SpoolLine = z.strictObject({
  * a worker picks up, retries and bounds jobs; it does no product work. `review.run` is enqueued with
  * `review.requested@1` and runs the harness pipeline for one review request. `scope.fetch` is
  * enqueued with `cycle.opened@1` and fetches the cycle's scope snapshot once per cycle.
- * `stack.fetch` fetches a repository's stack sources into the user-level stack store: enqueued
- * by `neuve setup stack`, by `commit.prepare` when a commit changes a declared lockfile, and with
- * `review.requested@1`; `stack.index` builds the store's index for the trees a fetch added.
  * `commit.hybrid` computes a prepared commit's hybrid leads: chunk vectors for its
  * changed code and each hunk's fused, reranked candidates. `commit.prepare` enqueues it after a
  * commit is prepared, and only while the user's settings turn hybrid preparation on.
@@ -46,8 +43,6 @@ export const JobKind = z.enum([
   "judgement.prepare@1",
   "scope.fetch",
   "scope.fetch@2",
-  "stack.fetch",
-  "stack.index",
   "commit.hybrid",
 ]);
 
@@ -112,24 +107,6 @@ export const WorkerProbePayload = z.strictObject({
 
 /** Input of a `retention.prune` job: none. The cutoff is taken when the job runs. */
 export const RetentionPrunePayload = z.strictObject({});
-
-/**
- * Input of a `stack.fetch` job enqueued by `neuve setup stack`, by `commit.prepare` or as a job's
- * continuation: the commits whose pins to fetch. One enqueued with `review.requested@1` carries none
- * and reads its event's range. A continuation carries when its chain started (`since`), so entries
- * the chain already found unavailable are not retried in it.
- */
-export const StackFetchPayload = z.strictObject({
-  reason: z.enum(["setup", "commit", "review"]),
-  revisions: z.array(GitOid).min(1).max(4),
-  baseRef: z.string().min(1).max(512).optional(),
-  since: Instant.optional(),
-});
-
-/** Input of a `stack.index` job: the store trees to index. */
-export const StackIndexPayload = z.strictObject({
-  trees: z.array(GitOid).min(1).max(1_000),
-});
 
 /** Input of a `commit.hybrid` job: the prepared commit, as its `commit.recorded@1` event named it. */
 export const CommitHybridPayload = z.strictObject({

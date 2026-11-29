@@ -22,7 +22,6 @@ import { Settings, telemetryMode, tracerLayer } from "../src/settings.ts";
 import { withAttemptMetrics } from "../src/telemetry.ts";
 import { startLogSpan } from "../src/log-span.ts";
 import { openHybridLog, withHybridLog } from "../src/commit-hybrid.ts";
-import { stackJobLog } from "../src/stack/handler.ts";
 import { modelCallCounts } from "../src/receipt.ts";
 import { JOURNAL_FILE, openCaptureJournal } from "../src/pi/capture/journal.ts";
 
@@ -201,12 +200,11 @@ for (const enabled of [false, true]) {
   }, 60_000);
 }
 
-test("off gates admission, hybrid and stack writers before telemetry can reach disk", async () => {
+test("off gates admission and hybrid writers before telemetry can reach disk", async () => {
   const location = storeLocationIn(join(root, "other-logs"));
   const logs = [
     openAdmissionLog(location, "request", false),
     openHybridLog(location.directory, "commit", false),
-    stackJobLog(location, "fetch", 1, false),
   ];
   for (const log of logs) {
     log.write({ type: "run.started" });

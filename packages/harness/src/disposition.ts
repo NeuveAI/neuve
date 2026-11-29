@@ -136,8 +136,7 @@ export const anchorResolves = (
   if (owned) return true;
   return checks.references.some((reference) => {
     const source = reference.source;
-    // A stack source is never under review: no finding anchors in its region.
-    if (source.origin === "scope" || source.origin === "stack") return false;
+    if (source.origin === "scope") return false;
     const side = referenceSide(source, checks.sideOf);
     return (
       side !== undefined &&

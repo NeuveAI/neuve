@@ -28,9 +28,8 @@ import { assertCompatible } from "./store.ts";
  * stored rather than deciding again.
  *
  * Nothing here wakes the worker. The worker that runs the asking job also runs the follow-on: its
- * review slot frees when that attempt ends, which wakes its loop (`startInSlot`), and its other
- * slots find the stack fetch on their next scan. `LocalJobPublication` publishes only jobs that
- * ended, so a waiting job has nothing to publish.
+ * review slot frees when that attempt ends, which wakes its loop (`startInSlot`).
+ * `LocalJobPublication` publishes only jobs that ended, so a waiting job has nothing to publish.
  */
 
 type ReviewRequested = Extract<RecordEvent, { kind: "review.requested@1" }>;
