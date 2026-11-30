@@ -77,7 +77,7 @@ Records has no column of its own for Ace's agents: nothing copies a session live
 
 The machine budget's host gains one kind of resource, a counted **pool**, and one command, **`neuve run`**. It gets no new scheduler: pools use the heaps, classes and connection-held grants the host already has.
 
-- **Pools:** `lane` (one running lane build: its host, workers and Graph), `agent` (one live Codex or Claude Code process, in Ace or started with `neuve run`) and `browser` (a Chrome and its DevTools server). Builds' steps, tests and typechecks take CPU permits, since CPU is what they spend. Caps are set once from the machine: permits from the cores, pools from memory, each pool's measured footprint against what is free. An environment variable overrides them, as today.
+- **Pools:** `lane` (one running lane build: its host, workers and Graph), `agent` (one live Codex or Claude Code process, in Ace or started with `neuve run`) and `browser` (a Chrome and its DevTools server). Builds' steps, tests and typechecks take CPU permits, since CPU is what they spend. Each pool's cap is `max(1, floor(T / t))`. T is the CPU threads the engine sizes from the host's cores. t is one thread for an agent and four for a lane build. Environment variables override the caps. See [the ruling on caps from the host's resources](../../process/decisions.md#the-engines-first-slice) (17.127).
 - **No deadlock** (this record's design, not an owner ruling): a holder may wait only for a resource later in the order `agent`, `lane`, `browser`, then CPU permits. This extends the budget's rule that a holder never waits for more (row MB7 of the machine budget proposal, accepted by [10.93](../../process/decisions.md#area-10-harness-m3-18-october-2026), kept at commit `d433359f`): no holder waits for its own kind. An agent may start a lane build, so `agent` comes first. Work started inside a holder's own footprint inherits its grant instead of asking, as inherited CPU work does today ([`cpu.ts`](../../packages/harness/src/budget/cpu.ts) line 8): a Claude session starting `codex exec` inherits its `agent` grant, and the agents of a lane build's own validation channels inherit the `lane` grant. A lane build started from inside a lane build is refused at once with a plain error, because waiting there could deadlock.
 - **`neuve run --pool <name> [--permits n] --owner <path> -- <command>`** asks the host and waits in the queue. Once admitted, it starts the command in its own process group with the grant at descriptor 3, and ends the group when the command ends, the grant's connection closes or the owner ends. Ace and the dev tooling call the same thing as a library function, `admitProcess`, the existing `acquireGrant` extended to spawn and reap.
 - **Reaping:** the host never signals a process. Each starter ends its own group, by its connection, its stdin lifeline and its process group, and never by checking process IDs. Any process that queues work may start the host, as any process that queues work starts the worker today.
@@ -145,7 +145,7 @@ Each caller adds one step to what it already does: it asks before it spawns.
 6. **The harness and Graph.** They keep their grants and move to owner paths.
 7. **Isolates**, when they are built.
 
-Done when a wave of lanes started at once keeps the Mac's load bounded while the extra work waits its turn, shown with load averages and process counts from before and after.
+Done when tests check the cap rule against given host figures, work is never admitted above the cap, and waiting work is admitted as places free. Pool work waits when it cannot reach a current engine. One small real run with a low cap shows the engine's held and waiting counts. See [the ruling on how to prove the cap](../../process/decisions.md#the-engines-first-slice) (17.127).
 
 ## The owner's rulings (28 November 2026)
 
@@ -176,13 +176,14 @@ What all four share: an agent is a session with a parent link, work over a cap w
 
 ## Not built
 
-All of it: pools, owner paths, `queued`, stopping and resuming Claude Code and Codex processes that are idle or waiting on a person's answer, `neuve run`, `admitProcess`, and live jobs in `neuve jobs`. The socket has no message yet for watching jobs or listing them: `observe` returns numbers only.
+The first slice includes the `lane` and `agent` pools, the on-demand engine, the lane build's ask, `neuve run` and the live list in `neuve jobs`. See [the first slice's cap, job list and browser rulings](../../process/decisions.md#the-engines-first-slice) (17.127 to 17.129).
+
+Owner paths, `queued`, `admitProcess`, Ace's grants and the browser pool are not built. Stopping and resuming Claude Code and Codex processes that are idle or waiting on a person's answer, and watching live jobs over the socket, are also open.
 
 ## Not verified
 
 - Whether a hosting worker can stay up for another repository's grants without changing its idle exit.
 - Whether Codex's app server and Claude Code's SDK process pass an inherited descriptor on to their own children, so that a grant covers their tool processes.
-- How many agents and lane builds this Mac can run; the caps are to be measured.
 - The Claude Code subagent limits, which come from docs read in part.
 - How Ace's bash tool for pi agents can be wrapped: it is pi's own tool, and the hook point was not read.
 - That agents inside a lane build's validation channels, which inherit the lane's grant, stay within the lane's measured footprint.
