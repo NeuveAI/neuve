@@ -174,15 +174,30 @@ export const runUpgradeCli = async (
         },
         stdin: "inherit",
         stdout: "inherit",
-        stderr: "inherit",
+        stderr: values.json ? "pipe" : "inherit",
       },
     );
     const stop = () => child.kill("SIGTERM");
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     try {
+      let stderr = "";
+      if (child.stderr) {
+        const decoder = new TextDecoder();
+        for await (const chunk of child.stderr)
+          stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(
+            -4096,
+          );
+        stderr += decoder.decode();
+      }
       const code = await child.exited;
-      return code === 2 ? 1 : code;
+      if (code === 0) return 0;
+      const details = stderr.trimEnd().split(/\r?\n/).slice(-5).join("\n");
+      throw new CliFailure(
+        "failed",
+        "upgrade_failed",
+        `Installer exited with code ${code}.${details ? `\n${details}` : ""}`,
+      );
     } finally {
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);

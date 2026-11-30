@@ -398,6 +398,29 @@ describe("neuve CLI boundary", () => {
         message: "--cli-binary takes the path to an executable Neuve binary.",
       },
     });
+    const unusableGraph = await run([
+      "setup",
+      "--repo",
+      root,
+      "--graph-binary",
+      join(root, "source.custom"),
+      "--json",
+    ]);
+    expect({
+      exitCode: unusableGraph.exitCode,
+      stdout: unusableGraph.stdout,
+      failure: JSON.parse(unusableGraph.stderr),
+    }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      failure: {
+        status: "error",
+        class: "refused",
+        reason: "graph_binary_unusable",
+        message:
+          "--graph-binary takes the path to an executable Neuve Graph binary.",
+      },
+    });
   });
 
   // A missing scope value should tell the caller what a replacement must be.

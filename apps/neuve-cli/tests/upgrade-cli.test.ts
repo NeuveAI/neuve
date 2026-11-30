@@ -13,6 +13,7 @@ import {
 
 const script = new TextEncoder().encode("echo verified\n");
 const digest = createHash("sha256").update(script).digest("hex");
+
 describe("release upgrade boundary", () => {
   // Versions become release tags, so ambiguous numeric identifiers and empty parts must refuse.
   test("accepts semantic versions and rejects malformed identifiers", () => {
@@ -69,12 +70,12 @@ describe("release upgrade boundary", () => {
     );
   });
 
-  // A missing release asset needs its filesystem cause. The download base and version can be private.
-  test("keeps the release-file diagnostic without printing the supplied location", async () => {
+  const withCompiledRelease = async (
+    check: (fixture: { binary: string; releases: string }) => Promise<void>,
+  ) => {
     const root = await mkdtemp(join(tmpdir(), "neuve-upgrade-cli-"));
     try {
       const version = "1.0.0";
-      const tag = "v1.2.3-private";
       const prefix = join(root, "prefix");
       const binary = join(prefix, "bin", "neuve");
       await mkdir(join(prefix, "bin"), { recursive: true });
@@ -103,7 +104,16 @@ describe("release upgrade boundary", () => {
           repository: "example/neuve",
         }),
       );
-      const releases = join(root, "private mirror");
+      await check({ binary, releases: join(root, "private mirror") });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  // A missing release asset needs its filesystem cause. The download base and version can be private.
+  test("keeps the release-file diagnostic without printing the supplied location", async () => {
+    await withCompiledRelease(async ({ binary, releases }) => {
+      const tag = "v1.2.3-private";
       await Bun.write(join(releases, "download", tag, "SHA256SUMS"), "");
       const invalidVersion = Bun.spawnSync([binary, "upgrade", "--json"], {
         env: {
@@ -144,8 +154,45 @@ describe("release upgrade boundary", () => {
       );
       expect(error).not.toContain(tag);
       expect(error).not.toContain(releases);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    });
+  }, 60_000);
+
+  test("reports an installer exit as one JSON failure with the stderr tail", async () => {
+    await withCompiledRelease(async ({ binary, releases }) => {
+      const release = join(releases, "latest", "download");
+      const installer = [
+        "echo 'earlier diagnostic' >&2",
+        "printf 'one\\ntwo\\nthree\\nfour\\n\\033[2Jmissing command\\n' >&2",
+        "exit 127",
+      ].join("\n");
+      const checksum = createHash("sha256").update(installer).digest("hex");
+      await Bun.write(join(release, "install.sh"), installer);
+      await Bun.write(join(release, "SHA256SUMS"), `${checksum}  install.sh\n`);
+
+      const result = Bun.spawnSync(
+        [binary, "upgrade", "--version", "latest", "--json"],
+        {
+          env: {
+            ...process.env,
+            NEUVE_DOWNLOAD_BASE: pathToFileURL(releases).href,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expect({
+        exitCode: result.exitCode,
+        stderr: result.stderr.toString(),
+      }).toEqual({
+        exitCode: 1,
+        stderr: `${JSON.stringify({
+          status: "error",
+          class: "failed",
+          reason: "upgrade_failed",
+          message:
+            "Installer exited with code 127.\none\ntwo\nthree\nfour\nmissing command",
+        })}\n`,
+      });
+    });
   }, 60_000);
 });
