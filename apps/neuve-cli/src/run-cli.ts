@@ -70,6 +70,7 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
           : ["inherit", "inherit", "inherit", grant.descriptor],
       env: { ...process.env, NEUVE_POOLS_HELD: poolsHeld(pool, held) },
     });
+    grant?.setPid?.(child.pid);
     const code = await child.exited;
     const signal = child.signalCode;
     if (signal === null) return code;

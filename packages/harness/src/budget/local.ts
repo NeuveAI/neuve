@@ -105,6 +105,11 @@ const BudgetMessage = z.discriminatedUnion("kind", [
   z.strictObject({ version: z.literal(1), kind: z.literal("jobs") }),
   z.strictObject({
     version: z.literal(1),
+    kind: z.literal("set-pid"),
+    pid: PoolJob.shape.pid,
+  }),
+  z.strictObject({
+    version: z.literal(1),
     kind: z.literal("release"),
     observation: Observation.optional(),
   }),
@@ -340,6 +345,11 @@ export async function hostBudget(
           }
           if (claims.has(socket))
             throw new Error("Claim connections only accept settle or withdraw");
+          if (message.kind === "set-pid") {
+            if (!granted?.setPid) throw new Error("No pool grant to update");
+            granted.setPid(message.pid);
+            return;
+          }
           if (message.kind === "release") {
             granted?.release(message.observation);
             granted = undefined;
@@ -793,6 +803,13 @@ export function localBudget(
         descriptor,
         permits: reply.permits,
         ...(reply.numbers ? { numbers: reply.numbers } : {}),
+        ...(parsed.resource.kind === "pool" && {
+          setPid(pid: number) {
+            socket.write(
+              `${JSON.stringify({ version: 1, kind: "set-pid", pid })}\n`,
+            );
+          },
+        }),
         async release(observation) {
           if (released) return;
           released = true;

@@ -126,8 +126,9 @@ test("run reports 128 plus the signal when its child terminates by signal", asyn
   }
 }, 10_000);
 
-test("a surviving child keeps its place when the run wrapper is killed outright", async () => {
+test("jobs names the surviving child after its run wrapper is killed outright", async () => {
   const directory = scratch();
+  expect(Bun.spawnSync(["git", "init", "-q", directory]).exitCode).toBe(0);
   const wrapper = run(
     directory,
     `
@@ -135,6 +136,19 @@ test("a surviving child keeps its place when the run wrapper is killed outright"
     setTimeout(() => process.exit(0), 8000);
   `,
   );
+  const jobs = async () => {
+    const list = Bun.spawn(
+      [process.execPath, "--no-env-file", cli, "jobs", "--json"],
+      {
+        cwd: directory,
+        env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory },
+        stdout: "pipe",
+        stderr: "ignore",
+      },
+    );
+    const [output] = await Promise.all([list.stdout.text(), list.exited]);
+    return JSON.parse(output);
+  };
   const stream = wrapper.stdout.getReader();
   let childPid: number | undefined;
   try {
@@ -147,11 +161,13 @@ test("a surviving child keeps its place when the run wrapper is killed outright"
     wrapper.kill("SIGKILL");
     await wrapper.exited;
     const budget = localBudget(directory);
-    expect(await budget.observe()).toMatchObject({ agentHeld: 1 });
+    expect(await jobs()).toMatchObject([
+      { pid: childPid, pool: "agent", state: "held" },
+    ]);
     process.kill(childPid, "SIGTERM");
     childPid = undefined;
     await waitFor(async () => (await budget.observe()).agentHeld === 0);
-    expect(await budget.observe()).toMatchObject({ agentHeld: 0 });
+    expect(await jobs()).toEqual([]);
   } finally {
     if (childPid !== undefined) {
       try {

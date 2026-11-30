@@ -97,6 +97,7 @@ export interface Grant {
   readonly numbers?: Numbers;
   readonly signal?: AbortSignal;
   readonly descriptor?: number;
+  setPid?(pid: number): void;
   release(observation?: Observation): void | Promise<void>;
 }
 export type ReviewLease = (() => void) & { readonly signal?: AbortSignal };
@@ -932,8 +933,14 @@ export class Scheduler implements Budget {
         this.dequeued(waiter);
         pool.held.add(waiter);
         this.emitPool(name);
+        const { resource } = waiter.request;
         waiter.admit({
           permits: 0,
+          ...(resource.kind === "pool" && {
+            setPid(pid: number) {
+              resource.job.pid = pid;
+            },
+          }),
           release: () => {
             if (!pool.held.delete(waiter)) return;
             this.emitPool(name);
