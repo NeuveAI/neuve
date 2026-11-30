@@ -21,8 +21,8 @@ test("jobs lists live grants with or without Records and reads older or absent e
       { cwd: root, env, stdout: "pipe", stderr: "pipe" },
     );
     const [stdout, stderr, code] = await Promise.all([
-      child.stdout.text(),
-      child.stderr.text(),
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
       child.exited,
     ]);
     return { stdout, stderr, code };

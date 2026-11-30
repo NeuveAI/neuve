@@ -69,7 +69,7 @@ test("run gives the child a pool marker and live descriptor and returns its exac
     "two words",
   );
   try {
-    const output = await child.stdout.text();
+    const output = await new Response(child.stdout).text();
     expect(await child.exited).toBe(27);
     expect(JSON.parse(output)).toEqual({
       cwd: directory,
@@ -108,7 +108,7 @@ test("a second run waits at cap one and SIGTERM reaches the first child before i
     first.kill("SIGTERM");
     expect(await read()).toBe("received SIGTERM\n");
     expect(await first.exited).toBe(29);
-    expect(await second.stdout.text()).toBe("second ran\n");
+    expect(await new Response(second.stdout).text()).toBe("second ran\n");
     expect(await second.exited).toBe(0);
   } finally {
     stream.releaseLock();
@@ -146,7 +146,10 @@ test("jobs names the surviving child after its run wrapper is killed outright", 
         stderr: "ignore",
       },
     );
-    const [output] = await Promise.all([list.stdout.text(), list.exited]);
+    const [output] = await Promise.all([
+      new Response(list.stdout).text(),
+      list.exited,
+    ]);
     return JSON.parse(output);
   };
   const stream = wrapper.stdout.getReader();
