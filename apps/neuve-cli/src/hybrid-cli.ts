@@ -1,6 +1,6 @@
+import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { getPriority, setPriority } from "node:os";
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Layer } from "effect";
 import { Blobs, Computations } from "@neuve/records-core";
@@ -36,7 +36,7 @@ export const runHybridCli = async (
     await write(HELP);
     return command === undefined || command === "--help" ? 0 : 2;
   }
-  const { values } = parseArgs({
+  const { values } = parseCliArgs("neuve hybrid", {
     args: [...rest],
     strict: true,
     options: {
@@ -46,7 +46,7 @@ export const runHybridCli = async (
     },
   });
   if ((values.rev === undefined) === (values.range === undefined))
-    throw new Error(
+    throw usageFailure(
       "neuve hybrid prepare needs --range <base>..<head> or --rev <revision>",
     );
   const repository = resolve(values.repo ?? process.cwd());

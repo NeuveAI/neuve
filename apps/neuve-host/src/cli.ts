@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { asCliFailure, CliFailure, reportFailure, usageFailure } from "@neuve/runtime/failure";
 
 import { EffortSchema } from "@ace/channel/parse";
-import { PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type ModelRef, type Request } from "@ace/channel/protocol";
+import { ChannelRefusal, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type ModelRef, type Request } from "@ace/channel/protocol";
 
 import { appUrl, token } from "./auth";
 import { backup, restore } from "./backup";
 import { exportSeed, importSeed } from "./seed";
 import * as catalog from "./catalog";
+import { parseHostArgs } from "./cli-args";
 import { Connection, request } from "./client";
 import { config } from "./config";
 import * as directory from "./directory";
@@ -118,60 +119,15 @@ keychain. Store keys there for the desktop app, which starts without your shell'
 // The app installs the command under another name for Canary.
 const HELP = USAGE.replace(/\bace\b/g, config.command);
 
-const OPTIONS = {
-	project: { type: "string" },
-	name: { type: "string" },
-	model: { type: "string" },
-	effort: { type: "string" },
-	hosted: { type: "string" },
-	local: { type: "boolean" },
-	compute: { type: "boolean" },
-	chat: { type: "string" },
-	port: { type: "string" },
-	all: { type: "boolean" },
-	plans: { type: "boolean" },
-	choice: { type: "string" },
-	builds: { type: "boolean" },
-	team: { type: "boolean" },
-	detach: { type: "boolean" },
-	yes: { type: "boolean" },
-	now: { type: "boolean" },
-	channel: { type: "string" },
-	trace: { type: "string" },
-	level: { type: "string" },
-	since: { type: "string" },
-	grep: { type: "string" },
-	lines: { type: "string", short: "n" },
-	follow: { type: "boolean", short: "f" },
-	json: { type: "boolean" },
-	loopback: { type: "boolean" },
-	demo: { type: "string" },
-	help: { type: "boolean", short: "h" },
-	version: { type: "boolean" },
-} as const;
-
-function parse() {
-	try {
-		return parseArgs({ allowPositionals: true, options: OPTIONS });
-	} catch (error) {
-		// Node's message goes on to explain `--` for positionals, which no command here takes.
-		const [problem] = (error as Error).message.split(". ");
-		console.error(`${problem}. Run ${config.command} --help for usage.`);
-		process.exit(1);
-	}
-}
-
-const extended = await (await import("./runtime-hooks")).runtimeHooks().command?.(process.argv.slice(2));
-if (extended !== undefined) process.exit(extended);
-const { values: flags, positionals } = parse();
-const [command, ref, ...rest] = positionals;
+let flags: ReturnType<typeof parseHostArgs>["values"];
+let invoked: string | undefined;
 
 const model = parseModel;
 
 function effort(value: string) {
 	const parsed = EffortSchema.safeParse(value);
 	if (parsed.success) return parsed.data;
-	throw new Error(`--effort is one of ${EffortSchema.options.join(", ")}`);
+	throw usageFailure(`--effort is one of ${EffortSchema.options.join(", ")}`);
 }
 
 function chat(): ChatId | undefined {
@@ -441,7 +397,9 @@ async function own(ref: string, action: string): Promise<catalog.Listing> {
 	if (mine(ref) || !(await isHostRunning())) return catalog.find(ref);
 	const listing = listed(await local<Listing[]>({ op: "channels" }), ref);
 	if (!listing) return catalog.find(ref);
-	throw new Error(
+	throw new CliFailure(
+		"refused",
+		"channel_owner_required",
 		`${listing.name} is ${listing.owner}'s channel on ${listing.host}; only its owner can ${action}`,
 	);
 }
@@ -465,15 +423,35 @@ function printTabs(windows: WindowInfo[]): void {
 }
 
 /** Another Ace's host keeps its port; this command reaches its own host on another one. */
-function advice(conflict: HostConflict): string {
+function advice(conflict: HostConflict): CliFailure {
 	if (conflict.reason === "owner") {
-		return `Leave it running. Pass --port for this host, or set ACE_HOME=${conflict.home} to use that one.`;
+		return new CliFailure(
+			"refused", "host_conflict",
+			`${conflict.message}\nLeave it running. Pass --port for this host, or set ACE_HOME=${conflict.home} to use that one.`,
+			[{
+				argv: ["env", `ACE_HOME=${conflict.home}`, config.command, "ls", "--port", String(conflict.port), "--team"],
+				when: "To list channels on the running host",
+			}],
+		);
 	}
-	// Two hosts must never share a data directory, so this ace gets its own home as well as a port.
-	return "Leave it running. Use an ace from the same version, or give this ace its own host: set ACE_HOME and ACE_PORT to unused values and run ace serve --loopback.";
+	return new CliFailure(
+		"refused", "host_conflict",
+		`${conflict.message}\nLeave it running. Use an ace from the same version, or give this ace its own host: set ACE_HOME and ACE_PORT to unused values and run ace serve --loopback.`,
+		[{
+			argv: ["sh", "-c", 'ACE_HOME="$(mktemp -d)" ACE_PORT=0 exec "$@"', "sh", config.command, "serve", "--loopback"],
+			when: "To start an isolated host",
+		}],
+	);
 }
 
-async function main() {
+async function main(args: string[]) {
+	const extended = await (await import("./runtime-hooks")).runtimeHooks().command?.(args);
+	if (extended !== undefined) return extended;
+	const { values, positionals } = parseHostArgs(args, config.command);
+	flags = values;
+	const [command, ref, ...rest] = positionals;
+	invoked = command;
+
 	if (flags.version) {
 		return console.log(
 			config.version
@@ -491,15 +469,15 @@ async function main() {
 	}
 	switch (command) {
 		case "tabs":
-			if (positionals.length !== 1) throw new Error("ace tabs [--port <port>] [--json]");
+			if (positionals.length !== 1) throw usageFailure("ace tabs [--port <port>] [--json]");
 			return printTabs(await local<WindowInfo[]>({ op: "windows" }));
 		case "tab": {
 			if (ref !== "rename" || rest.length !== 4) {
-				throw new Error("ace tab rename <window> <channel> <tab> <name> [--port <port>] [--json]");
+				throw usageFailure("ace tab rename <window> <channel> <tab> <name> [--port <port>] [--json]");
 			}
 			const [window, channel, tab, value] = rest as [string, string, string, string];
 			const name = value.trim();
-			if (name.length > 80) throw new Error("Tab names must be at most 80 characters");
+			if (name.length > 80) throw usageFailure("Tab names must be at most 80 characters");
 			const updated = await local<WindowInfo>({ op: "tab-rename", window, channel, tab, name });
 			return printTabs([updated]);
 		}
@@ -514,7 +492,7 @@ async function main() {
 			if (flags.since) {
 				filter.since = since(flags.since);
 				if (Number.isNaN(filter.since)) {
-					throw new Error("--since takes a duration such as 10m, 2h or 1d, or a date");
+					throw usageFailure("--since takes a duration such as 10m, 2h or 1d, or a date");
 				}
 			}
 			if (flags.grep) filter.grep = flags.grep;
@@ -559,14 +537,14 @@ async function main() {
 		}
 		case "restore": {
 			if (positionals.length !== 2) {
-				throw new Error("ace restore <backup-directory> [--project <dir>] [--name <name>]");
+				throw usageFailure("ace restore <backup-directory> [--project <dir>] [--name <name>]");
 			}
 			const record = await restore(ref!, { dir: flags.project, name: flags.name });
 			return console.log(`${record.name}\t${record.id}`);
 		}
 		case "import": {
 			if (positionals.length !== 2) {
-				throw new Error("ace import <seed-file> [--project <dir>] [--name <name>] [--now]");
+				throw usageFailure("ace import <seed-file> [--project <dir>] [--name <name>] [--now]");
 			}
 			const record = await importSeed(ref!, {
 				dir: flags.project || process.cwd(),
@@ -582,12 +560,12 @@ async function main() {
 		case "project": {
 			const [value, who] = rest;
 			if (!value || !["access", "share", "unshare"].includes(ref!)) {
-				throw new Error("ace project access|share|unshare <project> [team|<github login>]");
+				throw usageFailure("ace project access|share|unshare <project> [team|<github login>]");
 			}
 			const project = await projectRef(value);
 			const access = await local<ProjectAccess>({ op: "project-access", project });
 			if (ref === "access") return printAccess(access);
-			if (!who) throw new Error(`ace project ${ref} <project> team|<github login>`);
+			if (!who) throw usageFailure(`ace project ${ref} <project> team|<github login>`);
 			const person = who === "team" ? TEAM : findPerson(access.people, who).person;
 			const shared = ref === "share";
 			await local({ op: "project-share", project, person, shared });
@@ -658,7 +636,7 @@ async function main() {
 			const port = Number(flags.port || config.port);
 			const info = await health(port);
 			if (!info || info.home !== config.home) {
-				throw new Error("Start this host with ace serve first");
+				throw loopback.hostNotRunning(port, "Start this host with ace serve first");
 			}
 			const url = appUrl(port);
 			url.hash = new URLSearchParams({ token: token() }).toString();
@@ -671,7 +649,7 @@ async function main() {
 		case "key": {
 			const name = rest[0];
 			if (!name || !/^[A-Z][A-Z0-9_]*$/.test(name)) {
-				throw new Error("ace key set|rm <NAME>, such as OPENAI_API_KEY");
+				throw usageFailure("ace key set|rm <NAME>, such as OPENAI_API_KEY");
 			}
 			const running = await isHostRunning();
 			if (ref === "rm") {
@@ -680,11 +658,11 @@ async function main() {
 					: await forget(name);
 				return console.log(removed ? `Removed ${name}` : `No ${name} in the keychain`);
 			}
-			if (ref !== "set") throw new Error("ace key set|rm <NAME>");
+			if (ref !== "set") throw usageFailure("ace key set|rm <NAME>");
 			// From stdin so the key stays out of shell history and the process list.
 			if (process.stdin.isTTY) process.stderr.write(`${name} (end with Ctrl-D): `);
 			const value = (await new Response(Bun.stdin.stream()).text()).trim();
-			if (!value) throw new Error("No key on stdin");
+			if (!value) throw usageFailure("No key on stdin");
 			if (running) await local({ op: "key-store", name, value });
 			else await store(name, value);
 			return console.log(
@@ -693,10 +671,7 @@ async function main() {
 		}
 	}
 
-	if (!participant.has(command) && !owned[command]) {
-		throw new Error(`Unknown command ${command}\n\n${HELP}`);
-	}
-	if (!ref) throw new Error(`ace ${command} needs a channel`);
+	if (!ref) throw usageFailure(`ace ${command} needs a channel`);
 	const text = rest.join(" ");
 	if (participant.has(command)) {
 		const { name, host, session } = await join(ref);
@@ -719,11 +694,11 @@ async function main() {
 					));
 				}
 				case "say":
-					if (!text) throw new Error("Nothing to say");
+					if (!text) throw usageFailure("Nothing to say");
 					await session.request({ op: "say", chat: chat(), author: catalog.user, text });
 					return console.log(`Posted to ${name}.`);
 				case "ask": {
-					if (!text) throw new Error("Nothing to ask");
+					if (!text) throw usageFailure("Nothing to ask");
 					const body = {
 						op: "ask",
 						chat: chat(),
@@ -739,7 +714,11 @@ async function main() {
 						const { shared, owner } = await session.request<ChannelInfo>({ op: "info" });
 						if (shared || owner === catalog.user) throw error;
 						const github = (await roster()).find((member) => member.login === owner)?.github;
-						throw github ? new Error(error.message.replace(owner, github)) : error;
+						if (!github) throw error;
+						const message = error.message.replace(owner, github);
+						throw error instanceof ChannelRefusal
+							? new ChannelRefusal(error.reason, message)
+							: new Error(message);
 					};
 					if (flags.detach) {
 						await session.request(body).catch(refused);
@@ -758,19 +737,23 @@ async function main() {
 					const status = await session.request<string>({ op: "wait", submission });
 					await watching.waitForRunEnd();
 					if (status === "unanswered" && !runEnded) console.log(dim("  (stopped before answering)"));
-					if (status === "unanswered" || unanswered) process.exit(1);
+					if (status === "unanswered" || unanswered)
+						throw new CliFailure("failed", "ask_unanswered", "The run failed or stopped before answering.");
 					return;
 				}
 				case "answer": {
 					const target = { op: "answer", chat: chat(), author: catalog.user } as const;
 					if (flags.choice === undefined) {
-						if (!text) throw new Error("Nothing to answer");
+						if (!text) throw usageFailure("Nothing to answer");
 						await session.request({ ...target, text });
 					} else {
 						const choice = Number(flags.choice);
 						const [call] = rest;
 						if (!Number.isSafeInteger(choice) || choice < 1 || !call || rest.length !== 1) {
-							throw new Error("Give a positive option number and the call shown by ace watch.");
+							throw usageFailure("Give a positive option number and the call shown by ace watch.", [{
+								argv: [config.command, "watch", ref],
+								when: "To find the waiting question",
+							}]);
 						}
 						await session.request({ ...target, call, answers: [{ choices: [choice - 1] }] });
 					}
@@ -778,7 +761,10 @@ async function main() {
 				}
 				case "plan": {
 					const [plan] = rest;
-					if (!plan || rest.length !== 1) throw new Error("Give the plan shown by ace watch --plans.");
+					if (!plan || rest.length !== 1) throw usageFailure("Give the plan shown by ace watch --plans.", [{
+						argv: [config.command, "watch", ref, "--plans"],
+						when: "To find the plan",
+					}]);
 					const value = await session.request<{ hash: string; text: string }>({ op: "plan", chat: chat(), plan });
 					if (flags.json) return console.log(JSON.stringify(value));
 					console.error(`SHA-256 ${value.hash}`);
@@ -815,15 +801,15 @@ async function main() {
 	const record = await own(ref, owned[command]!);
 	switch (command) {
 		case "backup":
-			if (rest.length !== 1) throw new Error("ace backup <channel> <new-directory>");
+			if (rest.length !== 1) throw usageFailure("ace backup <channel> <new-directory>");
 			console.log(await backup(record, rest[0]!));
 			console.log("Channel data saved. Back up project files and lane worktrees separately.");
 			return;
 		case "export":
-			if (rest.length !== 1) throw new Error("ace export <channel> <file>");
+			if (rest.length !== 1) throw usageFailure("ace export <channel> <file>");
 			return console.log(await exportSeed(record, rest[0]!));
 		case "rename":
-			if (rest.length !== 1) throw new Error("ace rename <channel> <name>");
+			if (rest.length !== 1) throw usageFailure("ace rename <channel> <name>");
 			await request(record.id, { op: "rename", author: catalog.user, name: rest[0]! });
 			return console.log(`Renamed ${record.name} to ${rest[0]}.`);
 		case "fork":
@@ -849,7 +835,7 @@ async function main() {
 		case "move": {
 			// `--hosted <url>` only finishes a move to a hosting service that an earlier version started.
 			if ([flags.hosted, flags.local, flags.compute].filter(Boolean).length !== 1) {
-				throw new Error("ace move <channel> --local | --compute");
+				throw usageFailure("ace move <channel> --local | --compute");
 			}
 			await move(record.id, flags.local ? "local" : flags.compute ? "compute" : flags.hosted!);
 			const moved = catalog.read(record.id);
@@ -865,7 +851,7 @@ async function main() {
 		}
 		case "agents": {
 			if (rest.length !== 1 || !SWITCH.has(rest[0]!)) {
-				throw new Error("ace agents <channel> on|off");
+				throw usageFailure("ace agents <channel> on|off");
 			}
 			const shared = rest[0] === "on";
 			await request(record.id, { op: "share", author: catalog.user, shared });
@@ -877,7 +863,7 @@ async function main() {
 		}
 		case "desktop": {
 			if (rest.length !== 1 || !SWITCH.has(rest[0]!)) {
-				throw new Error("ace desktop <channel> on|off");
+				throw usageFailure("ace desktop <channel> on|off");
 			}
 			const enabled = rest[0] === "on";
 			await request(record.id, { op: "desktop", author: catalog.user, enabled });
@@ -902,7 +888,10 @@ async function main() {
 			if (record.busy && !flags.yes) {
 				const asked = `${record.name} has a run in progress. Delete it anyway?`;
 				if (!process.stdin.isTTY) {
-					throw new Error(`${asked} Stop it first, or run: ace delete ${record.name} --yes`);
+					throw new CliFailure("refused", "channel_busy", `${asked} Stop it first, or run: ace delete ${record.name} --yes`, [
+						{ argv: [config.command, "stop", record.name], when: "To stop the current run" },
+						{ argv: [config.command, "delete", record.name, "--yes"], when: "To confirm deletion" },
+					]);
 				}
 				if (!/^y(es)?$/i.test(prompt(`${asked} [y/N]`)?.trim() || "")) {
 					return console.log(`Kept ${record.name}.`);
@@ -914,12 +903,13 @@ async function main() {
 	}
 }
 
-main().then(
-	() => process.exit(0),
-	(error: Error) => {
-		log("error", "cli.failed", { command, ...failure(error) });
-		console.error(error.message);
-		if (error instanceof HostConflict) console.error(advice(error));
-		process.exit(1);
-	},
-);
+const args = process.argv.slice(2);
+try {
+	process.exit((await main(args)) ?? 0);
+} catch (error) {
+	log("error", "cli.failed", { command: invoked ?? args[0], ...failure(error) });
+	const result = error instanceof HostConflict ? advice(error)
+		: error instanceof ChannelRefusal ? new CliFailure("refused", error.reason, error.message)
+		: asCliFailure(error);
+	process.exit(reportFailure(result, args));
+}

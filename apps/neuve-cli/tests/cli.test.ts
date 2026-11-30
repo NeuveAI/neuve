@@ -373,7 +373,7 @@ describe("neuve CLI boundary", () => {
         "--cli-binary takes the path to an executable Neuve binary.",
         "",
       ].join("\n"),
-      exitCode: 2,
+      exitCode: 1,
     });
   });
 
@@ -473,7 +473,7 @@ describe("neuve CLI boundary", () => {
         "--claude-settings",
         file,
       ]);
-      expect(result.exitCode).toBe(2);
+      expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain(
         "a folder of --claude-settings can't be written.",
       );
@@ -556,7 +556,7 @@ describe("neuve CLI boundary", () => {
       "BASE",
     ];
     const missing = await run(command);
-    expect(missing.exitCode).toBe(2);
+    expect(missing.exitCode).toBe(1);
     expect(missing.stderr).toMatch(
       /ENOENT: no such file or directory, open --input/i,
     );
@@ -566,23 +566,23 @@ describe("neuve CLI boundary", () => {
       JSON.stringify({ version: 1, inputs: [{ id: "one", role: "document" }] }),
     );
     const invalid = await run(command);
-    expect(invalid.exitCode).toBe(2);
+    expect(invalid.exitCode).toBe(1);
     expect(invalid.stderr).toContain(
       "Invalid input: expected string, received undefined",
     );
     expect(invalid.stderr).toContain("inputs[0].text");
     await Bun.write(file, "{");
     const incomplete = await run(command);
-    expect(incomplete.exitCode).toBe(2);
+    expect(incomplete.exitCode).toBe(1);
     expect(incomplete.stderr).toContain("--input is not valid JSON.");
     await Bun.write(file, "privateIdentifier");
     const badToken = await run(command);
-    expect(badToken.exitCode).toBe(2);
+    expect(badToken.exitCode).toBe(1);
     expect(badToken.stderr).toContain("--input is not valid JSON.");
     expect(badToken.stderr).not.toContain("privateIdentifier");
     await Bun.write(file, new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]));
     const notText = await run(command);
-    expect(notText.exitCode).toBe(2);
+    expect(notText.exitCode).toBe(1);
     expect(notText.stderr).toContain("--input is not valid JSON.");
   });
 
@@ -596,7 +596,7 @@ describe("neuve CLI boundary", () => {
       ["workspace", "--source", missing, "--profile", "local"],
       { HOME: home },
     );
-    expect(source.exitCode).toBe(2);
+    expect(source.exitCode).toBe(1);
     expect(source.stderr).toMatch(
       /ENOENT: no such file or directory, realpath --source/i,
     );
@@ -1018,7 +1018,7 @@ describe("neuve CLI boundary", () => {
       const cli = await run(queryArgs(root, revision, question, []), {
         NEUVE_TEST_PROCESS: "1",
       });
-      expect(cli.exitCode, cli.stderr).toBe(2);
+      expect(cli.exitCode, cli.stderr).toBe(1);
       expect(cli.stderr.trim()).toEndWith(result.text);
     } finally {
       if (previousBinary === undefined) delete process.env.NEUVE_GRAPH_BINARY;
@@ -2339,9 +2339,9 @@ describe("neuve CLI boundary", () => {
       "anthropic",
     ];
 
-    expect((await run(args, env)).exitCode).toBe(2);
+    expect((await run(args, env)).exitCode).toBe(1);
     expect((await run([...args, "--branch", "unrelated"], env)).exitCode).toBe(
-      2,
+      1,
     );
     expect(await queryHistory(root, "review.requested@1")).toEqual([]);
 
@@ -2441,7 +2441,7 @@ describe("neuve CLI boundary", () => {
     ).toEqual({
       stdout: "",
       stderr: "neuve: --branch must name an existing local branch in --repo.\n",
-      exitCode: 2,
+      exitCode: 1,
     });
     expect(await Bun.file(graph.log).exists()).toBe(false);
     expect(await queryHistory(root)).toEqual([]);
@@ -2699,14 +2699,8 @@ describe("neuve CLI boundary", () => {
       ["--refresh-cache", "--refresh-cache"],
       "--refresh-cache takes one occurrence, but was supplied more than once.",
     ],
-    [
-      ["--refresh-cache", "true"],
-      "Unknown option. Run neuve query --help for accepted options.",
-    ],
-    [
-      ["--refresh-cache=false"],
-      "Unknown option '--refresh-cache'. Run neuve query --help for accepted options.",
-    ],
+    [["--refresh-cache", "true"], "Unknown option."],
+    [["--refresh-cache=false"], "Unknown option '--refresh-cache'."],
   ] as const)("rejects invalid refresh flags %j", async (extra, message) => {
     const result = await run(
       [...queryArgs("/tmp/repo", "abcdef0"), ...extra],
@@ -2715,7 +2709,7 @@ describe("neuve CLI boundary", () => {
     expect(result).toEqual({
       exitCode: 2,
       stdout: "",
-      stderr: `neuve: ${message}\n`,
+      stderr: `neuve: ${message}\n${message.startsWith("Unknown option") ? "\nFor usage:\n  neuve query --help\n" : ""}`,
     });
   });
 
@@ -2915,15 +2909,15 @@ describe("neuve CLI boundary", () => {
 
   // An arbitrary option name must not inject terminal control sequences into a refusal.
   test("only echoes unknown options with safe names", async () => {
-    const help = "Run neuve auth --help for accepted options.";
+    const help = "\nFor usage:\n  neuve auth --help";
     expect(await run(["auth", "list", "--not-an-option"])).toEqual({
       stdout: "",
-      stderr: `neuve: Unknown option '--not-an-option'. ${help}\n`,
+      stderr: `neuve: Unknown option '--not-an-option'.\n${help}\n`,
       exitCode: 2,
     });
     expect(await run(["auth", "list", "--bad\x1b[31m"])).toEqual({
       stdout: "",
-      stderr: `neuve: Unknown option. ${help}\n`,
+      stderr: `neuve: Unknown option.\n${help}\n`,
       exitCode: 2,
     });
   });
@@ -2933,7 +2927,7 @@ describe("neuve CLI boundary", () => {
     for (const command of ["setup", "auth"]) {
       expect(await run([command, "--token=sk-ant-SECRET123"])).toEqual({
         stdout: "",
-        stderr: `neuve: Unknown option '--token'. Run neuve ${command} --help for accepted options.\n`,
+        stderr: `neuve: Unknown option '--token'.\n\nFor usage:\n  neuve ${command} --help\n`,
         exitCode: 2,
       });
     }
@@ -2958,14 +2952,14 @@ describe("neuve CLI boundary", () => {
       { NEUVE_SESSION: "" },
     );
     expect(malformed.exitCode).toBe(2);
-    expect(malformed.stdout).toContain("kind: Invalid option");
-    expect(malformed.stdout).toContain("range: Expected <base>..<head>");
+    expect(malformed.stderr).toContain("kind: Invalid option");
+    expect(malformed.stderr).toContain("range: Expected <base>..<head>");
     const missing = await run(
       ["proof", "record", "--kind", "test-run", ...flags],
       { NEUVE_SESSION: "" },
     );
     expect(missing.exitCode).toBe(2);
-    expect(missing.stdout).toContain(
+    expect(missing.stderr).toContain(
       "range: Invalid input: expected string, received undefined",
     );
   });
@@ -3097,7 +3091,7 @@ describe("neuve CLI boundary", () => {
       stdout: "",
       stderr:
         "neuve: Neuve isn't set up in this repository. Run neuve setup there first.\n",
-      exitCode: 2,
+      exitCode: 1,
     });
   });
 
@@ -3125,7 +3119,7 @@ describe("neuve CLI boundary", () => {
       ...repo,
     ]);
     expect(badRange).toEqual({
-      exitCode: 2,
+      exitCode: 1,
       stdout: "",
       stderr:
         "neuve: The range's base names no commit in this repository.\nThe range's head names no commit in this repository.\n",
@@ -3238,14 +3232,21 @@ describe("neuve CLI boundary", () => {
     const subfolder = join(root, "sub");
     await mkdir(subfolder);
     const assumed = await realpath(root);
-    for (const [args, message] of [
+    for (const [args, message, exitCode] of [
       [
         ["--revision", "private-revision"],
         "--revision takes a hexadecimal Git object name.",
+        2,
+      ],
+      [
+        ["--revision", revision, "--branch", "private branch"],
+        "--branch takes a local branch name.",
+        2,
       ],
       [
         ["--revision", revision, "--branch", "private-branch"],
         "--branch must name an existing local branch in --repo.",
+        1,
       ],
     ] as const) {
       expect(
@@ -3253,7 +3254,7 @@ describe("neuve CLI boundary", () => {
       ).toEqual({
         stdout: "",
         stderr: `neuve: ${message}\n--repo was assumed to be ${JSON.stringify(assumed)}. Pass --repo to choose another repository.\n`,
-        exitCode: 2,
+        exitCode,
       });
     }
   });
@@ -3355,8 +3356,11 @@ describe("neuve CLI boundary", () => {
     expect(result).toEqual({
       stdout: "",
       stderr: [
-        "neuve: Unknown option '--target-file'. Run neuve query --help for accepted options.",
-        "Unknown option '--target-symbol'. Run neuve query --help for accepted options.",
+        "neuve: Unknown option '--target-file'.",
+        "Unknown option '--target-symbol'.",
+        "",
+        "For usage:",
+        "  neuve query --help",
         "",
       ].join("\n"),
       exitCode: 2,
@@ -3377,7 +3381,7 @@ describe("neuve CLI boundary", () => {
     ).toEqual({
       stdout: "",
       stderr:
-        "neuve: Unknown option '--token'. Run neuve query --help for accepted options.\nUnknown option '--header'. Run neuve query --help for accepted options.\nUnknown option. Run neuve query --help for accepted options.\n",
+        "neuve: Unknown option '--token'.\nUnknown option '--header'.\nUnknown option.\n\nFor usage:\n  neuve query --help\n",
       exitCode: 2,
     });
   });
@@ -3581,7 +3585,7 @@ describe("neuve CLI boundary", () => {
       (await Bun.file(graph.neighborStarted).text()).trim(),
     );
     child.kill("SIGTERM");
-    expect(await child.exited).toBe(143);
+    expect(await child.exited).toBe(130);
     expect(await lines.read()).toBeUndefined();
     expect(await new Response(child.stderr).text()).toBe(
       "neuve: interrupted by SIGTERM\n",
@@ -3839,7 +3843,7 @@ describe("neuve CLI boundary", () => {
       stdout: "",
       stderr:
         "neuve: NEUVE_GRAPH_BINARY must name an executable Neuve Graph file.\n",
-      exitCode: 2,
+      exitCode: 1,
     });
     expect(await queryHistory(repository.root)).toEqual([
       expect.objectContaining({

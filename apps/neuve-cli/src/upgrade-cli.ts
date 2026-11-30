@@ -1,3 +1,4 @@
+import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import {
   lstat,
@@ -9,7 +10,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { isCompiled } from "@neuve/harness/compiled";
@@ -78,7 +78,7 @@ const download = async (url: string): Promise<Uint8Array> => {
 export const runUpgradeCli = async (
   args: readonly string[],
 ): Promise<number> => {
-  const { values } = parseArgs({
+  const { values } = parseCliArgs("neuve upgrade", {
     args: [...args],
     options: { version: { type: "string" }, help: { type: "boolean" } },
   });
@@ -91,7 +91,7 @@ export const runUpgradeCli = async (
     values.version !== "latest" &&
     !validTag(values.version)
   )
-    throw new Error(
+    throw usageFailure(
       "--version must be latest or a release tag such as v0.1.0.",
     );
   const prefix = resolve(dirname(await realpath(process.execPath)), "..");
@@ -138,7 +138,7 @@ export const runUpgradeCli = async (
   const version = values.version ?? process.env.NEUVE_VERSION ?? "latest";
   if (version !== "latest" && !validTag(version))
     throw new Error(
-      "--version must be latest or a release tag such as v0.1.0.",
+      "NEUVE_VERSION must be latest or a release tag such as v0.1.0.",
     );
   const location =
     version === "latest" ? "latest/download" : `download/${version}`;
@@ -175,7 +175,8 @@ export const runUpgradeCli = async (
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     try {
-      return await child.exited;
+      const code = await child.exited;
+      return code === 2 ? 1 : code;
     } finally {
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);

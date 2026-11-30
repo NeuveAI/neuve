@@ -1,3 +1,4 @@
+import { parseCliArgs, usageFailure, wantsJson } from "@neuve/runtime/failure";
 import { captureOutlineSource } from "../../../packages/harness/src/graph-outline.ts";
 import { safeRead } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
@@ -29,7 +30,6 @@ import {
   mkdirSync,
 } from "node:fs";
 import { resolve, sep } from "node:path";
-import { parseArgs } from "node:util";
 import { Cause, Effect, Layer, Logger, ManagedRuntime, Option } from "effect";
 import { z } from "zod";
 import { ReceiptLists, Ulid } from "@neuve/records-schema";
@@ -82,6 +82,7 @@ import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
 import { requireRepositorySetup } from "./setup-status.ts";
 import { gitAvailability, gitRefusal } from "./git-available.ts";
+import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
   neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search] [--detach] [--repo <path>]
@@ -722,10 +723,11 @@ const exportDump = async (
     RunLog.runLogPath(location, runId.data),
   );
   if ("refused" in found) {
-    writeSync(
-      2,
-      `neuve: The run selected by --run has no snapshot to file: ${found.refused}\n`,
-    );
+    if (found.pending || !wantsJson(process.argv.slice(2)))
+      writeSync(
+        2,
+        `neuve: The run selected by --run has no snapshot to file: ${found.refused}\n`,
+      );
     if (found.pending) return 3;
     throw new Error(found.refused);
   }
@@ -1426,7 +1428,7 @@ const show = async (
 ) => {
   const parsedRun = Ulid.safeParse(runFlag);
   if (runFlag !== undefined && !parsedRun.success)
-    throw new Error(
+    throw usageFailure(
       argumentRefusal("--run", "a run ID as neuve review printed it"),
     );
   const location = await execute(resolveStoreLocation(repository));
@@ -1839,25 +1841,17 @@ export const runReviewCli = async (
     await write(REVIEW_HELP);
     return 0;
   }
-  // Every review subcommand reads Git; on a Mac without the command-line tools git only opens
-  // Apple's installer, so none runs it then.
-  const available = gitAvailability();
-  if (!available.usable) {
-    await Bun.write(Bun.stderr, gitRefusal(available));
-    return 1;
-  }
-  const { values, positionals } = parseArgs({
-    args:
-      first === "show" ||
-      first === "stats" ||
-      first === "recompose" ||
-      first === "export-dump" ||
-      first === "capture-ceiling" ||
-      first === "capture-status" ||
-      first === "dead-letter" ||
-      first === "audit"
-        ? [...rest]
-        : [...args],
+  const subcommand =
+    first === "show" ||
+    first === "stats" ||
+    first === "recompose" ||
+    first === "export-dump" ||
+    first === "capture-ceiling" ||
+    first === "capture-status" ||
+    first === "dead-letter" ||
+    first === "audit";
+  const { values, positionals } = parseCliArgs("neuve review", {
+    args: subcommand ? [...rest] : [...args],
     allowPositionals: true,
     strict: true,
     options: {
@@ -1883,6 +1877,18 @@ export const runReviewCli = async (
     },
   });
   const repository = resolve(values.repo ?? process.cwd());
+  if (!subcommand) {
+    const range = positionals[0];
+    if (!hasRangeSyntax(range) || positionals.length !== 1)
+      throw usageFailure("neuve review needs a range: <base>..<head>");
+    return runRequest(repository, range, values);
+  }
+  // On a Mac without the command-line tools, Git only opens Apple's installer.
+  const available = gitAvailability();
+  if (!available.usable) {
+    await Bun.write(Bun.stderr, gitRefusal(available));
+    return 1;
+  }
   if (first === "show")
     return show(repository, positionals[0], values.run, values.json === true);
   if (first === "stats")
@@ -1940,7 +1946,7 @@ export const runReviewCli = async (
           "repaired" in result &&
           result.repaired === false),
     )
-      ? 2
+      ? 1
       : 0;
   }
   if (first === "export-dump" && values.capture !== undefined)
@@ -1951,15 +1957,10 @@ export const runReviewCli = async (
       root: values.root,
       redaction: values.redaction,
     });
-  if (first === "recompose")
-    return recomposeRun(repository, {
-      run: values.run,
-      store: values.store,
-      allowModel: values["allow-model"],
-      json: values.json === true,
-    });
-  const range = positionals[0];
-  if (range === undefined)
-    throw new Error("neuve review needs a range: <base>..<head>");
-  return runRequest(repository, range, values);
+  return recomposeRun(repository, {
+    run: values.run,
+    store: values.store,
+    allowModel: values["allow-model"],
+    json: values.json === true,
+  });
 };

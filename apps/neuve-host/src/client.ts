@@ -1,4 +1,4 @@
-import { parseFrame } from "@ace/channel/frame";
+import { frameError, parseFrame } from "@ace/channel/frame";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { connect as dial, type Socket } from "node:net";
@@ -224,7 +224,7 @@ export class Connection {
 			pending?.resolve(frame.value);
 		} else {
 			this.#watchers.delete(frame.id);
-			pending?.reject(new Error(frame.error));
+			pending?.reject(frameError(frame));
 		}
 		if (pending && this.#released && !this.#pending.size) this.#transport.end();
 	}

@@ -640,6 +640,6 @@ if (import.meta.main) {
       2,
       `neuve: ${error instanceof Error ? error.message : String(error)}\n`,
     );
-    process.exitCode = 2;
+    process.exitCode = 1;
   }
 }

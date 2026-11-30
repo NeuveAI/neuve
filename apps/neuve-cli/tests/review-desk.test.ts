@@ -231,7 +231,7 @@ test("an installed desk serves any set-up repository without Bun, one desk per r
       "--repo",
       home,
     ]);
-    expect(outside.code).toBe(2);
+    expect(outside.code).toBe(1);
     expect(outside.stderr).toContain(
       "--repo must name a folder inside a Git repository",
     );

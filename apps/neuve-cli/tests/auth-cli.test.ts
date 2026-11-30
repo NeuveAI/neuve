@@ -288,7 +288,7 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
     const inFlight = lease();
     await until(() => seen.token === 1);
     inFlight.kill("SIGTERM");
-    expect(await inFlight.exited).toBe(143);
+    expect(await inFlight.exited).toBe(130);
     expect(await new Response(inFlight.stdout).text()).toBe("");
     expect(stored()?.refreshToken).toBe("rotated-refresh-value");
     expect(stored()?.accessToken).toBe("rotated-access-value");
@@ -300,7 +300,7 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
     const early = lease();
     await until(() => seen.discovery === 2);
     early.kill("SIGTERM");
-    expect(await early.exited).toBe(143);
+    expect(await early.exited).toBe(130);
     expect(await new Response(early.stderr).text()).toContain(
       "stopped before the refresh was sent",
     );

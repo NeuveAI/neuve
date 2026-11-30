@@ -1,3 +1,4 @@
+import { usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
@@ -94,7 +95,7 @@ const portOf = (
 ): number => {
   if (value === undefined) return 0;
   if (!/^\d+$/.test(value) || Number(value) > 65_535)
-    throw new Error(`${name} takes an integer from 0 to 65535.`);
+    throw usageFailure(`${name} takes an integer from 0 to 65535.`);
   return Number(value);
 };
 

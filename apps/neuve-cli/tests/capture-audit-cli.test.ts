@@ -77,7 +77,7 @@ test("audit --all reports a squatted capture and continues to audit the next cap
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect(code, stderr).toBe(2);
+    expect(code, stderr).toBe(1);
     const results = JSON.parse(stdout);
     expect(results).toHaveLength(2);
     expect(results[0]).toMatchObject({
@@ -109,7 +109,7 @@ test("audit --all reports a squatted capture and continues to audit the next cap
       new Response(alias.stderr).text(),
       alias.exited,
     ]);
-    expect(aliasCode, aliasErr).toBe(2);
+    expect(aliasCode, aliasErr).toBe(1);
     expect(JSON.parse(aliasOut)).toEqual([
       {
         rawCapture: captures[0],

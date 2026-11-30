@@ -328,7 +328,7 @@ test.skipIf(prerequisite.skip)(
         "none",
       ]);
     const refused = await setup("chatgpt");
-    expect(refused.code).toBe(1);
+    expect(refused.code).toBe(2);
     expect(refused.stderr).toContain(
       "neuve setup --route takes openai (ChatGPT), anthropic (an Anthropic API key) or claude (your Claude subscription, through Claude Code).",
     );

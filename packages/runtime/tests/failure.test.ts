@@ -1,0 +1,73 @@
+// Pin the exit codes and stderr document that both CLIs expose to callers.
+import { expect, test } from "bun:test";
+import {
+  CliFailure,
+  closest,
+  failureExitCode,
+  formatFailure,
+  wantsJson,
+} from "../src/failure.ts";
+
+test("each failure class maps to its process exit code", () => {
+  expect(
+    failureExitCode(
+      new CliFailure("usage", "unknown_option", "Unknown option."),
+    ),
+  ).toBe(2);
+  expect(
+    failureExitCode(
+      new CliFailure("refused", "setup_required", "Neuve needs setup."),
+    ),
+  ).toBe(1);
+  expect(
+    failureExitCode(
+      new CliFailure("failed", "command_failed", "Git did not answer."),
+    ),
+  ).toBe(1);
+  expect(
+    failureExitCode(new CliFailure("interrupted", "interrupted", "Stopped.")),
+  ).toBe(130);
+});
+
+test("JSON carries a stable reason and the full recovery command", () => {
+  const failure = new CliFailure(
+    "refused",
+    "setup_required",
+    "Neuve needs setup.",
+    [
+      {
+        argv: ["neuve", "setup", "--repo", "/a b/o'neil"],
+        when: "To set up the repository",
+      },
+    ],
+  );
+  expect(JSON.parse(formatFailure(failure, ["--json"]))).toEqual({
+    status: "error",
+    reason: "setup_required",
+    message: "Neuve needs setup.",
+    next: [
+      {
+        command: "neuve setup --repo '/a b/o'\\''neil'",
+        argv: ["neuve", "setup", "--repo", "/a b/o'neil"],
+        when: "To set up the repository",
+      },
+    ],
+  });
+  expect(formatFailure(failure, [])).toBe(
+    "Neuve needs setup.\n\nTo set up the repository:\n  neuve setup --repo '/a b/o'\\''neil'",
+  );
+});
+
+test("suggests only a known word within the edit threshold", () => {
+  expect(closest("tbas", ["tabs", "tab", "talk"])).toBe("tabs");
+  expect(closest("reivwx", ["review", "restore"])).toBeUndefined();
+  expect(closest("reivwe", ["record", "review"])).toBe("review");
+  expect(closest("tbsa", ["tabs"])).toBeUndefined();
+  expect(closest("tabs", ["tabs", "tab"])).toBeUndefined();
+});
+
+test("only the command's own --json selects JSON stderr", () => {
+  expect(wantsJson(["run", "--", "child", "--json"])).toBe(false);
+  expect(wantsJson(["run", "--json", "--", "child"])).toBe(true);
+  expect(wantsJson(["run", "--json=false"])).toBe(false);
+});

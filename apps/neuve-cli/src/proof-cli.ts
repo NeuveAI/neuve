@@ -1,5 +1,9 @@
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { ProofInput } from "@neuve/records-schema";
@@ -10,12 +14,7 @@ import {
   ReviewStats,
 } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
-import {
-  execute,
-  unknownCommandRefusal,
-  withStore,
-  write,
-} from "./records-cli.ts";
+import { execute, withStore, write } from "./records-cli.ts";
 
 export const PROOF_HELP = `Usage:
   neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>
@@ -57,7 +56,7 @@ const readStdin = async () => {
 };
 
 const recordCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -96,10 +95,9 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
     ...(values.path === undefined ? {} : { ownedPaths: values.path }),
   });
   if (!parsed.success) {
-    await write(
-      `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}\n\n${PROOF_HELP}`,
+    throw usageFailure(
+      `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`,
     );
-    return 2;
   }
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
@@ -144,7 +142,7 @@ const listOptions = {
 } as const;
 
 const listCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -173,7 +171,7 @@ const listCommand = async (args: ReadonlyArray<string>) => {
 };
 
 const readerCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -218,7 +216,7 @@ const readerCommand = async (args: ReadonlyArray<string>) => {
 };
 
 const statsCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -280,7 +278,11 @@ export const runProofCli = async (args: readonly string[]): Promise<number> => {
       await write(PROOF_HELP);
       return command === undefined ? 2 : 0;
     default:
-      await write(unknownCommandRefusal(command, "neuve proof"));
-      return 2;
+      throw unknownCommandRefusal(command, "neuve proof", [
+        "record",
+        "list",
+        "reader",
+        "stats",
+      ]);
   }
 };

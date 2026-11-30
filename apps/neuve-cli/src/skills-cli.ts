@@ -19,7 +19,12 @@ import {
   relative,
   resolve,
 } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  CliFailure,
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { z } from "zod";
 import { PacketView } from "@neuve/harness";
 import {
@@ -34,7 +39,6 @@ import {
 } from "./agent-programs.ts";
 import type { AgentHarness } from "./capture/agent-hooks.ts";
 import { CLI_VERSION } from "./cli-version.ts";
-import { unknownCommandRefusal } from "./records-cli.ts";
 import {
   isStyled,
   makeScreen,
@@ -1354,6 +1358,7 @@ export const runSkillsCli = async (
     );
   } catch (error) {
     // A refusal can name a path from a repository; it leaves through the same filter as output.
+    if (error instanceof CliFailure) throw error;
     throw new Error(PacketView.terminalSafe(message(error)));
   }
 };
@@ -1373,7 +1378,7 @@ const runCommand = async (
     return 0;
   }
   if (command === "list") {
-    const { values } = parseArgs({
+    const { values } = parseCliArgs("neuve skills", {
       args: [...rest],
       options: { repo: { type: "string" } },
       strict: true,
@@ -1382,7 +1387,7 @@ const runCommand = async (
     return list(context, values.repo);
   }
   if (command === "install" || command === "uninstall") {
-    const { values } = parseArgs({
+    const { values } = parseCliArgs("neuve skills", {
       args: [...rest],
       options: {
         agents: { type: "string" },
@@ -1395,12 +1400,12 @@ const runCommand = async (
       allowPositionals: false,
     });
     if (command === "uninstall" && values.offer === true)
-      throw new Error("--offer goes with neuve skills install.");
+      throw usageFailure("--offer goes with neuve skills install.");
     const targets = await targetsOf(context, values, command === "install");
     if (command === "uninstall")
       return uninstall(context, targets, values["dry-run"] === true);
     if (values["dry-run"] === true && values.offer === true)
-      throw new Error("--dry-run and --offer don't go together.");
+      throw usageFailure("--dry-run and --offer don't go together.");
     return install(
       context,
       targets,
@@ -1411,5 +1416,9 @@ const runCommand = async (
           : "install",
     );
   }
-  throw new Error(unknownCommandRefusal(command, "neuve skills"));
+  throw unknownCommandRefusal(command, "neuve skills", [
+    "list",
+    "install",
+    "uninstall",
+  ]);
 };

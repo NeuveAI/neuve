@@ -7,7 +7,7 @@ import type { ReviewCard } from "./review-cards";
 
 import { EffortSchema } from "./effort";
 import { ApprovalAnswerSchema, ChatModeSchema, ModelRefSchema } from "./parse";
-import type { AgentFailure, ApprovalRequest, Build, Event, Frame, Plan, PlanComment, WorkMessage } from "./protocol";
+import { CHANNEL_REFUSAL_REASONS, ChannelRefusal, type AgentFailure, type ApprovalRequest, type Build, type ErrorFrame, type Event, type Frame, type Plan, type PlanComment, type WorkMessage } from "./protocol";
 
 export { ApprovalAsked as ApprovalAskedSchema };
 
@@ -256,7 +256,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 
 export const FrameSchema = z.union([
 	z.object({ id, ok: z.literal(true), value: z.unknown() }),
-	z.object({ id, ok: z.literal(false), error: text }),
+	z.object({ id, ok: z.literal(false), error: text, reason: z.enum(CHANNEL_REFUSAL_REASONS).optional() }),
 	z.object({ id, event: EventSchema }),
 ]) satisfies z.ZodType<Frame>;
 
@@ -265,3 +265,17 @@ true satisfies [Event] extends [z.output<typeof EventSchema>] ? true : never;
 true satisfies [Frame] extends [z.output<typeof FrameSchema>] ? true : never;
 
 export function parseFrame(text: string): Frame { return FrameSchema.parse(JSON.parse(text)); }
+
+
+export function errorFrame(id: number, error: unknown): ErrorFrame {
+	return {
+		id,
+		ok: false,
+		error: error instanceof Error ? error.message : String(error),
+		...(error instanceof ChannelRefusal ? { reason: error.reason } : {}),
+	};
+}
+
+export function frameError({ error, reason }: ErrorFrame): Error {
+	return reason === undefined ? new Error(error) : new ChannelRefusal(reason, error);
+}

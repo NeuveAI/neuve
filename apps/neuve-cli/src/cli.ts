@@ -11,12 +11,14 @@ import {
 } from "./boundary.ts";
 import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
 import type { PublicQueryEvent } from "./domain.ts";
+import { execute, runRecordsCli } from "./records-cli.ts";
 import {
-  execute,
-  runRecordsCli,
+  asCliFailure,
+  CliFailure,
+  parserFailure,
+  reportFailure,
   unknownCommandRefusal,
-  unknownOptionRefusal,
-} from "./records-cli.ts";
+} from "@neuve/runtime/failure";
 import { runRelationsCli } from "./relations-cli.ts";
 import { runReviewCli, PublicReviewError } from "./review-cli.ts";
 import { runMcp } from "./mcp.ts";
@@ -145,13 +147,13 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
   const assumedRepository = invocation.assumedOptions?.["--repo"];
   const events: PublicQueryEvent[] = [];
   const controller = new AbortController();
-  let interrupted: Readonly<{ name: string; exitCode: number }> | undefined;
-  const interrupt = (name: string, exitCode: number): void => {
-    interrupted ??= { name, exitCode };
+  let interrupted: string | undefined;
+  const interrupt = (name: string): void => {
+    interrupted ??= name;
     controller.abort();
   };
-  const onInterrupt = (): void => interrupt("SIGINT", 130);
-  const onTerminate = (): void => interrupt("SIGTERM", 143);
+  const onInterrupt = (): void => interrupt("SIGINT");
+  const onTerminate = (): void => interrupt("SIGTERM");
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onTerminate);
   try {
@@ -189,17 +191,20 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
       error.name === "AbortError" &&
       interrupted !== undefined
     ) {
-      await Bun.write(
-        Bun.stderr,
-        `neuve: interrupted by ${interrupted.name}\n`,
+      throw new CliFailure(
+        "interrupted",
+        "interrupted",
+        `interrupted by ${interrupted}`,
       );
-      return interrupted.exitCode;
     }
     if (assumedRepository === undefined) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${message}\n${assumedRepositoryLine(assumedRepository)}`, {
-      cause: error,
-    });
+    const failure = asCliFailure(error);
+    throw new CliFailure(
+      failure.kind,
+      failure.reason,
+      `${failure.message}\n${assumedRepositoryLine(assumedRepository)}`,
+      failure.next,
+    );
   } finally {
     process.off("SIGINT", onInterrupt);
     process.off("SIGTERM", onTerminate);
@@ -279,7 +284,16 @@ const main = async (args: readonly string[]): Promise<number> => {
   if (command === "semantic") return runSemanticCli(args.slice(1));
   if (command === "hybrid") return runHybridCli(args.slice(1));
   if (command !== "query") {
-    throw new Error(unknownCommandRefusal(command, "neuve"));
+    const commands = Array.from(
+      HELP.matchAll(/^  ([a-z]+)(?: |$)/gm),
+      (match) => match[1]!,
+    );
+    throw unknownCommandRefusal(
+      command,
+      "neuve",
+      [...commands, "help", "hook", "version"],
+      ["--help", "--version"],
+    );
   }
   return runQuery(args.slice(1));
 };
@@ -287,39 +301,30 @@ const main = async (args: readonly string[]): Promise<number> => {
 try {
   process.exitCode = await main(Bun.argv.slice(2));
 } catch (error) {
-  const captureCommand =
-    Bun.argv[2] === "review" &&
+  const [, , ...args] = Bun.argv;
+  const [command, subcommand] = args;
+  const capture =
+    command === "review" &&
     [
       "audit",
       "capture-status",
       "capture-ceiling",
       "dead-letter",
       "export-dump",
-    ].includes(Bun.argv[3] ?? "");
-  const parseError =
-    error instanceof TypeError && "code" in error ? error : undefined;
-  const command = Bun.argv[2];
-  const helpCommand =
-    (command === "setup" && Bun.argv[3] === "hooks") ||
-    (command === "review" && Bun.argv[3] === REVIEW_DESK_COMMAND)
-      ? `${command} ${Bun.argv[3]}`
-      : command;
-  const help = helpCommand === undefined ? "neuve" : `neuve ${helpCommand}`;
-  const message =
-    parseError?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION"
-      ? unknownOptionRefusal(
-          /^Unknown option '([^']*)'/.exec(parseError.message)?.[1],
-          help,
+    ].includes(subcommand ?? "");
+  const help =
+    (command === "setup" && subcommand === "hooks") ||
+    (command === "review" && subcommand === REVIEW_DESK_COMMAND)
+      ? `neuve ${command} ${subcommand}`
+      : command === undefined
+        ? "neuve"
+        : `neuve ${command}`;
+  const failure =
+    parserFailure(error, help) ??
+    (capture && !(error instanceof CliFailure)
+      ? asCliFailure(
+          error instanceof PublicReviewError ? error : publicCloseReason(error),
         )
-      : parseError?.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL"
-        ? `Unexpected positional argument. Run ${help} --help for usage.`
-        : captureCommand
-          ? error instanceof PublicReviewError
-            ? error.message
-            : publicCloseReason(error)
-          : error instanceof Error
-            ? error.message
-            : String(error);
-  await Bun.write(Bun.stderr, `neuve: ${message}\n`);
-  process.exitCode = 2;
+      : asCliFailure(error));
+  process.exitCode = reportFailure(failure, args, "neuve: ");
 }

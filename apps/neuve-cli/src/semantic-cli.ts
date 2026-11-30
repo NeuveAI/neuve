@@ -1,3 +1,4 @@
+import { unknownOptionRefusal, usageFailure } from "@neuve/runtime/failure";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
@@ -73,30 +74,30 @@ export const runSemanticCli = async (
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
-    if (
-      !key ||
-      !allowed.has(key) ||
-      options.has(key) ||
-      value === undefined ||
-      value.startsWith("--")
-    )
-      throw new Error("Invalid semantic option. See neuve --help.");
+    if (!key || !allowed.has(key))
+      throw unknownOptionRefusal(key, "neuve semantic", [...allowed]);
+    if (options.has(key) || value === undefined || value.startsWith("--"))
+      throw usageFailure("Invalid semantic option. See neuve --help.");
     options.set(key, value);
   }
   const required = (key: string): string => {
     const value = options.get(key);
-    if (!value) throw new Error(`Missing ${key}`);
+    if (!value) throw usageFailure(`Missing ${key}`);
     return value;
   };
-  const variant = z.enum(["BASE", "TUNED"]).parse(required("--variant"));
+  const parsedVariant = z
+    .enum(["BASE", "TUNED"])
+    .safeParse(required("--variant"));
+  if (!parsedVariant.success) throw usageFailure(parsedVariant.error.message);
+  const variant = parsedVariant.data;
   if (variant === "BASE" && options.has("--artifact-reference"))
-    throw new Error("BASE does not accept a tuned artifact reference.");
+    throw usageFailure("BASE does not accept a tuned artifact reference.");
   const pythonExecutable = required("--python");
   const snapshotPath = required("--snapshot");
   const workerPath = required("--worker");
   for (const path of [pythonExecutable, snapshotPath, workerPath])
     if (!isAbsolute(path))
-      throw new Error("Semantic runtime paths must be absolute.");
+      throw usageFailure("Semantic runtime paths must be absolute.");
   const inputPath = resolve(required("--input"));
   const handle = await open(
     inputPath,
@@ -152,7 +153,7 @@ export const runSemanticCli = async (
     controller.abort();
   };
   const onInterrupt = () => stop(130);
-  const onTerminate = () => stop(143);
+  const onTerminate = () => stop(130);
   const client = new SemanticClient({
     pythonExecutable,
     snapshotPath,

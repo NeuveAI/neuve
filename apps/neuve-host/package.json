@@ -103,6 +103,10 @@
 			"types": "./.types/src/worker-runtime.d.ts",
 			"default": "./src/worker-runtime.ts"
 		},
+		"./cli-args": {
+			"types": "./.types/src/cli-args.d.ts",
+			"default": "./src/cli-args.ts"
+		},
 		"./cli": {
 			"types": "./.types/src/cli.d.ts",
 			"default": "./src/cli.ts"

@@ -1,3 +1,4 @@
+import { errorFrame } from "@ace/channel/frame";
 import { DurableObject } from "cloudflare:workers";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 
@@ -288,7 +289,7 @@ export class HostedChannel extends DurableObject<Env> {
 					if (body.op === "ask") await this.#keepalive();
 					send({ id, ok: true, value: body.op === "watch" ? null : value ?? null });
 				} catch (error) {
-					send({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+					send(errorFrame(id, error));
 				}
 			})();
 			// `wait` lasts as long as a run, and a busy channel refuses to freeze anyway.

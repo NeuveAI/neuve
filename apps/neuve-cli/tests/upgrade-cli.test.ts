@@ -114,7 +114,7 @@ describe("release upgrade boundary", () => {
         stderr: "pipe",
       });
       const error = result.stderr.toString();
-      expect(result.exitCode).toBe(2);
+      expect(result.exitCode).toBe(1);
       expect(error).toMatch(
         /ENOENT: no such file or directory, open install\.sh for --version/i,
       );

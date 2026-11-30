@@ -922,9 +922,20 @@ export type Event =
 	/** `author` is writing in the chat; live only, and stale once a few seconds pass without another. */
 	| { kind: "typing"; chat: ChatId; author: string };
 
+export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off"] as const;
+type ChannelRefusalReason = typeof CHANNEL_REFUSAL_REASONS[number];
+
+export class ChannelRefusal extends Error {
+	constructor(readonly reason: ChannelRefusalReason, message: string) {
+		super(message);
+	}
+}
+
+export type ErrorFrame = { id: number; ok: false; error: string; reason?: ChannelRefusalReason };
+
 export type Frame =
 	| { id: number; ok: true; value: unknown }
-	| { id: number; ok: false; error: string }
+	| ErrorFrame
 	| { id: number; event: Event };
 
 /** `trace` ties a request's log lines together across the processes that relay it. */

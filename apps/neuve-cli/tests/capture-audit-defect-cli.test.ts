@@ -72,7 +72,7 @@ test("an audit defect produces a public failed result and the walk audits the ne
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect(code, err).toBe(2);
+    expect(code, err).toBe(1);
     expect(JSON.parse(out)).toEqual([
       expect.objectContaining({
         rawCapture: captures[0],

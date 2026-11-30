@@ -16,7 +16,7 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import { stopRunningCommands } from "@neuve/graph-client";
 
 import { dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import { parseCliArgs, unknownCommandRefusal } from "@neuve/runtime/failure";
 import {
   Cause,
   Duration,
@@ -72,7 +72,6 @@ import {
   argumentRefusal,
   describeFailure,
   execute,
-  unknownCommandRefusal,
   withStore,
   write,
 } from "./records-cli.ts";
@@ -340,7 +339,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
   const subcommand =
     first === undefined || first.startsWith("--") ? "list" : first;
   const rest = subcommand === "list" && first !== "list" ? args : others;
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve jobs", {
     args: [...rest],
     allowPositionals: subcommand !== "list",
     strict: true,
@@ -655,7 +654,12 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       return 0;
     }
     default:
-      throw new Error(unknownCommandRefusal(subcommand, "neuve jobs"));
+      throw unknownCommandRefusal(subcommand, "neuve jobs", [
+        "list",
+        "inspect",
+        "drop",
+        "enqueue",
+      ]);
   }
 };
 
@@ -827,7 +831,7 @@ const runWorkerMain = <A, E>(
             );
           } finally {
             // Bun's event loop spins with this process still alive if a failed write skips the exit.
-            process.exit(2);
+            process.exit(1);
           }
         });
       },
@@ -1004,7 +1008,7 @@ export const runWorkerCli = async (
     await write(WORKER_HELP);
     return 0;
   }
-  const { values } = parseArgs({
+  const { values } = parseCliArgs("neuve worker", {
     args: [...rest],
     strict: true,
     options: {
@@ -1401,6 +1405,15 @@ export const runWorkerCli = async (
       return 0;
     }
     default:
-      throw new Error(unknownCommandRefusal(subcommand, "neuve worker"));
+      throw unknownCommandRefusal(subcommand, "neuve worker", [
+        "run",
+        "start",
+        "status",
+        "stop",
+        "sweep",
+        "recover",
+        "install-agent",
+        "uninstall-agent",
+      ]);
   }
 };

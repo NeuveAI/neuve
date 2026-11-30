@@ -282,10 +282,10 @@ test("a failed or malformed latest close is refused, never replaced by an older 
   ]);
   const root = join(base, "datasets-refused");
   const one = exportDump(failed, root);
-  expect(one.code).toBe(2);
+  expect(one.code).toBe(1);
   expect(one.stderr).toContain("its latest close failed: ENOSPC");
   const two = exportDump(malformed, root);
-  expect(two.code).toBe(2);
+  expect(two.code).toBe(1);
   expect(two.stderr).toContain("its latest run.snapshot is malformed (capture");
   expect(readdirSync(root)).toEqual([]);
 });
@@ -294,13 +294,13 @@ test("a run log naming another run's capture, or none Records holds, is refused"
   runLog(RUN_B, [admitted, snapshot(captureA), completed]);
   const root = join(base, "datasets-stale");
   const stale = exportDump(RUN_B, root);
-  expect(stale.code).toBe(2);
+  expect(stale.code).toBe(1);
   expect(stale.stderr).toContain(
     "capture belongs to a different run; export refused",
   );
   runLog(RUN_C, [admitted, snapshot("e".repeat(64)), completed]);
   const unknown = exportDump(RUN_C, root);
-  expect(unknown.code).toBe(2);
+  expect(unknown.code).toBe(1);
   expect(unknown.stderr).toContain(
     "capture scan has not passed; export refused",
   );
@@ -316,7 +316,7 @@ test("an outside alias into the Records store is refused before filing any datas
   const before = readdirSync(location.directory, { recursive: true }).sort();
   for (const root of [alias, join(alias, "nested-export")]) {
     const done = exportDump(RUN_A, root);
-    expect(done.code).toBe(2);
+    expect(done.code).toBe(1);
     expect(done.stderr).toContain("is inside the store");
     expect(done.stdout).toBe("");
   }
@@ -359,7 +359,7 @@ test("a pruned capture is refused by name", async () => {
     target,
   );
   const done = exportDumpFrom(isolatedRepo, run, join(base, "datasets-pruned"));
-  expect(done.code).toBe(2);
+  expect(done.code).toBe(1);
   expect(done.stderr).toContain("raw capture pruned on");
 });
 
@@ -379,7 +379,7 @@ test("a refused filing prints its public reason, by run and by capture", async (
   const refusal =
     "neuve: the folder was filed with another source, retention or redaction\n";
   const byRun = exportDump(run, root);
-  expect([byRun.code, byRun.stderr]).toEqual([2, refusal]);
+  expect([byRun.code, byRun.stderr]).toEqual([1, refusal]);
   const byCapture = Bun.spawnSync(
     [
       "bun",
@@ -396,7 +396,7 @@ test("a refused filing prints its public reason, by run and by capture", async (
     { stdout: "pipe", stderr: "pipe" },
   );
   expect([byCapture.exitCode, byCapture.stderr.toString()]).toEqual([
-    2,
+    1,
     refusal,
   ]);
 });
@@ -425,7 +425,7 @@ test("its arguments are checked before the store is read", () => {
         stderr: "pipe",
       },
     );
-    expect(done.exitCode).toBe(2);
+    expect(done.exitCode).toBe(args.includes("--force") ? 2 : 1);
     expect(done.stderr.toString()).toContain(why);
   }
 }, 60_000);

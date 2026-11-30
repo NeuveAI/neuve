@@ -114,7 +114,7 @@ test("audit --all reports a legacy overflow-count filing and audits the later ca
         new Response(child.stderr).text(),
         child.exited,
       ]);
-      expect(code, stderr).toBe(2);
+      expect(code, stderr).toBe(1);
       const results = JSON.parse(stdout);
       expect(results).toHaveLength(5);
       expect(results[1]).toMatchObject({

@@ -2,6 +2,7 @@ import { token } from "./auth";
 import { config } from "./config";
 import { GatewayClient } from "./gateway-client";
 import { health } from "./health";
+import { CliFailure } from "@neuve/runtime/failure";
 import type { HostRequest } from "./protocol";
 
 export function within<T>(promise: Promise<T>): Promise<T> {
@@ -20,7 +21,7 @@ export async function gateway(port = config.port): Promise<GatewayClient> {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid host port");
 	const info = await health(port);
 	if (!info || info.home !== config.home) {
-		throw new Error("Open Neuve or start this host with ace serve first");
+		throw hostNotRunning(port, "Open Neuve or start this host with ace serve first");
 	}
 	const client = new GatewayClient(`ws://127.0.0.1:${port}/ws`, token());
 	const opened = Promise.withResolvers<void>();
@@ -39,6 +40,13 @@ export async function gateway(port = config.port): Promise<GatewayClient> {
 	} finally {
 		unsubscribe();
 	}
+}
+
+export function hostNotRunning(port: number, message: string): CliFailure {
+	return new CliFailure("refused", "host_not_running", message, [{
+		argv: [config.command, "serve", "--port", String(port)],
+		when: "To start this host",
+	}]);
 }
 
 export async function local<T>(request: HostRequest, port?: number): Promise<T> {

@@ -6,7 +6,21 @@ import type {
   Revision,
   SourcePath,
 } from "./domain.ts";
-import { argumentRefusal, unknownOptionRefusal } from "./records-cli.ts";
+import {
+  asCliFailure,
+  CliFailure,
+  unknownOptionRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
+import { argumentRefusal } from "./records-cli.ts";
+
+export const hasRangeSyntax = (range: string | undefined): range is string => {
+  if (range === undefined || /[\s\0]/.test(range)) return false;
+  const [base, head, ...extra] = range.split("..");
+  return (
+    !!base && head !== undefined && !head.startsWith(".") && extra.length === 0
+  );
+};
 
 const positiveInteger = (raw: string, name: string): number => {
   const value = Number(raw);
@@ -67,7 +81,12 @@ const queryValues = {
   "--profile": "full or syntax-only",
   "--scope": "a non-empty path without null bytes",
 } as const;
-const querySwitches = ["--refresh-cache", "--prepared-only", "--stream"];
+const querySwitches = [
+  "--refresh-cache",
+  "--prepared-only",
+  "--stream",
+  "--json",
+];
 
 type OptionName = keyof typeof queryValues;
 
@@ -232,15 +251,21 @@ const relationshipPlan = (
 export const QUERY_DEFAULTS = {
   "--repo": () => {
     const cwd = process.cwd();
-    const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
-      cwd,
-      stderr: "ignore",
-    });
-    if (!git.success)
-      throw new Error(
-        `The current folder ${JSON.stringify(cwd)} is outside a Git repository. --repo takes an absolute path to a repository.`,
-      );
-    return git.stdout.toString().replace(/\r?\n$/, "");
+    try {
+      const git = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+        cwd,
+        stderr: "ignore",
+      });
+      if (!git.success)
+        throw new CliFailure(
+          "failed",
+          "not_a_repository",
+          `The current folder ${JSON.stringify(cwd)} is outside a Git repository. --repo takes an absolute path to a repository.`,
+        );
+      return git.stdout.toString().replace(/\r?\n$/, "");
+    } catch (error) {
+      throw asCliFailure(error);
+    }
   },
   "--relationship-plan": [],
   "--max-results": 8,
@@ -272,6 +297,7 @@ export const parseQueryInvocation = (
   const seen = new Set<string>();
   const scope: string[] = [];
   const problems: string[] = [];
+  let optionRefusal: CliFailure | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const name = args[index]!;
 
@@ -281,7 +307,12 @@ export const parseQueryInvocation = (
       const hasValue =
         name.startsWith("--") && value !== undefined && !value.startsWith("--");
       if (hasValue) index += 1;
-      problems.push(unknownOptionRefusal(name, "neuve query"));
+      const failure = unknownOptionRefusal(name, "neuve query", [
+        ...Object.keys(queryValues),
+        ...querySwitches,
+      ]);
+      optionRefusal ??= failure;
+      problems.push(failure.message);
       continue;
     }
     const duplicate = seen.has(name) && name !== "--scope";
@@ -310,11 +341,13 @@ export const parseQueryInvocation = (
     }
   }
 
+  let repositoryFailure: CliFailure | undefined;
   const check: Check = (parse) => {
     try {
       return parse();
     } catch (error) {
       if (!(error instanceof Error)) throw error;
+      if (error instanceof CliFailure) repositoryFailure = error;
       problems.push(error.message);
       return undefined;
     }
@@ -372,6 +405,8 @@ export const parseQueryInvocation = (
       throw new Error("--relationship-plan takes a JSON array.");
     return relationshipPlan(parsed, check, problems);
   });
+  if (problems.length === 1 && repositoryFailure !== undefined)
+    throw repositoryFailure;
   if (
     problems.length > 0 ||
     repository === undefined ||
@@ -383,7 +418,15 @@ export const parseQueryInvocation = (
   ) {
     if (repo === undefined && repository !== undefined)
       problems.push(assumedRepositoryLine(repository));
-    throw new Error(problems.join("\n"));
+    const message = problems.join("\n");
+    throw optionRefusal
+      ? new CliFailure(
+          "usage",
+          optionRefusal.reason,
+          message,
+          optionRefusal.next,
+        )
+      : usageFailure(message);
   }
 
   const assumedOptions: AssumedQueryOptions = {

@@ -1,4 +1,8 @@
-import { parseArgs } from "node:util";
+import {
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { Effect, Layer, Logger } from "effect";
@@ -22,11 +26,7 @@ import {
   harnessRuntimes,
   prepareCodexHome,
 } from "@neuve/harness/runtimes";
-import {
-  argumentRefusal,
-  unknownCommandRefusal,
-  write,
-} from "./records-cli.ts";
+import { argumentRefusal, write } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 
 export const AUTH_HELP = `Usage:
@@ -95,7 +95,7 @@ const describe = (status: RouteProvider.OpenAiAuth.AuthStatus) =>
 const expectOpenAi = (provider: string | undefined, required: boolean) => {
   if (provider === undefined && !required) return;
   if (provider !== "openai")
-    throw new Error(
+    throw usageFailure(
       `neuve auth ${provider === undefined ? "needs a provider" : "does not recognize the provider"}. Use openai for sign-in. The Anthropic route uses ANTHROPIC_API_KEY.`,
     );
 };
@@ -639,7 +639,11 @@ const runAccountCommand = async (
         );
         const after = yield* statuses.check(name.data);
         yield* output(accountDescription(after));
-        return code !== 0 ? code : after.signIn.state === "signed-in" ? 0 : 1;
+        return code === 130
+          ? 130
+          : code === 0 && after.signIn.state === "signed-in"
+            ? 0
+            : 1;
       }
       if (
         account.credential.kind !== "neuve-sign-in" ||
@@ -713,7 +717,7 @@ export const runAuthCli = async (
     await write(AUTH_HELP);
     return command === undefined ? 2 : 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve auth", {
     args: [...rest],
     allowPositionals: true,
     options: {
@@ -795,7 +799,7 @@ export const runAuthCli = async (
   }
   if (command === "lease") {
     if (provider === undefined)
-      throw new Error("neuve auth lease needs an account name.");
+      throw usageFailure("neuve auth lease needs an account name.");
     const cloud = provider === "openai";
     // A SIGTERM (the refresher's stop) ends a lease that is waiting, but a refresh already sent has
     // spent its refresh token, so it runs on to write back the replacement before the command exits.
@@ -856,7 +860,7 @@ export const runAuthCli = async (
           Bun.stderr,
           "neuve auth lease: stopped; the sign-in on file is current and nothing was printed\n",
         );
-        return 143;
+        return 130;
       }
       if (!cloud) {
         await Bun.write(Bun.stdout, lease.token);
@@ -881,7 +885,7 @@ export const runAuthCli = async (
           : "Could not read the account's sign-in.";
       await Bun.write(Bun.stderr, `neuve auth lease: ${message}\n`);
       return stop.signal.aborted
-        ? 143
+        ? 130
         : cloud && authError && error.transient
           ? RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE
           : 1;
@@ -902,5 +906,14 @@ export const runAuthCli = async (
     );
     return 0;
   }
-  throw new Error(unknownCommandRefusal(command, "neuve auth"));
+  throw unknownCommandRefusal(command, "neuve auth", [
+    "list",
+    "status",
+    "add",
+    "login",
+    "logout",
+    "remove",
+    "lease",
+    "program",
+  ]);
 };

@@ -104,7 +104,7 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect(code, err).toBe(2);
+    expect(code, err).toBe(1);
     const results = JSON.parse(out);
     expect(results).toContainEqual(
       expect.objectContaining({

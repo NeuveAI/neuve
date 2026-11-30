@@ -1,3 +1,9 @@
+import {
+  CliFailure,
+  unknownOptionRefusal,
+  usageFailure,
+  wantsJson,
+} from "@neuve/runtime/failure";
 import { checkSignIn } from "./doctor.ts";
 import { writePrivateEnvironment } from "./private-environment.ts";
 import { quote } from "./shell-quote.ts";
@@ -62,11 +68,7 @@ import {
   type StepsOutcome,
 } from "./setup-steps.ts";
 import { gitAvailability, gitRefusal } from "./git-available.ts";
-import {
-  argumentRefusal,
-  repositoryRoot,
-  unknownOptionRefusal,
-} from "./records-cli.ts";
+import { argumentRefusal, repositoryRoot } from "./records-cli.ts";
 import { z } from "zod";
 import {
   checkGraphEngine,
@@ -177,6 +179,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   const args = given.filter((arg) => !SWITCHES.includes(arg));
   const raw: Record<string, string> = {};
   const problems: string[] = [];
+  let optionRefusal: CliFailure | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index]!;
     const next = args[index + 1];
@@ -184,7 +187,12 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
       next === undefined || next.startsWith("--") ? undefined : next;
     if (value !== undefined) index += 1;
     if (!Object.hasOwn(flagsSchema.shape, flag)) {
-      problems.push(unknownOptionRefusal(flag, "neuve setup"));
+      const failure = unknownOptionRefusal(flag, "neuve setup", [
+        ...Object.keys(flagsSchema.shape),
+        ...SWITCHES,
+      ]);
+      optionRefusal ??= failure;
+      problems.push(failure.message);
       continue;
     }
     if (value === undefined) {
@@ -211,6 +219,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   }
   const namedRoute = ReviewRouteName.optional().safeParse(raw["--route"]);
   if (!namedRoute.success) problems.push(SETUP_ROUTE_REFUSAL);
+  const invalidArguments = problems.length > 0;
 
   const checkBinary = async (
     flag: string,
@@ -253,18 +262,25 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     "the path to an executable Neuve binary",
   );
   if (!available.usable) problems.push(gitRefusal(available).trimEnd());
-  if (
-    !namedRoute.success ||
-    repository === undefined ||
-    cli === undefined ||
-    problems.length > 0
-  ) {
+  if (!namedRoute.success || invalidArguments) {
     const message = problems.join("\n");
-    if (problems.length !== 1 || (namedRoute.success && available.usable))
-      throw new Error(message);
-    await Bun.write(Bun.stderr, `${message}\n`);
+    throw optionRefusal
+      ? new CliFailure(
+          "usage",
+          optionRefusal.reason,
+          message,
+          optionRefusal.next,
+        )
+      : usageFailure(message);
+  }
+  if (!available.usable && problems.length === 1 && !wantsJson(given)) {
+    await Bun.write(Bun.stderr, gitRefusal(available));
     return 1;
   }
+  if (available.usable && repository === undefined)
+    throw new CliFailure("failed", "not_a_repository", problems.join("\n"));
+  if (repository === undefined || cli === undefined || problems.length > 0)
+    throw new Error(problems.join("\n"));
   const screen = commandScreen({ json });
   await screen.header(`neuve setup ${CLI_VERSION}`);
   // The route before anything else is written: a settings file setup can't read stops it here.
@@ -797,7 +813,11 @@ export const runSetupUpgrade = async (
   const noSkills = given.includes("--no-skills");
   const other = given.find((arg) => arg !== "--no-skills");
   if (other !== undefined)
-    throw new Error(unknownOptionRefusal(other, "neuve setup upgrade"));
+    throw unknownOptionRefusal(other, "neuve setup upgrade", [
+      "--no-skills",
+      "--help",
+      "-h",
+    ]);
   const screen = commandScreen({});
   const programs = agentLooks(AGENT_IDS, "upgrade", false, { screen });
   return upgradeSetup({
