@@ -73,7 +73,7 @@ Failures go to stderr. The human format prints the message, then says when to ru
 
 `neuve run` reports its own failures in this JSON format with `--json` before `--` and passes through the child’s exit code unchanged.
 
-An escaped error from a direct `neuve hook` invocation exits `1`. The installed agent hook wrapper discards output and exits `0`. `neuve relations prepare` exits `1` when Graph is unavailable. `neuve worker status` exits `3` when no worker is running. `neuve review export-dump` exits `3` while capture is pending. `neuve auth lease` exits `75` for temporary failures.
+An escaped error from a direct `neuve hook` invocation exits `1`. The installed agent hook wrapper discards output and exits `0`. `neuve relations prepare` exits `1` when Graph is unavailable. `neuve worker status` exits `3` when no worker is running. `neuve review export-dump` exits `3` while capture is pending. Exit `75` (`EX_TEMPFAIL`) from `neuve auth lease` indicates a temporary failure, with a document carrying `class: "failed"` and `reason: "lease_temporary_failure"` under `--json`. This is the only documented exception to the rule that a failure's class determines its exit code.
 
 ## Run tests
 
