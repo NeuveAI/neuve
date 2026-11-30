@@ -1,6 +1,11 @@
 import { mock } from "bun:test";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Ancestry, Caller, Sessions, storeLocationIn } from "@neuve/records-core";
+import {
+  Ancestry,
+  Caller,
+  Sessions,
+  storeLocationIn,
+} from "@neuve/records-core";
 import { Effect } from "effect";
 
 mock.module("../../src/review-cli.ts", () => ({
@@ -14,7 +19,10 @@ mock.module("../../src/review-cli.ts", () => ({
     };
     const processes = new Map([
       [worker.pid, worker],
-      [process.pid, { ...worker, pid: process.pid, ppid: worker.pid, command: "ace" }],
+      [
+        process.pid,
+        { ...worker, pid: process.pid, ppid: worker.pid, command: "ace" },
+      ],
     ]);
     const caller = await Effect.runPromise(
       Effect.gen(function* () {
@@ -25,7 +33,9 @@ mock.module("../../src/review-cli.ts", () => ({
           actorId: "a".repeat(64),
           owner: Ancestry.identityOf(worker),
         });
-        return yield* Caller.resolveCaller(location, { processes: () => processes });
+        return yield* Caller.resolveCaller(location, {
+          processes: () => processes,
+        });
       }).pipe(Effect.provide(BunFileSystem.layer)),
     );
     console.log(JSON.stringify(caller));
