@@ -47,7 +47,7 @@ async function run(command: readonly [string, ...string[]], chatEnvironment?: st
 			...command, "--json",
 		], {
 			env: {
-				...process.env, ACE_HOME: home, ACE_CONFIG_HOME: join(home, "settings"), ACE_USER: "unconfigured", TMPDIR: root,
+				...process.env, ACE_HOME: home, ACE_CONFIG_HOME: join(home, "settings"), ACE_USER: "unconfigured",
 				NEUVE_WORKSPACE_PROJECT: undefined, NEUVE_ACE_CHAT: chatEnvironment,
 			},
 			stdin: "ignore", stdout: "pipe", stderr: "pipe",
@@ -71,7 +71,7 @@ test.each([
 	["unknown-channel agent", `${unknown}/7`, `agent@${unknown}`],
 ] as const)("ace say sends the %s author through the configured workspace entry", async (_label, chat, author) => {
 	expect(await run(["say", "refusal", "Hello"], chat)).toEqual({
-		code: 0, stdout: "Posted to refusal.\n", stderr: "", author,
+		code: 0, stdout: '{"chat":1,"submission":13,"entry":12}\n', stderr: "", author,
 	});
 }, 20_000);
 
@@ -97,10 +97,7 @@ test("ace ls lists channels with a malformed chat identity", async () => {
 
 test("ace ask --detach accepts an agent author", async () => {
 	expect(await run(["ask", "refusal", "--detach", "Hello"], `${target}/7`)).toEqual({
-		code: 0,
-		stdout: "Asked refusal's agent; the run continues. Follow it with: ace watch refusal\n",
-		stderr: "",
-		author: "agent@7",
+		code: 0, stdout: '{"chat":1,"submission":14,"entry":13}\n', stderr: "", author: "agent@7",
 	});
 }, 20_000);
 
