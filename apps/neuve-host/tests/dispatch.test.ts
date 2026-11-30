@@ -48,19 +48,30 @@ test("plain nonlocal native creation retains native authorization and result", a
 	} finally {await rm(root, {recursive: true, force: true});}
 });
 
-// Why: A peer can keep the same gateway socket after the owner unshares the project.
-test("a peer's next history page is refused after project access is revoked", async () => {
-	const root = await mkdtemp(join(tmpdir(), "dispatch-history-"));
+type WorkerRequest = Parameters<Connection["request"]>[0];
+
+function workerConnection(receive: (request: WorkerRequest) => Promise<unknown>) {
+	const closed = Promise.withResolvers<void>();
+	const worker = {
+		async request(request: WorkerRequest) {
+			const value = await receive(request);
+			if (request.op === "kill") closed.resolve();
+			return value;
+		},
+		closed: closed.promise,
+		close: closed.resolve,
+	};
+	return new Proxy(Connection.prototype, {get: (_target, property) => Reflect.get(worker, property)});
+}
+
+test("the gateway resolves authors and rechecks a peer's channel access after unsharing", async () => {
+	const root = await mkdtemp(join(tmpdir(), "dispatch-shared-"));
 	const machine = {name: "fixture", dns: "fixture.test", address: "::1", login: "owner"};
 	const person = "teammate";
 	const port = 31000;
 	const page = {events: [], before: 21};
-	const receive = mock(async (_request: Parameters<Connection["request"]>[0]) => page);
-	const open = spyOn(Connection, "open").mockImplementation(async () => {
-		const closed = Promise.withResolvers<void>();
-		const worker = {request: receive, closed: closed.promise, close: closed.resolve};
-		return new Proxy(Connection.prototype, {get: (_target, property) => Reflect.get(worker, property)});
-	});
+	const receive = mock(async (request: WorkerRequest) => request.op === "history" ? page : null);
+	const open = spyOn(Connection, "open").mockImplementation(async () => workerConnection(receive));
 	const serve = spyOn(Bun, "serve").mockImplementation(new Proxy(Bun.serve, {
 		apply: () => ({hostname: "127.0.0.1", port, stop: async () => {}}),
 	}));
@@ -123,11 +134,36 @@ test("a peer's next history page is refused after project access is revoked", as
 		expect(await owner.request(share)).toMatchObject({ok: true});
 		const first = {op: "history", before: 41, turns: 20} satisfies Extract<HostRequest, {op: "channel"}>["request"];
 		expect(await peer.request({op: "channel", channel, request: first})).toMatchObject({ok: true, value: page});
+		for (const author of ["agent@7", "teammate"]) {
+			expect(await owner.request({op: "channel", channel, request: {op: "kill", author}})).toMatchObject({ok: true});
+		}
+		expect(await peer.request({op: "channel", channel, request: {op: "stop", author: "agent@7"}})).toMatchObject({ok: true});
+		const running = spyOn(Connection, "running");
+		try {
+			for (const author of ["agent@7", "teammate"]) {
+				const {id} = catalog.create(project);
+				running.mockResolvedValueOnce(workerConnection(receive));
+				expect(await owner.request({op: "archive", channel: id, archived: true, author})).toMatchObject({ok: true});
+				running.mockResolvedValueOnce(workerConnection(receive));
+				expect(await owner.request({op: "delete", channel: id, author})).toMatchObject({ok: true});
+			}
+		} finally {
+			running.mockRestore();
+		}
 
 		expect(await owner.request({...share, shared: false})).toMatchObject({ok: true});
 		expect(await peer.request({op: "channel", channel, request: {...first, before: 21}}))
 			.toMatchObject({ok: false, error: "You don't have access to this channel's project"});
-		expect(receive.mock.calls.map(([request]) => request)).toEqual([first]);
+		expect(receive.mock.calls.map(([request]) => request)).toEqual([
+			first,
+			{op: "kill", author: "agent@7"},
+			{op: "kill", author: "owner"},
+			{op: "stop", author: "teammate"},
+			{op: "kill", author: "agent@7"},
+			{op: "kill", author: "agent@7"},
+			{op: "kill", author: "owner"},
+			{op: "kill", author: "owner"},
+		]);
 	} finally {
 		try {
 			await closePeer?.();

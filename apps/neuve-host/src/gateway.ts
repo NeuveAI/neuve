@@ -1,3 +1,4 @@
+import { isAgent } from "@ace/channel";
 import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
 import { ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-protocol";
@@ -564,17 +565,11 @@ const localOps = new Set<HostRequest["op"]>([
 	"terminals",
 ]);
 
-type ChannelRequest = Extract<HostRequest, { op: "channel" }>["request"];
-
 /** Worker requests come from this host's own processes, never through the gateway. */
 const WORKER = new Set<string>(["worker", "freeze", "export"] satisfies WorkerRequest["op"][]);
 
-/** The verified person replaces any claimed author. Older clients send stop and kill without one. */
-function authored(request: ChannelRequest, user: string): ChannelRequest {
-	if (request.op === "stop" || request.op === "kill" || "author" in request) {
-		return { ...request, author: user };
-	}
-	return request;
+function authored(client: Client, claim?: string): string {
+	return client.local && claim !== undefined && isAgent(claim) ? claim : client.user;
 }
 
 async function channelRequest(
@@ -591,9 +586,8 @@ async function channelRequest(
 			if (client.user !== catalog.user) throw new Error("Only the channel's owner can kill it");
 			terminals.closeChannel(request.channel);
 		}
-		const forwarded = authored(request.request, client.user);
 		const target = await connection(client, request.channel);
-		return target.request(forwarded, watch, trace);
+		return target.request(request.request, watch, trace);
 	}
 	// A hosted channel outlives its host's reachability, so connect to its service directly rather than
 	// through the host. A reachable host's listing is current; otherwise the directory or that host's
@@ -611,9 +605,8 @@ async function channelRequest(
 		if (request.request.op === "kill" && client.user !== hosted.owner) {
 			throw new Error("Only the channel's owner can kill it");
 		}
-		const forwarded = authored(request.request, client.user);
 		const target = await connection(client, request.channel, hosted.hosted);
-		return target.request(forwarded, watch, trace);
+		return target.request(request.request, watch, trace);
 	}
 	const machine = !client.peer && peers.find(request.channel);
 	if (!machine) throw new Error("No reachable host runs that channel");
@@ -942,7 +935,7 @@ async function handle(
 			return lifecycle(request.channel, "stopping", () => compute.stop(request.channel));
 		case "archive":
 			if (request.archived) terminals.closeChannel(request.channel);
-			await archive(request.channel, request.archived, undefined, client.local ? request.author : undefined);
+			await archive(request.channel, request.archived, undefined, authored(client, request.author));
 			return broadcast();
 		case "archive-inactive": {
 			const archived = await archiveInactive(request.project);
@@ -980,7 +973,7 @@ async function handle(
 			terminals.closeChannel(request.channel);
 			deleting.add(request.channel);
 			try {
-				await remove(request.channel, client.local ? request.author : undefined);
+				await remove(request.channel, authored(client, request.author));
 			} finally {
 				deleting.delete(request.channel);
 			}
@@ -1064,7 +1057,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 		async message(socket, raw) {
 			if (socket.data.lobby) return served.received(socket, raw);
 			let parsed: ReturnType<typeof parseHostEnvelope>;
-			try { parsed = parseHostEnvelope(String(raw), socket.data.user); } catch (error) {
+			try { parsed = parseHostEnvelope(String(raw), claim => authored(socket.data, claim)); } catch (error) {
 				if (error instanceof Refused && error.id !== undefined) socket.send(JSON.stringify({id: error.id, ok: false, error: error.message}));
 				else socket.close(1008, "Invalid request frame");
 				return;
