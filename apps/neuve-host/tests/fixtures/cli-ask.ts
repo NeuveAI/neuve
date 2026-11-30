@@ -35,11 +35,11 @@ mock.module("../../src/client", () => ({
 						case "ask":
 							if (!watch) console.log(JSON.stringify(request));
 							error = request.text === "Fail" || lateRunStart ? "Provider failed" : undefined;
-							return { submission: 1 };
+							return { submission: 1, entry: 17 };
 						case "wait":
 							setImmediate(() => {
 								if (lateRunStart) watch?.event({ kind: "run", chat: 1, state: "start" });
-								watch?.event({ kind: "reply", chat: 1, entry: 1, at: 0, model: "test", text: "Final reply", error });
+								watch?.event({ kind: "reply", chat: 1, entry: 18, at: 0, model: "test", text: "Final reply", error });
 								watch?.event({ kind: "run", chat: 1, state: "end" });
 							});
 							return lateRunStart ? "unanswered" : "done";

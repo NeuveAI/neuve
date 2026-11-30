@@ -74,9 +74,10 @@ const USAGE = `ace — channels on this host
   ace say <channel> [--chat <id>] [--json] <text…>
                                                 post without invoking the agent and print the entry
   ace ask <channel> [--chat <id>] [--model <provider/id>] [--effort <level>] [--detach [--json]] <text…>
+                                                prints the entry before waiting for the run
                                                 exits 1 if the run fails or is stopped
                                                 --effort is kept for later runs
-                                                --detach prints the entry and returns
+                                                --detach returns after posting
   ace watch <channel> [--chat <id>] [--plans] [--builds]
             [--after <entry> [--once [--timeout <duration>] [--json]]]
                                                 --after replays what comes after <entry>, then follows
@@ -116,7 +117,7 @@ const USAGE = `ace — channels on this host
                                                 delete asks first while a run is in progress
   ace --version
 
-ace say and ace ask --detach print the submission when the message is queued.
+ace say and ace ask print the submission when the message is queued.
 
 info, say, ask, answer, plan, watch, chat and stop also take a teammate's channel, by name or ID, through this
 host's running gateway (open Neuve or run ace serve). Their host decides who may invoke its agents.
@@ -148,8 +149,10 @@ function printPosted({ submission, entry }: MessagePosted, channel: { name: stri
 	if (flags.json) return console.log(JSON.stringify({ chat: id ?? ROOT_CONVERSATION_ID, submission, entry }));
 	if (entry === undefined) return console.log(`Queued in ${channel.name} as submission ${submission}. No entry yet.`);
 	const posted = op === "say" ? `Posted to ${channel.name}` : `Asked ${channel.name}'s agent`;
+	console.log(`${posted} at entry ${entry}.`);
+	if (op === "ask" && !flags.detach) return;
 	const target = [config.command, "watch", channel.ref, ...(id === undefined ? [] : ["--chat", String(id)])];
-	console.log(`${posted} at entry ${entry}.\n${[...target, "--after", String(entry), "--once"].map(shellWord).join(" ")}`);
+	console.log([...target, "--after", String(entry), "--once"].map(shellWord).join(" "));
 }
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -823,19 +826,15 @@ async function main(args: string[]) {
 							? new ChannelRefusal(error.reason, message)
 							: new Error(message);
 					};
-					if (flags.detach) {
-						const receipt = await session.request<MessagePosted>(body).catch(refused);
-						return printPosted(receipt, { name, ref }, "ask");
-					}
-					const watching = await watch(session, false);
-					const { submission } = await session.request<MessagePosted>(body).catch(
-						refused,
-					);
+					const watching = flags.detach ? undefined : await watch(session, false);
+					const receipt = await session.request<MessagePosted>(body).catch(refused);
+					printPosted(receipt, { name, ref }, "ask");
+					if (!watching) return;
 					process.prependListener("SIGINT", () => {
 						console.log(dim(`\nDetached; the run continues. Stop it with: ace stop ${name}`));
 						process.exit(130);
 					});
-					const status = await session.request<string>({ op: "wait", submission });
+					const status = await session.request<string>({ op: "wait", submission: receipt.submission });
 					await watching.waitForRunEnd();
 					if (status === "unanswered" || unanswered)
 						throw new CliFailure("failed", "ask_unanswered", "The run failed or stopped before answering.");
