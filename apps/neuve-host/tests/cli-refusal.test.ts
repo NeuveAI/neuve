@@ -40,9 +40,12 @@ async function run(command: readonly [string, ...string[]], chatEnvironment?: st
 				project: source, created: 0,
 			}));
 		}
+		const preload = command[0] === "review"
+			? "../../neuve-cli/tests/fixtures/ace-review-caller.ts"
+			: "fixtures/cli-worker-socket.ts";
 		const child = Bun.spawn([
 			process.execPath, "--no-env-file", "--preload",
-			resolve(import.meta.dir, "fixtures/cli-worker-socket.ts"),
+			resolve(import.meta.dir, preload),
 			resolve(import.meta.dir, "../../neuve-cli/src/ace-cli.ts"),
 			...command, "--json",
 		], {
@@ -98,6 +101,23 @@ test("ace ls lists channels with a malformed chat identity", async () => {
 test("ace ask --detach accepts an agent author", async () => {
 	expect(await run(["ask", "refusal", "--detach", "Hello"], `${target}/7`)).toEqual({
 		code: 0, stdout: '{"chat":1,"submission":14,"entry":13}\n', stderr: "", author: "agent@7",
+	});
+}, 20_000);
+
+test("ace review keeps its chat for Records caller lookup", async () => {
+	const result = await run(["review", "HEAD~1..HEAD"], `${target}/7`);
+	expect(result.code, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout)).toMatchObject({
+		_tag: "Linked", method: "ancestry", harness: "neuve-pi", sessionId: target, subagentId: "7",
+	});
+}, 20_000);
+
+test.each([
+	["archive", "Archived refusal. Resume it with: ace unarchive refusal\n"],
+	["delete", `Deleted refusal. Its lane branches remain in ${resolve(import.meta.dir, "../../..")}.\n`],
+] as const)("ace %s sends the agent author when it kills the worker", async (command, stdout) => {
+	expect(await run([command, "refusal"], `${target}/7`)).toEqual({
+		code: 0, stdout, stderr: "", author: "agent@7",
 	});
 }, 20_000);
 

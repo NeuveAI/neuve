@@ -114,8 +114,8 @@ z.strictObject({
 		model: ModelRefSchema.optional(),
 		cloud: z.literal(true).optional(),
 	}),
-z.strictObject({ op: z.literal("archive"), channel, archived: z.boolean() }),
-z.strictObject({ op: z.literal("delete"), channel }),
+z.strictObject({ op: z.literal("archive"), channel, archived: z.boolean(), author: z.string().min(1).optional() }),
+z.strictObject({ op: z.literal("delete"), channel, author: z.string().min(1).optional() }),
 z.strictObject({ op: z.literal("channel"), channel, request: RequestSchema }),
 z.strictObject({
 		op: z.literal("terminal"),

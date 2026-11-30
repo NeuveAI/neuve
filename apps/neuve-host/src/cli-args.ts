@@ -1,8 +1,8 @@
 import { Identity } from "@neuve/records-core/capture";
 import { parseCliArgs, unknownCommandRefusal, usageFailure } from "@neuve/runtime/failure";
 
+/** Reads the inherited chat at module load, before host setup removes it from the process. */
 export const inheritedAceChat = process.env[Identity.ACE_CHAT_VARIABLE];
-delete process.env[Identity.ACE_CHAT_VARIABLE];
 
 const OPTIONS = {
 	project: { type: "string" },

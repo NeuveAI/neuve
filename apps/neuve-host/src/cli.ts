@@ -955,7 +955,7 @@ async function main(args: string[]) {
 			if ([flags.hosted, flags.local, flags.compute].filter(Boolean).length !== 1) {
 				throw usageFailure("ace move <channel> --local | --compute");
 			}
-			await move(record.id, flags.local ? "local" : flags.compute ? "compute" : flags.hosted!);
+			await move(record.id, flags.local ? "local" : flags.compute ? "compute" : flags.hosted!, authorFor(record.id));
 			const moved = catalog.read(record.id);
 			return console.log(
 				`${moved.name} now runs ${
@@ -994,15 +994,16 @@ async function main(args: string[]) {
 		case "archive":
 		case "unarchive": {
 			const archived = command === "archive";
-			if (await isHostRunning()) await local({ op: "archive", channel: record.id, archived });
-			else await archive(record.id, archived);
+			const author = archived ? authorFor(record.id) : undefined;
+			if (await isHostRunning()) await local({ op: "archive", channel: record.id, archived, author });
+			else await archive(record.id, archived, undefined, author);
 			return console.log(
 				archived
 					? `Archived ${record.name}. Resume it with: ace unarchive ${record.name}`
 					: `Unarchived ${record.name}.`,
 			);
 		}
-		case "delete":
+		case "delete": {
 			if (record.busy && !flags.yes) {
 				const busy = `${record.name} has a run in progress.`;
 				if (!process.stdin.isTTY) {
@@ -1014,9 +1015,11 @@ async function main(args: string[]) {
 					return console.log(`Kept ${record.name}.`);
 				}
 			}
-			if (await isHostRunning()) await local({ op: "delete", channel: record.id });
-			else await remove(record.id);
+			const author = authorFor(record.id);
+			if (await isHostRunning()) await local({ op: "delete", channel: record.id, author });
+			else await remove(record.id, author);
 			return console.log(`Deleted ${record.name}. Its lane branches remain in ${record.project}.`);
+		}
 	}
 }
 

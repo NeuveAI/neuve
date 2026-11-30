@@ -14,7 +14,11 @@ Socket.prototype.connect = function (...args) {
 	if (path !== socketPath) throw new Error("Unexpected worker socket");
 	const socket = this;
 	socket.write = (line: string | Uint8Array) => {
-		void reply(String(line)).then((frame) => socket.emit("data", JSON.stringify(frame) + "\n"));
+		const envelope = parseWorkerEnvelope(String(line));
+		void reply(envelope).then((frame) => {
+			socket.emit("data", JSON.stringify(frame) + "\n");
+			if (envelope.op === "kill") socket.end();
+		});
 		return true;
 	};
 	socket.end = () => {
@@ -25,8 +29,7 @@ Socket.prototype.connect = function (...args) {
 	return socket;
 };
 
-async function reply(line: string) {
-	const { id, ...request } = parseWorkerEnvelope(line);
+async function reply({ id, ...request }: ReturnType<typeof parseWorkerEnvelope>) {
 	const author = "author" in request ? request.author : undefined;
 	const parsed = parseRequest(request, author ?? OWNER);
 	if (author !== undefined) await Bun.write(join(process.env.ACE_HOME!, "author"), author);

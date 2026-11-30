@@ -942,7 +942,7 @@ async function handle(
 			return lifecycle(request.channel, "stopping", () => compute.stop(request.channel));
 		case "archive":
 			if (request.archived) terminals.closeChannel(request.channel);
-			await archive(request.channel, request.archived);
+			await archive(request.channel, request.archived, undefined, client.local ? request.author : undefined);
 			return broadcast();
 		case "archive-inactive": {
 			const archived = await archiveInactive(request.project);
@@ -965,6 +965,7 @@ async function handle(
 				await move(
 					request.channel,
 					request.target,
+					catalog.user,
 					(waiting) => send({ id, waiting }),
 					(run) => lifecycle(request.channel, "starting", run),
 				);
@@ -979,7 +980,7 @@ async function handle(
 			terminals.closeChannel(request.channel);
 			deleting.add(request.channel);
 			try {
-				await remove(request.channel);
+				await remove(request.channel, client.local ? request.author : undefined);
 			} finally {
 				deleting.delete(request.channel);
 			}
