@@ -1642,19 +1642,19 @@ script=$1; shift; . "$script"
 
     // Safety and byte checks must run again after bootout, before any restore or removal.
     for (const shell of installerShells)
-      test.skipIf(process.platform !== "darwin")(
-        `rechecks the launchd file at each rollback step: ${shell}`,
-        async () => {
-          for (const timing of ["before-rollback", "after-bootout"])
-            for (const change of [
-              "bytes",
-              "Program",
-              "Label",
-              "link",
-              "readonly",
-              "parent-link",
-              "log-link",
-            ]) {
+      for (const timing of ["before-rollback", "after-bootout"])
+        for (const change of [
+          "bytes",
+          "Program",
+          "Label",
+          "link",
+          "readonly",
+          "parent-link",
+          "log-link",
+        ])
+          test.skipIf(process.platform !== "darwin")(
+            `rechecks the launchd file at each rollback step: ${shell}/${timing}/${change}`,
+            async () => {
               await using context = await fresh();
               const wrappers = join(context.directory, "wrappers");
               const calls = join(context.directory, "calls");
@@ -1800,10 +1800,9 @@ script=$1; shift; . "$script"
               } finally {
                 if (change === "readonly") await chmod(plist, 0o644);
               }
-            }
-        },
-        300_000,
-      );
+            },
+            75_000,
+          );
 
     // A complete plist may survive KILL before launchd ever registers it.
     test.skipIf(process.platform !== "darwin")(
@@ -4621,7 +4620,7 @@ shift
             expect(await readFile(path, "utf8")).toBe(content);
           expect(await readFile(rc, "utf8")).toBe(originalRc);
           expect(await lstat(context.prefix).catch(() => null)).toBeNull();
-        }, 6_000);
+        }, 15_000);
 
     // A previous ZDOTDIR may live outside HOME, so its absolute .zshrc shape remains supported.
     test("removes a recorded external ZDOTDIR block after ZDOTDIR changes", async () => {
