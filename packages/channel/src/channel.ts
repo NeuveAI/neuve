@@ -104,6 +104,7 @@ import type {
 	Effort,
 	Event,
 	HistoryPage,
+	MessagePosted,
 	Metadata,
 	ModelOption,
 	ModelRef,
@@ -1362,6 +1363,13 @@ export class Channel {
 		}
 	}
 
+	async #messagePosted(submission: SubmissionId): Promise<MessagePosted> {
+		const handle = await this.#harness.submission(submission, context);
+		if (!handle) throw new Error(`Unknown submission ${submission}`);
+		const { entry } = await handle.status(context);
+		return { submission, ...(entry === undefined ? {} : { entry }) };
+	}
+
 	async #say(request: Extract<Request, { op: "say" }>) {
 		this.#clientRequestId(request.requestId);
 		this.#author(request.author);
@@ -1373,7 +1381,7 @@ export class Channel {
 		const value = requestId && await digest({ op: "say", author, text, images, files, agents });
 		if (mention) {
 			const existing = await this.#checkMessage(conversation.id, mention.requestId, value!, mention);
-			if (existing !== undefined) return { submission: existing };
+			if (existing !== undefined) return this.#messagePosted(existing);
 		}
 		// The chat's next run reads this message, so it must fit the model the chat has now.
 		const stored = await this.#harness.snapshot(PendingModelDoc, conversation.id, context);
@@ -1389,13 +1397,13 @@ export class Channel {
 			}
 			delete (await tx.doc(OwnerInputDoc, conversation.id)).input;
 		}, context));
-		if (existing !== undefined) return { submission: existing };
+		if (existing !== undefined) return this.#messagePosted(existing);
 		const submission = await conversation.submit({
 			type: "write",
 			entry,
 			...(requestId ? { requestId } : {}),
 		}, context);
-		return { submission: submission.id };
+		return this.#messagePosted(submission.id);
 	}
 
 	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId): Mention | undefined {
@@ -1621,7 +1629,7 @@ export class Channel {
 			const value = await digest({ op: "ask", author, text, images, files, model, automatic, effort, mode, attended, agents });
 			// A retry gets its submission back without selecting again, so it never undoes a later choice.
 			const existing = await this.#checkMessage(conversation.id, requestId, value, mention);
-			if (existing !== undefined) return { submission: existing };
+			if (existing !== undefined) return this.#messagePosted(existing);
 			bound = async (tx) => {
 				if (await this.#claimMessage(tx, conversation.id, requestId, value, mention) !== undefined) {
 					throw new Error(`Request ${requestId} was admitted by a concurrent request`);
@@ -1640,7 +1648,7 @@ export class Channel {
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection: request, ownerText,
 		}));
-		return { submission };
+		return this.#messagePosted(submission);
 	}
 
 	async #pick(request: Extract<Request, { op: "select" }>) {
@@ -2213,12 +2221,20 @@ export class Channel {
 		return { events, ...(start > 0 ? { before: page[0]!.id } : {}) };
 	}
 
-	/** Replays the chat's active transcript, then streams. Resolves when the stream ends. */
+	/** Replays the active transcript or the stored entries after a cursor, then streams. */
 	async #watch(request: Extract<Request, { op: "watch" }>, send: Send) {
 		const conversation = await this.#conversation(request.chat);
+		const { after, turns } = request;
+		if (after !== undefined && !await this.#options.storage.entry(conversation.id, after as EntryId, context)) {
+			throw new ChannelRefusal("entry_not_found", `No entry ${after} in chat ${conversation.id}.`);
+		}
 		const stream = await watchEvents(this.#harness, conversation.id, context);
 		const entries = stream.snapshot.entries;
-		const start = request.turns === undefined ? 0 : replayStart(entries, request.turns);
+		const page = after !== undefined ? await replayAfter(conversation, after as EntryId, entries).catch(async error => {
+			await stream.stop();
+			throw error;
+		})
+			: turns === undefined ? entries : entries.slice(replayStart(entries, turns));
 		const observedChats = new Set<ConversationId>([conversation.id]);
 		const notices = new Map<number, NoticeIndex>();
 		const held = new Map<number, MessageEvent>();
@@ -2268,7 +2284,7 @@ export class Channel {
 				return [system ? { ...message, system } : message];
 			});
 		};
-		await loadNotices([conversation.id, ...sourceChats(entries)]).catch(async error => { await stopNotices(); await stream.stop(); throw error; });
+		await loadNotices([conversation.id, ...sourceChats(after === undefined ? entries : page)]).catch(async error => { await stopNotices(); await stream.stop(); throw error; });
 		const tools = request.progress ? progress(conversation.id, send) : undefined;
 		const harness = this.#harness;
 		let reviews: DocumentWatch<{ cards: Record<string, ReviewCard> }> | undefined;
@@ -2374,7 +2390,8 @@ export class Channel {
 		});
 		void view?.closed.then(() => stream.stop());
 		send(this.#event(conversation.id));
-		const calls = replayEntries(entries, entries.slice(start), request.turns !== undefined && !!request.captions, forward);
+		const limited = after !== undefined || turns !== undefined;
+		const calls = replayEntries(after === undefined ? entries : page, page, limited && !!request.captions, forward);
 		// A commit while the document was read has already sent its newer state.
 		if (actions && !listener.reacted && Object.keys(messages?.reactions || {}).length) {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
@@ -2402,7 +2419,8 @@ export class Channel {
 				await queueChanged();
 			});
 		}
-		send({ kind: "live", chat: conversation.id, ...(start > 0 ? { older: true, before: entries[start]!.id } : {}) });
+		const first = page[0];
+		send({ kind: "live", chat: conversation.id, ...(first && (after !== undefined || page.length < entries.length) ? { older: true, before: first.id } : {}) });
 		stream.start(async (batch) => {
 			const chats = new Set<ConversationId>();
 			for (const event of batch) {
@@ -2432,6 +2450,21 @@ export class Channel {
 
 function sourceChats(entries: readonly EntryRecord[]) {
 	return new Set(entries.filter(entry => entry.kind === "pi.user").map(entry => entry.conversationId));
+}
+
+/** Scan through the snapshot's newest entry. The stream delivers entries appended after it. */
+async function replayAfter(conversation: Conversation, after: EntryId, snapshot: readonly EntryRecord[]) {
+	const maxEntryId = snapshot.reduce((latest, { id }) => id > latest ? id : latest, after);
+	if (maxEntryId === after) return [];
+	const query = { minEntryId: (after + 1) as EntryId, maxEntryId };
+	const entries: EntryRecord[] = [];
+	let cursor: Cursor | undefined;
+	do {
+		const page = await conversation.entries(query, 256, cursor, context);
+		entries.push(...page.items);
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return entries.reverse();
 }
 
 function replayEntries(entries: readonly EntryRecord[], page: readonly EntryRecord[], trackCalls: boolean, send: Send) {

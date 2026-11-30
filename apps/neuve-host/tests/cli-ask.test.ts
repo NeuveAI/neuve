@@ -23,10 +23,9 @@ test("ace ask sends attended false", async () => {
 	expect(JSON.parse(request ?? "null")).toEqual({ op: "ask", author: "person", text: "Continue", attended: false });
 });
 
-test("ace ask prints a final reply delivered after wait", async () => {
+test("ace ask prints the posted entry and the final reply delivered after wait", async () => {
 	const { status, output } = await ask("Continue");
-	expect(output).toContain("Final reply");
-	expect(output).toContain("(run ended)");
+	expect(Bun.stripANSI(output)).toBe("Asked test's agent at entry 17.\ntest: Final reply\n  (run ended)\n");
 	expect(status).toBe(0);
 });
 

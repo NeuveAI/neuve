@@ -59,7 +59,7 @@ export function wantsJson(args: readonly string[]): boolean {
   return false;
 }
 
-const shellWord = (arg: string): string =>
+export const shellWord = (arg: string): string =>
   /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
 
 const helpRecovery = (command: string): Recovery => {
