@@ -314,7 +314,7 @@ test("lease interruptions and temporary failures preserve the sign-in", async ()
     inFlight.kill("SIGTERM");
     expect(await inFlight.exited).toBe(130);
     expect(await new Response(inFlight.stdout).text()).toBe("");
-    expect(JSON.parse(await inFlight.stderr.text())).toEqual({
+    expect(JSON.parse(await new Response(inFlight.stderr).text())).toEqual({
       status: "error",
       class: "interrupted",
       reason: "interrupted",
@@ -332,7 +332,7 @@ test("lease interruptions and temporary failures preserve the sign-in", async ()
     await until(() => seen.discovery === 2);
     early.kill("SIGTERM");
     expect(await early.exited).toBe(130);
-    expect(JSON.parse(await early.stderr.text())).toEqual({
+    expect(JSON.parse(await new Response(early.stderr).text())).toEqual({
       status: "error",
       class: "interrupted",
       reason: "interrupted",
@@ -345,8 +345,8 @@ test("lease interruptions and temporary failures preserve the sign-in", async ()
     discoveryStatus = 503;
     const temporary = lease();
     expect(await temporary.exited).toBe(75);
-    expect(await temporary.stdout.text()).toBe("");
-    expect(JSON.parse(await temporary.stderr.text())).toEqual({
+    expect(await new Response(temporary.stdout).text()).toBe("");
+    expect(JSON.parse(await new Response(temporary.stderr).text())).toEqual({
       status: "error",
       class: "failed",
       reason: "lease_temporary_failure",

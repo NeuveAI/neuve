@@ -218,7 +218,7 @@ test("unavailable pool work reports engine startup failure instead of taking the
   try {
     await expect(
       budget.admit(lane, AbortSignal.timeout(8_000)),
-    ).rejects.toThrow("The runtime engine exited with code 2");
+    ).rejects.toThrow("The runtime engine exited with code 1");
     expect(existsSync(join(directory, "budget.sock"))).toBe(false);
   } finally {
     if (saved === undefined) delete process.env.NEUVE_LANE_POOL;

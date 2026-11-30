@@ -77,6 +77,7 @@ import {
 import {
   exportCapturedDump,
   readCapturedDump,
+  type Redaction,
 } from "@neuve/harness/session-dump";
 import { AccountDirectory, RuntimeRegistry } from "@neuve/runtime";
 import { harnessRuntimes, workerRuntimeOptions } from "@neuve/harness/runtimes";
@@ -648,7 +649,7 @@ const auditCaptures = async (
 const exportArguments = (options: {
   readonly root?: string | undefined;
   readonly redaction?: string | undefined;
-}) => {
+}): { root: string; redaction: Redaction } => {
   if (options.root === undefined)
     throw usageFailure(
       "review export-dump needs --root <dir>: the dataset's folder",

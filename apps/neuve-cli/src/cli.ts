@@ -265,7 +265,11 @@ const main = async (args: readonly string[]): Promise<number> => {
   }
   if (command === "workspace") {
     if (RELEASE_BUILD)
-      throw new Error("neuve workspace isn't part of this release.");
+      throw new CliFailure(
+        "usage",
+        "not_in_release",
+        "neuve workspace isn't part of this release.",
+      );
     if (args[1] === "worker")
       return (await import("./workspace-worker.ts")).runWorkspaceWorker();
     const { runWorkspaceCli } = await import("./workspace-cli.ts");

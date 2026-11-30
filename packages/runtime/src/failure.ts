@@ -207,7 +207,7 @@ export function parserFailure(
 export function parseCliArgs<T extends ParseArgsConfig>(
   command: string,
   config: T,
-) {
+): ReturnType<typeof parseArgs<T>> {
   try {
     return parseArgs(config);
   } catch (error) {
