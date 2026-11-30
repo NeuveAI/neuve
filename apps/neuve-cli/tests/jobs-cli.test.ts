@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   hostBudget,
   localBudget,
@@ -12,9 +12,13 @@ const cli = resolve(import.meta.dir, "../src/cli.ts");
 
 // Pool jobs and Records jobs share the CLI list even though their lifetimes differ.
 test("jobs lists live grants with or without Records and reads older or absent engines without starting one", async () => {
-  const root = mkdtempSync(join(tmpdir(), "jobs-cli-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "jobs-cli-")));
   const directory = join(root, "b");
-  const env = { ...process.env, NEUVE_BUDGET_DIRECTORY: directory };
+  const env = {
+    ...process.env,
+    GIT_CEILING_DIRECTORIES: dirname(root),
+    NEUVE_BUDGET_DIRECTORY: directory,
+  };
   const runJobs = async (...args: string[]) => {
     const child = Bun.spawn(
       [process.execPath, "--no-env-file", cli, "jobs", ...args],
@@ -33,6 +37,21 @@ test("jobs lists live grants with or without Records and reads older or absent e
     return result;
   };
   try {
+    const outside = await runJobs("--json");
+    expect({
+      code: outside.code,
+      stdout: outside.stdout,
+      failure: JSON.parse(outside.stderr),
+    }).toEqual({
+      code: 1,
+      stdout: "",
+      failure: {
+        status: "error",
+        class: "refused",
+        reason: "not_a_repository",
+        message: "--repo must name a folder inside a Git repository.",
+      },
+    });
     expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0);
     await jobs("enqueue", "worker.probe", "--no-start");
     const records = JSON.parse((await jobs("--json")).stdout);
@@ -68,9 +87,19 @@ test("jobs lists live grants with or without Records and reads older or absent e
           plain,
         );
         expect(code).toBe(1);
-        expect(stderr).toBe(
-          "neuve: Neuve isn't set up in this repository. Run neuve setup there first.\n",
-        );
+        expect(JSON.parse(stderr)).toEqual({
+          status: "error",
+          class: "refused",
+          reason: "setup_required",
+          message: `Neuve isn't set up in ${plain}.`,
+          next: [
+            {
+              command: expect.any(String),
+              argv: ["neuve", "setup", "--repo", plain],
+              when: "To set up the repository",
+            },
+          ],
+        });
         expect(JSON.parse(stdout)).toEqual([
           { ...job, pool: "agent", state: "held" },
         ]);

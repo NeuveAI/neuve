@@ -13,6 +13,7 @@ import {
   capturePruneHandler,
 } from "@neuve/harness/session-dump";
 import { closeSync, openSync, writeSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { stopRunningCommands } from "@neuve/graph-client";
 
 import { dirname, join, resolve } from "node:path";
@@ -74,14 +75,15 @@ import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
 import {
   argumentRefusal,
-  describeFailure,
   execute,
+  repositoryRoot,
   withStore,
   write,
 } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 import { prepareWorkerStore, warnIfPaused } from "./installed-copy.ts";
 import { CLI_VERSION } from "./cli-version.ts";
+import { setupRequired } from "./setup-status.ts";
 
 export const WORKER_HELP = `Usage:
   neuve worker run [--repo <path> | --store <Records dir>] [--idle-seconds <n>]
@@ -411,7 +413,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       } = recordsMissing ? {} : queue;
       const engine = await localBudget().jobs();
       const poolJobs = engine === "outdated" ? [] : engine;
-      if (engine === "outdated")
+      if (engine === "outdated" && (!json || !recordsMissing))
         await Bun.write(
           Bun.stderr,
           "neuve: The running engine is older and can't list its jobs.\n",
@@ -436,7 +438,9 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           lines.unshift(formatJobs(jobs, notes, retired));
         await write(lines.join("\n") || "No jobs.");
       }
-      return recordsMissing ? refuse({ refused: describeFailure(queue) }) : 0;
+      if (recordsMissing)
+        throw setupRequired(await realpath(repositoryRoot(repository)));
+      return 0;
     }
     case "inspect": {
       const seq = jobId(positionals[0]);

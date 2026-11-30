@@ -6,6 +6,28 @@ import { localBudget } from "../../../packages/harness/src/budget/local.ts";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const scratch = () => mkdtempSync(join(tmpdir(), "run-pool-"));
+const invoke = (directory: string, args: string[], held = "") => {
+  const child = Bun.spawnSync(
+    [process.execPath, "--no-env-file", cli, "run", ...args],
+    {
+      cwd: directory,
+      env: {
+        ...process.env,
+        NEUVE_BUDGET_DIRECTORY: directory,
+        NEUVE_POOLS_HELD: held,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 10_000,
+    },
+  );
+  return {
+    code: child.exitCode,
+    stdout: child.stdout.toString(),
+    stderr: child.stderr.toString(),
+  };
+};
+
 const run = (directory: string, script: string, ...args: string[]) =>
   Bun.spawn(
     [
@@ -55,6 +77,53 @@ async function cleanup(
   await waitFor(() => !existsSync(join(directory, "budget.sock")));
   rmSync(directory, { recursive: true, force: true });
 }
+
+test("run reports a pool refusal in JSON only when --json precedes the separator", () => {
+  const directory = scratch();
+  try {
+    const command = ["--", "child", "--json"];
+    const message = "Choose a pool with --pool <lane|agent>.";
+    const refused = invoke(directory, ["--json", ...command]);
+    expect(refused).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `${JSON.stringify({ status: "error", class: "refused", reason: "pool_required", message })}\n`,
+    });
+    expect(invoke(directory, command)).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `neuve: ${message}\n`,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("run passes through exit 2 and a child's --json with no wrapper error", () => {
+  const directory = scratch();
+  try {
+    expect(
+      invoke(
+        directory,
+        [
+          "--pool",
+          "agent",
+          "--json",
+          "--",
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          "console.log(process.argv.at(-1)); process.exit(2);",
+          "--",
+          "--json",
+        ],
+        "agent",
+      ),
+    ).toEqual({ code: 2, stdout: "--json\n", stderr: "" });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("run gives the child a pool marker and live descriptor and returns its exact exit code", async () => {
   const directory = scratch();

@@ -49,9 +49,10 @@ import {
   type ReviewLease,
 } from "./scheduler.ts";
 
-class BudgetUnavailable extends Error {}
+export class BudgetUnavailable extends Error {}
 /** The host answered and refused the message, as an older host refuses a key it does not know. */
-class BudgetRefused extends Error {}
+export class BudgetRefused extends Error {}
+export class BudgetWaitTimedOut extends Error {}
 class OutdatedBudget extends Error {}
 
 /** How long a release waits for the host's answer; closing the connection releases the grant too. */
@@ -642,14 +643,18 @@ export function localBudget(
           signal?.removeEventListener("abort", abort);
         };
         // A connection destroyed here keeps its place at the gate: the host may not have accepted it.
-        const abort = () => {
+        const cancel = (error: Error) => {
           withdraw();
           ours = true;
           socket?.destroy();
           cleanup();
-          reject(new Error("Budget request aborted"));
+          reject(error);
         };
-        const timer = setTimeout(abort, 300_000);
+        const abort = () => cancel(new Error("Budget request aborted"));
+        const timer = setTimeout(
+          () => cancel(new BudgetWaitTimedOut("Budget request aborted")),
+          300_000,
+        );
         signal?.addEventListener("abort", abort, { once: true });
         const withdraw = gateFor(path).enter((entered) => {
           const connection = createConnection(path);
@@ -893,7 +898,7 @@ floor.measure = async (account) => ({
   floor: 1,
 });
 
-function startEngine(directory: string, ready: () => void) {
+async function startEngine(directory: string, ready: () => void) {
   const log = join(directory, "engine.startup.log");
   const output = openSync(log, "a", 0o600);
   try {
@@ -969,7 +974,13 @@ async function admitPoolOnArrival(
           if (!reported) onWaiting?.("outdated");
           reported = true;
         } else if (cause instanceof BudgetUnavailable) {
-          if (startupError) throw startupError;
+          if (startupError)
+            throw new BudgetUnavailable(
+              startupError instanceof Error
+                ? startupError.message
+                : String(startupError),
+              { cause: startupError },
+            );
           if (!starting && startedAt !== before) {
             starting = true;
             startedAt = before;

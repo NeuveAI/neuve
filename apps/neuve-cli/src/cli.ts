@@ -85,7 +85,7 @@ Commands:
               Run or inspect the repository's single background worker.
   jobs [list|inspect|drop|enqueue] [--json] [--repo <path>]
               List, inspect, drop or enqueue background jobs.
-  run --pool <lane|agent> -- <command> [args...]
+  run --pool <lane|agent> [--json] -- <command> [args...]
               Run a command after the runtime engine grants it a place in the pool.
   auth list|status|add|login|logout|remove|lease [<account>]
               Sign in and manage the accounts reviews run on: ChatGPT (openai), your Claude

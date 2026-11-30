@@ -22,6 +22,19 @@ export const requireReviewGit = () => {
   if (!available.usable) throw gitUnavailable(gitRefusal(available).trimEnd());
 };
 
+export const setupRequired = (root: string) =>
+  new CliFailure(
+    "refused",
+    "setup_required",
+    `Neuve isn't set up in ${root}.`,
+    [
+      {
+        argv: ["neuve", "setup", "--repo", root],
+        when: "To set up the repository",
+      },
+    ],
+  );
+
 /** Returns the repository's top level or refuses before creating a store or job. */
 export const requireRepositorySetup = async (repository: string) => {
   requireReviewGit();
@@ -44,15 +57,5 @@ export const requireRepositorySetup = async (repository: string) => {
   }
   const root = await realpath(stdout.trim());
   if ((await repositorySetup(root)) !== undefined) return root;
-  throw new CliFailure(
-    "refused",
-    "setup_required",
-    `Neuve isn't set up in ${root}.`,
-    [
-      {
-        argv: ["neuve", "setup", "--repo", root],
-        when: "To set up the repository",
-      },
-    ],
-  );
+  throw setupRequired(root);
 };

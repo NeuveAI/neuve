@@ -71,6 +71,8 @@ Misuse is invalid regardless of machine state, such as bad syntax, an unknown co
 
 Failures go to stderr. The human format prints the message, then says when to run each recovery command. With `--json` before any `--`, stderr gets one JSON line with `status: "error"`, `class`, a stable snake_case `reason`, `message`, and optional `next`. Each recovery has a shell-ready `command`, its full `argv`, and a short `when`. The list holds up to two recoveries. Commands that print their own results keep their output. The individual command defines whether it accepts `--json`. Use `bun --silent ace` to omit Bun's script banner when running the checkout's Ace command. Use the [shared failure module](../packages/runtime/src/failure.ts) to report a CLI failure.
 
+`neuve run` reports its own failures in this JSON format with `--json` before `--` and passes through the child’s exit code unchanged.
+
 An escaped error from a direct `neuve hook` invocation exits `1`. The installed agent hook wrapper discards output and exits `0`. `neuve relations prepare` exits `1` when Graph is unavailable. `neuve worker status` exits `3` when no worker is running. `neuve review export-dump` exits `3` while capture is pending. `neuve auth lease` exits `75` for temporary failures.
 
 ## Run tests

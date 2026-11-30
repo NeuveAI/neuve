@@ -1,10 +1,14 @@
 import { clientBudget } from "./local.ts";
 import { POOL_JOB_TEXT_MAX, type Grant, type Pool } from "./scheduler.ts";
 
+export class LanePoolAlreadyHeld extends Error {}
+
 export function poolAdmission(pool: Pool, held: string | undefined) {
   const pools = held?.split(",") ?? [];
   if (pool === "lane" && pools.includes("lane"))
-    throw new Error("A lane build can't start inside a lane build.");
+    throw new LanePoolAlreadyHeld(
+      "A lane build can't start inside a lane build.",
+    );
   return pool === "agent" && (pools.includes("lane") || pools.includes("agent"))
     ? "inherit"
     : "ask";
