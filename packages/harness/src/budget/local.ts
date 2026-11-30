@@ -21,7 +21,9 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  renameSync,
   rmSync,
+  statSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -195,6 +197,24 @@ export const fixedConcurrency = () =>
         .max(32)
         .parse(process.env.NEUVE_MODEL_CONCURRENCY ?? "8");
 
+const ENGINE_LOG_LIMIT = 1024 * 1024;
+const ENGINE_LOG_KEEP = 2;
+
+/**
+ * Keeps the newest counts in engine.log. Only the elected host writes under the SQLite write
+ * lock, so rotation needs no lock of its own.
+ */
+function appendEngineLog(path: string, line: string) {
+  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (size + Buffer.byteLength(line) > ENGINE_LOG_LIMIT) {
+    for (let n = ENGINE_LOG_KEEP; n >= 1; n--) {
+      const from = n === 1 ? path : `${path}.${n - 1}`;
+      if (existsSync(from)) renameSync(from, `${path}.${n}`);
+    }
+  }
+  appendFileSync(path, line, { mode: 0o600 });
+}
+
 /** The SQLite write lock lives as long as the host, so a refused socket
  * never permits takeover from a live host. Kernel lock release makes process-ID probes unnecessary. */
 export async function hostBudget(
@@ -223,10 +243,9 @@ export async function hostBudget(
         const held = numbers[`${pool}Held`];
         const waiting = numbers[`${pool}Waiting`];
         try {
-          appendFileSync(
+          appendEngineLog(
             engineLog,
             `${JSON.stringify({ at: Date.now(), pool, held, waiting, cap })}\n`,
-            { mode: 0o600 },
           );
         } catch (error) {
           console.error(error);

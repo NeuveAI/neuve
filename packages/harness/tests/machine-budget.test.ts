@@ -1,6 +1,12 @@
 // These tests exercise scheduling and process lifetime boundaries, which types cannot prove.
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, createServer, type Socket } from "node:net";
@@ -120,9 +126,14 @@ test("pool caps fit whole jobs into the engine's threads and accept positive ove
   expect(() => machinePoolCaps(30, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
 });
 
-test("a budget host writes pool counts on admission and release without an emit callback", async () => {
+test("a budget host rotates a full engine log and writes fresh pool counts on admission and release", async () => {
   const directory = mkdtempSync(join(tmpdir(), "pool-log-"));
   try {
+    const log = join(directory, "engine.log");
+    const full = Buffer.alloc(1024 * 1024, "x");
+    writeFileSync(log, full);
+    writeFileSync(`${log}.1`, "previous\n");
+    writeFileSync(`${log}.2`, "oldest\n");
     const host = await hostBudget({ directory, threads: 1 });
     if (!host) throw new Error("Pool log test did not elect a host");
     try {
@@ -137,7 +148,14 @@ test("a budget host writes pool counts on admission and release without an emit 
       });
       await grant.release();
       const cap = Number(process.env.NEUVE_LANE_POOL ?? 1);
-      const lines = readFileSync(join(directory, "engine.log"), "utf8")
+      expect(
+        readdirSync(directory)
+          .filter((name) => name.startsWith("engine.log"))
+          .sort(),
+      ).toEqual(["engine.log", "engine.log.1", "engine.log.2"]);
+      expect(readFileSync(`${log}.2`, "utf8")).toBe("previous\n");
+      expect(readFileSync(`${log}.1`).equals(full)).toBe(true);
+      const lines = readFileSync(log, "utf8")
         .trimEnd()
         .split("\n")
         .map((line) => JSON.parse(line));
