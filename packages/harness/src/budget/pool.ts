@@ -18,6 +18,7 @@ export async function acquirePool(input: {
   held: string | undefined;
   signal?: AbortSignal;
   onWaiting?: (message: string) => void;
+  onQueued?: () => void;
 }): Promise<Grant | undefined> {
   input.signal?.throwIfAborted();
   if (poolAdmission(input.pool, input.held) === "inherit") return undefined;
@@ -39,7 +40,10 @@ export async function acquirePool(input: {
       },
     },
     input.signal,
-    input.onWaiting,
+    (reason) => {
+      if (reason === "queued") input.onQueued?.();
+      else input.onWaiting?.("Waiting for a current runtime engine.");
+    },
   );
 }
 

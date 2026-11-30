@@ -153,17 +153,15 @@ test("pool work reports an older host once and waits until a current host can en
   const reports: string[] = [];
   const budget = await clientBudget(directory);
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5_000)]);
-  const pending = budget.admit(lane, signal, (message) => {
-    reports.push(message);
-    reported.resolve(message);
+  const pending = budget.admit(lane, signal, (reason) => {
+    reports.push(reason);
+    reported.resolve(reason);
   });
   void pending.catch(reported.reject);
   let current: Awaited<ReturnType<typeof hostBudget>>;
   let oldClosed = false;
   try {
-    expect(await reported.promise).toBe(
-      "Waiting for a current runtime engine.",
-    );
+    expect(await reported.promise).toBe("outdated");
     expect(old.exchanges).toEqual(["capacity"]);
     expect(old.admitted).toEqual([]);
     await old.close();
@@ -174,7 +172,7 @@ test("pool work reports an older host once and waits until a current host can en
     expect(grant.permits).toBe(0);
     expect((await localBudget(directory).observe()).laneHeld).toBe(1);
     await grant.release();
-    expect(reports).toEqual(["Waiting for a current runtime engine."]);
+    expect(reports).toEqual(["outdated"]);
   } finally {
     abort.abort();
     await pending.catch(() => {});

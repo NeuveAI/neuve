@@ -45,6 +45,7 @@ import {
   type Budget,
   type Grant,
   type Numbers,
+  type PoolWaitReason,
   type ReviewLease,
 } from "./scheduler.ts";
 
@@ -62,6 +63,7 @@ const MAX_JOBS_FRAME_LENGTH =
   MAX_CONNECTIONS * (2 * POOL_JOB_TEXT_MAX * 6 + 128) + 32;
 
 const Reply = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("queued") }),
   z.strictObject({ kind: z.literal("yield") }),
   z.strictObject({
     kind: z.literal("grant"),
@@ -413,7 +415,13 @@ export async function hostBudget(
           requested = true;
           socket.setTimeout(0);
           if (message.kind === "admit") {
-            const grant = await scheduler.admit(message.request, abort.signal);
+            const grant = await scheduler.admit(
+              message.request,
+              abort.signal,
+              () => {
+                socket.write(`${JSON.stringify({ kind: "queued" })}\n`);
+              },
+            );
             if (socket.destroyed) {
               grant.release();
               return;
@@ -615,7 +623,11 @@ export function localBudget(
   directory = budgetDirectory(),
 ): Budget & { jobs(): Promise<PoolJob[] | "outdated"> } {
   const path = join(directory, "budget.sock");
-  const exchange = (message: z.infer<typeof Message>, signal?: AbortSignal) => {
+  const exchange = (
+    message: z.infer<typeof Message>,
+    signal?: AbortSignal,
+    onQueued?: () => void,
+  ) => {
     const maxLength =
       message.kind === "jobs" ? MAX_JOBS_FRAME_LENGTH : MAX_FRAME_LENGTH;
     return new Promise<{ reply: z.infer<typeof Reply>; socket: Socket }>(
@@ -665,26 +677,39 @@ export function localBudget(
               abort();
               return;
             }
-            if (!buffer.includes("\n")) return;
-            entered.replied();
-            try {
-              const reply = readData(
-                Reply,
-                JSON.parse(buffer.slice(0, buffer.indexOf("\n"))),
-                { source: path },
-              );
-              settled = true;
-              connection.removeAllListeners("data");
-              cleanup();
-              if (reply.kind === "yield") {
-                connection.destroy();
-                reject(new BackgroundYield());
-              } else if (reply.kind === "error") {
-                connection.destroy();
-                reject(new BudgetRefused("Machine budget refused request"));
-              } else resolve({ reply, socket: connection });
-            } catch {
-              abort();
+            let index: number;
+            while ((index = buffer.indexOf("\n")) >= 0) {
+              entered.replied();
+              try {
+                const reply = readData(
+                  Reply,
+                  JSON.parse(buffer.slice(0, index)),
+                  { source: path },
+                );
+                buffer = buffer.slice(index + 1);
+                if (reply.kind === "queued") {
+                  if (
+                    message.kind !== "admit" ||
+                    message.request.resource.kind !== "pool"
+                  )
+                    throw new Error("Unexpected budget reply");
+                  onQueued?.();
+                  continue;
+                }
+                settled = true;
+                connection.removeAllListeners("data");
+                cleanup();
+                if (reply.kind === "yield") {
+                  connection.destroy();
+                  reject(new BackgroundYield());
+                } else if (reply.kind === "error") {
+                  connection.destroy();
+                  reject(new BudgetRefused("Machine budget refused request"));
+                } else resolve({ reply, socket: connection });
+              } catch {
+                abort();
+              }
+              return;
             }
           });
         });
@@ -763,14 +788,16 @@ export function localBudget(
         throw error;
       }
     },
-    async admit(request, signal) {
+    async admit(request, signal, onWaiting) {
       // Shortened before this parse, so a host of any build reads the owner it caps.
       const parsed = Request.parse({
         ...request,
         owner: budgetOwner(request.owner),
       });
       const admit = (body: Request) =>
-        exchange({ version: 1, kind: "admit", request: body }, signal);
+        exchange({ version: 1, kind: "admit", request: body }, signal, () =>
+          onWaiting?.("queued"),
+        );
       const supports = (feature: "readings" | "poolJobs") =>
         exchange({ version: 1, kind: "capacity" }, signal).then(
           ({ reply, socket }) => {
@@ -783,7 +810,7 @@ export function localBudget(
           },
         );
       if (parsed.resource.kind === "pool" && !(await supports("poolJobs")))
-        throw new OutdatedBudget("Waiting for a current runtime engine.");
+        throw new OutdatedBudget();
       // A host older than readings refuses the `reading` key. On a refusal of a reading, ask the
       // host's capacity: one that reports `readings` refused it for real (a full queue), and the
       // refusal stands, since a resent reading would be admitted as a turn. Any other host is asked
@@ -794,7 +821,7 @@ export function localBudget(
           if (!(cause instanceof BudgetRefused)) throw cause;
           if (parsed.resource.kind === "pool") {
             if (await supports("poolJobs")) throw cause;
-            throw new OutdatedBudget("Waiting for a current runtime engine.");
+            throw new OutdatedBudget();
           }
           if (!parsed.priority.reading || (await supports("readings")))
             throw cause;
@@ -902,7 +929,7 @@ async function admitPoolOnArrival(
   directory: string,
   request: Request,
   signal?: AbortSignal,
-  onWaiting?: (message: string) => void,
+  onWaiting?: (reason: PoolWaitReason) => void,
 ): Promise<Grant> {
   signal?.throwIfAborted();
   privateDirectory(directory);
@@ -934,10 +961,10 @@ async function admitPoolOnArrival(
       const notification = changed.promise;
       const before = revision;
       try {
-        return await local.admit(request, signal);
+        return await local.admit(request, signal, onWaiting);
       } catch (cause) {
         if (cause instanceof OutdatedBudget) {
-          if (!reported) onWaiting?.(cause.message);
+          if (!reported) onWaiting?.("outdated");
           reported = true;
         } else if (cause instanceof BudgetUnavailable) {
           if (startupError) throw startupError;

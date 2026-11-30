@@ -311,25 +311,17 @@ export async function keep(
     const signal = abort.signal;
     requireWorkspaceBun(process.execPath);
     const env = environmentOfCaller();
-    const waiting = setTimeout(() => {
-      process.send?.({ waiting: "Waiting for a lane build grant." });
-    }, 200);
-    try {
-      grant = await acquirePool({
-        pool: "lane",
-        owner: repositoryOwner(lane),
-        command: process.argv,
-        cwd: lane,
-        held: env.NEUVE_POOLS_HELD,
-        signal,
-        onWaiting: (waitingMessage) => {
-          clearTimeout(waiting);
-          process.send?.({ waiting: waitingMessage });
-        },
-      });
-    } finally {
-      clearTimeout(waiting);
-    }
+    grant = await acquirePool({
+      pool: "lane",
+      owner: repositoryOwner(lane),
+      command: process.argv,
+      cwd: lane,
+      held: env.NEUVE_POOLS_HELD,
+      signal,
+      onWaiting: (waiting) => process.send?.({ waiting }),
+      onQueued: () =>
+        process.send?.({ waiting: "Waiting for a lane build grant." }),
+    });
     env.NEUVE_POOLS_HELD = poolsHeld("lane", env.NEUVE_POOLS_HELD);
     const repository = join(scratch, "project");
     const profile: StorageProfile = {

@@ -101,11 +101,12 @@ export interface Grant {
   release(observation?: Observation): void | Promise<void>;
 }
 export type ReviewLease = (() => void) & { readonly signal?: AbortSignal };
+export type PoolWaitReason = "queued" | "outdated";
 export interface Budget {
   admit(
     request: Request,
     signal?: AbortSignal,
-    onWaiting?: (message: string) => void,
+    onWaiting?: (reason: PoolWaitReason) => void,
   ): Promise<Grant>;
   throttle(
     account: string,
@@ -774,7 +775,11 @@ export class Scheduler implements Budget {
       readingsHeld: providers.reduce((n, p) => n + p.queue.readings.held, 0),
     };
   }
-  admit(input: Request, signal?: AbortSignal): Promise<Grant> {
+  admit(
+    input: Request,
+    signal?: AbortSignal,
+    onWaiting?: (reason: PoolWaitReason) => void,
+  ): Promise<Grant> {
     const request = Request.parse({
         ...input,
         owner: budgetOwner(input.owner),
@@ -862,8 +867,12 @@ export class Scheduler implements Budget {
       queue.add(waiter);
       this.waiting++;
       if (bg) this.backgroundWaiting++;
-      if (poolName) this.emitPool(poolName);
       this.schedule();
+      if (poolName) {
+        this.emitPool(poolName);
+        const pool = this.pools[poolName];
+        if (pool.held.size + pool.queue.size > pool.cap) onWaiting?.("queued");
+      }
     });
   }
   private activeRuns() {
