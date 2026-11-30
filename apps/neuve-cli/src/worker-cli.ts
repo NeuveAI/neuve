@@ -70,6 +70,7 @@ import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
 import {
   argumentRefusal,
+  describeFailure,
   execute,
   unknownCommandRefusal,
   withStore,
@@ -432,7 +433,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           lines.unshift(formatJobs(jobs, notes, retired));
         await write(lines.join("\n") || "No jobs.");
       }
-      return recordsMissing ? execute(Effect.fail(queue)) : 0;
+      return recordsMissing ? refuse({ refused: describeFailure(queue) }) : 0;
     }
     case "inspect": {
       const seq = jobId(positionals[0]);

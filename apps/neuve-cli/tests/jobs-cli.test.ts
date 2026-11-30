@@ -63,7 +63,7 @@ test("jobs lists live grants with or without Records and reads older or absent e
         const plain = join(root, "plain");
         expect(Bun.spawnSync(["git", "init", "-q", plain]).exitCode).toBe(0);
         const { stdout, stderr, code } = await runJobs("--json", "--repo", plain);
-        expect(code).toBe(2);
+        expect(code).toBe(1);
         expect(stderr).toBe(
           "neuve: Neuve isn't set up in this repository. Run neuve setup there first.\n",
         );
