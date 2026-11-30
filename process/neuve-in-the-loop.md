@@ -27,7 +27,7 @@ Dogfooding here means gathering telemetry and other data on the commands the loo
 
 Lanes run the released `neuve`, installed and upgraded through the official channel: the release's install script puts it in `~/.neuve`, and `neuve upgrade` brings it to the latest release. Lanes never use a source checkout or a lane's own build: the build doing the review must not be the code under review, and its worker must not depend on a worktree that keeps changing.
 
-So a change to Neuve, the shipped skill included, reaches the lanes with the next release, not with a merge to main. The copy `bun run install:cli` builds from source into `~/.local` is not what lanes run.
+So a change to Neuve, the shipped skill included, reaches the lanes with the next release, not with a merge to main. The maintainers' own machines hold only the release: nothing is installed there from `bun run install:cli` ([17.130](decisions.md#the-engines-first-slice)).
 
 A review runs on whichever worker is already up for the store. `neuve review` hands its job to that worker, and `bun workspace` from the LaCie checkout starts one from source. Neither the run log nor the receipt names the worker's build yet.
 
