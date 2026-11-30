@@ -170,3 +170,55 @@ test("ace watch --once prints a failed run's last reply and exits 1", () =>
 			status: "error", class: "failed", reason: "run_failed", message: "The model rejected the request.",
 		});
 	}), 25_000);
+
+test("ace watch --once reports Stop during a tool call live and in replay", () =>
+	withCursorChannel(async ({ fixture, ace, watching }) => {
+		const preamble = "Let me run a long command.";
+		fixture.script(fauxAssistantMessage([
+			fauxText(preamble),
+			fauxToolCall("bash", { command: "echo tool started; exec sleep 30" }),
+		], { stopReason: "toolUse" }));
+		const progress = await fixture.watch();
+		try {
+			const { entry } = await fixture.request<MessagePosted>({ op: "ask", author: OWNER, text: "Run it." });
+			await progress.until("progress", event => event.text.includes("tool started"));
+			const args = ["watch", "cursor", "--after", String(entry), "--once", "--json"];
+			const waiting = ace(...args);
+			await Promise.race([watching, waiting]);
+			await fixture.request({ op: "stop", author: OWNER });
+			const live = await waiting;
+			expect(live.code).toBe(1);
+			const reply = JSON.parse(live.stdout);
+			const { entry: preambleEntry } = reply;
+			expect(reply).toMatchObject({ kind: "reply", text: preamble, entry: expect.any(Number) });
+			expect(JSON.parse(live.stderr)).toEqual({
+				status: "error", class: "failed", reason: "run_stopped", message: "The run was stopped.",
+			});
+			expect(await ace(...args)).toEqual(live);
+			expect(await ace("watch", "cursor", "--after", String(preambleEntry), "--once", "--timeout", "3s", "--json"))
+				.toEqual({ code: 1, stdout: "", stderr: live.stderr });
+		} finally {
+			await progress.stop();
+		}
+	}), 25_000);
+
+test("ace watch --once reports the last tool when the run ends without a final reply", () =>
+	withCursorChannel(async ({ fixture, ace }) => {
+		fixture.script(
+			fauxAssistantMessage([
+				fauxText("Let me read the README first."),
+				fauxToolCall("read", { path: "README.md" }),
+			], { stopReason: "toolUse" }),
+			fauxAssistantMessage(""),
+		);
+		const { submission, entry } = await fixture.request<MessagePosted>({
+			op: "ask", author: OWNER, text: "Read the README.",
+		});
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		const result = await ace("watch", "cursor", "--after", String(entry), "--once", "--json");
+		expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 1, stdout: "" });
+		expect(JSON.parse(result.stderr)).toEqual({
+			status: "error", class: "failed", reason: "run_no_reply",
+			message: `The run ended without a reply after entry ${entry}. The last tool was read.`,
+		});
+	}), 25_000);

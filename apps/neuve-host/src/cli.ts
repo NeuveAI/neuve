@@ -263,7 +263,8 @@ async function watch(session: Session, replay = true, after?: number) {
 async function watchOnce(session: Session, { after, duration, milliseconds }: WatchOnce, args: string[]) {
 	type Match = Extract<Event, { kind: "message" | "reply" }>;
 	type Reply = Extract<Match, { kind: "reply" }>;
-	const match = Promise.withResolvers<{ event: Match; info: ChannelInfo }>();
+	type Outcome = { event: Match; failure?: never } | { event?: Reply; failure: CliFailure };
+	const match = Promise.withResolvers<Outcome & { info: ChannelInfo }>();
 	const timer = setTimeout(() => {
 		match.reject(new CliFailure("failed", "timeout", `Nothing came after entry ${after} within ${duration}.`, [{
 			argv: [config.command, ...args],
@@ -277,50 +278,72 @@ async function watchOnce(session: Session, { after, duration, milliseconds }: Wa
 			let live = false;
 			let snapshotRun = false;
 			let reply: Reply | undefined;
-			let replyContinues = false;
+			let lastTool: string | undefined;
+			let toolStopped = false;
 			const finish = (event: Match) => match.resolve({ event, info });
-			return session.request({ op: "watch", chat: id, after }, {
+			const finishStopped = () => match.resolve({
+				event: reply?.text ? reply : undefined, info,
+				failure: new CliFailure("failed", "run_stopped", "The run was stopped."),
+			});
+			const finishRun = () => {
+				if (toolStopped || reply?.stopped) return finishStopped();
+				if (reply && !lastTool) return finish(reply);
+				const tool = lastTool ? ` The last tool was ${lastTool}.` : "";
+				match.reject(new CliFailure("failed", "run_no_reply", `The run ended without a reply after entry ${after}.${tool}`));
+			};
+			return session.request({ op: "watch", chat: id, after, stops: true }, {
 				event(event) {
 					switch (event.kind) {
 						case "reply":
 							reply = event;
-							replyContinues = false;
+							lastTool = undefined;
+							toolStopped = false;
 							return;
 						case "tool":
-							if (!live && !event.unrun) replyContinues = true;
+							if (!event.unrun) {
+								lastTool = event.name;
+								toolStopped = false;
+							}
 							return;
+						case "result":
+							// Aborted tool results precede run:end. The channel records Stop afterward.
+							if (event.stopped) toolStopped = true;
+							return;
+						case "stopped":
+							return finishStopped();
 						case "message":
-							return finish(!live && reply && !replyContinues ? reply : event);
+							if (!live && reply && !lastTool) return finishRun();
+							return finish(event);
 						case "run":
 							if (!live) {
 								busy = event.state === "start";
 								snapshotRun = busy;
 							} else if (event.state === "end") {
-								if (reply) finish(reply);
-								else match.reject(new CliFailure("failed", "run_no_reply", `The run ended without a reply after entry ${after}.`));
+								finishRun();
 							}
 							return;
 						case "live":
 							live = true;
 							// The watch snapshot can be idle even if the earlier info read saw a run.
 							if (!snapshotRun) busy = false;
-							if (!busy && reply) finish(reply);
+							if (!busy && (reply || lastTool || toolStopped)) finishRun();
 					}
 				},
 				closed: error => match.reject(new Error(error)),
 			});
 		}).catch(match.reject);
-		const { event, info } = await match.promise;
-		if (flags.json) {
-			console.log(JSON.stringify(event));
-		} else {
-			render(event, info);
-			console.log(`Entry ${event.entry}.`);
+		const { event, info, failure } = await match.promise;
+		if (event) {
+			if (flags.json) {
+				console.log(JSON.stringify(event));
+			} else {
+				render(event, info);
+				console.log(`Entry ${event.entry}.`);
+			}
 		}
-		if (event.kind === "reply") {
-			if (event.error !== undefined) throw new CliFailure("failed", "run_failed", event.error);
-			if (event.stopped) throw new CliFailure("failed", "run_stopped", "The run was stopped.");
-		}
+		if (failure) throw failure;
+		if (event?.kind === "reply" && event.error !== undefined)
+			throw new CliFailure("failed", "run_failed", event.error);
 	} finally {
 		clearTimeout(timer);
 	}
