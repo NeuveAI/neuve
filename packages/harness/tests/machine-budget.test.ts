@@ -55,7 +55,10 @@ test("pools cap whole processes independently of CPU and grant in arrival order 
       job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
     },
   } satisfies Request;
-  const agent: Request = { ...lane, resource: { ...lane.resource, pool: "agent" } };
+  const agent: Request = {
+    ...lane,
+    resource: { ...lane.resource, pool: "agent" },
+  };
   await expect(
     budget.admit({ ...lane, priority: priority("new", "preparation") }),
   ).rejects.toThrow("Pool requests must be interactive");
@@ -143,7 +146,12 @@ test("a budget host rotates a full engine log and writes fresh pool counts on ad
         resource: {
           kind: "pool",
           pool: "lane",
-          job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
+          job: {
+            pid: 101,
+            command: "bun workspace lane",
+            cwd: "/lane",
+            since: 0,
+          },
         },
       });
       await grant.release();
@@ -208,7 +216,9 @@ test("engine jobs keep their declarations until their connections close", async 
   const connect = (job: typeof heldJob) => {
     const socket = createConnection(join(directory, "budget.sock"));
     socket.on("connect", () =>
-      socket.write(`${JSON.stringify({ version: 1, kind: "admit", request: request(job) })}\n`),
+      socket.write(
+        `${JSON.stringify({ version: 1, kind: "admit", request: request(job) })}\n`,
+      ),
     );
     return socket;
   };

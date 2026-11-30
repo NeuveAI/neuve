@@ -38,7 +38,11 @@ export const Pool = z.enum(["lane", "agent"]);
 export type Pool = z.infer<typeof Pool>;
 export const POOL_JOB_TEXT_MAX = 512;
 const PoolJobDeclaration = z.strictObject({
-  pid: z.number().int().positive().max(2 ** 31 - 1),
+  pid: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1),
   command: z.string().min(1).max(POOL_JOB_TEXT_MAX),
   cwd: z.string().min(1).max(POOL_JOB_TEXT_MAX),
   since: z.number().int().nonnegative().max(8_640_000_000_000_000),
@@ -742,7 +746,9 @@ export class Scheduler implements Budget {
   jobs(): PoolJob[] {
     const jobs: PoolJob[] = [];
     const append = (waiters: Iterable<Waiter>, state: PoolJob["state"]) => {
-      for (const { request: { resource } } of waiters) {
+      for (const {
+        request: { resource },
+      } of waiters) {
         if (resource.kind === "pool")
           jobs.push({ ...resource.job, pool: resource.pool, state });
       }
@@ -750,7 +756,10 @@ export class Scheduler implements Budget {
     for (const name of Pool.options) {
       const pool = this.pools[name];
       append(pool.held, "held");
-      append([...pool.queue].sort((a, b) => a.sequence - b.sequence), "waiting");
+      append(
+        [...pool.queue].sort((a, b) => a.sequence - b.sequence),
+        "waiting",
+      );
     }
     return jobs;
   }

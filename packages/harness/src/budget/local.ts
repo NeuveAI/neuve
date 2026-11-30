@@ -658,7 +658,9 @@ export function localBudget(
             if (!ours) entered.ended();
             cleanup();
             reject(
-              new BudgetUnavailable("Machine budget connection failed", { cause }),
+              new BudgetUnavailable("Machine budget connection failed", {
+                cause,
+              }),
             );
           });
           connection.on("close", () => {
