@@ -1,6 +1,6 @@
 // These tests exercise scheduling and process lifetime boundaries, which types cannot prove.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, createServer, type Socket } from "node:net";
@@ -118,6 +118,40 @@ test("pool caps fit whole jobs into the engine's threads and accept positive ove
   ).toEqual({ lane: 2, agent: 5 });
   expect(() => machinePoolCaps(30, { NEUVE_LANE_POOL: "0" })).toThrow();
   expect(() => machinePoolCaps(30, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
+});
+
+test("a budget host writes pool counts on admission and release without an emit callback", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pool-log-"));
+  try {
+    const host = await hostBudget({ directory, threads: 1 });
+    if (!host) throw new Error("Pool log test did not elect a host");
+    try {
+      const grant = await localBudget(directory).admit({
+        owner: "build",
+        priority: priority(),
+        resource: {
+          kind: "pool",
+          pool: "lane",
+          job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
+        },
+      });
+      await grant.release();
+      const cap = Number(process.env.NEUVE_LANE_POOL ?? 1);
+      const lines = readFileSync(join(directory, "engine.log"), "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        { at: expect.any(Number), pool: "lane", held: 0, waiting: 1, cap },
+        { at: expect.any(Number), pool: "lane", held: 1, waiting: 0, cap },
+        { at: expect.any(Number), pool: "lane", held: 0, waiting: 0, cap },
+      ]);
+    } finally {
+      await host.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 // Both queued asks and granted places must leave the list with their connections.

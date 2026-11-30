@@ -14,6 +14,7 @@ import {
 } from "./acquire.ts";
 import { Database } from "bun:sqlite";
 import {
+  appendFileSync,
   chmodSync,
   closeSync,
   existsSync,
@@ -34,6 +35,7 @@ import {
   BackgroundYield,
   budgetOwner,
   Observation,
+  Pool,
   POOL_JOB_TEXT_MAX,
   PoolJob,
   Request,
@@ -204,11 +206,29 @@ export async function hostBudget(
   privateDirectory(directory);
   const sized = await machineThreads();
   const threads = input.threads ?? sized.threads;
+  const engineLog = join(directory, "engine.log");
   const scheduler = new Scheduler(
     threads,
     input.efficiency ?? sized.efficiency,
     input.fixed ?? fixedConcurrency(),
-    input.emit,
+    (numbers) => {
+      for (const pool of Pool.options) {
+        const cap = numbers[`${pool}Cap`];
+        if (cap === undefined) continue;
+        const held = numbers[`${pool}Held`];
+        const waiting = numbers[`${pool}Waiting`];
+        try {
+          appendFileSync(
+            engineLog,
+            `${JSON.stringify({ at: Date.now(), pool, held, waiting, cap })}\n`,
+            { mode: 0o600 },
+          );
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      input.emit?.(numbers);
+    },
     undefined,
     undefined,
     { poolCaps: machinePoolCaps(threads) },
