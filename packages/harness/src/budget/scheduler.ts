@@ -85,7 +85,11 @@ export interface Grant {
 }
 export type ReviewLease = (() => void) & { readonly signal?: AbortSignal };
 export interface Budget {
-  admit(request: Request, signal?: AbortSignal): Promise<Grant>;
+  admit(
+    request: Request,
+    signal?: AbortSignal,
+    onWaiting?: (message: string) => void,
+  ): Promise<Grant>;
   throttle(
     account: string,
     retryAfter?: boolean,

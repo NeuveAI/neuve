@@ -206,6 +206,8 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
 
 const main = async (args: readonly string[]): Promise<number> => {
   const command = args[0];
+  if (command === "engine")
+    return (await import("./engine-cli.ts")).runEngineCli();
   if (
     !RELEASE_BUILD &&
     command !== "workspace" &&
