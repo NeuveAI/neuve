@@ -1,4 +1,4 @@
-import { usageFailure } from "@neuve/runtime/failure";
+import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
@@ -142,7 +142,9 @@ async function workspace(args: readonly string[]): Promise<number> {
   const compiledDefault =
     Bun.main.startsWith("/$bunfs/") && requestedSource === undefined;
   if (compiledDefault && values.profile === "local")
-    throw usageFailure(
+    throw new CliFailure(
+      "refused",
+      "workspace_source_required",
       "With --profile local, the installed CLI needs --source <checkout>. Or run bun workspace from your Neuve checkout.",
     );
   let source: string | undefined;

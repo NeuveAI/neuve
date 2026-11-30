@@ -38,7 +38,7 @@ export const requireRepositorySetup = async (repository: string) => {
     // Throws the same "not inside a git repository" refusal review gives.
     await execute(resolveStoreLocation(repository));
     throw new CliFailure(
-      "failed",
+      "refused",
       "not_a_repository",
       "--repo must name a folder inside a Git working tree.",
     );

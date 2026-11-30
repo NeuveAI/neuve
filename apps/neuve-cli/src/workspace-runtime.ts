@@ -317,7 +317,7 @@ export async function configureWorkspaceCli(
       await workerFile(argument);
   if (configuration.home !== (await realpath(home)))
     throw new CliFailure(
-      "failed",
+      "refused",
       "workspace_home_mismatch",
       "The workspace runtime receipt belongs to another home.",
     );

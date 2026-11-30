@@ -278,7 +278,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     return 1;
   }
   if (available.usable && repository === undefined)
-    throw new CliFailure("failed", "not_a_repository", problems.join("\n"));
+    throw new CliFailure("refused", "not_a_repository", problems.join("\n"));
   if (repository === undefined || cli === undefined || problems.length > 0)
     throw new Error(problems.join("\n"));
   const screen = commandScreen({ json });

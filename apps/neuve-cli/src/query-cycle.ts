@@ -45,7 +45,7 @@ export const readQueryBranch = (
       if (!format.success)
         throw usageFailure("--branch takes a local branch name.");
       throw new CliFailure(
-        "failed",
+        "refused",
         "revision_not_found",
         "--branch must name an existing local branch in --repo.",
       );

@@ -258,7 +258,7 @@ export const QUERY_DEFAULTS = {
       });
       if (!git.success)
         throw new CliFailure(
-          "failed",
+          "refused",
           "not_a_repository",
           `The current folder ${JSON.stringify(cwd)} is outside a Git repository. --repo takes an absolute path to a repository.`,
         );

@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { scripts } from "../../../package.json";
 import { localStorageProfile } from "../../../scripts/pi-storage.ts";
 import { markSetUp } from "./fixtures/set-up.ts";
@@ -22,6 +22,7 @@ const run = (directory: string, cli: Cli, args: string[]) => {
       cwd: directory,
       env: {
         ...process.env,
+        GIT_CEILING_DIRECTORIES: dirname(directory),
         HOME: directory,
         ACE_HOME: directory,
         ACE_CONFIG_HOME: join(directory, "settings"),
@@ -100,15 +101,16 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(notGit.code).toBe(1);
     expect(document(notGit.stderr)).toEqual({
       status: "error",
-      class: "failed",
+      class: "refused",
       reason: "not_a_repository",
       message: "--repo must name a folder inside a Git repository.",
     });
     const noDefaultRepository = run(directory, "neuve", query);
     expect(noDefaultRepository.code).toBe(1);
-    expect(document(noDefaultRepository.stderr).reason).toBe(
-      "not_a_repository",
-    );
+    expect(document(noDefaultRepository.stderr)).toMatchObject({
+      class: "refused",
+      reason: "not_a_repository",
+    });
 
     expect(Bun.spawnSync(["git", "init", "-q", directory]).exitCode).toBe(0);
     const missing = run(directory, "neuve", [...query, "--repo", directory]);
@@ -116,7 +118,7 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(missing.stdout).toBe("");
     expect(document(missing.stderr)).toEqual({
       status: "error",
-      class: "failed",
+      class: "refused",
       reason: "revision_not_found",
       message: "The revision names no commit in this repository.",
     });
@@ -133,7 +135,7 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(review.stdout).toBe("");
     expect(document(review.stderr)).toEqual({
       status: "error",
-      class: "failed",
+      class: "refused",
       reason: "revision_not_found",
       message:
         "The range's base names no commit in this repository.\nThe range's head names no commit in this repository.",
@@ -148,6 +150,18 @@ test("review refuses without setup and admits the same range after setup", async
     await mkdtemp(join(tmpdir(), "review setup-")),
   );
   try {
+    const git = (args: string[]) =>
+      Bun.spawnSync(["git", ...args], {
+        cwd: directory,
+        env: {
+          ...process.env,
+          GIT_CEILING_DIRECTORIES: dirname(directory),
+          HOME: directory,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+      });
+    expect(git(["rev-parse", "--git-dir"]).exitCode).not.toBe(0);
     const args = [
       "review",
       "HEAD~1..HEAD",
@@ -160,20 +174,10 @@ test("review refuses without setup and admits the same range after setup", async
     expect(outside.code).toBe(1);
     expect(document(outside.stderr)).toEqual({
       status: "error",
-      class: "failed",
+      class: "refused",
       reason: "not_a_repository",
       message: "--repo must name a folder inside a Git repository.",
     });
-    const git = (args: string[]) =>
-      Bun.spawnSync(["git", ...args], {
-        cwd: directory,
-        env: {
-          ...process.env,
-          HOME: directory,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-        },
-      });
     expect(git(["init", "-q"]).exitCode).toBe(0);
     for (const message of ["base", "head"])
       expect(

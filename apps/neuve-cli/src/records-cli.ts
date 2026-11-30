@@ -189,7 +189,7 @@ export const execute = async <A>(
     if (error instanceof CliFailure) throw error;
     if (error instanceof CommitNotFound)
       throw new CliFailure(
-        "failed",
+        "refused",
         "revision_not_found",
         describeFailure(error),
       );
@@ -200,7 +200,7 @@ export const execute = async <A>(
       error._tag === "RepositoryUnavailable"
     )
       throw new CliFailure(
-        "failed",
+        "refused",
         "not_a_repository",
         describeFailure(error),
       );
@@ -252,7 +252,7 @@ export const repositoryRoot = (repository: string): string => {
   );
   if (!git.success)
     throw new CliFailure(
-      "failed",
+      "refused",
       "not_a_repository",
       argumentRefusal("--repo", "a folder inside a Git working tree"),
     );
