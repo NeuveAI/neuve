@@ -192,6 +192,10 @@ test("a rebased cycle selects the newest branch packet unless a review origin ma
           cycleId: sharedOrigin,
           isAncestor: no,
         }),
+        oldest: yield* Lineage.earlierReview({
+          cycleId: old.cycleId,
+          isAncestor: no,
+        }),
       };
     }).pipe(Effect.provide(contentLayer(location))),
   );
@@ -199,6 +203,9 @@ test("a rebased cycle selects the newest branch packet unless a review origin ma
     { packetId: packets.fresh, cycleId: fixture.cycleId, sameCycle: false },
   ];
   expect(result.rebased).toEqual(expected);
+  expect(result.oldest).toEqual([
+    { packetId: packets.old, cycleId: old.cycleId, sameCycle: true },
+  ]);
   expect(result.different).toEqual([]);
   expect(result.origin).toEqual([
     { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },

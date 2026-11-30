@@ -1790,12 +1790,23 @@ const rangeScopeSpec = (range: ScopeRange): Computations.ComputationSpec => ({
   config: { recipe: SCOPE_RECIPE },
 });
 
+/** Reads the scope opening of a cycle whose branch was recorded before its review range. */
 export const readScopeOpening = (cycleId: string) =>
-  Effect.map(
-    Log.history({ cycleId, kind: "cycle.opened@2", limit: 1 }),
-    ([entry]) =>
-      entry?.event.kind === "cycle.opened@2" ? entry.event.payload : undefined,
-  );
+  Effect.gen(function* () {
+    const [opening] = yield* Log.history({
+      cycleId,
+      kind: "cycle.opened@2",
+      limit: 1,
+    });
+    if (opening?.event.kind !== "cycle.opened@2") return undefined;
+    const [review] = yield* Log.history({
+      cycleId,
+      kind: "cycle.opened@1",
+      limit: 1,
+    });
+    if (review === undefined || opening.seq < review.seq)
+      return opening.event.payload;
+  });
 
 const asSnapshot = (
   cycle: CycleScope,
