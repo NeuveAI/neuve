@@ -32,7 +32,7 @@ A request is identified by its idempotency key: the operation, its version and i
 | Across processes on one machine | The budget host, one claim per store and key, held over its socket like a grant (10.94). Until that's built, a process-wide claim is an OS socket claimed under SQLite's write lock, as the worker's is ([0002](0002-event-driven-processes.md)) |
 | Hosted                          | The repository's Durable Object holds the keys in flight, and waiters are woken by an event                                                                                                                                                      |
 
-**Never do these, and never offer them as a simplification:** run a duplicate and discard it, poll for readiness, use a timed lock or lease (8.2), decide liveness by process ID, or write a new claim or keys-in-flight map where the shared one applies.
+**Never do these, and never offer them as a simplification:** run a duplicate and discard it, poll for readiness, use a timed lock or lease on one machine (8.2; hosted, 10.93 allows one), decide liveness by process ID, or write a new claim or keys-in-flight map where the shared one applies.
 
 **The only exceptions are the two that 10.94 discloses:** a process that can't reach the budget host computes on its own and says so, and after the host changes, a holder that wasn't re-declared may be computed beside.
 

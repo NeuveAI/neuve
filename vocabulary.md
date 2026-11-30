@@ -160,6 +160,8 @@ These terms name the surfaces, elements and actions of the Neuve web review UI. 
 | Resource | What a [job](#runtime) draws on: CPU, model calls, or a [pool](#runtime). |
 | Pool | A counted [resource](#runtime) for whole processes: lane builds, agents and browsers. |
 | Cap | How much of a [resource](#runtime) may be in use at once, set from the machine. |
+| Held | Where an asked-for start of a plan's agent stands while something it needs has not landed. Not "waiting", which is an agent waiting on a person's answer, and not queued, which is waiting for the engine's place ([17.126](process/decisions.md#a-plans-work)). |
+| Landed | A path scope's work is on its plan's branch, as Git shows it. What depends on that path scope may then start ([17.126](process/decisions.md#a-plans-work)). |
 
 ## Review feedback
 
