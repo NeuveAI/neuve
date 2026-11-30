@@ -11,11 +11,11 @@ import { frozenHost } from "../../../packages/harness/tests/fixtures/budget-host
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 
 // Pool jobs and Records jobs share the CLI list even though their lifetimes differ.
-test("jobs lists Records and live grants together and reads older or absent engines without starting one", async () => {
+test("jobs lists live grants with or without Records and reads older or absent engines without starting one", async () => {
   const root = mkdtempSync(join(tmpdir(), "jobs-cli-"));
   const directory = join(root, "b");
   const env = { ...process.env, NEUVE_BUDGET_DIRECTORY: directory };
-  const jobs = async (...args: string[]) => {
+  const runJobs = async (...args: string[]) => {
     const child = Bun.spawn(
       [process.execPath, "--no-env-file", cli, "jobs", ...args],
       { cwd: root, env, stdout: "pipe", stderr: "pipe" },
@@ -25,8 +25,12 @@ test("jobs lists Records and live grants together and reads older or absent engi
       child.stderr.text(),
       child.exited,
     ]);
-    expect(code, stderr).toBe(0);
-    return { stdout, stderr };
+    return { stdout, stderr, code };
+  };
+  const jobs = async (...args: string[]) => {
+    const result = await runJobs(...args);
+    expect(result.code, result.stderr).toBe(0);
+    return result;
   };
   try {
     expect(Bun.spawnSync(["git", "init", "-q", root]).exitCode).toBe(0);
@@ -56,6 +60,16 @@ test("jobs lists Records and live grants together and reads older or absent engi
         expect((await jobs()).stdout.split("\n")).toContain(
           `${process.pid}  agent pool  held  1970-01-01T00:00:01.000Z  "bun run check"  ${JSON.stringify(root)}`,
         );
+        const plain = join(root, "plain");
+        expect(Bun.spawnSync(["git", "init", "-q", plain]).exitCode).toBe(0);
+        const { stdout, stderr, code } = await runJobs("--json", "--repo", plain);
+        expect(code).toBe(2);
+        expect(stderr).toBe(
+          "neuve: Neuve isn't set up in this repository. Run neuve setup there first.\n",
+        );
+        expect(JSON.parse(stdout)).toEqual([
+          { ...job, pool: "agent", state: "held" },
+        ]);
       } finally {
         await grant.release();
       }

@@ -44,6 +44,7 @@ import {
   Retention,
   Starter,
   Store,
+  StoreMissing,
   Sweep,
   Systemd,
   Worker,
@@ -377,7 +378,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         .min(1)
         .max(10_000)
         .parse(values.limit ?? 100);
-      const { jobs, notes, retired } = await execute(
+      const queue = await execute(
         withQueue(
           repository,
           "read",
@@ -391,8 +392,19 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
               retired: (yield* JobQueue.retiredJobs(states)).slice(0, limit),
             };
           }),
+        ).pipe(
+          Effect.catchIf(
+            (failure) => failure instanceof StoreMissing,
+            (missing) => Effect.succeed(missing),
+          ),
         ),
       );
+      const recordsMissing = queue instanceof StoreMissing;
+      const {
+        jobs = [],
+        notes = new Map<number, string>(),
+        retired = [],
+      } = recordsMissing ? {} : queue;
       const engine = await localBudget().jobs();
       const poolJobs = engine === "outdated" ? [] : engine;
       if (engine === "outdated")
@@ -420,7 +432,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           lines.unshift(formatJobs(jobs, notes, retired));
         await write(lines.join("\n") || "No jobs.");
       }
-      return 0;
+      return recordsMissing ? execute(Effect.fail(queue)) : 0;
     }
     case "inspect": {
       const seq = jobId(positionals[0]);
