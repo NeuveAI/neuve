@@ -2224,17 +2224,14 @@ export class Channel {
 	/** Replays the chat's active transcript, then streams. Resolves when the stream ends. */
 	async #watch(request: Extract<Request, { op: "watch" }>, send: Send) {
 		const conversation = await this.#conversation(request.chat);
+		const { after, turns } = request;
+		if (after !== undefined && !await this.#options.storage.entry(conversation.id, after as EntryId, context)) {
+			throw new ChannelRefusal("entry_not_found", `No entry ${after} in chat ${conversation.id}.`);
+		}
 		const stream = await watchEvents(this.#harness, conversation.id, context);
 		const entries = stream.snapshot.entries;
-		let start = request.turns === undefined ? 0 : replayStart(entries, request.turns);
-		if (request.after !== undefined) {
-			const index = entries.findIndex(entry => entry.id === request.after);
-			if (index === -1) {
-				await stream.stop();
-				throw new ChannelRefusal("entry_not_found", `No entry ${request.after} in chat ${conversation.id}.`);
-			}
-			start = index + 1;
-		}
+		const page = after !== undefined ? entries.filter(entry => entry.id > after)
+			: turns === undefined ? entries : entries.slice(replayStart(entries, turns));
 		const observedChats = new Set<ConversationId>([conversation.id]);
 		const notices = new Map<number, NoticeIndex>();
 		const held = new Map<number, MessageEvent>();
@@ -2390,8 +2387,8 @@ export class Channel {
 		});
 		void view?.closed.then(() => stream.stop());
 		send(this.#event(conversation.id));
-		const limited = request.after !== undefined || request.turns !== undefined;
-		const calls = replayEntries(entries, entries.slice(start), limited && !!request.captions, forward);
+		const limited = after !== undefined || turns !== undefined;
+		const calls = replayEntries(entries, page, limited && !!request.captions, forward);
 		// A commit while the document was read has already sent its newer state.
 		if (actions && !listener.reacted && Object.keys(messages?.reactions || {}).length) {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
@@ -2419,8 +2416,8 @@ export class Channel {
 				await queueChanged();
 			});
 		}
-		const first = entries[start];
-		send({ kind: "live", chat: conversation.id, ...(start > 0 && first ? { older: true, before: first.id } : {}) });
+		const first = page[0];
+		send({ kind: "live", chat: conversation.id, ...(page.length < entries.length && first ? { older: true, before: first.id } : {}) });
 		stream.start(async (batch) => {
 			const chats = new Set<ConversationId>();
 			for (const event of batch) {

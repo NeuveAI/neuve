@@ -11,7 +11,7 @@ import { appUrl, token } from "./auth";
 import { backup, restore } from "./backup";
 import { exportSeed, importSeed } from "./seed";
 import * as catalog from "./catalog";
-import { parseHostArgs } from "./cli-args";
+import { durationMs, parseHostArgs, type WatchOnce } from "./cli-args";
 import { Connection, request } from "./client";
 import { config } from "./config";
 import * as directory from "./directory";
@@ -77,9 +77,11 @@ const USAGE = `ace — channels on this host
                                                 exits 1 if the run fails or is stopped
                                                 --effort is kept for later runs
                                                 --detach prints the entry and returns
-                                                say and ask --detach print the submission if queued
-  ace watch <channel> [--chat <id>] [--after <entry>] [--plans] [--builds]
-                                                replay and follow, excluding the --after entry
+  ace watch <channel> [--chat <id>] [--plans] [--builds]
+            [--after <entry> [--once [--timeout <duration>] [--json]]]
+                                                --after replays what comes after <entry>, then follows
+                                                --once prints the first message or reply and its entry
+                                                timeout defaults to 30m, with bare numbers in seconds
   ace answer <channel> [--chat <id>] <text…>     answer the chat's waiting question in writing
   ace answer <channel> [--chat <id>] --choice <number> <call>
                                                 select an option on the displayed question
@@ -114,6 +116,8 @@ const USAGE = `ace — channels on this host
                                                 delete asks first while a run is in progress
   ace --version
 
+ace say and ace ask --detach print the submission when the message is queued.
+
 info, say, ask, answer, plan, watch, chat and stop also take a teammate's channel, by name or ID, through this
 host's running gateway (open Neuve or run ace serve). Their host decides who may invoke its agents.
 
@@ -145,7 +149,7 @@ function printPosted({ submission, entry }: MessagePosted, channel: { name: stri
 	if (entry === undefined) return console.log(`Queued in ${channel.name} as submission ${submission}. No entry yet.`);
 	const posted = op === "say" ? `Posted to ${channel.name}` : `Asked ${channel.name}'s agent`;
 	const target = [config.command, "watch", channel.ref, ...(id === undefined ? [] : ["--chat", String(id)])];
-	console.log(`${posted} at entry ${entry}.\n${[...target, "--after", String(entry)].map(shellWord).join(" ")}`);
+	console.log(`${posted} at entry ${entry}.\n${[...target, "--after", String(entry), "--once"].map(shellWord).join(" ")}`);
 }
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -255,6 +259,34 @@ async function watch(session: Session, replay = true, after?: number) {
 	};
 }
 
+/** Wait for the first message or reply after an entry, as in Vercel Board's `wait` (packages/board/src/cli/main.ts). */
+async function watchOnce(session: Session, { after, duration, milliseconds }: WatchOnce, args: string[]) {
+	type Match = Extract<Event, { kind: "message" | "reply" }>;
+	const match = Promise.withResolvers<{ event: Match; info: ChannelInfo }>();
+	const timer = setTimeout(() => {
+		match.reject(new CliFailure("failed", "timeout", `Nothing came after entry ${after} within ${duration}.`, [{
+			argv: [config.command, ...args],
+			when: "To wait again",
+		}]));
+	}, milliseconds);
+	try {
+		void session.request<ChannelInfo>({ op: "info" }).then(info =>
+			session.request({ op: "watch", chat: chat(), after }, {
+				event(event) {
+					if (event.kind === "message" || event.kind === "reply") match.resolve({ event, info });
+				},
+				closed: error => match.reject(new Error(error)),
+			})
+		).catch(match.reject);
+		const { event, info } = await match.promise;
+		if (flags.json) return console.log(JSON.stringify(event));
+		render(event, info);
+		console.log(`Entry ${event.entry}.`);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 function ago(at: number): string {
 	const minutes = Math.round((Date.now() - at) / 6e4);
 	if (minutes < 1) return "just now";
@@ -264,10 +296,8 @@ function ago(at: number): string {
 
 /** `10m`, `2h`, `1d`, or an ISO time. */
 function since(value: string): number {
-	const match = /^(\d+)([smhd])$/.exec(value);
-	if (!match) return Date.parse(value);
-	const unit = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[match[2] as "s" | "m" | "h" | "d"];
-	return Date.now() - Number(match[1]) * unit;
+	const duration = durationMs(value);
+	return duration === undefined ? Date.parse(value) : Date.now() - duration;
 }
 
 function gateway(): Promise<GatewayClient> {
@@ -457,7 +487,7 @@ function advice(conflict: HostConflict): CliFailure {
 async function main(args: string[]) {
 	const extended = await (await import("./runtime-hooks")).runtimeHooks().command?.(args);
 	if (extended !== undefined) return extended;
-	const { values, positionals, after } = parseHostArgs(args, config.command);
+	const { values, positionals, after, wait } = parseHostArgs(args, config.command);
 	flags = values;
 	const [command, ref, ...rest] = positionals;
 	invoked = command;
@@ -780,6 +810,7 @@ async function main(args: string[]) {
 					return;
 				}
 				case "watch":
+					if (wait) return await watchOnce(session, wait, args);
 					return await (await watch(session, true, after)).ended;
 				case "chat": {
 					const body = {

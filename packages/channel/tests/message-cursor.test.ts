@@ -1,8 +1,10 @@
 // A post's receipt and the watch cursor must agree on where the message landed in the chat.
 import { afterEach, expect, test } from "bun:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import type { Conversation } from "@earendil-works/pi-durable";
 import type { MessagePosted } from "../src/protocol";
-import { Fixture, OWNER } from "./helpers";
+import { Fixture, MODEL, OWNER } from "./helpers";
 
 let fixture: Fixture | undefined;
 afterEach(async () => {
@@ -14,9 +16,11 @@ function say(channel: Fixture, text: string) {
 	return channel.request<MessagePosted>({ op: "say", author: OWNER, text });
 }
 
-test("say on an idle chat identifies the entry it posted", async () => {
+test.each(["say", "ask"] as const)("%s on an idle chat identifies the entry it posted", async (op) => {
 	const channel = fixture = await Fixture.create();
-	const receipt = await say(channel, "Posted while idle");
+	channel.script(fauxAssistantMessage("The answer"));
+	const receipt = await channel.request<MessagePosted>({ op, author: OWNER, text: "Posted while idle" });
+	expect(await channel.request({ op: "wait", submission: receipt.submission })).toBe("done");
 	const watch = await channel.watch();
 	await watch.stop();
 	expect(receipt).toEqual({ submission: expect.any(Number), entry: expect.any(Number) });
@@ -59,6 +63,39 @@ test("watch after an entry replays later messages and follows new ones", async (
 	await watch.until("message", event => event.text === "Live message");
 	await watch.stop();
 	expect(watch.of("message").map(event => event.text)).toEqual(["Replayed message", "Live message"]);
+});
+
+test("watch resumes from an entry that threshold compaction removed from the active transcript", async () => {
+	const provider = fauxProvider({
+		provider: MODEL.provider,
+		models: [{ id: MODEL.modelId, contextWindow: 120_000 }],
+		tokensPerSecond: 100_000,
+	});
+	const models = createModels();
+	models.setProvider(provider.provider);
+	let root: Conversation | undefined;
+	const channel = fixture = await Fixture.create({ models, extension: {
+		extensions: [],
+		async attach(harness) { root = await harness.root(BACKGROUND_CONTEXT); },
+	} });
+	if (!root) throw new Error("Missing root chat");
+	await root.configure({ model: MODEL }, BACKGROUND_CONTEXT);
+	provider.setResponses(["First", "Second", "Summary", "Continued", "Later"].map(text => fauxAssistantMessage(text)));
+	const { submission: first, entry: after } = await channel.request<MessagePosted>({
+		op: "ask", author: OWNER, text: "Earlier text ".repeat(6_000),
+	});
+	if (after === undefined) throw new Error("The anchor was not placed.");
+	expect(await channel.request({ op: "wait", submission: first })).toBe("done");
+	for (const content of ["Middle text ".repeat(10_000), "Latest text ".repeat(18_667), "Continue"]) {
+		const submission = await root.submit({ type: "input", content }, BACKGROUND_CONTEXT);
+		expect((await submission.wait(BACKGROUND_CONTEXT)).status).toBe("done");
+	}
+	const { entries } = await root.context(BACKGROUND_CONTEXT);
+	expect(entries.some(entry => entry.id === after)).toBe(false);
+
+	const watch = await channel.watch({ op: "watch", after });
+	await watch.stop();
+	expect(watch.of("reply").map(event => event.text)).toEqual(["Continued", "Later"]);
 });
 
 test("watch refuses an entry from outside the chat", async () => {
