@@ -177,7 +177,11 @@ export const runUpgradeCli = async (
         stderr: values.json ? "pipe" : "inherit",
       },
     );
-    const stop = () => child.kill("SIGTERM");
+    let interrupted = false;
+    const stop = () => {
+      interrupted = true;
+      child.kill("SIGTERM");
+    };
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     try {
@@ -191,6 +195,12 @@ export const runUpgradeCli = async (
         stderr += decoder.decode();
       }
       const code = await child.exited;
+      if (interrupted || child.signalCode !== null)
+        throw new CliFailure(
+          "interrupted",
+          "interrupted",
+          "Upgrade interrupted.",
+        );
       if (code === 0) return 0;
       const details = stderr.trimEnd().split(/\r?\n/).slice(-5).join("\n");
       throw new CliFailure(

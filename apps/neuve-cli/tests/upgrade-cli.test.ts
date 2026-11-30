@@ -195,4 +195,49 @@ describe("release upgrade boundary", () => {
       });
     });
   }, 60_000);
+
+  test("reports an interrupted upgrade as one JSON document and exits 130", async () => {
+    await withCompiledRelease(async ({ binary, releases }) => {
+      const release = join(releases, "latest", "download");
+      const installer = "printf x\nexec sleep 10\n";
+      const checksum = createHash("sha256").update(installer).digest("hex");
+      await Bun.write(join(release, "install.sh"), installer);
+      await Bun.write(join(release, "SHA256SUMS"), `${checksum}  install.sh\n`);
+
+      const child = Bun.spawn(
+        [binary, "upgrade", "--version", "latest", "--json"],
+        {
+          env: {
+            ...process.env,
+            NEUVE_DOWNLOAD_BASE: pathToFileURL(releases).href,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const stdout = child.stdout.getReader();
+      try {
+        expect(new TextDecoder().decode((await stdout.read()).value)).toBe("x");
+        child.kill("SIGINT");
+        const [exitCode, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stderr).text(),
+        ]);
+        expect({ exitCode, stderr }).toEqual({
+          exitCode: 130,
+          stderr: `${JSON.stringify({
+            status: "error",
+            class: "interrupted",
+            reason: "interrupted",
+            message: "Upgrade interrupted.",
+          })}\n`,
+        });
+      } finally {
+        stdout.releaseLock();
+        if (child.exitCode === null && child.signalCode === null)
+          child.kill("SIGTERM");
+        await child.exited;
+      }
+    });
+  }, 60_000);
 });
