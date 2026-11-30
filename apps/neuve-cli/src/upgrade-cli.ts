@@ -1,4 +1,4 @@
-import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
+import { CliFailure, parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import {
   lstat,
@@ -80,7 +80,11 @@ export const runUpgradeCli = async (
 ): Promise<number> => {
   const { values } = parseCliArgs("neuve upgrade", {
     args: [...args],
-    options: { version: { type: "string" }, help: { type: "boolean" } },
+    options: {
+      version: { type: "string" },
+      help: { type: "boolean" },
+      json: { type: "boolean" },
+    },
   });
   if (values.help) {
     await Bun.write(Bun.stdout, `${UPGRADE_HELP}\n`);
@@ -137,7 +141,9 @@ export const runUpgradeCli = async (
   ).replace(/\/$/, "");
   const version = values.version ?? process.env.NEUVE_VERSION ?? "latest";
   if (version !== "latest" && !validTag(version))
-    throw new Error(
+    throw new CliFailure(
+      "refused",
+      "invalid_neuve_version",
       "NEUVE_VERSION must be latest or a release tag such as v0.1.0.",
     );
   const location =

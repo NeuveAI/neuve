@@ -286,8 +286,9 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   }
   if (repository === undefined)
     throw new CliFailure("refused", "not_a_repository", problems.join("\n"));
-  if (cli === undefined || problems.length > 0)
-    throw new Error(problems.join("\n"));
+  if (cli === undefined)
+    throw new CliFailure("refused", "cli_binary_unusable", problems.join("\n"));
+  if (problems.length > 0) throw new Error(problems.join("\n"));
   const screen = commandScreen({ json });
   await screen.header(`neuve setup ${CLI_VERSION}`);
   // The route before anything else is written: a settings file setup can't read stops it here.

@@ -228,7 +228,11 @@ async function workspace(args: readonly string[]): Promise<number> {
   ) {
     const message = "--user must name the human workspace owner";
     throw values.user === undefined
-      ? new Error(message)
+      ? new CliFailure(
+          "refused",
+          "workspace_owner_unknown",
+          `${message}. Pass --user <login>.`,
+        )
       : usageFailure(message);
   }
   const executable = Bun.main.startsWith("/$bunfs/")

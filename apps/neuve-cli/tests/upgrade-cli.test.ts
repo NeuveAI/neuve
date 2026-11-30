@@ -105,6 +105,30 @@ describe("release upgrade boundary", () => {
       );
       const releases = join(root, "private mirror");
       await Bun.write(join(releases, "download", tag, "SHA256SUMS"), "");
+      const invalidVersion = Bun.spawnSync([binary, "upgrade", "--json"], {
+        env: {
+          ...process.env,
+          NEUVE_VERSION: "not-a-release-tag",
+          NEUVE_DOWNLOAD_BASE: pathToFileURL(releases).href,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect({
+        exitCode: invalidVersion.exitCode,
+        stdout: invalidVersion.stdout.toString(),
+        failure: JSON.parse(invalidVersion.stderr.toString()),
+      }).toEqual({
+        exitCode: 1,
+        stdout: "",
+        failure: {
+          status: "error",
+          class: "refused",
+          reason: "invalid_neuve_version",
+          message:
+            "NEUVE_VERSION must be latest or a release tag such as v0.1.0.",
+        },
+      });
       const result = Bun.spawnSync([binary, "upgrade", "--version", tag], {
         env: {
           ...process.env,

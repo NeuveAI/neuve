@@ -376,6 +376,28 @@ describe("neuve CLI boundary", () => {
       ].join("\n"),
       exitCode: 1,
     });
+    const unusable = await run([
+      "setup",
+      "--repo",
+      root,
+      "--cli-binary",
+      join(root, "source.custom"),
+      "--json",
+    ]);
+    expect({
+      exitCode: unusable.exitCode,
+      stdout: unusable.stdout,
+      failure: JSON.parse(unusable.stderr),
+    }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      failure: {
+        status: "error",
+        class: "refused",
+        reason: "cli_binary_unusable",
+        message: "--cli-binary takes the path to an executable Neuve binary.",
+      },
+    });
   });
 
   // A missing scope value should tell the caller what a replacement must be.
@@ -609,6 +631,37 @@ describe("neuve CLI boundary", () => {
     expect(project.exitCode).toBe(1);
     expect(project.stderr).toContain("fatal: cannot change to --repo");
     expect(project.stderr).not.toContain(missing);
+    const owner = await run(
+      [
+        "workspace",
+        "--source",
+        root,
+        "--profile",
+        "local",
+        "--repo",
+        root,
+        "--loopback",
+        "--web-port",
+        "0",
+        "--json",
+      ],
+      { HOME: home, USER: undefined, LOGNAME: undefined },
+    );
+    expect({
+      exitCode: owner.exitCode,
+      stdout: owner.stdout,
+      failure: JSON.parse(owner.stderr),
+    }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      failure: {
+        status: "error",
+        class: "refused",
+        reason: "workspace_owner_unknown",
+        message:
+          "--user must name the human workspace owner. Pass --user <login>.",
+      },
+    });
   });
 
   // The first read opens a cycle and the next joins it. Neither may change JSON or NDJSON output.
