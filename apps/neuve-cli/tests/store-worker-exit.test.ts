@@ -59,7 +59,7 @@ for (const mode of ["idle", "signal", "failure"] as const)
         child.exited,
         Bun.sleep(8000).then(() => "still running"),
       ]);
-      expect(code).toBe(mode === "failure" ? 2 : 0);
+      expect(code).toBe(mode === "failure" ? 1 : 0);
       expect(processAlive(child.pid)).toBe(false);
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");

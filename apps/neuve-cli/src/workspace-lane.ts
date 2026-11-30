@@ -1,4 +1,5 @@
 import { closeSync, openSync, writeSync } from "node:fs";
+import { usageFailure } from "@neuve/runtime/failure";
 import {
   mkdir,
   mkdtemp,
@@ -607,7 +608,7 @@ export async function workspaceLane(args: readonly string[]): Promise<number> {
   } else if (args.length === 1 && args[0] === "--help") {
     writeSync(1, `${HELP}\n`);
   } else {
-    throw new Error(HELP);
+    throw usageFailure(HELP);
   }
   return 0;
 }

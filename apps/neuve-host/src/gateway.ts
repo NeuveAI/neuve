@@ -1,3 +1,4 @@
+import { errorFrame } from "@ace/channel/frame";
 import * as accounts from "./accounts";
 import { ReviewRefusalError, ReviewRefusalSchema } from "@ace/channel/review-protocol";
 import { runtimeHooks } from "./runtime-hooks";
@@ -1102,7 +1103,7 @@ function websocket(): Bun.WebSocketHandler<Client> {
 			} catch (error) {
 				if (error instanceof ReviewRefusalError) log("info", "gateway.refused", { ...fields, ms: Date.now() - start, reason: error.reason, message: error.message });
 				else log("warn", "gateway.failed", { ...fields, ms: Date.now() - start, ...failure(error) });
-				send({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+				send(errorFrame(id, error));
 			} finally {
 				pending.delete(handling);
 			}

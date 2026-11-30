@@ -1,5 +1,10 @@
 import { resolve } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  parseCliArgs,
+  terminalSafe,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { ProofInput } from "@neuve/records-schema";
@@ -10,12 +15,7 @@ import {
   ReviewStats,
 } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
-import {
-  execute,
-  unknownCommandRefusal,
-  withStore,
-  write,
-} from "./records-cli.ts";
+import { execute, withStore, write } from "./records-cli.ts";
 
 export const PROOF_HELP = `Usage:
   neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>
@@ -45,11 +45,6 @@ export const PROOF_HELP = `Usage:
               Count the range's records by kind and currency, for a unit owning --path or, until
               units exist, for the whole range; and the store's proof counts from review stats.`;
 
-/** Terminal escape sequences and controls: agents write claims, which must not drive the terminal. */
-const UNSAFE =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]?|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
-const printable = (text: string) => text.replace(UNSAFE, "");
-
 const readStdin = async () => {
   const chunks: Array<Uint8Array> = [];
   for await (const chunk of Bun.stdin.stream()) chunks.push(chunk);
@@ -57,7 +52,7 @@ const readStdin = async () => {
 };
 
 const recordCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -96,10 +91,9 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
     ...(values.path === undefined ? {} : { ownedPaths: values.path }),
   });
   if (!parsed.success) {
-    await write(
-      `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}\n\n${PROOF_HELP}`,
+    throw usageFailure(
+      `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`,
     );
-    return 2;
   }
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
@@ -133,7 +127,7 @@ const formatList = (proofs: Proofs.RangeProofs) => {
       `for a unit owning ${proofs.ownedPaths!.join(", ")}: ${counts.current} current, ${counts.stale} stale`,
     );
   for (const record of proofs.records)
-    lines.push("", printable(ProofTools.describeListed(record)));
+    lines.push("", terminalSafe(ProofTools.describeListed(record)));
   return lines.join("\n");
 };
 
@@ -144,7 +138,7 @@ const listOptions = {
 } as const;
 
 const listCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -173,7 +167,7 @@ const listCommand = async (args: ReadonlyArray<string>) => {
 };
 
 const readerCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -213,12 +207,12 @@ const readerCommand = async (args: ReadonlyArray<string>) => {
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );
-  await write(printable(text));
+  await write(terminalSafe(text));
   return 0;
 };
 
 const statsCommand = async (args: ReadonlyArray<string>) => {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve proof", {
     args: [...args],
     allowPositionals: true,
     strict: true,
@@ -280,7 +274,11 @@ export const runProofCli = async (args: readonly string[]): Promise<number> => {
       await write(PROOF_HELP);
       return command === undefined ? 2 : 0;
     default:
-      await write(unknownCommandRefusal(command, "neuve proof"));
-      return 2;
+      throw unknownCommandRefusal(command, "neuve proof", [
+        "record",
+        "list",
+        "reader",
+        "stats",
+      ]);
   }
 };

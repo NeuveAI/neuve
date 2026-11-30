@@ -1,9 +1,12 @@
 import { posix } from "node:path";
+import { terminalSafe } from "@neuve/runtime/failure";
 import {
   Checkpoints,
   type Dispositions,
   type PublishedPackets,
 } from "@neuve/records-core";
+
+export { terminalSafe };
 
 /**
  * The terminal printer of a published packet, for `neuve review show`. The packet is read by
@@ -19,30 +22,6 @@ type ReadUnit = PublishedPackets.ReadUnit;
 type ReadSection = PublishedPackets.ReadSection;
 
 const short = (id: string) => id.slice(0, 12);
-
-/**
- * Terminal escape sequences, control characters and bidirectional overrides. Every string a
- * packet stores, of either shape, was written by a model or read from a repository, so none may drive the
- * terminal or reorder what a person sees. It keeps tabs and line breaks, which each printer's
- * helpers handle: `one` and `clean` for the old shape, `line` and `block` for the new.
- *
- * An OSC's body (`ESC ]` to its BEL or `ESC \`) never runs past a line feed, so a sequence left
- * unterminated removes at most the rest of its own line, never the text after it. A CSI cannot
- * cross a line either. The other string-type openers (DCS `ESC P`, SOS `ESC X`, PM `ESC ^`, APC
- * `ESC _`) are removed as two-character escapes, their bodies kept as text; the C1 forms of every
- * opener are removed as single controls. Derived from `UNSAFE` in the CLI's `proof-cli.ts`, which
- * stops an OSC only at BEL or ESC.
- */
-const UNSAFE =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]?|\][^\u0007\u001b\n]*(?:\u0007|\u001b\\)?|[@-Z\\-_])?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
-
-/**
- * Text with terminal escape sequences, control characters other than tab and line feed, and
- * bidirectional overrides removed, and every other character kept: the one definition of what may
- * reach a terminal, used by both printers here and by the CLI's guard on `review show`'s output.
- * Text without them is returned unchanged.
- */
-export const terminalSafe = (text: string) => text.replace(UNSAFE, "");
 
 /** The old printer's stored text with escape and control characters removed. */
 const clean = terminalSafe;
@@ -311,7 +290,7 @@ const describeV1 = (packet: StandingPacket) => {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Invisible format characters `UNSAFE` lets through, which make two names look alike: zero-width
+ * Invisible format characters `terminalSafe` lets through, which make two names look alike: zero-width
  * space, non-joiner and joiner, the left-to-right and right-to-left marks, the word joiner and the
  * invisible operators, the Arabic letter mark, the byte-order mark and the soft hyphen. The new
  * printer's alone, so the old one stays as it printed.
@@ -325,7 +304,7 @@ const INVISIBLE = /[\u200b-\u200f\u2060-\u2064\u061c\ufeff\u00ad]/g;
  * line out of sight.
  */
 const line = (text: string) =>
-  text.replace(UNSAFE, "").replace(INVISIBLE, "").replace(/\s+/g, " ");
+  terminalSafe(text).replace(INVISIBLE, "").replace(/\s+/g, " ");
 
 /** A stored one-line string in double quotes, its own quotes and backslashes escaped. */
 const quoted = (text: string) => `"${line(text).replace(/["\\]/g, "\\$&")}"`;
@@ -343,8 +322,7 @@ const hashText = (hash: string) => line(short(hash));
  */
 const BLOCK = "          ";
 const block = (text: string) =>
-  text
-    .replace(UNSAFE, "")
+  terminalSafe(text)
     .replace(INVISIBLE, "")
     .replace(/\t/g, " ")
     .split(/\n|\u2028|\u2029/)

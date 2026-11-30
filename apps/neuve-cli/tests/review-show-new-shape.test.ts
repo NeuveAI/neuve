@@ -982,7 +982,7 @@ test("follow mode's run-log lines go through the guard", () => {
 
 // Why: `review show` resolves the store before it looks the run up, so a folder outside git is
 // refused with the store's own sentence, not a git error from the run lookup.
-test("review show outside a git repository says so and exits 2", async () => {
+test("review show outside a git repository says so and exits 1", async () => {
   const folder = await realpath(
     await mkdtemp(join(tmpdir(), "neuve-not-git-")),
   );
@@ -1008,7 +1008,7 @@ test("review show outside a git repository says so and exits 2", async () => {
       stderr: "pipe",
     },
   );
-  expect(result.exitCode).toBe(2);
+  expect(result.exitCode).toBe(1);
   expect(result.stderr.toString()).toBe(
     "neuve: --repo must name a folder inside a Git repository.\n",
   );

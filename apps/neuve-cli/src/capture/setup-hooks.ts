@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
+import { usageFailure } from "@neuve/runtime/failure";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Effect, Exit } from "effect";
@@ -701,10 +702,10 @@ export const runSetupHooks = async (
     return 0;
   }
   const dryRun = values["dry-run"] === true;
-  const root = repositoryRoot(resolve(values.repo ?? process.cwd()));
   const sessionTrailer = values["session-trailer"] === true;
   if (values.command !== undefined && !isAbsolute(values.command))
-    throw new Error("--command must be an absolute path");
+    throw usageFailure("--command must be an absolute path");
+  const root = repositoryRoot(resolve(values.repo ?? process.cwd()));
   const argv =
     values.command === undefined
       ? [...Starter.currentCliCommand()]

@@ -1,3 +1,4 @@
+import { errorFrame } from "@ace/channel/frame";
 import {bindWorkerCatalog} from "./worker-runtime";
 import {clearClose, recordClose} from "./worker-close";
 import { RequestSchema as NativeChannelRequestSchema } from "@ace/channel/parse";
@@ -229,7 +230,7 @@ function serve(socket: Socket) {
 			if (body.op === "kill") exit(false, "kill");
 		} catch (error) {
 			if (frame === undefined) { log("warn", "client.refused", failure(error)); socket.destroy(); }
-			else send({ id: frame, ok: false, error: error instanceof Error ? error.message : String(error) });
+			else send(errorFrame(frame, error));
 		}
 	});
 }

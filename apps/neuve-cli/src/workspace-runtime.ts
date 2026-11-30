@@ -1,4 +1,5 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
+import { CliFailure } from "@neuve/runtime/failure";
 import {
   readFile,
   rename,
@@ -55,7 +56,9 @@ export function requireWorkspaceBun(executable: string): void {
     // Older Bun can hang Vite's probe; 1.4.4 is the version the checks run on.
     if (runtime.success && version === "1.4.4") return;
   } catch {}
-  throw new Error(
+  throw new CliFailure(
+    "refused",
+    "workspace_bun_version",
     `The workspace requires Bun 1.4.4. ${executable} reported ${JSON.stringify(version)}. Install it with curl -fsSL https://bun.com/install | bash -s bun-v1.4.4.`,
   );
 }
@@ -226,6 +229,7 @@ async function activateWorkspaceCli(
 /** Configure the original CLI before its catalog and worker command capture process state. */
 export async function configureWorkspaceCli(
   args: readonly string[],
+  command = args[0],
 ): Promise<boolean> {
   const source = await realpath(resolve(import.meta.dirname, "../../.."));
   let home = process.env.ACE_HOME;
@@ -267,8 +271,18 @@ export async function configureWorkspaceCli(
   }
   const receipt = RuntimeReceipt.parse(JSON.parse(text));
   if ((await realpath(receipt.source)) !== source)
-    throw new Error(
-      "The workspace was launched from another checkout. Run its Neuve CLI or restart it from this checkout.",
+    throw new CliFailure(
+      "refused",
+      "workspace_checkout_mismatch",
+      `The workspace runs from ${JSON.stringify(receipt.source)}.`,
+      command === "serve"
+        ? undefined
+        : [
+            {
+              argv: ["bun", "--cwd", receipt.source, "ace", ...args],
+              when: "To run the same Ace command from the active checkout",
+            },
+          ],
     );
   const storage = await validateStorageProfile(receipt.profile, {
     checkout: source,
@@ -284,14 +298,29 @@ export async function configureWorkspaceCli(
       NEUVE_WORKSPACE_SOURCE: source,
     },
   });
-  const executable = await stat(configuration.worker[0]);
-  if (!executable.isFile())
-    throw new Error("The workspace worker executable is unavailable.");
-  for (const argument of configuration.worker.slice(1))
+  const workerUnavailable = () =>
+    new CliFailure(
+      "refused",
+      "workspace_worker_unavailable",
+      "The workspace worker executable or its source is unavailable.",
+    );
+  const workerFile = (path: string) =>
+    stat(path).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        throw workerUnavailable();
+      throw error;
+    });
+  const [executable, ...workerArgs] = configuration.worker;
+  if (!(await workerFile(executable)).isFile()) throw workerUnavailable();
+  for (const argument of workerArgs)
     if (argument.startsWith("/") && argument.endsWith(".ts"))
-      await stat(argument);
+      await workerFile(argument);
   if (configuration.home !== (await realpath(home)))
-    throw new Error("The workspace runtime receipt belongs to another home.");
+    throw new CliFailure(
+      "refused",
+      "workspace_home_mismatch",
+      "The workspace runtime receipt belongs to another home.",
+    );
   if (args[0] !== "serve" && receipt.appUrl !== undefined)
     native.appUrl = receipt.appUrl;
   await activateWorkspaceCli(

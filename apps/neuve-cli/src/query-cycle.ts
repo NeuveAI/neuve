@@ -1,3 +1,4 @@
+import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { Cycles, Starter, type StoreLocation } from "@neuve/records-core";
 import { Effect } from "effect";
 
@@ -35,8 +36,20 @@ export const readQueryBranch = (
     { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
   );
   if (!result.success) {
-    if (branch !== undefined)
-      throw new Error("--branch must name an existing local branch in --repo.");
+    if (branch !== undefined) {
+      const format = Bun.spawnSync(["git", "check-ref-format", ref], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      if (!format.success)
+        throw usageFailure("--branch takes a local branch name.");
+      throw new CliFailure(
+        "refused",
+        "revision_not_found",
+        "--branch must name an existing local branch in --repo.",
+      );
+    }
     return {
       reason: "the checked-out branch has no readable tip",
       cause:

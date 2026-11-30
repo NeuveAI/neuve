@@ -67,7 +67,6 @@ export const runReviewDesk = async (
     return 2;
   }
   const repository = await requireRepositorySetup(values.repo ?? process.cwd());
-  if (repository === undefined) return 1;
   const again = `neuve review ${REVIEW_DESK_COMMAND}${values.repo === undefined ? "" : ` --repo ${quote(repository)}`}`;
   const desk = await diagnoseDesk(version);
   if (desk.kind !== "ready") {

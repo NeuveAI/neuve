@@ -55,12 +55,12 @@ test("workspace accepts only Bun 1.4.4 before starting Vite", async () => {
         { mode: 0o700 },
       );
       expect(() => requireWorkspaceBun(executable)).toThrow(
-        `The workspace requires Bun 1.4.4. ${executable} reported ${JSON.stringify(version || "unreadable")}. Install it with curl -fsSL https://bun.com/install | bash -s bun-v1.4.4.`,
+        `The workspace requires Bun 1.4.4. ${executable} reported ${JSON.stringify(version || "unreadable")}.`,
       );
     }
     await rm(executable);
     expect(() => requireWorkspaceBun(executable)).toThrow(
-      `The workspace requires Bun 1.4.4. ${executable} reported "unreadable". Install it with curl -fsSL https://bun.com/install | bash -s bun-v1.4.4.`,
+      `The workspace requires Bun 1.4.4. ${executable} reported "unreadable".`,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

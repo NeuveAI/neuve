@@ -565,7 +565,7 @@ test("a child whose output has closed still exits with its failure", async () =>
   child.stderr?.destroy();
   try {
     const code = await Promise.race([exited, Bun.sleep(20_000)]);
-    expect(code).toBe(2);
+    expect(code).toBe(1);
   } finally {
     child.kill("SIGKILL");
     await exited;
@@ -680,7 +680,7 @@ test("a preparation failure names its bounded cause chain on one line", async ()
       child.exited,
       new Response(child.stderr).text(),
     ]);
-    expect(code).toBe(2);
+    expect(code).toBe(1);
     const failure = stderr
       .split("\n")
       .filter((line) => line.startsWith("neuve: "));
@@ -860,7 +860,7 @@ test("a preparation failure retains nested causes on the same line", async () =>
       child.exited,
       new Response(child.stderr).text(),
     ]);
-    expect(code).toBe(2);
+    expect(code).toBe(1);
     expect(stderr).toBe(
       "neuve: outer failure (cause: Error: middle line) (cause: Error: root line)\n",
     );

@@ -55,8 +55,8 @@ test("audit exit status reports disagreements even when the requested repair suc
       ),
     );
     for (const [repair, expected, disagrees] of [
-      [false, 2, true],
-      [true, 2, true],
+      [false, 1, true],
+      [true, 1, true],
       [false, 0, false],
     ] as const) {
       const child = Bun.spawn(

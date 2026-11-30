@@ -1,3 +1,4 @@
+import { CliFailure, parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import {
   lstat,
@@ -9,7 +10,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { isCompiled } from "@neuve/harness/compiled";
@@ -78,9 +78,13 @@ const download = async (url: string): Promise<Uint8Array> => {
 export const runUpgradeCli = async (
   args: readonly string[],
 ): Promise<number> => {
-  const { values } = parseArgs({
+  const { values } = parseCliArgs("neuve upgrade", {
     args: [...args],
-    options: { version: { type: "string" }, help: { type: "boolean" } },
+    options: {
+      version: { type: "string" },
+      help: { type: "boolean" },
+      json: { type: "boolean" },
+    },
   });
   if (values.help) {
     await Bun.write(Bun.stdout, `${UPGRADE_HELP}\n`);
@@ -91,7 +95,7 @@ export const runUpgradeCli = async (
     values.version !== "latest" &&
     !validTag(values.version)
   )
-    throw new Error(
+    throw usageFailure(
       "--version must be latest or a release tag such as v0.1.0.",
     );
   const prefix = resolve(dirname(await realpath(process.execPath)), "..");
@@ -137,8 +141,10 @@ export const runUpgradeCli = async (
   ).replace(/\/$/, "");
   const version = values.version ?? process.env.NEUVE_VERSION ?? "latest";
   if (version !== "latest" && !validTag(version))
-    throw new Error(
-      "--version must be latest or a release tag such as v0.1.0.",
+    throw new CliFailure(
+      "refused",
+      "invalid_neuve_version",
+      "NEUVE_VERSION must be latest or a release tag such as v0.1.0.",
     );
   const location =
     version === "latest" ? "latest/download" : `download/${version}`;
@@ -168,14 +174,40 @@ export const runUpgradeCli = async (
         },
         stdin: "inherit",
         stdout: "inherit",
-        stderr: "inherit",
+        stderr: values.json ? "pipe" : "inherit",
       },
     );
-    const stop = () => child.kill("SIGTERM");
+    let interrupted = false;
+    const stop = () => {
+      interrupted = true;
+      child.kill("SIGTERM");
+    };
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     try {
-      return await child.exited;
+      let stderr = "";
+      if (child.stderr) {
+        const decoder = new TextDecoder();
+        for await (const chunk of child.stderr)
+          stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(
+            -4096,
+          );
+        stderr += decoder.decode();
+      }
+      const code = await child.exited;
+      if (interrupted || child.signalCode !== null)
+        throw new CliFailure(
+          "interrupted",
+          "interrupted",
+          "Upgrade interrupted.",
+        );
+      if (code === 0) return 0;
+      const details = stderr.trimEnd().split(/\r?\n/).slice(-5).join("\n");
+      throw new CliFailure(
+        "failed",
+        "upgrade_failed",
+        `Installer exited with code ${code}.${details ? `\n${details}` : ""}`,
+      );
     } finally {
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);

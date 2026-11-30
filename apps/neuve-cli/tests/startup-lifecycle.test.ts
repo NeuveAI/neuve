@@ -470,7 +470,7 @@ test("public review reports startup refusal and can be rerun after acceptance", 
     const result = await s
       .spawn([review, s.repo, s.range, "--public-cli"], { STARTUP_STEP: "" })
       .result();
-    expect(result.code).toBe(2);
+    expect(result.code).toBe(1);
     expect(result.stderr).toBe(
       "neuve: The background worker didn't finish starting.\nRun the command again.\n",
     );
@@ -496,7 +496,7 @@ test("public review reports startup refusal and can be rerun after acceptance", 
         },
       )
       .result();
-    expect(retry.code).toBe(2);
+    expect(retry.code).toBe(1);
     expect(retry.stderr).toBe("neuve: subscription reached\n");
     expect(subscribed).toBe(true);
     await Worker.stopWorker(s.path, AbortSignal.timeout(5000));

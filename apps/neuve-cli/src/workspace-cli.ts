@@ -1,3 +1,4 @@
+import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { readFile, realpath, writeFile } from "node:fs/promises";
@@ -94,7 +95,7 @@ const portOf = (
 ): number => {
   if (value === undefined) return 0;
   if (!/^\d+$/.test(value) || Number(value) > 65_535)
-    throw new Error(`${name} takes an integer from 0 to 65535.`);
+    throw usageFailure(`${name} takes an integer from 0 to 65535.`);
   return Number(value);
 };
 
@@ -123,11 +124,11 @@ async function workspace(args: readonly string[]): Promise<number> {
     const argument = remaining[index];
     if (argument !== "--source" && !argument?.startsWith("--source=")) continue;
     if (requestedSource !== undefined)
-      throw new Error("Duplicate option --source");
+      throw usageFailure("Duplicate option --source");
     requestedSource =
       argument === "--source" ? remaining[index + 1] : argument.slice(9);
     if (!requestedSource || requestedSource.startsWith("--"))
-      throw new Error("Missing value for --source");
+      throw usageFailure("Missing value for --source");
     remaining.splice(index, argument === "--source" ? 2 : 1);
     index--;
   }
@@ -141,7 +142,9 @@ async function workspace(args: readonly string[]): Promise<number> {
   const compiledDefault =
     Bun.main.startsWith("/$bunfs/") && requestedSource === undefined;
   if (compiledDefault && values.profile === "local")
-    throw new Error(
+    throw new CliFailure(
+      "refused",
+      "workspace_source_required",
       "With --profile local, the installed CLI needs --source <checkout>. Or run bun workspace from your Neuve checkout.",
     );
   let source: string | undefined;
@@ -222,8 +225,16 @@ async function workspace(args: readonly string[]): Promise<number> {
     !user ||
     !/^[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(user) ||
     user.startsWith("agent@")
-  )
-    throw new Error("--user must name the human workspace owner");
+  ) {
+    const message = "--user must name the human workspace owner";
+    throw values.user === undefined
+      ? new CliFailure(
+          "refused",
+          "workspace_owner_unknown",
+          `${message}. Pass --user <login>.`,
+        )
+      : usageFailure(message);
+  }
   const executable = Bun.main.startsWith("/$bunfs/")
     ? Bun.which("bun")
     : process.execPath;

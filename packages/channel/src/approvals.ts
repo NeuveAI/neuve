@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
 import type { SystemMessage } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { ApprovalRequestsDefinition, type ApprovalRequest, type ApprovalRequestsState, type Event, type Request } from "./protocol";
+import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type Event, type Request } from "./protocol";
 import type { PersonWaits } from "./questions";
 import { isAgent } from "./room";
 
@@ -30,7 +30,7 @@ const AttendanceDoc = defineDoc<{ attended: boolean }>({
 });
 
 export function requirePerson(author: string) {
-	if (isAgent(author)) throw new Error("Only a person can answer this request.");
+	if (isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can answer this request.");
 }
 
 function closedReason(state: Extract<ApprovalRequest["state"], { kind: "closed" }>): string {

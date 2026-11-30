@@ -216,7 +216,7 @@ test("an installed desk serves any set-up repository without Bun, one desk per r
       const refused = await run([cli, ...args]);
       expect({ code: refused.code, stderr: refused.stderr }).toEqual({
         code: 1,
-        stderr: `Neuve isn't set up in ${repository}.\nRun neuve setup there first.\n`,
+        stderr: `neuve: Neuve isn't set up in ${repository}.\n\nTo set up the repository:\n  neuve setup --repo ${quote(repository)}\n`,
       });
       expect(
         await lstat(join(repository, ".git/neuve")).catch(() => undefined),
@@ -231,7 +231,7 @@ test("an installed desk serves any set-up repository without Bun, one desk per r
       "--repo",
       home,
     ]);
-    expect(outside.code).toBe(2);
+    expect(outside.code).toBe(1);
     expect(outside.stderr).toContain(
       "--repo must name a folder inside a Git repository",
     );

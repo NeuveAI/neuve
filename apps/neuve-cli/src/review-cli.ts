@@ -1,3 +1,9 @@
+import {
+  closest,
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { captureOutlineSource } from "../../../packages/harness/src/graph-outline.ts";
 import { safeRead } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
@@ -29,7 +35,6 @@ import {
   mkdirSync,
 } from "node:fs";
 import { resolve, sep } from "node:path";
-import { parseArgs } from "node:util";
 import { Cause, Effect, Layer, Logger, ManagedRuntime, Option } from "effect";
 import { z } from "zod";
 import { ReceiptLists, Ulid } from "@neuve/records-schema";
@@ -72,6 +77,7 @@ import {
 import {
   exportCapturedDump,
   readCapturedDump,
+  type Redaction,
 } from "@neuve/harness/session-dump";
 import { AccountDirectory, RuntimeRegistry } from "@neuve/runtime";
 import { harnessRuntimes, workerRuntimeOptions } from "@neuve/harness/runtimes";
@@ -80,8 +86,8 @@ import { thisBuild } from "./cli-command.ts";
 import { startCaptureWorker } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
-import { requireRepositorySetup } from "./setup-status.ts";
-import { gitAvailability, gitRefusal } from "./git-available.ts";
+import { requireRepositorySetup, requireReviewGit } from "./setup-status.ts";
+import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
   neuve review <base>..<head> [--branch <name>] [--route <name>] [--hybrid-search] [--detach] [--repo <path>]
@@ -437,14 +443,16 @@ const scanDeadLetter = async (
   },
 ) => {
   if (action !== "list" && action !== "send-back")
-    throw new Error(
+    throw usageFailure(
       "review dead-letter is list or send-back --job <number>|--all",
     );
   if (
     action === "send-back" &&
     (options.all === true) === (options.job !== undefined)
   )
-    throw new Error("send-back needs exactly one of --job <number> or --all");
+    throw usageFailure(
+      "send-back needs exactly one of --job <number> or --all",
+    );
   return execute(
     withStore(
       repository,
@@ -531,7 +539,7 @@ const auditCaptures = async (
       options.all === true,
     ].filter(Boolean).length !== 1
   )
-    throw new Error(
+    throw usageFailure(
       "review audit needs exactly one of --capture <raw-capture>, --run <run-id>, or --all",
     );
   return execute(
@@ -638,6 +646,20 @@ const auditCaptures = async (
   );
 };
 
+const exportArguments = (options: {
+  readonly root?: string | undefined;
+  readonly redaction?: string | undefined;
+}): { root: string; redaction: Redaction } => {
+  if (options.root === undefined)
+    throw usageFailure(
+      "review export-dump needs --root <dir>: the dataset's folder",
+    );
+  const redaction = options.redaction ?? "restricted";
+  if (redaction !== "restricted" && redaction !== "portable")
+    throw usageFailure("--redaction is restricted or portable");
+  return { root: options.root, redaction };
+};
+
 const exportStoredCapture = async (
   repository: string,
   options: {
@@ -651,7 +673,7 @@ const exportStoredCapture = async (
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .parse(options.capture);
-  const requestedRoot = z.string().parse(options.root);
+  const { root: requestedRoot, redaction } = exportArguments(options);
   if (!existsSync(requestedRoot) || !statSync(requestedRoot).isDirectory())
     throw new PublicReviewError("--root must be an existing folder");
   const root = realpathSync(requestedRoot);
@@ -662,9 +684,6 @@ const exportStoredCapture = async (
   const store = realpathSync(location.directory);
   if (root === store || root.startsWith(`${store}${sep}`))
     throw new Error("a dataset is filed outside the Records store");
-  const redaction = z
-    .enum(["restricted", "portable"])
-    .parse(options.redaction ?? "restricted");
   const filed = await execute(
     withStore(
       repository,
@@ -691,21 +710,14 @@ const exportDump = async (
     readonly run: string | undefined;
     readonly root: string | undefined;
     readonly redaction: string | undefined;
+    readonly json: boolean;
   },
 ) => {
   const runId = Ulid.safeParse(options.run);
   if (!runId.success)
-    throw new PublicReviewError(
-      "review export-dump needs --run <run-id>, a run ID",
-    );
-  if (options.root === undefined)
-    throw new PublicReviewError(
-      "review export-dump needs --root <dir>: the dataset's folder",
-    );
-  const redaction = options.redaction ?? "restricted";
-  if (redaction !== "restricted" && redaction !== "portable")
-    throw new PublicReviewError("--redaction is restricted or portable");
-  const requestedRoot = resolve(options.root);
+    throw usageFailure("review export-dump needs --run <run-id>, a run ID");
+  const { root: givenRoot, redaction } = exportArguments(options);
+  const requestedRoot = resolve(givenRoot);
   if (!existsSync(requestedRoot) || !statSync(requestedRoot).isDirectory())
     throw new PublicReviewError("--root must be an existing folder");
   const root = realpathSync(requestedRoot);
@@ -721,22 +733,23 @@ const exportDump = async (
     RunLog.readRunLog(RunLog.runLogPath(location, runId.data)),
     RunLog.runLogPath(location, runId.data),
   );
+  const pending = async (message: string) => {
+    if (options.json)
+      await write(JSON.stringify({ status: "pending", message }));
+    else writeSync(2, `neuve: ${message}\n`);
+    return 3;
+  };
   if ("refused" in found) {
-    writeSync(
-      2,
-      `neuve: The run selected by --run has no snapshot to file: ${found.refused}\n`,
-    );
-    if (found.pending) return 3;
+    const message = `The run selected by --run has no snapshot to file: ${found.refused}`;
+    if (found.pending) return pending(message);
+    if (!options.json) writeSync(2, `neuve: ${message}\n`);
     throw new Error(found.refused);
   }
   const { capture } = found.snapshot;
   const status = await execute(
     withStore(repository, "read", CaptureRecords.scanStatus(capture)),
   );
-  if (status.status === "pending") {
-    writeSync(2, "neuve: capture scan is pending\n");
-    return 3;
-  }
+  if (status.status === "pending") return pending("capture scan is pending");
   if (status.status !== "clean")
     throw new Error(
       status.status === "refused" ||
@@ -1099,7 +1112,6 @@ const runRequest = async (
 ) => {
   // Setup first: nothing is created until `neuve setup` has run in the repository.
   const root = await requireRepositorySetup(repository);
-  if (root === undefined) return 1;
   const admitted = await requestRangeReview(repository, rangeText, values);
   const { request } = admitted;
   const deskLink = async () =>
@@ -1426,7 +1438,7 @@ const show = async (
 ) => {
   const parsedRun = Ulid.safeParse(runFlag);
   if (runFlag !== undefined && !parsedRun.success)
-    throw new Error(
+    throw usageFailure(
       argumentRefusal("--run", "a run ID as neuve review printed it"),
     );
   const location = await execute(resolveStoreLocation(repository));
@@ -1704,10 +1716,10 @@ const recomposeRun = async (
   },
 ) => {
   if (options.run === undefined)
-    throw new Error("neuve review recompose needs --run <run-id>");
+    throw usageFailure("neuve review recompose needs --run <run-id>");
   const steps = (options.allowModel ?? "").split(",").filter(Boolean);
   if (steps.some((step) => !Object.hasOwn(Recompose.RECOMPOSE_STEPS, step)))
-    throw new Error(
+    throw usageFailure(
       argumentRefusal(
         "--allow-model",
         Object.keys(Recompose.RECOMPOSE_STEPS).join(" and "),
@@ -1715,7 +1727,7 @@ const recomposeRun = async (
     );
   // Always a named scratch copy: a recompose never falls back to the repository's own store.
   if (options.store === undefined)
-    throw new Error(
+    throw usageFailure(
       "neuve review recompose needs --store <dir>: the folder that holds a scratch copy's neuve/",
     );
   const at = storeLocationIn(resolve(options.store));
@@ -1839,25 +1851,19 @@ export const runReviewCli = async (
     await write(REVIEW_HELP);
     return 0;
   }
-  // Every review subcommand reads Git; on a Mac without the command-line tools git only opens
-  // Apple's installer, so none runs it then.
-  const available = gitAvailability();
-  if (!available.usable) {
-    await Bun.write(Bun.stderr, gitRefusal(available));
-    return 1;
-  }
-  const { values, positionals } = parseArgs({
-    args:
-      first === "show" ||
-      first === "stats" ||
-      first === "recompose" ||
-      first === "export-dump" ||
-      first === "capture-ceiling" ||
-      first === "capture-status" ||
-      first === "dead-letter" ||
-      first === "audit"
-        ? [...rest]
-        : [...args],
+  const subcommands = [
+    "show",
+    "stats",
+    "recompose",
+    "export-dump",
+    "capture-ceiling",
+    "capture-status",
+    "dead-letter",
+    "audit",
+  ];
+  const subcommand = first !== undefined && subcommands.includes(first);
+  const { values, positionals } = parseCliArgs("neuve review", {
+    args: subcommand ? [...rest] : [...args],
     allowPositionals: true,
     strict: true,
     options: {
@@ -1883,6 +1889,16 @@ export const runReviewCli = async (
     },
   });
   const repository = resolve(values.repo ?? process.cwd());
+  if (!subcommand) {
+    const range = positionals[0];
+    const known = [...subcommands, REVIEW_DESK_COMMAND];
+    if (range !== undefined && !range.includes("..") && closest(range, known))
+      throw unknownCommandRefusal(range, "neuve review", known);
+    if (!hasRangeSyntax(range) || positionals.length !== 1)
+      throw usageFailure("neuve review needs a range: <base>..<head>");
+    return runRequest(repository, range, values);
+  }
+  requireReviewGit();
   if (first === "show")
     return show(repository, positionals[0], values.run, values.json === true);
   if (first === "stats")
@@ -1940,7 +1956,7 @@ export const runReviewCli = async (
           "repaired" in result &&
           result.repaired === false),
     )
-      ? 2
+      ? 1
       : 0;
   }
   if (first === "export-dump" && values.capture !== undefined)
@@ -1950,16 +1966,12 @@ export const runReviewCli = async (
       run: values.run,
       root: values.root,
       redaction: values.redaction,
-    });
-  if (first === "recompose")
-    return recomposeRun(repository, {
-      run: values.run,
-      store: values.store,
-      allowModel: values["allow-model"],
       json: values.json === true,
     });
-  const range = positionals[0];
-  if (range === undefined)
-    throw new Error("neuve review needs a range: <base>..<head>");
-  return runRequest(repository, range, values);
+  return recomposeRun(repository, {
+    run: values.run,
+    store: values.store,
+    allowModel: values["allow-model"],
+    json: values.json === true,
+  });
 };

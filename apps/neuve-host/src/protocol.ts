@@ -2,6 +2,7 @@ import type { AccountStatus } from "@neuve/runtime/status";
 /** The host gateway's wire contract: JSON messages over one WebSocket per client. */
 import type {
 	ChannelInfo,
+	ErrorFrame,
 	Event,
 	GithubFilter,
 	GithubKind,
@@ -496,7 +497,7 @@ export type HostFrame =
 	| { githubPull: GithubPullFrame }
 	| { accounts: AccountStatus[] }
 	| { id: number; ok: true; value: unknown }
-	| { id: number; ok: false; error: string }
+	| ErrorFrame
 	| { id: number; event: Event }
 	/** What a pending request waits on, such as keychain access; null once it no longer waits. */
 	| { id: number; waiting: string | null }

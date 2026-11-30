@@ -63,6 +63,18 @@ Run graph-native checks from `apps/neuve-graph` with its Go or mise tasks. The i
 
 `neuve query` sends a natural-language question unchanged through `packages/graph-client` to Neuve Graph for retrieval, with an optional relationship plan. The [command boundary](../apps/neuve-cli/src/boundary.ts) defines its options.
 
+## CLI failure output
+
+`neuve` and `ace` exit with `0` on success, `1` on a refusal or failure, `2` on misuse, and `130` when interrupted. The JSON `class` is `usage`, `refused`, `failed`, or `interrupted`. A refusal means the command declined because of a condition the caller can change. A failure means the command tried and could not finish.
+
+Misuse is invalid regardless of machine state, such as bad syntax, an unknown command or option, or a missing or malformed argument. Conditions that depend on machine state, such as a folder outside Git, an unresolved ref, or an unavailable engine, exit `1`.
+
+Failures go to stderr. The human format prints the message, then says when to run each recovery command. With `--json` before any `--`, stderr gets one JSON line with `status: "error"`, `class`, a stable snake_case `reason`, `message`, and optional `next`. Each recovery has a shell-ready `command`, its full `argv`, and a short `when`. The list holds up to two recoveries. Commands that print their own results keep their output. The individual command defines whether it accepts `--json`. Use `bun --silent ace` to omit Bun's script banner when running the checkout's Ace command. Use the [shared failure module](../packages/runtime/src/failure.ts) to report a CLI failure.
+
+`neuve run` reports its own failures in this JSON format with `--json` before `--` and passes through the child’s exit code unchanged.
+
+An escaped error from a direct `neuve hook` invocation exits `1`. The installed agent hook wrapper discards output and exits `0`. `neuve relations prepare` exits `1` when Graph is unavailable. Exit `3` answers "no worker is running" for `neuve worker status` or "the capture is still pending" for `neuve review export-dump`, and both commands keep this code from before the `0`/`1`/`2`/`130` rule because scripts and the shipped `neuve` skill already read it. Exit `75` (`EX_TEMPFAIL`) from `neuve auth lease` indicates a temporary failure, with a document carrying `class: "failed"` and `reason: "lease_temporary_failure"` under `--json`. This is the only documented exception to the rule that a failure's class determines its exit code. `neuve auth lease` keeps exit `75` because the harness's OpenAI sign-in retries token commands that return it and the hosted refresher contract relies on it.
+
 ## Run tests
 
 Run the tests of the areas your change touches; pull-request CI runs the full suites.

@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { CliFailure } from "@neuve/runtime/failure";
 
 /**
  * Whether `git` can run here without side effects. On macOS without the Xcode command-line tools,
@@ -71,3 +72,6 @@ export const gitRefusal = (availability: GitAvailability) =>
   availability.usable
     ? ""
     : `Neuve needs Git, and ${availability.detail.replace(/^Git /, "it ")}.\nTo fix it: ${availability.fix}\n`;
+
+export const gitUnavailable = (message: string) =>
+  new CliFailure("refused", "git_unavailable", message);

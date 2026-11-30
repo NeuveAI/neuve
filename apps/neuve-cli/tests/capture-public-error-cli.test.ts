@@ -48,7 +48,7 @@ test("the capture CLI top-level catch suppresses private defects and preserves p
         new Response(child.stderr).text(),
         child.exited,
       ]);
-      expect(code).toBe(2);
+      expect(code).toBe(1);
       expect(out).toBe("");
       expect(err).toBe(`neuve: ${publicText}\n`);
     }
@@ -99,7 +99,7 @@ test("audit --capture suppresses a defect in the initial alias lookup", async ()
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect(code).toBe(2);
+    expect(code).toBe(1);
     expect(out).toBe("");
     expect(err).toBe(
       "neuve: capture close failed (private details suppressed)\n",

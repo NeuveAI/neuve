@@ -1,7 +1,14 @@
 import { constants } from "node:os";
+import { CliFailure, parseCliArgs, usageFailure } from "@neuve/runtime/failure";
+import {
+  BudgetRefused,
+  BudgetUnavailable,
+  BudgetWaitTimedOut,
+} from "../../../packages/harness/src/budget/local.ts";
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import {
   acquirePool,
+  LanePoolAlreadyHeld,
   poolsHeld,
 } from "../../../packages/harness/src/budget/pool.ts";
 import {
@@ -9,18 +16,40 @@ import {
   type Grant,
 } from "../../../packages/harness/src/budget/scheduler.ts";
 
-const HELP = "Usage: neuve run --pool <lane|agent> -- <command> [args...]";
+const HELP =
+  "Usage: neuve run --pool <lane|agent> [--json] -- <command> [args...]";
 const RELAYED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 export async function runPoolCli(args: readonly string[]): Promise<number> {
-  if (args.length === 1 && args[0] === "--help") {
+  const separator = args.indexOf("--");
+  const { values } = parseCliArgs("neuve run", {
+    args: args.slice(0, separator === -1 ? args.length : separator),
+    options: {
+      pool: { type: "string" },
+      json: { type: "boolean" },
+      help: { type: "boolean" },
+    },
+  });
+  if (values.help) {
     await Bun.write(Bun.stdout, `${HELP}\n`);
     return 0;
   }
-  const [flag, name, separator, ...command] = args;
-  const parsed = Pool.safeParse(name);
-  if (flag !== "--pool" || !parsed.success || separator !== "--" || !command[0])
-    throw new Error(HELP);
+  const command = args.slice(separator + 1);
+  if (separator === -1 || !command[0] || values.pool === "")
+    throw usageFailure(HELP);
+  if (values.pool === undefined)
+    throw new CliFailure(
+      "usage",
+      "pool_required",
+      "Choose a pool with --pool <lane|agent>.",
+    );
+  const parsed = Pool.safeParse(values.pool);
+  if (!parsed.success)
+    throw new CliFailure(
+      "usage",
+      "pool_not_found",
+      "That pool does not exist. Choose lane or agent.",
+    );
   const pool = parsed.data;
 
   const cwd = process.cwd();
@@ -58,11 +87,11 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
       cwd,
       held,
       signal: abort.signal,
-      onWaiting: (message) => {
-        console.error(message);
+      onWaiting(message) {
+        if (!values.json) console.error(message);
       },
     });
-    if (interrupted) return 128 + constants.signals[interrupted];
+    abort.signal.throwIfAborted();
     child = Bun.spawn(command, {
       stdio:
         grant?.descriptor === undefined
@@ -78,7 +107,24 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
       128 + (typeof signal === "number" ? signal : constants.signals[signal])
     );
   } catch (error) {
-    if (interrupted) return 128 + constants.signals[interrupted];
+    if (interrupted)
+      throw new CliFailure(
+        "interrupted",
+        "interrupted",
+        `interrupted by ${interrupted}`,
+      );
+    if (error instanceof LanePoolAlreadyHeld)
+      throw new CliFailure("refused", "lane_pool_already_held", error.message);
+    if (error instanceof BudgetRefused)
+      throw new CliFailure("refused", "pool_admission_refused", error.message);
+    if (error instanceof BudgetUnavailable)
+      throw new CliFailure("refused", "engine_unavailable", error.message);
+    if (error instanceof BudgetWaitTimedOut)
+      throw new CliFailure(
+        "refused",
+        "pool_wait_timeout",
+        "Timed out connecting to the runtime engine.",
+      );
     throw error;
   } finally {
     try {

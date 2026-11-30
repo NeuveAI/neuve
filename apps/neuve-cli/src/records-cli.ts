@@ -1,5 +1,10 @@
 import { dirname, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  CliFailure,
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { CommitNotFound } from "../../../packages/harness/src/git.ts";
 import { Cause, Effect, Exit, Option } from "effect";
 import type { FileSystem } from "effect/FileSystem";
@@ -87,7 +92,7 @@ const parse = <T extends z.ZodType>(
 ): z.infer<T> => {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
-    throw new Error(`${label}: ${z.prettifyError(parsed.error)}`);
+    throw usageFailure(`${label}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 };
 
@@ -179,6 +184,27 @@ export const execute = async <A>(
   const exit = await Effect.runPromiseExit(effect);
   if (Exit.isSuccess(exit)) return exit.value;
   const failure = Cause.findErrorOption(exit.cause);
+  if (Option.isSome(failure)) {
+    const error = failure.value;
+    if (error instanceof CliFailure) throw error;
+    if (error instanceof CommitNotFound)
+      throw new CliFailure(
+        "refused",
+        "revision_not_found",
+        describeFailure(error),
+      );
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "_tag" in error &&
+      error._tag === "RepositoryUnavailable"
+    )
+      throw new CliFailure(
+        "refused",
+        "not_a_repository",
+        describeFailure(error),
+      );
+  }
   throw new Error(
     Option.isSome(failure)
       ? describeFailure(failure.value)
@@ -225,28 +251,13 @@ export const repositoryRoot = (repository: string): string => {
     { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
   );
   if (!git.success)
-    throw new Error(
+    throw new CliFailure(
+      "refused",
+      "not_a_repository",
       argumentRefusal("--repo", "a folder inside a Git working tree"),
     );
   return git.stdout.toString().trimEnd();
 };
-
-export const unknownOptionRefusal = (
-  token: string | undefined,
-  command: string,
-) => {
-  const name = token?.split("=", 1)[0];
-  const option =
-    name !== undefined && /^-{1,2}[a-zA-Z][a-zA-Z0-9-]{0,63}$/.test(name)
-      ? ` '${name}'`
-      : "";
-  return `Unknown option${option}. Run ${command} --help for accepted options.`;
-};
-
-export const unknownCommandRefusal = (token: string, command: string) =>
-  token.startsWith("-")
-    ? unknownOptionRefusal(token, command)
-    : `Unknown command. Run ${command} --help for usage.`;
 
 const bytes = (count: number) => {
   if (count < 1024) return `${count} B`;
@@ -461,7 +472,7 @@ export const runRecordsCli = async (
     await write(RECORDS_HELP);
     return 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve records", {
     args: [...rest],
     allowPositionals: subcommand === "get",
     strict: true,
@@ -745,6 +756,16 @@ export const runRecordsCli = async (
       return 0;
     }
     default:
-      throw new Error(unknownCommandRefusal(subcommand, "neuve records"));
+      throw unknownCommandRefusal(subcommand, "neuve records", [
+        "history",
+        "get",
+        "rebuild",
+        "fsck",
+        "stats",
+        "migrate",
+        "ingest",
+        "prune",
+        "feedback",
+      ]);
   }
 };

@@ -119,7 +119,7 @@ import type {
 	Said,
 	Usage,
 } from "./protocol";
-import { buildId, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition } from "./protocol";
+import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition } from "./protocol";
 import { queue, withdrawn } from "./queue";
 import * as room from "./room";
 import { exportSeed, importSeed, type Seed } from "./seed";
@@ -816,7 +816,7 @@ export class Channel {
 			case "plan-approve": {
 				const { id, plan, state } = await this.#admitted(request.chat, async () => {
 					this.#author(request.author);
-					if (room.isAgent(request.author)) throw new Error("Only a person can approve a plan.");
+					if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can approve a plan.");
 					await this.#mayInvoke(request.author);
 					const { id } = await this.#conversation(request.chat);
 					let admission: ReturnType<Builds["approve"]> | undefined;
@@ -845,7 +845,7 @@ export class Channel {
 				return this.#admitted(request.chat, async settled => {
 					const conversation = await this.#writableChat(request.chat);
 					this.#author(request.author);
-					if (room.isAgent(request.author)) throw new Error("Only a person can manage plan comments.");
+					if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can manage plan comments.");
 					await this.#flushPlanDeliveries();
 					if (request.op === "plan-comments-send") {
 						this.#clientRequestId(request.requestId);
@@ -884,12 +884,12 @@ export class Channel {
 			}
 			case "build-merge":
 				this.#author(request.author);
-				if (room.isAgent(request.author)) throw new Error("Only a person can merge a plan.");
+				if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can merge a plan.");
 				await this.#mayInvoke(request.author);
 				return this.#builds.mergePull(request);
 			case "build-stop":
 				this.#author(request.author);
-				if (room.isAgent(request.author)) throw new Error("Only a person can stop the plan's agents.");
+				if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can stop the plan's agents.");
 				await this.#mayInvoke(request.author);
 				return this.#builds.stop(request.build, request.author);
 			case "kill":
@@ -1403,12 +1403,14 @@ export class Channel {
 		return { thread, author, text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
 	}
 
-	#mentionProblems(author: string) {
-		const problems: string[] = [];
-		if (room.isAgent(author)) problems.push("Only a person can mention a plan's agents.");
-		const refusal = this.#invokeRefusal(author, this.#settings.shared);
-		if (refusal) problems.push(refusal);
-		return problems;
+	#mentionRefusal(author: string) {
+		const access = this.#invokeRefusal(author, this.#settings.shared);
+		if (room.isAgent(author))
+			return new ChannelRefusal("person_required", [
+				"Only a person can mention a plan's agents.",
+				...(access === undefined ? [] : [access.message]),
+			].join(" "));
+		return access;
 	}
 
 	#checkMessage(chat: ConversationId, requestId: string, value: string, mention: Mention | undefined) {
@@ -1416,14 +1418,14 @@ export class Channel {
 			const existing = await admitted(tx, chat, requestId, value);
 			if (existing !== undefined) return existing;
 			if (mention) {
-				await this.#builds.checkMention(tx, mention.agents, this.#mentionProblems(mention.author));
+				await this.#builds.checkMention(tx, mention.agents, this.#mentionRefusal(mention.author));
 			}
 		}, context);
 	}
 
 	async #claimMessage(tx: Tx, chat: ConversationId, requestId: string, value: string, mention: Mention | undefined) {
 		const existing = await claim(tx, chat, requestId, value);
-		if (existing === undefined && mention) await this.#builds.recordMention(tx, mention, this.#mentionProblems(mention.author));
+		if (existing === undefined && mention) await this.#builds.recordMention(tx, mention, this.#mentionRefusal(mention.author));
 		return existing;
 	}
 
@@ -1626,8 +1628,8 @@ export class Channel {
 				}
 			};
 		}
-		if (mode !== undefined && room.isAgent(author)) throw new Error("Only a person can set the chat's mode.");
-		if (attended !== undefined && room.isAgent(author)) throw new Error("Only a person can set the chat's attendance.");
+		if (mode !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's mode.");
+		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
 		const input: InputSubmissionDraft = {
 			type: "input",
 			content: room.content(request.author, request.text, request),
@@ -1665,13 +1667,13 @@ export class Channel {
 
 	#invokeRefusal(author: string, shared: boolean) {
 		if (this.#canInvoke(author, shared)) return;
-		return `Agent access is off in this channel, so only its owner, ${this.#options.owner}, can ask its agents.`;
+		return new ChannelRefusal("agent_access_off", `Agent access is off in this channel, so only its owner, ${this.#options.owner}, can ask its agents.`);
 	}
 
 	async #mayInvoke(author: string) {
 		const settings = await this.#harness.snapshot(SettingsDoc, context);
 		const refusal = this.#invokeRefusal(author, settings?.shared !== false);
-		if (refusal) throw new Error(refusal);
+		if (refusal) throw refusal;
 	}
 
 	/** Runs within chat admission, or before scheduling resumes; never changes another lane. */

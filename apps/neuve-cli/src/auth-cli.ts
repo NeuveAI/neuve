@@ -1,4 +1,10 @@
-import { parseArgs } from "node:util";
+import {
+  CliFailure,
+  parseCliArgs,
+  reportFailure,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { Effect, Layer, Logger } from "effect";
@@ -22,11 +28,7 @@ import {
   harnessRuntimes,
   prepareCodexHome,
 } from "@neuve/harness/runtimes";
-import {
-  argumentRefusal,
-  unknownCommandRefusal,
-  write,
-} from "./records-cli.ts";
+import { argumentRefusal, write } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 
 export const AUTH_HELP = `Usage:
@@ -95,7 +97,7 @@ const describe = (status: RouteProvider.OpenAiAuth.AuthStatus) =>
 const expectOpenAi = (provider: string | undefined, required: boolean) => {
   if (provider === undefined && !required) return;
   if (provider !== "openai")
-    throw new Error(
+    throw usageFailure(
       `neuve auth ${provider === undefined ? "needs a provider" : "does not recognize the provider"}. Use openai for sign-in. The Anthropic route uses ANTHROPIC_API_KEY.`,
     );
 };
@@ -639,7 +641,11 @@ const runAccountCommand = async (
         );
         const after = yield* statuses.check(name.data);
         yield* output(accountDescription(after));
-        return code !== 0 ? code : after.signIn.state === "signed-in" ? 0 : 1;
+        return code === 130
+          ? 130
+          : code === 0 && after.signIn.state === "signed-in"
+            ? 0
+            : 1;
       }
       if (
         account.credential.kind !== "neuve-sign-in" ||
@@ -713,7 +719,7 @@ export const runAuthCli = async (
     await write(AUTH_HELP);
     return command === undefined ? 2 : 0;
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve auth", {
     args: [...rest],
     allowPositionals: true,
     options: {
@@ -795,7 +801,7 @@ export const runAuthCli = async (
   }
   if (command === "lease") {
     if (provider === undefined)
-      throw new Error("neuve auth lease needs an account name.");
+      throw usageFailure("neuve auth lease needs an account name.");
     const cloud = provider === "openai";
     // A SIGTERM (the refresher's stop) ends a lease that is waiting, but a refresh already sent has
     // spent its refresh token, so it runs on to write back the replacement before the command exits.
@@ -805,14 +811,19 @@ export const runAuthCli = async (
     process.on("SIGINT", onStop);
     try {
       if (process.stdout.isTTY === true)
-        throw new Error("Refusing to print an access token to a terminal.");
+        throw new CliFailure(
+          "refused",
+          "terminal_output_refused",
+          "Refusing to print an access token to a terminal.",
+        );
       let authOptions: RouteProvider.OpenAiAuth.AuthOptions = {
         tokenCommand: null,
       };
       if (!cloud) {
         const { AccountName, AccountStore } = await import("@neuve/runtime");
         const name = AccountName.safeParse(provider);
-        if (!name.success) throw new Error("Use neuve auth lease <account>.");
+        if (!name.success)
+          throw usageFailure("Use neuve auth lease <account>.");
         const account = await Effect.runPromise(
           Effect.scoped(
             Effect.flatMap(
@@ -826,7 +837,9 @@ export const runAuthCli = async (
                   if (account !== undefined) return account;
                   const accounts = yield* store.list;
                   return yield* Effect.fail(
-                    new Error(
+                    new CliFailure(
+                      "refused",
+                      "account_not_found",
                       unknownAccount(
                         accounts.filter(
                           ({ credential }) =>
@@ -840,7 +853,9 @@ export const runAuthCli = async (
           ).pipe(Effect.provide(personLogs)),
         );
         if (account.credential.kind !== "neuve-sign-in")
-          throw new Error(
+          throw new CliFailure(
+            "refused",
+            "account_sign_in_required",
             "Use an account that signs in to ChatGPT through Neuve.",
           );
         authOptions = RouteProvider.OpenAiAuth.authOptionsFor(
@@ -851,13 +866,12 @@ export const runAuthCli = async (
         ...authOptions,
         signal: stop.signal,
       });
-      if (stop.signal.aborted) {
-        await Bun.write(
-          Bun.stderr,
-          "neuve auth lease: stopped; the sign-in on file is current and nothing was printed\n",
+      if (stop.signal.aborted)
+        throw new CliFailure(
+          "interrupted",
+          "interrupted",
+          "stopped; the sign-in on file is current and nothing was printed",
         );
-        return 143;
-      }
       if (!cloud) {
         await Bun.write(Bun.stdout, lease.token);
         return 0;
@@ -872,19 +886,46 @@ export const runAuthCli = async (
       );
       return 0;
     } catch (error) {
-      const authError =
-        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError;
-      if (cloud && !authError) throw error;
+      if (error instanceof CliFailure) {
+        if (error.kind !== "refused") throw error;
+        return reportFailure(error, args, "neuve auth lease: ");
+      }
       const message =
         error instanceof Error
           ? error.message
           : "Could not read the account's sign-in.";
-      await Bun.write(Bun.stderr, `neuve auth lease: ${message}\n`);
-      return stop.signal.aborted
-        ? 143
-        : cloud && authError && error.transient
-          ? RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE
-          : 1;
+      if (stop.signal.aborted)
+        throw new CliFailure("interrupted", "interrupted", message);
+      const authError =
+        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError
+          ? error
+          : undefined;
+      if (cloud && !authError) throw error;
+      if (cloud && authError?.transient) {
+        reportFailure(
+          new CliFailure("failed", "lease_temporary_failure", message),
+          args,
+          "neuve auth lease: ",
+        );
+        return RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE;
+      }
+      const refused =
+        authError?.code === "signed-out" ||
+        authError?.code === "access-expired" ||
+        authError?.code === "plan-usage-not-granted" ||
+        authError?.code === "file-mode" ||
+        authError?.code === "configuration";
+      return reportFailure(
+        new CliFailure(
+          refused ? "refused" : "failed",
+          authError === undefined
+            ? "lease_failed"
+            : `openai_${authError.code.replaceAll("-", "_")}`,
+          message,
+        ),
+        args,
+        "neuve auth lease: ",
+      );
     } finally {
       process.off("SIGTERM", onStop);
       process.off("SIGINT", onStop);
@@ -902,5 +943,14 @@ export const runAuthCli = async (
     );
     return 0;
   }
-  throw new Error(unknownCommandRefusal(command, "neuve auth"));
+  throw unknownCommandRefusal(command, "neuve auth", [
+    "list",
+    "status",
+    "add",
+    "login",
+    "logout",
+    "remove",
+    "lease",
+    "program",
+  ]);
 };

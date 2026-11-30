@@ -13,7 +13,7 @@ import type { GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
-import { AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
+import { AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
 import { content, draft, text as messageText } from "./room";
 
@@ -586,7 +586,8 @@ export class Builds {
 			&& submission.requestId === this.agent(submission.conversationId)?.requestId;
 	}
 
-	async checkMention(tx: Tx, agents: ConversationId[], problems: string[]): Promise<StoredBuild[]> {
+	async checkMention(tx: Tx, agents: ConversationId[], refusal?: ChannelRefusal): Promise<StoredBuild[]> {
+		const problems = refusal ? [refusal.message] : [];
 		const { records } = await tx.doc(BuildsDoc);
 		const builds = new Map<string, StoredBuild>();
 		let foreign = false;
@@ -609,12 +610,13 @@ export class Builds {
 			else if (kind === "stopped" && this.options.shared())
 				problems.push(`${name}: The plan's agents are stopped, and a mention can't restart them while other people may ask them.`);
 		}
+		if (refusal) throw new ChannelRefusal(refusal.reason, problems.join(" "));
 		if (problems.length) throw new Error(problems.join(" "));
 		return [...builds.values()];
 	}
 
-	async recordMention(tx: Tx, mention: Mention, problems: string[]) {
-		const builds = await this.checkMention(tx, mention.agents, problems);
+	async recordMention(tx: Tx, mention: Mention, refusal?: ChannelRefusal) {
+		const builds = await this.checkMention(tx, mention.agents, refusal);
 		const stopping = builds.filter(record => record.stopping).map(({ build }) => build.id);
 		if (stopping.length) throw new MentionStopping(stopping);
 		const document = await tx.doc(BuildsDoc);

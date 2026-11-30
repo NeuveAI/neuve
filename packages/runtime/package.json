@@ -17,6 +17,10 @@
       "types": "./.types/src/approval.d.ts",
       "default": "./src/approval.ts"
     },
+    "./failure": {
+      "types": "./.types/src/failure.d.ts",
+      "default": "./src/failure.ts"
+    },
     "./status": {
       "types": "./.types/src/status.d.ts",
       "default": "./src/status.ts"

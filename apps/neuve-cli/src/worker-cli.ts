@@ -13,10 +13,15 @@ import {
   capturePruneHandler,
 } from "@neuve/harness/session-dump";
 import { closeSync, openSync, writeSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { stopRunningCommands } from "@neuve/graph-client";
 
 import { dirname, join, resolve } from "node:path";
-import { parseArgs } from "node:util";
+import {
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import {
   Cause,
   Duration,
@@ -70,15 +75,15 @@ import * as HarnessRuntimes from "@neuve/harness/runtimes";
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews";
 import {
   argumentRefusal,
-  describeFailure,
   execute,
-  unknownCommandRefusal,
+  repositoryRoot,
   withStore,
   write,
 } from "./records-cli.ts";
 import { thisBuild } from "./cli-command.ts";
 import { prepareWorkerStore, warnIfPaused } from "./installed-copy.ts";
 import { CLI_VERSION } from "./cli-version.ts";
+import { setupRequired } from "./setup-status.ts";
 
 export const WORKER_HELP = `Usage:
   neuve worker run [--repo <path> | --store <Records dir>] [--idle-seconds <n>]
@@ -125,7 +130,7 @@ const JobId = z.coerce.number().int().min(1);
 const jobId = (value: string | undefined) => {
   const parsed = JobId.safeParse(value);
   if (!parsed.success)
-    throw new Error(argumentRefusal("Job ID", "a positive integer"));
+    throw usageFailure(argumentRefusal("Job ID", "a positive integer"));
   return parsed.data;
 };
 
@@ -340,7 +345,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
   const subcommand =
     first === undefined || first.startsWith("--") ? "list" : first;
   const rest = subcommand === "list" && first !== "list" ? args : others;
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs("neuve jobs", {
     args: [...rest],
     allowPositionals: subcommand !== "list",
     strict: true,
@@ -408,7 +413,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       } = recordsMissing ? {} : queue;
       const engine = await localBudget().jobs();
       const poolJobs = engine === "outdated" ? [] : engine;
-      if (engine === "outdated")
+      if (engine === "outdated" && (!json || !recordsMissing))
         await Bun.write(
           Bun.stderr,
           "neuve: The running engine is older and can't list its jobs.\n",
@@ -433,7 +438,9 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           lines.unshift(formatJobs(jobs, notes, retired));
         await write(lines.join("\n") || "No jobs.");
       }
-      return recordsMissing ? refuse({ refused: describeFailure(queue) }) : 0;
+      if (recordsMissing)
+        throw setupRequired(await realpath(repositoryRoot(repository)));
+      return 0;
     }
     case "inspect": {
       const seq = jobId(positionals[0]);
@@ -655,7 +662,12 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       return 0;
     }
     default:
-      throw new Error(unknownCommandRefusal(subcommand, "neuve jobs"));
+      throw unknownCommandRefusal(subcommand, "neuve jobs", [
+        "list",
+        "inspect",
+        "drop",
+        "enqueue",
+      ]);
   }
 };
 
@@ -827,7 +839,7 @@ const runWorkerMain = <A, E>(
             );
           } finally {
             // Bun's event loop spins with this process still alive if a failed write skips the exit.
-            process.exit(2);
+            process.exit(1);
           }
         });
       },
@@ -1004,7 +1016,7 @@ export const runWorkerCli = async (
     await write(WORKER_HELP);
     return 0;
   }
-  const { values } = parseArgs({
+  const { values } = parseCliArgs("neuve worker", {
     args: [...rest],
     strict: true,
     options: {
@@ -1401,6 +1413,15 @@ export const runWorkerCli = async (
       return 0;
     }
     default:
-      throw new Error(unknownCommandRefusal(subcommand, "neuve worker"));
+      throw unknownCommandRefusal(subcommand, "neuve worker", [
+        "run",
+        "start",
+        "status",
+        "stop",
+        "sweep",
+        "recover",
+        "install-agent",
+        "uninstall-agent",
+      ]);
   }
 };

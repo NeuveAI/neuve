@@ -1,3 +1,4 @@
+import { frameError } from "@ace/channel/frame";
 import type { AccountStatus } from "@neuve/runtime/status";
 import {parseHostFrame} from "./host-frame";
 import type { HostRequest } from "./extension-protocol";
@@ -190,7 +191,7 @@ export class GatewayClient {
 		this.#pending.delete(frame.id);
 		if (frame.ok) return pending.resolve(frame.value);
 		if (pending.accepted) return pending.watch?.closed?.(frame.error);
-		pending.reject(new Error(frame.error));
+		pending.reject(frameError(frame));
 	}
 
 	#check() {

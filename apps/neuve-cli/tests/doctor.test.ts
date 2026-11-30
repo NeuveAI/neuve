@@ -448,6 +448,7 @@ test("with no usable Git, doctor, review and setup say so and leave the reposito
     ["review", "HEAD~1..HEAD", "--detach", "--repo", repository],
     ["review", "show", "--repo", repository],
     ["setup", "--repo", repository],
+    ["setup", "--repo", repository, "--json"],
   ]) {
     const child = Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
       env: {
@@ -465,10 +466,13 @@ test("with no usable Git, doctor, review and setup say so and leave the reposito
       new Response(child.stderr).text(),
       child.exited,
     ]);
+    const message = `Neuve needs Git, and it isn't on PATH.\nTo fix it: ${process.platform === "darwin" ? "xcode-select --install" : "Install Git with your system's package manager"}`;
     expect({ args, exit, stderr }).toEqual({
       args,
       exit: 1,
-      stderr: `Neuve needs Git, and it isn't on PATH.\nTo fix it: ${process.platform === "darwin" ? "xcode-select --install" : "Install Git with your system's package manager"}\n`,
+      stderr: args.includes("--json")
+        ? `${JSON.stringify({ status: "error", class: "refused", reason: "git_unavailable", message })}\n`
+        : `${args[0] === "review" ? "neuve: " : ""}${message}\n`,
     });
   }
   expect(

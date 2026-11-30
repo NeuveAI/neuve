@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Settings } from "@neuve/harness";
 import { findProgram, type AccountStatus } from "@neuve/runtime";
+import { usageFailure } from "@neuve/runtime/failure";
 import { CODEX_PROGRAM } from "@neuve/harness/runtimes";
 import type { AgentHarness } from "./capture/agent-hooks.ts";
 import { shown, type Screen } from "./terminal.ts";
@@ -152,7 +153,7 @@ export const agentsFlag = (
     names.length === 0 ||
     names.some((name) => !(AGENT_IDS as ReadonlyArray<string>).includes(name))
   )
-    throw new Error(`--agents takes ${expected}.`);
+    throw usageFailure(`--agents takes ${expected}.`);
   return names as AgentHarness[];
 };
 

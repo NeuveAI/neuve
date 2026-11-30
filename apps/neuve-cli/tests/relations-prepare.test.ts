@@ -407,8 +407,8 @@ test("a run started while another caller reads the head joins that read: one eng
   expect(s.engine.spawns()).toEqual([s.head, s.mergeBase]);
 }, 120_000);
 
-// Why: the exit codes are the command's contract for scripts.
-test("exit 0 when both sides are stored, 1 when a side failed, 2 for a usage error", async () => {
+// Why: scripts use the exit code to know whether the sides were stored.
+test("exit 0 when both sides are stored and 1 when a side failed", async () => {
   await hostedBudget();
   const s = setup();
   const engine = { NEUVE_GRAPH_OUTLINE_EXECUTABLE: s.engine.source.executable };
@@ -427,6 +427,24 @@ test("exit 0 when both sides are stored, 1 when a side failed, 2 for a usage err
   expect(failedLines[1]).toMatch(
     new RegExp(`^base  ${s.mergeBase}  failed \\S+  \\d+\\.\\d s  -$`),
   );
+  const failedJson = await run([range, "--json", "--repo", s.repository]);
+  expect({
+    code: failedJson.code,
+    stdout: JSON.parse(failedJson.stdout),
+    stderr: JSON.parse(failedJson.stderr),
+  }).toMatchObject({
+    code: 1,
+    stdout: {
+      head: { commit: s.head, outcome: "failed", tag: expect.any(String) },
+      base: { commit: s.mergeBase, outcome: "failed", tag: expect.any(String) },
+      stored: false,
+    },
+    stderr: {
+      status: "error",
+      class: "failed",
+      reason: "relations_prepare_failed",
+    },
+  });
 
   s.engine.mode("valid");
   const stored = await run([range, "--json", "--repo", s.repository]);
@@ -436,22 +454,32 @@ test("exit 0 when both sides are stored, 1 when a side failed, 2 for a usage err
     base: { commit: s.mergeBase, outcome: "read" },
     stored: true,
   });
+  expect(s.engine.spawns()).toHaveLength(6);
+}, 120_000);
 
-  const badRange = await run(["nope..HEAD", "--repo", s.repository]);
-  expect(badRange.code).toBe(2);
-  expect(badRange.stderr).toContain("nope is not a commit");
+test("distinguishes malformed arguments from repository and engine failures", async () => {
+  const s = setup();
+  const range = `${s.baseTip}..${s.head}`;
+  const run = (args: readonly string[]) =>
+    cli(s.root, ["relations", "prepare", ...args], {
+      NEUVE_GRAPH_OUTLINE_EXECUTABLE: join(s.root, "no-engine"),
+    });
+  const malformedRange = await run(["HEAD...HEAD", "--repo", s.repository]);
+  expect(malformedRange.code).toBe(2);
+  const unresolvedRange = await run(["nope..HEAD", "--repo", s.repository]);
+  expect(unresolvedRange.code).toBe(1);
+  expect(unresolvedRange.stderr).toContain("nope is not a commit");
   const noRange = await run(["--repo", s.repository]);
   expect(noRange.code).toBe(2);
   const outside = join(s.root, "not-a-repository");
   mkdirSync(outside);
   const noRepository = await run([range, "--repo", outside]);
-  expect(noRepository.code).toBe(2);
+  expect(noRepository.code).toBe(1);
   expect(noRepository.stdout).toBe("");
-  const noEngine = await run([range, "--repo", s.repository], {
-    NEUVE_GRAPH_OUTLINE_EXECUTABLE: join(s.root, "no-engine"),
-  });
-  expect(noEngine.code).toBe(2);
+  const noEngine = await run([range, "--repo", s.repository]);
+  expect(noEngine.code).toBe(1);
   expect(noEngine.stderr).toContain("No Graph engine");
+  expect(noEngine.stderr).toContain("neuve setup --repo");
   const badTimeout = await run([
     range,
     "--timeout",
@@ -460,6 +488,5 @@ test("exit 0 when both sides are stored, 1 when a side failed, 2 for a usage err
     s.repository,
   ]);
   expect(badTimeout.code).toBe(2);
-  // Only the failed and the valid runs started an engine: two sides each.
-  expect(s.engine.spawns()).toHaveLength(4);
+  expect(s.engine.spawns()).toHaveLength(0);
 }, 120_000);

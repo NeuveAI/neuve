@@ -13,6 +13,7 @@ export const parseWorkspaceOptions = (args: readonly string[]) =>
       port: { type: "string" },
       "web-port": { type: "string" },
       user: { type: "string" },
+      json: { type: "boolean" },
       loopback: { type: "boolean" },
       help: { type: "boolean" },
     },

@@ -165,7 +165,7 @@ test("audit repair scans and marks an unfiled legacy capture for export", async 
       new Response(dry.stderr).text(),
       dry.exited,
     ]);
-    expect(dryCode, dryErr).toBe(2);
+    expect(dryCode, dryErr).toBe(1);
     expect(JSON.parse(dryOut)).toContainEqual(
       expect.objectContaining({
         rawCapture: forgedBlob.blob.hash,
@@ -194,7 +194,7 @@ test("audit repair scans and marks an unfiled legacy capture for export", async 
       new Response(repair.stderr).text(),
       repair.exited,
     ]);
-    expect(repairCode, repairErr).toBe(2);
+    expect(repairCode, repairErr).toBe(1);
     expect(JSON.parse(repairOut)).toEqual([
       expect.objectContaining({ observed: "refused", repaired: true }),
     ]);
@@ -224,7 +224,7 @@ test("audit repair scans and marks an unfiled legacy capture for export", async 
         new Response(child.stderr).text(),
         child.exited,
       ]);
-      expect(code, err).toBe(2);
+      expect(code, err).toBe(1);
       expect(out.length, err).toBeGreaterThan(0);
       expect(JSON.parse(out)).toEqual([
         expect.objectContaining({

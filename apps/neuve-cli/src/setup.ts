@@ -1,3 +1,9 @@
+import {
+  CliFailure,
+  unknownOptionRefusal,
+  usageFailure,
+  wantsJson,
+} from "@neuve/runtime/failure";
 import { checkSignIn } from "./doctor.ts";
 import { writePrivateEnvironment } from "./private-environment.ts";
 import { quote } from "./shell-quote.ts";
@@ -61,12 +67,12 @@ import {
   type SetupStep,
   type StepsOutcome,
 } from "./setup-steps.ts";
-import { gitAvailability, gitRefusal } from "./git-available.ts";
 import {
-  argumentRefusal,
-  repositoryRoot,
-  unknownOptionRefusal,
-} from "./records-cli.ts";
+  gitAvailability,
+  gitRefusal,
+  gitUnavailable,
+} from "./git-available.ts";
+import { argumentRefusal, repositoryRoot } from "./records-cli.ts";
 import { z } from "zod";
 import {
   checkGraphEngine,
@@ -177,6 +183,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   const args = given.filter((arg) => !SWITCHES.includes(arg));
   const raw: Record<string, string> = {};
   const problems: string[] = [];
+  let optionRefusal: CliFailure | undefined;
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index]!;
     const next = args[index + 1];
@@ -184,7 +191,12 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
       next === undefined || next.startsWith("--") ? undefined : next;
     if (value !== undefined) index += 1;
     if (!Object.hasOwn(flagsSchema.shape, flag)) {
-      problems.push(unknownOptionRefusal(flag, "neuve setup"));
+      const failure = unknownOptionRefusal(flag, "neuve setup", [
+        ...Object.keys(flagsSchema.shape),
+        ...SWITCHES,
+      ]);
+      optionRefusal ??= failure;
+      problems.push(failure.message);
       continue;
     }
     if (value === undefined) {
@@ -211,6 +223,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   }
   const namedRoute = ReviewRouteName.optional().safeParse(raw["--route"]);
   if (!namedRoute.success) problems.push(SETUP_ROUTE_REFUSAL);
+  const invalidArguments = problems.length > 0;
 
   const checkBinary = async (
     flag: string,
@@ -253,18 +266,34 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     "the path to an executable Neuve binary",
   );
   if (!available.usable) problems.push(gitRefusal(available).trimEnd());
-  if (
-    !namedRoute.success ||
-    repository === undefined ||
-    cli === undefined ||
-    problems.length > 0
-  ) {
+  if (invalidArguments) {
     const message = problems.join("\n");
-    if (problems.length !== 1 || (namedRoute.success && available.usable))
-      throw new Error(message);
-    await Bun.write(Bun.stderr, `${message}\n`);
-    return 1;
+    throw optionRefusal
+      ? new CliFailure(
+          "usage",
+          optionRefusal.reason,
+          message,
+          optionRefusal.next,
+        )
+      : usageFailure(message);
   }
+  if (!available.usable) {
+    if (problems.length === 1 && !wantsJson(given)) {
+      await Bun.write(Bun.stderr, gitRefusal(available));
+      return 1;
+    }
+    throw gitUnavailable(problems.join("\n"));
+  }
+  if (repository === undefined)
+    throw new CliFailure("refused", "not_a_repository", problems.join("\n"));
+  if (cli === undefined)
+    throw new CliFailure("refused", "cli_binary_unusable", problems.join("\n"));
+  if (graphPath !== undefined && namedGraph === undefined)
+    throw new CliFailure(
+      "refused",
+      "graph_binary_unusable",
+      problems.join("\n"),
+    );
   const screen = commandScreen({ json });
   await screen.header(`neuve setup ${CLI_VERSION}`);
   // The route before anything else is written: a settings file setup can't read stops it here.
@@ -797,7 +826,11 @@ export const runSetupUpgrade = async (
   const noSkills = given.includes("--no-skills");
   const other = given.find((arg) => arg !== "--no-skills");
   if (other !== undefined)
-    throw new Error(unknownOptionRefusal(other, "neuve setup upgrade"));
+    throw unknownOptionRefusal(other, "neuve setup upgrade", [
+      "--no-skills",
+      "--help",
+      "-h",
+    ]);
   const screen = commandScreen({});
   const programs = agentLooks(AGENT_IDS, "upgrade", false, { screen });
   return upgradeSetup({
