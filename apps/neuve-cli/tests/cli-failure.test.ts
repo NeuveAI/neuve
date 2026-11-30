@@ -27,6 +27,7 @@ const run = (directory: string, cli: Cli, args: string[]) => {
         ACE_CONFIG_HOME: join(directory, "settings"),
         ACE_KEYCHAIN_SERVICE: `neuve-cli-fixture-${process.pid}`,
         ACE_USER: "fixture",
+        ANTHROPIC_API_KEY: "",
         NEUVE_WORKSPACE_PROJECT: undefined,
       },
       stdin: "ignore",
@@ -55,6 +56,7 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(typo.stdout).toBe("");
     expect(document(typo.stderr)).toEqual({
       status: "error",
+      class: "usage",
       reason: "unknown_command",
       message: "Unknown command. Did you mean 'review'?",
       next: [
@@ -73,8 +75,17 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(malformed.code).toBe(2);
     expect(document(malformed.stderr)).toEqual({
       status: "error",
+      class: "usage",
       reason: "invalid_arguments",
       message: "neuve review needs a range: <base>..<head>",
+    });
+    const job = run(directory, "neuve", ["jobs", "inspect", "abc", "--json"]);
+    expect(job.code).toBe(2);
+    expect(document(job.stderr)).toEqual({
+      status: "error",
+      class: "usage",
+      reason: "invalid_arguments",
+      message: "Job ID takes a positive integer.",
     });
 
     const query = [
@@ -89,6 +100,7 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(notGit.code).toBe(1);
     expect(document(notGit.stderr)).toEqual({
       status: "error",
+      class: "failed",
       reason: "not_a_repository",
       message: "--repo must name a folder inside a Git repository.",
     });
@@ -104,6 +116,7 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(missing.stdout).toBe("");
     expect(document(missing.stderr)).toEqual({
       status: "error",
+      class: "failed",
       reason: "revision_not_found",
       message: "The revision names no commit in this repository.",
     });
@@ -120,10 +133,95 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
     expect(review.stdout).toBe("");
     expect(document(review.stderr)).toEqual({
       status: "error",
+      class: "failed",
       reason: "revision_not_found",
       message:
         "The range's base names no commit in this repository.\nThe range's head names no commit in this repository.",
     });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("review refuses without setup and admits the same range after setup", async () => {
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), "review setup-")),
+  );
+  try {
+    const args = [
+      "review",
+      "HEAD~1..HEAD",
+      "--detach",
+      "--json",
+      "--route",
+      "anthropic",
+    ];
+    const outside = run(directory, "neuve", args);
+    expect(outside.code).toBe(1);
+    expect(document(outside.stderr)).toEqual({
+      status: "error",
+      class: "failed",
+      reason: "not_a_repository",
+      message: "--repo must name a folder inside a Git repository.",
+    });
+    const git = (args: string[]) =>
+      Bun.spawnSync(["git", ...args], {
+        cwd: directory,
+        env: {
+          ...process.env,
+          HOME: directory,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+        },
+      });
+    expect(git(["init", "-q"]).exitCode).toBe(0);
+    for (const message of ["base", "head"])
+      expect(
+        git([
+          "-c",
+          "user.name=Review Test",
+          "-c",
+          "user.email=review@example.test",
+          "commit",
+          "--allow-empty",
+          "--no-gpg-sign",
+          "-qm",
+          message,
+        ]).exitCode,
+      ).toBe(0);
+    const unconfigured = run(directory, "neuve", args);
+    expect(unconfigured.code).toBe(1);
+    expect(unconfigured.stdout).toBe("");
+    expect(document(unconfigured.stderr)).toEqual({
+      status: "error",
+      class: "refused",
+      reason: "setup_required",
+      message: `Neuve isn't set up in ${directory}.`,
+      next: [
+        {
+          command: `neuve setup --repo '${directory}'`,
+          argv: ["neuve", "setup", "--repo", directory],
+          when: "To set up the repository",
+        },
+      ],
+    });
+    await markSetUp(directory);
+    const review = run(directory, "neuve", args);
+    expect(review.code, review.stderr).toBe(0);
+    expect(review.stdout).toMatch(
+      /job \d+ review\.run \(waiting\), run [A-Z0-9]{26}/,
+    );
+    const history = run(directory, "neuve", [
+      "records",
+      "history",
+      "--kind",
+      "review.requested@1",
+      "--json",
+    ]);
+    expect(history.code, history.stderr).toBe(0);
+    expect(JSON.parse(history.stdout)).toMatchObject([
+      { event: { kind: "review.requested@1" } },
+    ]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -161,6 +259,7 @@ test("ace diagnoses invalid options before loading a receipt from another checko
     expect(typo.stdout).toBe("");
     expect(document(typo.stderr)).toEqual({
       status: "error",
+      class: "usage",
       reason: "unknown_option",
       message: "Unknown option '--porrt'. Did you mean '--port'?",
       next: [
@@ -171,6 +270,7 @@ test("ace diagnoses invalid options before loading a receipt from another checko
     expect(port.code).toBe(2);
     expect(document(port.stderr)).toEqual({
       status: "error",
+      class: "usage",
       reason: "invalid_arguments",
       message: "Invalid host port",
     });
@@ -181,6 +281,7 @@ test("ace diagnoses invalid options before loading a receipt from another checko
     const failure = document(mismatch.stderr);
     expect(failure).toEqual({
       status: "error",
+      class: "refused",
       reason: "workspace_checkout_mismatch",
       message: `The workspace runs from ${JSON.stringify(source)}.`,
       next: [
@@ -210,6 +311,7 @@ test("ace diagnoses invalid options before loading a receipt from another checko
     expect(serve.code).toBe(1);
     expect(document(serve.stderr)).toEqual({
       status: "error",
+      class: "refused",
       reason: "workspace_checkout_mismatch",
       message: `The workspace runs from ${JSON.stringify(source)}.`,
     });

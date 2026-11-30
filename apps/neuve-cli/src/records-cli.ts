@@ -3,6 +3,7 @@ import {
   CliFailure,
   parseCliArgs,
   unknownCommandRefusal,
+  usageFailure,
 } from "@neuve/runtime/failure";
 import { CommitNotFound } from "../../../packages/harness/src/git.ts";
 import { Cause, Effect, Exit, Option } from "effect";
@@ -91,7 +92,7 @@ const parse = <T extends z.ZodType>(
 ): z.infer<T> => {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
-    throw new Error(`${label}: ${z.prettifyError(parsed.error)}`);
+    throw usageFailure(`${label}: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 };
 

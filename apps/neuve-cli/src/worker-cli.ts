@@ -16,7 +16,11 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import { stopRunningCommands } from "@neuve/graph-client";
 
 import { dirname, join, resolve } from "node:path";
-import { parseCliArgs, unknownCommandRefusal } from "@neuve/runtime/failure";
+import {
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import {
   Cause,
   Duration,
@@ -124,7 +128,7 @@ const JobId = z.coerce.number().int().min(1);
 const jobId = (value: string | undefined) => {
   const parsed = JobId.safeParse(value);
   if (!parsed.success)
-    throw new Error(argumentRefusal("Job ID", "a positive integer"));
+    throw usageFailure(argumentRefusal("Job ID", "a positive integer"));
   return parsed.data;
 };
 

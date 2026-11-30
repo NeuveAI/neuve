@@ -29,7 +29,7 @@ test("each failure class maps to its process exit code", () => {
   ).toBe(130);
 });
 
-test("JSON carries a stable reason and the full recovery command", () => {
+test("JSON carries the class, stable reason and full recovery command", () => {
   const failure = new CliFailure(
     "refused",
     "setup_required",
@@ -43,6 +43,7 @@ test("JSON carries a stable reason and the full recovery command", () => {
   );
   expect(JSON.parse(formatFailure(failure, ["--json"]))).toEqual({
     status: "error",
+    class: "refused",
     reason: "setup_required",
     message: "Neuve needs setup.",
     next: [

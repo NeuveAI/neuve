@@ -262,7 +262,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
     "the path to an executable Neuve binary",
   );
   if (!available.usable) problems.push(gitRefusal(available).trimEnd());
-  if (!namedRoute.success || invalidArguments) {
+  if (invalidArguments) {
     const message = problems.join("\n");
     throw optionRefusal
       ? new CliFailure(

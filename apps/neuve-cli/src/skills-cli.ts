@@ -805,9 +805,9 @@ const targetsOf = async (
 ): Promise<ReadonlyArray<Target>> => {
   const scope = values.scope ?? "user";
   if (scope !== "user" && scope !== "repo")
-    throw new Error("--scope takes user or repo.");
+    throw usageFailure("--scope takes user or repo.");
   if (scope === "user" && values.repo !== undefined)
-    throw new Error("--repo goes with --scope repo.");
+    throw usageFailure("--repo goes with --scope repo.");
   const repository =
     scope === "repo"
       ? await repositoryFor(context.cwd, values.repo)

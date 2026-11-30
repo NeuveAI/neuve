@@ -216,7 +216,7 @@ test("an installed desk serves any set-up repository without Bun, one desk per r
       const refused = await run([cli, ...args]);
       expect({ code: refused.code, stderr: refused.stderr }).toEqual({
         code: 1,
-        stderr: `Neuve isn't set up in ${repository}.\nRun neuve setup there first.\n`,
+        stderr: `neuve: Neuve isn't set up in ${repository}.\n\nTo set up the repository:\n  neuve setup --repo ${quote(repository)}\n`,
       });
       expect(
         await lstat(join(repository, ".git/neuve")).catch(() => undefined),

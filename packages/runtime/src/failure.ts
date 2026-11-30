@@ -59,7 +59,7 @@ const helpRecovery = (command: string): Recovery => {
 };
 
 export function formatFailure(
-  { reason, message, next }: CliFailure,
+  { kind, reason, message, next }: CliFailure,
   args: readonly string[],
   prefix = "",
 ): string {
@@ -71,6 +71,7 @@ export function formatFailure(
   if (wantsJson(args))
     return JSON.stringify({
       status: "error",
+      class: kind,
       reason,
       message,
       ...(waysOut === undefined ? {} : { next: waysOut }),

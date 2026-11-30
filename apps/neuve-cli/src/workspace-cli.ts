@@ -124,11 +124,11 @@ async function workspace(args: readonly string[]): Promise<number> {
     const argument = remaining[index];
     if (argument !== "--source" && !argument?.startsWith("--source=")) continue;
     if (requestedSource !== undefined)
-      throw new Error("Duplicate option --source");
+      throw usageFailure("Duplicate option --source");
     requestedSource =
       argument === "--source" ? remaining[index + 1] : argument.slice(9);
     if (!requestedSource || requestedSource.startsWith("--"))
-      throw new Error("Missing value for --source");
+      throw usageFailure("Missing value for --source");
     remaining.splice(index, argument === "--source" ? 2 : 1);
     index--;
   }
@@ -142,7 +142,7 @@ async function workspace(args: readonly string[]): Promise<number> {
   const compiledDefault =
     Bun.main.startsWith("/$bunfs/") && requestedSource === undefined;
   if (compiledDefault && values.profile === "local")
-    throw new Error(
+    throw usageFailure(
       "With --profile local, the installed CLI needs --source <checkout>. Or run bun workspace from your Neuve checkout.",
     );
   let source: string | undefined;
@@ -223,8 +223,12 @@ async function workspace(args: readonly string[]): Promise<number> {
     !user ||
     !/^[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(user) ||
     user.startsWith("agent@")
-  )
-    throw new Error("--user must name the human workspace owner");
+  ) {
+    const message = "--user must name the human workspace owner";
+    throw values.user === undefined
+      ? new Error(message)
+      : usageFailure(message);
+  }
   const executable = Bun.main.startsWith("/$bunfs/")
     ? Bun.which("bun")
     : process.execPath;

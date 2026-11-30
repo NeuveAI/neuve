@@ -1,4 +1,5 @@
 import {
+  CliFailure,
   parseCliArgs,
   unknownCommandRefusal,
   usageFailure,
@@ -816,7 +817,8 @@ export const runAuthCli = async (
       if (!cloud) {
         const { AccountName, AccountStore } = await import("@neuve/runtime");
         const name = AccountName.safeParse(provider);
-        if (!name.success) throw new Error("Use neuve auth lease <account>.");
+        if (!name.success)
+          throw usageFailure("Use neuve auth lease <account>.");
         const account = await Effect.runPromise(
           Effect.scoped(
             Effect.flatMap(
@@ -876,6 +878,7 @@ export const runAuthCli = async (
       );
       return 0;
     } catch (error) {
+      if (error instanceof CliFailure) throw error;
       const authError =
         error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError;
       if (cloud && !authError) throw error;

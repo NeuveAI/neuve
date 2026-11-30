@@ -51,11 +51,7 @@ export const runHybridCli = async (
     );
   const repository = resolve(values.repo ?? process.cwd());
   // A range is prepared for a review of it, which needs setup and may be the store's first use.
-  if (
-    values.range !== undefined &&
-    (await requireRepositorySetup(repository)) === undefined
-  )
-    return 1;
+  if (values.range !== undefined) await requireRepositorySetup(repository);
   try {
     setPriority(10);
   } catch {

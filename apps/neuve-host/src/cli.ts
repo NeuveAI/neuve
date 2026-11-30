@@ -437,10 +437,6 @@ function advice(conflict: HostConflict): CliFailure {
 	return new CliFailure(
 		"refused", "host_conflict",
 		`${conflict.message}\nLeave it running. Use an ace from the same version, or give this ace its own host: set ACE_HOME and ACE_PORT to unused values and run ace serve --loopback.`,
-		[{
-			argv: ["sh", "-c", 'ACE_HOME="$(mktemp -d)" ACE_PORT=0 exec "$@"', "sh", config.command, "serve", "--loopback"],
-			when: "To start an isolated host",
-		}],
 	);
 }
 
@@ -736,7 +732,6 @@ async function main(args: string[]) {
 					});
 					const status = await session.request<string>({ op: "wait", submission });
 					await watching.waitForRunEnd();
-					if (status === "unanswered" && !runEnded) console.log(dim("  (stopped before answering)"));
 					if (status === "unanswered" || unanswered)
 						throw new CliFailure("failed", "ask_unanswered", "The run failed or stopped before answering.");
 					return;
@@ -886,14 +881,13 @@ async function main(args: string[]) {
 		}
 		case "delete":
 			if (record.busy && !flags.yes) {
-				const asked = `${record.name} has a run in progress. Delete it anyway?`;
+				const busy = `${record.name} has a run in progress.`;
 				if (!process.stdin.isTTY) {
-					throw new CliFailure("refused", "channel_busy", `${asked} Stop it first, or run: ace delete ${record.name} --yes`, [
+					throw new CliFailure("refused", "channel_busy", busy, [
 						{ argv: [config.command, "stop", record.name], when: "To stop the current run" },
-						{ argv: [config.command, "delete", record.name, "--yes"], when: "To confirm deletion" },
 					]);
 				}
-				if (!/^y(es)?$/i.test(prompt(`${asked} [y/N]`)?.trim() || "")) {
+				if (!/^y(es)?$/i.test(prompt(`${busy} Delete it anyway? [y/N]`)?.trim() || "")) {
 					return console.log(`Kept ${record.name}.`);
 				}
 			}

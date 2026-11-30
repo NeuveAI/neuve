@@ -1404,9 +1404,13 @@ export class Channel {
 	}
 
 	#mentionRefusal(author: string) {
+		const access = this.#invokeRefusal(author, this.#settings.shared);
 		if (room.isAgent(author))
-			return new ChannelRefusal("person_required", "Only a person can mention a plan's agents.");
-		return this.#invokeRefusal(author, this.#settings.shared);
+			return new ChannelRefusal("person_required", [
+				"Only a person can mention a plan's agents.",
+				...(access === undefined ? [] : [access.message]),
+			].join(" "));
+		return access;
 	}
 
 	#checkMessage(chat: ConversationId, requestId: string, value: string, mention: Mention | undefined) {

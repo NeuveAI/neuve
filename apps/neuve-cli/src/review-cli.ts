@@ -1,4 +1,4 @@
-import { parseCliArgs, usageFailure, wantsJson } from "@neuve/runtime/failure";
+import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { captureOutlineSource } from "../../../packages/harness/src/graph-outline.ts";
 import { safeRead } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
@@ -80,8 +80,7 @@ import { thisBuild } from "./cli-command.ts";
 import { startCaptureWorker } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
-import { requireRepositorySetup } from "./setup-status.ts";
-import { gitAvailability, gitRefusal } from "./git-available.ts";
+import { requireRepositorySetup, requireReviewGit } from "./setup-status.ts";
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
@@ -438,14 +437,16 @@ const scanDeadLetter = async (
   },
 ) => {
   if (action !== "list" && action !== "send-back")
-    throw new Error(
+    throw usageFailure(
       "review dead-letter is list or send-back --job <number>|--all",
     );
   if (
     action === "send-back" &&
     (options.all === true) === (options.job !== undefined)
   )
-    throw new Error("send-back needs exactly one of --job <number> or --all");
+    throw usageFailure(
+      "send-back needs exactly one of --job <number> or --all",
+    );
   return execute(
     withStore(
       repository,
@@ -532,7 +533,7 @@ const auditCaptures = async (
       options.all === true,
     ].filter(Boolean).length !== 1
   )
-    throw new Error(
+    throw usageFailure(
       "review audit needs exactly one of --capture <raw-capture>, --run <run-id>, or --all",
     );
   return execute(
@@ -692,6 +693,7 @@ const exportDump = async (
     readonly run: string | undefined;
     readonly root: string | undefined;
     readonly redaction: string | undefined;
+    readonly json: boolean;
   },
 ) => {
   const runId = Ulid.safeParse(options.run);
@@ -723,7 +725,7 @@ const exportDump = async (
     RunLog.runLogPath(location, runId.data),
   );
   if ("refused" in found) {
-    if (found.pending || !wantsJson(process.argv.slice(2)))
+    if (found.pending || !options.json)
       writeSync(
         2,
         `neuve: The run selected by --run has no snapshot to file: ${found.refused}\n`,
@@ -1101,7 +1103,6 @@ const runRequest = async (
 ) => {
   // Setup first: nothing is created until `neuve setup` has run in the repository.
   const root = await requireRepositorySetup(repository);
-  if (root === undefined) return 1;
   const admitted = await requestRangeReview(repository, rangeText, values);
   const { request } = admitted;
   const deskLink = async () =>
@@ -1706,10 +1707,10 @@ const recomposeRun = async (
   },
 ) => {
   if (options.run === undefined)
-    throw new Error("neuve review recompose needs --run <run-id>");
+    throw usageFailure("neuve review recompose needs --run <run-id>");
   const steps = (options.allowModel ?? "").split(",").filter(Boolean);
   if (steps.some((step) => !Object.hasOwn(Recompose.RECOMPOSE_STEPS, step)))
-    throw new Error(
+    throw usageFailure(
       argumentRefusal(
         "--allow-model",
         Object.keys(Recompose.RECOMPOSE_STEPS).join(" and "),
@@ -1717,7 +1718,7 @@ const recomposeRun = async (
     );
   // Always a named scratch copy: a recompose never falls back to the repository's own store.
   if (options.store === undefined)
-    throw new Error(
+    throw usageFailure(
       "neuve review recompose needs --store <dir>: the folder that holds a scratch copy's neuve/",
     );
   const at = storeLocationIn(resolve(options.store));
@@ -1883,12 +1884,7 @@ export const runReviewCli = async (
       throw usageFailure("neuve review needs a range: <base>..<head>");
     return runRequest(repository, range, values);
   }
-  // On a Mac without the command-line tools, Git only opens Apple's installer.
-  const available = gitAvailability();
-  if (!available.usable) {
-    await Bun.write(Bun.stderr, gitRefusal(available));
-    return 1;
-  }
+  requireReviewGit();
   if (first === "show")
     return show(repository, positionals[0], values.run, values.json === true);
   if (first === "stats")
@@ -1956,6 +1952,7 @@ export const runReviewCli = async (
       run: values.run,
       root: values.root,
       redaction: values.redaction,
+      json: values.json === true,
     });
   return recomposeRun(repository, {
     run: values.run,

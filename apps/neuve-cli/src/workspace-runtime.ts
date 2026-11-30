@@ -57,9 +57,9 @@ export function requireWorkspaceBun(executable: string): void {
     if (runtime.success && version === "1.4.4") return;
   } catch {}
   throw new CliFailure(
-    "failed",
+    "refused",
     "workspace_bun_version",
-    `The workspace requires Bun 1.4.4. ${executable} reported ${JSON.stringify(version)}.`,
+    `The workspace requires Bun 1.4.4. ${executable} reported ${JSON.stringify(version)}. Install it with curl -fsSL https://bun.com/install | bash -s bun-v1.4.4.`,
   );
 }
 
@@ -272,7 +272,7 @@ export async function configureWorkspaceCli(
   const receipt = RuntimeReceipt.parse(JSON.parse(text));
   if ((await realpath(receipt.source)) !== source)
     throw new CliFailure(
-      "failed",
+      "refused",
       "workspace_checkout_mismatch",
       `The workspace runs from ${JSON.stringify(receipt.source)}.`,
       command === "serve"
@@ -300,7 +300,7 @@ export async function configureWorkspaceCli(
   });
   const workerUnavailable = () =>
     new CliFailure(
-      "failed",
+      "refused",
       "workspace_worker_unavailable",
       "The workspace worker executable or its source is unavailable.",
     );

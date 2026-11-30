@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { usageFailure } from "@neuve/runtime/failure";
 import { z } from "zod";
 import { Effect } from "effect";
 import { Blobs, Vents } from "@neuve/records-core";
@@ -36,7 +37,7 @@ const sinceInstant = (value: string, nowMillis: number) => {
     ).toISOString();
   const parsed = z.iso.datetime({ offset: true }).safeParse(value);
   if (!parsed.success)
-    throw new Error(
+    throw usageFailure(
       `--since: expected a span such as 7d, 12h or 30m, or an ISO time; got ${value}`,
     );
   return new Date(parsed.data).toISOString();

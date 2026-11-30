@@ -61,7 +61,7 @@ test("ace ask reports a channel refusal with its reason and exit 1", async () =>
 		expect({ code, stdout, stderr }).toEqual({
 			code: 1,
 			stdout: "",
-			stderr: '{"status":"error","reason":"person_required","message":"Only a person can set the chat\'s attendance."}\n',
+			stderr: '{"status":"error","class":"refused","reason":"person_required","message":"Only a person can set the chat\'s attendance."}\n',
 		});
 	} finally {
 		peer?.destroy();
