@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import {
   parseCliArgs,
+  terminalSafe,
   unknownCommandRefusal,
   usageFailure,
 } from "@neuve/runtime/failure";
@@ -43,11 +44,6 @@ export const PROOF_HELP = `Usage:
   neuve proof stats <base>..<head> [--path <owned path>]... [--json] [--repo <path>]
               Count the range's records by kind and currency, for a unit owning --path or, until
               units exist, for the whole range; and the store's proof counts from review stats.`;
-
-/** Terminal escape sequences and controls: agents write claims, which must not drive the terminal. */
-const UNSAFE =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]?|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
-const printable = (text: string) => text.replace(UNSAFE, "");
 
 const readStdin = async () => {
   const chunks: Array<Uint8Array> = [];
@@ -131,7 +127,7 @@ const formatList = (proofs: Proofs.RangeProofs) => {
       `for a unit owning ${proofs.ownedPaths!.join(", ")}: ${counts.current} current, ${counts.stale} stale`,
     );
   for (const record of proofs.records)
-    lines.push("", printable(ProofTools.describeListed(record)));
+    lines.push("", terminalSafe(ProofTools.describeListed(record)));
   return lines.join("\n");
 };
 
@@ -211,7 +207,7 @@ const readerCommand = async (args: ReadonlyArray<string>) => {
       }).pipe(Effect.provide(Blobs.layer(location))),
     ),
   );
-  await write(printable(text));
+  await write(terminalSafe(text));
   return 0;
 };
 

@@ -17,6 +17,7 @@ import {
   Cycles,
   Identity,
   JobQueue,
+  Proofs,
   Registry,
   Sessions,
   storeLocationIn,
@@ -2962,6 +2963,37 @@ describe("neuve CLI boundary", () => {
     expect(missing.stderr).toContain(
       "range: Invalid input: expected string, received undefined",
     );
+  });
+
+  test("proof printers keep the line after an unterminated OSC", async () => {
+    const { root } = await fixtureRepository();
+    await createRecords(root);
+    const range = "HEAD..HEAD";
+    await executeRecords(
+      withStore(root, "write", (location) =>
+        Proofs.record({
+          repository: root,
+          actorId: "a".repeat(64),
+          sessionId: "proof-test\x1b]0;ignored",
+          mask: (text) => text,
+          input: {
+            range,
+            kind: "test-run",
+            claim: "The test passed.",
+            requirement: "Preserve proof text.",
+            text: "Test output.",
+          },
+        }).pipe(Effect.provide(Blobs.layer(location))),
+      ),
+    );
+    for (const command of ["list", "reader"]) {
+      const result = await run(["proof", command, range, "--repo", root]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain(
+        "session proof-test\n  requirement: Preserve proof text.",
+      );
+      expect(result.stdout).not.toContain("\x1b");
+    }
   });
 
   // A plain shell can be outside capture even when the repository already has hooks installed.

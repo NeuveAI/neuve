@@ -59,7 +59,7 @@ test("JSON carries the class, stable reason and full recovery command", () => {
   );
 });
 
-test("failure output strips terminal controls before quoting or serializing", () => {
+test("failure text strips terminal controls in human and JSON output", () => {
   const clipboard = "\x1b]52;c;ZXZpbA==\x07";
   const clear = "\x1b[2J";
   const c1 = "\u009b2J";
@@ -69,7 +69,7 @@ test("failure output strips terminal controls before quoting or serializing", ()
     `Set up this repository.${clipboard}${clear}${c1}\u202e`,
     [
       {
-        argv: ["neuve", "setup", "--repo", `/repo${clipboard}`],
+        argv: ["neuve", "setup", "--repo", "/repo"],
         when: `To ${clear}set it up`,
       },
     ],
@@ -89,6 +89,37 @@ test("failure output strips terminal controls before quoting or serializing", ()
         command: "neuve setup --repo /repo",
         argv: ["neuve", "setup", "--repo", "/repo"],
         when: "To set it up",
+      },
+    ],
+  });
+});
+
+test("failure output omits unsafe recovery commands and keeps clean ones", () => {
+  const failure = new CliFailure(
+    "refused",
+    "setup_required",
+    "Neuve needs setup.",
+    [
+      {
+        argv: ["neuve", "setup", "--repo", "/work/repo\x1b[2J"],
+        when: "To set up the repository",
+      },
+      { argv: ["neuve", "setup", "--help"], when: "For setup options" },
+    ],
+  );
+  expect(formatFailure(failure, [])).toBe(
+    "Neuve needs setup.\n\nFor setup options:\n  neuve setup --help",
+  );
+  expect(JSON.parse(formatFailure(failure, ["--json"]))).toEqual({
+    status: "error",
+    class: "refused",
+    reason: "setup_required",
+    message: "Neuve needs setup.",
+    next: [
+      {
+        command: "neuve setup --help",
+        argv: ["neuve", "setup", "--help"],
+        when: "For setup options",
       },
     ],
   });
