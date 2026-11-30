@@ -25,7 +25,11 @@ const scratch = () => mkdtempSync(join(tmpdir(), "budget-generations-"));
 const lane: Request = {
   owner: "build",
   priority: { class: "interactive", position: "new", stage: 0 },
-  resource: { kind: "pool", pool: "lane" },
+  resource: {
+    kind: "pool",
+    pool: "lane",
+    job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
+  },
 };
 const cli = resolve(import.meta.dir, "../../../apps/neuve-cli/src/cli.ts");
 
@@ -160,7 +164,7 @@ test("pool work reports an older host once and waits until a current host can en
     expect(await reported.promise).toBe(
       "Waiting for a current runtime engine.",
     );
-    expect(old.exchanges).toEqual(["admit", "capacity"]);
+    expect(old.exchanges).toEqual(["capacity"]);
     expect(old.admitted).toEqual([]);
     await old.close();
     oldClosed = true;

@@ -36,6 +36,18 @@ export const Priority = z.strictObject({
 export type Priority = z.infer<typeof Priority>;
 export const Pool = z.enum(["lane", "agent"]);
 export type Pool = z.infer<typeof Pool>;
+export const POOL_JOB_TEXT_MAX = 512;
+const PoolJobDeclaration = z.strictObject({
+  pid: z.number().int().positive().max(2 ** 31 - 1),
+  command: z.string().min(1).max(POOL_JOB_TEXT_MAX),
+  cwd: z.string().min(1).max(POOL_JOB_TEXT_MAX),
+  since: z.number().int().nonnegative().max(8_640_000_000_000_000),
+});
+export const PoolJob = PoolJobDeclaration.extend({
+  pool: Pool,
+  state: z.enum(["held", "waiting"]),
+});
+export type PoolJob = z.infer<typeof PoolJob>;
 export const Request = z.strictObject({
   queuedAt: z
     .number()
@@ -54,7 +66,11 @@ export const Request = z.strictObject({
       kind: z.literal("provider"),
       account: z.string().regex(/^[a-f0-9]{64}$/),
     }),
-    z.strictObject({ kind: z.literal("pool"), pool: Pool }),
+    z.strictObject({
+      kind: z.literal("pool"),
+      pool: Pool,
+      job: PoolJobDeclaration,
+    }),
   ]),
 });
 export type Request = z.infer<typeof Request>;
@@ -651,7 +667,7 @@ export class Scheduler implements Budget {
       throw new Error("Invalid CPU budget");
     const pool = (cap: number) => ({
       cap: z.number().int().positive().parse(cap),
-      held: 0,
+      held: new Set<Waiter>(),
       queue: new Heap<Waiter>((a, b) => a.sequence - b.sequence),
     });
     this.pools = {
@@ -716,9 +732,25 @@ export class Scheduler implements Budget {
       // This host orders readings, so a client knows a refusal of one is genuine.
       readings: 1,
       pools: 1,
+      poolJobs: 1,
       laneCap: this.pools.lane.cap,
       agentCap: this.pools.agent.cap,
     };
+  }
+  jobs(): PoolJob[] {
+    const jobs: PoolJob[] = [];
+    const append = (waiters: Iterable<Waiter>, state: PoolJob["state"]) => {
+      for (const { request: { resource } } of waiters) {
+        if (resource.kind === "pool")
+          jobs.push({ ...resource.job, pool: resource.pool, state });
+      }
+    };
+    for (const name of Pool.options) {
+      const pool = this.pools[name];
+      append(pool.held, "held");
+      append([...pool.queue].sort((a, b) => a.sequence - b.sequence), "waiting");
+    }
+    return jobs;
   }
   async observe() {
     const providers = [...this.providers.values()];
@@ -726,9 +758,9 @@ export class Scheduler implements Budget {
       held: this.held,
       background: this.background,
       waiting: this.waiting,
-      laneHeld: this.pools.lane.held,
+      laneHeld: this.pools.lane.held.size,
       laneWaiting: this.pools.lane.queue.size,
-      agentHeld: this.pools.agent.held,
+      agentHeld: this.pools.agent.held.size,
       agentWaiting: this.pools.agent.queue.size,
       backgroundYields: this.backgroundYields,
       providerHeld: providers.reduce((n, p) => n + p.held, 0),
@@ -893,20 +925,17 @@ export class Scheduler implements Budget {
   private drain() {
     for (const name of Pool.options) {
       const pool = this.pools[name];
-      while (pool.held < pool.cap) {
+      while (pool.held.size < pool.cap) {
         const waiter = pool.queue.peek();
         if (!waiter) break;
         pool.queue.remove(waiter);
         this.dequeued(waiter);
-        pool.held++;
+        pool.held.add(waiter);
         this.emitPool(name);
-        let released = false;
         waiter.admit({
           permits: 0,
           release: () => {
-            if (released) return;
-            released = true;
-            pool.held--;
+            if (!pool.held.delete(waiter)) return;
             this.emitPool(name);
             this.schedule();
           },
@@ -977,7 +1006,7 @@ export class Scheduler implements Budget {
   private emitPool(name: Pool) {
     const pool = this.pools[name];
     this.emit({
-      [`${name}Held`]: pool.held,
+      [`${name}Held`]: pool.held.size,
       [`${name}Waiting`]: pool.queue.size,
       [`${name}Cap`]: pool.cap,
     });

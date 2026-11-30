@@ -54,6 +54,8 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
     grant = await acquirePool({
       pool,
       owner: repositoryOwner(repository),
+      command,
+      cwd,
       held,
       signal: abort.signal,
       onWaiting: (message) => {

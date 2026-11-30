@@ -1,5 +1,5 @@
 import { clientBudget } from "./local.ts";
-import type { Grant, Pool } from "./scheduler.ts";
+import { POOL_JOB_TEXT_MAX, type Grant, type Pool } from "./scheduler.ts";
 
 export function poolAdmission(pool: Pool, held: string | undefined) {
   const pools = held?.split(",") ?? [];
@@ -13,18 +13,30 @@ export function poolAdmission(pool: Pool, held: string | undefined) {
 export async function acquirePool(input: {
   pool: Pool;
   owner: string;
+  command: readonly string[];
+  cwd: string;
   held: string | undefined;
   signal?: AbortSignal;
   onWaiting?: (message: string) => void;
 }): Promise<Grant | undefined> {
   input.signal?.throwIfAborted();
   if (poolAdmission(input.pool, input.held) === "inherit") return undefined;
+  const since = Date.now();
   const budget = await clientBudget();
   return budget.admit(
     {
       owner: input.owner,
       priority: { class: "interactive", position: "new", stage: 0 },
-      resource: { kind: "pool", pool: input.pool },
+      resource: {
+        kind: "pool",
+        pool: input.pool,
+        job: {
+          pid: process.pid,
+          command: input.command.join(" ").slice(0, POOL_JOB_TEXT_MAX),
+          cwd: input.cwd.slice(0, POOL_JOB_TEXT_MAX),
+          since,
+        },
+      },
     },
     input.signal,
     input.onWaiting,

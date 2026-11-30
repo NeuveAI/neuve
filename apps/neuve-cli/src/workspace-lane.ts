@@ -318,6 +318,8 @@ export async function keep(
       grant = await acquirePool({
         pool: "lane",
         owner: repositoryOwner(lane),
+        command: process.argv,
+        cwd: lane,
         held: env.NEUVE_POOLS_HELD,
         signal,
         onWaiting: (waitingMessage) => {

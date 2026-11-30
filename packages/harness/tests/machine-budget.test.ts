@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type Socket } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import {
   hostBudget,
   localBudget,
@@ -40,12 +40,16 @@ test("pools cap whole processes independently of CPU and grant in arrival order 
   const budget = new Scheduler(1, 1, 1, undefined, Date.now, false, {
     poolCaps: { lane: 1, agent: 2 },
   });
-  const lane: Request = {
+  const lane = {
     owner: "build",
     priority: priority(),
-    resource: { kind: "pool", pool: "lane" },
-  };
-  const agent: Request = { ...lane, resource: { kind: "pool", pool: "agent" } };
+    resource: {
+      kind: "pool",
+      pool: "lane",
+      job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
+    },
+  } satisfies Request;
+  const agent: Request = { ...lane, resource: { ...lane.resource, pool: "agent" } };
   await expect(
     budget.admit({ ...lane, priority: priority("new", "preparation") }),
   ).rejects.toThrow("Pool requests must be interactive");
@@ -114,6 +118,76 @@ test("pool caps fit whole jobs into the engine's threads and accept positive ove
   ).toEqual({ lane: 2, agent: 5 });
   expect(() => machinePoolCaps(30, { NEUVE_LANE_POOL: "0" })).toThrow();
   expect(() => machinePoolCaps(30, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
+});
+
+// Both queued asks and granted places must leave the list with their connections.
+test("engine jobs keep their declarations until their connections close", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pool-jobs-"));
+  const waiting = Promise.withResolvers<void>();
+  const withdrawn = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let sawWaiter = false;
+  const host = await hostBudget({
+    directory,
+    threads: 1,
+    emit({ laneHeld, laneWaiting }) {
+      if (laneHeld === 1 && laneWaiting === 1) {
+        sawWaiter = true;
+        waiting.resolve();
+      }
+      if (sawWaiter && laneHeld === 1 && laneWaiting === 0) withdrawn.resolve();
+      if (laneHeld === 0 && laneWaiting === 0) released.resolve();
+    },
+  });
+  if (!host) throw new Error("Job test did not elect a host");
+  const budget = localBudget(directory);
+  const heldJob = {
+    pid: 101,
+    command: `bun workspace lane ${"\x01".repeat(400)}`,
+    cwd: `/län/${"\x01".repeat(400)}`,
+    since: 1000,
+  };
+  const queuedJob = { ...heldJob, pid: 102, since: 2000 };
+  const request = (job: typeof heldJob): Request => ({
+    owner: "build",
+    priority: priority(),
+    resource: { kind: "pool", pool: "lane", job },
+  });
+  const connect = (job: typeof heldJob) => {
+    const socket = createConnection(join(directory, "budget.sock"));
+    socket.on("connect", () =>
+      socket.write(`${JSON.stringify({ version: 1, kind: "admit", request: request(job) })}\n`),
+    );
+    return socket;
+  };
+  const held = connect(heldJob);
+  let queued: Socket | undefined;
+  try {
+    const reply = await new Promise<string>((resolve, reject) => {
+      held.once("data", (data) => resolve(data.toString()));
+      held.once("error", reject);
+    });
+    expect(JSON.parse(reply)).toMatchObject({ kind: "grant", permits: 0 });
+    queued = connect(queuedJob);
+    await waiting.promise;
+    expect(await budget.jobs()).toEqual([
+      { ...heldJob, pool: "lane", state: "held" },
+      { ...queuedJob, pool: "lane", state: "waiting" },
+    ]);
+    queued.destroy();
+    await withdrawn.promise;
+    expect(await budget.jobs()).toEqual([
+      { ...heldJob, pool: "lane", state: "held" },
+    ]);
+    held.destroy();
+    await released.promise;
+    expect(await budget.jobs()).toEqual([]);
+  } finally {
+    queued?.destroy();
+    held.destroy();
+    await host.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("priority order, aging within class and background at the next boundary", async () => {

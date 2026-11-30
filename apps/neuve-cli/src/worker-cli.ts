@@ -1,5 +1,6 @@
 import { InsideSharedWorkGrant } from "@neuve/records-core/shared-work-effect";
 import {
+  localBudget,
   workerBudget,
   closeWorkerBudget,
 } from "../../../packages/harness/src/budget/local.ts";
@@ -102,7 +103,8 @@ export const WORKER_HELP = `Usage:
 
 export const JOBS_HELP = `Usage:
   neuve jobs [list] [--all | --state <state>...] [--limit <n>] [--json] [--repo <path>]
-              List jobs: by default waiting, delayed and active, with ID, kind, the worker slot
+              List the engine's live pool jobs and the repository's Records jobs. Records jobs
+              are waiting, delayed and active by default, with ID, kind, the worker slot
               that runs it and its priority there (1 runs first), state, attempts, stalls and how
               long each has run or waited.
   neuve jobs inspect <id> [--json] [--repo <path>]
@@ -391,23 +393,33 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           }),
         ),
       );
-      await write(
-        json
-          ? JSON.stringify(
-              [
-                ...jobs.map((job) => ({
-                  ...job,
-                  slot: JOB_POLICIES[job.kind].slot,
-                  priority: JOB_POLICIES[job.kind].priority,
-                  ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
-                })),
-                ...retired.map((job) => ({ ...job, note: retiredNote(job) })),
-              ].sort((a, b) => a.seq - b.seq),
-              null,
-              2,
-            )
-          : formatJobs(jobs, notes, retired),
-      );
+      const engine = await localBudget().jobs();
+      const poolJobs = engine === "outdated" ? [] : engine;
+      if (engine === "outdated")
+        await Bun.write(
+          Bun.stderr,
+          "neuve: The running engine is older and can't list its jobs.\n",
+        );
+      if (json) {
+        const records = [
+          ...jobs.map((job) => ({
+            ...job,
+            slot: JOB_POLICIES[job.kind].slot,
+            priority: JOB_POLICIES[job.kind].priority,
+            ...(notes.has(job.seq) ? { note: notes.get(job.seq) } : {}),
+          })),
+          ...retired.map((job) => ({ ...job, note: retiredNote(job) })),
+        ].sort((a, b) => a.seq - b.seq);
+        await write(JSON.stringify([...records, ...poolJobs], null, 2));
+      } else {
+        const lines = poolJobs.map(
+          ({ pool, state, pid, since, command, cwd }) =>
+            `${pid}  ${pool} pool  ${state}  ${new Date(since).toISOString()}  ${JSON.stringify(command)}  ${JSON.stringify(cwd)}`,
+        );
+        if (jobs.length || retired.length)
+          lines.unshift(formatJobs(jobs, notes, retired));
+        await write(lines.join("\n") || "No jobs.");
+      }
       return 0;
     }
     case "inspect": {

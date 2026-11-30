@@ -34,6 +34,8 @@ import {
   BackgroundYield,
   budgetOwner,
   Observation,
+  POOL_JOB_TEXT_MAX,
+  PoolJob,
   Request,
   Scheduler,
   type Budget,
@@ -49,6 +51,11 @@ class OutdatedBudget extends Error {}
 
 /** How long a release waits for the host's answer; closing the connection releases the grant too. */
 export const RELEASE_WAIT_MS = 2_000;
+const MAX_CONNECTIONS = 8192;
+const MAX_FRAME_LENGTH = 8192;
+// Each job has two bounded strings that may take six characters per code unit in JSON.
+const MAX_JOBS_FRAME_LENGTH =
+  MAX_CONNECTIONS * (2 * POOL_JOB_TEXT_MAX * 6 + 128) + 32;
 
 const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("yield") }),
@@ -60,6 +67,10 @@ const Reply = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("numbers"),
     numbers: z.record(z.string(), z.number()),
+  }),
+  z.strictObject({
+    kind: z.literal("jobs"),
+    jobs: z.array(PoolJob).max(MAX_CONNECTIONS),
   }),
   z.strictObject({ kind: z.literal("error") }),
 ]);
@@ -89,6 +100,7 @@ const BudgetMessage = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ version: z.literal(1), kind: z.literal("capacity") }),
   z.strictObject({ version: z.literal(1), kind: z.literal("observe") }),
+  z.strictObject({ version: z.literal(1), kind: z.literal("jobs") }),
   z.strictObject({
     version: z.literal(1),
     kind: z.literal("release"),
@@ -257,7 +269,7 @@ export async function hostBudget(
   const claims = new SharedWorkHost(replacing);
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
-    if (sockets.size >= 8192) {
+    if (sockets.size >= MAX_CONNECTIONS) {
       socket.destroy();
       return;
     }
@@ -277,9 +289,9 @@ export async function hostBudget(
     socket.setTimeout(30_000, () => {
       if (!granted && !claims.has(socket)) socket.destroy();
     });
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString();
-      if (Buffer.byteLength(buffer) > 8192) {
+    socket.setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > MAX_FRAME_LENGTH) {
         socket.destroy();
         return;
       }
@@ -360,6 +372,10 @@ export async function hostBudget(
             granted = grant;
             socket.write(
               `${JSON.stringify({ kind: "grant", permits: grant.permits, numbers: grant.numbers })}\n`,
+            );
+          } else if (message.kind === "jobs") {
+            socket.end(
+              `${JSON.stringify({ kind: "jobs", jobs: scheduler.jobs() })}\n`,
             );
           } else
             socket.end(
@@ -546,10 +562,14 @@ const gateFor = (path: string) => {
 };
 
 /** One connection per grant. Host loss is exposed so heavy children can stop. */
-export function localBudget(directory = budgetDirectory()): Budget {
+export function localBudget(
+  directory = budgetDirectory(),
+): Budget & { jobs(): Promise<PoolJob[] | "outdated"> } {
   const path = join(directory, "budget.sock");
-  const exchange = (message: z.infer<typeof Message>, signal?: AbortSignal) =>
-    new Promise<{ reply: z.infer<typeof Reply>; socket: Socket }>(
+  const exchange = (message: z.infer<typeof Message>, signal?: AbortSignal) => {
+    const maxLength =
+      message.kind === "jobs" ? MAX_JOBS_FRAME_LENGTH : MAX_FRAME_LENGTH;
+    return new Promise<{ reply: z.infer<typeof Reply>; socket: Socket }>(
       (resolve, reject) => {
         signal?.throwIfAborted();
         let socket: Socket | undefined,
@@ -573,10 +593,12 @@ export function localBudget(directory = budgetDirectory()): Budget {
         const withdraw = gateFor(path).enter((entered) => {
           const connection = createConnection(path);
           socket = connection;
-          connection.on("error", () => {
+          connection.on("error", (cause) => {
             if (!ours) entered.ended();
             cleanup();
-            reject(new BudgetUnavailable("Machine budget connection failed"));
+            reject(
+              new BudgetUnavailable("Machine budget connection failed", { cause }),
+            );
           });
           connection.on("close", () => {
             if (!ours) entered.ended();
@@ -588,9 +610,9 @@ export function localBudget(directory = budgetDirectory()): Budget {
             clearTimeout(timer);
             connection.write(`${JSON.stringify(message)}\n`);
           });
-          connection.on("data", (chunk) => {
-            buffer += chunk.toString();
-            if (buffer.length > 8192) {
+          connection.setEncoding("utf8").on("data", (chunk) => {
+            buffer += chunk;
+            if (buffer.length > maxLength) {
               abort();
               return;
             }
@@ -619,6 +641,7 @@ export function localBudget(directory = budgetDirectory()): Budget {
         });
       },
     );
+  };
   const numbers = async (kind: "capacity" | "observe") => {
     const { reply, socket } = await exchange({ version: 1, kind });
     socket.end();
@@ -670,6 +693,27 @@ export function localBudget(directory = budgetDirectory()): Budget {
     },
     capacity: () => numbers("capacity"),
     observe: () => numbers("observe"),
+    async jobs() {
+      try {
+        const { reply, socket } = await exchange(
+          { version: 1, kind: "jobs" },
+          AbortSignal.timeout(30_000),
+        );
+        socket.end();
+        if (reply.kind !== "jobs") throw new Error("Unexpected budget reply");
+        return reply.jobs;
+      } catch (error) {
+        if (error instanceof BudgetRefused) return "outdated";
+        if (
+          error instanceof BudgetUnavailable &&
+          error.cause instanceof Error &&
+          "code" in error.cause &&
+          (error.cause.code === "ENOENT" || error.cause.code === "ECONNREFUSED")
+        )
+          return [];
+        throw error;
+      }
+    },
     async admit(request, signal) {
       // Shortened before this parse, so a host of any build reads the owner it caps.
       const parsed = Request.parse({
@@ -678,7 +722,7 @@ export function localBudget(directory = budgetDirectory()): Budget {
       });
       const admit = (body: Request) =>
         exchange({ version: 1, kind: "admit", request: body }, signal);
-      const supports = (feature: "readings" | "pools") =>
+      const supports = (feature: "readings" | "poolJobs") =>
         exchange({ version: 1, kind: "capacity" }, signal).then(
           ({ reply, socket }) => {
             socket.end();
@@ -689,6 +733,8 @@ export function localBudget(directory = budgetDirectory()): Budget {
             throw failure;
           },
         );
+      if (parsed.resource.kind === "pool" && !(await supports("poolJobs")))
+        throw new OutdatedBudget("Waiting for a current runtime engine.");
       // A host older than readings refuses the `reading` key. On a refusal of a reading, ask the
       // host's capacity: one that reports `readings` refused it for real (a full queue), and the
       // refusal stands, since a resent reading would be admitted as a turn. Any other host is asked
@@ -698,7 +744,7 @@ export function localBudget(directory = budgetDirectory()): Budget {
         async (cause: unknown) => {
           if (!(cause instanceof BudgetRefused)) throw cause;
           if (parsed.resource.kind === "pool") {
-            if (await supports("pools")) throw cause;
+            if (await supports("poolJobs")) throw cause;
             throw new OutdatedBudget("Waiting for a current runtime engine.");
           }
           if (!parsed.priority.reading || (await supports("readings")))

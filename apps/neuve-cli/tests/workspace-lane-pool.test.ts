@@ -35,7 +35,11 @@ test("the keeper reports a queued lane before cloning and withdraws its wait whe
   const grant = await budget.admit({
     owner: "existing-build",
     priority: { class: "interactive", position: "new", stage: 0 },
-    resource: { kind: "pool", pool: "lane" },
+    resource: {
+      kind: "pool",
+      pool: "lane",
+      job: { pid: process.pid, command: "existing build", cwd: root, since: 0 },
+    },
   });
   const reported = Promise.withResolvers<string>();
   const workspace = resolve(import.meta.dir, "../src/workspace-lane.ts");
