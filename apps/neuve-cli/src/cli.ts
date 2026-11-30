@@ -83,6 +83,8 @@ Commands:
               Run or inspect the repository's single background worker.
   jobs [list|inspect|drop|enqueue] [--json] [--repo <path>]
               List, inspect, drop or enqueue background jobs.
+  run --pool <lane|agent> -- <command> [args...]
+              Run a command after the runtime engine grants it a place in the pool.
   auth list|status|add|login|logout|remove|lease [<account>]
               Sign in and manage the accounts reviews run on: ChatGPT (openai), your Claude
               subscription (claude) and accounts added with auth add. Run neuve auth --help for
@@ -208,6 +210,8 @@ const main = async (args: readonly string[]): Promise<number> => {
   const command = args[0];
   if (command === "engine")
     return (await import("./engine-cli.ts")).runEngineCli();
+  if (command === "run")
+    return (await import("./run-cli.ts")).runPoolCli(args.slice(1));
   if (
     !RELEASE_BUILD &&
     command !== "workspace" &&
