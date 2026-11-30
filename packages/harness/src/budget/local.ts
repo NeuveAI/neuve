@@ -1,4 +1,4 @@
-import { readData } from "@neuve/records-core";
+import { readData, Starter, Worker } from "@neuve/records-core";
 import { budgetDirectory } from "@neuve/records-core/budget-directory";
 export { budgetDirectory } from "@neuve/records-core/budget-directory";
 import { SharedWork } from "@neuve/records-core/shared-work";
@@ -14,49 +14,69 @@ import {
 } from "./acquire.ts";
 import { Database } from "bun:sqlite";
 import {
+  appendFileSync,
   chmodSync,
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
+  renameSync,
   rmSync,
+  statSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { availableParallelism, platform } from "node:os";
-import { Worker } from "@neuve/records-core";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 import { Effect } from "effect";
 import {
   BackgroundYield,
   budgetOwner,
   Observation,
+  Pool,
+  POOL_JOB_TEXT_MAX,
+  PoolJob,
   Request,
   Scheduler,
   type Budget,
   type Grant,
   type Numbers,
+  type PoolWaitReason,
   type ReviewLease,
 } from "./scheduler.ts";
 
 class BudgetUnavailable extends Error {}
 /** The host answered and refused the message, as an older host refuses a key it does not know. */
 class BudgetRefused extends Error {}
+class OutdatedBudget extends Error {}
 
 /** How long a release waits for the host's answer; closing the connection releases the grant too. */
 export const RELEASE_WAIT_MS = 2_000;
+const MAX_CONNECTIONS = 8192;
+const MAX_FRAME_LENGTH = 8192;
+// Each job has two bounded strings that may take six characters per code unit in JSON.
+const MAX_JOBS_FRAME_LENGTH =
+  MAX_CONNECTIONS * (2 * POOL_JOB_TEXT_MAX * 6 + 128) + 32;
 
 const Reply = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("queued") }),
   z.strictObject({ kind: z.literal("yield") }),
   z.strictObject({
     kind: z.literal("grant"),
-    permits: z.number().int().positive(),
+    permits: z.number().int().nonnegative(),
     numbers: z.record(z.string(), z.number()).optional(),
   }),
   z.strictObject({
     kind: z.literal("numbers"),
     numbers: z.record(z.string(), z.number()),
+  }),
+  z.strictObject({
+    kind: z.literal("jobs"),
+    jobs: z.array(PoolJob).max(MAX_CONNECTIONS),
   }),
   z.strictObject({ kind: z.literal("error") }),
 ]);
@@ -86,6 +106,12 @@ const BudgetMessage = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ version: z.literal(1), kind: z.literal("capacity") }),
   z.strictObject({ version: z.literal(1), kind: z.literal("observe") }),
+  z.strictObject({ version: z.literal(1), kind: z.literal("jobs") }),
+  z.strictObject({
+    version: z.literal(1),
+    kind: z.literal("set-pid"),
+    pid: PoolJob.shape.pid,
+  }),
   z.strictObject({
     version: z.literal(1),
     kind: z.literal("release"),
@@ -144,6 +170,25 @@ export async function machineThreads() {
       : z.coerce.number().int().min(1).max(performance).parse(override);
   return { threads, efficiency };
 }
+const LANE_THREADS = 4;
+const AGENT_THREADS = 1;
+
+/**
+ * Fit whole jobs into the engine's CPU threads, with room for at least one.
+ * First principles give no per-process memory figure. The free memory macOS
+ * reports leaves out reclaimable cache, so a cap based on it would depend on
+ * when the engine starts. Free memory changes without an event to wake waiters.
+ */
+export function machinePoolCaps(threads: number, env = process.env) {
+  const cap = (jobThreads: number, override: string | undefined) =>
+    override === undefined
+      ? Math.max(1, Math.floor(threads / jobThreads))
+      : z.coerce.number().int().positive().parse(override);
+  return {
+    lane: cap(LANE_THREADS, env.NEUVE_LANE_POOL),
+    agent: cap(AGENT_THREADS, env.NEUVE_AGENT_POOL),
+  };
+}
 export const fixedConcurrency = () =>
   process.env.NEUVE_MODEL_CONCURRENCY === "adaptive"
     ? undefined
@@ -154,7 +199,25 @@ export const fixedConcurrency = () =>
         .max(32)
         .parse(process.env.NEUVE_MODEL_CONCURRENCY ?? "8");
 
-/** Worker startup only. The SQLite write lock lives as long as the host, so a refused socket
+const ENGINE_LOG_LIMIT = 1024 * 1024;
+const ENGINE_LOG_KEEP = 2;
+
+/**
+ * Keeps the newest counts in engine.log. Only the elected host writes under the SQLite write
+ * lock, so rotation needs no lock of its own.
+ */
+function appendEngineLog(path: string, line: string) {
+  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (size + Buffer.byteLength(line) > ENGINE_LOG_LIMIT) {
+    for (let n = ENGINE_LOG_KEEP; n >= 1; n--) {
+      const from = n === 1 ? path : `${path}.${n - 1}`;
+      if (existsSync(from)) renameSync(from, `${path}.${n}`);
+    }
+  }
+  appendFileSync(path, line, { mode: 0o600 });
+}
+
+/** The SQLite write lock lives as long as the host, so a refused socket
  * never permits takeover from a live host. Kernel lock release makes process-ID probes unnecessary. */
 export async function hostBudget(
   input: {
@@ -163,16 +226,38 @@ export async function hostBudget(
     efficiency?: number;
     fixed?: number;
     emit?: (numbers: Numbers) => void;
+    idleGraceMs?: number;
   } = {},
 ) {
   const directory = input.directory ?? budgetDirectory();
   privateDirectory(directory);
   const sized = await machineThreads();
+  const threads = input.threads ?? sized.threads;
+  const engineLog = join(directory, "engine.log");
   const scheduler = new Scheduler(
-    input.threads ?? sized.threads,
+    threads,
     input.efficiency ?? sized.efficiency,
     input.fixed ?? fixedConcurrency(),
-    input.emit,
+    (numbers) => {
+      for (const pool of Pool.options) {
+        const cap = numbers[`${pool}Cap`];
+        if (cap === undefined) continue;
+        const held = numbers[`${pool}Held`];
+        const waiting = numbers[`${pool}Waiting`];
+        try {
+          appendEngineLog(
+            engineLog,
+            `${JSON.stringify({ at: Date.now(), pool, held, waiting, cap })}\n`,
+          );
+        } catch (error) {
+          console.error(error);
+        }
+      }
+      input.emit?.(numbers);
+    },
+    undefined,
+    undefined,
+    { poolCaps: machinePoolCaps(threads) },
   );
   const priorDatabase = existsSync(join(directory, "budget.sqlite"));
   const db = new Database(join(directory, "budget.sqlite"), { create: true });
@@ -230,7 +315,7 @@ export async function hostBudget(
   const claims = new SharedWorkHost(replacing);
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
-    if (sockets.size >= 8192) {
+    if (sockets.size >= MAX_CONNECTIONS) {
       socket.destroy();
       return;
     }
@@ -244,14 +329,15 @@ export async function hostBudget(
       abort.abort();
       granted?.release();
       sockets.delete(socket);
+      scheduleIdle();
     });
     socket.on("error", () => socket.destroy());
     socket.setTimeout(30_000, () => {
       if (!granted && !claims.has(socket)) socket.destroy();
     });
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString();
-      if (Buffer.byteLength(buffer) > 8192) {
+    socket.setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > MAX_FRAME_LENGTH) {
         socket.destroy();
         return;
       }
@@ -280,6 +366,11 @@ export async function hostBudget(
           }
           if (claims.has(socket))
             throw new Error("Claim connections only accept settle or withdraw");
+          if (message.kind === "set-pid") {
+            if (!granted?.setPid) throw new Error("No pool grant to update");
+            granted.setPid(message.pid);
+            return;
+          }
           if (message.kind === "release") {
             granted?.release(message.observation);
             granted = undefined;
@@ -324,7 +415,13 @@ export async function hostBudget(
           requested = true;
           socket.setTimeout(0);
           if (message.kind === "admit") {
-            const grant = await scheduler.admit(message.request, abort.signal);
+            const grant = await scheduler.admit(
+              message.request,
+              abort.signal,
+              () => {
+                socket.write(`${JSON.stringify({ kind: "queued" })}\n`);
+              },
+            );
             if (socket.destroyed) {
               grant.release();
               return;
@@ -332,6 +429,10 @@ export async function hostBudget(
             granted = grant;
             socket.write(
               `${JSON.stringify({ kind: "grant", permits: grant.permits, numbers: grant.numbers })}\n`,
+            );
+          } else if (message.kind === "jobs") {
+            socket.end(
+              `${JSON.stringify({ kind: "jobs", jobs: scheduler.jobs() })}\n`,
             );
           } else
             socket.end(
@@ -368,18 +469,47 @@ export async function hostBudget(
     throw error;
   }
   let closing: Promise<void> | undefined;
-  return {
-    scheduler,
-    claims,
-    close: () =>
-      (closing ??= (async () => {
-        claims.close();
-        for (const socket of sockets) socket.destroy();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const closed = Promise.withResolvers<void>();
+  const close = () =>
+    (closing ??= (async () => {
+      clearTimeout(idleTimer);
+      claims.close();
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      try {
         rmSync(socketPath, { force: true });
+      } finally {
         db.close();
-      })()),
-  };
+      }
+      closed.resolve();
+    })());
+  function scheduleIdle() {
+    if (input.idleGraceMs === undefined || closing || sockets.size) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      void (async () => {
+        if ((await budgetIdle(scheduler, claims)) && !sockets.size)
+          await close();
+      })().catch(closed.reject);
+    }, input.idleGraceMs);
+  }
+  scheduleIdle();
+  return { scheduler, claims, close, closed: closed.promise };
+}
+
+async function budgetIdle(scheduler: Scheduler, claims: SharedWorkHost) {
+  const held = await scheduler.observe();
+  return (
+    held.held +
+      held.providerHeld +
+      held.laneHeld +
+      held.agentHeld +
+      held.waiting +
+      held.activeRuns +
+      claims.size ===
+    0
+  );
 }
 
 /** Connections one process may have waiting in one host's accept queue: macOS's holds 128. */
@@ -489,10 +619,18 @@ const gateFor = (path: string) => {
 };
 
 /** One connection per grant. Host loss is exposed so heavy children can stop. */
-export function localBudget(directory = budgetDirectory()): Budget {
+export function localBudget(
+  directory = budgetDirectory(),
+): Budget & { jobs(): Promise<PoolJob[] | "outdated"> } {
   const path = join(directory, "budget.sock");
-  const exchange = (message: z.infer<typeof Message>, signal?: AbortSignal) =>
-    new Promise<{ reply: z.infer<typeof Reply>; socket: Socket }>(
+  const exchange = (
+    message: z.infer<typeof Message>,
+    signal?: AbortSignal,
+    onQueued?: () => void,
+  ) => {
+    const maxLength =
+      message.kind === "jobs" ? MAX_JOBS_FRAME_LENGTH : MAX_FRAME_LENGTH;
+    return new Promise<{ reply: z.infer<typeof Reply>; socket: Socket }>(
       (resolve, reject) => {
         signal?.throwIfAborted();
         let socket: Socket | undefined,
@@ -516,10 +654,14 @@ export function localBudget(directory = budgetDirectory()): Budget {
         const withdraw = gateFor(path).enter((entered) => {
           const connection = createConnection(path);
           socket = connection;
-          connection.on("error", () => {
+          connection.on("error", (cause) => {
             if (!ours) entered.ended();
             cleanup();
-            reject(new BudgetUnavailable("Machine budget connection failed"));
+            reject(
+              new BudgetUnavailable("Machine budget connection failed", {
+                cause,
+              }),
+            );
           });
           connection.on("close", () => {
             if (!ours) entered.ended();
@@ -531,37 +673,51 @@ export function localBudget(directory = budgetDirectory()): Budget {
             clearTimeout(timer);
             connection.write(`${JSON.stringify(message)}\n`);
           });
-          connection.on("data", (chunk) => {
-            buffer += chunk.toString();
-            if (buffer.length > 8192) {
+          connection.setEncoding("utf8").on("data", (chunk) => {
+            buffer += chunk;
+            if (buffer.length > maxLength) {
               abort();
               return;
             }
-            if (!buffer.includes("\n")) return;
-            entered.replied();
-            try {
-              const reply = readData(
-                Reply,
-                JSON.parse(buffer.slice(0, buffer.indexOf("\n"))),
-                { source: path },
-              );
-              settled = true;
-              connection.removeAllListeners("data");
-              cleanup();
-              if (reply.kind === "yield") {
-                connection.destroy();
-                reject(new BackgroundYield());
-              } else if (reply.kind === "error") {
-                connection.destroy();
-                reject(new BudgetRefused("Machine budget refused request"));
-              } else resolve({ reply, socket: connection });
-            } catch {
-              abort();
+            let index: number;
+            while ((index = buffer.indexOf("\n")) >= 0) {
+              entered.replied();
+              try {
+                const reply = readData(
+                  Reply,
+                  JSON.parse(buffer.slice(0, index)),
+                  { source: path },
+                );
+                buffer = buffer.slice(index + 1);
+                if (reply.kind === "queued") {
+                  if (
+                    message.kind !== "admit" ||
+                    message.request.resource.kind !== "pool"
+                  )
+                    throw new Error("Unexpected budget reply");
+                  onQueued?.();
+                  continue;
+                }
+                settled = true;
+                connection.removeAllListeners("data");
+                cleanup();
+                if (reply.kind === "yield") {
+                  connection.destroy();
+                  reject(new BackgroundYield());
+                } else if (reply.kind === "error") {
+                  connection.destroy();
+                  reject(new BudgetRefused("Machine budget refused request"));
+                } else resolve({ reply, socket: connection });
+              } catch {
+                abort();
+              }
+              return;
             }
           });
         });
       },
     );
+  };
   const numbers = async (kind: "capacity" | "observe") => {
     const { reply, socket } = await exchange({ version: 1, kind });
     socket.end();
@@ -613,14 +769,50 @@ export function localBudget(directory = budgetDirectory()): Budget {
     },
     capacity: () => numbers("capacity"),
     observe: () => numbers("observe"),
-    async admit(request, signal) {
+    async jobs() {
+      try {
+        const { reply, socket } = await exchange(
+          { version: 1, kind: "jobs" },
+          AbortSignal.timeout(30_000),
+        );
+        socket.end();
+        if (reply.kind !== "jobs") throw new Error("Unexpected budget reply");
+        return reply.jobs;
+      } catch (error) {
+        if (error instanceof BudgetRefused) return "outdated";
+        if (
+          error instanceof BudgetUnavailable &&
+          error.cause instanceof Error &&
+          "code" in error.cause &&
+          (error.cause.code === "ENOENT" || error.cause.code === "ECONNREFUSED")
+        )
+          return [];
+        throw error;
+      }
+    },
+    async admit(request, signal, onWaiting) {
       // Shortened before this parse, so a host of any build reads the owner it caps.
       const parsed = Request.parse({
         ...request,
         owner: budgetOwner(request.owner),
       });
       const admit = (body: Request) =>
-        exchange({ version: 1, kind: "admit", request: body }, signal);
+        exchange({ version: 1, kind: "admit", request: body }, signal, () =>
+          onWaiting?.("queued"),
+        );
+      const supports = (feature: "readings" | "poolJobs") =>
+        exchange({ version: 1, kind: "capacity" }, signal).then(
+          ({ reply, socket }) => {
+            socket.end();
+            return reply.kind === "numbers" && reply.numbers[feature] === 1;
+          },
+          (failure: unknown) => {
+            if (failure instanceof BudgetRefused) return false;
+            throw failure;
+          },
+        );
+      if (parsed.resource.kind === "pool" && !(await supports("poolJobs")))
+        throw new OutdatedBudget();
       // A host older than readings refuses the `reading` key. On a refusal of a reading, ask the
       // host's capacity: one that reports `readings` refused it for real (a full queue), and the
       // refusal stands, since a resent reading would be admitted as a turn. Any other host is asked
@@ -628,27 +820,21 @@ export function localBudget(directory = budgetDirectory()): Budget {
       // connection, in either exchange, propagates as itself.
       const { reply, socket } = await admit(parsed).catch(
         async (cause: unknown) => {
-          if (!(cause instanceof BudgetRefused) || !parsed.priority.reading)
+          if (!(cause instanceof BudgetRefused)) throw cause;
+          if (parsed.resource.kind === "pool") {
+            if (await supports("poolJobs")) throw cause;
+            throw new OutdatedBudget();
+          }
+          if (!parsed.priority.reading || (await supports("readings")))
             throw cause;
-          const knowsReadings = await exchange(
-            { version: 1, kind: "capacity" },
-            signal,
-          ).then(
-            ({ reply, socket }) => {
-              socket.end();
-              return reply.kind === "numbers" && reply.numbers.readings === 1;
-            },
-            (failure: unknown) => {
-              if (failure instanceof BudgetRefused) return false;
-              throw failure;
-            },
-          );
-          if (knowsReadings) throw cause;
           const { reading: _reading, ...priority } = parsed.priority;
           return admit({ ...parsed, priority });
         },
       );
-      if (reply.kind !== "grant") {
+      if (
+        reply.kind !== "grant" ||
+        (reply.permits === 0) !== (parsed.resource.kind === "pool")
+      ) {
         socket.destroy();
         throw new Error("Unexpected budget reply");
       }
@@ -665,6 +851,13 @@ export function localBudget(directory = budgetDirectory()): Budget {
         descriptor,
         permits: reply.permits,
         ...(reply.numbers ? { numbers: reply.numbers } : {}),
+        ...(parsed.resource.kind === "pool" && {
+          setPid(pid: number) {
+            socket.write(
+              `${JSON.stringify({ version: 1, kind: "set-pid", pid })}\n`,
+            );
+          },
+        }),
         async release(observation) {
           if (released) return;
           released = true;
@@ -699,6 +892,107 @@ floor.measure = async (account) => ({
   ...(await floorMeasure(account)),
   floor: 1,
 });
+
+function startEngine(directory: string, ready: () => void) {
+  const log = join(directory, "engine.startup.log");
+  const output = openSync(log, "a", 0o600);
+  try {
+    const cli = resolve(
+      import.meta.dir,
+      "../../../../apps/neuve-cli/src/cli.ts",
+    );
+    const child = Bun.spawn([...Starter.currentCliCommand(cli), "engine"], {
+      env: { ...process.env, NEUVE_BUDGET_DIRECTORY: directory },
+      detached: true,
+      stdin: "ignore",
+      stdout: output,
+      stderr: output,
+      ipc(message: unknown, child) {
+        if (message !== "ready") return;
+        child.disconnect();
+        ready();
+      },
+    });
+    child.unref();
+    return child.exited.then((code) => {
+      if (code !== 0)
+        throw new Error(
+          `The runtime engine exited with code ${code}. See ${log}.`,
+        );
+    });
+  } finally {
+    closeSync(output);
+  }
+}
+
+/** Arm before connecting and retry on socket changes without falling back to an unpooled grant. */
+async function admitPoolOnArrival(
+  local: Budget,
+  directory: string,
+  request: Request,
+  signal?: AbortSignal,
+  onWaiting?: (reason: PoolWaitReason) => void,
+): Promise<Grant> {
+  signal?.throwIfAborted();
+  privateDirectory(directory);
+  let changed = Promise.withResolvers<void>();
+  const wake = () => {
+    changed.resolve();
+    changed = Promise.withResolvers<void>();
+  };
+  let revision = 0;
+  const watcher = watch(directory, (_event, name) => {
+    if (name === null || name === "budget.sock") {
+      revision++;
+      wake();
+    }
+  });
+  let watchError: Error | undefined;
+  watcher.on("error", (error) => {
+    watchError = error;
+    wake();
+  });
+  signal?.addEventListener("abort", wake, { once: true });
+  let startedAt = -1;
+  let starting = false;
+  let startupError: unknown;
+  let reported = false;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const notification = changed.promise;
+      const before = revision;
+      try {
+        return await local.admit(request, signal, onWaiting);
+      } catch (cause) {
+        if (cause instanceof OutdatedBudget) {
+          if (!reported) onWaiting?.("outdated");
+          reported = true;
+        } else if (cause instanceof BudgetUnavailable) {
+          if (startupError) throw startupError;
+          if (!starting && startedAt !== before) {
+            starting = true;
+            startedAt = before;
+            void startEngine(directory, wake)
+              .catch((error: unknown) => {
+                startupError = error;
+              })
+              .finally(() => {
+                starting = false;
+                wake();
+              });
+          }
+        } else throw cause;
+      }
+      if (watchError) throw watchError;
+      await notification;
+    }
+  } finally {
+    signal?.removeEventListener("abort", wake);
+    watcher.close();
+  }
+}
+
 function recoveringBudget(
   directory: string,
   worker: boolean,
@@ -794,17 +1088,19 @@ function recoveringBudget(
   };
   return {
     recoverSharedWork: recover,
-    admit: (request, signal) =>
-      execute(async (b) => {
-        const grant = await b.admit(request, signal);
-        return b === floor
-          ? {
-              ...grant,
-              floor: true,
-              numbers: { ...grant.numbers, floor: 1, limit: 4 },
-            }
-          : grant;
-      }, true),
+    admit: (request, signal, onWaiting) =>
+      request.resource.kind === "pool"
+        ? admitPoolOnArrival(local, directory, request, signal, onWaiting)
+        : execute(async (b) => {
+            const grant = await b.admit(request, signal);
+            return b === floor
+              ? {
+                  ...grant,
+                  floor: true,
+                  numbers: { ...grant.numbers, floor: 1, limit: 4 },
+                }
+              : grant;
+          }, true),
     async activate(account, owner) {
       const release = await execute(
         async (b) => (await b.activate?.(account, owner)) ?? (() => {}),
@@ -832,7 +1128,7 @@ export async function workerBudget(
   return budget;
 }
 
-/** Only the long-lived worker loop may elect; all other callers remain clients. */
+/** Records workers may host in process. Clients ask over the socket. */
 export const jobBudget = Effect.flatMap(Worker.Running, (running) =>
   Effect.promise(() => (running ? workerBudget() : clientBudget())),
 );
@@ -844,15 +1140,7 @@ export async function closeWorkerBudget(
     managers.delete(directory);
     return true;
   }
-  const held = await state.host.scheduler.observe();
-  if (
-    (held.held ?? 0) +
-      (held.providerHeld ?? 0) +
-      (held.waiting ?? 0) +
-      (held.activeRuns ?? 0) +
-      state.host.claims.size >
-    0
-  )
+  if (!(await budgetIdle(state.host.scheduler, state.host.claims)))
     return false;
   await state.host.close();
   managers.delete(directory);

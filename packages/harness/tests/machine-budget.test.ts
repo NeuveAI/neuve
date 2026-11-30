@@ -1,12 +1,19 @@
 // These tests exercise scheduling and process lifetime boundaries, which types cannot prove.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type Socket } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import {
   hostBudget,
   localBudget,
+  machinePoolCaps,
   RELEASE_WAIT_MS,
 } from "../src/budget/local.ts";
 import {
@@ -34,6 +41,216 @@ const cpu = (permits = 1): Request => ({
   resource: { kind: "cpu", permits },
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+test("pools cap whole processes independently of CPU and grant in arrival order even when a later request outranks the first", async () => {
+  const budget = new Scheduler(1, 1, 1, undefined, Date.now, false, {
+    poolCaps: { lane: 1, agent: 2 },
+  });
+  const lane = {
+    owner: "build",
+    priority: priority(),
+    resource: {
+      kind: "pool",
+      pool: "lane",
+      job: { pid: 101, command: "bun workspace lane", cwd: "/lane", since: 0 },
+    },
+  } satisfies Request;
+  const agent: Request = {
+    ...lane,
+    resource: { ...lane.resource, pool: "agent" },
+  };
+  await expect(
+    budget.admit({ ...lane, priority: priority("new", "preparation") }),
+  ).rejects.toThrow("Pool requests must be interactive");
+  const [first, agent1, agent2, cpuGrant] = await Promise.all([
+    budget.admit(lane),
+    budget.admit(agent),
+    budget.admit(agent),
+    budget.admit(cpu()),
+  ]);
+  const order: string[] = [];
+  const second = budget.admit(lane).then((grant) => {
+    order.push("second");
+    return grant;
+  });
+  const third = budget
+    .admit({ ...lane, priority: priority("understand"), queuedAt: 0 })
+    .then((grant) => {
+      order.push("third");
+      return grant;
+    });
+  const nextAgent = budget.admit(agent);
+  expect(await budget.capacity()).toMatchObject({
+    pools: 1,
+    laneCap: 1,
+    agentCap: 2,
+  });
+  expect(await budget.observe()).toMatchObject({
+    held: 1,
+    laneHeld: 1,
+    laneWaiting: 2,
+    agentHeld: 2,
+    agentWaiting: 1,
+  });
+  expect(first.permits).toBe(0);
+  expect(order).toEqual([]);
+  first.release();
+  const nextLane = await second;
+  expect(order).toEqual(["second"]);
+  agent1.release();
+  (await nextAgent).release();
+  nextLane.release();
+  (await third).release();
+  agent2.release();
+  cpuGrant.release();
+  expect(order).toEqual(["second", "third"]);
+  expect(await budget.observe()).toMatchObject({
+    held: 0,
+    laneHeld: 0,
+    laneWaiting: 0,
+    agentHeld: 0,
+    agentWaiting: 0,
+  });
+});
+
+test("pool caps fit whole jobs into the engine's threads and accept positive overrides", () => {
+  expect(machinePoolCaps(1, {})).toEqual({ lane: 1, agent: 1 });
+  expect(machinePoolCaps(3, {})).toEqual({ lane: 1, agent: 3 });
+  expect(machinePoolCaps(4, {})).toEqual({ lane: 1, agent: 4 });
+  expect(machinePoolCaps(8, {})).toEqual({ lane: 2, agent: 8 });
+  expect(machinePoolCaps(30, {})).toEqual({ lane: 7, agent: 30 });
+  expect(
+    machinePoolCaps(30, {
+      NEUVE_LANE_POOL: "2",
+      NEUVE_AGENT_POOL: "5",
+    }),
+  ).toEqual({ lane: 2, agent: 5 });
+  expect(() => machinePoolCaps(30, { NEUVE_LANE_POOL: "0" })).toThrow();
+  expect(() => machinePoolCaps(30, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
+});
+
+test("a budget host rotates a full engine log and writes fresh pool counts on admission and release", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pool-log-"));
+  try {
+    const log = join(directory, "engine.log");
+    const full = Buffer.alloc(1024 * 1024, "x");
+    writeFileSync(log, full);
+    writeFileSync(`${log}.1`, "previous\n");
+    writeFileSync(`${log}.2`, "oldest\n");
+    const host = await hostBudget({ directory, threads: 1 });
+    if (!host) throw new Error("Pool log test did not elect a host");
+    try {
+      const grant = await localBudget(directory).admit({
+        owner: "build",
+        priority: priority(),
+        resource: {
+          kind: "pool",
+          pool: "lane",
+          job: {
+            pid: 101,
+            command: "bun workspace lane",
+            cwd: "/lane",
+            since: 0,
+          },
+        },
+      });
+      await grant.release();
+      const cap = Number(process.env.NEUVE_LANE_POOL ?? 1);
+      expect(
+        readdirSync(directory)
+          .filter((name) => name.startsWith("engine.log"))
+          .sort(),
+      ).toEqual(["engine.log", "engine.log.1", "engine.log.2"]);
+      expect(readFileSync(`${log}.2`, "utf8")).toBe("previous\n");
+      expect(readFileSync(`${log}.1`).equals(full)).toBe(true);
+      const lines = readFileSync(log, "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        { at: expect.any(Number), pool: "lane", held: 0, waiting: 1, cap },
+        { at: expect.any(Number), pool: "lane", held: 1, waiting: 0, cap },
+        { at: expect.any(Number), pool: "lane", held: 0, waiting: 0, cap },
+      ]);
+    } finally {
+      await host.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// Both queued asks and granted places must leave the list with their connections.
+test("engine jobs keep their declarations until their connections close", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pool-jobs-"));
+  const waiting = Promise.withResolvers<void>();
+  const withdrawn = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let sawWaiter = false;
+  const host = await hostBudget({
+    directory,
+    threads: 1,
+    emit({ laneHeld, laneWaiting }) {
+      if (laneHeld === 1 && laneWaiting === 1) {
+        sawWaiter = true;
+        waiting.resolve();
+      }
+      if (sawWaiter && laneHeld === 1 && laneWaiting === 0) withdrawn.resolve();
+      if (laneHeld === 0 && laneWaiting === 0) released.resolve();
+    },
+  });
+  if (!host) throw new Error("Job test did not elect a host");
+  const budget = localBudget(directory);
+  const heldJob = {
+    pid: 101,
+    command: `bun workspace lane ${"\x01".repeat(400)}`,
+    cwd: `/län/${"\x01".repeat(400)}`,
+    since: 1000,
+  };
+  const queuedJob = { ...heldJob, pid: 102, since: 2000 };
+  const request = (job: typeof heldJob): Request => ({
+    owner: "build",
+    priority: priority(),
+    resource: { kind: "pool", pool: "lane", job },
+  });
+  const connect = (job: typeof heldJob) => {
+    const socket = createConnection(join(directory, "budget.sock"));
+    socket.on("connect", () =>
+      socket.write(
+        `${JSON.stringify({ version: 1, kind: "admit", request: request(job) })}\n`,
+      ),
+    );
+    return socket;
+  };
+  const held = connect(heldJob);
+  let queued: Socket | undefined;
+  try {
+    const reply = await new Promise<string>((resolve, reject) => {
+      held.once("data", (data) => resolve(data.toString()));
+      held.once("error", reject);
+    });
+    expect(JSON.parse(reply)).toMatchObject({ kind: "grant", permits: 0 });
+    queued = connect(queuedJob);
+    await waiting.promise;
+    expect(await budget.jobs()).toEqual([
+      { ...heldJob, pool: "lane", state: "held" },
+      { ...queuedJob, pool: "lane", state: "waiting" },
+    ]);
+    queued.destroy();
+    await withdrawn.promise;
+    expect(await budget.jobs()).toEqual([
+      { ...heldJob, pool: "lane", state: "held" },
+    ]);
+    held.destroy();
+    await released.promise;
+    expect(await budget.jobs()).toEqual([]);
+  } finally {
+    queued?.destroy();
+    held.destroy();
+    await host.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("priority order, aging within class and background at the next boundary", async () => {
   let now = 0;

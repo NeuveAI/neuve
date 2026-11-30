@@ -6,6 +6,9 @@ export class Heap<T> {
   get size() {
     return this.items.length;
   }
+  [Symbol.iterator]() {
+    return this.items.values();
+  }
   peek() {
     return this.items[0];
   }

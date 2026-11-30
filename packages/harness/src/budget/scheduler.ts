@@ -34,6 +34,24 @@ export const Priority = z.strictObject({
     .optional(),
 });
 export type Priority = z.infer<typeof Priority>;
+export const Pool = z.enum(["lane", "agent"]);
+export type Pool = z.infer<typeof Pool>;
+export const POOL_JOB_TEXT_MAX = 512;
+const PoolJobDeclaration = z.strictObject({
+  pid: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1),
+  command: z.string().min(1).max(POOL_JOB_TEXT_MAX),
+  cwd: z.string().min(1).max(POOL_JOB_TEXT_MAX),
+  since: z.number().int().nonnegative().max(8_640_000_000_000_000),
+});
+export const PoolJob = PoolJobDeclaration.extend({
+  pool: Pool,
+  state: z.enum(["held", "waiting"]),
+});
+export type PoolJob = z.infer<typeof PoolJob>;
 export const Request = z.strictObject({
   queuedAt: z
     .number()
@@ -51,6 +69,11 @@ export const Request = z.strictObject({
     z.strictObject({
       kind: z.literal("provider"),
       account: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
+    z.strictObject({
+      kind: z.literal("pool"),
+      pool: Pool,
+      job: PoolJobDeclaration,
     }),
   ]),
 });
@@ -78,11 +101,17 @@ export interface Grant {
   readonly numbers?: Numbers;
   readonly signal?: AbortSignal;
   readonly descriptor?: number;
+  setPid?(pid: number): void;
   release(observation?: Observation): void | Promise<void>;
 }
 export type ReviewLease = (() => void) & { readonly signal?: AbortSignal };
+export type PoolWaitReason = "queued" | "outdated";
 export interface Budget {
-  admit(request: Request, signal?: AbortSignal): Promise<Grant>;
+  admit(
+    request: Request,
+    signal?: AbortSignal,
+    onWaiting?: (reason: PoolWaitReason) => void,
+  ): Promise<Grant>;
   throttle(
     account: string,
     retryAfter?: boolean,
@@ -352,6 +381,7 @@ const systemTimers: Timers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 export interface SchedulerOptions {
+  readonly poolCaps?: Readonly<Record<Pool, number>>;
   /** `TURN_LINGER_MS` unless set; 0 keeps no released slot from readings. */
   readonly lingerMs?: number;
   /** The linger timer's clock, beside the constructor's `now`. */
@@ -613,6 +643,7 @@ type ProviderState = {
 };
 export class Scheduler implements Budget {
   private readonly cpu = new Waiting();
+  private readonly pools;
   /** Each account's live review leases: how many each owner holds (two of one owner can overlap). */
   private readonly active = new Map<string, Map<string, number>>();
   private readonly providers = new Map<string, ProviderState>();
@@ -640,6 +671,15 @@ export class Scheduler implements Budget {
   ) {
     if (!Number.isInteger(threads) || threads < 1 || threads > 1024)
       throw new Error("Invalid CPU budget");
+    const pool = (cap: number) => ({
+      cap: z.number().int().positive().parse(cap),
+      held: new Set<Waiter>(),
+      queue: new Heap<Waiter>((a, b) => a.sequence - b.sequence),
+    });
+    this.pools = {
+      lane: pool(options.poolCaps?.lane ?? 1),
+      agent: pool(options.poolCaps?.agent ?? 1),
+    };
     if (
       fixed !== undefined &&
       (!Number.isInteger(fixed) || fixed < 1 || fixed > 32)
@@ -697,7 +737,31 @@ export class Scheduler implements Budget {
       backgroundCap: this.backgroundCap,
       // This host orders readings, so a client knows a refusal of one is genuine.
       readings: 1,
+      pools: 1,
+      poolJobs: 1,
+      laneCap: this.pools.lane.cap,
+      agentCap: this.pools.agent.cap,
     };
+  }
+  jobs(): PoolJob[] {
+    const jobs: PoolJob[] = [];
+    const append = (waiters: Iterable<Waiter>, state: PoolJob["state"]) => {
+      for (const {
+        request: { resource },
+      } of waiters) {
+        if (resource.kind === "pool")
+          jobs.push({ ...resource.job, pool: resource.pool, state });
+      }
+    };
+    for (const name of Pool.options) {
+      const pool = this.pools[name];
+      append(pool.held, "held");
+      append(
+        [...pool.queue].sort((a, b) => a.sequence - b.sequence),
+        "waiting",
+      );
+    }
+    return jobs;
   }
   async observe() {
     const providers = [...this.providers.values()];
@@ -705,6 +769,10 @@ export class Scheduler implements Budget {
       held: this.held,
       background: this.background,
       waiting: this.waiting,
+      laneHeld: this.pools.lane.held.size,
+      laneWaiting: this.pools.lane.queue.size,
+      agentHeld: this.pools.agent.held.size,
+      agentWaiting: this.pools.agent.queue.size,
       backgroundYields: this.backgroundYields,
       providerHeld: providers.reduce((n, p) => n + p.held, 0),
       providerAccounts: this.providers.size,
@@ -716,12 +784,20 @@ export class Scheduler implements Budget {
       readingsHeld: providers.reduce((n, p) => n + p.queue.readings.held, 0),
     };
   }
-  admit(input: Request, signal?: AbortSignal): Promise<Grant> {
+  admit(
+    input: Request,
+    signal?: AbortSignal,
+    onWaiting?: (reason: PoolWaitReason) => void,
+  ): Promise<Grant> {
     const request = Request.parse({
         ...input,
         owner: budgetOwner(input.owner),
       }),
       bg = request.priority.class !== "interactive";
+    const poolName =
+      request.resource.kind === "pool" ? request.resource.pool : undefined;
+    if (poolName && bg)
+      return Promise.reject(new Error("Pool requests must be interactive"));
     if (signal?.aborted)
       return Promise.reject(new Error("Budget wait aborted"));
     if (this.waiting >= 4096 || (bg && this.backgroundWaiting >= 3072))
@@ -765,17 +841,22 @@ export class Scheduler implements Budget {
         this.providers.set(request.resource.account, provider);
       }
     }
-    const pool = provider?.queue ?? this.cpu;
+    const queue = poolName
+      ? this.pools[poolName].queue
+      : (provider?.queue ?? this.cpu);
     return new Promise((admit, refuse) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {
-        this.remove(pool, waiter);
+        queue.remove(waiter);
+        this.dequeued(waiter);
+        if (poolName) this.emitPool(poolName);
         refuse(new Error("Budget wait aborted"));
         this.schedule();
       };
       const yieldBackground = () => {
         this.backgroundYields++;
-        this.remove(pool, waiter);
+        queue.remove(waiter);
+        this.dequeued(waiter);
         refuse(new BackgroundYield());
         this.schedule();
       };
@@ -792,10 +873,15 @@ export class Scheduler implements Budget {
       };
       if (bg) timer = setTimeout(yieldBackground, 300_000);
       signal?.addEventListener("abort", abort, { once: true });
-      pool.add(waiter);
+      queue.add(waiter);
       this.waiting++;
       if (bg) this.backgroundWaiting++;
       this.schedule();
+      if (poolName) {
+        this.emitPool(poolName);
+        const pool = this.pools[poolName];
+        if (pool.held.size + pool.queue.size > pool.cap) onWaiting?.("queued");
+      }
     });
   }
   private activeRuns() {
@@ -807,10 +893,6 @@ export class Scheduler implements Budget {
   private drop(account: string, provider: ProviderState) {
     provider.queue.close();
     this.providers.delete(account);
-  }
-  private remove(pool: Waiting | ProviderQueue, w: Waiter) {
-    pool.remove(w);
-    this.dequeued(w);
   }
   private dequeued(w: Waiter) {
     w.cleanup();
@@ -860,6 +942,31 @@ export class Scheduler implements Budget {
     });
   }
   private drain() {
+    for (const name of Pool.options) {
+      const pool = this.pools[name];
+      while (pool.held.size < pool.cap) {
+        const waiter = pool.queue.peek();
+        if (!waiter) break;
+        pool.queue.remove(waiter);
+        this.dequeued(waiter);
+        pool.held.add(waiter);
+        this.emitPool(name);
+        const { resource } = waiter.request;
+        waiter.admit({
+          permits: 0,
+          ...(resource.kind === "pool" && {
+            setPid(pid: number) {
+              resource.job.pid = pid;
+            },
+          }),
+          release: () => {
+            if (!pool.held.delete(waiter)) return;
+            this.emitPool(name);
+            this.schedule();
+          },
+        });
+      }
+    }
     for (const [account, provider] of this.providers) {
       const now = this.now();
       provider.queue.expire(now);
@@ -889,15 +996,12 @@ export class Scheduler implements Budget {
           : this.cpu.next(this.now());
       if (!w) break;
       let bg = w.request.priority.class !== "interactive";
-      let permits =
-        w.request.resource.kind === "cpu"
-          ? Math.min(
-              w.request.resource.permits,
-              bg
-                ? this.backgroundCap
-                : Math.max(1, Math.ceil(this.threads / 2)),
-            )
-          : 1;
+      if (w.request.resource.kind !== "cpu")
+        throw new Error("CPU queue received a non-CPU request");
+      let permits = Math.min(
+        w.request.resource.permits,
+        bg ? this.backgroundCap : Math.max(1, Math.ceil(this.threads / 2)),
+      );
       if (bg)
         permits = Math.min(
           permits,
@@ -923,5 +1027,13 @@ export class Scheduler implements Budget {
       }
       this.grant(w, permits);
     }
+  }
+  private emitPool(name: Pool) {
+    const pool = this.pools[name];
+    this.emit({
+      [`${name}Held`]: pool.held.size,
+      [`${name}Waiting`]: pool.queue.size,
+      [`${name}Cap`]: pool.cap,
+    });
   }
 }
