@@ -1,3 +1,4 @@
+import { Identity } from "@neuve/records-core/capture";
 import { Console } from "node:console";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -28,6 +29,9 @@ config.worker = [process.execPath, "--worker"];
 config.command = cli
 	? basename(process.argv0)
 	: ACE_IDENTIFIER.replace("dev.ace.desktop", "ace").replace(".", "-");
+
+if (cli) await import("./cli-args");
+delete process.env[Identity.ACE_CHAT_VARIABLE];
 
 if (cli) {
 	await import("./cli");

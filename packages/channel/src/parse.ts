@@ -33,10 +33,7 @@ const requestId = z.string().min(1).max(200).refine(value => !reservedReviewRequ
 	message: "The neuve.plan:enter: request-ID namespace is reserved for the host",
 }).optional();
 const agents = z.array(id).min(1).optional();
-/**
- * The author a client claims, which the host replaces with the participant it verified. Defaulted,
- * so every request that carries an author has the field to replace.
- */
+/** Supplies an empty claim for clients that omit the author. */
 const author = z.string().default("");
 
 const answerOp = z.strictObject({

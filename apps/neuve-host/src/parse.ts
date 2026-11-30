@@ -5,7 +5,7 @@ import { ReviewSubmissionSchema, ReviewFeedQuerySchema, ReviewTargetSchema, Revi
 import { z } from "zod";
 
 import { FrameSchema } from "@ace/channel/frame";
-import { ModelRefSchema, RequestSchema, stamp } from "@ace/channel/parse";
+import { ModelRefSchema, RequestSchema } from "@ace/channel/parse";
 import { ExtensionRequestSchema } from "@ace/channel/operations-protocol";
 
 
@@ -114,8 +114,8 @@ z.strictObject({
 		model: ModelRefSchema.optional(),
 		cloud: z.literal(true).optional(),
 	}),
-z.strictObject({ op: z.literal("archive"), channel, archived: z.boolean() }),
-z.strictObject({ op: z.literal("delete"), channel }),
+z.strictObject({ op: z.literal("archive"), channel, archived: z.boolean(), author: z.string().min(1).optional() }),
+z.strictObject({ op: z.literal("delete"), channel, author: z.string().min(1).optional() }),
 z.strictObject({ op: z.literal("channel"), channel, request: RequestSchema }),
 z.strictObject({
 		op: z.literal("terminal"),
@@ -176,11 +176,8 @@ export class Refused extends Error {
 	}
 }
 
-/**
- * One client frame, parsed into a `HostEnvelope` or refused naming each field. `verified` replaces
- * every author a relayed channel request claims.
- */
-export function parseHostEnvelope(text: string, verified: string): HostEnvelope {
+/** Parses one client frame and stamps channel authors with a verified name or the result of resolving the claim. */
+export function parseHostEnvelope(text: string, author: string | ((claim: string) => string)): HostEnvelope {
 	let value: unknown;
 	try {
 		value = JSON.parse(text);
@@ -194,9 +191,11 @@ export function parseHostEnvelope(text: string, verified: string): HostEnvelope 
 	const extended = (body.op === "create" && ("items" in body || "lane" in body)) || (body.op === "channel" && ExtensionRequestSchema.safeParse(body.request).success);
 	const parsed = (native && !extended ? NativeHostRequestSchema : HostRequestSchema).safeParse(body);
 	if (!parsed.success) throw new Refused(id, z.prettifyError(parsed.error));
-	const request: HostRequest = parsed.data.op === "channel"
-		? { ...parsed.data, request: ("author" in parsed.data.request ? {...parsed.data.request, author: verified} : parsed.data.request) }
-		: parsed.data;
+	let request: HostRequest = parsed.data;
+	if (request.op === "channel" && "author" in request.request) {
+		const claim = request.request.author;
+		request = { ...request, request: { ...request.request, author: typeof author === "string" ? author : author(claim) } };
+	}
 	return { id, ...(trace === undefined ? {} : { trace }), ...request };
 }
 

@@ -450,10 +450,10 @@ export type HostRequest =
 	| { op: "fork"; channel: string }
 	| { op: "compute-start"; channel: string }
 	| { op: "compute-stop"; channel: string }
-	| { op: "archive"; channel: string; archived: boolean }
+	| { op: "archive"; channel: string; archived: boolean; author?: string | undefined }
 	/** Archive the project's channels on this host that have no work in progress. */
 	| { op: "archive-inactive"; project: string }
-	| { op: "delete"; channel: string }
+	| { op: "delete"; channel: string; author?: string | undefined }
 	/** Where the owner can move one of this host's idle channels: "local" or a hosting service URL. */
 	| { op: "move-targets"; channel: string }
 	/** Resolves once the channel runs at `target`; its watches end and reattach there. */

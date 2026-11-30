@@ -1889,7 +1889,7 @@ export class Channel {
 	}
 
 	#maySelect(author: string) {
-		if (author !== this.#options.owner) throw new Error("Only the channel's owner can change an agent's model.");
+		if (author !== this.#options.owner) throw new ChannelRefusal("owner_required", "Only the channel's owner can change an agent's model.");
 	}
 
 	async #chat(request: Extract<Request, { op: "chat" }>) {
@@ -1904,7 +1904,7 @@ export class Channel {
 
 	async #share(request: Extract<Request, { op: "share" }>) {
 		if (request.author !== this.#options.owner) {
-			throw new Error("Only the owner can change sharing");
+			throw new ChannelRefusal("owner_required", "Only the owner can change sharing");
 		}
 		const resumed = await this.#harness.commit(async (tx) => {
 			(await tx.doc(SettingsDoc)).shared = request.shared;
@@ -1915,7 +1915,7 @@ export class Channel {
 
 	async #desktop(request: Extract<Request, { op: "desktop" }>) {
 		if (request.author !== this.#options.owner) {
-			throw new Error("Only the owner can change desktop tools access");
+			throw new ChannelRefusal("owner_required", "Only the owner can change desktop tools access");
 		}
 		if (typeof request.enabled !== "boolean") throw new Error("enabled must be a boolean");
 		await this.#harness.commit(async (tx) => {
@@ -1928,7 +1928,7 @@ export class Channel {
 
 	async #rename(request: Extract<Request, { op: "rename" }>): Promise<Metadata> {
 		if (request.author !== this.#options.owner) {
-			throw new Error("Only the owner can rename the channel");
+			throw new ChannelRefusal("owner_required", "Only the owner can rename the channel");
 		}
 		const name = validateName(request.name);
 		const value = await this.#harness.commit(async (tx) => {

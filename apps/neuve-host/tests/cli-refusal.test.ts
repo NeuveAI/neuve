@@ -1,56 +1,57 @@
-// A channel policy refusal must survive a worker reply and reach Ace's JSON stderr.
-import { errorFrame } from "@ace/channel/frame";
-import { parseRequest } from "@ace/channel/parse";
 import { expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { Fixture, OWNER } from "../../../packages/channel/tests/helpers";
-import { lines } from "../src/lines";
-import { parseWorkerEnvelope } from "../src/parse";
+import { scratch, OWNER } from "../../../packages/channel/tests/helpers";
+import { localStorageProfile } from "../../../scripts/pi-storage";
 
-test("ace ask reports a channel refusal with its reason and exit 1", async () => {
-	const fixture = await Fixture.create();
-	const author = "agent@fixture";
-	const home = join(fixture.root, "ace");
-	const channel = join(home, "channels", "refusal");
-	const preload = join(home, "bind.ts");
-	let peer: Socket | undefined;
-	const server = createServer((socket) => {
-		peer = socket;
-		lines(socket, async (line) => {
-			const { id, ...request } = parseWorkerEnvelope(line);
-			try {
-				const value = await fixture.request(parseRequest(request, author));
-				socket.write(`${JSON.stringify({ id, ok: true, value })}\n`);
-			} catch (error) {
-				socket.write(`${JSON.stringify(errorFrame(id, error))}\n`);
-			}
-		});
-	});
+const target = "0000000000000001";
+const other = "0000000000000002";
+const unknown = "0000000000000003";
+const invalidChat = {
+	class: "refused",
+	reason: "invalid_chat_identity",
+	message: "NEUVE_ACE_CHAT is malformed. Expected <channel id>/<chat number>.",
+};
+
+async function run(command: readonly [string, ...string[]], chatEnvironment?: string) {
+	const root = await scratch();
+	const home = join(root, "ace");
+	const lanes = join(root, "lanes");
 	try {
-		await fixture.request({ op: "share", author: OWNER, shared: true });
-		await mkdir(channel, { recursive: true });
-		await writeFile(join(channel, "channel.json"), JSON.stringify({
-			version: 2, id: "refusal", name: "refusal", owner: author, local: true,
-			prefix: "refusal", named: true, project: fixture.project, created: 0,
+		await mkdir(home);
+		await mkdir(lanes);
+		const source = resolve(import.meta.dir, "../../..");
+		const profile = await localStorageProfile(source, root);
+		await writeFile(join(home, "workspace-runtime.json"), JSON.stringify({
+			version: 1, source, profile, settings: join(home, "settings"), keychain: "fixture",
+			configuration: {
+				home, lanes, user: OWNER, port: 12345,
+				worker: [process.execPath], channelScope: "local",
+			},
 		}));
-		await writeFile(preload, `
-			import {bind} from ${JSON.stringify(resolve(import.meta.dir, "../src/catalog.ts"))};
-			bind({home: ${JSON.stringify(home)}, user: ${JSON.stringify(author)}, local: true});
-		`);
-		await new Promise<void>((ready, reject) => {
-			server.once("error", reject);
-			server.listen(join(channel, "channel.sock"), ready);
-		});
+		for (const [id, name, prefix] of [
+			[target, "refusal", "neuve/refusal"],
+			[other, "renamed", "neuve/original"],
+		] as const) {
+			const directory = join(home, "channels", id);
+			await mkdir(directory, { recursive: true });
+			await writeFile(join(directory, "channel.json"), JSON.stringify({
+				version: 2, id, name, owner: OWNER, local: true, prefix, named: true,
+				project: source, created: 0,
+			}));
+		}
+		const preload = command[0] === "review"
+			? "../../neuve-cli/tests/fixtures/ace-review-caller.ts"
+			: "fixtures/cli-worker-socket.ts";
 		const child = Bun.spawn([
-			process.execPath, "--no-env-file", "--preload", preload,
+			process.execPath, "--no-env-file", "--preload",
+			resolve(import.meta.dir, preload),
 			resolve(import.meta.dir, "../../neuve-cli/src/ace-cli.ts"),
-			"ask", "refusal", "--detach", "--json", "Hello",
+			...command, "--json",
 		], {
 			env: {
-				...process.env, ACE_HOME: home, ACE_CONFIG_HOME: home, ACE_USER: author,
-				NEUVE_WORKSPACE_PROJECT: undefined,
+				...process.env, ACE_HOME: home, ACE_CONFIG_HOME: join(home, "settings"), ACE_USER: "unconfigured",
+				NEUVE_WORKSPACE_PROJECT: undefined, NEUVE_ACE_CHAT: chatEnvironment,
 			},
 			stdin: "ignore", stdout: "pipe", stderr: "pipe",
 			timeout: 10_000,
@@ -58,14 +59,75 @@ test("ace ask reports a channel refusal with its reason and exit 1", async () =>
 		const [code, stdout, stderr] = await Promise.all([
 			child.exited, child.stdout.text(), child.stderr.text(),
 		]);
-		expect({ code, stdout, stderr }).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: '{"status":"error","class":"refused","reason":"person_required","message":"Only a person can set the chat\'s attendance."}\n',
-		});
+		const request = Bun.file(join(home, "author"));
+		const author = await request.exists() ? await request.text() : undefined;
+		return { code, stdout, stderr, author };
 	} finally {
-		peer?.destroy();
-		if (server.listening) await new Promise<void>((done) => server.close(() => done()));
-		await fixture.dispose();
+		await rm(root, { recursive: true, force: true });
 	}
+}
+
+test.each([
+	["person", undefined, OWNER],
+	["same-channel agent", `${target}/7`, "agent@7"],
+	["other-channel agent", `${other}/7`, "agent@original"],
+	["unknown-channel agent", `${unknown}/7`, `agent@${unknown}`],
+] as const)("ace say sends the %s author through the configured workspace entry", async (_label, chat, author) => {
+	expect(await run(["say", "refusal", "Hello"], chat)).toEqual({
+		code: 0, stdout: '{"chat":1,"submission":13,"entry":12}\n', stderr: "", author,
+	});
+}, 20_000);
+
+test.each(["", target, `${target}/abc`])(
+	"ace say refuses invalid chat identity %j before writing",
+	async (chat) => {
+		expect(await run(["say", "refusal", "Hello"], chat)).toEqual({
+			code: 1, stdout: "", stderr: `${JSON.stringify({ status: "error", ...invalidChat })}\n`,
+			author: undefined,
+		});
+	},
+	20_000,
+);
+
+test("ace ls lists channels with a malformed chat identity", async () => {
+	expect(await run(["ls"], `${target}/abc`)).toEqual({
+		code: 0,
+		stdout: expect.stringContaining(`refusal\t${target}\tdormant\tautomatic\t`),
+		stderr: "",
+		author: undefined,
+	});
+}, 20_000);
+
+test("ace ask --detach accepts an agent author", async () => {
+	expect(await run(["ask", "refusal", "--detach", "Hello"], `${target}/7`)).toEqual({
+		code: 0, stdout: '{"chat":1,"submission":14,"entry":13}\n', stderr: "", author: "agent@7",
+	});
+}, 20_000);
+
+test("ace review keeps its chat for Records caller lookup", async () => {
+	const result = await run(["review", "HEAD~1..HEAD"], `${target}/7`);
+	expect(result.code, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout)).toMatchObject({
+		_tag: "Linked", method: "ancestry", harness: "neuve-pi", sessionId: target, subagentId: "7",
+	});
+}, 20_000);
+
+test.each([
+	["archive", "Archived refusal. Resume it with: ace unarchive refusal\n"],
+	["delete", `Deleted refusal. Its lane branches remain in ${resolve(import.meta.dir, "../../..")}.\n`],
+] as const)("ace %s sends the agent author when it kills the worker", async (command, stdout) => {
+	expect(await run([command, "refusal"], `${target}/7`)).toEqual({
+		code: 0, stdout, stderr: "", author: "agent@7",
+	});
+}, 20_000);
+
+test.each([
+	[["answer", "refusal", "--choice", "1", "enter-plan"], "person_required", "Only a person can answer this request."],
+	[["rename", "refusal", "renamed"], "owner_required", "Only the owner can rename the channel"],
+] as const)("ace %j reports the channel refusal with its reason and exit 1", async (command, reason, message) => {
+	expect(await run(command, `${target}/7`)).toEqual({
+		code: 1, stdout: "",
+		stderr: `${JSON.stringify({ status: "error", class: "refused", reason, message })}\n`,
+		author: "agent@7",
+	});
 }, 20_000);

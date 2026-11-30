@@ -359,6 +359,7 @@ function request(lanes: Unready[]): string {
  */
 async function push(
 	record: catalog.Listing,
+	author: string,
 	waiting: (text: string | null) => void,
 ): Promise<void> {
 	const lanes = await unready(record);
@@ -373,7 +374,7 @@ async function push(
 	const connection = await Connection.open(record.id);
 	let status: string;
 	try {
-		const ask = { op: "ask", author: catalog.user, text: request(lanes) } as const;
+		const ask = { op: "ask", author, text: request(lanes) } as const;
 		const { submission } = await connection.request<{ submission: number }>(ask);
 		waiting(`Waiting for the agent to push ${names}…`);
 		status = await connection.request<string>({ op: "wait", submission });
@@ -420,6 +421,7 @@ function ready(id: string, to: string): catalog.Listing {
 export async function move(
 	id: string,
 	target: string,
+	author: string,
 	waiting: (text: string | null) => void = () => {},
 	starting: (run: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<void> {
@@ -427,7 +429,7 @@ export async function move(
 	const checked = ready(id, to);
 	// A resumed move is already fenced, so its lanes were ready before.
 	if (to === COMPUTE && !checked.moving) {
-		await push(checked, waiting).catch((error) => {
+		await push(checked, author, waiting).catch((error) => {
 			throw stranded(error, remains(checked));
 		});
 	}

@@ -149,12 +149,12 @@ function seed(info: ChannelInfo, changes: Changes, lane: { name: string } | unde
 	return lines.join("\n");
 }
 
-export async function kill(id: string): Promise<void> {
-	// Only the owner reaches this, through archive, delete, or ace kill.
+export async function kill(id: string, author?: string): Promise<void> {
 	const { hosted, compute, owner } = catalog.read(id);
+	const body = { op: "kill", author: author ?? owner } as const;
 	if (hosted) {
 		if (compute && await frozen(id)) return;
-		return request<void>(id, { op: "kill", author: owner });
+		return request<void>(id, body);
 	}
 	const connection = await Connection.running(id);
 	if (!connection) return;
@@ -162,7 +162,7 @@ export async function kill(id: string): Promise<void> {
 	try {
 		await Promise.race([
 			(async () => {
-				await connection.request({ op: "kill", author: owner });
+				await connection.request(body);
 				// The reply only confirms the abort; the worker closes sockets after storage and tools.
 				await connection.closed;
 			})(),
@@ -179,8 +179,13 @@ export async function kill(id: string): Promise<void> {
 	}
 }
 
-export async function archive(id: string, archived: boolean, stopWorkspaces = stopLaneWorkspaces): Promise<catalog.Listing> {
-	if (archived) await kill(id);
+export async function archive(
+	id: string,
+	archived: boolean,
+	stopWorkspaces = stopLaneWorkspaces,
+	author?: string,
+): Promise<catalog.Listing> {
+	if (archived) await kill(id, author);
 	const record = { ...catalog.read(id), archived };
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
@@ -321,9 +326,9 @@ export async function archiveInactive(root: string): Promise<string[]> {
  * Kills the worker and keeps its lock, so a client still watching the channel cannot start another
  * worker over storage being removed. A worker that started before the lock is killed in turn.
  */
-async function hold(id: string): Promise<void> {
+async function hold(id: string, author?: string): Promise<void> {
 	for (let wait = 50; wait < 5000; wait *= 2) {
-		await kill(id);
+		await kill(id, author);
 		if (catalog.lock(id)) return;
 		await Bun.sleep(wait);
 	}
@@ -333,7 +338,7 @@ async function hold(id: string): Promise<void> {
 /**
  * Removes the channel and its clean worktrees. Lane branches stay in the project.
  */
-export async function remove(id: string): Promise<void> {
+export async function remove(id: string, author?: string): Promise<void> {
 	const record = catalog.read(id);
 	const { hosted, compute } = record;
 	if (compute) {
@@ -348,7 +353,7 @@ export async function remove(id: string): Promise<void> {
 			throw new Error(`${reason} The channel and its cloud workspace were kept.`);
 		}
 	} else if (hosted) {
-		await kill(id);
+		await kill(id, author);
 		const response = await fetch(`${hosted}/channels/${id}`, {
 			method: "DELETE",
 			headers: await hostedAuth(),
@@ -359,7 +364,7 @@ export async function remove(id: string): Promise<void> {
 			);
 		}
 	} else {
-		await hold(id);
+		await hold(id, author);
 		await stopChannelLaneWorkspaces(record);
 	}
 	try {
