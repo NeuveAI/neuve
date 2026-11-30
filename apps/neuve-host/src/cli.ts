@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { asCliFailure, CliFailure, reportFailure, usageFailure } from "@neuve/runtime/failure";
+import { asCliFailure, CliFailure, reportFailure, shellWord, usageFailure } from "@neuve/runtime/failure";
 
 import { EffortSchema } from "@ace/channel/parse";
-import { ChannelRefusal, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type ModelRef, type Request } from "@ace/channel/protocol";
+import { ChannelRefusal, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type MessagePosted, type ModelRef, type Request } from "@ace/channel/protocol";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 
 import { appUrl, token } from "./auth";
 import { backup, restore } from "./backup";
@@ -70,11 +71,15 @@ const USAGE = `ace — channels on this host
   ace import <file> [--project <dir>] [--name <name>] [--now]
                                                 add a seed as a new local channel; --now moves its
                                                 newest message to now
-  ace say <channel> [--chat <id>] <text…>        post without invoking the agent
-  ace ask <channel> [--chat <id>] [--model <provider/id>] [--effort <level>] [--detach] <text…>
-                                                exits 1 if the run fails or is stopped; --effort
-                                                 is one the model lists, kept for the chat's later runs
-  ace watch <channel> [--chat <id>] [--plans] [--builds]
+  ace say <channel> [--chat <id>] [--json] <text…>
+                                                post without invoking the agent and print the entry
+  ace ask <channel> [--chat <id>] [--model <provider/id>] [--effort <level>] [--detach [--json]] <text…>
+                                                exits 1 if the run fails or is stopped
+                                                --effort is kept for later runs
+                                                --detach prints the entry and returns
+                                                say and ask --detach print the submission if queued
+  ace watch <channel> [--chat <id>] [--after <entry>] [--plans] [--builds]
+                                                replay and follow, excluding the --after entry
   ace answer <channel> [--chat <id>] <text…>     answer the chat's waiting question in writing
   ace answer <channel> [--chat <id>] --choice <number> <call>
                                                 select an option on the displayed question
@@ -132,6 +137,15 @@ function effort(value: string) {
 
 function chat(): ChatId | undefined {
 	return flags.chat === undefined ? undefined : Number(flags.chat);
+}
+
+function printPosted({ submission, entry }: MessagePosted, channel: { name: string; ref: string }, op: "say" | "ask") {
+	const id = chat();
+	if (flags.json) return console.log(JSON.stringify({ chat: id ?? ROOT_CONVERSATION_ID, submission, entry }));
+	if (entry === undefined) return console.log(`Queued in ${channel.name} as submission ${submission}. No entry yet.`);
+	const posted = op === "say" ? `Posted to ${channel.name}` : `Asked ${channel.name}'s agent`;
+	const target = [config.command, "watch", channel.ref, ...(id === undefined ? [] : ["--chat", String(id)])];
+	console.log(`${posted} at entry ${entry}.\n${[...target, "--after", String(entry)].map(shellWord).join(" ")}`);
 }
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -214,13 +228,13 @@ function render(event: Event, info: ChannelInfo) {
 type Session = { request<T = unknown>(request: Request, watch?: Watch): Promise<T>; close(): void };
 
 /** Once watching; `ended` resolves when its channel or relaying host ends the watch. */
-async function watch(session: Session, replay = true) {
+async function watch(session: Session, replay = true, after?: number) {
 	const info = await session.request<ChannelInfo>({ op: "info" });
 	let live = false;
 	const closed = Promise.withResolvers<void>();
 	let runOpen = false;
 	let runEnd: PromiseWithResolvers<void> | undefined;
-	await session.request({ op: "watch", chat: chat(), stops: true, ...(replay && flags.plans ? { plans: true, planComments: true } : {}), ...(flags.builds ? { builds: true } : {}) }, {
+	await session.request({ op: "watch", chat: chat(), stops: true, after, ...(replay && flags.plans ? { plans: true, planComments: true } : {}), ...(flags.builds ? { builds: true } : {}) }, {
 		event(event) {
 			if (event.kind === "live") return void (live = true);
 			if (live || replay) render(event, info);
@@ -443,7 +457,7 @@ function advice(conflict: HostConflict): CliFailure {
 async function main(args: string[]) {
 	const extended = await (await import("./runtime-hooks")).runtimeHooks().command?.(args);
 	if (extended !== undefined) return extended;
-	const { values, positionals } = parseHostArgs(args, config.command);
+	const { values, positionals, after } = parseHostArgs(args, config.command);
 	flags = values;
 	const [command, ref, ...rest] = positionals;
 	invoked = command;
@@ -689,10 +703,11 @@ async function main(args: string[]) {
 						2,
 					));
 				}
-				case "say":
+				case "say": {
 					if (!text) throw usageFailure("Nothing to say");
-					await session.request({ op: "say", chat: chat(), author: catalog.user, text });
-					return console.log(`Posted to ${name}.`);
+					const receipt = await session.request<MessagePosted>({ op: "say", chat: chat(), author: catalog.user, text });
+					return printPosted(receipt, { name, ref }, "say");
+				}
 				case "ask": {
 					if (!text) throw usageFailure("Nothing to ask");
 					const body = {
@@ -717,13 +732,11 @@ async function main(args: string[]) {
 							: new Error(message);
 					};
 					if (flags.detach) {
-						await session.request(body).catch(refused);
-						return console.log(
-							`Asked ${name}'s agent; the run continues. Follow it with: ace watch ${name}`,
-						);
+						const receipt = await session.request<MessagePosted>(body).catch(refused);
+						return printPosted(receipt, { name, ref }, "ask");
 					}
 					const watching = await watch(session, false);
-					const { submission } = await session.request<{ submission: number }>(body).catch(
+					const { submission } = await session.request<MessagePosted>(body).catch(
 						refused,
 					);
 					process.prependListener("SIGINT", () => {
@@ -767,7 +780,7 @@ async function main(args: string[]) {
 					return;
 				}
 				case "watch":
-					return await (await watch(session)).ended;
+					return await (await watch(session, true, after)).ended;
 				case "chat": {
 					const body = {
 						op: "chat",

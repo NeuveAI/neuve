@@ -174,6 +174,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		op: z.literal("watch"),
 		chat,
 		turns: turns.optional(),
+		after: id.optional(),
 		...replayFlags,
 		approvals: z.boolean().optional(),
 		queue: z.boolean().optional(),
@@ -183,6 +184,9 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		plans: z.boolean().optional(),
 		planComments: z.boolean().optional(),
 		builds: z.boolean().optional(),
+	}).refine(({ after, turns }) => after === undefined || turns === undefined, {
+		message: "Choose either after or turns.",
+		path: ["after"],
 	}),
 	ApprovalAnswerSchema,
 ]);

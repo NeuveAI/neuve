@@ -32,6 +32,9 @@ export type Usage = {
 export type ChatId = number;
 export type EntryId = number;
 
+/** A posted message's submission and its entry, once placed in the chat. */
+export type MessagePosted = { submission: number; entry?: EntryId };
+
 export type Metadata = { name: string; summary: string; revision: number };
 
 /**
@@ -262,9 +265,7 @@ export type PlanCommentSend = { at: number; submission: number; entry?: EntryId 
  * because a reply goes only with its comment or after the comment has reached the chat, and says
  * why in a sentence for the person.
  */
-export type PlanCommentsSent = {
-	submission: number;
-	entry?: EntryId;
+export type PlanCommentsSent = MessagePosted & {
 	comments: string[];
 	keptReplies?: { ids: string[]; reason: string };
 };
@@ -757,8 +758,10 @@ export type Request =
 	| ({
 		op: "watch";
 		chat?: ChatId;
-		/** Replay only the newest this many turns. Omit to replay the whole chat. */
+		/** Replay only the newest this many turns. */
 		turns?: number;
+		/** Replay strictly after this entry in the chat. Mutually exclusive with turns. */
+		after?: EntryId;
 		/** Include approval-requests events; older clients do not understand them. */
 		approvals?: boolean;
 		/** Include queue events; older clients do not understand them. */
@@ -922,7 +925,7 @@ export type Event =
 	/** `author` is writing in the chat; live only, and stale once a few seconds pass without another. */
 	| { kind: "typing"; chat: ChatId; author: string };
 
-export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off"] as const;
+export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off", "entry_not_found"] as const;
 type ChannelRefusalReason = typeof CHANNEL_REFUSAL_REASONS[number];
 
 export class ChannelRefusal extends Error {

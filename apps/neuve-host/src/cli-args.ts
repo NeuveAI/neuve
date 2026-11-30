@@ -9,6 +9,7 @@ const OPTIONS = {
 	local: { type: "boolean" },
 	compute: { type: "boolean" },
 	chat: { type: "string" },
+	after: { type: "string" },
 	port: { type: "string" },
 	all: { type: "boolean" },
 	plans: { type: "boolean" },
@@ -51,5 +52,12 @@ export function parseHostArgs(args: readonly string[], name: string, extensions:
 		if (!/^\d+$/.test(parsed.values.port) || port > 65535 || (port === 0 && command !== "serve"))
 			throw usageFailure("Invalid host port");
 	}
-	return parsed;
+	const value = parsed.values.after;
+	if (value === undefined || parsed.values.help || parsed.values.version)
+		return { ...parsed, after: undefined };
+	if (command !== "watch") throw usageFailure(`--after applies only to ${name} watch.`);
+	const after = Number(value);
+	if (!/^\d+$/.test(value) || !Number.isSafeInteger(after))
+		throw usageFailure("--after needs a nonnegative entry ID.");
+	return { ...parsed, after };
 }
