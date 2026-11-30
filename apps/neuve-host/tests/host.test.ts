@@ -269,7 +269,9 @@ test("an archived build can be stopped by the verified person", async () => {
 	await client.channel(record.id, { op: "plan-approve", author: OWNER, plan: draft.id, hash: draft.hash });
 	const build = await until(() => events.findLast(event => event.kind === "builds")?.builds.find(build => build.state.kind === "started"), "the started build");
 	await client.request({ op: "archive", channel: record.id, archived: true });
-	await client.channel(record.id, { op: "build-stop", author: "agent@claimed", build: build.id });
+	await expect(client.channel(record.id, { op: "build-stop", author: "agent@claimed", build: build.id }))
+		.rejects.toThrow("Only a person can stop the plan's agents.");
+	await client.channel(record.id, { op: "build-stop", author: "someone-else", build: build.id });
 	const archived = await Connection.open(record.id);
 	try {
 		const events: Event[] = [];
