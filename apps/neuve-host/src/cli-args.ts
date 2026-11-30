@@ -80,7 +80,7 @@ export function parseHostArgs(args: readonly string[], name: string, extensions:
 	if (!once) return { ...parsed, after, wait: undefined };
 	const duration = timeout === undefined ? "30m" : /^\d+$/.test(timeout) ? `${timeout}s` : timeout;
 	const milliseconds = durationMs(duration);
-	if (milliseconds === undefined || milliseconds > 2_147_483_647)
-		throw usageFailure("--timeout takes seconds or a duration such as 10m or 2h, up to 2147483 seconds.");
+	if (milliseconds === undefined || milliseconds < 1 || milliseconds > 2_147_483_647)
+		throw usageFailure("--timeout takes a positive duration such as 10m or 2h, or seconds up to 2147483.");
 	return { ...parsed, after, wait: { after, duration, milliseconds } satisfies WatchOnce };
 }

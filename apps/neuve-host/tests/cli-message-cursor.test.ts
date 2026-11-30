@@ -2,7 +2,7 @@
 import { errorFrame } from "@ace/channel/frame";
 import { parseRequest } from "@ace/channel/parse";
 import type { MessagePosted } from "@ace/channel/protocol";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, Socket } from "node:net";
@@ -105,7 +105,10 @@ test("ace watch --once returns a live or replayed answer and reports silence", (
 	withCursorChannel(async ({ fixture, ace, watching }) => {
 		const finish = Promise.withResolvers<void>();
 		fixture.script(
-			fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage([
+				fauxText("Let me read the README first."),
+				fauxToolCall("read", { path: "README.md" }),
+			], { stopReason: "toolUse" }),
 			async () => {
 				await finish.promise;
 				return fauxAssistantMessage("Here is the answer.");
@@ -146,5 +149,24 @@ test("ace watch --once returns a live or replayed answer and reports silence", (
 			reason: "timeout",
 			message: `Nothing came after entry ${reply.entry} within 1s.`,
 			next: [{ command: ["ace", ...retry].join(" "), argv: ["ace", ...retry], when: "To wait again" }],
+		});
+	}), 25_000);
+
+test("ace watch --once prints a failed run's last reply and exits 1", () =>
+	withCursorChannel(async ({ fixture, ace }) => {
+		fixture.script(fauxAssistantMessage("", {
+			stopReason: "error", errorMessage: "The model rejected the request.",
+		}));
+		const { submission, entry } = await fixture.request<MessagePosted>({
+			op: "ask", author: OWNER, text: "Read the README.",
+		});
+		expect(await fixture.request({ op: "wait", submission })).toBe("unanswered");
+		const result = await ace("watch", "cursor", "--after", String(entry), "--once", "--json");
+		expect(result.code).toBe(1);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			kind: "reply", entry: expect.any(Number), error: "The model rejected the request.",
+		});
+		expect(JSON.parse(result.stderr)).toEqual({
+			status: "error", class: "failed", reason: "run_failed", message: "The model rejected the request.",
 		});
 	}), 25_000);

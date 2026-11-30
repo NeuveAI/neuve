@@ -95,7 +95,11 @@ test("watch resumes from an entry that threshold compaction removed from the act
 
 	const watch = await channel.watch({ op: "watch", after });
 	await watch.stop();
-	expect(watch.of("reply").map(event => event.text)).toEqual(["Continued", "Later"]);
+	expect(watch.events.flatMap(event => {
+		if (event.kind === "reply") return [event.text];
+		if (event.kind === "message") return [event.text.split(" ", 1)[0]];
+		return [];
+	})).toEqual(["First", "Middle", "Second", "Latest", "Continued", "Continue", "Later"]);
 });
 
 test("watch refuses an entry from outside the chat", async () => {

@@ -80,7 +80,7 @@ const USAGE = `ace — channels on this host
   ace watch <channel> [--chat <id>] [--plans] [--builds]
             [--after <entry> [--once [--timeout <duration>] [--json]]]
                                                 --after replays what comes after <entry>, then follows
-                                                --once prints the first message or reply and its entry
+                                                --once prints a message or a finished run's last reply
                                                 timeout defaults to 30m, with bare numbers in seconds
   ace answer <channel> [--chat <id>] <text…>     answer the chat's waiting question in writing
   ace answer <channel> [--chat <id>] --choice <number> <call>
@@ -259,9 +259,10 @@ async function watch(session: Session, replay = true, after?: number) {
 	};
 }
 
-/** Wait for the first message or reply after an entry, as in Vercel Board's `wait` (packages/board/src/cli/main.ts). */
+/** Wait after an entry, as in Vercel Board's `wait` (packages/board/src/cli/main.ts), and finish on a message or completed run. */
 async function watchOnce(session: Session, { after, duration, milliseconds }: WatchOnce, args: string[]) {
 	type Match = Extract<Event, { kind: "message" | "reply" }>;
+	type Reply = Extract<Match, { kind: "reply" }>;
 	const match = Promise.withResolvers<{ event: Match; info: ChannelInfo }>();
 	const timer = setTimeout(() => {
 		match.reject(new CliFailure("failed", "timeout", `Nothing came after entry ${after} within ${duration}.`, [{
@@ -270,18 +271,56 @@ async function watchOnce(session: Session, { after, duration, milliseconds }: Wa
 		}]));
 	}, milliseconds);
 	try {
-		void session.request<ChannelInfo>({ op: "info" }).then(info =>
-			session.request({ op: "watch", chat: chat(), after }, {
+		void session.request<ChannelInfo>({ op: "info" }).then(info => {
+			const id = chat() ?? ROOT_CONVERSATION_ID;
+			let busy = info.chats.some(chat => chat.id === id && chat.busy);
+			let live = false;
+			let snapshotRun = false;
+			let reply: Reply | undefined;
+			let replyContinues = false;
+			const finish = (event: Match) => match.resolve({ event, info });
+			return session.request({ op: "watch", chat: id, after }, {
 				event(event) {
-					if (event.kind === "message" || event.kind === "reply") match.resolve({ event, info });
+					switch (event.kind) {
+						case "reply":
+							reply = event;
+							replyContinues = false;
+							return;
+						case "tool":
+							if (!live && !event.unrun) replyContinues = true;
+							return;
+						case "message":
+							return finish(!live && reply && !replyContinues ? reply : event);
+						case "run":
+							if (!live) {
+								busy = event.state === "start";
+								snapshotRun = busy;
+							} else if (event.state === "end") {
+								if (reply) finish(reply);
+								else match.reject(new CliFailure("failed", "run_no_reply", `The run ended without a reply after entry ${after}.`));
+							}
+							return;
+						case "live":
+							live = true;
+							// The watch snapshot can be idle even if the earlier info read saw a run.
+							if (!snapshotRun) busy = false;
+							if (!busy && reply) finish(reply);
+					}
 				},
 				closed: error => match.reject(new Error(error)),
-			})
-		).catch(match.reject);
+			});
+		}).catch(match.reject);
 		const { event, info } = await match.promise;
-		if (flags.json) return console.log(JSON.stringify(event));
-		render(event, info);
-		console.log(`Entry ${event.entry}.`);
+		if (flags.json) {
+			console.log(JSON.stringify(event));
+		} else {
+			render(event, info);
+			console.log(`Entry ${event.entry}.`);
+		}
+		if (event.kind === "reply") {
+			if (event.error !== undefined) throw new CliFailure("failed", "run_failed", event.error);
+			if (event.stopped) throw new CliFailure("failed", "run_stopped", "The run was stopped.");
+		}
 	} finally {
 		clearTimeout(timer);
 	}
