@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {fauxAssistantMessage, fauxToolCall} from "@earendil-works/pi-ai";
 import {openNodeSqliteDatabase, openNodeSqliteStorage} from "@earendil-works/pi-durable/storage/sqlite/node";
 import {BACKGROUND_CONTEXT} from "@earendil-works/chord/context";
+import type {MessagePosted} from "../src/protocol";
 import {backupSnapshot, exportSnapshot, importSnapshot} from "../src/transfer";
 import {Fixture, faux, OWNER, MODEL, isolateClaudeConfig, scratch} from "./helpers";
 
@@ -19,8 +20,10 @@ test("full native archive retains durable documents, child history and admission
 	const seeded = await Fixture.create();
 	try {
 		source.script(fauxAssistantMessage(fauxToolCall("subagent", {task: "inspect"}, {id: "child-call"}), {stopReason: "toolUse"}), fauxAssistantMessage("child-result"), fauxAssistantMessage("parent-result"));
-		const {submission} = await source.request<{submission: number}>({op: "ask", author: OWNER, text: "delegate", model: MODEL, requestId: "archive-request"});
-		expect(await source.request({op: "wait", submission})).toBe("done");
+		const ask = {op: "ask", author: OWNER, text: "delegate", model: MODEL, requestId: "archive-request"} as const;
+		const receipt = await source.request<MessagePosted>(ask);
+		expect(receipt.entry).toBeNumber();
+		expect(await source.request({op: "wait", submission: receipt.submission})).toBe("done");
 		await source.request({op: "review-origin-set", items: [item]});
 		await source.request({op: "planning-reviewed", chat: 1, review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
 		const before = await source.channel.info();
@@ -46,7 +49,7 @@ test("full native archive retains durable documents, child history and admission
 		expect((await target.channel.info()).chats).toHaveLength(2);
 		expect(await target.request({op: "review-origin"})).toEqual([item]);
 		expect(await target.request({op: "planning-state"})).toEqual({review: {reference: "external-records-reference", base: "a".repeat(40), head: "b".repeat(40)}});
-		expect(await target.request({op: "ask", author: OWNER, text: "delegate", model: MODEL, requestId: "archive-request"})).toEqual({submission});
+		expect(await target.request(ask)).toEqual(receipt);
 		await seeded.channel.import(seed);
 		expect((await seeded.channel.info()).chats).toHaveLength(1);
 		expect(await seeded.request({op: "review-origin"})).toEqual([]);
