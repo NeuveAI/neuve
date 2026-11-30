@@ -78,22 +78,34 @@ async function cleanup(
   rmSync(directory, { recursive: true, force: true });
 }
 
-test("run reports a pool refusal in JSON only when --json precedes the separator", () => {
+test("run reports a pool usage error in JSON only when --json precedes the separator", () => {
   const directory = scratch();
   try {
     const command = ["--", "child", "--json"];
     const message = "Choose a pool with --pool <lane|agent>.";
-    const refused = invoke(directory, ["--json", ...command]);
-    expect(refused).toEqual({
-      code: 1,
+    expect(invoke(directory, ["--json", ...command])).toEqual({
+      code: 2,
       stdout: "",
-      stderr: `${JSON.stringify({ status: "error", class: "refused", reason: "pool_required", message })}\n`,
+      stderr: `${JSON.stringify({ status: "error", class: "usage", reason: "pool_required", message })}\n`,
     });
     expect(invoke(directory, command)).toEqual({
-      code: 1,
+      code: 2,
       stdout: "",
       stderr: `neuve: ${message}\n`,
     });
+    const unknown = invoke(directory, [
+      "--pool",
+      "browser",
+      "--json",
+      ...command,
+    ]);
+    expect({ code: unknown.code, ...JSON.parse(unknown.stderr) }).toMatchObject(
+      {
+        code: 2,
+        class: "usage",
+        reason: "pool_not_found",
+      },
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

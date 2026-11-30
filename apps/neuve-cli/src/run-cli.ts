@@ -39,14 +39,14 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
     throw usageFailure(HELP);
   if (values.pool === undefined)
     throw new CliFailure(
-      "refused",
+      "usage",
       "pool_required",
       "Choose a pool with --pool <lane|agent>.",
     );
   const parsed = Pool.safeParse(values.pool);
   if (!parsed.success)
     throw new CliFailure(
-      "refused",
+      "usage",
       "pool_not_found",
       "That pool does not exist. Choose lane or agent.",
     );
@@ -87,6 +87,9 @@ export async function runPoolCli(args: readonly string[]): Promise<number> {
       cwd,
       held,
       signal: abort.signal,
+      onWaiting(message) {
+        if (!values.json) console.error(message);
+      },
     });
     abort.signal.throwIfAborted();
     child = Bun.spawn(command, {
