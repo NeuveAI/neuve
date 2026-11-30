@@ -411,7 +411,7 @@ test("a refused filing prints its public reason, by run and by capture", async (
 });
 
 test("its arguments are checked before the store is read", () => {
-  const cases: ReadonlyArray<[ReadonlyArray<string>, string]> = [
+  const usage = [
     [["--root", base], "needs --run <run-id>"],
     [["--run", "not-a-run", "--root", base], "needs --run <run-id>"],
     [["--run", RUN_A], "needs --root <dir>"],
@@ -419,23 +419,32 @@ test("its arguments are checked before the store is read", () => {
       ["--run", RUN_A, "--root", base, "--redaction", "raw"],
       "--redaction is restricted or portable",
     ],
+    [["--capture", captureA], "needs --root <dir>"],
+    [
+      ["--capture", captureA, "--root", base, "--redaction", "raw"],
+      "--redaction is restricted or portable",
+    ],
+    [["--run", RUN_A, "--root", base, "--force"], "Unknown option '--force'"],
+  ] as const;
+  const refused = [
     [
       ["--run", RUN_A, "--root", join(base, "no-such-folder")],
       "--root must be an existing folder",
     ],
     [["--run", RUN_A, "--root", location.directory], "is inside the store"],
-    [["--run", RUN_A, "--root", base, "--force"], "Unknown option '--force'"],
-  ];
-  for (const [args, why] of cases) {
-    const done = Bun.spawnSync(
-      ["bun", CLI, "review", "export-dump", ...args, "--repo", repo],
-      {
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    expect(done.exitCode).toBe(args.includes("--force") ? 2 : 1);
-    expect(done.stderr.toString()).toContain(why);
+  ] as const;
+  for (const [code, cases] of [
+    [2, usage],
+    [1, refused],
+  ] as const) {
+    for (const [args, why] of cases) {
+      const done = Bun.spawnSync(
+        ["bun", CLI, "review", "export-dump", ...args, "--repo", repo],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      expect(done.exitCode, done.stderr.toString()).toBe(code);
+      expect(done.stderr.toString()).toContain(why);
+    }
   }
 }, 60_000);
 

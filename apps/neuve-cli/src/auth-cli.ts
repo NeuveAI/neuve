@@ -1,6 +1,7 @@
 import {
   CliFailure,
   parseCliArgs,
+  reportFailure,
   unknownCommandRefusal,
   usageFailure,
 } from "@neuve/runtime/failure";
@@ -810,7 +811,11 @@ export const runAuthCli = async (
     process.on("SIGINT", onStop);
     try {
       if (process.stdout.isTTY === true)
-        throw new Error("Refusing to print an access token to a terminal.");
+        throw new CliFailure(
+          "refused",
+          "terminal_output_refused",
+          "Refusing to print an access token to a terminal.",
+        );
       let authOptions: RouteProvider.OpenAiAuth.AuthOptions = {
         tokenCommand: null,
       };
@@ -832,7 +837,9 @@ export const runAuthCli = async (
                   if (account !== undefined) return account;
                   const accounts = yield* store.list;
                   return yield* Effect.fail(
-                    new Error(
+                    new CliFailure(
+                      "refused",
+                      "account_not_found",
                       unknownAccount(
                         accounts.filter(
                           ({ credential }) =>
@@ -846,7 +853,9 @@ export const runAuthCli = async (
           ).pipe(Effect.provide(personLogs)),
         );
         if (account.credential.kind !== "neuve-sign-in")
-          throw new Error(
+          throw new CliFailure(
+            "refused",
+            "account_sign_in_required",
             "Use an account that signs in to ChatGPT through Neuve.",
           );
         authOptions = RouteProvider.OpenAiAuth.authOptionsFor(
@@ -877,7 +886,10 @@ export const runAuthCli = async (
       );
       return 0;
     } catch (error) {
-      if (error instanceof CliFailure) throw error;
+      if (error instanceof CliFailure) {
+        if (error.kind !== "refused") throw error;
+        return reportFailure(error, args, "neuve auth lease: ");
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -885,12 +897,35 @@ export const runAuthCli = async (
       if (stop.signal.aborted)
         throw new CliFailure("interrupted", "interrupted", message);
       const authError =
-        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError;
+        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError
+          ? error
+          : undefined;
       if (cloud && !authError) throw error;
-      await Bun.write(Bun.stderr, `neuve auth lease: ${message}\n`);
-      return cloud && authError && error.transient
-        ? RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE
-        : 1;
+      if (cloud && authError?.transient) {
+        reportFailure(
+          new CliFailure("failed", "lease_temporary_failure", message),
+          args,
+          "neuve auth lease: ",
+        );
+        return RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE;
+      }
+      const refused =
+        authError?.code === "signed-out" ||
+        authError?.code === "access-expired" ||
+        authError?.code === "plan-usage-not-granted" ||
+        authError?.code === "file-mode" ||
+        authError?.code === "configuration";
+      return reportFailure(
+        new CliFailure(
+          refused ? "refused" : "failed",
+          authError === undefined
+            ? "lease_failed"
+            : `openai_${authError.code.replaceAll("-", "_")}`,
+          message,
+        ),
+        args,
+        "neuve auth lease: ",
+      );
     } finally {
       process.off("SIGTERM", onStop);
       process.off("SIGINT", onStop);

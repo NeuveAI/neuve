@@ -645,6 +645,20 @@ const auditCaptures = async (
   );
 };
 
+const exportArguments = (options: {
+  readonly root?: string | undefined;
+  readonly redaction?: string | undefined;
+}) => {
+  if (options.root === undefined)
+    throw usageFailure(
+      "review export-dump needs --root <dir>: the dataset's folder",
+    );
+  const redaction = options.redaction ?? "restricted";
+  if (redaction !== "restricted" && redaction !== "portable")
+    throw usageFailure("--redaction is restricted or portable");
+  return { root: options.root, redaction };
+};
+
 const exportStoredCapture = async (
   repository: string,
   options: {
@@ -658,7 +672,7 @@ const exportStoredCapture = async (
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .parse(options.capture);
-  const requestedRoot = z.string().parse(options.root);
+  const { root: requestedRoot, redaction } = exportArguments(options);
   if (!existsSync(requestedRoot) || !statSync(requestedRoot).isDirectory())
     throw new PublicReviewError("--root must be an existing folder");
   const root = realpathSync(requestedRoot);
@@ -669,9 +683,6 @@ const exportStoredCapture = async (
   const store = realpathSync(location.directory);
   if (root === store || root.startsWith(`${store}${sep}`))
     throw new Error("a dataset is filed outside the Records store");
-  const redaction = z
-    .enum(["restricted", "portable"])
-    .parse(options.redaction ?? "restricted");
   const filed = await execute(
     withStore(
       repository,
@@ -703,17 +714,9 @@ const exportDump = async (
 ) => {
   const runId = Ulid.safeParse(options.run);
   if (!runId.success)
-    throw new PublicReviewError(
-      "review export-dump needs --run <run-id>, a run ID",
-    );
-  if (options.root === undefined)
-    throw new PublicReviewError(
-      "review export-dump needs --root <dir>: the dataset's folder",
-    );
-  const redaction = options.redaction ?? "restricted";
-  if (redaction !== "restricted" && redaction !== "portable")
-    throw new PublicReviewError("--redaction is restricted or portable");
-  const requestedRoot = resolve(options.root);
+    throw usageFailure("review export-dump needs --run <run-id>, a run ID");
+  const { root: givenRoot, redaction } = exportArguments(options);
+  const requestedRoot = resolve(givenRoot);
   if (!existsSync(requestedRoot) || !statSync(requestedRoot).isDirectory())
     throw new PublicReviewError("--root must be an existing folder");
   const root = realpathSync(requestedRoot);

@@ -125,6 +125,7 @@ test("auth lease prints only the access token and its expiry, and serves a token
       "auth",
       "lease",
       "openai",
+      "--json",
     ],
     {
       env: {
@@ -135,7 +136,12 @@ test("auth lease prints only the access token and its expiry, and serves a token
   );
   expect(empty.exitCode).toBe(1);
   expect(empty.stdout.toString()).toBe("");
-  expect(empty.stderr.toString()).toContain("not signed in to OpenAI");
+  expect(JSON.parse(empty.stderr.toString())).toEqual({
+    status: "error",
+    class: "refused",
+    reason: "openai_signed_out",
+    message: "not signed in to OpenAI; run neuve auth login openai",
+  });
 }, 60_000);
 
 // Codex needs the named account's exact token bytes, and a terminal must never receive them.
@@ -183,6 +189,19 @@ test("auth lease writes a named account's bare token and refuses a terminal", as
   expect(piped.stdout.toString()).toBe("named-access-value");
   expect(piped.stderr.toString()).toBe("");
 
+  const missing = Bun.spawnSync(
+    [...auth, "lease", "unknown-account", "--json"],
+    { env },
+  );
+  expect(missing.exitCode).toBe(1);
+  expect(missing.stdout.toString()).toBe("");
+  expect(JSON.parse(missing.stderr.toString())).toMatchObject({
+    status: "error",
+    class: "refused",
+    reason: "account_not_found",
+    message: expect.stringContaining("No account has that name."),
+  });
+
   let output = "";
   const closed = Promise.withResolvers<void>();
   const child = Bun.spawn(command, {
@@ -208,9 +227,10 @@ test("auth lease writes a named account's bare token and refuses a terminal", as
 // Why: the cloud refresher stops `neuve auth lease openai` with SIGTERM. A refresh already sent has
 // spent the refresh token, so a lease killed before writing back its replacement would sign the
 // cloud out. This drives the command against a local fake issuer that holds its answers.
-test("a stopped lease writes back a refresh already sent, and sends none after the stop", async () => {
+test("lease interruptions and temporary failures preserve the sign-in", async () => {
   const hold = { discovery: 0, token: 0 };
   const seen = { discovery: 0, token: 0 };
+  let discoveryStatus = 200;
   const issuer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -220,12 +240,15 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
       if (url.pathname === "/.well-known/openid-configuration") {
         seen.discovery += 1;
         await Bun.sleep(hold.discovery);
-        return Response.json({
-          issuer: origin,
-          authorization_endpoint: `${origin}/authorize`,
-          token_endpoint: `${origin}/token`,
-          jwks_uri: `${origin}/jwks`,
-        });
+        return Response.json(
+          {
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            jwks_uri: `${origin}/jwks`,
+          },
+          { status: discoveryStatus },
+        );
       }
       if (url.pathname === "/token") {
         seen.token += 1;
@@ -317,6 +340,18 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
     });
     expect(seen.token).toBe(1);
     expect(stored()?.refreshToken).toBe("spent-refresh-value");
+
+    hold.discovery = 0;
+    discoveryStatus = 503;
+    const temporary = lease();
+    expect(await temporary.exited).toBe(75);
+    expect(await temporary.stdout.text()).toBe("");
+    expect(JSON.parse(await temporary.stderr.text())).toEqual({
+      status: "error",
+      class: "failed",
+      reason: "lease_temporary_failure",
+      message: expect.stringContaining("HTTP 503"),
+    });
   } finally {
     void issuer.stop(true);
   }
