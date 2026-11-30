@@ -32,6 +32,13 @@ import {
 import { resolveStoreLocation } from "@neuve/records-core";
 import { Effect } from "effect";
 import { z } from "zod";
+import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import {
+  acquirePool,
+  poolAdmission,
+  poolsHeld,
+} from "../../../packages/harness/src/budget/pool.ts";
+import type { Grant } from "../../../packages/harness/src/budget/scheduler.ts";
 import {
   prepareStorage,
   spawnEnvironment,
@@ -57,6 +64,11 @@ const HostReady = z.strictObject({
   repository: z.string(),
   pid: z.int().positive(),
 });
+const KeeperRecord = z.union([
+  z.strictObject({ ready: z.unknown() }),
+  z.strictObject({ failure: z.string() }),
+  z.strictObject({ waiting: z.string() }),
+]);
 
 function recordProcess(pid: number) {
   const identity = currentProcess(pid);
@@ -159,9 +171,10 @@ async function start(root: string, lane: string) {
   const scratch = await mkdtemp(join(root, "workspace-"));
   const { ACE_HOME, ACE_CONFIG_HOME, ACE_KEYCHAIN_SERVICE } =
     laneWorkspaceEnvironment(scratch);
-  const reply = Promise.withResolvers<
-    { ready: unknown } | { failure: string }
-  >();
+  const reply =
+    Promise.withResolvers<
+      Exclude<z.infer<typeof KeeperRecord>, { waiting: string }>
+    >();
   const child = await withLaneWorkspace(scratch, async () => {
     const keeper = spawnLogged(
       sourceCommand(lane, "lane", "--keep", scratch, browserProfile),
@@ -176,19 +189,16 @@ async function start(root: string, lane: string) {
         stdin: "ignore",
         detached: true,
         ipc(value: unknown) {
-          const parsed = z
-            .union([
-              z.strictObject({ ready: z.unknown() }),
-              z.strictObject({ failure: z.string() }),
-            ])
-            .safeParse(value);
-          if (parsed.success) reply.resolve(parsed.data);
-          else
+          const parsed = KeeperRecord.safeParse(value);
+          if (!parsed.success)
             reply.reject(
               new Error(
                 "The workspace keeper returned an invalid readiness record.",
               ),
             );
+          else if ("waiting" in parsed.data)
+            writeSync(2, `${parsed.data.waiting}\n`);
+          else reply.resolve(parsed.data);
         },
       },
       scratch,
@@ -277,7 +287,7 @@ async function connectBrowser(browserProfile: string, signal: AbortSignal) {
   throw new Error("Could not start the dedicated development browser.");
 }
 
-async function keep(
+export async function keep(
   root: string,
   scratch: string,
   browserProfile: string,
@@ -288,6 +298,7 @@ async function keep(
   process.on("SIGTERM", interrupt);
   process.on("disconnect", interrupt);
   let launcher: Bun.Subprocess<"pipe", number, number> | undefined;
+  let grant: Grant | undefined;
   try {
     const state = await withLaneWorkspace(
       scratch,
@@ -299,6 +310,25 @@ async function keep(
     const { lane } = state;
     const signal = abort.signal;
     requireWorkspaceBun(process.execPath);
+    const env = environmentOfCaller();
+    const waiting = setTimeout(() => {
+      process.send?.({ waiting: "Waiting for a lane build grant." });
+    }, 200);
+    try {
+      grant = await acquirePool({
+        pool: "lane",
+        owner: repositoryOwner(lane),
+        held: env.NEUVE_POOLS_HELD,
+        signal,
+        onWaiting: (waitingMessage) => {
+          clearTimeout(waiting);
+          process.send?.({ waiting: waitingMessage });
+        },
+      });
+    } finally {
+      clearTimeout(waiting);
+    }
+    env.NEUVE_POOLS_HELD = poolsHeld("lane", env.NEUVE_POOLS_HELD);
     const repository = join(scratch, "project");
     const profile: StorageProfile = {
       sourceCheckout: lane,
@@ -314,7 +344,6 @@ async function keep(
         builds: join(scratch, "builds"),
       },
     };
-    const env = environmentOfCaller();
     await runBuildStep(
       "Git clone",
       [
@@ -482,6 +511,7 @@ async function keep(
     process.off("disconnect", interrupt);
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
+    await grant?.release();
   }
 }
 
@@ -572,6 +602,7 @@ export async function workspaceLane(args: readonly string[]): Promise<number> {
       throw new Error("The workspace scratch is not on LaCie.");
     await keep(root, scratch, args[2]!);
   } else if (args.length === 0) {
+    poolAdmission("lane", process.env.NEUVE_POOLS_HELD);
     const lane = await workLane();
     const root = await validationRoot(true);
     if (!root)
