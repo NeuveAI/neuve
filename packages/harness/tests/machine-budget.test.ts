@@ -100,17 +100,20 @@ test("pools cap whole processes independently of CPU and grant in arrival order 
   });
 });
 
-test("pool sizing uses half the machine memory and refuses invalid overrides", () => {
-  expect(machinePoolCaps(31 * 1024 ** 3, {})).toEqual({ lane: 3, agent: 10 });
-  expect(machinePoolCaps(1024 ** 3, {})).toEqual({ lane: 1, agent: 1 });
+test("pool caps fit whole jobs into the engine's threads and accept positive overrides", () => {
+  expect(machinePoolCaps(1, {})).toEqual({ lane: 1, agent: 1 });
+  expect(machinePoolCaps(3, {})).toEqual({ lane: 1, agent: 3 });
+  expect(machinePoolCaps(4, {})).toEqual({ lane: 1, agent: 4 });
+  expect(machinePoolCaps(8, {})).toEqual({ lane: 2, agent: 8 });
+  expect(machinePoolCaps(30, {})).toEqual({ lane: 7, agent: 30 });
   expect(
-    machinePoolCaps(31 * 1024 ** 3, {
+    machinePoolCaps(30, {
       NEUVE_LANE_POOL: "2",
       NEUVE_AGENT_POOL: "5",
     }),
   ).toEqual({ lane: 2, agent: 5 });
-  expect(() => machinePoolCaps(0, { NEUVE_LANE_POOL: "0" })).toThrow();
-  expect(() => machinePoolCaps(0, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
+  expect(() => machinePoolCaps(30, { NEUVE_LANE_POOL: "0" })).toThrow();
+  expect(() => machinePoolCaps(30, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
 });
 
 test("priority order, aging within class and background at the next boundary", async () => {

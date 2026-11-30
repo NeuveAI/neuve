@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
-import { availableParallelism, platform, totalmem } from "node:os";
+import { availableParallelism, platform } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { Effect } from "effect";
@@ -147,17 +147,23 @@ export async function machineThreads() {
       : z.coerce.number().int().min(1).max(performance).parse(override);
   return { threads, efficiency };
 }
-const LANE_FOOTPRINT_BYTES = 4 * 1024 ** 3;
-const AGENT_FOOTPRINT_BYTES = 1.5 * 1024 ** 3;
+const LANE_THREADS = 4;
+const AGENT_THREADS = 1;
 
-export function machinePoolCaps(memoryBytes = totalmem(), env = process.env) {
-  const cap = (footprint: number, override: string | undefined) =>
+/**
+ * Fit whole jobs into the engine's CPU threads, with room for at least one.
+ * First principles give no per-process memory figure. The free memory macOS
+ * reports leaves out reclaimable cache, so a cap based on it would depend on
+ * when the engine starts. Free memory changes without an event to wake waiters.
+ */
+export function machinePoolCaps(threads: number, env = process.env) {
+  const cap = (jobThreads: number, override: string | undefined) =>
     override === undefined
-      ? Math.max(1, Math.floor((memoryBytes * 0.5) / footprint))
+      ? Math.max(1, Math.floor(threads / jobThreads))
       : z.coerce.number().int().positive().parse(override);
   return {
-    lane: cap(LANE_FOOTPRINT_BYTES, env.NEUVE_LANE_POOL),
-    agent: cap(AGENT_FOOTPRINT_BYTES, env.NEUVE_AGENT_POOL),
+    lane: cap(LANE_THREADS, env.NEUVE_LANE_POOL),
+    agent: cap(AGENT_THREADS, env.NEUVE_AGENT_POOL),
   };
 }
 export const fixedConcurrency = () =>
@@ -185,14 +191,15 @@ export async function hostBudget(
   const directory = input.directory ?? budgetDirectory();
   privateDirectory(directory);
   const sized = await machineThreads();
+  const threads = input.threads ?? sized.threads;
   const scheduler = new Scheduler(
-    input.threads ?? sized.threads,
+    threads,
     input.efficiency ?? sized.efficiency,
     input.fixed ?? fixedConcurrency(),
     input.emit,
     undefined,
     undefined,
-    { poolCaps: machinePoolCaps() },
+    { poolCaps: machinePoolCaps(threads) },
   );
   const priorDatabase = existsSync(join(directory, "budget.sqlite"));
   const db = new Database(join(directory, "budget.sqlite"), { create: true });
