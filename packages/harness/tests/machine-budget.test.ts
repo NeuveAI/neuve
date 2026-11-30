@@ -7,6 +7,7 @@ import { createServer, type Socket } from "node:net";
 import {
   hostBudget,
   localBudget,
+  machinePoolCaps,
   RELEASE_WAIT_MS,
 } from "../src/budget/local.ts";
 import {
@@ -34,6 +35,83 @@ const cpu = (permits = 1): Request => ({
   resource: { kind: "cpu", permits },
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+test("pools cap whole processes independently of CPU and grant in arrival order even when a later request outranks the first", async () => {
+  const budget = new Scheduler(1, 1, 1, undefined, Date.now, false, {
+    poolCaps: { lane: 1, agent: 2 },
+  });
+  const lane: Request = {
+    owner: "build",
+    priority: priority(),
+    resource: { kind: "pool", pool: "lane" },
+  };
+  const agent: Request = { ...lane, resource: { kind: "pool", pool: "agent" } };
+  await expect(
+    budget.admit({ ...lane, priority: priority("new", "preparation") }),
+  ).rejects.toThrow("Pool requests must be interactive");
+  const [first, agent1, agent2, cpuGrant] = await Promise.all([
+    budget.admit(lane),
+    budget.admit(agent),
+    budget.admit(agent),
+    budget.admit(cpu()),
+  ]);
+  const order: string[] = [];
+  const second = budget.admit(lane).then((grant) => {
+    order.push("second");
+    return grant;
+  });
+  const third = budget
+    .admit({ ...lane, priority: priority("understand"), queuedAt: 0 })
+    .then((grant) => {
+      order.push("third");
+      return grant;
+    });
+  const nextAgent = budget.admit(agent);
+  expect(await budget.capacity()).toMatchObject({
+    pools: 1,
+    laneCap: 1,
+    agentCap: 2,
+  });
+  expect(await budget.observe()).toMatchObject({
+    held: 1,
+    laneHeld: 1,
+    laneWaiting: 2,
+    agentHeld: 2,
+    agentWaiting: 1,
+  });
+  expect(first.permits).toBe(0);
+  expect(order).toEqual([]);
+  first.release();
+  const nextLane = await second;
+  expect(order).toEqual(["second"]);
+  agent1.release();
+  (await nextAgent).release();
+  nextLane.release();
+  (await third).release();
+  agent2.release();
+  cpuGrant.release();
+  expect(order).toEqual(["second", "third"]);
+  expect(await budget.observe()).toMatchObject({
+    held: 0,
+    laneHeld: 0,
+    laneWaiting: 0,
+    agentHeld: 0,
+    agentWaiting: 0,
+  });
+});
+
+test("pool sizing uses half the machine memory and refuses invalid overrides", () => {
+  expect(machinePoolCaps(31 * 1024 ** 3, {})).toEqual({ lane: 3, agent: 10 });
+  expect(machinePoolCaps(1024 ** 3, {})).toEqual({ lane: 1, agent: 1 });
+  expect(
+    machinePoolCaps(31 * 1024 ** 3, {
+      NEUVE_LANE_POOL: "2",
+      NEUVE_AGENT_POOL: "5",
+    }),
+  ).toEqual({ lane: 2, agent: 5 });
+  expect(() => machinePoolCaps(0, { NEUVE_LANE_POOL: "0" })).toThrow();
+  expect(() => machinePoolCaps(0, { NEUVE_AGENT_POOL: "1.5" })).toThrow();
+});
 
 test("priority order, aging within class and background at the next boundary", async () => {
   let now = 0;

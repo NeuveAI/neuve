@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
-import { availableParallelism, platform } from "node:os";
+import { availableParallelism, platform, totalmem } from "node:os";
 import { Worker } from "@neuve/records-core";
 import { join } from "node:path";
 import { z } from "zod";
@@ -51,7 +51,7 @@ const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("yield") }),
   z.strictObject({
     kind: z.literal("grant"),
-    permits: z.number().int().positive(),
+    permits: z.number().int().nonnegative(),
     numbers: z.record(z.string(), z.number()).optional(),
   }),
   z.strictObject({
@@ -144,6 +144,19 @@ export async function machineThreads() {
       : z.coerce.number().int().min(1).max(performance).parse(override);
   return { threads, efficiency };
 }
+const LANE_FOOTPRINT_BYTES = 4 * 1024 ** 3;
+const AGENT_FOOTPRINT_BYTES = 1.5 * 1024 ** 3;
+
+export function machinePoolCaps(memoryBytes = totalmem(), env = process.env) {
+  const cap = (footprint: number, override: string | undefined) =>
+    override === undefined
+      ? Math.max(1, Math.floor((memoryBytes * 0.5) / footprint))
+      : z.coerce.number().int().positive().parse(override);
+  return {
+    lane: cap(LANE_FOOTPRINT_BYTES, env.NEUVE_LANE_POOL),
+    agent: cap(AGENT_FOOTPRINT_BYTES, env.NEUVE_AGENT_POOL),
+  };
+}
 export const fixedConcurrency = () =>
   process.env.NEUVE_MODEL_CONCURRENCY === "adaptive"
     ? undefined
@@ -173,6 +186,9 @@ export async function hostBudget(
     input.efficiency ?? sized.efficiency,
     input.fixed ?? fixedConcurrency(),
     input.emit,
+    undefined,
+    undefined,
+    { poolCaps: machinePoolCaps() },
   );
   const priorDatabase = existsSync(join(directory, "budget.sqlite"));
   const db = new Database(join(directory, "budget.sqlite"), { create: true });
@@ -648,7 +664,10 @@ export function localBudget(directory = budgetDirectory()): Budget {
           return admit({ ...parsed, priority });
         },
       );
-      if (reply.kind !== "grant") {
+      if (
+        reply.kind !== "grant" ||
+        (reply.permits === 0) !== (parsed.resource.kind === "pool")
+      ) {
         socket.destroy();
         throw new Error("Unexpected budget reply");
       }
