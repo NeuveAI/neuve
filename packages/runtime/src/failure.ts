@@ -6,6 +6,30 @@ import {
   type ParseArgsOptionsConfig,
 } from "node:util";
 
+/**
+ * Terminal escape sequences, control characters and bidirectional overrides. Every string a
+ * packet stores, of either shape, was written by a model or read from a repository, so none may drive the
+ * terminal or reorder what a person sees. It keeps tabs and line breaks, which each printer's
+ * helpers handle: `one` and `clean` for the old shape, `line` and `block` for the new.
+ *
+ * An OSC's body (`ESC ]` to its BEL or `ESC \`) never runs past a line feed, so a sequence left
+ * unterminated removes at most the rest of its own line, never the text after it. A CSI cannot
+ * cross a line either. The other string-type openers (DCS `ESC P`, SOS `ESC X`, PM `ESC ^`, APC
+ * `ESC _`) are removed as two-character escapes, their bodies kept as text; the C1 forms of every
+ * opener are removed as single controls. Derived from `UNSAFE` in the CLI's `proof-cli.ts`, which
+ * stops an OSC only at BEL or ESC.
+ */
+const UNSAFE =
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]?|\][^\u0007\u001b\n]*(?:\u0007|\u001b\\)?|[@-Z\\-_])?|[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
+
+/**
+ * Text with terminal escape sequences, control characters other than tab and line feed, and
+ * bidirectional overrides removed, and every other character kept: the one definition of what may
+ * reach a terminal, used by both printers here and by the CLI's guard on `review show`'s output.
+ * Text without them is returned unchanged.
+ */
+export const terminalSafe = (text: string) => text.replace(UNSAFE, "");
+
 type FailureClass = "usage" | "refused" | "failed" | "interrupted";
 type Recovery = {
   argv: readonly [string, ...string[]];
@@ -63,20 +87,24 @@ export function formatFailure(
   args: readonly string[],
   prefix = "",
 ): string {
-  const waysOut = next?.map(({ argv, when }) => ({
-    command: argv.map(shellWord).join(" "),
-    argv,
-    when,
-  }));
+  const safeMessage = terminalSafe(message);
+  const waysOut = next?.map(({ argv, when }) => {
+    const safeArgv = argv.map(terminalSafe);
+    return {
+      command: safeArgv.map(shellWord).join(" "),
+      argv: safeArgv,
+      when: terminalSafe(when),
+    };
+  });
   if (wantsJson(args))
     return JSON.stringify({
       status: "error",
       class: kind,
-      reason,
-      message,
+      reason: terminalSafe(reason),
+      message: safeMessage,
       ...(waysOut === undefined ? {} : { next: waysOut }),
     });
-  const headline = `${prefix}${message}`;
+  const headline = `${terminalSafe(prefix)}${safeMessage}`;
   if (!waysOut?.length) return headline;
   return [
     headline,

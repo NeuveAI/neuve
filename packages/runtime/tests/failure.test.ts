@@ -59,6 +59,41 @@ test("JSON carries the class, stable reason and full recovery command", () => {
   );
 });
 
+test("failure output strips terminal controls before quoting or serializing", () => {
+  const clipboard = "\x1b]52;c;ZXZpbA==\x07";
+  const clear = "\x1b[2J";
+  const c1 = "\u009b2J";
+  const failure = new CliFailure(
+    "refused",
+    `setup_${clear}required`,
+    `Set up this repository.${clipboard}${clear}${c1}\u202e`,
+    [
+      {
+        argv: ["neuve", "setup", "--repo", `/repo${clipboard}`],
+        when: `To ${clear}set it up`,
+      },
+    ],
+  );
+  expect(formatFailure(failure, [], `neuve: ${clear}`)).toBe(
+    "neuve: Set up this repository.2J\n\nTo set it up:\n  neuve setup --repo /repo",
+  );
+  const json = formatFailure(failure, ["--json"]);
+  expect(json).not.toMatch(/[\x1b\x07\u009b\u202e]/);
+  expect(JSON.parse(json)).toEqual({
+    status: "error",
+    class: "refused",
+    reason: "setup_required",
+    message: "Set up this repository.2J",
+    next: [
+      {
+        command: "neuve setup --repo /repo",
+        argv: ["neuve", "setup", "--repo", "/repo"],
+        when: "To set it up",
+      },
+    ],
+  });
+});
+
 test("suggests only a known word within the edit threshold", () => {
   expect(closest("tbas", ["tabs", "tab", "talk"])).toBe("tabs");
   expect(closest("reivwx", ["review", "restore"])).toBeUndefined();
