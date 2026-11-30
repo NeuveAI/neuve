@@ -255,11 +255,20 @@ test("an attempt admitted after the last close exits 3 and files nothing", () =>
   const one = exportDump(unclosed, root);
   expect(one.code).toBe(3);
   expect(one.stderr).toContain("its attempt has not closed yet");
-  const two = exportDump(newer, root);
-  expect(two.code).toBe(3);
-  expect(two.stderr).toContain(
-    "a newer attempt was admitted after its last close and has not closed yet",
-  );
+  const two = exportDump(newer, root, "--json");
+  expect({
+    code: two.code,
+    stdout: JSON.parse(two.stdout),
+    stderr: two.stderr,
+  }).toEqual({
+    code: 3,
+    stdout: {
+      status: "pending",
+      message:
+        "The run selected by --run has no snapshot to file: a newer attempt was admitted after its last close and has not closed yet",
+    },
+    stderr: "",
+  });
   expect(readdirSync(root)).toEqual([]);
 });
 

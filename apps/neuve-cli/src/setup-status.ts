@@ -3,7 +3,11 @@ import { resolveStoreLocation } from "@neuve/records-core";
 import { CliFailure } from "@neuve/runtime/failure";
 import { readInstallation } from "./installation.ts";
 import { execute } from "./records-cli.ts";
-import { gitAvailability, gitRefusal } from "./git-available.ts";
+import {
+  gitAvailability,
+  gitRefusal,
+  gitUnavailable,
+} from "./git-available.ts";
 
 /**
  * Whether `neuve setup` ran in this repository, as doctor and the review commands decide it. State
@@ -15,12 +19,7 @@ export const repositorySetup = async (repository: string) =>
 
 export const requireReviewGit = () => {
   const available = gitAvailability();
-  if (!available.usable)
-    throw new CliFailure(
-      "refused",
-      "git_unavailable",
-      gitRefusal(available).trimEnd(),
-    );
+  if (!available.usable) throw gitUnavailable(gitRefusal(available).trimEnd());
 };
 
 /** Returns the repository's top level or refuses before creating a store or job. */

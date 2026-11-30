@@ -1,4 +1,9 @@
-import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
+import {
+  closest,
+  parseCliArgs,
+  unknownCommandRefusal,
+  usageFailure,
+} from "@neuve/runtime/failure";
 import { captureOutlineSource } from "../../../packages/harness/src/graph-outline.ts";
 import { safeRead } from "@neuve/records-schema";
 import { readData } from "@neuve/records-core";
@@ -724,23 +729,23 @@ const exportDump = async (
     RunLog.readRunLog(RunLog.runLogPath(location, runId.data)),
     RunLog.runLogPath(location, runId.data),
   );
+  const pending = async (message: string) => {
+    if (options.json)
+      await write(JSON.stringify({ status: "pending", message }));
+    else writeSync(2, `neuve: ${message}\n`);
+    return 3;
+  };
   if ("refused" in found) {
-    if (found.pending || !options.json)
-      writeSync(
-        2,
-        `neuve: The run selected by --run has no snapshot to file: ${found.refused}\n`,
-      );
-    if (found.pending) return 3;
+    const message = `The run selected by --run has no snapshot to file: ${found.refused}`;
+    if (found.pending) return pending(message);
+    if (!options.json) writeSync(2, `neuve: ${message}\n`);
     throw new Error(found.refused);
   }
   const { capture } = found.snapshot;
   const status = await execute(
     withStore(repository, "read", CaptureRecords.scanStatus(capture)),
   );
-  if (status.status === "pending") {
-    writeSync(2, "neuve: capture scan is pending\n");
-    return 3;
-  }
+  if (status.status === "pending") return pending("capture scan is pending");
   if (status.status !== "clean")
     throw new Error(
       status.status === "refused" ||
@@ -1842,15 +1847,17 @@ export const runReviewCli = async (
     await write(REVIEW_HELP);
     return 0;
   }
-  const subcommand =
-    first === "show" ||
-    first === "stats" ||
-    first === "recompose" ||
-    first === "export-dump" ||
-    first === "capture-ceiling" ||
-    first === "capture-status" ||
-    first === "dead-letter" ||
-    first === "audit";
+  const subcommands = [
+    "show",
+    "stats",
+    "recompose",
+    "export-dump",
+    "capture-ceiling",
+    "capture-status",
+    "dead-letter",
+    "audit",
+  ];
+  const subcommand = first !== undefined && subcommands.includes(first);
   const { values, positionals } = parseCliArgs("neuve review", {
     args: subcommand ? [...rest] : [...args],
     allowPositionals: true,
@@ -1880,6 +1887,9 @@ export const runReviewCli = async (
   const repository = resolve(values.repo ?? process.cwd());
   if (!subcommand) {
     const range = positionals[0];
+    const known = [...subcommands, REVIEW_DESK_COMMAND];
+    if (range !== undefined && !range.includes("..") && closest(range, known))
+      throw unknownCommandRefusal(range, "neuve review", known);
     if (!hasRangeSyntax(range) || positionals.length !== 1)
       throw usageFailure("neuve review needs a range: <base>..<head>");
     return runRequest(repository, range, values);

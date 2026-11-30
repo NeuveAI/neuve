@@ -68,6 +68,21 @@ test("neuve distinguishes invalid syntax from unavailable repositories and revis
         },
       ],
     });
+    const subcommandTypo = run(directory, "neuve", [
+      "review",
+      "shwo",
+      "--json",
+    ]);
+    expect({
+      code: subcommandTypo.code,
+      ...document(subcommandTypo.stderr),
+    }).toMatchObject({
+      code: 2,
+      status: "error",
+      class: "usage",
+      reason: "unknown_command",
+      message: "Unknown command. Did you mean 'show'?",
+    });
     const malformed = run(directory, "neuve", [
       "review",
       "notarange",

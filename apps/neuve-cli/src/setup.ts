@@ -67,7 +67,11 @@ import {
   type SetupStep,
   type StepsOutcome,
 } from "./setup-steps.ts";
-import { gitAvailability, gitRefusal } from "./git-available.ts";
+import {
+  gitAvailability,
+  gitRefusal,
+  gitUnavailable,
+} from "./git-available.ts";
 import { argumentRefusal, repositoryRoot } from "./records-cli.ts";
 import { z } from "zod";
 import {
@@ -273,13 +277,16 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
         )
       : usageFailure(message);
   }
-  if (!available.usable && problems.length === 1 && !wantsJson(given)) {
-    await Bun.write(Bun.stderr, gitRefusal(available));
-    return 1;
+  if (!available.usable) {
+    if (problems.length === 1 && !wantsJson(given)) {
+      await Bun.write(Bun.stderr, gitRefusal(available));
+      return 1;
+    }
+    throw gitUnavailable(problems.join("\n"));
   }
-  if (available.usable && repository === undefined)
+  if (repository === undefined)
     throw new CliFailure("refused", "not_a_repository", problems.join("\n"));
-  if (repository === undefined || cli === undefined || problems.length > 0)
+  if (cli === undefined || problems.length > 0)
     throw new Error(problems.join("\n"));
   const screen = commandScreen({ json });
   await screen.header(`neuve setup ${CLI_VERSION}`);

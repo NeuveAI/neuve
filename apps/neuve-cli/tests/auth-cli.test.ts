@@ -266,6 +266,7 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
           "auth",
           "lease",
           "openai",
+          "--json",
         ],
         {
           env: { ...process.env, NEUVE_OPENAI_AUTH_DIR: folder },
@@ -290,6 +291,13 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
     inFlight.kill("SIGTERM");
     expect(await inFlight.exited).toBe(130);
     expect(await new Response(inFlight.stdout).text()).toBe("");
+    expect(JSON.parse(await inFlight.stderr.text())).toEqual({
+      status: "error",
+      class: "interrupted",
+      reason: "interrupted",
+      message:
+        "stopped; the sign-in on file is current and nothing was printed",
+    });
     expect(stored()?.refreshToken).toBe("rotated-refresh-value");
     expect(stored()?.accessToken).toBe("rotated-access-value");
 
@@ -301,9 +309,12 @@ test("a stopped lease writes back a refresh already sent, and sends none after t
     await until(() => seen.discovery === 2);
     early.kill("SIGTERM");
     expect(await early.exited).toBe(130);
-    expect(await new Response(early.stderr).text()).toContain(
-      "stopped before the refresh was sent",
-    );
+    expect(JSON.parse(await early.stderr.text())).toEqual({
+      status: "error",
+      class: "interrupted",
+      reason: "interrupted",
+      message: "stopped before the refresh was sent; the sign-in is unchanged",
+    });
     expect(seen.token).toBe(1);
     expect(stored()?.refreshToken).toBe("spent-refresh-value");
   } finally {

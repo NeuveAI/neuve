@@ -427,6 +427,24 @@ test("exit 0 when both sides are stored and 1 when a side failed", async () => {
   expect(failedLines[1]).toMatch(
     new RegExp(`^base  ${s.mergeBase}  failed \\S+  \\d+\\.\\d s  -$`),
   );
+  const failedJson = await run([range, "--json", "--repo", s.repository]);
+  expect({
+    code: failedJson.code,
+    stdout: JSON.parse(failedJson.stdout),
+    stderr: JSON.parse(failedJson.stderr),
+  }).toMatchObject({
+    code: 1,
+    stdout: {
+      head: { commit: s.head, outcome: "failed", tag: expect.any(String) },
+      base: { commit: s.mergeBase, outcome: "failed", tag: expect.any(String) },
+      stored: false,
+    },
+    stderr: {
+      status: "error",
+      class: "failed",
+      reason: "relations_prepare_failed",
+    },
+  });
 
   s.engine.mode("valid");
   const stored = await run([range, "--json", "--repo", s.repository]);
@@ -436,7 +454,7 @@ test("exit 0 when both sides are stored and 1 when a side failed", async () => {
     base: { commit: s.mergeBase, outcome: "read" },
     stored: true,
   });
-  expect(s.engine.spawns()).toHaveLength(4);
+  expect(s.engine.spawns()).toHaveLength(6);
 }, 120_000);
 
 test("distinguishes malformed arguments from repository and engine failures", async () => {

@@ -857,13 +857,12 @@ export const runAuthCli = async (
         ...authOptions,
         signal: stop.signal,
       });
-      if (stop.signal.aborted) {
-        await Bun.write(
-          Bun.stderr,
-          "neuve auth lease: stopped; the sign-in on file is current and nothing was printed\n",
+      if (stop.signal.aborted)
+        throw new CliFailure(
+          "interrupted",
+          "interrupted",
+          "stopped; the sign-in on file is current and nothing was printed",
         );
-        return 130;
-      }
       if (!cloud) {
         await Bun.write(Bun.stdout, lease.token);
         return 0;
@@ -879,19 +878,19 @@ export const runAuthCli = async (
       return 0;
     } catch (error) {
       if (error instanceof CliFailure) throw error;
-      const authError =
-        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError;
-      if (cloud && !authError) throw error;
       const message =
         error instanceof Error
           ? error.message
           : "Could not read the account's sign-in.";
+      if (stop.signal.aborted)
+        throw new CliFailure("interrupted", "interrupted", message);
+      const authError =
+        error instanceof RouteProvider.OpenAiAuth.OpenAiAuthError;
+      if (cloud && !authError) throw error;
       await Bun.write(Bun.stderr, `neuve auth lease: ${message}\n`);
-      return stop.signal.aborted
-        ? 130
-        : cloud && authError && error.transient
-          ? RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE
-          : 1;
+      return cloud && authError && error.transient
+        ? RouteProvider.OpenAiAuth.LEASE_TEMPORARY_FAILURE
+        : 1;
     } finally {
       process.off("SIGTERM", onStop);
       process.off("SIGINT", onStop);

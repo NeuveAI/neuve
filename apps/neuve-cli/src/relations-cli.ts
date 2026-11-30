@@ -182,5 +182,9 @@ export const runRelationsCli = async (
   if (stored) return 0;
   if ([sides.head, sides.base].some((side) => side.tag === "graph-unavailable"))
     throw graphUnavailable("Graph does not support preparing relations.");
-  return 1;
+  throw new CliFailure(
+    "failed",
+    "relations_prepare_failed",
+    "Could not prepare relations for every side of the range.",
+  );
 };
