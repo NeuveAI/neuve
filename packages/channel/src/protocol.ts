@@ -925,7 +925,7 @@ export type Event =
 	/** `author` is writing in the chat; live only, and stale once a few seconds pass without another. */
 	| { kind: "typing"; chat: ChatId; author: string };
 
-export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off", "entry_not_found"] as const;
+export const CHANNEL_REFUSAL_REASONS = ["person_required", "agent_access_off", "entry_not_found", "owner_required"] as const;
 type ChannelRefusalReason = typeof CHANNEL_REFUSAL_REASONS[number];
 
 export class ChannelRefusal extends Error {

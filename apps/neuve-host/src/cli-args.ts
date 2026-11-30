@@ -1,4 +1,8 @@
+import { Identity } from "@neuve/records-core/capture";
 import { parseCliArgs, unknownCommandRefusal, usageFailure } from "@neuve/runtime/failure";
+
+export const inheritedAceChat = process.env[Identity.ACE_CHAT_VARIABLE];
+delete process.env[Identity.ACE_CHAT_VARIABLE];
 
 const OPTIONS = {
 	project: { type: "string" },

@@ -149,12 +149,12 @@ function seed(info: ChannelInfo, changes: Changes, lane: { name: string } | unde
 	return lines.join("\n");
 }
 
-export async function kill(id: string): Promise<void> {
-	// Only the owner reaches this, through archive, delete, or ace kill.
+export async function kill(id: string, author?: string): Promise<void> {
 	const { hosted, compute, owner } = catalog.read(id);
+	const body = { op: "kill", author: author ?? owner } as const;
 	if (hosted) {
 		if (compute && await frozen(id)) return;
-		return request<void>(id, { op: "kill", author: owner });
+		return request<void>(id, body);
 	}
 	const connection = await Connection.running(id);
 	if (!connection) return;
@@ -162,7 +162,7 @@ export async function kill(id: string): Promise<void> {
 	try {
 		await Promise.race([
 			(async () => {
-				await connection.request({ op: "kill", author: owner });
+				await connection.request(body);
 				// The reply only confirms the abort; the worker closes sockets after storage and tools.
 				await connection.closed;
 			})(),

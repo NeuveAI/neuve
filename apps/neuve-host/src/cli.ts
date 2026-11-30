@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { Identity } from "@neuve/records-core/capture";
 import { asCliFailure, CliFailure, reportFailure, shellWord, usageFailure } from "@neuve/runtime/failure";
 
 import { EffortSchema } from "@ace/channel/parse";
@@ -11,7 +12,7 @@ import { appUrl, token } from "./auth";
 import { backup, restore } from "./backup";
 import { exportSeed, importSeed } from "./seed";
 import * as catalog from "./catalog";
-import { durationMs, parseHostArgs, type WatchOnce } from "./cli-args";
+import { durationMs, inheritedAceChat, parseHostArgs, type WatchOnce } from "./cli-args";
 import { Connection, request } from "./client";
 import { config } from "./config";
 import * as directory from "./directory";
@@ -154,6 +155,20 @@ function printPosted({ submission, entry }: MessagePosted, channel: { name: stri
 	const target = [config.command, "watch", channel.ref, ...(id === undefined ? [] : ["--chat", String(id)])];
 	console.log([...target, "--after", String(entry), "--once"].map(shellWord).join(" "));
 }
+
+function cliAgent(target?: string): string | undefined {
+	if (inheritedAceChat === undefined) return;
+	const channel = inheritedAceChat.slice(0, inheritedAceChat.indexOf("/"));
+	const identity = Identity.readAceChat(channel, inheritedAceChat);
+	if (!channel || !identity) {
+		throw new CliFailure("refused", "invalid_chat_identity", "NEUVE_ACE_CHAT is malformed. Expected <channel id>/<chat number>.");
+	}
+	const record = catalog.list().find(({ id }) => id === channel);
+	if (!record) return `agent@${channel}`;
+	return `agent@${target === channel ? identity.subagentId : catalog.channelSelf(record).name}`;
+}
+
+const authorFor = (target?: string) => cliAgent(target) ?? catalog.user;
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
 const bold = (text: string) => `\x1b[1m${text}\x1b[0m`;
@@ -475,10 +490,10 @@ function listed(listings: Listing[], ref: string): Listing | undefined {
 }
 
 /** A channel this host runs, or else one a reachable teammate's host runs, with that host's name. */
-async function join(ref: string): Promise<{ name: string; host?: string; session: Session }> {
+async function join(ref: string): Promise<{ id: string; name: string; host?: string; session: Session }> {
 	if (mine(ref)) {
 		const record = catalog.find(ref);
-		return { name: record.name, session: await Connection.open(record.id) };
+		return { id: record.id, name: record.name, session: await Connection.open(record.id) };
 	}
 	const client = await gateway();
 	try {
@@ -491,7 +506,7 @@ async function join(ref: string): Promise<{ name: string; host?: string; session
 			request: (request, watch) => client.channel(listing.id, request, watch),
 			close: () => client.close(),
 		};
-		return { name: listing.name, host: listing.host, session };
+		return { id: listing.id, name: listing.name, host: listing.host, session };
 	} catch (error) {
 		client.close();
 		throw error;
@@ -779,7 +794,7 @@ async function main(args: string[]) {
 	if (!ref) throw usageFailure(`ace ${command} needs a channel`);
 	const text = rest.join(" ");
 	if (participant.has(command)) {
-		const { name, host, session } = await join(ref);
+		const { id, name, host, session } = await join(ref);
 		try {
 			switch (command) {
 				case "info": {
@@ -800,17 +815,18 @@ async function main(args: string[]) {
 				}
 				case "say": {
 					if (!text) throw usageFailure("Nothing to say");
-					const receipt = await session.request<MessagePosted>({ op: "say", chat: chat(), author: catalog.user, text });
+					const receipt = await session.request<MessagePosted>({ op: "say", chat: chat(), author: authorFor(id), text });
 					return printPosted(receipt, { name, ref }, "say");
 				}
 				case "ask": {
 					if (!text) throw usageFailure("Nothing to ask");
+					const agent = cliAgent(id);
 					const body = {
 						op: "ask",
 						chat: chat(),
-						author: catalog.user,
+						author: agent ?? catalog.user,
 						text,
-						attended: false,
+						attended: agent ? undefined : false,
 						model: flags.model ? model(flags.model) : undefined,
 						// The channel refuses a level the model does not list, naming those it does.
 						effort: flags.effort === undefined ? undefined : effort(flags.effort),
@@ -841,7 +857,7 @@ async function main(args: string[]) {
 					return;
 				}
 				case "answer": {
-					const target = { op: "answer", chat: chat(), author: catalog.user } as const;
+					const target = { op: "answer", chat: chat(), author: authorFor(id) } as const;
 					if (flags.choice === undefined) {
 						if (!text) throw usageFailure("Nothing to answer");
 						await session.request({ ...target, text });
@@ -876,19 +892,20 @@ async function main(args: string[]) {
 				case "chat": {
 					const body = {
 						op: "chat",
-						author: catalog.user,
+						author: authorFor(id),
 						model: flags.model ? model(flags.model) : undefined,
 					} as const;
 					return console.log((await session.request<{ chat: number }>(body)).chat);
 				}
 				case "stop": {
+					const author = authorFor(id);
 					// Stopping settles either way, so the chat's state beforehand says whether a run ended.
 					const { chats } = await session.request<ChannelInfo>({ op: "info" });
-					const id = chat();
+					const chatId = chat();
 					const busy = chats.find((value) =>
-						id === undefined ? value.parent === undefined : value.id === id
+						chatId === undefined ? value.parent === undefined : value.id === chatId
 					)?.busy;
-					await session.request({ op: "stop", chat: id, author: catalog.user });
+					await session.request({ op: "stop", chat: chatId, author });
 					return console.log(
 						busy ? `Stopped the run in ${name}.` : `Nothing was running in ${name}.`,
 					);
@@ -910,22 +927,23 @@ async function main(args: string[]) {
 			return console.log(await exportSeed(record, rest[0]!));
 		case "rename":
 			if (rest.length !== 1) throw usageFailure("ace rename <channel> <name>");
-			await request(record.id, { op: "rename", author: catalog.user, name: rest[0]! });
+			await request(record.id, { op: "rename", author: authorFor(record.id), name: rest[0]! });
 			return console.log(`Renamed ${record.name} to ${rest[0]}.`);
 		case "fork":
-			return console.log((await fork(record.id, catalog.user)).name);
+			return console.log((await fork(record.id, authorFor())).name);
 		case "kill": {
+			const agent = cliAgent(record.id);
 			const work = record.busy ? "stopped its agent's run" : "no agent was working";
 			// A running host owns the channel's terminals and closes them with it, as for the app.
 			if (!await isHostRunning()) {
-				await kill(record.id);
+				await kill(record.id, agent);
 				return console.log(`Killed ${record.name}: ${work}.`);
 			}
 			const shells = await local<TerminalShell[]>({ op: "terminals", channel: record.id });
 			await local({
 				op: "channel",
 				channel: record.id,
-				request: { op: "kill", author: catalog.user },
+				request: { op: "kill", author: agent ?? catalog.user },
 			});
 			const closed = shells.length
 				? `closed ${shells.length} terminal${shells.length === 1 ? "" : "s"}`
@@ -954,7 +972,7 @@ async function main(args: string[]) {
 				throw usageFailure("ace agents <channel> on|off");
 			}
 			const shared = rest[0] === "on";
-			await request(record.id, { op: "share", author: catalog.user, shared });
+			await request(record.id, { op: "share", author: authorFor(record.id), shared });
 			return console.log(
 				shared
 					? `Agent access is on for ${record.name}. Teammates can run commands as you on this machine.`
@@ -966,7 +984,7 @@ async function main(args: string[]) {
 				throw usageFailure("ace desktop <channel> on|off");
 			}
 			const enabled = rest[0] === "on";
-			await request(record.id, { op: "desktop", author: catalog.user, enabled });
+			await request(record.id, { op: "desktop", author: authorFor(record.id), enabled });
 			return console.log(
 				enabled
 					? `Desktop tools are on for ${record.name}. Its agents can operate this machine's apps.`
