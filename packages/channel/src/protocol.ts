@@ -317,7 +317,7 @@ export function failureCaption({ reason, attempts }: AgentFailure): string {
 /** One agent of a build, as the host recorded its start; the host keeps `state` and `caption` current. */
 export type BuildAgent = AgentName & {
 	chat: ChatId;
-	/** The chat whose agent asked the host for this one; absent for the implementer the approval started. */
+	/** The chat that asked the host to start this agent. Absent for the first implementer. */
 	by?: ChatId;
 	/** When the host started it, in ms. */
 	started: number;
@@ -405,12 +405,12 @@ export type WorkMessage = AgentMessage & (
 	}
 );
 
-/** The tool by which a build's agent asks the host to start a reviewer or another implementer. */
+/** The tool a build's agent or its planning chat uses to ask the host to start a reviewer or another implementer. */
 export const AGENT_START_TOOL = "agent_start";
 
 /**
  * What `AGENT_START_TOOL` takes. The host writes a reviewer's brief, so the tool takes none for a
- * reviewer; for an implementer it takes the brief the asking agent writes. It takes no model: an
+ * reviewer; for an implementer it takes a brief from the asking chat. It takes no model: an
  * implementer starts on the model and effort the planning chat had at approval, and a reviewer on
  * the implementer's. The tool's schema is one flat object, so the tool refuses at run time what
  * this type rules out.
