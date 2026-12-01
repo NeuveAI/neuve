@@ -2,10 +2,13 @@
 import { expect, test } from "bun:test";
 import { EventSchema } from "../src/frame";
 import { parseRequest } from "../src/parse";
-import { buildId, type Event } from "../src/protocol";
+import { buildId, buildPathScopes, type AgentState, type Build, type BuildPathScope, type Event } from "../src/protocol";
 
 const hash = "a".repeat(64);
 const build = buildId(3, hash);
+const plan = { id: "plan-1", hash, title: "Retry exports", call: "call-1" };
+const approved = { by: "owner", at: 100 };
+const scopeBuild: Build = { id: build, chat: 3, plan, approved, state: { kind: "started" }, agents: [] };
 
 test("a build stop names the build and carries the verified author", () => {
 	expect(build).toBe(`3:${hash}`);
@@ -63,9 +66,7 @@ test("only say and ask carry mentioned agents", () => {
 		.toThrow('Unrecognized key: "agents"');
 });
 
-test("the builds event keeps every build state, agent and message in order across JSON", () => {
-	const plan = { id: "plan-1", hash, title: "Retry exports", call: "call-1" };
-	const approved = { by: "owner", at: 100 };
+test("the builds event keeps agent needs and held starts across JSON alongside build states and messages", () => {
 	const event: Extract<Event, { kind: "builds" }> = {
 		kind: "builds",
 		chat: 1,
@@ -73,8 +74,9 @@ test("the builds event keeps every build state, agent and message in order acros
 			{ id: build, chat: 3, plan, approved, state: { kind: "started" }, agents: [
 				{ role: "implementer", chat: 4, started: 110, state: "running", caption: "Reading the export queue" },
 				{ role: "reviewer", chat: 5, by: 4, started: 120, state: "waiting" },
-				{ role: "implementer", part: "parser", chat: 6, by: 4, started: 130, state: "done" },
-			] },
+				{ role: "implementer", part: "packages/parser", chat: 6, by: 4, started: 130, state: "done" },
+				{ role: "implementer", part: "packages/exports", chat: 15, by: 4, started: 135, state: "queued", needs: ["packages/parser"] },
+			], held: [{ part: "packages/exports/tests", needs: ["packages/exports"] }] },
 			{ id: buildId(3, "b".repeat(64)), chat: 3, plan: { ...plan, id: "plan-2", hash: "b".repeat(64) }, approved, state: { kind: "delivered", to: build }, agents: [] },
 			{ id: "7:c", chat: 7, plan, approved, state: { kind: "starting" }, agents: [] },
 			{ id: "8:c", chat: 8, plan, approved, state: { kind: "unavailable", reason: "shared" }, agents: [] },
@@ -95,6 +97,40 @@ test("the builds event keeps every build state, agent and message in order acros
 	expect(EventSchema.parse(JSON.parse(JSON.stringify(event)))).toEqual(event);
 	expect(() => EventSchema.parse({ ...event, builds: [{ ...event.builds[0], state: { kind: "stopped", at: 200 } }] })).toThrow();
 	expect(() => EventSchema.parse({ ...event, builds: [{ ...event.builds[0], agents: [{ role: "helper", chat: 4, started: 1, state: "running" }] }] })).toThrow();
+});
+
+test.each([
+	["running", "landed"],
+	["done", "landed"],
+	["queued", "queued"],
+	["waiting", "waiting"],
+	["failed", "failed"],
+	["stopped", "stopped"],
+] satisfies [AgentState, BuildPathScope["state"]][])("a %s agent with a recorded landing appears as %s", (state, expected) => {
+	expect(buildPathScopes({ ...scopeBuild, agents: [
+		{ role: "implementer", chat: 4, started: 110, state, landed: { head: "abc123", at: 120 } },
+	] })).toEqual([{ role: "implementer", chat: 4, needs: [], state: expected }]);
+});
+
+test.each(["running", "done"] as const)("a %s agent without a recorded landing keeps its state", state => {
+	expect(buildPathScopes({ ...scopeBuild, agents: [
+		{ role: "implementer", chat: 4, started: 110, state },
+	] })).toEqual([{ role: "implementer", chat: 4, needs: [], state }]);
+});
+
+test("the path scope list keeps agents and then held starts in their recorded order with needs", () => {
+	expect(buildPathScopes({ ...scopeBuild, agents: [
+		{ role: "reviewer", part: "packages/parser", chat: 6, started: 110, state: "waiting" },
+		{ role: "implementer", part: "packages/exports", chat: 4, started: 120, state: "queued", needs: ["packages/parser"] },
+	], held: [
+		{ part: "packages/exports/tests", needs: ["packages/exports", "packages/parser"] },
+		{ part: "docs", needs: ["packages/exports"] },
+	] })).toEqual([
+		{ role: "reviewer", part: "packages/parser", chat: 6, state: "waiting", needs: [] },
+		{ role: "implementer", part: "packages/exports", chat: 4, state: "queued", needs: ["packages/parser"] },
+		{ role: "implementer", part: "packages/exports/tests", state: "held", needs: ["packages/exports", "packages/parser"] },
+		{ role: "implementer", part: "docs", state: "held", needs: ["packages/exports"] },
+	]);
 });
 
 test("a posted message keeps the agents it mentions across JSON", () => {

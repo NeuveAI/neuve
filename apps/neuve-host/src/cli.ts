@@ -5,7 +5,7 @@ import { Identity } from "@neuve/records-core/capture";
 import { asCliFailure, CliFailure, reportFailure, shellWord, usageFailure } from "@neuve/runtime/failure";
 
 import { EffortSchema } from "@ace/channel/parse";
-import { ChannelRefusal, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type MessagePosted, type ModelRef, type Request } from "@ace/channel/protocol";
+import { buildPathScopes, ChannelRefusal, PLAN_ENTER_QUESTIONS, PLAN_ENTER_TOOL, QUESTION_TOOLS, type ChannelInfo, type ChatId, type Event, type MessagePosted, type ModelRef, type Request } from "@ace/channel/protocol";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 
 import { appUrl, token } from "./auth";
@@ -223,12 +223,18 @@ function render(event: Event, info: ChannelInfo) {
 			for (const plan of event.plans) console.log(`${tag}${plan.state} plan ${plan.id}  ${plan.title}`);
 			return;
 		case "builds":
-			for (const { plan, state } of event.builds) {
+			for (const build of event.builds) {
+				const { plan, state } = build;
 				const detail = state.kind === "failed" ? state.detail
 					: state.kind === "unavailable" ? state.reason === "shared"
 						? "The channel is shared." : "The channel is hosted."
 					: undefined;
 				console.log(`${tag}${plan.title} (${state.kind})${detail ? ` ${detail}` : ""}`);
+				for (const { role, part, state, needs } of buildPathScopes(build)) {
+					const name = part === undefined ? role : `${role} ${JSON.stringify(part)}`;
+					const required = needs.length ? ` needs ${needs.map(need => JSON.stringify(need)).join(", ")}` : "";
+					console.log(`${tag}  ${name} (${state})${required}`);
+				}
 			}
 			return;
 		case "plan-comments":

@@ -1265,7 +1265,7 @@ test("agent_start refuses an unknown need and names the plan's path scopes", asy
 	});
 });
 
-test("a held path scope gets its own lane at the landed head of the plan's branch", async () => {
+test("the builds watch shows a path scope held, then started with its needs at the landed head", async () => {
 	const steps: { step: string; fields?: Record<string, unknown> }[] = [];
 	const run = await setup({
 		onStep(step, fields) {
@@ -1280,14 +1280,22 @@ test("a held path scope gets its own lane at the landed head of the plan's branc
 	expect(await askForPathScope(run, chat, "tests", [])).toMatchObject(held);
 	expect(run.worktrees).toHaveLength(2);
 	expect((await fixture.channel.info()).chats.map(chat => chat.id)).toEqual([1, chat, scoped]);
-	expect(watch.of("builds").at(-1)?.builds[0]?.agents.map(agent => agent.chat)).toEqual([chat, scoped]);
+	const heldEvent = await watch.until("builds", event => event.builds[0]?.held !== undefined);
+	const [heldBuild] = heldEvent.builds;
+	expect(heldBuild?.held).toEqual([{ part: "tests", needs: ["README.md"] }]);
+	expect(heldBuild?.agents.map(agent => agent.chat)).toEqual([chat, scoped]);
+	expect(heldBuild?.agents[1]).not.toHaveProperty("needs");
 
 	const head = await commitFile(lane.path, "README.md", "Instructions for the tests\n");
 	expect(await land("land-readme", {}, fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."))).toMatchObject({
 		error: false, text: `Landed ${head} on ${plan.branch}.`,
 	});
 	const released = await watch.until("builds", event => event.builds[0]?.agents[2]?.part === "tests");
-	const dependent = await fixture.watch({ op: "watch", chat: released.builds[0]!.agents[2]!.chat });
+	const [releasedBuild] = released.builds;
+	const releasedAgent = releasedBuild!.agents[2]!;
+	expect(releasedBuild).not.toHaveProperty("held");
+	expect(releasedAgent).toMatchObject({ role: "implementer", part: "tests", needs: ["README.md"] });
+	const dependent = await fixture.watch({ op: "watch", chat: releasedAgent.chat });
 	expect((await dependent.until("message")).text).toContain("Update tests.");
 	expect(run.worktrees).toHaveLength(3);
 	const worktree = run.worktrees[2]!;
