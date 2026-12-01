@@ -242,7 +242,11 @@ for (const [end, name] of [
         saveStatus(at.home, builtin, { state: "signed-in" });
         sources = productionChatSources({
           home: at.home,
-          claude: { executable: fake.executable, oauthToken: "test-token" },
+          claude: {
+            cwd: defaultClaudeWorkingFolder(at.home),
+            executable: fake.executable,
+            oauthToken: "test-token",
+          },
           environment: { HOME: at.home, PATH: process.env.PATH },
         });
         const native = createModels();
@@ -282,7 +286,7 @@ for (const [end, name] of [
           },
           build: {
             share: (_key, run) => run(),
-            async worktree(lane) {
+            async worktree(...[lane]) {
               const branch =
                 typeof lane === "string" ? lane : `chat-${lane.chat}`;
               const path = join(at.root, branch);
@@ -344,9 +348,8 @@ for (const [end, name] of [
           const plan = await waitForChannel(
             () =>
               events
-                .findLast(
-                  (event) => event.kind === "plans" && event.chat === chat,
-                )
+                .filter((event) => event.kind === "plans")
+                .findLast((event) => event.chat === chat)
                 ?.plans.find((plan) => plan.call === call),
             4_000,
             "a draft plan",
