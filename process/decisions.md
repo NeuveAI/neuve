@@ -891,6 +891,12 @@ The owner accepted every recommendation in the walk-through of the [agent contro
 | 17.129 | Browsers stay in the meaning of pool, and this slice builds no browser pool (owner, 30 November 2026). His words: "They are legitimate parts of work that we will need to use, so you tell me..." | The [vocabulary's definition of pool](../vocabulary.md#runtime) stays. **The maintainers' reading, beyond the words:** one Chrome shared by every lane build does not grow with the number of lanes, so it needs no pool. Build a browser pool when more than one browser starts at once, one per lane or per channel. Not built |
 | 17.130 | Our local copy of Neuve is always an official release; nothing is installed from `install:cli` (owner, 30 November 2026). Told that a second copy built from source might be installed beside the release: "we should always install and rely only on official releases for our local copy. No installing from install:cli". Then: "remove that other copy". | The maintainers' machines run only the release in `~/.neuve`, installed by the release's script and brought up to date with `neuve upgrade`, for lanes and for everything else. A change reaches the local copy with the next release, never with a merge to main. No copy built from source existed on the owner's Mac when he ruled, so there was nothing to remove. **The maintainers' reading, beyond the words:** the ruling is about our own machines. The `install:cli` command and the from-source setup that contributors follow stay as they are; whether to remove the command is not ruled |
 
+### Decisions across a regrouping
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.131 | Several approvals a person gave separately close a unit that a later review regroups from those same unchanged changes (owner, 1 December 2026). Asked whether the maintainers' reading of [14.12](#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) may stand where it goes beyond his words: "go ahead and proceed with the work as needed." | The reading in 14.12 is accepted as written. The bound stays: a regrouped approval does not carry onto a unit placed in a higher lane than the lowest lane those decisions were made in. Built |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
