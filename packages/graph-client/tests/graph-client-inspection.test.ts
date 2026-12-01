@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -1063,20 +1063,37 @@ describe("inspectGraph", () => {
       prune: "skip",
       failOperation: true,
     },
+    {
+      scenario: "prune leaves a relative registration through a symlink",
+      prune: "skip",
+      failOperation: false,
+      relativePaths: true,
+    },
     { scenario: "recovery fails", prune: "fail", failOperation: true },
     {
       scenario: "inspection completes after recovery",
       prune: "run",
       failOperation: false,
     },
-  ])("worktree removal ($scenario)", async ({ prune, failOperation }) => {
+  ])("worktree removal ($scenario)", async (scenario) => {
+    const { prune, failOperation, relativePaths } = scenario;
     const repository = await fixtureRepository();
-    const temporaryParent = await mkdtemp(
+    const temporaryDirectory = await mkdtemp(
       join(tmpdir(), "neuve-cleanup-failure-"),
     );
-    roots.push(temporaryParent);
+    roots.push(temporaryDirectory);
     const wrapperRoot = await mkdtemp(join(tmpdir(), "neuve-git-wrapper-"));
     roots.push(wrapperRoot);
+    const temporaryParent = relativePaths
+      ? join(wrapperRoot, "temporary-parent")
+      : temporaryDirectory;
+    if (relativePaths) {
+      run(
+        ["git", "config", "--local", "worktree.useRelativePaths", "true"],
+        repository.root,
+      );
+      await symlink(temporaryDirectory, temporaryParent);
+    }
     const gitPath = join(wrapperRoot, "git");
     const realGit = run(["which", "git"], repository.root);
     const registration = join(
@@ -1162,6 +1179,14 @@ console.log(JSON.stringify({
       child.exited,
     ]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    if (relativePaths) {
+      expect(
+        run(
+          ["git", "config", "--local", "--get", "extensions.relativeWorktrees"],
+          repository.root,
+        ),
+      ).toBe("true");
+    }
     expect(await pathExists(registration)).toBe(prune !== "run");
     const failureMessages = failOperation ? ["output closed"] : [];
     if (prune !== "run")
@@ -1179,7 +1204,11 @@ console.log(JSON.stringify({
       pruneExitCode: prune === "fail" ? 91 : 0,
       events: failOperation
         ? ["retrieval"]
-        : ["retrieval", "relationship", "complete"],
+        : [
+            "retrieval",
+            "relationship",
+            ...(prune === "run" ? ["complete"] : []),
+          ],
       viewCaptured: true,
       viewExists: false,
       temporaryChildren: [],
