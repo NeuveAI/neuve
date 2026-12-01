@@ -342,7 +342,7 @@ export type AgentLineView = {
 	/** Its role, and its part where it has one. */
 	name: string;
 	caption?: string;
-	state: "running" | "waiting" | "done" | "failed" | "stopped";
+	state: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
 };
 
 /** What a build's card shows; the app words its title and second line. */

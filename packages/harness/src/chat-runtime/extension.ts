@@ -250,6 +250,7 @@ export function chatRuntimeExtension(
     access?: {
       onStop?: (listener: (chat: ConversationId) => Promise<void>) => void;
       onApprovalAnswer?: (send: ChatRuntimeBridge["replyToApproval"]) => void;
+      agentAdmission?: Parameters<ChatRuntimeBridge["attachAgentAdmission"]>[0];
     },
   ) {
     const stopRecovery = await bridge.subscribeRecovery(
@@ -270,6 +271,8 @@ export function chatRuntimeExtension(
     if (approvals) await bridge.attachApprovals(approvals(harness));
     access?.onStop?.((chat) => bridge.stopApprovals(chat));
     access?.onApprovalAnswer?.((...args) => bridge.replyToApproval(...args));
+    if (access?.agentAdmission)
+      bridge.attachAgentAdmission(access.agentAdmission);
     attached = harness;
     // inspect is queued before resume or new submissions. Successors retain the conversation gate.
     const captured = harness.inspect(BACKGROUND_CONTEXT).then(async (view) => {

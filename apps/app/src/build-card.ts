@@ -114,7 +114,7 @@ export function mainLines(builds: Build[], chats: Chat[], avatar: string): Agent
 	}));
 }
 
-const alive = (agent: BuildAgent) => agent.state === "running" || agent.state === "waiting";
+const alive = (agent: BuildAgent) => agent.state === "queued" || agent.state === "running" || agent.state === "waiting";
 
 /**
  * The plan's newest Neuve review as its card shows it. Once the pull request's head has moved past

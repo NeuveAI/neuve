@@ -136,7 +136,7 @@ const BuildSchema = z.object({
 		chat: id,
 		by: id.optional(),
 		started: z.number(),
-		state: z.enum(["running", "waiting", "done", "failed", "stopped"]),
+		state: z.enum(["running", "queued", "waiting", "done", "failed", "stopped"]),
 		caption: text.optional(),
 		failure: AgentFailureSchema.optional(),
 		landed: z.object({ head: text, at: z.number() }).optional(),

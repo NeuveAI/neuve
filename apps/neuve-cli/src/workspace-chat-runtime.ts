@@ -10,6 +10,8 @@ import {
   closeWorkerBudget,
   workerBudget,
 } from "../../../packages/harness/src/budget/local.ts";
+import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import { acquirePool } from "../../../packages/harness/src/budget/pool.ts";
 import { type Models, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -385,6 +387,16 @@ export async function workspaceChatRuntime(
   });
   const bridge = new ChatRuntimeBridge({
     registry: sources.registry,
+    askAgent: ({ folder, command, signal, onQueued }) =>
+      acquirePool({
+        pool: "agent",
+        owner: repositoryOwner(folder),
+        command: [command],
+        cwd: folder,
+        held: process.env.NEUVE_POOLS_HELD,
+        signal,
+        onQueued,
+      }),
     channel,
     ...(recovery === undefined ? {} : { recovery: recovery.driver }),
     heads,
