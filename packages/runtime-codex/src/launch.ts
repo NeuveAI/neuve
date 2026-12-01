@@ -235,6 +235,11 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
       "ORIG_HEAD",
       "ORIG_HEAD.lock",
       "COMMIT_EDITMSG",
+      "MERGE_HEAD",
+      "MERGE_MSG",
+      "MERGE_MODE",
+      "AUTO_MERGE",
+      "AUTO_MERGE.lock",
       "logs",
     ].map((entry) => join(git.gitDir, entry)),
     join(git.commonDir, "objects"),
@@ -245,9 +250,9 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
 
 /**
  * Read-only turns run clean and ask nothing. Write turns can write in the chat's folder and,
- * in a work lane, the Git paths needed to commit on the channel's branch. The sandbox protects
- * hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD, commondir,
- * gitdir, and config.worktree. Attended write turns ask on request. Unattended turns ask nothing.
+ * in a work lane, the Git paths needed to commit and merge on the channel's branch. The sandbox
+ * protects hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD,
+ * commondir, gitdir, and config.worktree. Attended write turns ask on request. Unattended turns ask nothing.
  */
 export const turnSettings = (
   workspace: TurnWorkspace,

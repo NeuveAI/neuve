@@ -1163,7 +1163,7 @@ test("a second implementer starts from the plan's branch with the approved setti
 	expect(message).toMatchObject({ system: { kind: "neuve:build:brief", build: build.id } });
 	for (const text of [plan.title, plan.hash, planText, worktree.branch, "neuve_query", "Load the Neuve skill."]) expect(message.text).toContain(text);
 	expect(message.text).toContain(`Use agent_land to land it on ${planLane.branch}.`);
-	expect(message.text).toContain(`rebase your lane onto ${planLane.branch}`);
+	expect(message.text).toContain(`If agent_land asks you to merge, merge ${planLane.branch} into your lane and call it again.`);
 	expect(message.text).not.toContain(run.plans);
 	expect(message.text.split("\n\n").at(-1)).toBe(brief);
 	const info = (await fixture.channel.info()).chats.find(chat => chat.id === started.chat);
@@ -1405,33 +1405,32 @@ test("a path scope stops and tells the planning chat once when it commits again 
 		.map(message => message.text)).toEqual([notice]);
 });
 
-// A divergent lane stays stopped after its turn and can land after a rebase in that lane.
-test("agent_land refuses a divergent lane until its implementer rebases", async () => {
+test("agent_land refuses a divergent lane until its implementer merges the plan branch", async () => {
 	const run = await setup();
 	const { plan, lane, origin, land } = await startPathScope(run);
 	const ref = `refs/heads/${plan.branch}`;
 	const remoteHead = git(origin, "rev-parse", ref).trim();
 	const head = await commitFile(lane.path, "README.md", "Child change\n");
 	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
-	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Merge ${plan.branch} into your lane and ask again.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
 	const stopped = await run.watch.until("builds", event => event.messages.length === 2);
 	expect(stopped.builds[0]?.agents[1]?.state).toBe("stopped");
 	expect(stopped.builds[0]?.agents[1]?.landed).toBeUndefined();
-	git(lane.path, "rebase", plan.branch);
-	const rebased = git(lane.path, "rev-parse", "HEAD").trim();
-	expect(rebased).not.toBe(head);
-	expect(await land("rebased")).toMatchObject({ error: false, text: `Landed ${rebased} on ${plan.branch}.` });
-	const landed = await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === rebased
+	git(lane.path, "merge", "--no-edit", plan.branch);
+	const merged = git(lane.path, "rev-parse", "HEAD").trim();
+	expect(git(lane.path, "rev-list", "--parents", "-n", "1", "HEAD").trim()).toBe(`${merged} ${head} ${tip}`);
+	expect(await land("merged")).toMatchObject({ error: false, text: `Landed ${merged} on ${plan.branch}.` });
+	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === merged
 		&& event.builds[0].agents[1].state === "done");
-	expect(landed.builds[0]?.agents[1]?.landed).toMatchObject({ head: rebased });
-	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(rebased);
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(merged);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Child change\n");
+	expect(await readFile(join(plan.path, "plan.txt"), "utf8")).toBe("Parent advanced\n");
+	expect(git(lane.path, "symbolic-ref", "HEAD").trim()).toBe(`refs/heads/${lane.branch}`);
 });
 
-// An overlapping local edit must survive a landing refusal without an instruction to rebase.
 test("agent_land leaves overlapping edits in the plan worktree alone", async () => {
 	const { plan, lane, land } = await startPathScope(await setup());
 	const tip = git(plan.path, "rev-parse", "HEAD").trim();
@@ -1442,7 +1441,7 @@ test("agent_land leaves overlapping edits in the plan worktree alone", async () 
 	expect(error).toBe(true);
 	expect(text).toContain("Your local changes");
 	expect(text).toContain("Ask again later.");
-	expect(text).not.toMatch(/rebase/i);
+	expect(text).not.toContain(`Merge ${plan.branch} into your lane`);
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	expect(git(plan.path, "status", "--porcelain")).toBe(" M README.md\n");
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("The first implementer's local edit\n");
@@ -1476,7 +1475,7 @@ test("agent_land skips the post-merge hook, pre-push hook, and merge driver", as
 	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 	await commitFile(lane.path, "README.md", "Lane changed the README\n");
 	const tip = await commitFile(plan.path, "README.md", "Plan changed the README\n");
-	expect(await land("without-driver", { notice: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(await land("without-driver", { notice: true })).toMatchObject({ error: true, text: `Merge ${plan.branch} into your lane and ask again.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	await expect(fs.access(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
