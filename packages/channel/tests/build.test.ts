@@ -19,7 +19,7 @@ import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
-import type { Build, Plan, Request, RunEnd, Said } from "../src/protocol";
+import type { AgentStartArgs, Build, Plan, Request, RunEnd, Said } from "../src/protocol";
 import { Fixture, git, MODEL, OWNER, scratchEnv, until, type Watch } from "./helpers";
 
 const context = BACKGROUND_CONTEXT;
@@ -1504,13 +1504,118 @@ test("agent start refuses invalid arguments, duplicate roles, and callers outsid
 	await refuse(agent, chat, "duplicate-role", { role: "reviewer" }, "This plan already has an agent with that role and path scope.");
 	const other = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
 	await refuse(await fixture.watch({ op: "watch", chat: other.chat }), other.chat, "not-agent", { role: "reviewer" },
-		"Only an agent of a plan can ask the host to start another agent.");
+		"Only the chat that drafted a plan, or one of its agents, can ask the host to start another agent.");
 	await run.harness.commit(tx => setChatMode(tx, ROOT_CONVERSATION_ID, "plan"), context);
 	await refuse(run.watch, 1, "planning-start", { role: "reviewer" }, "Plan mode is read-only. The agent_start tool is unavailable in plan mode.");
 	// The ordinary writing chat also gets placement, without becoming a plan agent.
 	expect(run.worktrees).toHaveLength(3);
 	expect(run.worktrees[2]?.branch).toBe(`one/chat-${other.chat}`);
 	expect((await fixture.channel.info()).chats.filter(chat => chat.build)).toHaveLength(2);
+});
+
+async function askPlanningStart(run: Awaited<ReturnType<typeof setup>>, call: string, args: AgentStartArgs, ...replies: FauxResponseStep[]) {
+	const { fixture, watch } = run;
+	fixture.script(tool("agent_start", args, call), fauxAssistantMessage("Start request finished."), ...replies);
+	await fixture.request({ op: "wait", submission: await invoke(fixture, `Start the ${args.role}.`) });
+	return watch.until("result", event => event.call === call);
+}
+
+// The planning chat can split an approved build without creating a second agent for either path scope.
+test("agent start lets the planning chat split an approved plan", async () => {
+	const run = await setup();
+	const { build } = await startBuild(run);
+	const readme = { role: "implementer", part: "README.md", brief: "Describe how exports are retried." } satisfies AgentStartArgs;
+	const source = { role: "implementer", part: "src/exports", brief: "Keep retries in the export queue." } satisfies AgentStartArgs;
+	for (const args of [readme, source]) {
+		expect(await askPlanningStart(run, args.part, args, fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."))).toMatchObject({
+			error: false, text: `The implementer for ${args.part} started.`,
+		});
+		await until(() => run.fixture.channel.isIdle());
+	}
+	expect(await askPlanningStart(run, "repeat-path", readme)).toMatchObject({
+		error: true, text: "This plan already has an agent with that role and path scope.",
+	});
+	const agents = run.watch.of("builds").at(-1)?.builds[0]?.agents.slice(1);
+	expect(agents).toMatchObject([
+		{ role: "implementer", part: readme.part, by: build.chat },
+		{ role: "implementer", part: source.part, by: build.chat },
+	]);
+	expect(run.worktrees).toHaveLength(3);
+	const { chats } = await run.fixture.channel.info();
+	for (const [index, agent] of agents!.entries()) {
+		expect(chats.find(chat => chat.id === agent.chat)).toMatchObject({
+			cwd: run.worktrees[index + 1]!.path, build: { id: build.id, role: "implementer", part: agent.part },
+		});
+	}
+});
+
+// Leaving Plan mode cannot stand in for a person's approval.
+test("agent start refuses the planning chat of an unapproved plan", async () => {
+	const { fixture, watch, draft } = await setup();
+	await draft(planText);
+	fixture.script(tool("agent_start", { role: "reviewer" }, "unapproved-start"), fauxAssistantMessage("Start refused."));
+	const { submission } = await fixture.request<{ submission: number }>({
+		op: "ask", author: OWNER, mode: "ace", text: "Start the reviewer.",
+	});
+	await fixture.request({ op: "wait", submission });
+	expect(await watch.until("result", result => result.call === "unapproved-start")).toMatchObject({
+		error: true, text: "A person must approve the plan before the host starts any agent for it.",
+	});
+	expect(watch.of("builds").at(-1)?.builds).toEqual([]);
+});
+
+// A shared channel can record approval without taking any agent starts.
+test("agent start refuses the planning chat of an unavailable build", async () => {
+	const run = await setup();
+	const plan = await run.draft(planText);
+	await run.fixture.request({ op: "share", author: OWNER, shared: true });
+	await run.approve(plan);
+	const build = await buildAt(run.watch, 0, "unavailable");
+	const before = (await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts;
+	expect(await askPlanningStart(run, "unavailable-start", { role: "implementer", part: "README.md", brief: "Document retries." })).toMatchObject({
+		error: true, text: "The host cannot start agents in a shared or hosted channel.",
+	});
+	expect((await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts).toEqual(before);
+});
+
+// A revision's reviewer needs the first implementer's lane and chat from the build that received the revision.
+test("agent start follows a delivered plan revision and waits for its first implementer", async () => {
+	const creating = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const run = await setup({ async beforeWorktree() { creating.resolve(); await release.promise; } });
+	const { fixture, watch } = run;
+	const reviewer = { role: "reviewer" } satisfies AgentStartArgs;
+	try {
+		await run.approve(await run.draft(planText));
+		await creating.promise;
+		const build = await buildAt(watch, 0, "starting");
+		await run.approve(await run.draft(revisedText));
+		expect((await buildAt(watch, 1, "delivered")).state).toEqual({ kind: "delivered", to: build.id });
+		const before = (await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts;
+		expect(await askPlanningStart(run, "starting-plan", reviewer)).toMatchObject({
+			error: true, text: "Ask again once the first implementer has started.",
+		});
+		expect((await run.harness.snapshot(BuildsDoc, context))!.records[build.id]!.starts).toEqual(before);
+		fixture.script(fauxAssistantMessage("Brief read."), fauxAssistantMessage("Revision read."));
+		release.resolve();
+		await buildAt(watch, 0, "started");
+		await until(() => fixture.channel.isIdle());
+		expect(run.worktrees).toHaveLength(1);
+		const [implementerLane] = run.worktrees;
+		const head = await commitFile(implementerLane!.path, "README.md", "How exports retry.\n");
+		expect(await askPlanningStart(run, "revision-reviewer", reviewer, fauxAssistantMessage("Brief read."))).toMatchObject({
+			error: false, text: "The reviewer started.",
+		});
+		await until(() => fixture.channel.isIdle());
+		expect(run.worktrees).toHaveLength(2);
+		expect(git(run.worktrees[1]!.path, "rev-parse", "HEAD").trim()).toBe(head);
+		expect(watch.of("builds").at(-1)?.builds).toMatchObject([
+			{ id: build.id, agents: [{ role: "implementer" }, { role: "reviewer", by: build.chat }] },
+			{ agents: [], state: { kind: "delivered", to: build.id } },
+		]);
+	} finally {
+		release.resolve();
+	}
 });
 
 // A worktree failure could reserve the reviewer's role and part permanently.

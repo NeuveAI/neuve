@@ -230,7 +230,7 @@ export function buildTools(builds: () => Builds) {
 		name: "neuve-build",
 		tools: [defineTool({
 			name: AGENT_START_TOOL,
-			description: "Ask the host to start another agent of this plan. Give an implementer a path scope in the part field and a brief. For a reviewer, the host writes the brief. A reviewer follows the implementer who asked for it, or the first implementer if a reviewer asked.",
+			description: "Ask the host to start another agent of this plan. Give an implementer a path scope in the part field and a brief. For a reviewer, the host writes the brief. A reviewer follows the implementer who asked for it, or the first implementer if the planning chat or a reviewer asked.",
 			parameters: StartParameters,
 			replay: "safe",
 			execute: (args, api, context) => builds().startAgent(args, api, context),
@@ -996,9 +996,18 @@ export class Builds {
 		const key = agentKey(role, part);
 		const reserved = await api.commit(async tx => {
 			const { records } = await tx.doc(BuildsDoc);
-			const caller = this.agent(api.conversationId);
-			const record = caller && records[caller.build];
-			if (!record) return { refusal: "Only an agent of a plan can ask the host to start another agent." };
+			const chat = api.conversationId;
+			const caller = this.agent(chat);
+			let record = caller && records[caller.build];
+			if (!caller) {
+				const plans = (await tx.doc(PlansDoc)).chats[chat];
+				if (!plans?.length) return { refusal: "Only the chat that drafted a plan, or one of its agents, can ask the host to start another agent." };
+				const approved = plans.findLast(({ plan }) => plan.state === "approved");
+				if (!approved) return { refusal: "A person must approve the plan before the host starts any agent for it." };
+				record = records[buildId(chat, approved.plan.hash)];
+				if (record?.build.state.kind === "delivered") record = records[record.build.state.to];
+			}
+			if (!record) return { refusal: "The host could not find the plan's build." };
 			const { build, starts } = record;
 			if (build.merged) return { refusal: "The plan has merged." };
 			const existing = starts[key];
@@ -1006,6 +1015,10 @@ export class Builds {
 			const blocked = buildRefusal(build.state.kind);
 			if (blocked) return { refusal: blocked };
 			if (build.state.kind === "failed") return { refusal: "The host couldn't finish starting the plan's implementer." };
+			if (!caller && build.state.kind !== "started") {
+				if (build.state.kind === "unavailable") return { refusal: "The host cannot start agents in a shared or hosted channel." };
+				return { refusal: "Ask again once the first implementer has started." };
+			}
 			if (existing) {
 				if ("task" in existing && existing.task === api.taskId) return { id: build.id };
 				if (existing.state.kind === "started") {
@@ -1018,11 +1031,11 @@ export class Builds {
 				return { id: build.id };
 			}
 			const start = {
-				by: api.conversationId, task: api.taskId, lane: `build-${crypto.randomUUID()}`,
+				by: chat, task: api.taskId, lane: `build-${crypto.randomUUID()}`,
 				state: { kind: "starting" as const },
 			};
 			if (request.role === "reviewer") {
-				const implementer = starts[agentKey("implementer", caller.role === "implementer" ? caller.part : undefined)]!;
+				const implementer = starts[agentKey("implementer", caller?.role === "implementer" ? caller.part : undefined)]!;
 				const { branch, base } = implementer.worktree!;
 				const settings = await tx.doc(AgentDoc, implementer.brief!.chat);
 				starts[key] = {
