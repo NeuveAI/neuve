@@ -1215,13 +1215,16 @@ async function startPathScope(run: Awaited<ReturnType<typeof setup>>) {
 	const scopedWatch = await fixture.watch({ op: "watch", chat: scoped });
 	await scopedWatch.until("reply", reply => reply.text === "Ready.");
 	await until(() => fixture.channel.isIdle());
+	const origin = join(fixture.root, "scratch origin");
+	git(fixture.root, "clone", "--bare", "-q", fixture.project, origin);
+	git(fixture.project, "remote", "add", "origin", origin);
 	return {
-		build: build!.id, agent, scoped, plan: worktrees[0]!, lane: worktrees[1]!,
-		async land(call: string, { reply = fauxAssistantMessage("Landing checked."), unlanded = false }: {
-			reply?: FauxResponseStep; unlanded?: boolean;
+		build: build!.id, agent, scoped, origin, plan: worktrees[0]!, lane: worktrees[1]!,
+		async land(call: string, { reply = fauxAssistantMessage("Landing checked."), notice = false }: {
+			reply?: FauxResponseStep; notice?: boolean;
 		} = {}) {
 			fixture.script(tool("agent_land", {}, call), reply);
-			if (unlanded) fixture.script(fauxAssistantMessage("Planning heard the notice."));
+			if (notice) fixture.script(fauxAssistantMessage("Planning heard the notice."));
 			await fixture.request({ op: "wait", submission: await wake(run, "Land the README update.", scoped) });
 			await until(() => fixture.channel.isIdle());
 			return scopedWatch.until("result", event => event.call === call);
@@ -1283,11 +1286,11 @@ test("an unlanded path scope tells the planning chat once per turn", async () =>
 	}
 });
 
-// A successful landing must update Git, the worktree and the build once, even when asked again.
-test("agent_land fast-forwards the plan worktree and records the landing once", async () => {
+// The plan's pull request only sees the landing once origin has the head.
+test("agent_land fast-forwards the plan worktree, pushes the branch, and records the landing once", async () => {
 	const landings: Record<string, unknown>[] = [];
 	const run = await setup({ onStep(step, fields) { if (step === "build.agent.landed" && fields) landings.push(fields); } });
-	const { build, plan, lane, land } = await startPathScope(run);
+	const { build, plan, lane, origin, land } = await startPathScope(run);
 	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
 	await writeFile(join(plan.path, "draft.txt"), "Keep the first implementer's draft\n");
 	git(plan.path, "add", "draft.txt");
@@ -1304,6 +1307,7 @@ test("agent_land fast-forwards the plan worktree and records the landing once", 
 	expect(nativeTools).toContain("agent_land");
 	expect(whileRunning).toMatchObject({ state: "running", landed: { head } });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Updated export instructions\n");
 	expect(await readFile(join(plan.path, "draft.txt"), "utf8")).toBe("Keep the first implementer's draft\n");
 	expect(git(plan.path, "status", "--porcelain")).toBe("A  draft.txt\n");
@@ -1319,6 +1323,34 @@ test("agent_land fast-forwards the plan worktree and records the landing once", 
 	expect(landings).toMatchObject([{ build, part: "README.md", head, branch: plan.branch }]);
 });
 
+// A retry can hit the same remote refusal after the host records the landing.
+test("agent_land keeps a landing when origin refuses the push and tells the planning chat once", async () => {
+	const run = await setup();
+	const { watch } = run;
+	const { build, scoped, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const remoteHead = git(origin, "commit-tree", `${ref}^{tree}`, "-p", ref, "-m", "Origin advanced").trim();
+	git(origin, "update-ref", ref, remoteHead);
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	const result = await land("push-refused", { notice: true });
+	expect(result.error).toBe(false);
+	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}. The push failed.\n`);
+	expect(result.text).toContain("(fetch first)");
+	expect(result.text).toEndWith("The planning chat was told.");
+	const notice = `Git could not push branch ${plan.branch} after landing ${head}.\n`;
+	const delivered = await watch.until("message", message => message.text.startsWith(notice));
+	expect(delivered.text).toContain("(fetch first)");
+	expect(await land("push-refused-again")).toMatchObject({ error: false, text: result.text });
+	const log = watch.of("builds").at(-1)!;
+	expect(log.builds[0]?.agents[1]).toMatchObject({ landed: { head }, state: "done" });
+	expect(log.messages.filter(message => message.text.startsWith(notice))).toEqual([
+		{ build, from: scoped, to: log.chat, at: expect.any(Number), text: delivered.text },
+	]);
+	expect(watch.of("message").filter(message => message.text.startsWith(notice))).toEqual([delivered]);
+	expect(git(plan.path, "rev-parse", ref).trim()).toBe(head);
+	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
+});
+
 // The lane can gain unlanded commits after a successful landing in the same turn.
 test("a path scope stops and tells the planning chat once when it commits again after landing", async () => {
 	const run = await setup();
@@ -1329,7 +1361,7 @@ test("a path scope stops and tells the planning chat once when it commits again 
 	const messagesBeforeLanding = watch.of("message").length;
 	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
 	const result = await land("land-before-more-work", {
-		unlanded: true,
+		notice: true,
 		reply: async () => {
 			await commitFile(lane.path, "README.md", "Added a retry example\n");
 			return fauxAssistantMessage("Committed another README update.");
@@ -1352,7 +1384,7 @@ test("agent_land refuses a divergent lane until its implementer rebases", async 
 	const { plan, lane, land } = await startPathScope(run);
 	const head = await commitFile(lane.path, "README.md", "Child change\n");
 	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
-	expect(await land("divergent", { unlanded: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
 	const stopped = await run.watch.until("builds", event => event.messages.length === 2);
@@ -1376,7 +1408,7 @@ test("agent_land leaves overlapping edits in the plan worktree alone", async () 
 	await commitFile(lane.path, "README.md", "Committed by the child\n");
 	await writeFile(join(plan.path, "README.md"), "The first implementer's local edit\n");
 	git(plan.path, "config", "merge.autostash", "true");
-	const { error, text } = await land("dirty", { unlanded: true });
+	const { error, text } = await land("dirty", { notice: true });
 	expect(error).toBe(true);
 	expect(text).toContain("Your local changes");
 	expect(text).toContain("Ask again later.");
@@ -1392,27 +1424,29 @@ test("agent_land refuses to move another branch checked out in the plan worktree
 	await commitFile(lane.path, "README.md", "Child change\n");
 	const tip = git(plan.path, "rev-parse", "HEAD").trim();
 	git(plan.path, "switch", "-c", "another-branch");
-	expect(await land("wrong-branch", { unlanded: true })).toMatchObject({ error: true, text: `The plan's worktree does not have ${plan.branch} checked out.` });
+	expect(await land("wrong-branch", { notice: true })).toMatchObject({ error: true, text: `The plan's worktree does not have ${plan.branch} checked out.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	expect(git(plan.path, "rev-parse", plan.branch).trim()).toBe(tip);
 });
 
-// A landing must suppress hooks and must never resolve content through a configured merge driver.
-test("agent_land runs neither the post-merge hook nor a merge driver", async () => {
+// Git hooks and merge drivers can run repository code on the host.
+test("agent_land skips the post-merge hook, pre-push hook, and merge driver", async () => {
 	const run = await setup();
 	const { project, root } = run.fixture;
 	await commitFile(project, ".gitattributes", "README.md merge=marker\n");
-	const { plan, lane, land } = await startPathScope(run);
+	const { plan, lane, origin, land } = await startPathScope(run);
 	const marker = join(root, "merge callback ran");
 	const hook = join(project, ".git", "hooks", "post-merge");
 	await writeFile(hook, `#!/bin/sh\nprintf hook >> ${quote(marker)}\n`, { mode: 0o755 });
+	await writeFile(join(dirname(hook), "pre-push"), `#!/bin/sh\nprintf pre-push >> ${quote(marker)}\n`, { mode: 0o755 });
 	git(project, "config", "core.hooksPath", dirname(hook));
 	git(project, "config", "merge.marker.driver", `printf driver >> ${quote(marker)}`);
 	const head = await commitFile(lane.path, "README.md", "Fast-forwarded README\n");
 	expect(await land("without-hook")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 	await commitFile(lane.path, "README.md", "Lane changed the README\n");
 	const tip = await commitFile(plan.path, "README.md", "Plan changed the README\n");
-	expect(await land("without-driver", { unlanded: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(await land("without-driver", { notice: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	await expect(fs.access(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
