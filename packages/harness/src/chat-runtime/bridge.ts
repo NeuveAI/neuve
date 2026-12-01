@@ -1008,7 +1008,6 @@ export class ChatRuntimeBridge {
       last: this.now(),
     };
     this.sessions.add(live);
-    let grant: Pick<Grant, "release"> | undefined;
     try {
       let acquisitionExit: Exit.Exit<unknown, unknown> = Exit.void;
       const acquired = Promise.withResolvers<void>();
@@ -1040,7 +1039,6 @@ export class ChatRuntimeBridge {
                 Effect.promise(async () => held.release()),
               ),
             );
-            grant = held;
           }
           await queued;
           signal.throwIfAborted();
@@ -1121,14 +1119,10 @@ export class ChatRuntimeBridge {
         return keep;
       }),
       { signal: live.cancellation.signal },
-    )
-      .then(
-        () => this.endReader(live, "ended"),
-        () => this.endReader(live, "failed"),
-      )
-      .finally(() =>
-        grant && !live.closing ? this.closeScope(live) : undefined,
-      );
+    ).then(
+      () => this.endReader(live, "ended"),
+      () => this.endReader(live, "failed"),
+    );
     void live.reader.then(() => this.pump(live));
     return live;
   }
@@ -2310,22 +2304,6 @@ export class ChatRuntimeBridge {
       resolve({ output, errored: true });
     live.pendingWork.clear();
   }
-  private closeScope(
-    live: Live,
-    exit: Exit.Exit<unknown, unknown> = Exit.void,
-  ) {
-    return Effect.runPromise(
-      Scope.close(live.scope, exit).pipe(
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            this.log("chat-runtime.close.failed", {
-              cause: cause.reasons[0]?._tag ?? "Unknown",
-            });
-          }),
-        ),
-      ),
-    );
-  }
   private closeLive(
     live: Live,
     settle = true,
@@ -2346,7 +2324,17 @@ export class ChatRuntimeBridge {
     live.followUp = undefined;
     clearTimeout(live.timer);
     const command = live.command;
-    const closingScope = this.closeScope(live, exit);
+    const closingScope = Effect.runPromise(
+      Scope.close(live.scope, exit).pipe(
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            this.log("chat-runtime.close.failed", {
+              cause: cause.reasons[0]?._tag ?? "Unknown",
+            });
+          }),
+        ),
+      ),
+    );
     if (settle) live.cancellation.abort();
     void Promise.allSettled([
       closingScope,
