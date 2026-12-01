@@ -797,16 +797,17 @@ export class Builds {
 				const pathScope = role === "implementer" ? part : undefined;
 				const lane = pathScope === undefined ? undefined : start.worktree;
 				const target = lane && landingRefs(record, lane);
-				const ancestry = target && !record.stopping
-					? (await this.options.host?.git(target.path, ["merge-base", "--is-ancestor", target.laneRef, target.planRef]))?.status
-					: undefined;
+				const landed = !failed && !record.stopping && agent.landed !== undefined && target !== undefined
+					&& (await this.options.host?.git(target.path, ["merge-base", "--is-ancestor", target.laneRef, target.planRef]))?.status === 0;
 				if (latest) {
 					start.lastRun = input.id;
 					if (!record.stopping && !(await tx.doc(LiveDoc, chat)).run) {
-						if (pathScope !== undefined) {
-							agent.state = ancestry === 0 ? "done" : "stopped";
+						if (failed) {
+							agent.state = "failed";
+						} else if (pathScope !== undefined) {
+							agent.state = landed ? "done" : "stopped";
 						} else {
-							agent.state = input.status === "done" ? "done" : failed ? "failed" : "stopped";
+							agent.state = input.status === "done" ? "done" : "stopped";
 						}
 					}
 					if (input.status === "done") delete agent.failure;
@@ -815,7 +816,7 @@ export class Builds {
 					!(start.state.kind === "starting" && start.brief?.requestId === input.requestId))) return;
 				const requestIds: string[] = [];
 				const planningChat = build.chat as ConversationId;
-				if (pathScope !== undefined && lane && ancestry === 1) {
+				if (!failed && pathScope !== undefined && lane && !landed) {
 					const requestId = `${messagePrefix}unlanded:${JSON.stringify([build.id, chat, input.id])}`;
 					const text = `The turn for path scope ${JSON.stringify(pathScope)} ended on branch ${JSON.stringify(lane.branch)}. Its work has not landed on the plan's branch.`;
 					messages.push({ requestId, message: { build: build.id, from: chat, to: planningChat, at: Date.now(), text } });
@@ -1085,7 +1086,6 @@ export class Builds {
 		const recorded = await api.commit(async tx => {
 			const { build } = (await tx.doc(BuildsDoc)).records[member.build]!;
 			const agent = build.agents[member.index]!;
-			if (!(await tx.doc(LiveDoc, chat)).run && agent.state !== "done") agent.state = "done";
 			if (agent.landed?.head === head) return false;
 			agent.landed = { head, at: Date.now() };
 			return true;
