@@ -1226,11 +1226,11 @@ async function startPathScope(run: Awaited<ReturnType<typeof setup>>) {
 	git(fixture.root, "clone", "--bare", "-q", fixture.project, origin);
 	git(fixture.project, "remote", "add", "origin", origin);
 	return {
-		build: build!.id, agent, scoped, origin, plan: worktrees[0]!, lane: worktrees[1]!,
+		build: build!.id, chat, agent, scoped, origin, plan: worktrees[0]!, lane: worktrees[1]!,
 		async land(call: string, { reply = fauxAssistantMessage("Landing checked."), notice = false }: {
 			reply?: FauxResponseStep; notice?: boolean;
-		} = {}) {
-			fixture.script(tool("agent_land", {}, call), reply);
+		} = {}, ...followUp: FauxResponseStep[]) {
+			fixture.script(tool("agent_land", {}, call), reply, ...followUp);
 			if (notice) fixture.script(fauxAssistantMessage("Planning heard the notice."));
 			await fixture.request({ op: "wait", submission: await wake(run, "Land the README update.", scoped) });
 			await until(() => fixture.channel.isIdle());
@@ -1238,6 +1238,125 @@ async function startPathScope(run: Awaited<ReturnType<typeof setup>>) {
 		},
 	};
 }
+
+async function askForPathScope(run: Awaited<ReturnType<typeof setup>>, chat: number, part: string, needs?: string[], ...followUp: FauxResponseStep[]) {
+	const { fixture } = run;
+	const watch = await fixture.watch({ op: "watch", chat });
+	const call = crypto.randomUUID();
+	fixture.script(tool("agent_start", { role: "implementer", part, brief: `Update ${part}.`, ...(needs ? { needs } : {}) }, call),
+		fauxAssistantMessage("Asked for the path scope."), ...followUp);
+	await fixture.request({ op: "wait", submission: await wake(run, `Start ${part}.`, chat) });
+	return watch.until("result", event => event.call === call);
+}
+
+test("agent_start refuses a path scope that needs itself", async () => {
+	const run = await setup();
+	const { chat } = await startBuild(run);
+	expect(await askForPathScope(run, chat, "README.md", ["README.md"])).toMatchObject({
+		error: true, text: expect.stringContaining('"README.md" cannot need itself'),
+	});
+});
+
+test("agent_start refuses an unknown need and names the plan's path scopes", async () => {
+	const run = await setup();
+	const { chat } = await startPathScope(run);
+	expect(await askForPathScope(run, chat, "tests", ["parser"])).toMatchObject({
+		error: true, text: expect.stringContaining('There is no start for "parser" in this plan. The plan has starts for "README.md".'),
+	});
+});
+
+test("a held path scope gets its own lane at the landed head of the plan's branch", async () => {
+	const steps: { step: string; fields?: Record<string, unknown> }[] = [];
+	const run = await setup({
+		onStep(step, fields) {
+			if (fields?.part === "tests" || step === "build.agent.landed") steps.push({ step, fields });
+		},
+	});
+	const { fixture, watch } = run;
+	const { build, chat, scoped, plan, lane, land } = await startPathScope(run);
+	const held = { error: false, text: `The start for "tests" is held until "README.md" lands on the plan's branch.` };
+	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject(held);
+	expect(await askForPathScope(run, chat, "tests", [])).toMatchObject(held);
+	expect(run.worktrees).toHaveLength(2);
+	expect((await fixture.channel.info()).chats.map(chat => chat.id)).toEqual([1, chat, scoped]);
+	expect(watch.of("builds").at(-1)?.builds[0]?.agents.map(agent => agent.chat)).toEqual([chat, scoped]);
+
+	const head = await commitFile(lane.path, "README.md", "Instructions for the tests\n");
+	expect(await land("land-readme", {}, fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."))).toMatchObject({
+		error: false, text: `Landed ${head} on ${plan.branch}.`,
+	});
+	const released = await watch.until("builds", event => event.builds[0]?.agents[2]?.part === "tests");
+	const dependent = await fixture.watch({ op: "watch", chat: released.builds[0]!.agents[2]!.chat });
+	expect((await dependent.until("message")).text).toContain("Update tests.");
+	expect(run.worktrees).toHaveLength(3);
+	const worktree = run.worktrees[2]!;
+	expect(worktree.base).toBe(head);
+	expect(git(worktree.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(steps.filter(({ step }) => step.startsWith("build.agent."))).toMatchObject([
+		{ step: "build.agent.recorded", fields: { build, role: "implementer", part: "tests" } },
+		{ step: "build.agent.held", fields: { build, role: "implementer", part: "tests", needs: ["README.md"] } },
+		{ step: "build.agent.landed", fields: { build, part: "README.md", head, branch: plan.branch } },
+		{ step: "build.agent.released", fields: { build, role: "implementer", part: "tests", needs: ["README.md"] } },
+		{ step: "build.agent.started", fields: { build, role: "implementer", part: "tests" } },
+	]);
+});
+
+test("a need at the plan's tip keeps its dependent held until it records a landing", async () => {
+	const run = await setup();
+	const { fixture, watch } = run;
+	const { chat, scoped, plan, lane } = await startPathScope(run);
+	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(plan.path, "rev-parse", "HEAD"));
+	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject({
+		error: false, text: expect.stringContaining('is held until "README.md" lands'),
+	});
+	fixture.script(fauxAssistantMessage("Stopped for now."), fauxAssistantMessage("Planning heard the notice."));
+	expect(await fixture.request({ op: "wait", submission: await wake(run, "Check the README.", scoped) })).toBe("done");
+	const text = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch. The host is holding starts for "tests" until "README.md" lands.`;
+	await watch.until("message", message => message.text === text);
+	expect(run.worktrees).toHaveLength(2);
+	expect(watch.of("builds").at(-1)?.builds[0]?.agents.map(agent => agent.chat)).toEqual([chat, scoped]);
+});
+
+test("a failed need holds its dependent while independent work starts and releases it after landing", async () => {
+	const run = await setup();
+	const { fixture, watch } = run;
+	const { chat, scoped, plan, lane } = await startPathScope(run);
+	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject({
+		error: false, text: expect.stringContaining('is held until "README.md" lands'),
+	});
+	fixture.script(failedResponse(), fauxAssistantMessage("Planning heard the failure."), fauxAssistantMessage("Implementation heard the failure."));
+	expect(await fixture.request({ op: "wait", submission: await wake(run, "Update the README.", scoped) })).toBe("unanswered");
+	await watch.until("message", message => message.author === `agent@${scoped}`
+		&& message.text.includes('The host is holding starts for "tests" until "README.md" lands.'));
+	await until(() => fixture.channel.isIdle());
+
+	expect(await askForPathScope(run, chat, "exports", undefined, fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."))).toMatchObject({
+		error: false, text: "The implementer for exports started.",
+	});
+	await until(() => fixture.channel.isIdle());
+	expect(watch.of("builds").at(-1)?.builds[0]?.agents.slice(1)).toMatchObject([
+		{ part: "README.md", state: "failed" }, { part: "exports" },
+	]);
+	expect(run.worktrees).toHaveLength(3);
+
+	const head = await commitFile(lane.path, "README.md", "Finish the README\n");
+	const scopedChat = await fixture.watch({ op: "watch", chat: scoped });
+	const message = "Land your README commit.";
+	const respond: FauxResponseStep = ({ messages }) => messages.at(-1)?.role === "user"
+		? tool("agent_land", {}, "land-after-failure") : fauxAssistantMessage("Sent.");
+	fixture.script(tool("agent_message", { to: "implementer", part: "README.md", text: message }, "restart-readme"),
+		respond, respond, fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Ask the README agent to finish.", chat) });
+	await scopedChat.until("message", event => event.text === message);
+	expect(await scopedChat.until("result", event => event.call === "land-after-failure")).toMatchObject({
+		error: false, text: `Landed ${head} on ${plan.branch}.`,
+	});
+	await watch.until("builds", event => event.builds[0]?.agents[3]?.part === "tests");
+	expect(run.worktrees).toHaveLength(4);
+	expect(run.worktrees[3]?.base).toBe(head);
+	await until(() => fixture.channel.isIdle());
+});
 
 // A lane starts at the plan's tip, so Git ancestry alone cannot show that work landed.
 test("an empty path-scope turn stops and tells the planning chat once", async () => {
@@ -1485,7 +1604,7 @@ test("agent start refuses invalid arguments, duplicate roles, and callers outsid
 	const run = await setup();
 	const { fixture } = run;
 	const { chat, agent } = await startBuild(run);
-	const refuse = async (watch: Watch, chat: number, call: string, args: Record<string, string>, reason: string) => {
+	const refuse = async (watch: Watch, chat: number, call: string, args: Parameters<typeof fauxToolCall>[1], reason: string) => {
 		fixture.script(tool("agent_start", args, call), fauxAssistantMessage("No agent started."));
 		await fixture.request({ op: "wait", submission: await (watch === agent ? wake(run, "Ask for an agent.", chat) : invoke(fixture, "Ask for an agent.", chat)) });
 		const result = await watch.until("result", event => event.call === call);
@@ -1493,6 +1612,7 @@ test("agent start refuses invalid arguments, duplicate roles, and callers outsid
 		expect(result.text).toContain(reason);
 	};
 	await refuse(agent, chat, "reviewer-brief", { role: "reviewer", brief: "My account." }, "The host writes the reviewer's brief.");
+	await refuse(agent, chat, "reviewer-needs", { role: "reviewer", needs: ["README.md"] }, "Only implementers can name needs.");
 	await refuse(agent, chat, "missing-part", { role: "implementer", brief: "Write tests." }, "Give the implementer a path scope.");
 	await refuse(agent, chat, "missing-brief", { role: "implementer", part: "parser" }, "Give the implementer a brief.");
 	await refuse(agent, chat, "unknown-model", { role: "reviewer", model: "other" }, "must not have additional properties");

@@ -409,14 +409,14 @@ export const AGENT_START_TOOL = "agent_start";
 
 /**
  * What `AGENT_START_TOOL` takes. The host writes a reviewer's brief, so the tool takes none for a
- * reviewer; for an implementer it takes a brief from the asking chat. It takes no model: an
- * implementer starts on the model and effort the planning chat had at approval, and a reviewer on
- * the implementer's. The tool's schema is one flat object, so the tool refuses at run time what
- * this type rules out.
+ * reviewer; for an implementer it takes a brief from the asking chat and may name the path scopes
+ * that must land first. It takes no model: an implementer starts on the model and effort the
+ * planning chat had at approval, and a reviewer on the implementer's. The tool's schema is one flat
+ * object, so the tool refuses at run time what this type rules out.
  */
 export type AgentStartArgs =
-	| { role: "implementer"; part: string; brief: string }
-	| { role: "reviewer"; part?: string; brief?: never };
+	| { role: "implementer"; part: string; brief: string; needs?: string[] }
+	| { role: "reviewer"; part?: string; brief?: never; needs?: never };
 
 /** The tool by which a path-scope implementer lands its lane on the plan's branch. */
 export const AGENT_LAND_TOOL = "agent_land";
