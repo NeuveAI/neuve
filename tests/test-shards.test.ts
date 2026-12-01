@@ -351,13 +351,16 @@ test("a closed stdout waits for the slow shard and preserves shard exit codes", 
         join(root, `pipe-${file}.test.ts`),
         `
         import { expect, test } from "bun:test";
-        import { existsSync, writeFileSync } from "node:fs";
+        import { existsSync, renameSync, writeFileSync } from "node:fs";
         import { basename } from "node:path";
         test("pipe ${file}", async () => {
           const directory = process.env.NEUVE_BUDGET_DIRECTORY;
           if (basename(directory).startsWith("shard-2-")) {
-            if (!existsSync(${JSON.stringify(ready)}))
-              writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid: process.pid, directory }));
+            if (!existsSync(${JSON.stringify(ready)})) {
+              const temporary = ${JSON.stringify(ready)} + "." + process.pid + ".tmp";
+              writeFileSync(temporary, JSON.stringify({ pid: process.pid, directory }));
+              renameSync(temporary, ${JSON.stringify(ready)});
+            }
             while (!existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
             expect(existsSync(directory)).toBe(true);
             writeFileSync(${JSON.stringify(ended)}, "done");
