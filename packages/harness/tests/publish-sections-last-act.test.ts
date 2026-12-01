@@ -1319,21 +1319,46 @@ test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on th
       yield* approve((yield* r.cycleThree([["x", "y", "z"]])).x);
       const a = yield* r.cycleThree([["x"], ["y", "z"]]);
       const first = { x: yield* part(r, a.x), yz: yield* part(r, a.y) };
-      yield* askChanges(a.y);
+      yield* HumanCommands.recordDisposition({
+        person: ana,
+        unitId: a.y.unitId,
+        verdict: "request-changes",
+        comments: [
+          {
+            body: "The export needs a guard.",
+            anchor: {
+              path: "src/t.ts",
+              side: "new",
+              startLine: 22,
+              endLine: 22,
+            },
+          },
+        ],
+      });
       const b = yield* r.configurationThree("b", [["x", "y"], ["z"]]);
       const second = { xy: yield* part(r, b.x), z: yield* part(r, b.z) };
+      const onZ = b.z.comments.find((c) => c.kind === "comment.carried@1");
+      expect(onZ?.payload.anchor).toBeUndefined();
+      expect(yield* r.gapsOn(b.z)).toContain("carried-comment-unanchored");
       const c = yield* r.configurationThree("c", [["x"], ["y", "z"]]);
       const third = { x: yield* part(r, c.x), yz: yield* part(r, c.y) };
-      const thirdComments = c.y.comments
-        .filter((comment) => comment.kind === "comment.carried@1")
-        .map(({ payload }) => ({ body: payload.body, anchor: payload.anchor }));
+      expect(c.y.carriedDecisions[0]?.payload.from.judgement).toBe(copyOn(b.z));
+      const thirdComments = c.y.comments.filter(
+        (comment) => comment.kind === "comment.carried@1",
+      );
+      expect(thirdComments.map((c) => c.payload.from.judgement)).toEqual([
+        onZ?.id,
+      ]);
       const thirdGaps = yield* r.gapsOn(c.y);
       const d = yield* r.configurationThree("d", [["x", "y", "z"]]);
       return {
         first,
         second,
         third,
-        thirdComments,
+        thirdComments: thirdComments.map(({ payload }) => ({
+          body: payload.body,
+          anchor: payload.anchor,
+        })),
         thirdGaps,
         wide: yield* part(r, d.x),
       };
@@ -1347,7 +1372,10 @@ test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on th
     wide: WITHHELD,
   });
   expect(thirdComments).toEqual([
-    { body: "The export needs a guard.", anchor: undefined },
+    {
+      body: "The export needs a guard.",
+      anchor: { path: "src/t.ts", side: "new", startLine: 22, endLine: 22 },
+    },
   ]);
   expect(thirdGaps).not.toContain("carried-comment-unanchored");
 }, 90_000);

@@ -8,6 +8,7 @@ import {
   Log,
   Proofs,
   PublishedPackets,
+  UnitRanges,
   canonicalJson,
   sha256Hex,
 } from "@neuve/records-core";
@@ -18,6 +19,7 @@ import {
   type AssembledUnit,
   type OwnedRange,
   type RecordEvent,
+  type StoredEvent,
 } from "@neuve/records-schema";
 import { verdictWordsIn } from "./compose.ts";
 import { publishedConfig } from "./config.ts";
@@ -58,6 +60,7 @@ import {
   earlierUnits,
   gitIsAncestor,
   packetManifest,
+  type ComparedSection,
   type EarlierUnit,
   type LineageFrom,
   type NewUnit,
@@ -276,6 +279,8 @@ interface Plan {
    * a plan without it keeps the words it was planned with, so a replay writes the same bytes.
    */
   readonly carryRule?: "same-section" | "shared-change" | undefined;
+  /** An older plan has no flag and replays without recovering anchors. */
+  readonly restoreCarriedCommentAnchors?: true;
   /**
    * For a packet: the newest held refusal of each batch of the sequence its manifest does not
    * hold, read once when the plan was made, so a replay names the same ones. Empty for a stage.
@@ -837,84 +842,127 @@ const FINDING_KINDS_V2: ReadonlyArray<string> = [
   "pattern-note",
 ];
 
+type Comment = Of<
+  "comment.recorded@2" | "comment.recorded@3" | "comment.carried@1"
+>;
+type CommentAnchor = NonNullable<Comment["payload"]["anchor"]>;
+type AnchorSection = Pick<ComparedSection, "key" | "where" | "ranges"> & {
+  readonly side: unknown;
+};
+
+const isComment = (event: RecordEvent): event is Comment =>
+  event.kind === "comment.recorded@2" ||
+  event.kind === "comment.recorded@3" ||
+  event.kind === "comment.carried@1";
+
 /**
  * A comment as `comment.carried@1` holds it (comment version 2's payload), with its anchor moved
  * onto the new unit's lines: the section it sits in is unchanged, so its span's text is the same,
  * and the anchor moves by the distance between the two spans' first lines. Its path is the one
  * the section's owned lines have on the anchor's side: a renamed file's removed lines keep the
  * old path. An anchor in no unchanged section, or on a section with no span on either side, is
- * dropped (`unplaced`). A finding of a kind version 2 does not know (impact) carries as its text
- * only.
+ * dropped (`unplaced`). An unplaced copy can recover its anchor when the unchanged section returns.
+ * A finding of a kind version 2 does not know (impact) carries as its text only.
  */
 const carriedComment = (
-  comment: RecordEvent,
+  stored: StoredEvent,
   earlierUnit: EarlierUnit | undefined,
   newSections: ReadonlyMap<string, SettledSection>,
   sectionKeys: ReadonlySet<string>,
-) => {
-  const payload =
-    (comment as { payload?: Record<string, unknown> }).payload ?? {};
-  const body = clipText(String(payload["body"] ?? ""), 20_000);
-  const anchor = payload["anchor"] as
-    | { path: string; side?: "old" | "new"; startLine: number; endLine: number }
-    | undefined;
-  const finding = payload["finding"] as
-    | {
-        kind: string;
-        about: string;
-        signal?: string;
-        evidence: ReadonlyArray<unknown>;
+  restoreAnchor: boolean,
+) =>
+  Effect.gen(function* () {
+    const comment = stored.event;
+    if (!isComment(comment)) return undefined;
+    const place = (
+      anchor: CommentAnchor,
+      sections: ReadonlyArray<AnchorSection>,
+    ) => {
+      const ownedPath = (ranges: ReadonlyArray<OwnedRange>) =>
+        ranges.find((range) => range.side === anchor.side)?.path;
+      for (const section of sections) {
+        const now = newSections.get(section.key);
+        const where = now?.identity.where;
+        const path = now && ownedPath(now.ownedRanges);
+        if (
+          !sectionKeys.has(section.key) ||
+          section.where === null ||
+          where == null ||
+          path === undefined ||
+          ownedPath(section.ranges) !== anchor.path ||
+          (typeof section.side === "string" ? section.side : "new") !==
+            anchor.side ||
+          anchor.startLine < section.where.startLine ||
+          anchor.endLine > section.where.endLine
+        )
+          continue;
+        const offset = where.startLine - section.where.startLine;
+        return {
+          path,
+          side: anchor.side,
+          startLine: anchor.startLine + offset,
+          endLine: anchor.endLine + offset,
+        };
       }
-    | undefined;
-  let moved: Record<string, unknown> | undefined;
-  if (anchor !== undefined && anchor.side !== undefined) {
-    const ownedPath = (ranges: ReadonlyArray<OwnedRange>) =>
-      ranges.find((range) => range.side === anchor.side)?.path;
-    for (const section of earlierUnit?.sections ?? []) {
-      const now = newSections.get(section.key);
-      const where = now?.identity.where;
-      const path = now && ownedPath(now.ownedRanges);
-      if (
-        !sectionKeys.has(section.key) ||
-        section.where === null ||
-        where == null ||
-        path === undefined ||
-        ownedPath(section.ranges) !== anchor.path ||
-        (section.side ?? "new") !== anchor.side ||
-        anchor.startLine < section.where.startLine ||
-        anchor.endLine > section.where.endLine
-      )
-        continue;
-      const offset = where.startLine - section.where.startLine;
-      moved = {
-        path,
-        side: anchor.side,
-        startLine: anchor.startLine + offset,
-        endLine: anchor.endLine + offset,
-      };
-      break;
+    };
+    let source = stored;
+    while (
+      restoreAnchor &&
+      source.event.kind === "comment.carried@1" &&
+      source.event.payload.anchor === undefined
+    ) {
+      const prior = yield* Log.get(source.event.payload.from.judgement);
+      if (Option.isNone(prior) || prior.value.seq >= source.seq) break;
+      source = prior.value;
     }
-  }
-  return {
-    unplaced: anchor !== undefined && moved === undefined,
-    payload: {
-      body,
-      ...(moved === undefined ? {} : { anchor: moved }),
-      ...(finding !== undefined && FINDING_KINDS_V2.includes(finding.kind)
-        ? {
-            finding: {
-              kind: finding.kind,
-              about: finding.about,
-              ...(finding.signal === undefined
-                ? {}
-                : { signal: finding.signal }),
-              evidence: finding.evidence,
-            },
-          }
-        : {}),
-    },
-  };
-};
+    let moved: CommentAnchor | undefined;
+    if (isComment(source.event) && source.event.payload.anchor !== undefined) {
+      const { anchor } = source.event.payload;
+      if (source === stored) moved = place(anchor, earlierUnit?.sections ?? []);
+      else
+        for (const unitId of source.event.attribution.unitIds) {
+          const [recorded] = yield* Log.history({
+            unitId,
+            cycleId: source.event.attribution.cycleId,
+            kind: "unit.recorded@3",
+            limit: 1,
+          });
+          if (recorded?.event.kind !== "unit.recorded@3") continue;
+          const ranges = yield* UnitRanges.unitRanges(recorded.event);
+          if (ranges._tag !== "Ranges") continue;
+          moved = place(
+            anchor,
+            (ranges.sections ?? []).map((section) => ({
+              key: section.key,
+              where: section.where,
+              side: section.parts.side,
+              ranges: section.ownedRanges,
+            })),
+          );
+          if (moved !== undefined) break;
+        }
+    }
+    const { anchor, body, finding } = comment.payload;
+    return {
+      unplaced: anchor !== undefined && moved === undefined,
+      payload: {
+        body: clipText(body, 20_000),
+        ...(moved === undefined ? {} : { anchor: moved }),
+        ...(finding !== undefined && FINDING_KINDS_V2.includes(finding.kind)
+          ? {
+              finding: {
+                kind: finding.kind,
+                about: finding.about,
+                ...(finding.signal === undefined
+                  ? {}
+                  : { signal: finding.signal }),
+                evidence: finding.evidence,
+              },
+            }
+          : {}),
+      },
+    };
+  });
 
 /**
  * The carried events of one new unit: each carried request for changes with the comments it rests
@@ -955,6 +1003,7 @@ const carryDecisions = (input: {
   readonly earlierById: ReadonlyMap<string, EarlierUnit>;
   readonly newSections: ReadonlyMap<string, SettledSection>;
   readonly sectionKeys: ReadonlySet<string>;
+  readonly restoreAnchor: boolean;
 }) =>
   Effect.gen(function* () {
     const events: Array<Built> = [];
@@ -1000,12 +1049,14 @@ const carryDecisions = (input: {
           }
           const comment = yield* Log.get(commentId);
           if (Option.isNone(comment)) continue;
-          const carried = carriedComment(
-            comment.value.event,
+          const carried = yield* carriedComment(
+            comment.value,
             input.earlierById.get(item.earlierUnit),
             input.newSections,
             input.sectionKeys,
+            input.restoreAnchor,
           );
+          if (carried === undefined) continue;
           if (carried.unplaced) unplaced += 1;
           const fitted = fitPayload({
             ...carried.payload,
@@ -1748,6 +1799,7 @@ const writePublication = (
           earlierById,
           newSections: sections,
           sectionKeys: new Set(unit.sectionKeys),
+          restoreAnchor: plan.restoreCarriedCommentAnchors === true,
         });
         unitEvents.push(...carried.events);
         gaps.push(...carried.gaps);
@@ -2535,6 +2587,7 @@ const publishCall = (
             withheld,
             notKnown,
             carryRule: "shared-change",
+            restoreCarriedCommentAnchors: true,
             heldGaps,
           } satisfies Plan);
         }),
