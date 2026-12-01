@@ -1335,11 +1335,24 @@ test("a failed need holds its dependent while independent work starts and releas
 		error: false, text: "The implementer for exports started.",
 	});
 	await until(() => fixture.channel.isIdle());
-	expect(watch.of("builds").at(-1)?.builds[0]?.agents.slice(1)).toMatchObject([
+	const agents = watch.of("builds").at(-1)!.builds[0]!.agents;
+	expect(agents.slice(1)).toMatchObject([
 		{ part: "README.md", state: "failed" }, { part: "exports" },
 	]);
 	expect(run.worktrees).toHaveLength(3);
 
+	const exportsHead = await commitFile(run.worktrees[2]!.path, "exports.md", "Export instructions\n");
+	const exportsChat = await fixture.watch({ op: "watch", chat: agents[2]!.chat });
+	fixture.script(tool("agent_land", {}, "land-exports"), fauxAssistantMessage("Exports landed."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land the exports update.", agents[2]!.chat) });
+	expect(await exportsChat.until("result", event => event.call === "land-exports")).toMatchObject({
+		error: false, text: `Landed ${exportsHead} on ${plan.branch}.`,
+	});
+	await until(() => fixture.channel.isIdle());
+	expect(run.worktrees).toHaveLength(3);
+	expect(watch.of("builds").at(-1)?.builds[0]?.agents.map(agent => agent.part)).toEqual([undefined, "README.md", "exports"]);
+
+	git(lane.path, "rebase", plan.branch);
 	const head = await commitFile(lane.path, "README.md", "Finish the README\n");
 	const scopedChat = await fixture.watch({ op: "watch", chat: scoped });
 	const message = "Land your README commit.";
