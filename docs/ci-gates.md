@@ -45,7 +45,7 @@ Five macOS jobs run when a PR changes any of these release dependencies:
 - `packages/records-core/src/systemd.ts` or `launchd.ts`.
 - The `apps/neuve-graph` gitlink, root `package.json`, `bun.lock` or `.github/**`, including workflows and the shared Graph checkout action.
 
-Main pushes and `workflow_dispatch` always run release archives as a backstop. Each job has a 40-minute limit, and each suite invocation has a 30-minute budget. Graph is compiled before these jobs.
+Main pushes and `workflow_dispatch` always run release archives as a backstop. Each job has a 50-minute limit, with 30 minutes for the small files and 40 minutes for the two large installer files. The large-file budget covers 1.7 times the slowest normal shard runtime with a 25% margin, and the job allows time for the other steps so the suite can report a timeout first. Graph is compiled before these jobs.
 
 Every distribution and systemd-installer registration belongs to exactly one runner; the other release files use Bun's file shards. The external-files matrix registers each shell and login-shell combination separately so its full 42 scenarios can be distributed too. Local `bun run test:release` runs the whole suite. Native archive cases use the shared macOS engine, built with the release flags, and need no deploy key. Linux-only systemd cases keep their existing platform gates on these Mac runners.
 
