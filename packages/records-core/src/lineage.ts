@@ -1,6 +1,6 @@
 import { Context, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
-import type { StoredEvent } from "@neuve/records-schema";
+import { Lane, type StoredEvent } from "@neuve/records-schema";
 import { dispositionRows } from "./carried-relations.ts";
 import { current as dispositionsNow, liveDisposition } from "./dispositions.ts";
 import { get, toStored } from "./log.ts";
@@ -248,11 +248,9 @@ export const earlierReview = <R>(input: {
   }).pipe(Effect.withSpan("records.lineage.earlier-review"));
 
 /**
- * The most of one person's acts `lastActs` reads for one new unit, newest first, without reaching
- * one about it. Each act read on a unit not read before costs one indexed query, one event and one
- * sections blob, once per call; 4,096 is more decisions and withdrawals than any person has made
- * across every review run so far. Past it nothing is carried for anyone to that unit
- * (`not-known`), and the publisher says so in a gap.
+ * The most of one person's acts `lastActs` considers for a new unit, newest first. Exceeding the
+ * limit before finding an act about the unit makes it `not-known`. Exceeding it during the
+ * per-key walk withholds only that person's decision.
  */
 export const ACTS_READ_MAX = 4_096;
 
@@ -285,14 +283,14 @@ export interface RecordedDecision {
 }
 
 /**
- * What one registered person's decisions bring to a new unit (`lastActs`). A person with nothing to
- * bring (no act on the change, or a withdrawal as their last act) is not listed.
+ * What a registered person's latest decision brings to a new unit (`lastActs`). A person with
+ * no act about the unit or a withdrawal as their latest act is omitted.
  */
 export type PersonAnswer =
   /**
-   * Their last act is `decision`, and a unit the new unit is compared with holds it or a copy of it
-   * that stands there: `eventId` on `unitId`, the decision itself when a compared unit holds it,
-   * else the copy that entered the store last.
+   * A wholly unchanged unit holds the latest decision or a standing copy. Otherwise a sharing
+   * unit holds it and the latest acts cover every key with approvals or a single decision.
+   * `eventId` on `unitId` names the decision itself if held, else the newest standing copy.
    */
   | {
       readonly kind: "carry";
@@ -300,10 +298,12 @@ export type PersonAnswer =
       readonly decision: RecordedDecision;
       readonly unitId: string;
       readonly eventId: string;
+      /** Lowest lane of a regrouped approval's decision units. Null if any has no known lane. */
+      readonly lowestLane?: Lane | null;
     }
   /**
-   * Their last act is `decision`, and no compared unit holds it or a copy of it that can be
-   * followed back to it: nothing of theirs is brought, and a person decides again.
+   * Their latest decision cannot carry because no compared unit holds it or the regrouped
+   * unit lacks complete, compatible decisions within the read limit.
    */
   | {
       readonly kind: "withheld";
@@ -311,7 +311,7 @@ export type PersonAnswer =
       readonly decision: RecordedDecision;
     };
 
-/** What a new unit is brought from the people's decisions on the change it is unchanged from. */
+/** What a new unit brings forward from people's decisions about its unchanged sections. */
 export type UnitAnswer =
   /** Each person with something to bring, by actor ID. */
   | { readonly kind: "known"; readonly people: ReadonlyArray<PersonAnswer> }
@@ -324,14 +324,14 @@ export type UnitAnswer =
 /** A new unit as `lastActs` is asked of it. */
 export interface NewUnit {
   /**
-   * The compared units it is wholly unchanged from, each of which holds all its changes: the only
-   * units a decision may be carried from.
+   * Compared units the new unit is wholly unchanged from. These can carry the latest decision
+   * without a per-key walk.
    */
   readonly units: ReadonlyArray<string>;
   /**
-   * The other compared units in which it has at least one unchanged change (they hold some of its
-   * changes, or more besides): nothing is carried from them. With `sectionKeys` known, which acts
-   * count does not depend on them; without, the connected walk starts from them too. Absent: none.
+   * Other compared units that share at least one unchanged section. With known `sectionKeys`, a
+   * decision can carry from one of these units when the latest acts cover every key with approvals
+   * or a single decision. With unknown keys, these units are starting points for the connected walk.
    */
   readonly sharing?: ReadonlyArray<string> | undefined;
   /**
@@ -378,6 +378,20 @@ type Holds =
   | { readonly kind: "keys"; readonly keys: ReadonlySet<string> }
   | { readonly kind: "paths"; readonly paths: ReadonlySet<string> }
   | { readonly kind: "not-known" };
+
+const noKeys: ReadonlySet<string> = new Set();
+
+/** Known keys a unit may hold. Null means any key may be held. */
+const keysOn = (holds: Holds, paths: ReadonlySet<string> | null) => {
+  if (holds.kind === "keys") return holds.keys;
+  if (
+    holds.kind === "paths" &&
+    paths !== null &&
+    ![...holds.paths].some((path) => paths.has(path))
+  )
+    return noKeys;
+  return null;
+};
 
 /** What a person's walk of their acts for one new unit ends with. */
 type Walked =
@@ -516,12 +530,8 @@ const reading = Effect.gen(function* () {
   // page at a time, and only as far as a walk asks. A carried copy is never an act: the publisher
   // wrote it. An act whose attribution names no unit or cycle is about no unit and is skipped.
   //
-  // Why every withdrawal of a copy is found: a copy stands on its own unit, and withdrawing it is
-  // an act on that unit (`counts`: it withdrew what stood for the person there). The copy's unit
-  // holds the new unit's section keys exactly when the copy is about the same change, since the
-  // publisher carries a decision only to a unit every section of which has the same key in the
-  // unit it was carried from. So the withdrawal is read for every new unit about that change,
-  // whether or not any lineage entry joins the units.
+  // Withdrawing a standing copy is an act on the unit holding the copy, so it counts for keys
+  // that unit shares.
   const actsOf = new Map<string, ActsRead>();
   const actAt = (actorId: string, n: number) =>
     Effect.gen(function* () {
@@ -769,21 +779,73 @@ const reading = Effect.gen(function* () {
         if (act === undefined) return { kind: "none" } as Walked;
         if (n >= max) return { kind: "not-known" } as Walked;
         yield* readHolds([act.unitId]);
-        const holds = holdsOf.get(act.unitId)!;
-        if (
-          holds.kind === "keys" &&
-          ![...holds.keys].some((key) => keys.has(key))
-        )
-          continue;
-        if (
-          holds.kind === "paths" &&
-          paths !== null &&
-          ![...holds.paths].some((path) => paths.has(path))
-        )
+        const heldKeys = keysOn(holdsOf.get(act.unitId)!, paths);
+        if (heldKeys !== null && ![...heldKeys].some((key) => keys.has(key)))
           continue;
         if (act.kind === "decision" || (yield* counts(actorId, act)))
           return { kind: "act", act } as Walked;
       }
+    });
+
+  const laneOf = new Map<string, Lane | null>();
+  const decisionLane = (unitId: string) =>
+    Effect.gen(function* () {
+      const known = laneOf.get(unitId);
+      if (known !== undefined) return known;
+      const [unit] = yield* sql<{
+        lane: Lane | null;
+      }>`SELECT lane FROM projection_units WHERE unit_id = ${unitId}`;
+      const lane = unit?.lane ?? null;
+      laneOf.set(unitId, lane);
+      return lane;
+    });
+
+  const regroupedBasis = (
+    actorId: string,
+    keys: ReadonlySet<string>,
+    paths: ReadonlySet<string> | null,
+  ) =>
+    Effect.gen(function* () {
+      const pending = new Set(keys);
+      const last: Array<Act> = [];
+      for (let n = 0; pending.size > 0; n++) {
+        const act = yield* actAt(actorId, n);
+        if (act === undefined) break;
+        if (n >= max) return undefined;
+        yield* readHolds([act.unitId]);
+        const heldKeys = keysOn(holdsOf.get(act.unitId)!, paths);
+        const matched =
+          heldKeys === null
+            ? [...pending]
+            : [...heldKeys].filter((key) => pending.has(key));
+        if (matched.length === 0) continue;
+        if (act.kind === "retraction" && !(yield* counts(actorId, act)))
+          continue;
+        for (const key of matched) pending.delete(key);
+        last.push(act);
+      }
+      if (pending.size > 0 || last.some((act) => act.kind === "retraction"))
+        return undefined;
+
+      let lowestLane: Lane | null = "human-required";
+      for (const act of last) {
+        const stored = yield* get(act.id);
+        if (
+          Option.isNone(stored) ||
+          stored.value.event.kind !== "disposition.recorded@2"
+        )
+          return undefined;
+        if (stored.value.event.payload.verdict !== "approve")
+          return last.length === 1 ? {} : undefined;
+        const lane = yield* decisionLane(act.unitId);
+        if (
+          lane === null ||
+          (lowestLane !== null &&
+            Lane.options.indexOf(lane) < Lane.options.indexOf(lowestLane))
+        )
+          lowestLane = lane;
+      }
+      return { lowestLane };
     });
 
   const currentOf = new Map<
@@ -800,6 +862,37 @@ const reading = Effect.gen(function* () {
       }));
       currentOf.set(unitId, now);
       return now;
+    });
+
+  /** Prefer the recorded decision itself, then the newest standing copy in append order. */
+  const heldBy = (
+    units: ReadonlyArray<string>,
+    actorId: string,
+    decisionId: string,
+  ) =>
+    Effect.gen(function* () {
+      let held:
+        | { unitId: string; eventId: string; own: boolean; seq: number }
+        | undefined;
+      for (const unitId of units)
+        for (const d of yield* currentOn(unitId)) {
+          if (d.actorId !== actorId) continue;
+          const recorded = yield* recordedOf(d.eventId);
+          if (recorded?.id !== decisionId) continue;
+          const candidate = {
+            unitId,
+            eventId: d.eventId,
+            own: d.eventId === decisionId,
+            seq: behind.get(d.eventId)?.seq ?? -1,
+          };
+          if (
+            held === undefined ||
+            (candidate.own && !held.own) ||
+            (candidate.own === held.own && candidate.seq > held.seq)
+          )
+            held = candidate;
+        }
+      return held;
     });
 
   // Keys not known: a person's last act over the connected sets, their newest decision or counted
@@ -821,7 +914,6 @@ const reading = Effect.gen(function* () {
       return last;
     });
 
-  /** See `lastActs`. */
   const answer = (asked: ReadonlyArray<NewUnit>) =>
     Effect.gen(function* () {
       const keysOf = (sectionKeys: ReadonlyArray<string> | null) =>
@@ -870,29 +962,15 @@ const reading = Effect.gen(function* () {
         for (const [actorId, last] of lasts) {
           if (last.kind === "retraction") continue;
           const decision = { id: last.id, seq: last.seq };
-          // Where a compared unit holds it: the decision itself first, else the copy that entered
-          // the store last, so the choice never follows reading order.
-          let held:
-            | { unitId: string; eventId: string; own: boolean; seq: number }
-            | undefined;
-          for (const unitId of units)
-            for (const d of yield* currentOn(unitId)) {
-              if (d.actorId !== actorId) continue;
-              const recorded = yield* recordedOf(d.eventId);
-              if (recorded?.id !== decision.id) continue;
-              const candidate = {
-                unitId,
-                eventId: d.eventId,
-                own: d.eventId === decision.id,
-                seq: behind.get(d.eventId)?.seq ?? -1,
-              };
-              if (
-                held === undefined ||
-                (candidate.own && !held.own) ||
-                (candidate.own === held.own && candidate.seq > held.seq)
-              )
-                held = candidate;
+          let held = yield* heldBy(units, actorId, decision.id);
+          let basis: { readonly lowestLane?: Lane | null } | undefined;
+          if (held === undefined && keys !== null) {
+            const shared = yield* heldBy(sharing, actorId, decision.id);
+            if (shared !== undefined) {
+              basis = yield* regroupedBasis(actorId, keys, paths);
+              if (basis !== undefined) held = shared;
             }
+          }
           people.push(
             held === undefined
               ? { kind: "withheld", actorId, decision }
@@ -902,6 +980,7 @@ const reading = Effect.gen(function* () {
                   decision,
                   unitId: held.unitId,
                   eventId: held.eventId,
+                  ...basis,
                 },
           );
         }
@@ -930,18 +1009,22 @@ const reading = Effect.gen(function* () {
  * through lineage links that count at least one unchanged change, either way. Their acts are the decisions
  * they recorded themselves and their retractions that withdrew what stood for them on its unit
  * just before it; a carried copy is not an act. A withdrawal as the last act, or no act, brings
- * nothing. A decision as the last act is `carry` when one of `units` (never `sharing`) holds it or
- * a standing copy of it, else `withheld`. Never an older decision. A person with more than
- * `ActsReadMax` acts newer than any about the new unit makes its answer `not-known`; so do more
- * than `ConnectedUnitsMax` connected units for a unit asked with no keys.
+ * nothing. The latest decision carries when one of `units` holds it or a standing copy. Otherwise,
+ * with known keys, it carries from `sharing` only if every key's latest act is an approval or
+ * every key's latest act is the same decision. Incomplete coverage, incompatible acts, a missing
+ * holder, or exceeding the read limit during the per-key walk withholds that person's decision.
+ * If the first walk exceeds `ActsReadMax` before finding any act on the unit, or the connected
+ * walk exceeds `ConnectedUnitsMax`, the unit is `not-known`.
  *
  * Cost: the registered people once per call; per person, their acts by actor and kind, newest
  * first, a page at a time and only as far as a walk reaches (shared by every new unit of the
  * call); per unit a walk reaches, one read of its recordings and one event, and for a version 3
  * unit one sections blob, once per call; per person with a decision as their last act, one read of each given unit's
  * current dispositions (shared) and one read per copy followed back; one count query per
- * retraction about the new unit. With no keys: one read of lineage per page of units reached and
- * one of acts per connected set, each from the unit index and shared by the call.
+ * retraction about the new unit. The per-key walk reuses these reads and reads each contributing
+ * decision's verdict and its unit's lane for approvals. With no keys: one read of lineage per
+ * page of units reached and one of acts per connected set, each from the unit index and shared
+ * by the call.
  */
 export const lastActs = (asked: ReadonlyArray<NewUnit>) =>
   Effect.gen(function* () {

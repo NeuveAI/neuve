@@ -250,16 +250,14 @@ interface Plan {
   readonly call: string;
   /**
    * People's decisions to carry, read once when the plan was made: per new unit (by batch and unit
-   * key), each registered human's decision that `Lineage.lastActs` carries from an earlier unit it
-   * is `unchanged` from, as that unit holds it, with the comments it rests on. A replay writes from
-   * these and never reads decisions again.
+   * key), each registered human's decision that `Lineage.lastActs` carries from a compared unit,
+   * as that unit holds it, with the comments it rests on. A replay writes from these and never
+   * reads decisions again.
    */
   readonly carried: ReadonlyArray<CarriedDecision>;
   /**
-   * The people whose last act on a new unit's unchanged change is a decision no unit this
-   * publication compares with holds, read with `carried` (`Lineage.lastActs`): nothing of theirs
-   * carries to that unit and a gap says a person decides again. Absent from a plan made before it
-   * was recorded.
+   * The people whose last decision cannot carry to the new unit, read with `carried`
+   * (`Lineage.lastActs`). A gap records the withheld decision. Absent from older plans.
    */
   readonly withheld?: ReadonlyArray<WithheldDecision> | undefined;
   /**
@@ -273,8 +271,8 @@ interface Plan {
   /**
    * The rule the plan's carried decisions were read by: `same-section` since a person's acts about
    * a new unit are those on earlier units that hold one of its changes; `shared-change` since a new
-   * unit wholly unchanged from no compared unit is asked too (nothing can be carried to it, and a
-   * withheld gap may sit on a unit the review's agent closed). Its withheld gap's words follow it;
+   * unit wholly unchanged from no compared unit is asked too (a withheld gap may sit on a unit
+   * the review's agent closed). Its withheld gap's words follow it;
    * a plan without it keeps the words it was planned with, so a replay writes the same bytes.
    */
   readonly carryRule?: "same-section" | "shared-change" | undefined;
@@ -678,14 +676,11 @@ const isDecision = (event: RecordEvent): event is Decision =>
   event.kind === "disposition.carried@1";
 
 /**
- * What people's decisions bring to each unit of these batches from the earlier units it is
- * `unchanged` from (an unchanged unit is not asked again), as
- * `Lineage.lastActs` answers: each registered person's last act on the same unchanged change, in
- * the store's append order, decides. A decision a compared unit holds (itself or a standing copy)
- * carries, with the comments it rests on there, in disposition-ID order; one no compared unit
- * holds is withheld, and a gap says a person decides again; a withdrawal carries nothing. A unit
- * whose people's acts are too many to read carries nothing for anyone, and a gap says so.
- * Agents' decisions never carry.
+ * The decisions `Lineage.lastActs` carries from unchanged units, or from units sharing unchanged
+ * sections when the latest acts cover every section and are all approvals or one decision. The
+ * compared unit supplies the newest decision or its standing copy, with any comments the decision
+ * rests on. A regrouped approval uses the lowest lane of its per-section decisions. Withheld and
+ * unknown answers become gaps.
  */
 const decisionsToCarry = (
   batches: ReadonlyArray<SettledBatch>,
@@ -704,6 +699,7 @@ const decisionsToCarry = (
       readonly batch: string;
       readonly unit: string;
       readonly from: ReadonlyArray<LineageFrom>;
+      readonly units: ReadonlyArray<string>;
       readonly sharing: ReadonlyArray<string>;
       readonly sectionKeys: ReadonlyArray<string>;
       readonly paths: ReadonlyArray<string>;
@@ -727,33 +723,27 @@ const decisionsToCarry = (
       );
       for (const [unit, from] of batchLineage(batch, earlier)) {
         const kept = from.slice(0, LINEAGE_MAX);
-        const unchanged = kept.filter(
-          (entry) => entry.relation === "unchanged",
-        );
-        const sharing = kept
-          .filter(
-            (entry) => entry.relation !== "unchanged" && entry.unchanged >= 1,
-          )
-          .map((entry) => entry.unitId);
-        if (unchanged.length > 0 || sharing.length > 0)
+        const units: Array<string> = [];
+        const sharing: Array<string> = [];
+        for (const entry of kept) {
+          if (entry.relation === "unchanged") units.push(entry.unitId);
+          else if (entry.unchanged >= 1) sharing.push(entry.unitId);
+        }
+        if (units.length > 0 || sharing.length > 0)
           asked.push({
             batch: batchKeyOf(batch.paths),
             unit,
-            from: unchanged,
+            from: kept,
+            units,
             sharing,
             sectionKeys: keysOf.get(unit) ?? [],
             paths: pathsOf.get(unit) ?? [],
           });
       }
     }
-    // Each new unit with its section keys: a person's acts about it are those on every unit that
-    // holds one of its changes, joined by lineage or not. Nothing is carried from the compared
-    // units it only overlaps (`sharing`: at least one of its changes unchanged there).
-    // A new unit wholly unchanged from no compared unit is asked with no unit to carry from: a
-    // person whose last act on one of its changes is a decision is withheld, and a gap says so.
     const answers = yield* Lineage.lastActs(
-      asked.map(({ from, sharing, sectionKeys, paths }) => ({
-        units: from.map((entry) => entry.unitId),
+      asked.map(({ units, sharing, sectionKeys, paths }) => ({
+        units,
         sharing,
         sectionKeys,
         paths,
@@ -792,7 +782,8 @@ const decisionsToCarry = (
           earlierCycle: entry.cycleId,
           review: earlierUnit?.review ?? "",
           head: earlierUnit?.head ?? event.payload.reviewedHeadOid,
-          earlierLane: entry.lane,
+          earlierLane:
+            person.lowestLane === undefined ? entry.lane : person.lowestLane,
           disposition: event.id,
           actor: event.actor,
           verdict: event.payload.verdict,

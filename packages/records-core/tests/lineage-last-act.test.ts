@@ -519,6 +519,281 @@ const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {
 
 const K1 = sha256Hex("section:k1");
 const K2 = sha256Hex("section:k2");
+const K3 = sha256Hex("section:k3");
+
+// Every key can have its own approval, and a later regrouping can reuse the resulting copy.
+test("a regrouped unit carries the newest approval and a third run carries its copy", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second, regrouped, other],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2], [K1, K2], [K3]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const newest = decide(cycleId, second!);
+      yield* Log.append([
+        ...events,
+        decide(cycleId, first!),
+        decide(cycleId, other!),
+        newest,
+      ]);
+      const [merged] = yield* Lineage.lastActs([
+        { units: [], sharing: [first!, second!], sectionKeys: [K1, K2] },
+      ]);
+      const carried = copy(cycleId, regrouped!, newest.id);
+      yield* Log.append([carried]);
+      const [third] = yield* Lineage.lastActs([
+        { units: [], sharing: [regrouped!, other!], sectionKeys: [K2, K3] },
+      ]);
+      return { merged, third, newest: newest.id, carried: carried.id };
+    }),
+  );
+  expect(result.merged).toMatchObject({
+    kind: "known",
+    people: [
+      {
+        kind: "carry",
+        actorId: human,
+        decision: { id: result.newest },
+        unitId: second,
+        eventId: result.newest,
+      },
+    ],
+  });
+  expect(result.third).toMatchObject({
+    kind: "known",
+    people: [
+      {
+        kind: "carry",
+        actorId: human,
+        decision: { id: result.newest },
+        unitId: regrouped,
+        eventId: result.carried,
+      },
+    ],
+  });
+});
+
+// Splitting keeps each part's original section keys.
+test("both parts of a split unit carry the same approval", async () => {
+  const {
+    cycleId,
+    unitIds: [wide],
+    store,
+    events,
+  } = sectionUnits([[K1, K2]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const approved = decide(cycleId, wide!);
+      yield* Log.append([...events, approved]);
+      const answers = yield* Lineage.lastActs([
+        { units: [wide!], sectionKeys: [K1] },
+        { units: [wide!], sectionKeys: [K2] },
+      ]);
+      return { approved: approved.id, answers };
+    }),
+  );
+  const carried = {
+    kind: "known",
+    people: [
+      { kind: "carry", actorId: human, unitId: wide, eventId: result.approved },
+    ],
+  };
+  expect(result.answers).toMatchObject([carried, carried]);
+});
+
+// Partial coverage and different section keys cannot stand for a decision on the whole unit.
+test("a partly decided regrouping and a regrouping with a changed section are withheld", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2]]);
+  const changedKey = sha256Hex("section:k2-edited");
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const approved = decide(cycleId, first!);
+      const secondApproval = decide(cycleId, second!);
+      yield* Log.append([...events, approved]);
+      const asked = (key: string) =>
+        Lineage.lastActs([
+          { units: [], sharing: [first!], sectionKeys: [K1, key] },
+        ]);
+      const partial = yield* asked(K3);
+      yield* Log.append([secondApproval]);
+      return {
+        partial,
+        changed: yield* asked(changedKey),
+        approved: approved.id,
+      };
+    }),
+  );
+  const withheld = {
+    kind: "known",
+    people: [
+      { kind: "withheld", actorId: human, decision: { id: result.approved } },
+    ],
+  };
+  expect(result.partial).toMatchObject([withheld]);
+  expect(result.changed).toMatchObject([withheld]);
+});
+
+// A carry selects one decision and can keep only the comments that decision rests on.
+test.each([
+  { previous: "approve" as const, label: "differing verdicts" },
+  {
+    previous: "request-changes" as const,
+    label: "separate requests for changes",
+  },
+])("a regrouping with $label is withheld", async ({ previous }) => {
+  const {
+    cycleId,
+    unitIds: [first, second],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const requested = decide(cycleId, second!, "request-changes");
+      yield* Log.append([
+        ...events,
+        decide(cycleId, first!, previous),
+        requested,
+      ]);
+      const answers = yield* Lineage.lastActs([
+        { units: [], sharing: [first!, second!], sectionKeys: [K1, K2] },
+      ]);
+      return { answers, requested: requested.id };
+    }),
+  );
+  expect(result.answers).toMatchObject([
+    {
+      kind: "known",
+      people: [
+        {
+          kind: "withheld",
+          actorId: human,
+          decision: { id: result.requested },
+        },
+      ],
+    },
+  ]);
+});
+
+// A withdrawal on one key defeats complete coverage even when another key has the newest act.
+test("a withdrawal on one key withholds a newer approval on another", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const withdrawn = decide(cycleId, first!);
+      const newest = decide(cycleId, second!);
+      yield* Log.append([
+        ...events,
+        withdrawn,
+        retract(cycleId, first!, withdrawn.id),
+        newest,
+      ]);
+      const answers = yield* Lineage.lastActs([
+        { units: [], sharing: [first!, second!], sectionKeys: [K1, K2] },
+      ]);
+      return { answers, newest: newest.id };
+    }),
+  );
+  expect(result.answers).toMatchObject([
+    {
+      kind: "known",
+      people: [
+        { kind: "withheld", actorId: human, decision: { id: result.newest } },
+      ],
+    },
+  ]);
+});
+
+// The last act about a key can be on a unit that was outside the lineage comparison.
+test("a newer request on a third unit beats an older approval on the same key", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second, third],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2], [K1]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const requested = decide(cycleId, third!, "request-changes");
+      const newest = decide(cycleId, second!);
+      yield* Log.append([
+        ...events,
+        decide(cycleId, first!),
+        requested,
+        newest,
+      ]);
+      const answers = yield* Lineage.lastActs([
+        { units: [], sharing: [first!, second!], sectionKeys: [K1, K2] },
+      ]);
+      return { answers, newest: newest.id };
+    }),
+  );
+  expect(result.answers).toMatchObject([
+    {
+      kind: "known",
+      people: [
+        { kind: "withheld", actorId: human, decision: { id: result.newest } },
+      ],
+    },
+  ]);
+});
+
+// The extra reads for regrouping have a per-person limit and leave the unit answer known.
+test("regrouping at the acts limit carries, and past it withholds", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const newest = decide(cycleId, second!);
+      yield* Log.append([...events, decide(cycleId, first!), newest]);
+      const asked = Lineage.lastActs([
+        { units: [], sharing: [first!, second!], sectionKeys: [K1, K2] },
+      ]);
+      return {
+        bounded: yield* Effect.provideService(asked, Lineage.ActsReadMax, 1),
+        atBound: yield* Effect.provideService(asked, Lineage.ActsReadMax, 2),
+        newest: newest.id,
+      };
+    }),
+  );
+  expect(result.bounded).toMatchObject([
+    {
+      kind: "known",
+      people: [
+        { kind: "withheld", actorId: human, decision: { id: result.newest } },
+      ],
+    },
+  ]);
+  expect(result.atBound).toMatchObject([
+    {
+      kind: "known",
+      people: [{ kind: "carry", actorId: human, eventId: result.newest }],
+    },
+  ]);
+});
 
 // The split shape: a wide unit of two changes, then each change alone, unchanged from it.
 // A request for changes on the first part, then an approval of the second: each new unit's acts
@@ -639,11 +914,8 @@ test("merged: an act on a unit sharing one change counts for both", async () => 
   ]);
 });
 
-// Units that overlap without one holding the other are connected through the lineage
-// entry that counts their shared change (`changed`, `unchanged: 1`), and a unit given as
-// `sharing` is a start of the walk but never a unit a decision is carried from.
-test("overlapping units are connected, and nothing is carried from a sharing unit", async () => {
-  const K3 = sha256Hex("section:k3");
+// A sharing unit can supply one request for changes when that decision covers every asked key.
+test("one request for changes carries from sharing when it covers every key", async () => {
   const { cycleId, unitIds, store, events } = sectionUnits([
     [K1, K2],
     [K2, K3],
@@ -692,7 +964,7 @@ test("overlapping units are connected, and nothing is carried from a sharing uni
   );
   expect(result.answers).toEqual([
     [["withheld", result.asked]],
-    [["withheld", result.asked]],
+    [["carry", result.asked]],
     [["carry", result.approved]],
   ]);
 });

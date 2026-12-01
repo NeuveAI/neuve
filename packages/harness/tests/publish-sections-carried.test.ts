@@ -2,7 +2,7 @@
 // onto which unit and with which comments must be exact, and a replay must never pick up a
 // decision made after its plan.
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import {
   Cycles,
   Dispositions,
@@ -279,6 +279,269 @@ const approve = (unitId: string) =>
     unitId,
     verdict: "approve",
   });
+
+const regrouping = () => {
+  const store = scratch();
+  const path = "src/retry.ts";
+  const change = (
+    name: string,
+    startLine: number,
+    lane: SettledBatch["units"][number]["lane"] = "human-required",
+  ) =>
+    section({
+      label: name,
+      path,
+      name,
+      where: { startLine, endLine: startLine + 4 },
+      ranges: lines(path, startLine + 1, 1),
+      lane,
+    });
+  type Group = readonly [
+    ReturnType<typeof change>,
+    ...Array<ReturnType<typeof change>>,
+  ];
+  const publish = (...groups: Array<Group>) =>
+    Effect.gen(function* () {
+      const sections = groups.flat();
+      const batch = batchOf(
+        "Retry policy",
+        [path],
+        sections,
+        groups.map((group) => unit(path, group[0].entry.lane.applied, group)),
+      );
+      yield* atTime(T)(
+        publishSettled(
+          store.ctx({ runKey: sha256Hex(mintUlid()), startedAt: T - 1_000 }),
+          inputOf([batch], {
+            ending: true,
+            totals: { batches: 1, sections: sections.length },
+          }),
+        ),
+      );
+      const read = yield* PublishedPackets.readStanding(store.cycleId);
+      if (read?.kind !== "packet.published@2") throw new Error("no packet");
+      const published = read.batches[0]!;
+      return {
+        units: published.units,
+        gaps: published.gaps,
+        unitFor: (change: ReturnType<typeof section>) =>
+          published.units.find((u) =>
+            u.sections.some((s) => s.key === change.identity.key),
+          )!,
+      };
+    });
+  const start = (...groups: Array<Group>) =>
+    Effect.andThen(
+      Log.append([boundCycle(store.cycleId, range)]),
+      publish(...groups),
+    );
+  return { store, change, start, publish };
+};
+
+// Regrouping unchanged, approved changes should close the new unit with the newest approval.
+test("a same-cycle regroup carries approval from the unit holding the newest decision", async () => {
+  const { store, change, start, publish } = regrouping();
+  const retry = change("retry", 1, "human-suggested");
+  const limit = change("limit", 20);
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* start([retry], [limit]);
+      const retryId = first.unitFor(retry).unitId;
+      const limitId = first.unitFor(limit).unitId;
+      yield* approve(retryId);
+      const newest = yield* approve(limitId);
+      const later = yield* publish([
+        retry,
+        change("limit", 20, "human-suggested"),
+      ]);
+      const regrouped = later.unitFor(retry);
+      const carried = yield* eventsOf(store.cycleId, "disposition.carried@1");
+      return { retryId, limitId, newest, regrouped, carried };
+    }),
+  );
+  const { retryId, limitId, newest, regrouped, carried } = result;
+  expect(regrouped.lineage?.payload.from).toHaveLength(2);
+  expect(regrouped.lineage?.payload.from).toEqual(
+    expect.arrayContaining(
+      [retryId, limitId].map((unitId) =>
+        expect.objectContaining({ unitId, relation: "changed", unchanged: 1 }),
+      ),
+    ),
+  );
+  expect(carried).toMatchObject([
+    {
+      kind: "disposition.carried@1",
+      actor: newest.actor,
+      attribution: { cycleId: store.cycleId, unitIds: [regrouped.unitId] },
+      payload: {
+        verdict: "approve",
+        from: { cycle: store.cycleId, judgement: newest.dispositionId },
+      },
+    },
+  ]);
+  expect(regrouped.judgement.closed).toBe(true);
+});
+
+// The original approvals must preserve their own notes and proof after one is copied.
+test("regrouped approval preserves each original decision and copies only the newest note and proof", async () => {
+  const { store, change, start, publish } = regrouping();
+  const retry = change("retry", 1, "human-suggested");
+  const limit = change("limit", 20);
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* start([retry], [limit]);
+      const approvals = [retry, limit].map((changed) => {
+        const unitId = first.unitFor(changed).unitId;
+        const proof = [mintUlid()];
+        const note = `Checked ${changed.identity.parts.name}.`;
+        const approval = decision(ana, store.cycleId, unitId, "approve");
+        return { ...approval, payload: { ...approval.payload, note, proof } };
+      });
+      yield* Log.append([registration(ana, "ana"), ...approvals]);
+      const before = yield* Effect.forEach(approvals, ({ id }) =>
+        Effect.map(Log.get(id), Option.getOrThrow),
+      );
+      const later = yield* publish([
+        retry,
+        change("limit", 20, "human-suggested"),
+      ]);
+      const after = yield* Effect.forEach(approvals, ({ id, attribution }) =>
+        Effect.gen(function* () {
+          const current = yield* Dispositions.current({
+            cycleId: store.cycleId,
+            unitId: attribution.unitIds[0]!,
+          });
+          const record = Option.getOrThrow(yield* Log.get(id));
+          return { current, record };
+        }),
+      );
+      return { approvals, before, after, regrouped: later.unitFor(retry) };
+    }),
+  );
+  const { approvals, before, after, regrouped } = result;
+  expect(
+    after.map(({ current }) => current.map(({ eventId }) => eventId)),
+  ).toEqual(approvals.map(({ id }) => [id]));
+  expect(after.map(({ record }) => record)).toEqual(before);
+  expect(after.map(({ record }) => record.event)).toMatchObject(approvals);
+  expect(regrouped.carriedDecisions).toMatchObject([
+    {
+      payload: {
+        note: "Checked limit.",
+        proof: approvals[1]!.payload.proof,
+        restsOn: [],
+        from: { judgement: approvals[1]!.id },
+      },
+    },
+  ]);
+});
+
+// Approval on one change must not close a regrouped unit with an undecided change.
+test("a partly decided regroup leaves the unit open and records a later-decision-not-carried gap", async () => {
+  const { store, change, start, publish } = regrouping();
+  const retry = change("retry", 1, "human-suggested");
+  const guard = change("guard", 20);
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* start([retry], [guard]);
+      yield* approve(first.unitFor(retry).unitId);
+      const later = yield* publish([change("retry", 1), guard]);
+      return {
+        regrouped: later.unitFor(retry),
+        gaps: later.gaps,
+        carried: yield* eventsOf(store.cycleId, "disposition.carried@1"),
+      };
+    }),
+  );
+  expect(result.carried).toEqual([]);
+  expect(result.regrouped.judgement.closed).toBe(false);
+  expect(result.gaps).toContainEqual(
+    expect.objectContaining({
+      attribution: expect.objectContaining({
+        unitIds: [result.regrouped.unitId],
+      }),
+      payload: expect.objectContaining({ kind: "later-decision-not-carried" }),
+    }),
+  );
+});
+
+// An earlier approval in a lower lane must still count when the newest approval is in the new lane.
+test("a regrouped approval cannot lift work from a lower lane", async () => {
+  const { store, change, start, publish } = regrouping();
+  const retry = change("retry", 1, "agentic");
+  const limit = change("limit", 20);
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* start([retry], [limit]);
+      yield* approve(first.unitFor(retry).unitId);
+      yield* approve(first.unitFor(limit).unitId);
+      const later = yield* publish([change("retry", 1), limit]);
+      return { regrouped: later.unitFor(limit), gaps: later.gaps };
+    }),
+  );
+  expect(result.regrouped.judgement).toMatchObject({
+    lane: "human-required",
+    closed: false,
+  });
+  expect(result.regrouped.carriedDecisions).toEqual([]);
+  expect(result.gaps).toContainEqual(
+    expect.objectContaining({
+      attribution: expect.objectContaining({
+        unitIds: [result.regrouped.unitId],
+      }),
+      payload: expect.objectContaining({
+        kind: "earlier-approval-not-carried",
+        detail: expect.stringContaining("places it in a higher review lane"),
+      }),
+    }),
+  );
+});
+
+// Each split unit needs the same request for changes and its comment.
+test("splitting a unit carries its request for changes and comment to both new units", async () => {
+  const { store, change, start, publish } = regrouping();
+  const retry = change("retry", 1);
+  const limit = change("limit", 20);
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* start([retry, limit]);
+      const request = yield* HumanCommands.recordDisposition({
+        person: { email: "ana@example.com" },
+        unitId: first.unitFor(retry).unitId,
+        verdict: "request-changes",
+        comments: [{ body: "Document why the retry limit changed." }],
+      });
+      const later = yield* publish(
+        [change("retry", 1, "human-suggested")],
+        [limit],
+      );
+      return { request, units: later.units };
+    }),
+  );
+  expect(result.units).toHaveLength(2);
+  for (const unit of result.units) {
+    const comment = unit.comments[0]!;
+    expect(unit.comments).toMatchObject([
+      {
+        kind: "comment.carried@1",
+        payload: {
+          body: "Document why the retry limit changed.",
+          from: { judgement: result.request.commentIds[0] },
+        },
+      },
+    ]);
+    expect(unit.carriedDecisions).toMatchObject([
+      {
+        kind: "disposition.carried@1",
+        payload: {
+          verdict: "request-changes",
+          restsOn: [comment.id],
+          from: { judgement: result.request.dispositionId },
+        },
+      },
+    ]);
+  }
+});
 
 const changedExport = () =>
   section({
