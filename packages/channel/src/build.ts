@@ -9,11 +9,12 @@ import {
 import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
+import type { WorktreeSource } from "./external-lanes";
 import type { GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
-import { AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
+import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
 import { content, draft, text as messageText } from "./room";
 
@@ -21,16 +22,18 @@ declare const crypto: { randomUUID(): string };
 
 type Worktree = { path: string; branch: string; base: string };
 type ReviewSource = Pick<Worktree, "branch" | "base">;
+type GitResult = { status: number | null; stdout: string; stderr: string };
 export type BuildHost = {
 	share<T>(key: string, run: () => Promise<T>): Promise<T>;
 	worktree(...args:
-		| [name: string, source?: ReviewSource, recorded?: { path: string; base?: string }]
+		| [name: string, source?: WorktreeSource, recorded?: { path: string; base?: string }]
 		| [placement: { chat: ConversationId; recorded?: { path: string; base?: string } }]
 	): Promise<Worktree>;
+	git(dir: string, args: GitCommand, config?: readonly string[]): Promise<GitResult>;
 	pulls?: {
 		repo: string;
 		gh(args: string[], body?: string): Promise<string>;
-		git(args: GitCommand): Promise<{ status: number | null; stdout: string; stderr: string }>;
+		git(args: GitCommand): Promise<GitResult>;
 	};
 	query?: {
 		sessionId: string;
@@ -125,6 +128,12 @@ const mentionPrefix = "neuve.build:mention:";
 const stopped = "The plan's agents have been stopped.";
 const pendingStart = "The agent start is recorded and will finish when work resumes.";
 export const waitForBrief = "Wait for the host to send the agent’s brief.";
+
+function landingRefs({ build, starts }: StoredBuild, lane: Worktree | undefined) {
+	const path = starts[firstImplementer]?.worktree?.path;
+	const { branch } = build;
+	if (path && branch && lane) return { path, branch, planRef: `refs/heads/${branch}`, laneRef: `refs/heads/${lane.branch}` };
+}
 
 function unknownAgent(records: readonly StoredBuild[]): string {
 	const agents = new Set(records.flatMap(record => record.build.agents
@@ -226,6 +235,13 @@ export function buildTools(builds: () => Builds) {
 			replay: "safe",
 			execute: (args, api, context) => builds().startAgent(args, api, context),
 		}), defineTool({
+			name: AGENT_LAND_TOOL,
+			description: "Fast-forward the plan's branch to your lane head after committing your path scope's work.",
+			parameters: Type.Object({}, { additionalProperties: false }),
+			replay: "safe",
+			executionMode: "sequential",
+			execute: (_args, api, context) => builds().landAgent(api, context),
+		}), defineTool({
 			name: AGENT_MESSAGE_TOOL,
 			description: "Send a message to an agent of this plan, from a started agent or the chat that drafted the plan. Name its role and give its path scope in the part field. Omit that field to reach the agent assigned to the whole plan.",
 			parameters: Type.Object({
@@ -297,20 +313,26 @@ async function viewPull({ gh, repo }: NonNullable<BuildHost["pulls"]>, branch: s
 	return output === undefined ? undefined : Pull.parse(JSON.parse(output));
 }
 
-function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean): string {
+function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string): string {
+	const scoped = "text" in start;
 	const reference = [
 		`Approved plan "${plan.title}" (${plan.hash}).`,
 		`Work on branch ${branch} in the worktree at ${path}.`,
 		"Load the Neuve skill.",
-		"Push your work with `git push -u origin <branch>`. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
-		...(start.role === "implementer" ? ["Once you push your work, use agent_start to start the plan's reviewer."] : []),
-		"If you push a new head to the plan's branch after the plan's Neuve review has published, use agent_message to ask the plan's reviewer to review the new head and request a fresh Neuve review once they approve it.",
+		...(scoped ? [
+			`Commit your work in this lane. Use ${AGENT_LAND_TOOL} to land it on ${planBranch}.`,
+			`If ${AGENT_LAND_TOOL} asks you to rebase, rebase your lane onto ${planBranch} and call it again.`,
+		] : [
+			"Push your work with `git push -u origin <branch>`. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
+			...(start.role === "implementer" ? ["Once you push your work, use agent_start to start the plan's reviewer."] : []),
+			"If you push a new head to the plan's branch after the plan's Neuve review has published, use agent_message to ask the plan's reviewer to review the new head and request a fresh Neuve review once they approve it.",
+		]),
 		...(query ? ["Ask for your scope with neuve_query using the plan's goal and done-when items as your question."] : []),
 		"",
 		plan.text,
 		"",
 	];
-	if ("text" in start) return [...reference, start.text].join("\n");
+	if (scoped) return [...reference, start.text].join("\n");
 	const source = start.role === "reviewer" ? start.source.branch : undefined;
 	return [
 		...reference,
@@ -755,7 +777,7 @@ export class Builds {
 		if (!member) return;
 		const recordEnd = (async () => {
 			const failed = runFailure(input, response);
-			const requestIds = await this.harness.commit(async tx => {
+			const delivery = await this.harness.commit(async tx => {
 				const { records, messages } = await tx.doc(BuildsDoc);
 				const record = records[member.build];
 				const start = record?.starts[agentKey(member.role, member.part)];
@@ -771,17 +793,37 @@ export class Builds {
 				if (!latest && !remembered) return;
 				const { build } = record;
 				const agent = build.agents[member.index]!;
+				const { role, part } = member;
+				const pathScope = role === "implementer" ? part : undefined;
+				const lane = pathScope === undefined ? undefined : start.worktree;
+				const target = lane && landingRefs(record, lane);
+				const ancestry = target && !record.stopping
+					? (await this.options.host?.git(target.path, ["merge-base", "--is-ancestor", target.laneRef, target.planRef]))?.status
+					: undefined;
 				if (latest) {
 					start.lastRun = input.id;
 					if (!record.stopping && !(await tx.doc(LiveDoc, chat)).run) {
-						agent.state = input.status === "done" ? "done" : failed ? "failed" : "stopped";
+						if (pathScope !== undefined) {
+							agent.state = ancestry === 0 ? "done" : "stopped";
+						} else {
+							agent.state = input.status === "done" ? "done" : failed ? "failed" : "stopped";
+						}
 					}
 					if (input.status === "done") delete agent.failure;
 				}
-				if (!failed || record.stopping || (start.state.kind !== "started" &&
+				if (record.stopping || (start.state.kind !== "started" &&
 					!(start.state.kind === "starting" && start.brief?.requestId === input.requestId))) return;
-				if (messages.some(row => row.message.build === build.id && row.message.from === chat && row.failure?.turn === failed.turn)) return;
-				const { role, part } = member;
+				const requestIds: string[] = [];
+				const planningChat = build.chat as ConversationId;
+				if (pathScope !== undefined && lane && ancestry === 1) {
+					const requestId = `${messagePrefix}unlanded:${JSON.stringify([build.id, chat, input.id])}`;
+					const text = `The turn for path scope ${JSON.stringify(pathScope)} ended on branch ${JSON.stringify(lane.branch)}. Its work has not landed on the plan's branch.`;
+					messages.push({ requestId, message: { build: build.id, from: chat, to: planningChat, at: Date.now(), text } });
+					requestIds.push(requestId);
+				}
+				if (!failed || messages.some(row => row.message.build === build.id && row.message.from === chat && row.failure?.turn === failed.turn)) {
+					return { requestIds };
+				}
 				const notice: AgentFailure = { ...failed, role, ...(part === undefined ? {} : { part }) };
 				if (latest) agent.failure = notice;
 				const name = part === undefined ? role : `${role} for ${JSON.stringify(part)}`;
@@ -792,23 +834,25 @@ export class Builds {
 					...(notice.reason === "ambiguous-tool-effect" ? ["Check whether the last tool ran before trying it again."] : []),
 					"Review the work there and decide what to do next.",
 				].join(" ");
-				const message = { build: build.id, from: chat, to: build.chat as ConversationId, at: notice.at, text };
-				const recipients = new Set([message.to]);
+				const message = { build: build.id, from: chat, at: notice.at, text };
+				const recipients = new Set([planningChat]);
 				if (!input.requestId?.startsWith(failurePrefix)) {
 					for (const other of Object.values(record.starts)) {
 						if (other.state.kind === "started" && other.brief) recipients.add(other.brief.chat);
 					}
 				}
 				recipients.delete(chat);
-				return [...recipients].map(to => {
+				for (const to of recipients) {
 					const requestId = failurePrefix + JSON.stringify([build.id, chat, notice.turn, to]);
 					messages.push({ requestId, message: { ...message, to }, failure: notice });
-					return requestId;
-				});
+					requestIds.push(requestId);
+				}
+				return { requestIds, failed };
 			}, context);
-			if (!requestIds || !failed) return;
-			this.log("info", "build.agent.turn.failed", {
-				build: member.build, chat, ...failed,
+			if (!delivery) return;
+			const { requestIds } = delivery;
+			if (delivery.failed) this.log("info", "build.agent.turn.failed", {
+				build: member.build, chat, ...delivery.failed,
 			});
 			const host = this.options.host;
 			if (!deliver || !host || !requestIds.length) return;
@@ -1006,6 +1050,48 @@ export class Builds {
 		if (state.kind === "failed") return refuse(state.detail);
 		if (state.kind === "starting") return build.state.kind === "stopped" ? refuse(stopped) : answer(pendingStart);
 		return answer(part === undefined ? `The ${role} started.` : `The ${role} for ${part} started.`);
+	}
+
+	async landAgent(api: ToolExecutionApi, context: Context): Promise<ToolExecutionResult> {
+		const chat = api.conversationId;
+		const member = this.agent(chat);
+		const git = this.options.host?.git;
+		const denied = "Only a path-scope implementer of an active plan can land work.";
+		if (member?.role !== "implementer" || member.part === undefined || !git) return refuse(denied);
+		const record = (await api.snapshot(BuildsDoc, context))?.records[member.build];
+		if (record?.build.state.kind !== "started" || record.build.merged) return refuse(denied);
+		const start = record.starts[agentKey(member.role, member.part)];
+		const target = landingRefs(record, start?.worktree);
+		if (!target) return refuse(denied);
+		const { path, branch, laneRef, planRef } = target;
+		const checkout = await git(path, ["symbolic-ref", "-q", "HEAD"]);
+		if (checkout.status !== 0 || checkout.stdout.trim() !== planRef) {
+			return refuse(`The plan's worktree does not have ${branch} checked out.`);
+		}
+		const laneHead = await git(path, ["rev-parse", "--verify", `${laneRef}^{commit}`]);
+		if (laneHead.status !== 0) return refuse("Git could not read your lane's head.");
+		const head = laneHead.stdout.trim();
+		const included = await git(path, ["merge-base", "--is-ancestor", head, planRef]);
+		if (included.status !== 0) {
+			// Git reads branch merge options before flags. A default squash can leave the ref at its old tip.
+			const merge = await git(path, ["merge", "--ff-only", "--no-autostash", "--no-edit", head], [`branch.${branch}.mergeoptions=`]);
+			if (merge.status !== 0) {
+				const descends = await git(path, ["merge-base", "--is-ancestor", planRef, head]);
+				if (descends.status === 1) return refuse(`Rebase your lane onto ${branch} and ask again.`);
+				const detail = merge.stderr.trim() || merge.stdout.trim() || "Git could not fast-forward the plan's branch.";
+				return refuse(`${detail}\nAsk again later.`);
+			}
+		}
+		const recorded = await api.commit(async tx => {
+			const { build } = (await tx.doc(BuildsDoc)).records[member.build]!;
+			const agent = build.agents[member.index]!;
+			if (!(await tx.doc(LiveDoc, chat)).run && agent.state !== "done") agent.state = "done";
+			if (agent.landed?.head === head) return false;
+			agent.landed = { head, at: Date.now() };
+			return true;
+		}, context);
+		if (recorded) this.log("info", "build.agent.landed", { build: member.build, part: member.part, head, branch });
+		return answer(`Landed ${head} on ${branch}.`);
 	}
 
 	async messageAgent({ to, part, text }: AgentMessageArgs, api: ToolExecutionApi, context: Context): Promise<ToolExecutionResult> {
@@ -1301,9 +1387,11 @@ export class Builds {
 			this.log("info", event, { build: id, role, part, ...fields });
 		let detail = `The ${role}'s worktree could not be created.`;
 		try {
+			const planBranch = record.build.branch ?? record.starts[firstImplementer]?.worktree?.branch;
+			if (!first && role === "implementer" && !planBranch) throw new Error("The plan's branch could not be found.");
 			let worktree = start.worktree;
 			if (!worktree) {
-				worktree = await host.worktree(lane, role === "reviewer" ? start.source : undefined);
+				worktree = await host.worktree(lane, role === "reviewer" ? start.source : !first && planBranch ? { branch: planBranch } : undefined);
 				const created = worktree;
 				await update((saved, build) => {
 					saved.worktree = created;
@@ -1339,7 +1427,7 @@ export class Builds {
 				type: "input", whenBusy: "followUp", requestId: brief.requestId,
 				content: async () => briefText(
 					await approvedPlan((await this.harness.snapshot(PlansDoc, context))?.chats[record.build.chat]),
-					worktree, start, host.query !== undefined,
+					worktree, start, host.query !== undefined, planBranch ?? worktree.branch,
 				),
 			});
 			if (submission === undefined) return;

@@ -44,7 +44,9 @@ async function addWorktree(env: ExecutionEnv, project: string, branch: string, p
 	await git(env, ["worktree", "add", "-b", branch, path, commit], context, { cwd: project });
 }
 
-export async function buildWorktree(place: Place, name: string, context: Context, review?: { branch: string; base: string }, recorded?: { path: string; base?: string }) {
+export type WorktreeSource = { branch: string; base?: string };
+
+export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string }) {
 	const env = place.env(place.project);
 	const path = `${place.lanes}/${name}`;
 	const branch = `${place.name}/${name}`;
@@ -59,7 +61,7 @@ export async function buildWorktree(place: Place, name: string, context: Context
 			// Git may have created the worktree before the channel could record it.
 			const base = found?.find(field => field.startsWith("HEAD "))?.slice(5);
 			if (!base) throw new Error("The worktree path is already in use.");
-			return { path, branch, base: recorded?.base ?? review?.base ?? base };
+			return { path, branch, base: recorded?.base ?? source?.base ?? base };
 		}
 		// Archive removes the folder, not its branch or the chat's durable lane assignment.
 		const base = (await git(env, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`], context, { cwd: place.project })).trim();
@@ -79,9 +81,9 @@ export async function buildWorktree(place: Place, name: string, context: Context
 	const collision = await git(env, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`], context, { cwd: place.project });
 	if (collision.split("\n").includes(`refs/heads/${branch}`)) throw new Error(`Branch ${branch} already exists without a recorded worktree; it was not adopted.`);
 	// Without a source, every lane starts where the lane tool's does: the checkout's HEAD.
-	const { commit } = await select(env, place.project, review && `refs/heads/${review.branch}`, context);
+	const { commit } = await select(env, place.project, source && `refs/heads/${source.branch}`, context);
 	await addWorktree(env, place.project, branch, path, commit, context);
-	return { path, branch, base: review?.base ?? commit };
+	return { path, branch, base: source?.base ?? commit };
 }
 
 export function lanes(place: Place): Extension {

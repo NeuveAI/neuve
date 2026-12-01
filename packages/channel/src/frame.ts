@@ -139,6 +139,7 @@ const BuildSchema = z.object({
 		state: z.enum(["running", "waiting", "done", "failed", "stopped"]),
 		caption: text.optional(),
 		failure: AgentFailureSchema.optional(),
+		landed: z.object({ head: text, at: z.number() }).optional(),
 	})),
 	branch: text.optional(),
 	review: z.object({

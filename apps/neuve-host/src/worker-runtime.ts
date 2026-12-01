@@ -180,6 +180,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			// A key identifies one operation and therefore one result type.
 			return outcome.value as T;
 		},
+		git,
 		...(repo ? { pulls: {
 			repo, gh: runGh,
 			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
