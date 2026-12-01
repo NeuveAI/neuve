@@ -129,17 +129,7 @@ console.log(JSON.stringify({ caught, events, viewExists: existsSync(view), remov
         caught:
           failure === "abort"
             ? { name: "AbortError", message: "Graph inspection aborted." }
-            : failure === "output_failure"
-              ? { name: "Error", message: "output closed" }
-              : {
-                  name: "AggregateError",
-                  message:
-                    "Graph inspection evidence recording or cleanup failed.",
-                  messages: [
-                    "output closed",
-                    "Git isolated view removal exited with 91. forced worktree removal failure",
-                  ],
-                },
+            : { name: "Error", message: "output closed" },
         events: failure === "abort" ? [] : ["retrieval"],
         viewExists: false,
         removalEntry: [

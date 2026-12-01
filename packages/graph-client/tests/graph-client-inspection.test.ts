@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   inspectGraph,
   runGraphInspection,
@@ -1056,23 +1056,69 @@ describe("inspectGraph", () => {
     },
   );
 
-  test("a worktree-removal failure suppresses completion while recovery removes the view", async () => {
+  test.each([
+    { scenario: "recovery succeeds", prune: "run", failOperation: true },
+    {
+      scenario: "prune leaves the registration",
+      prune: "skip",
+      failOperation: true,
+    },
+    {
+      scenario: "prune leaves a relative registration through a symlink",
+      prune: "skip",
+      failOperation: false,
+      relativePaths: true,
+    },
+    { scenario: "recovery fails", prune: "fail", failOperation: true },
+    {
+      scenario: "inspection completes after recovery",
+      prune: "run",
+      failOperation: false,
+    },
+  ])("worktree removal ($scenario)", async (scenario) => {
+    const { prune, failOperation, relativePaths } = scenario;
     const repository = await fixtureRepository();
-    const temporaryParent = await mkdtemp(
+    const temporaryDirectory = await mkdtemp(
       join(tmpdir(), "neuve-cleanup-failure-"),
     );
-    roots.push(temporaryParent);
+    roots.push(temporaryDirectory);
     const wrapperRoot = await mkdtemp(join(tmpdir(), "neuve-git-wrapper-"));
     roots.push(wrapperRoot);
+    const temporaryParent = relativePaths
+      ? join(wrapperRoot, "temporary-parent")
+      : temporaryDirectory;
+    if (relativePaths) {
+      run(
+        ["git", "config", "--local", "worktree.useRelativePaths", "true"],
+        repository.root,
+      );
+      await symlink(temporaryDirectory, temporaryParent);
+    }
     const gitPath = join(wrapperRoot, "git");
     const realGit = run(["which", "git"], repository.root);
+    const registration = join(
+      repository.root,
+      ".git",
+      "worktrees",
+      basename(repository.root),
+    );
+    const removalStderr = `fatal: Invalid path '${registration}': No such file or directory`;
     await Bun.write(
       gitPath,
       `#!${process.execPath}
 const args = process.argv.slice(2);
-if (args.includes("worktree") && args.includes("remove")) {
-  console.error("forced worktree removal failure");
-  process.exit(91);
+const [command, action] = args.slice(args.indexOf("-C") + 2);
+if (command === "worktree" && action === "remove") {
+  console.error(${JSON.stringify(removalStderr)});
+  process.exit(128);
+}
+if (command === "worktree" && action === "prune") {
+  const prune = ${JSON.stringify(prune)};
+  if (prune === "skip") process.exit(0);
+  if (prune === "fail") {
+    console.error("forced worktree prune failure");
+    process.exit(91);
+  }
 }
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
 process.stdout.write(child.stdout);
@@ -1089,6 +1135,7 @@ process.exit(child.exitCode ?? 1);
 import { runGraphInspection } from ${JSON.stringify(resolve(import.meta.dir, "../src/index.ts"))};
 const receipts = [];
 const events = [];
+const operationError = new Error("output closed");
 let view = "";
 let failure;
 try {
@@ -1098,24 +1145,22 @@ try {
     onCommand: (receipt) => receipts.push(receipt),
     emit: async (event) => {
       events.push(event.kind);
+      if (${failOperation} && event.kind === "retrieval") throw operationError;
     },
   });
 } catch (error) {
   failure = error;
 }
 const messages = (value) => value instanceof AggregateError ? value.errors.flatMap(messages) : [value instanceof Error ? value.message : String(value)];
-const viewExists = await stat(view).then(() => true, () => false);
-const worktrees = Bun.spawnSync([${JSON.stringify(realGit)}, "-C", ${JSON.stringify(repository.root)}, "worktree", "list", "--porcelain"]).stdout.toString();
-const failureMessages = messages(failure);
 console.log(JSON.stringify({
-  removalFailureRetained: failureMessages.some((message) => message.includes("Git isolated view removal exited")),
+  returnedOperationError: failure === operationError,
+  failureMessages: failure === undefined ? [] : messages(failure),
   removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode,
-  recoveryPruned: receipts.some(({ stage }) => stage === "worktree_prune"),
+  pruneExitCode: receipts.find(({ stage }) => stage === "worktree_prune")?.exitCode,
   events,
   viewCaptured: view !== "",
-  viewExists,
+  viewExists: await stat(view).then(() => true, () => false),
   temporaryChildren: await readdir(${JSON.stringify(temporaryParent)}),
-  registrationRemains: worktrees.includes(view),
 }));
 `,
     );
@@ -1134,15 +1179,39 @@ console.log(JSON.stringify({
       child.exited,
     ]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    if (relativePaths) {
+      expect(
+        run(
+          ["git", "config", "--local", "--get", "extensions.relativeWorktrees"],
+          repository.root,
+        ),
+      ).toBe("true");
+    }
+    expect(await pathExists(registration)).toBe(prune !== "run");
+    const failureMessages = failOperation ? ["output closed"] : [];
+    if (prune !== "run")
+      failureMessages.push(
+        `Git isolated view removal exited with 128. ${removalStderr}`,
+      );
+    if (prune === "fail")
+      failureMessages.push(
+        "Git worktree cleanup recovery exited with 91. forced worktree prune failure",
+      );
     expect(JSON.parse(stdout)).toEqual({
-      removalFailureRetained: true,
-      removeExitCode: 91,
-      recoveryPruned: true,
-      events: ["retrieval", "relationship"],
+      returnedOperationError: failOperation && prune === "run",
+      failureMessages,
+      removeExitCode: 128,
+      pruneExitCode: prune === "fail" ? 91 : 0,
+      events: failOperation
+        ? ["retrieval"]
+        : [
+            "retrieval",
+            "relationship",
+            ...(prune === "run" ? ["complete"] : []),
+          ],
       viewCaptured: true,
       viewExists: false,
       temporaryChildren: [],
-      registrationRemains: false,
     });
   });
 

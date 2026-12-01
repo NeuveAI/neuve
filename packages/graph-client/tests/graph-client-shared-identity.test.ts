@@ -1,6 +1,7 @@
 // Count engine invocations and hash reads at the public inspection boundary.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runGraphInspection, type GraphCommandReceipt } from "../src/index.ts";
 import {
@@ -8,6 +9,8 @@ import {
   fixtureRepository,
   removeRoots,
   request,
+  roots,
+  run,
   waitForFile,
 } from "./graph-client-support.ts";
 
@@ -36,21 +39,29 @@ if (command === "version") {`,
 
 async function paired(
   mode = "reported-build-identity",
-  cancelHolder = false,
-  cancelAll = false,
+  {
+    cancelHolder = false,
+    cancelAll = false,
+    onTemporaryView,
+  }: {
+    cancelHolder?: boolean;
+    cancelAll?: boolean;
+    onTemporaryView?: (caller: 0 | 1, path: string) => void;
+  } = {},
 ) {
   const repository = await fixtureRepository();
   const { executable, root } = await engine(mode);
   const receipts: GraphCommandReceipt[][] = [[], []];
   const views = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   const controllers = [new AbortController(), new AbortController()];
-  const inspect = (index: number) =>
+  const inspect = (index: 0 | 1) =>
     runGraphInspection(
       request(executable, repository.root, repository.first, false),
       {
         reuseIdentity: true,
         signal: controllers[index]!.signal,
         emit: async () => {},
+        onTemporaryView: ({ path }) => onTemporaryView?.(index, path),
         onCommand: (receipt) => {
           receipts[index]!.push(receipt);
           if (receipt.stage === "worktree_add") views[index]!.resolve();
@@ -75,7 +86,7 @@ async function paired(
       request(executable, repository.root, repository.first, false),
       { reuseIdentity: true, emit: async () => {} },
     );
-  return { results, receipts, root, inspect, retry };
+  return { results, receipts, repository, root, inspect, retry };
 }
 
 test("cold inspections share version/capabilities, joiners omit those receipts", async () => {
@@ -117,8 +128,115 @@ test.each(["bad-build-identity", "malformed-capabilities"])(
   60000,
 );
 
+test("overlapping worktree removals preserve the shared capabilities error", async () => {
+  const wrapperRoot = await fs.promises.mkdtemp(join(tmpdir(), "neuve-git-"));
+  roots.push(wrapperRoot);
+  const git = join(wrapperRoot, "git");
+  const realGit = Bun.which("git");
+  if (realGit === null) throw new Error("Git is required for this test.");
+  const viewFiles = [
+    join(wrapperRoot, "first-view"),
+    join(wrapperRoot, "second-view"),
+  ] as const;
+  const firstRemoved = join(wrapperRoot, "first-registration-removed");
+  run(["mkfifo", firstRemoved], wrapperRoot);
+  await Bun.write(
+    git,
+    `#!${process.execPath}
+import { existsSync, readFileSync } from "node:fs";
+import { open, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
+const args = process.argv.slice(2);
+const realGit = () => Bun.spawnSync([${JSON.stringify(realGit)}, ...args], {
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+}).exitCode ?? 1;
+const [command, action] = args.slice(args.indexOf("-C") + 2);
+if (command !== "worktree" || action !== "remove") process.exit(realGit());
+
+const [firstView, secondView] = ${JSON.stringify(viewFiles)}.map((file) => readFileSync(file, "utf8"));
+const firstRemoved = ${JSON.stringify(firstRemoved)};
+const view = args.at(-1);
+if (view !== firstView && view !== secondView) process.exit(realGit());
+setTimeout(() => {
+  console.error("Timed out waiting for the other worktree removal.");
+  process.exit(1);
+}, 10_000).unref();
+
+if (view === secondView) {
+  const removedRegistration = await readFile(firstRemoved, "utf8");
+  if (!removedRegistration) throw new Error("The first worktree registration was not removed.");
+  console.error("fatal: Invalid path '" + removedRegistration + "': No such file or directory");
+  process.exit(128);
+}
+
+const pointer = readFileSync(join(firstView, ".git"), "utf8").trimEnd();
+const gitdir = /^gitdir: (.+)$/.exec(pointer)?.[1];
+if (gitdir === undefined) throw new Error("Missing first worktree's Git pointer.");
+const registration = resolve(firstView, gitdir);
+if (!existsSync(registration)) throw new Error("Missing first worktree's registration before removal.");
+// Opening the FIFO for writing blocks until the second removal opens it for reading.
+const gate = await open(firstRemoved, "w");
+const exitCode = realGit();
+try {
+  if (exitCode === 0 && !existsSync(registration)) await gate.writeFile(registration);
+} finally {
+  await gate.close();
+}
+process.exit(exitCode);
+`,
+  );
+  await fs.promises.chmod(git, 0o755);
+
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${wrapperRoot}:${previousPath ?? ""}`;
+  const pair = await paired("malformed-capabilities", {
+    onTemporaryView: (caller, path) =>
+      fs.writeFileSync(viewFiles[caller], path),
+  }).finally(() => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  });
+
+  expect(await Bun.file(join(pair.root, "facts-calls")).text()).toBe(
+    "version\ncapabilities\n",
+  );
+  const removals = pair.receipts.map((receipts) =>
+    receipts.find(({ stage }) => stage === "worktree_remove"),
+  );
+  expect(removals[0]?.exitCode).toBe(0);
+  expect(removals[1]).toMatchObject({
+    exitCode: 128,
+    stderr: expect.stringMatching(
+      /^fatal: Invalid path '.+': No such file or directory\n$/,
+    ),
+  });
+  for (const file of viewFiles) {
+    expect(fs.existsSync(await Bun.file(file).text())).toBe(false);
+  }
+  expect(
+    run([realGit, "worktree", "list", "--porcelain"], pair.repository.root)
+      .split("\n")
+      .filter((line) => line.startsWith("worktree ")),
+  ).toEqual([`worktree ${fs.realpathSync(pair.repository.root)}`]);
+
+  const [first, second] = pair.results;
+  if (first?.status !== "rejected" || second?.status !== "rejected") {
+    throw new Error("Expected both Graph inspections to reject.");
+  }
+  expect(first.reason).toBe(second.reason);
+  expect(first.reason).toBeInstanceOf(Error);
+  expect(first.reason).not.toBeInstanceOf(AggregateError);
+  expect(first.reason).toHaveProperty(
+    "message",
+    "Neuve Graph capabilities.schema_version must be compatible with 1.x.",
+  );
+}, 60000);
+
 test("cancelling the holder preserves a live subscriber's provider commands", async () => {
-  const { results, root } = await paired("reported-build-identity", true);
+  const { results, root } = await paired("reported-build-identity", {
+    cancelHolder: true,
+  });
   expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
   expect(await Bun.file(join(root, "facts-calls")).text()).toBe(
     "version\ncapabilities\n",
@@ -126,11 +244,9 @@ test("cancelling the holder preserves a live subscriber's provider commands", as
 }, 60000);
 
 test("cancelling every subscriber stops the provider run and permits a later claim", async () => {
-  const { results, root, retry } = await paired(
-    "reported-build-identity",
-    false,
-    true,
-  );
+  const { results, root, retry } = await paired("reported-build-identity", {
+    cancelAll: true,
+  });
   expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
   expect(await Bun.file(join(root, "facts-calls")).text()).toBe("version\n");
   await retry();

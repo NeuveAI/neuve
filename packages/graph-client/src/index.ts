@@ -14,6 +14,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rename,
   rm,
@@ -3162,6 +3163,10 @@ const cleanupView = async (
     if (removalFailureIsError) failures.push(error);
   }
   if (recoveryRequired) {
+    const failuresBeforeRecovery = failures.length;
+    const gitFile = await readFile(join(view, ".git"), "utf8").catch(() => "");
+    const registration = /^gitdir: ([^\0\r\n]+)\r?\n?$/.exec(gitFile)?.[1];
+    const realView = await realpath(view).catch(() => undefined);
     try {
       await rm(view, { recursive: true, force: true });
     } catch (error) {
@@ -3180,6 +3185,22 @@ const cleanupView = async (
       );
     } catch (error) {
       failures.push(error);
+    }
+    if (
+      failures.length === failuresBeforeRecovery &&
+      registration !== undefined &&
+      realView !== undefined
+    ) {
+      try {
+        await lstat(resolve(realView, registration));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          failures.length = 0;
+      }
     }
   }
   try {
