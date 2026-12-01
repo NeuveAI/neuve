@@ -44,7 +44,7 @@ export type DetailsSubagent = {
 	id: string;
 	task: string;
 	model?: string;
-	state: "running" | "waiting" | "done" | "failed" | "stopped";
+	state: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
 	/** Opens where the agent's work is read, such as a build's agent on the work log. */
 	open?: () => void;
 };

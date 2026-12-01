@@ -676,6 +676,7 @@ export class Channel {
 			onStop: stop => approvals.registerStop(stop),
 			onApprovalAnswer: send => approvals.registerAnswer(send),
 			requestAttendance: owns => approvals.registerRuntimeModels(owns),
+			agentAdmission: chat => channel.#builds.agentAdmission(chat, channel.#runs.get(chat)?.[0]),
 		});
 		await channel.#reconcilePlanModes("open");
 		const prepareModels = options.resume !== false && options.prepareModels;

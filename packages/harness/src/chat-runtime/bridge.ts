@@ -33,6 +33,8 @@ import type {
 } from "@earendil-works/pi-ai";
 import { Effect, Exit, Scope, Stream } from "effect";
 import type { ConversationId } from "@earendil-works/pi-durable";
+import { poolsHeld } from "../budget/pool.ts";
+import type { Grant } from "../budget/scheduler.ts";
 import {
   accountForProvider,
   RuntimeFailure,
@@ -167,6 +169,9 @@ export interface ApprovalStore {
     reply: (answer: ApprovalReply) => Promise<void>,
   ): Promise<() => Promise<void>>;
 }
+type AgentAdmission = (
+  chat: ConversationId,
+) => { queued(): Promise<void>; admitted(): Promise<void> } | undefined;
 type Live = {
   owner: string;
   chat?: ConversationId;
@@ -220,6 +225,12 @@ type Live = {
 };
 export interface BridgeOptions {
   registry: RuntimeRegistryShape;
+  askAgent?(input: {
+    folder: string;
+    command: string;
+    signal: AbortSignal;
+    onQueued: () => void;
+  }): Promise<Pick<Grant, "release"> | undefined>;
   channel?: string | undefined;
   recovery?: TurnRecoveryDriver;
   heads: NativeHeads;
@@ -272,6 +283,7 @@ export class ChatRuntimeBridge {
   private closed = false;
   private readonly now: () => number;
   private approvals?: ApprovalStore;
+  private agentAdmission?: AgentAdmission;
   constructor(private readonly options: BridgeOptions) {
     this.log = options.log ?? (() => {});
     this.now = options.now ?? Date.now;
@@ -284,6 +296,9 @@ export class ChatRuntimeBridge {
   async attachApprovals(store: ApprovalStore) {
     await store.restart();
     this.approvals = store;
+  }
+  attachAgentAdmission(admission: AgentAdmission) {
+    this.agentAdmission = admission;
   }
   identify(
     messages:
@@ -993,34 +1008,70 @@ export class ChatRuntimeBridge {
       last: this.now(),
     };
     this.sessions.add(live);
+    let grant: Pick<Grant, "release"> | undefined;
     try {
       let acquisitionExit: Exit.Exit<unknown, unknown> = Exit.void;
       const acquired = Promise.withResolvers<void>();
       live.acquisition = acquired.promise;
-      const acquisition = Effect.runPromise(
-        this.options.registry.openSession(route.name, launch, start).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              acquisitionExit = exit;
-              if (live.closing && Exit.isFailure(exit)) {
-                const defect = exit.cause.reasons.find(
-                  (reason) => reason._tag === "Die",
-                );
-                if (defect)
-                  this.log("chat-runtime.close.failed", { cause: defect._tag });
-              }
-            }),
+      const opened = await (async () => {
+        const signal = live.cancellation.signal;
+        const runtime = route.continuation.runtime;
+        const { askAgent } = this.options;
+        const admission =
+          gen.chat !== undefined && runtime !== "pi"
+            ? this.agentAdmission?.(gen.chat)
+            : undefined;
+        if (askAgent && admission) {
+          if (folder === undefined)
+            throw new Error("The agent has no working folder.");
+          let queued: Promise<void> | undefined;
+          const held = await askAgent({
+            folder,
+            command: runtime === "claude-code" ? "claude" : runtime,
+            signal,
+            onQueued: () => {
+              queued ??= admission.queued();
+            },
+          });
+          if (held) {
+            await Effect.runPromise(
+              Scope.addFinalizer(
+                scope,
+                Effect.promise(async () => held.release()),
+              ),
+            );
+            grant = held;
+          }
+          await queued;
+          signal.throwIfAborted();
+          await admission.admitted();
+          launch.environment = {
+            ...environment,
+            NEUVE_POOLS_HELD: poolsHeld("agent", process.env.NEUVE_POOLS_HELD),
+          };
+        }
+        return Effect.runPromise(
+          this.options.registry.openSession(route.name, launch, start).pipe(
+            Effect.provideService(Scope.Scope, scope),
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                acquisitionExit = exit;
+                if (live.closing && Exit.isFailure(exit)) {
+                  const defect = exit.cause.reasons.find(
+                    (reason) => reason._tag === "Die",
+                  );
+                  if (defect)
+                    this.log("chat-runtime.close.failed", {
+                      cause: defect._tag,
+                    });
+                }
+              }),
+            ),
+            Effect.result,
           ),
-          Effect.result,
-        ),
-        { signal: live.cancellation.signal },
-      );
-      void acquisition.then(
-        () => acquired.resolve(),
-        () => acquired.resolve(),
-      );
-      const opened = await acquisition;
+          { signal },
+        );
+      })().finally(acquired.resolve);
       if (opened._tag === "Failure") {
         await this.closeLive(live, false, acquisitionExit);
         throw runtimeErrorToFailure(opened.failure);
@@ -1070,10 +1121,14 @@ export class ChatRuntimeBridge {
         return keep;
       }),
       { signal: live.cancellation.signal },
-    ).then(
-      () => this.endReader(live, "ended"),
-      () => this.endReader(live, "failed"),
-    );
+    )
+      .then(
+        () => this.endReader(live, "ended"),
+        () => this.endReader(live, "failed"),
+      )
+      .finally(() =>
+        grant && !live.closing ? this.closeScope(live) : undefined,
+      );
     void live.reader.then(() => this.pump(live));
     return live;
   }
@@ -2255,6 +2310,22 @@ export class ChatRuntimeBridge {
       resolve({ output, errored: true });
     live.pendingWork.clear();
   }
+  private closeScope(
+    live: Live,
+    exit: Exit.Exit<unknown, unknown> = Exit.void,
+  ) {
+    return Effect.runPromise(
+      Scope.close(live.scope, exit).pipe(
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            this.log("chat-runtime.close.failed", {
+              cause: cause.reasons[0]?._tag ?? "Unknown",
+            });
+          }),
+        ),
+      ),
+    );
+  }
   private closeLive(
     live: Live,
     settle = true,
@@ -2275,17 +2346,7 @@ export class ChatRuntimeBridge {
     live.followUp = undefined;
     clearTimeout(live.timer);
     const command = live.command;
-    const closingScope = Effect.runPromise(
-      Scope.close(live.scope, exit).pipe(
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            this.log("chat-runtime.close.failed", {
-              cause: cause.reasons[0]?._tag ?? "Unknown",
-            });
-          }),
-        ),
-      ),
-    );
+    const closingScope = this.closeScope(live, exit);
     if (settle) live.cancellation.abort();
     void Promise.allSettled([
       closingScope,

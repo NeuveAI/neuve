@@ -19,6 +19,7 @@ type Icon = ComponentType<{ className?: string }>;
  * exchange, which says nothing of the work, so it is muted.
  */
 export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> = {
+	queued: [IconCircleDashed, "text-muted-foreground"],
 	running: [IconLoader, "animate-spin text-muted-foreground motion-reduce:animate-none"],
 	waiting: [IconHand, "text-warning"],
 	done: [IconCircleCheck, "text-muted-foreground"],

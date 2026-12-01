@@ -360,7 +360,7 @@ export class Builds {
 	#mentions = new Map<string, PendingMention>();
 	#mentionEntries = new Map<number, ConversationId[]>();
 	#document?: Readonly<BuildsState> | null;
-	#pending = new Set<Promise<void>>();
+	#pending = new Set<Promise<unknown>>();
 	#closing = false;
 
 	constructor(private readonly harness: Harness, private readonly log: Log, private readonly options: {
@@ -714,7 +714,7 @@ export class Builds {
 			for (const agent of record.build.agents) {
 				const chat = agent.chat as ConversationId;
 				const running = !!(await tx.doc(LiveDoc, chat)).run;
-				if (running || agent.state === "running" || agent.state === "waiting") agent.state = "stopped";
+				if (running || agent.state === "running" || agent.state === "waiting" || agent.state === "queued") agent.state = "stopped";
 				record.stopping.push({ chat, running });
 			}
 			return true;
@@ -756,20 +756,37 @@ export class Builds {
 	async state(chat: ConversationId, state: BuildAgent["state"], firstInput: SubmissionId | undefined, begin = false) {
 		const brief = this.agent(chat);
 		if (!brief) return;
-		await this.#track(this.harness.commit(async tx => {
+		return this.#track(this.harness.commit(async tx => {
+			const record = (await tx.doc(BuildsDoc)).records[brief.build];
+			if (!record) return;
+			const agent = record.build.agents[brief.index]!;
 			// Steering keeps the run’s first input. A follow-up starts a new run.
-			if ((await tx.doc(LiveDoc, chat)).run?.inputs[0] === firstInput) {
-				await this.updateAgent(tx, chat, { state });
-			}
+			const current = (await tx.doc(LiveDoc, chat)).run?.inputs[0] === firstInput;
+			const changed = current && !record.build.merged && !record.stopping && (!begin || agent.state !== "queued");
+			if (changed) agent.state = state;
 			if (begin && firstInput !== undefined) {
-				const start = (await tx.doc(BuildsDoc)).records[brief.build]?.starts[agentKey(brief.role, brief.part)];
+				const start = record.starts[agentKey(brief.role, brief.part)];
 				if (start?.state.kind === "started" && (start.lastRun ?? 0) < firstInput && !start.pendingRuns?.includes(firstInput)) {
 					start.pendingRuns = [...(start.pendingRuns ?? []), firstInput];
 				}
 			}
+			return changed;
 		}, context).catch(error => this.log("error", "build.agent.state.failed", {
 			build: brief.build, chat, state, ...failure(error),
 		})));
+	}
+
+	agentAdmission(chat: ConversationId, firstInput: SubmissionId | undefined) {
+		const agent = this.agent(chat);
+		if (!agent) return;
+		const write = async (state: "queued" | "running", event: string) => {
+			if (await this.state(chat, state, firstInput))
+				this.log("info", event, { build: agent.build, chat });
+		};
+		return {
+			queued: () => write("queued", "build.agent.queued"),
+			admitted: () => write("running", "build.agent.admitted"),
+		};
 	}
 
 	async endRun(chat: ConversationId, input: EndedInput, response?: AssistantMessage, deliver = true) {
@@ -1179,9 +1196,9 @@ export class Builds {
 		return answer("The message was sent.");
 	}
 
-	async #track(task: Promise<void>): Promise<void> {
+	async #track<T>(task: Promise<T>): Promise<T> {
 		this.#pending.add(task);
-		try { await task; }
+		try { return await task; }
 		finally { this.#pending.delete(task); }
 	}
 

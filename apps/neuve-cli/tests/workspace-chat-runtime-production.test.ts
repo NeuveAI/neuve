@@ -35,11 +35,19 @@ import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { HostConfigSchema, config } from "@ace/host/host-config";
 import { configureRuntime, runtimeHooks } from "@ace/host/runtime-hooks";
 import type { WorkerContext } from "@ace/host/worker-runtime";
-import type { Channel, ModelRef } from "@ace/channel";
+import {
+  Channel,
+  type Build,
+  type Event,
+  type ModelRef,
+  type Plan,
+  type Request,
+} from "@ace/channel";
 import {
   claudeDefaultModel,
   productionChatSources,
@@ -73,6 +81,11 @@ import {
   openCaptureJournal,
   readCaptureLosses,
 } from "../../../packages/harness/src/pi/capture/journal.ts";
+import {
+  hostBudget,
+  localBudget,
+} from "../../../packages/harness/src/budget/local.ts";
+import { until as waitForChannel } from "../../../packages/channel/tests/helpers.ts";
 
 // The host's config is one object for the whole test process, and other test files fill it too:
 // each test here replaces every field rather than merging into what an earlier file left.
@@ -88,6 +101,7 @@ const MarkerEvent = z.discriminatedUnion("type", [
     cwd: z.string(),
     folder: z.string().optional(),
     hasOAuthToken: z.boolean(),
+    poolsHeld: z.string().optional(),
   }),
   z.object({ type: z.literal("exited"), pid: z.number().int() }),
   z.object({
@@ -153,7 +167,7 @@ function saveStatus(
   );
 }
 
-function fakeClaude(root: string) {
+function fakeClaude(root: string, holdBuilds = false) {
   const executable = join(root, "fake-claude");
   const marker = join(root, "fake-marker.jsonl");
   const reply = assistant(undefined, "Reply from the fake Claude executable");
@@ -167,7 +181,7 @@ const record = (event) => appendFileSync(marker, JSON.stringify(event) + '\\n');
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
 const mcpFlag = process.argv.indexOf('--mcp-config');
 const stdioServers = mcpFlag < 0 ? [] : Object.keys(JSON.parse(process.argv[mcpFlag + 1]).mcpServers);
-record({type:'started', pid:process.pid, cwd:process.cwd(), folder:process.env.CLAUDE_CONFIG_DIR, hasOAuthToken:process.env.CLAUDE_CODE_OAUTH_TOKEN !== undefined});
+record({type:'started', pid:process.pid, cwd:process.cwd(), folder:process.env.CLAUDE_CONFIG_DIR, hasOAuthToken:process.env.CLAUDE_CODE_OAUTH_TOKEN !== undefined, poolsHeld:process.env.NEUVE_POOLS_HELD});
 process.on('SIGTERM', () => process.exit(0));
 process.on('exit', () => record({type:'exited', pid:process.pid}));
 const session = process.argv[process.argv.indexOf('--session-id') + 1];
@@ -182,6 +196,7 @@ for await (const line of createInterface({input:process.stdin})) {
     } : {}}});
   } else if (message.type === 'user') {
     record({type:'prompt', content:message.message.content});
+    if (${holdBuilds} && JSON.stringify(message.message.content).includes('Approved plan')) continue;
     send({type:'rate_limit_event', rate_limit_info:{status:'allowed_warning', rateLimitType:'five_hour', utilization:0.9, resetsAt:2000000000}, uuid:crypto.randomUUID(), session_id:session});
     send({...${JSON.stringify(textDelta("Reply from the fake Claude executable"))}, session_id:session});
     send({...${JSON.stringify(reply)}, session_id:session});
@@ -192,6 +207,306 @@ for await (const line of createInterface({input:process.stdin})) {
     { mode: 0o700 },
   );
   return { executable, marker };
+}
+
+for (const [end, name] of [
+  ["close", "a queued plan agent starts after the first session closes"],
+  ["exit", "a queued plan agent starts after the first process dies"],
+  ["stop", "a stopped plan agent leaves the queue without opening a process"],
+] as const) {
+  test(
+    name,
+    async () => {
+      const at = temporary();
+      const directory = join(at.root, "budget");
+      const previous = {
+        NEUVE_BUDGET_DIRECTORY: process.env.NEUVE_BUDGET_DIRECTORY,
+        NEUVE_AGENT_POOL: process.env.NEUVE_AGENT_POOL,
+        NEUVE_POOLS_HELD: process.env.NEUVE_POOLS_HELD,
+      };
+      process.env.NEUVE_BUDGET_DIRECTORY = directory;
+      process.env.NEUVE_AGENT_POOL = "1";
+      delete process.env.NEUVE_POOLS_HELD;
+      let host: Awaited<ReturnType<typeof hostBudget>>;
+      let channel: Channel | undefined;
+      let worker: Awaited<ReturnType<typeof workspaceChatRuntime>> | undefined;
+      let sources: ReturnType<typeof productionChatSources> | undefined;
+      try {
+        host = await hostBudget({ directory, threads: 1 });
+        if (!host) throw new Error("The scratch engine did not start");
+        const budget = localBudget(directory);
+        const fake = fakeClaude(at.root, true);
+        const builtin = DEFAULT_ACCOUNTS.find(
+          (entry) => entry.name === "claude",
+        )!;
+        saveStatus(at.home, builtin, { state: "signed-in" });
+        sources = productionChatSources({
+          home: at.home,
+          claude: { executable: fake.executable, oauthToken: "test-token" },
+          environment: { HOME: at.home, PATH: process.env.PATH },
+        });
+        const native = createModels();
+        const planner = fauxProvider({
+          provider: "faux",
+          models: [{ id: "planner" }],
+          tokensPerSecond: 100_000,
+        });
+        native.setProvider(planner.provider);
+        const runtime = await workspaceChatRuntime(
+          native,
+          at.root,
+          sources,
+          "pool-test",
+        );
+        worker = runtime;
+        const model = { provider: "claude", modelId: "default" };
+        const logs: { event: string; chat: unknown }[] = [];
+        const opened = await Channel.open({
+          id: "pool-test",
+          name: "pool-test",
+          owner: "person",
+          project: at.root,
+          storage: new MemoryStorage(),
+          models: runtime.models,
+          env: (cwd) => new NodeExecutionEnv({ cwd }),
+          directory: {
+            self: { id: "pool-test", name: "pool-test" },
+            list: async () => [],
+            deliver: async () => {},
+          },
+          log: (_level, event, fields) =>
+            logs.push({ event, chat: fields?.chat }),
+          planFiles: {
+            stage: async () => {},
+            read: async (_file, _hash, bytes) => bytes,
+          },
+          build: {
+            share: (_key, run) => run(),
+            async worktree(lane) {
+              const branch =
+                typeof lane === "string" ? lane : `chat-${lane.chat}`;
+              const path = join(at.root, branch);
+              mkdirSync(path, { recursive: true });
+              return { path, branch, base: "main" };
+            },
+            git: async () => {
+              throw new Error("Unexpected Git command");
+            },
+          },
+          extension: {
+            extensions: runtime.extensions,
+            attach: runtime.attach,
+            nonTurnModels: () => native,
+          },
+        });
+        channel = opened;
+        const events: Event[] = [];
+        await opened.handle({ op: "watch", builds: true }, (event) =>
+          events.push(event),
+        );
+        const request = (input: Request) => opened.handle(input, () => {});
+        const posted = z.object({ submission: z.number() });
+        const currentBuild = (plan: Plan) =>
+          events
+            .findLast((event) => event.kind === "builds")
+            ?.builds.find((build) => build.plan.id === plan.id);
+        async function startPlan(
+          title: string,
+        ): Promise<{ plan: Plan; build: Build }> {
+          const { chat } = z
+            .object({ chat: z.number() })
+            .parse(await request({ op: "chat", author: "person" }));
+          await opened.handle({ op: "watch", chat, plans: true }, (event) =>
+            events.push(event),
+          );
+          const call = crypto.randomUUID();
+          planner.appendResponses([
+            fauxAssistantMessage(
+              fauxToolCall(
+                "plan_write",
+                { text: `# ${title}\n\nImplement the plan.` },
+                { id: call },
+              ),
+              { stopReason: "toolUse" },
+            ),
+          ]);
+          const { submission } = posted.parse(
+            await request({
+              op: "ask",
+              chat,
+              author: "person",
+              mode: "plan",
+              model: { provider: "faux", modelId: "planner" },
+              text: "Draft the plan.",
+            }),
+          );
+          expect(await request({ op: "wait", submission })).toBe("done");
+          const plan = await waitForChannel(
+            () =>
+              events
+                .findLast(
+                  (event) => event.kind === "plans" && event.chat === chat,
+                )
+                ?.plans.find((plan) => plan.call === call),
+            4_000,
+            "a draft plan",
+          );
+          await request({ op: "select", chat, author: "person", model });
+          await request({
+            op: "plan-approve",
+            chat,
+            author: "person",
+            plan: plan.id,
+            hash: plan.hash,
+          });
+          const build = await waitForChannel(
+            () => {
+              const build = currentBuild(plan);
+              return build?.state.kind === "started" && build;
+            },
+            4_000,
+            "a started build",
+          );
+          return { plan, build };
+        }
+        const launches = () =>
+          existsSync(fake.marker)
+            ? markerEvents(fake.marker).filter(
+                (event) => event.type === "started",
+              )
+            : [];
+        const first = await startPlan("First plan");
+        const child = await waitForChannel(
+          () => launches()[0],
+          4_000,
+          "the first Claude process",
+        );
+        expect(child.poolsHeld).toBe("agent");
+        await waitForChannel(
+          () =>
+            markerEvents(fake.marker).some((event) => event.type === "prompt"),
+          4_000,
+          "the first Claude process to receive its brief",
+        );
+
+        const second = await startPlan("Second plan");
+        const secondChat = second.build.agents[0]!.chat;
+        await waitForChannel(
+          () => currentBuild(second.plan)?.agents[0]?.state === "queued",
+          4_000,
+          "the second agent in the channel queue",
+        );
+        expect(await budget.observe()).toMatchObject({
+          agentHeld: 1,
+          agentWaiting: 1,
+        });
+        expect((await budget.capacity()).agentCap).toBe(1);
+        expect(launches()).toHaveLength(1);
+
+        if (end === "stop") {
+          await request({
+            op: "build-stop",
+            author: "person",
+            build: second.build.id,
+          });
+          await waitForChannel(
+            async () => (await budget.observe()).agentWaiting === 0,
+            4_000,
+            "the engine to withdraw the stopped agent",
+          );
+          expect(currentBuild(second.plan)?.agents[0]?.state).toBe("stopped");
+          expect((await budget.observe()).agentHeld).toBe(1);
+          expect(launches()).toHaveLength(1);
+          return;
+        }
+
+        if (end === "close") {
+          const { submission } = posted.parse(
+            await request({
+              op: "ask",
+              author: "person",
+              model,
+              text: "An ordinary chat",
+            }),
+          );
+          const ordinary = await waitForChannel(
+            () => launches()[1],
+            4_000,
+            "the ordinary Claude chat",
+          );
+          expect(await request({ op: "wait", submission })).toBe("done");
+          expect(ordinary.poolsHeld).toBeUndefined();
+          expect(await budget.observe()).toMatchObject({
+            agentHeld: 1,
+            agentWaiting: 1,
+          });
+          expect(currentBuild(second.plan)?.agents[0]?.state).toBe("queued");
+          await request({
+            op: "build-stop",
+            author: "person",
+            build: first.build.id,
+          });
+        } else {
+          process.kill(child.pid, "SIGKILL");
+        }
+
+        await waitForChannel(
+          () => currentBuild(second.plan)?.agents[0]?.state === "running",
+          4_000,
+          "the admitted agent in the channel",
+        );
+        const admitted = await waitForChannel(
+          () => launches().at(end === "close" ? 2 : 1),
+          4_000,
+          "the admitted Claude process",
+        );
+        expect(admitted.poolsHeld).toBe("agent");
+        expect(() => process.kill(child.pid, 0)).toThrow();
+        if (end === "close") {
+          expect(
+            markerEvents(fake.marker)
+              .filter(
+                (event) =>
+                  (event.type === "exited" && event.pid === child.pid) ||
+                  (event.type === "started" && event.pid === admitted.pid),
+              )
+              .map((event) => event.type),
+          ).toEqual(["exited", "started"]);
+        }
+        expect(await budget.observe()).toMatchObject({
+          agentHeld: 1,
+          agentWaiting: 0,
+        });
+        expect(
+          logs
+            .filter(
+              ({ chat, event }) =>
+                chat === secondChat &&
+                (event === "build.agent.queued" ||
+                  event === "build.agent.admitted"),
+            )
+            .map(({ event }) => event),
+        ).toEqual(["build.agent.queued", "build.agent.admitted"]);
+      } finally {
+        try {
+          await channel?.close();
+        } finally {
+          try {
+            await worker?.close();
+            await sources?.close();
+          } finally {
+            await host?.close();
+            for (const [key, value] of Object.entries(previous)) {
+              if (value === undefined) delete process.env[key];
+              else process.env[key] = value;
+            }
+            at.close();
+          }
+        }
+      }
+    },
+    20_000,
+  );
 }
 
 // Reason: a chat's first limit event must reach the saved account snapshot through production wiring.

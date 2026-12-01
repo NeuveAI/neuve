@@ -287,10 +287,9 @@ export type AgentRole = "implementer" | "reviewer";
 export type AgentName = { role: AgentRole; part?: string };
 
 /**
- * Where an agent's chat stands, in the details sidebar's words for a subagent, plus `waiting` while
- * its question waits on a person's answer. The host keeps it current.
+ * An agent is `queued` while it waits for an engine grant and `waiting` while it needs a person's answer.
  */
-export type AgentState = "running" | "waiting" | "done" | "failed" | "stopped";
+export type AgentState = "running" | "queued" | "waiting" | "done" | "failed" | "stopped";
 
 export type AgentFailure = AgentName & {
 	turn: string;

@@ -15,6 +15,10 @@ export type ApprovalAdmission = {
 	requestAttendance?(owns: (provider: string) => boolean): void;
 	/** The runtime calls record only after delivering the answer. */
 	onApprovalAnswer?(send: SendApprovalAnswer): void;
+	agentAdmission?(chat: ConversationId): {
+		queued(): Promise<void>;
+		admitted(): Promise<void>;
+	} | undefined;
 };
 
 type ApprovalAnswer = Extract<Request, { op: "approval-answer" }>;
