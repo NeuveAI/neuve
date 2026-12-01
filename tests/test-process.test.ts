@@ -471,6 +471,46 @@ test("the suite watchdog names and kills a test process stuck outside its test b
   }
 });
 
+test("the suite watchdog reports exit 124 when the process group rejects a signal with EPERM", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "test-process-"));
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `const kill = process.kill;
+        process.kill = (pid, signal) => {
+          if (pid >= 0) return kill(pid, signal);
+          // Let the leader exit at the first stop attempt even though the group signal fails.
+          if (signal === "SIGTERM") kill(-pid, signal);
+          throw Object.assign(new Error("kill() failed: EPERM"), { code: "EPERM" });
+        };
+        const { runTestProcess } = await import(${JSON.stringify(join(import.meta.dir, "../scripts/test-process.ts"))});
+        process.exitCode = await runTestProcess(
+          [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+          { directory: ${JSON.stringify(directory)}, timeoutMs: 150, stopGraceMs: 100 },
+        );`,
+      ],
+      { stdout: "ignore", stderr: "pipe" },
+    );
+    const [code, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stderr).text(),
+    ]);
+    expect({ code, stderr }).toMatchObject({
+      code: 124,
+      stderr: expect.stringContaining("[test-budget] Suite timed out after"),
+    });
+    expect(stderr).toMatch(
+      /^\[test-budget\] Could not send SIGTERM to process group \d+: EPERM\.$/m,
+    );
+    expect(stderr).not.toMatch(/^\s+at /m);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("the launcher kills descendants retaining output after the test process exits", async () => {
   const directory = mkdtempSync(join(tmpdir(), "test-process-"));
   const pidFile = join(directory, "descendant.pid");

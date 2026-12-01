@@ -101,12 +101,16 @@ export async function runTestProcess(
     try {
       process.kill(-child.pid, signal);
     } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ESRCH"
-      ))
-        throw error;
+      if (error instanceof Error && "code" in error) {
+        if (error.code === "ESRCH") return;
+        if (error.code === "EPERM") {
+          console.error(
+            `[test-budget] Could not send ${signal} to process group ${child.pid}: EPERM.`,
+          );
+          return;
+        }
+      }
+      throw error;
     }
   };
   let escalation: ReturnType<typeof setTimeout> | undefined;
