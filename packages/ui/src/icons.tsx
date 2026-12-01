@@ -46,6 +46,7 @@ import {
 	Globe,
 	Hand,
 	Hash,
+	Hourglass,
 	House,
 	Image,
 	Info,
@@ -171,6 +172,7 @@ export const IconGlobe = outline(Globe);
 export const IconHand = outline(Hand);
 export const IconHash = outline(Hash);
 export const IconHome = outline(House);
+export const IconHourglass = outline(Hourglass);
 export const IconImage = outline(Image);
 export const IconInfo = outline(Info);
 export const IconIssue = outline(CircleDot);

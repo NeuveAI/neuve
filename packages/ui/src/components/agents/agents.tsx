@@ -7,7 +7,9 @@ import {
 	IconCode,
 	IconEye,
 	IconHand,
+	IconHourglass,
 	IconLoader,
+	IconMerge,
 } from "../../icons";
 import { cn } from "../../lib/utils";
 import type { AgentLineView, AgentRole } from "../../types";
@@ -16,13 +18,16 @@ type Icon = ComponentType<{ className?: string }>;
 
 /**
  * A build's agent's state, with `waiting` for an open question. Its run ends `done` after every
- * exchange, which says nothing of the work, so it is muted.
+ * exchange, which says nothing of the work, so it is muted; `landed` is its work merged into the
+ * plan's branch, drawn as a merge is.
  */
 export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> = {
+	held: [IconHourglass, "text-muted-foreground"],
 	queued: [IconCircleDashed, "text-muted-foreground"],
 	running: [IconLoader, "animate-spin text-muted-foreground motion-reduce:animate-none"],
 	waiting: [IconHand, "text-warning"],
 	done: [IconCircleCheck, "text-muted-foreground"],
+	landed: [IconMerge, "text-merged"],
 	failed: [IconCircleX, "text-destructive"],
 	stopped: [IconCircleDashed, "text-muted-foreground"],
 };
@@ -87,7 +92,7 @@ export function AgentLine({ agent, plain }: { agent: AgentLineView; plain?: bool
 				: <img className="size-5 shrink-0 rounded-full object-cover" src={agent.avatar} alt="" />}
 			<AgentLabel agent={agent} />
 			<span className="ml-auto flex shrink-0 items-center gap-1.5">
-				{model?.(agent.chat, plain)}
+				{agent.chat !== undefined && model?.(agent.chat, plain)}
 				<AgentStateIcon state={agent.state} />
 			</span>
 		</>

@@ -333,16 +333,16 @@ export type AgentRole = "implementer" | "reviewer";
 
 /**
  * One agent as a line shows it: its role, or the main agent's avatar, the name it goes by, its
- * caption, and its state.
+ * caption, and its state. A `held` start has no chat yet.
  */
 export type AgentLineView = {
-	chat: number;
+	chat?: number;
 	role?: AgentRole;
 	avatar?: string;
 	/** Its role, and its part where it has one. */
 	name: string;
 	caption?: string;
-	state: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
+	state: "held" | "queued" | "running" | "waiting" | "done" | "landed" | "failed" | "stopped";
 };
 
 /** What a build's card shows; the app words its title and second line. */

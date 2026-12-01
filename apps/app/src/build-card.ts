@@ -1,4 +1,5 @@
 import {
+	buildPathScopes,
 	failureCaption,
 	type AgentName,
 	type Build,
@@ -23,18 +24,17 @@ const ROLES = { implementer: "Implementer", reviewer: "Reviewer" } as const;
  * the same role among `others`.
  */
 export function agentName({ role, part }: AgentName, others: readonly AgentName[] = []): string {
-	if (!part) return ROLES[role];
+	return part ? `${ROLES[role]} · ${shortPart({ role, part }, others)}` : ROLES[role];
+}
+
+function shortPart({ role, part }: Required<AgentName>, others: readonly AgentName[]): string {
 	const parts = others.flatMap((other) => other.role === role && other.part && other.part !== part ? [other.part] : []);
 	const segments = part.split("/").filter(Boolean);
-	let short = part;
 	for (let n = 1; n < segments.length; n++) {
 		const tail = segments.slice(-n).join("/");
-		if (!parts.some((other) => other === tail || other.endsWith(`/${tail}`))) {
-			short = tail;
-			break;
-		}
+		if (!parts.some((other) => other === tail || other.endsWith(`/${tail}`))) return tail;
 	}
-	return `${ROLES[role]} · ${short}`;
+	return part;
 }
 
 /** An agent's name as a mention token: its role, and its part where it has one. */
@@ -133,7 +133,8 @@ function reviewView(review: BuildReview, pull: GithubPull | null | undefined): B
 }
 
 /**
- * A build's card: the plan's pull request and newest Neuve review, its agents, and a head only
+ * A build's card: the plan's pull request and newest Neuve review, its path scopes as
+ * `buildPathScopes` lists them, each held one with what it needs, and a head only
  * where the person must act or is blocked, or once the plan is merged. A build still starting, or
  * a plan delivered to agents already building, has no card: the plan's card turning Approved
  * answers the press, and the card comes with the first agent.
@@ -145,12 +146,23 @@ function buildView(
 ): BuildCardView | undefined {
 	const { state, agents, merged } = build;
 	const review = build.review && reviewView(build.review, pull);
+	const scopes = buildPathScopes(build);
+	const rows = scopes.map((scope): AgentLineView =>
+		scope.state === "held"
+			? {
+				role: scope.role,
+				name: agentName(scope, scopes),
+				caption: `Needs ${scope.needs.map((part) => shortPart({ role: scope.role, part }, scopes)).join(", ")}`,
+				state: scope.state,
+			}
+			: { ...lineView(agents.find((agent) => agent.chat === scope.chat)!, scopes), state: scope.state }
+	);
 	const card =(title?: string, meta?: string, tone?: "error"): BuildCardView => ({
 		build: build.id,
 		...(title === undefined ? {} : { title }),
 		...(meta === undefined ? {} : { meta }),
 		...(tone ? { tone } : {}),
-		agents: agents.map((agent) => lineView(agent, agents)),
+		agents: rows,
 		stoppable: !merged && state.kind !== "stopped" && agents.some(alive),
 		...(pull
 			? {

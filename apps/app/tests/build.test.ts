@@ -5,7 +5,8 @@ import type { Event } from "@ace/ui";
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, readOnly, workEvents } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, readOnly, workEvents } = await import("../src/build-card");
+const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
 const { withCards } = await import("../src/review-card");
 const { planCards } = await import("../src/plan-card");
@@ -199,4 +200,41 @@ test("the card's review goes stale past its head and keeps only review routes as
 	expect(planned({ review }, pull({ sha: "9".repeat(40) })).review?.stale).toBe(true);
 	expect(planned({ review: { ...review, desk: "https://elsewhere.example/desk" } }, pull()).review?.desk).toBeNull();
 	expect(planned({ review: { ...review, phase: "stopped" } }, pull()).review).toBeUndefined();
+});
+
+const scoped = (patch: Partial<Build> = {}) =>
+	build({
+		agents: [agent(2, { part: "apps/api", caption: "Editing retry.ts" }), agent(3, { role: "reviewer" })],
+		held: [{ part: "apps/web", needs: ["apps/api"] }],
+		...patch,
+	});
+const card = (value: Build) => buildCards([value], 1, (name) => name).get("c1")!;
+
+// Why: a held start has no chat yet, and without its row a person cannot see that the plan still
+// has work to start, nor why it has not; the agents keep their own rows and captions ahead of it.
+test("a held start is a row after the agents that names what it needs", () => {
+	expect(card(scoped()).agents.map(({ chat, name, caption, state }) => ({ chat, name, caption, state }))).toEqual([
+		{ chat: 2, name: "Implementer · api", caption: "Editing retry.ts", state: "running" },
+		{ chat: 3, name: "Reviewer", caption: undefined, state: "running" },
+		{ chat: undefined, name: "Implementer · web", caption: "Needs api", state: "held" },
+	]);
+});
+
+// Why: an agent is done when its branch is on the plan's branch, not when its turn ends.
+test("an agent whose work landed reads landed, whatever its turn says", () => {
+	const landed = { head: SHA, at: 0 };
+	for (const state of ["running", "done"] as const) {
+		expect(card(scoped({ agents: [agent(2, { part: "apps/api", state, landed })] })).agents[0]!.state).toBe("landed");
+	}
+});
+
+// Why: a held start has no chat to write to or open, so it must not be offered as a mention.
+test("a held start is not mentionable", () => {
+	expect(mentionable([scoped()]).map((mention) => mention.id)).toEqual(["2", "3"]);
+});
+
+// Why: the timeline reserves the card's height before drawing it, so a row it left out would overlap.
+test("the card's height counts a held start's row as an agent's", () => {
+	const third = scoped({ agents: [...scoped().agents, agent(4, { part: "apps/web" })], held: [] });
+	expect(buildCardHeight(card(scoped()), 440)).toBe(buildCardHeight(card(third), 440));
 });
