@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   inspectGraph,
   runGraphInspection,
@@ -1056,7 +1056,10 @@ describe("inspectGraph", () => {
     },
   );
 
-  test("a worktree-removal failure suppresses completion while recovery removes the view", async () => {
+  test.each([
+    { recovery: "succeeds", pruneExitCode: 0 },
+    { recovery: "fails", pruneExitCode: 91 },
+  ])("worktree removal (recovery $recovery)", async ({ pruneExitCode }) => {
     const repository = await fixtureRepository();
     const temporaryParent = await mkdtemp(
       join(tmpdir(), "neuve-cleanup-failure-"),
@@ -1066,13 +1069,25 @@ describe("inspectGraph", () => {
     roots.push(wrapperRoot);
     const gitPath = join(wrapperRoot, "git");
     const realGit = run(["which", "git"], repository.root);
+    const registration = join(
+      repository.root,
+      ".git",
+      "worktrees",
+      basename(repository.root),
+    );
+    const removalStderr = `fatal: Invalid path '${registration}': No such file or directory`;
     await Bun.write(
       gitPath,
       `#!${process.execPath}
 const args = process.argv.slice(2);
-if (args.includes("worktree") && args.includes("remove")) {
-  console.error("forced worktree removal failure");
-  process.exit(91);
+const [command, action] = args.slice(args.indexOf("-C") + 2);
+if (command === "worktree" && action === "remove") {
+  console.error(${JSON.stringify(removalStderr)});
+  process.exit(128);
+}
+if (command === "worktree" && action === "prune" && ${pruneExitCode} !== 0) {
+  console.error("forced worktree prune failure");
+  process.exit(${pruneExitCode});
 }
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
 process.stdout.write(child.stdout);
@@ -1088,7 +1103,7 @@ process.exit(child.exitCode ?? 1);
       `import { readdir, stat } from "node:fs/promises";
 import { runGraphInspection } from ${JSON.stringify(resolve(import.meta.dir, "../src/index.ts"))};
 const receipts = [];
-const events = [];
+const operationError = new Error("output closed");
 let view = "";
 let failure;
 try {
@@ -1097,25 +1112,21 @@ try {
     onTemporaryView: ({ path }) => { view = path; },
     onCommand: (receipt) => receipts.push(receipt),
     emit: async (event) => {
-      events.push(event.kind);
+      if (event.kind === "retrieval") throw operationError;
     },
   });
 } catch (error) {
   failure = error;
 }
 const messages = (value) => value instanceof AggregateError ? value.errors.flatMap(messages) : [value instanceof Error ? value.message : String(value)];
-const viewExists = await stat(view).then(() => true, () => false);
-const worktrees = Bun.spawnSync([${JSON.stringify(realGit)}, "-C", ${JSON.stringify(repository.root)}, "worktree", "list", "--porcelain"]).stdout.toString();
-const failureMessages = messages(failure);
 console.log(JSON.stringify({
-  removalFailureRetained: failureMessages.some((message) => message.includes("Git isolated view removal exited")),
+  returnedOperationError: failure === operationError,
+  failureMessages: messages(failure),
   removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode,
-  recoveryPruned: receipts.some(({ stage }) => stage === "worktree_prune"),
-  events,
+  pruneExitCode: receipts.find(({ stage }) => stage === "worktree_prune")?.exitCode,
   viewCaptured: view !== "",
-  viewExists,
+  viewExists: await stat(view).then(() => true, () => false),
   temporaryChildren: await readdir(${JSON.stringify(temporaryParent)}),
-  registrationRemains: worktrees.includes(view),
 }));
 `,
     );
@@ -1134,15 +1145,28 @@ console.log(JSON.stringify({
       child.exited,
     ]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    if (pruneExitCode === 0) {
+      expect(
+        run([realGit, "worktree", "list", "--porcelain"], repository.root)
+          .split("\n")
+          .filter((line) => line.startsWith("worktree ")),
+      ).toEqual([`worktree ${repository.root}`]);
+    }
     expect(JSON.parse(stdout)).toEqual({
-      removalFailureRetained: true,
-      removeExitCode: 91,
-      recoveryPruned: true,
-      events: ["retrieval", "relationship"],
+      returnedOperationError: pruneExitCode === 0,
+      failureMessages:
+        pruneExitCode === 0
+          ? ["output closed"]
+          : [
+              "output closed",
+              `Git isolated view removal exited with 128. ${removalStderr}`,
+              "Git worktree cleanup recovery exited with 91. forced worktree prune failure",
+            ],
+      removeExitCode: 128,
+      pruneExitCode,
       viewCaptured: true,
       viewExists: false,
       temporaryChildren: [],
-      registrationRemains: false,
     });
   });
 

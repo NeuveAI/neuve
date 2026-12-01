@@ -3162,6 +3162,7 @@ const cleanupView = async (
     if (removalFailureIsError) failures.push(error);
   }
   if (recoveryRequired) {
+    const failuresBeforeRecovery = failures.length;
     try {
       await rm(view, { recursive: true, force: true });
     } catch (error) {
@@ -3181,6 +3182,7 @@ const cleanupView = async (
     } catch (error) {
       failures.push(error);
     }
+    if (failures.length === failuresBeforeRecovery) failures.length = 0;
   }
   try {
     await rm(temporaryRoot, { recursive: true, force: true });
