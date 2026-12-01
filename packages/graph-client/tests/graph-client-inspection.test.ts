@@ -1057,9 +1057,19 @@ describe("inspectGraph", () => {
   );
 
   test.each([
-    { recovery: "succeeds", pruneExitCode: 0 },
-    { recovery: "fails", pruneExitCode: 91 },
-  ])("worktree removal (recovery $recovery)", async ({ pruneExitCode }) => {
+    { scenario: "recovery succeeds", prune: "run", failOperation: true },
+    {
+      scenario: "prune leaves the registration",
+      prune: "skip",
+      failOperation: true,
+    },
+    { scenario: "recovery fails", prune: "fail", failOperation: true },
+    {
+      scenario: "inspection completes after recovery",
+      prune: "run",
+      failOperation: false,
+    },
+  ])("worktree removal ($scenario)", async ({ prune, failOperation }) => {
     const repository = await fixtureRepository();
     const temporaryParent = await mkdtemp(
       join(tmpdir(), "neuve-cleanup-failure-"),
@@ -1085,9 +1095,13 @@ if (command === "worktree" && action === "remove") {
   console.error(${JSON.stringify(removalStderr)});
   process.exit(128);
 }
-if (command === "worktree" && action === "prune" && ${pruneExitCode} !== 0) {
-  console.error("forced worktree prune failure");
-  process.exit(${pruneExitCode});
+if (command === "worktree" && action === "prune") {
+  const prune = ${JSON.stringify(prune)};
+  if (prune === "skip") process.exit(0);
+  if (prune === "fail") {
+    console.error("forced worktree prune failure");
+    process.exit(91);
+  }
 }
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdin: "inherit", stdout: "pipe", stderr: "pipe" });
 process.stdout.write(child.stdout);
@@ -1103,6 +1117,7 @@ process.exit(child.exitCode ?? 1);
       `import { readdir, stat } from "node:fs/promises";
 import { runGraphInspection } from ${JSON.stringify(resolve(import.meta.dir, "../src/index.ts"))};
 const receipts = [];
+const events = [];
 const operationError = new Error("output closed");
 let view = "";
 let failure;
@@ -1112,7 +1127,8 @@ try {
     onTemporaryView: ({ path }) => { view = path; },
     onCommand: (receipt) => receipts.push(receipt),
     emit: async (event) => {
-      if (event.kind === "retrieval") throw operationError;
+      events.push(event.kind);
+      if (${failOperation} && event.kind === "retrieval") throw operationError;
     },
   });
 } catch (error) {
@@ -1121,9 +1137,10 @@ try {
 const messages = (value) => value instanceof AggregateError ? value.errors.flatMap(messages) : [value instanceof Error ? value.message : String(value)];
 console.log(JSON.stringify({
   returnedOperationError: failure === operationError,
-  failureMessages: messages(failure),
+  failureMessages: failure === undefined ? [] : messages(failure),
   removeExitCode: receipts.find(({ stage }) => stage === "worktree_remove")?.exitCode,
   pruneExitCode: receipts.find(({ stage }) => stage === "worktree_prune")?.exitCode,
+  events,
   viewCaptured: view !== "",
   viewExists: await stat(view).then(() => true, () => false),
   temporaryChildren: await readdir(${JSON.stringify(temporaryParent)}),
@@ -1145,25 +1162,24 @@ console.log(JSON.stringify({
       child.exited,
     ]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
-    if (pruneExitCode === 0) {
-      expect(
-        run([realGit, "worktree", "list", "--porcelain"], repository.root)
-          .split("\n")
-          .filter((line) => line.startsWith("worktree ")),
-      ).toEqual([`worktree ${repository.root}`]);
-    }
+    expect(await pathExists(registration)).toBe(prune !== "run");
+    const failureMessages = failOperation ? ["output closed"] : [];
+    if (prune !== "run")
+      failureMessages.push(
+        `Git isolated view removal exited with 128. ${removalStderr}`,
+      );
+    if (prune === "fail")
+      failureMessages.push(
+        "Git worktree cleanup recovery exited with 91. forced worktree prune failure",
+      );
     expect(JSON.parse(stdout)).toEqual({
-      returnedOperationError: pruneExitCode === 0,
-      failureMessages:
-        pruneExitCode === 0
-          ? ["output closed"]
-          : [
-              "output closed",
-              `Git isolated view removal exited with 128. ${removalStderr}`,
-              "Git worktree cleanup recovery exited with 91. forced worktree prune failure",
-            ],
+      returnedOperationError: failOperation && prune === "run",
+      failureMessages,
       removeExitCode: 128,
-      pruneExitCode,
+      pruneExitCode: prune === "fail" ? 91 : 0,
+      events: failOperation
+        ? ["retrieval"]
+        : ["retrieval", "relationship", "complete"],
       viewCaptured: true,
       viewExists: false,
       temporaryChildren: [],
