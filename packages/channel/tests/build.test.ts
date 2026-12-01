@@ -576,24 +576,19 @@ test("starting a reviewer after a push opens the draft before either agent's run
 	}
 });
 
-test("a plan's pull request follows its pushed and reviewed head through merge", async () => {
+async function setupPulls(options?: Parameters<typeof setup>[0]) {
 	const repo = "owner/project";
 	type Pull = {
 		number: number; branch: string; base: string; title: string; body?: string;
 		isDraft: boolean; headRefOid: string; state: "OPEN" | "MERGED";
 	};
 	const pulls = new Map<string, Pull>();
-	const log: string[] = [];
 	const created: string[] = [];
 	const mergeHeads: string[] = [];
 	let views = 0;
-	let project: string;
-	let origin: string;
-	let plans: Parameters<NonNullable<Fixture["options"]["onPlans"]>>[0];
 	const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
 	const run = await setup({
-		onPlans: value => { plans = value; },
-		onStep: event => log.push(event),
+		...options,
 		pulls: {
 			repo,
 			async git(args) {
@@ -645,9 +640,21 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 			},
 		},
 	});
+	const { project, root } = run.fixture;
+	const origin = join(root, "scratch origin");
+	return { run, origin, pulls, created, mergeHeads, get views() { return views; } };
+}
+
+test("a plan's pull request follows its pushed and reviewed head through merge", async () => {
+	const log: string[] = [];
+	let plans: Parameters<NonNullable<Fixture["options"]["onPlans"]>>[0];
+	const github = await setupPulls({
+		onPlans: value => { plans = value; },
+		onStep: event => log.push(event),
+	});
+	const { run, origin, pulls, created, mergeHeads } = github;
 	const { fixture, watch, worktrees, runs } = run;
-	project = fixture.project;
-	origin = join(fixture.root, "scratch origin");
+	const { project } = fixture;
 	git(fixture.root, "clone", "--bare", "-q", project, origin);
 	git(origin, "branch", "-m", "main", "trunk");
 	git(project, "remote", "add", "origin", origin);
@@ -718,11 +725,11 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 	await until(() => !pull.isDraft);
 	expect(plans).toMatchObject({ branches: [branch], humanRequired: 2 });
 	await until(() => fixture.channel.isIdle());
-	const readyViews = views;
+	const readyViews = github.views;
 	await saveReview(reviewer.chat, "reviewer-review-2", firstHead, "queued");
 	await saveReview(reviewer.chat, "reviewer-review-1", firstHead);
 	await until(() => fixture.channel.isIdle());
-	expect(views).toBe(readyViews);
+	expect(github.views).toBe(readyViews);
 
 	const head = push("Cover one more retry");
 	const request = { op: "build-merge", author: OWNER, build: build.id, number: 11, head } satisfies Request;
@@ -1323,6 +1330,24 @@ test("agent_land fast-forwards the plan worktree, pushes the branch, and records
 	expect(landings).toMatchObject([{ build, part: "README.md", head, branch: plan.branch }]);
 });
 
+// The first push of the plan's branch can come from a path-scope landing.
+test("the path scope's turn opens a draft pull request at the landed head", async () => {
+	const { run, pulls } = await setupPulls();
+	const { plan, lane, origin, scoped, land } = await startPathScope(run);
+	git(origin, "update-ref", "-d", `refs/heads/${plan.branch}`);
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	const priorRuns = run.runs.length;
+	let openedDuringTurn: boolean | undefined;
+	const result = await land("land-for-pull", { reply: () => {
+		openedDuringTurn = pulls.has(plan.branch);
+		return fauxAssistantMessage("Landing checked.");
+	} });
+	expect(result).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(openedDuringTurn).toBe(false);
+	await until(() => run.runs.slice(priorRuns).some(event => event.chat === scoped && event.outcome === "done"));
+	expect(pulls.get(plan.branch)).toMatchObject({ branch: plan.branch, isDraft: true, headRefOid: head, state: "OPEN" });
+});
+
 // A retry can hit the same remote refusal after the host records the landing.
 test("agent_land keeps a landing when origin refuses the push and tells the planning chat once", async () => {
 	const run = await setup();
@@ -1336,10 +1361,12 @@ test("agent_land keeps a landing when origin refuses the push and tells the plan
 	expect(result.error).toBe(false);
 	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}. The push failed.\n`);
 	expect(result.text).toContain("(fetch first)");
+	expect(result.text).not.toContain("git pull");
 	expect(result.text).toEndWith("The planning chat was told.");
 	const notice = `Git could not push branch ${plan.branch} after landing ${head}.\n`;
 	const delivered = await watch.until("message", message => message.text.startsWith(notice));
 	expect(delivered.text).toContain("(fetch first)");
+	expect(delivered.text).not.toContain("git pull");
 	expect(await land("push-refused-again")).toMatchObject({ error: false, text: result.text });
 	const log = watch.of("builds").at(-1)!;
 	expect(log.builds[0]?.agents[1]).toMatchObject({ landed: { head }, state: "done" });
@@ -1381,11 +1408,14 @@ test("a path scope stops and tells the planning chat once when it commits again 
 // A divergent lane stays stopped after its turn and can land after a rebase in that lane.
 test("agent_land refuses a divergent lane until its implementer rebases", async () => {
 	const run = await setup();
-	const { plan, lane, land } = await startPathScope(run);
+	const { plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const remoteHead = git(origin, "rev-parse", ref).trim();
 	const head = await commitFile(lane.path, "README.md", "Child change\n");
 	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
 	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
 	const stopped = await run.watch.until("builds", event => event.messages.length === 2);
 	expect(stopped.builds[0]?.agents[1]?.state).toBe("stopped");

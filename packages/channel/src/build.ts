@@ -1095,7 +1095,7 @@ export class Builds {
 		const fields = { build, branch, head };
 		if (recorded) this.log("info", "build.agent.landed", { ...fields, part: member.part });
 		const landed = `Landed ${head} on ${branch}.`;
-		const push = await git(path, ["push", "origin", `${planRef}:${planRef}`], ["protocol.ext.allow=never"]);
+		const push = await git(path, ["push", "origin", `${planRef}:${planRef}`], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"]);
 		if (push.status === 0) {
 			this.log("info", "build.plan.pushed", fields);
 			return answer(landed);
