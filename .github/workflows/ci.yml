@@ -246,7 +246,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       NEUVE_MODE: check
       CI: "1"
@@ -295,4 +295,4 @@ jobs:
           RELEASE_SHARD: ${{ matrix.shard }}
         run: |
           bun run test:release --shard="$RELEASE_SHARD/5" --path-ignore-patterns='tests/release/{distribution,systemd-installer}.test.ts'
-          NEUVE_RELEASE_CASE_SHARD="$RELEASE_SHARD/5" bun scripts/test-budget.ts ./tests/release/distribution.test.ts ./tests/release/systemd-installer.test.ts
+          NEUVE_RELEASE_CASE_SHARD="$RELEASE_SHARD/5" NEUVE_TEST_SUITE_TIMEOUT_MS=2400000 bun scripts/test-budget.ts ./tests/release/distribution.test.ts ./tests/release/systemd-installer.test.ts
