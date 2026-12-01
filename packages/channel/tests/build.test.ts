@@ -1319,6 +1319,33 @@ test("agent_land fast-forwards the plan worktree and records the landing once", 
 	expect(landings).toMatchObject([{ build, part: "README.md", head, branch: plan.branch }]);
 });
 
+// The lane can gain unlanded commits after a successful landing in the same turn.
+test("a path scope stops and tells the planning chat once when it commits again after landing", async () => {
+	const run = await setup();
+	const { watch } = run;
+	const { scoped, plan, lane, land } = await startPathScope(run);
+	const notice = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
+	await watch.until("message", message => message.text === notice);
+	const messagesBeforeLanding = watch.of("message").length;
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	const result = await land("land-before-more-work", {
+		unlanded: true,
+		reply: async () => {
+			await commitFile(lane.path, "README.md", "Added a retry example\n");
+			return fauxAssistantMessage("Committed another README update.");
+		},
+	});
+	expect(result).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	const ended = await watch.until("builds", ({ builds }) => {
+		const agent = builds[0]?.agents[1];
+		return agent?.landed?.head === head && (agent.state === "done" || agent.state === "stopped");
+	});
+	expect(ended.builds[0]?.agents[1]?.state).toBe("stopped");
+	await watch.until("reply", reply => reply.text === "Planning heard the notice.");
+	expect(watch.of("message").slice(messagesBeforeLanding).filter(message => message.author === `agent@${scoped}`)
+		.map(message => message.text)).toEqual([notice]);
+});
+
 // A divergent lane stays stopped after its turn and can land after a rebase in that lane.
 test("agent_land refuses a divergent lane until its implementer rebases", async () => {
 	const run = await setup();
