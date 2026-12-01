@@ -247,8 +247,6 @@
   "preserves the loaded launchd handoff during failed creation: sh": 13795,
   "preserves the loaded launchd handoff during failed repair: dash": 21906,
   "preserves the loaded launchd handoff during failed repair: sh": 26354,
-  "rechecks the launchd file at each rollback step: dash": 225601,
-  "rechecks the launchd file at each rollback step: sh": 209432,
   "reclaims only its own killed agent claim and rolls it back on failure": 82768,
   "records an existing zsh block without a record when upgrading under bash": 13558,
   "recovers a native A-to-B upgrade after KILL and an explicit forced retry": 25157,
