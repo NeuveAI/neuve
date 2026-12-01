@@ -1337,8 +1337,8 @@ test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on th
       });
       const b = yield* r.configurationThree("b", [["x", "y"], ["z"]]);
       const second = { xy: yield* part(r, b.x), z: yield* part(r, b.z) };
-      const onZ = b.z.comments.find((c) => c.kind === "comment.carried@1");
-      expect(onZ?.payload.anchor).toBeUndefined();
+      const onZ = b.z.comments.find((c) => c.kind === "comment.carried@1")!;
+      expect(onZ.payload.anchor).toBeUndefined();
       expect(yield* r.gapsOn(b.z)).toContain("carried-comment-unanchored");
       const c = yield* r.configurationThree("c", [["x"], ["y", "z"]]);
       const third = { x: yield* part(r, c.x), yz: yield* part(r, c.y) };
@@ -1347,7 +1347,7 @@ test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on th
         (comment) => comment.kind === "comment.carried@1",
       );
       expect(thirdComments.map((c) => c.payload.from.judgement)).toEqual([
-        onZ?.id,
+        onZ.id,
       ]);
       const thirdGaps = yield* r.gapsOn(c.y);
       const d = yield* r.configurationThree("d", [["x", "y", "z"]]);
