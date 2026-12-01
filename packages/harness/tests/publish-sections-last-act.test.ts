@@ -1309,10 +1309,9 @@ test("a decision on Z alone, connected through an overlap, leaves an approval of
   expect(result).toEqual(APPROVED);
 }, 60_000);
 
-// A wide unit of three changes approved; cut 1+2 (both carry);
-// a request on the pair; cut 2+1: the single, wholly in the pair, carries the request, and the
-// pair sharing one change with it is open with the gap; 1+2: the single the request does not
-// touch carries the approval, the pair is open with the gap; the wide unit: open, gap.
+// After the wide approval, X and Y+Z both carry it. A request on Y+Z then carries to Z
+// and back to the regrouped Y+Z with its comment. X carries the approval, while X+Y
+// and the final wide unit stay open with the gap because their sections have different verdicts.
 test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on the pair", async () => {
   const r = review();
   const result = await r.s.run(
@@ -1325,16 +1324,32 @@ test("three changes cut 1+2, then 2+1, then 1+2, then wide, with a request on th
       const second = { xy: yield* part(r, b.x), z: yield* part(r, b.z) };
       const c = yield* r.configurationThree("c", [["x"], ["y", "z"]]);
       const third = { x: yield* part(r, c.x), yz: yield* part(r, c.y) };
+      const thirdComments = c.y.comments
+        .filter((comment) => comment.kind === "comment.carried@1")
+        .map(({ payload }) => ({ body: payload.body, anchor: payload.anchor }));
+      const thirdGaps = yield* r.gapsOn(c.y);
       const d = yield* r.configurationThree("d", [["x", "y", "z"]]);
-      return { first, second, third, wide: yield* part(r, d.x) };
+      return {
+        first,
+        second,
+        third,
+        thirdComments,
+        thirdGaps,
+        wide: yield* part(r, d.x),
+      };
     }),
   );
-  expect(result).toEqual({
+  const { thirdComments, thirdGaps, ...cuts } = result;
+  expect(cuts).toEqual({
     first: { x: APPROVED, yz: APPROVED },
     second: { xy: WITHHELD, z: ASKED },
-    third: { x: APPROVED, yz: WITHHELD },
+    third: { x: APPROVED, yz: ASKED },
     wide: WITHHELD,
   });
+  expect(thirdComments).toEqual([
+    { body: "The export needs a guard.", anchor: undefined },
+  ]);
+  expect(thirdGaps).not.toContain("carried-comment-unanchored");
 }, 90_000);
 
 // A unit left out for one new unit and counted for the next.
@@ -1363,9 +1378,9 @@ test("a withdrawal left out for one new unit, counted for the next, left out aga
   });
 }, 90_000);
 
-// A new unit wholly unchanged from no compared unit is asked too, with no unit to carry
-// from. A person whose last act on one of its changes is a decision is withheld, and a gap says
-// so, in words true whether the unit is open or the review's agent closed it.
+// A new unit wholly unchanged from no compared unit is asked too. A person who decided only
+// some of its changes is withheld, and a gap says so, in words true whether the unit is open or
+// the review's agent closed it.
 
 /** A unit's later-decision gap: its sentence, or undefined when none is written on it. */
 const laterGapOn = (r: ReturnType<typeof review>, unit: Unit) =>
