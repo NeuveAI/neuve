@@ -238,6 +238,16 @@ const CARDS: { label: string; build: Build; pull?: GithubPull; asks?: boolean; h
 			agents: [{ ...IMPLEMENTER, caption: `${HOSTILE} ${UNBROKEN}` }, { ...SCHEDULER, part: UNBROKEN, caption: HOSTILE }],
 		}),
 	},
+	{
+		label: "Landed, running and held path scopes",
+		build: build({
+			agents: [
+				{ ...IMPLEMENTER, part: "src/goodbye.ts", state: "done", caption: "Added the goodbye message", landed: { head: SHA, at: T + 30 * 60_000 } },
+				{ ...SCHEDULER, part: "src/farewell-card.ts", needs: ["src/goodbye.ts"], caption: "Drawing the farewell card" },
+			],
+			held: [{ part: "src/farewell-page.tsx", needs: ["src/farewell-card.ts"] }],
+		}),
+	},
 ];
 
 const name = (author: string) => author === USER ? "you" : author;
