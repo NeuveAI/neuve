@@ -9,11 +9,13 @@ import { defineDoc, ROOT_CONVERSATION_ID, type ConversationId, type Harness, typ
 import { SharedWork } from "../../records-core/src/shared-work";
 import { TURN_CANCELLED, TURN_RETRY_FAILURE } from "@neuve/records-schema/turn-recovery";
 import { planScopeRead } from "../../../apps/neuve-host/src/worker-runtime";
+import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
-import { BuildsDoc, type BuildHost } from "../src/build";
+import { Builds, BuildsDoc, type BuildHost } from "../src/build";
 import { buildWorktree } from "../src/external-lanes";
 import { EventSchema } from "../src/frame";
+import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
@@ -45,7 +47,7 @@ async function setup(options: {
 	beforeWorktree?(): Promise<void>;
 	beforeSharedResult?(): Promise<void>;
 	onSharedWait?(): void;
-	onStep?(step: string): void;
+	onStep?(step: string, fields?: Record<string, unknown>): void;
 	pulls?: BuildHost["pulls"];
 	onPlans?: Fixture["options"]["onPlans"];
 	nonTurnModels?: Fixture["options"]["nonTurnModels"];
@@ -72,6 +74,7 @@ async function setup(options: {
 			if (outcome.kind === "failed") throw outcome.error;
 			return outcome.value as T;
 		},
+		git: hostGit,
 		async worktree(...[target, source, named]) {
 			await options.beforeWorktree?.();
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
@@ -97,7 +100,7 @@ async function setup(options: {
 		} },
 		tool: options.wrapTool,
 		...(options.nonTurnModels ? { nonTurnModels: options.nonTurnModels } : {}),
-		log: (_level, step) => options.onStep?.(step),
+		log: (_level, step, fields) => options.onStep?.(step, fields),
 		onSaid: value => said.push(value),
 		onRun: value => runs.push(value),
 		onPlans: options.onPlans,
@@ -799,9 +802,9 @@ async function wake(run: Awaited<ReturnType<typeof setup>>, text: string, chat: 
 	return (await conversation.submit({ type: "input", content: `${OWNER}: ${text}` }, context)).id;
 }
 
-async function askScope(run: Awaited<ReturnType<typeof setup>>, chat: number, call: string, scope?: string[]) {
+async function askScope(run: Awaited<ReturnType<typeof setup>>, chat: number, call: string, scope?: string[], ...followUp: FauxResponseStep[]) {
 	const watch = await run.fixture.watch({ op: "watch", chat });
-	run.fixture.script(tool("neuve_query", { question: call, ...(scope ? { scope } : {}) }, call), fauxAssistantMessage("Read finished."));
+	run.fixture.script(tool("neuve_query", { question: call, ...(scope ? { scope } : {}) }, call), fauxAssistantMessage("Read finished."), ...followUp);
 	await run.fixture.request({ op: "wait", submission: await wake(run, "Read scope.", chat) });
 	return watch.until("result", event => event.call === call);
 }
@@ -856,6 +859,7 @@ test("scope reads reach the host with the worktree, base, plan first and calling
 		["implementer", { role: "implementer", part: "parser", brief: "Implement the parser." }],
 	] as const) {
 		run.fixture.script(tool("agent_start", args, `start-${role}`), fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."));
+		if (role === "implementer") run.fixture.script(fauxAssistantMessage("Planning heard the notice."));
 		await run.fixture.request({ op: "wait", submission: await wake(run, "Start another agent.", chat) });
 		await until(() => run.fixture.channel.isIdle());
 	}
@@ -863,7 +867,8 @@ test("scope reads reach the host with the worktree, base, plan first and calling
 	const [primary, reviewer, second] = builds[0]!.agents;
 	for (const [index, { chat: caller }] of [primary!, reviewer!, second!].entries()) {
 		const question = `Read ${index}.`;
-		const result = await askScope(run, caller, question, ["README.md"]);
+		const followUp = caller === second!.chat ? [fauxAssistantMessage("Planning heard the notice.")] : [];
+		const result = await askScope(run, caller, question, ["README.md"], ...followUp);
 		expect(result).toMatchObject({ error: false, text: JSON.stringify({ query: question }) });
 		const worktree = run.worktrees[index]!;
 		const planPath = requests[index]!.scope[0]!;
@@ -1120,15 +1125,18 @@ test("a reviewer starts fresh on the asking implementer's branch head", async ()
 	}
 });
 
-// The part could be recorded while the host loses the supplied brief or reuses the first worktree.
-test("a second implementer gets its own branch, the approved model settings, and the asking agent's brief", async () => {
+// A later implementer needs the plan's current commits, its own lane, and its path-scope brief.
+test("a second implementer starts from the plan's branch with the approved settings and its own brief", async () => {
 	const run = await setup();
 	const { fixture } = run;
 	const { plan, build, chat, agent } = await startBuild(run);
+	const planLane = run.worktrees[0]!;
+	const cut = await commitFile(planLane.path, "export.txt", "export from the first implementer\n");
 	await fixture.request({ op: "select", author: OWNER, chat, effort: "low" });
 	const brief = "Build the export parser and exercise its failure path.";
 	fixture.script(tool("agent_start", { role: "implementer", part: "parser", brief }, "start-part"),
-		fauxAssistantMessage("Ready for the part."), fauxAssistantMessage("Ready for the part."));
+		fauxAssistantMessage("Ready for the part."), fauxAssistantMessage("Ready for the part."),
+		fauxAssistantMessage("Planning heard the notice."));
 	await fixture.request({ op: "wait", submission: await wake(run, "Start the parser work.", chat) });
 	expect(await agent.until("result", event => event.call === "start-part")).toMatchObject({
 		error: false, text: "The implementer for parser started.",
@@ -1140,13 +1148,15 @@ test("a second implementer gets its own branch, the approved model settings, and
 	expect(worktree.path).not.toBe(run.worktrees[0]!.path);
 	expect(git(worktree.path, "branch", "--show-current").trim()).toBe(worktree.branch);
 	expect(worktree.branch).not.toBe(run.worktrees[0]!.branch);
+	expect(worktree.base).toBe(cut);
+	expect(git(worktree.path, "rev-parse", "HEAD").trim()).toBe(cut);
+	expect(await readFile(join(worktree.path, "export.txt"), "utf8")).toBe("export from the first implementer\n");
 	const watch = await fixture.watch({ op: "watch", chat: started.chat });
 	const message = await watch.until("message");
 	expect(message).toMatchObject({ system: { kind: "neuve:build:brief", build: build.id } });
 	for (const text of [plan.title, plan.hash, planText, worktree.branch, "neuve_query", "Load the Neuve skill."]) expect(message.text).toContain(text);
-	expect(message.text).toContain(startReviewerGuidance);
-	expect(message.text).toContain(publishedReviewGuidance);
-	expect(message.text).toContain(postReviewPushGuidance);
+	expect(message.text).toContain(`Use agent_land to land it on ${planLane.branch}.`);
+	expect(message.text).toContain(`rebase your lane onto ${planLane.branch}`);
 	expect(message.text).not.toContain(run.plans);
 	expect(message.text.split("\n\n").at(-1)).toBe(brief);
 	const info = (await fixture.channel.info()).chats.find(chat => chat.id === started.chat);
@@ -1157,6 +1167,7 @@ test("a second implementer gets its own branch, the approved model settings, and
 	const requestReview = async (from: number, part: string, branch: string) => {
 		fixture.script(tool("agent_start", { role: "reviewer", part }, `review-${part}`),
 			fauxAssistantMessage("Ready to review."), fauxAssistantMessage("Ready to review."));
+		if (from === started.chat) fixture.script(fauxAssistantMessage("Planning heard the notice."));
 		await fixture.request({ op: "wait", submission: await wake(run, "Ask for a reviewer.", from) });
 		const event = await run.watch.until("builds", event => event.builds[0]?.agents.some(agent => agent.role === "reviewer" && agent.part === part) ?? false);
 		const reviewer = event.builds[0]!.agents.find(agent => agent.role === "reviewer" && agent.part === part)!;
@@ -1167,6 +1178,243 @@ test("a second implementer gets its own branch, the approved model settings, and
 	};
 	const reviewer = await requestReview(started.chat, "parser", worktree.branch);
 	await requestReview(reviewer, "whole plan", run.worktrees[0]!.branch);
+});
+
+async function commitFile(path: string, file: string, content: string) {
+	await writeFile(join(path, file), content);
+	git(path, "add", "--", file);
+	git(path, "commit", "-qm", `Change ${file}`);
+	return git(path, "rev-parse", "HEAD").trim();
+}
+
+// The first implementer's work is already on the plan's branch when its turn ends.
+test("the first implementer ends its turn done on the plan's branch", async () => {
+	const run = await setup();
+	let head: string | undefined;
+	const { chat } = await startBuild(run, async () => {
+		head = await commitFile(run.worktrees[0]!.path, "README.md", "Updated by the first implementer\n");
+		return fauxAssistantMessage("Ready.");
+	});
+	const ended = await run.watch.until("builds", event => event.builds[0]?.agents[0]?.state === "done");
+	const [build] = ended.builds;
+	const lane = run.worktrees[0]!;
+	expect(build).toMatchObject({ branch: lane.branch, agents: [{ chat, role: "implementer", state: "done" }] });
+	expect(git(lane.path, "rev-parse", `refs/heads/${lane.branch}`).trim()).toBe(head);
+	expect(ended.messages).toEqual([]);
+});
+
+async function startPathScope(run: Awaited<ReturnType<typeof setup>>) {
+	const { fixture, watch, worktrees } = run;
+	const { chat, agent } = await startBuild(run);
+	fixture.script(tool("agent_start", { role: "implementer", part: "README.md", brief: "Update the README." }, "start-part"),
+		fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Start the README update.", chat) });
+	expect(await agent.until("result", event => event.call === "start-part")).toMatchObject({ error: false });
+	const { builds: [build] } = await watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const scoped = build!.agents[1]!.chat;
+	const scopedWatch = await fixture.watch({ op: "watch", chat: scoped });
+	await scopedWatch.until("reply", reply => reply.text === "Ready.");
+	await until(() => fixture.channel.isIdle());
+	return {
+		build: build!.id, agent, scoped, plan: worktrees[0]!, lane: worktrees[1]!,
+		async land(call: string, { reply = fauxAssistantMessage("Landing checked."), unlanded = false }: {
+			reply?: FauxResponseStep; unlanded?: boolean;
+		} = {}) {
+			fixture.script(tool("agent_land", {}, call), reply);
+			if (unlanded) fixture.script(fauxAssistantMessage("Planning heard the notice."));
+			await fixture.request({ op: "wait", submission: await wake(run, "Land the README update.", scoped) });
+			await until(() => fixture.channel.isIdle());
+			return scopedWatch.until("result", event => event.call === call);
+		},
+	};
+}
+
+// A lane starts at the plan's tip, so Git ancestry alone cannot show that work landed.
+test("an empty path-scope turn stops and tells the planning chat once", async () => {
+	const run = await setup();
+	const { build, scoped, plan, lane } = await startPathScope(run);
+	const ended = await run.watch.until("builds", event => {
+		const state = event.builds[0]?.agents[1]?.state;
+		return state === "stopped" || state === "done";
+	});
+	expect(ended.builds[0]?.agents[1]).toMatchObject({ chat: scoped, state: "stopped" });
+	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(plan.path, "rev-parse", "HEAD"));
+	const text = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
+	await run.watch.until("builds", event => event.messages.some(message => message.text === text));
+	await run.watch.until("message", message => message.text === text);
+	const log = run.watch.of("builds").at(-1)!;
+	expect(log.messages).toEqual([{ build, from: scoped, to: log.chat, at: expect.any(Number), text }]);
+	expect(run.watch.of("message").filter(message => message.author === `agent@${scoped}`).map(message => message.text)).toEqual([text]);
+});
+
+// Replaying an unlanded turn's ending must leave one notice, addressed only to the planning chat.
+test("an unlanded path scope tells the planning chat once per turn", async () => {
+	const run = await setup();
+	const { fixture, watch } = run;
+	const { build, agent: implementer, scoped, plan, lane } = await startPathScope(run);
+	const tip = git(plan.path, "rev-parse", "HEAD").trim();
+	const head = await commitFile(lane.path, "README.md", "Updated by the path-scope implementer\n");
+	const replayed = Promise.withResolvers<void>();
+	const endRun = Builds.prototype.endRun;
+	const replay = spyOn(Builds.prototype, "endRun").mockImplementation(async function (this: Builds, ...args: Parameters<Builds["endRun"]>) {
+		await endRun.call(this, ...args);
+		if (args[0] !== scoped) return;
+		await endRun.call(this, ...args);
+		replayed.resolve();
+	});
+	try {
+		fixture.script(fauxAssistantMessage("README committed."), fauxAssistantMessage("Planning heard the notice."));
+		expect(await fixture.request({ op: "wait", submission: await wake(run, "Finish the README update.", scoped) })).toBe("done");
+		const text = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
+		await watch.until("reply", reply => reply.text === "Planning heard the notice.");
+		await replayed.promise;
+		await until(() => fixture.channel.isIdle());
+		await watch.until("builds", event => event.messages.length === 2);
+		const log = watch.of("builds").at(-1)!;
+		expect(log.builds[0]?.agents[1]?.state).toBe("stopped");
+		const notice = { build, from: scoped, to: log.chat, at: expect.any(Number), text };
+		expect(log.messages).toEqual([notice, notice]);
+		expect(watch.of("message").filter(message => message.author === `agent@${scoped}`).map(message => message.text)).toEqual([text, text]);
+		expect(implementer.of("message").filter(message => message.author === `agent@${scoped}`)).toEqual([]);
+		expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+		expect(head).not.toBe(tip);
+	} finally {
+		replay.mockRestore();
+	}
+});
+
+// A successful landing must update Git, the worktree and the build once, even when asked again.
+test("agent_land fast-forwards the plan worktree and records the landing once", async () => {
+	const landings: Record<string, unknown>[] = [];
+	const run = await setup({ onStep(step, fields) { if (step === "build.agent.landed" && fields) landings.push(fields); } });
+	const { build, plan, lane, land } = await startPathScope(run);
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	await writeFile(join(plan.path, "draft.txt"), "Keep the first implementer's draft\n");
+	git(plan.path, "add", "draft.txt");
+	git(plan.path, "config", `branch.${plan.branch}.mergeoptions`, "--squash");
+	const landed = { error: false, text: `Landed ${head} on ${plan.branch}.` };
+	let whileRunning: Build["agents"][number] | undefined;
+	let nativeTools: string[] = [];
+	expect(await land("land", { reply: async ({ messages }) => {
+		const snapshot = await run.harness.snapshot(BuildsDoc, context);
+		whileRunning = snapshot?.records[build]?.build.agents[1];
+		nativeTools = policy(messages, async () => ({ content: [] }), undefined, { ownTools: true }).tools.map(tool => tool.name);
+		return fauxAssistantMessage("Landing checked.");
+	} })).toMatchObject(landed);
+	expect(nativeTools).toContain("agent_land");
+	expect(whileRunning).toMatchObject({ state: "running", landed: { head } });
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Updated export instructions\n");
+	expect(await readFile(join(plan.path, "draft.txt"), "utf8")).toBe("Keep the first implementer's draft\n");
+	expect(git(plan.path, "status", "--porcelain")).toBe("A  draft.txt\n");
+	const event = await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head
+		&& event.builds[0].agents[1].state === "done");
+	const agent = event.builds[0]!.agents[1]!;
+	expect(agent.landed).toEqual({ head, at: expect.any(Number) });
+	expect(EventSchema.parse(event)).toEqual(event);
+	const reflog = git(plan.path, "reflog", "show", "--format=%H %gs", plan.branch);
+	expect(await land("land-again")).toMatchObject(landed);
+	expect(git(plan.path, "reflog", "show", "--format=%H %gs", plan.branch)).toBe(reflog);
+	expect(run.watch.of("builds").at(-1)?.builds[0]?.agents[1]?.landed).toEqual(agent.landed);
+	expect(landings).toMatchObject([{ build, part: "README.md", head, branch: plan.branch }]);
+});
+
+// The lane can gain unlanded commits after a successful landing in the same turn.
+test("a path scope stops and tells the planning chat once when it commits again after landing", async () => {
+	const run = await setup();
+	const { watch } = run;
+	const { scoped, plan, lane, land } = await startPathScope(run);
+	const notice = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
+	await watch.until("message", message => message.text === notice);
+	const messagesBeforeLanding = watch.of("message").length;
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	const result = await land("land-before-more-work", {
+		unlanded: true,
+		reply: async () => {
+			await commitFile(lane.path, "README.md", "Added a retry example\n");
+			return fauxAssistantMessage("Committed another README update.");
+		},
+	});
+	expect(result).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	const ended = await watch.until("builds", ({ builds }) => {
+		const agent = builds[0]?.agents[1];
+		return agent?.landed?.head === head && (agent.state === "done" || agent.state === "stopped");
+	});
+	expect(ended.builds[0]?.agents[1]?.state).toBe("stopped");
+	await watch.until("reply", reply => reply.text === "Planning heard the notice.");
+	expect(watch.of("message").slice(messagesBeforeLanding).filter(message => message.author === `agent@${scoped}`)
+		.map(message => message.text)).toEqual([notice]);
+});
+
+// A divergent lane stays stopped after its turn and can land after a rebase in that lane.
+test("agent_land refuses a divergent lane until its implementer rebases", async () => {
+	const run = await setup();
+	const { plan, lane, land } = await startPathScope(run);
+	const head = await commitFile(lane.path, "README.md", "Child change\n");
+	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
+	expect(await land("divergent", { unlanded: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
+	const stopped = await run.watch.until("builds", event => event.messages.length === 2);
+	expect(stopped.builds[0]?.agents[1]?.state).toBe("stopped");
+	expect(stopped.builds[0]?.agents[1]?.landed).toBeUndefined();
+	git(lane.path, "rebase", plan.branch);
+	const rebased = git(lane.path, "rev-parse", "HEAD").trim();
+	expect(rebased).not.toBe(head);
+	expect(await land("rebased")).toMatchObject({ error: false, text: `Landed ${rebased} on ${plan.branch}.` });
+	const landed = await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === rebased
+		&& event.builds[0].agents[1].state === "done");
+	expect(landed.builds[0]?.agents[1]?.landed).toMatchObject({ head: rebased });
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(rebased);
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Child change\n");
+});
+
+// An overlapping local edit must survive a landing refusal without an instruction to rebase.
+test("agent_land leaves overlapping edits in the plan worktree alone", async () => {
+	const { plan, lane, land } = await startPathScope(await setup());
+	const tip = git(plan.path, "rev-parse", "HEAD").trim();
+	await commitFile(lane.path, "README.md", "Committed by the child\n");
+	await writeFile(join(plan.path, "README.md"), "The first implementer's local edit\n");
+	git(plan.path, "config", "merge.autostash", "true");
+	const { error, text } = await land("dirty", { unlanded: true });
+	expect(error).toBe(true);
+	expect(text).toContain("Your local changes");
+	expect(text).toContain("Ask again later.");
+	expect(text).not.toMatch(/rebase/i);
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+	expect(git(plan.path, "status", "--porcelain")).toBe(" M README.md\n");
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("The first implementer's local edit\n");
+});
+
+// The recorded plan worktree may have switched branches since the build started.
+test("agent_land refuses to move another branch checked out in the plan worktree", async () => {
+	const { plan, lane, land } = await startPathScope(await setup());
+	await commitFile(lane.path, "README.md", "Child change\n");
+	const tip = git(plan.path, "rev-parse", "HEAD").trim();
+	git(plan.path, "switch", "-c", "another-branch");
+	expect(await land("wrong-branch", { unlanded: true })).toMatchObject({ error: true, text: `The plan's worktree does not have ${plan.branch} checked out.` });
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+	expect(git(plan.path, "rev-parse", plan.branch).trim()).toBe(tip);
+});
+
+// A landing must suppress hooks and must never resolve content through a configured merge driver.
+test("agent_land runs neither the post-merge hook nor a merge driver", async () => {
+	const run = await setup();
+	const { project, root } = run.fixture;
+	await commitFile(project, ".gitattributes", "README.md merge=marker\n");
+	const { plan, lane, land } = await startPathScope(run);
+	const marker = join(root, "merge callback ran");
+	const hook = join(project, ".git", "hooks", "post-merge");
+	await writeFile(hook, `#!/bin/sh\nprintf hook >> ${quote(marker)}\n`, { mode: 0o755 });
+	git(project, "config", "core.hooksPath", dirname(hook));
+	git(project, "config", "merge.marker.driver", `printf driver >> ${quote(marker)}`);
+	const head = await commitFile(lane.path, "README.md", "Fast-forwarded README\n");
+	expect(await land("without-hook")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	await commitFile(lane.path, "README.md", "Lane changed the README\n");
+	const tip = await commitFile(plan.path, "README.md", "Plan changed the README\n");
+	expect(await land("without-driver", { unlanded: true })).toMatchObject({ error: true, text: `Rebase your lane onto ${plan.branch} and ask again.` });
+	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
+	await expect(fs.access(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // A sealed schema alone cannot enforce which fields are valid for a role or who may ask.
@@ -1523,6 +1771,24 @@ async function startPair(run: Awaited<ReturnType<typeof setup>>) {
 
 const failedResponse = () => fauxAssistantMessage("", {
 	stopReason: "error", errorMessage: "Private provider body",
+});
+
+// A failed turn must keep its failure visible even when the lane has no new commits.
+test("a failed path-scope turn with no commits records its failure", async () => {
+	const run = await setup();
+	const { fixture, watch } = run;
+	const { scoped, plan, lane } = await startPathScope(run);
+	fixture.script(failedResponse(), fauxAssistantMessage("Planning heard the failure."), fauxAssistantMessage("Implementation heard the failure."));
+	const submission = await wake(run, "Update the README.", scoped);
+	expect(await fixture.request({ op: "wait", submission })).toBe("unanswered");
+	const log = await watch.until("builds", event => event.messages.some(message =>
+		message.kind === "agent-failure" && message.from === scoped));
+	expect(log.builds[0]?.agents[1]).toMatchObject({
+		chat: scoped, state: "failed",
+		failure: { role: "implementer", part: "README.md", reason: "model_error", attempts: 1 },
+	});
+	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(plan.path, "rev-parse", "HEAD"));
+	await until(() => fixture.channel.isIdle());
 });
 
 // Reason: exhausting a plan agent's retries must be visible and wake the other agents of that plan.

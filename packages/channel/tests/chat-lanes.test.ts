@@ -9,6 +9,7 @@ import { buildWorktree } from "../src/external-lanes";
 import { LanesDoc } from "../src/lanes";
 import type { Changes } from "../src/protocol";
 import { planFileAccess } from "../../../apps/neuve-host/src/plan-git";
+import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { Fixture, git, MODEL, OWNER, scratchEnv } from "./helpers";
 
 // Admission, pi persistence and real Git must agree: a mocked builder alone cannot prove placement.
@@ -21,6 +22,7 @@ async function setup() {
 	const calls: string[] = [];
 	const host: BuildHost = {
 		share: (_key, run) => run(),
+		git: hostGit,
 		async worktree(...[target, source, named]) {
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
 			calls.push(name);
@@ -108,6 +110,23 @@ test("without origin, a chat lane starts from the project's HEAD", async () => {
 	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
 	expect(await cwd(run)).toBe(lane);
 	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(checkout);
+});
+
+// A lane cut from a branch needs that commit as its Diff base unless the caller supplied one.
+test("a source branch sets the lane head and defaults its Diff base", async () => {
+	const { fixture: { project, lanes, root, lane } } = await setup();
+	const branch = git(lane.path, "branch", "--show-current").trim();
+	const base = git(lane.path, "rev-parse", "HEAD").trim();
+	git(lane.path, "commit", "--allow-empty", "-qm", "Work on the source branch");
+	const head = git(lane.path, "rev-parse", "HEAD").trim();
+	const place = { name: "one", project, lanes, env: (cwd: string) => scratchEnv(cwd, root) };
+	const later = await buildWorktree(place, "later", context, { branch });
+	const reviewer = await buildWorktree(place, "reviewer", context, { branch, base });
+	expect(head).not.toBe(base);
+	expect(git(later.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(later.base).toBe(head);
+	expect(git(reviewer.path, "rev-parse", "HEAD").trim()).toBe(head);
+	expect(reviewer.base).toBe(base);
 });
 
 test("a lane the agent started comes back after archive, with the work saved in its snapshot", async () => {

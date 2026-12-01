@@ -5,6 +5,7 @@ import type { Context } from "@earendil-works/chord";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, type Harness, hook, InboxDoc, LiveDoc, MemoryStorage, ROOT_CONVERSATION_ID, StorageRejected, type StorageWrite } from "@earendil-works/pi-durable";
+import { git } from "../../../apps/neuve-host/src/projects";
 import { Channel, type Options } from "../src/channel";
 import { EventSchema } from "../src/frame";
 import { parseRequest } from "../src/parse";
@@ -517,6 +518,7 @@ test("a build agent's chat is offered questions without the Plan mode switch", a
 		planFiles,
 		build: {
 			share: (_key, run) => run(),
+			git,
 			worktree: async () => ({ ...fixture.lane, branch: fixture.lane.name }),
 		},
 	});

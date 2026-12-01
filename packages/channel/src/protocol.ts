@@ -325,6 +325,8 @@ export type BuildAgent = AgentName & {
 	/** The caption Ace last wrote for the chat's work: what the agent says it is doing. Absent before the first. */
 	caption?: string;
 	failure?: AgentFailure;
+	/** The last recorded lane head on the plan's branch and when the host recorded it, in ms. */
+	landed?: { head: string; at: number };
 };
 
 /** Where a build stands. The host writes it, and the build card says it plainly. */
@@ -392,10 +394,7 @@ export function buildId(chat: ChatId, hash: string): string {
 	return `${chat}:${hash}`;
 }
 
-/**
- * What an agent of a build, or the chat that drafted its plan, said to one of the build's agents
- * with `AGENT_MESSAGE_TOOL`; the host records it when it delivers it.
- */
+/** A message between a build's chats, shown in the work log once the host delivers it. */
 export type AgentMessage = { build: string; from: ChatId; to: ChatId; at: number; text: string };
 export type WorkMessage = AgentMessage & (
 	| { kind?: never }
@@ -419,6 +418,9 @@ export const AGENT_START_TOOL = "agent_start";
 export type AgentStartArgs =
 	| { role: "implementer"; part: string; brief: string }
 	| { role: "reviewer"; part?: string; brief?: never };
+
+/** The tool by which a path-scope implementer lands its lane on the plan's branch. */
+export const AGENT_LAND_TOOL = "agent_land";
 
 /** The tool by which a build's agent or its planning chat sends free text to its agents. */
 export const AGENT_MESSAGE_TOOL = "agent_message";
