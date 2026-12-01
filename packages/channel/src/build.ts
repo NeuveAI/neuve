@@ -321,7 +321,7 @@ function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: S
 		"Load the Neuve skill.",
 		...(scoped ? [
 			`Commit your work in this lane. Use ${AGENT_LAND_TOOL} to land it on ${planBranch}.`,
-			`If ${AGENT_LAND_TOOL} asks you to rebase, rebase your lane onto ${planBranch} and call it again.`,
+			`If ${AGENT_LAND_TOOL} asks you to merge, merge ${planBranch} into your lane and call it again.`,
 		] : [
 			"Push your work with `git push -u origin <branch>`. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
 			...(start.role === "implementer" ? ["Once you push your work, use agent_start to start the plan's reviewer."] : []),
@@ -1079,7 +1079,7 @@ export class Builds {
 			const merge = await git(path, ["merge", "--ff-only", "--no-autostash", "--no-edit", head], [`branch.${branch}.mergeoptions=`]);
 			if (merge.status !== 0) {
 				const descends = await git(path, ["merge-base", "--is-ancestor", planRef, head]);
-				if (descends.status === 1) return refuse(`Rebase your lane onto ${branch} and ask again.`);
+				if (descends.status === 1) return refuse(`Merge ${branch} into your lane and ask again.`);
 				const detail = merge.stderr.trim() || merge.stdout.trim() || "Git could not fast-forward the plan's branch.";
 				return refuse(`${detail}\nAsk again later.`);
 			}
