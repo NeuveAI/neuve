@@ -1275,7 +1275,8 @@ test("a held path scope gets its own lane at the landed head of the plan's branc
 	const { fixture, watch } = run;
 	const { build, chat, scoped, plan, lane, land } = await startPathScope(run);
 	const held = { error: false, text: `The start for "tests" is held until "README.md" lands on the plan's branch.` };
-	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject(held);
+	expect(await askForPathScope(run, chat, "tests", ["README.md"], fauxAssistantMessage("Planning heard what is held."))).toMatchObject(held);
+	await until(() => fixture.channel.isIdle());
 	expect(await askForPathScope(run, chat, "tests", [])).toMatchObject(held);
 	expect(run.worktrees).toHaveLength(2);
 	expect((await fixture.channel.info()).chats.map(chat => chat.id)).toEqual([1, chat, scoped]);
@@ -1307,9 +1308,10 @@ test("a need at the plan's tip keeps its dependent held until it records a landi
 	const { fixture, watch } = run;
 	const { chat, scoped, plan, lane } = await startPathScope(run);
 	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(plan.path, "rev-parse", "HEAD"));
-	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject({
+	expect(await askForPathScope(run, chat, "tests", ["README.md"], fauxAssistantMessage("Planning heard what is held."))).toMatchObject({
 		error: false, text: expect.stringContaining('is held until "README.md" lands'),
 	});
+	await until(() => fixture.channel.isIdle());
 	fixture.script(fauxAssistantMessage("Stopped for now."), fauxAssistantMessage("Planning heard the notice."));
 	expect(await fixture.request({ op: "wait", submission: await wake(run, "Check the README.", scoped) })).toBe("done");
 	const text = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch. The host is holding starts for "tests" until "README.md" lands.`;
@@ -1322,9 +1324,10 @@ test("a failed need holds its dependent while independent work starts and releas
 	const run = await setup();
 	const { fixture, watch } = run;
 	const { chat, scoped, plan, lane } = await startPathScope(run);
-	expect(await askForPathScope(run, chat, "tests", ["README.md"])).toMatchObject({
+	expect(await askForPathScope(run, chat, "tests", ["README.md"], fauxAssistantMessage("Planning heard what is held."))).toMatchObject({
 		error: false, text: expect.stringContaining('is held until "README.md" lands'),
 	});
+	await until(() => fixture.channel.isIdle());
 	fixture.script(failedResponse(), fauxAssistantMessage("Planning heard the failure."), fauxAssistantMessage("Implementation heard the failure."));
 	expect(await fixture.request({ op: "wait", submission: await wake(run, "Update the README.", scoped) })).toBe("unanswered");
 	await watch.until("message", message => message.author === `agent@${scoped}`
@@ -1369,6 +1372,25 @@ test("a failed need holds its dependent while independent work starts and releas
 	expect(run.worktrees).toHaveLength(4);
 	expect(run.worktrees[3]?.base).toBe(head);
 	await until(() => fixture.channel.isIdle());
+});
+
+test("the planning chat hears once when an agent asks for a start held on an already failed need", async () => {
+	const run = await setup();
+	const { fixture, watch } = run;
+	const { chat, scoped } = await startPathScope(run);
+	fixture.script(failedResponse(), fauxAssistantMessage("Planning heard the failure."), fauxAssistantMessage("Implementation heard the failure."));
+	expect(await fixture.request({ op: "wait", submission: await wake(run, "Update the README.", scoped) })).toBe("unanswered");
+	await watch.until("builds", event => event.builds[0]?.agents[1]?.state === "failed");
+	await until(() => fixture.channel.isIdle());
+
+	expect(await askForPathScope(run, chat, "tests", ["README.md"], fauxAssistantMessage("Planning heard what is held."))).toMatchObject({
+		error: false, text: `The start for "tests" is held until "README.md" lands on the plan's branch.`,
+	});
+	await until(() => fixture.channel.isIdle());
+	expect(run.worktrees).toHaveLength(2);
+	expect(watch.of("message").filter(message => message.author === `agent@${chat}`).map(message => message.text)).toEqual([
+		'The host is holding the start for "tests" until "README.md" lands.',
+	]);
 });
 
 // A lane starts at the plan's tip, so Git ancestry alone cannot show that work landed.

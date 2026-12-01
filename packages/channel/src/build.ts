@@ -1482,19 +1482,35 @@ export class Builds {
 			this.log("info", event, { build: id, role, part, ...fields });
 		const { needs } = start;
 		if (needs && !start.worktree) {
-			const ready = await this.harness.commit(async tx => {
-				const current = (await tx.doc(BuildsDoc)).records[id]!;
+			const result = await this.harness.commit(async tx => {
+				const { records, messages } = await tx.doc(BuildsDoc);
+				const current = records[id]!;
 				if (!this.#canSend(id)) return;
-				const landed = await Promise.all(needs.map(need => hasLanded(current, host.git,
-					current.build.agents.find(agent => agent.role === "implementer" && agent.part === need))));
+				const agents = needs.map(need => current.build.agents.find(agent => agent.role === "implementer" && agent.part === need));
+				const landed = await Promise.all(agents.map(agent => hasLanded(current, host.git, agent)));
 				const ready = landed.every(Boolean);
 				const saved = current.starts[key]!;
 				const kind = ready ? "starting" : "held";
-				if (saved.state.kind !== kind) saved.state = { kind };
-				return ready;
+				if (saved.state.kind === kind) return { ready };
+				saved.state = { kind };
+				const to = current.build.chat as ConversationId;
+				if (ready || part === undefined || by === undefined || by === to) return { ready };
+				const need = agents.find((agent, index) => !landed[index] && (agent?.state === "failed" || agent?.state === "stopped"))?.part;
+				if (need === undefined) return { ready };
+				const requestId = `${messagePrefix}held:${JSON.stringify([id, key, need])}`;
+				if (messages.some(row => row.requestId === requestId)) return { ready };
+				const text = `The host is holding the start for ${JSON.stringify(part)} until ${JSON.stringify(need)} lands.`;
+				messages.push({ requestId, message: { build: id, from: by, to, at: Date.now(), text } });
+				return { ready, requestId, to };
 			}, context);
+			if (!result) return;
+			const { ready, requestId, to } = result;
 			if (ready === false && start.state.kind === "starting") log("build.agent.held", { needs });
 			if (ready && start.state.kind === "held") log("build.agent.released", { needs });
+			if (requestId !== undefined) {
+				await host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+					this.#messageFailed(requestId, id, to, error));
+			}
 			if (!ready || !this.#canSend(id)) return;
 		}
 		let detail = `The ${role}'s worktree could not be created.`;
