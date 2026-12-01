@@ -1,6 +1,3 @@
-// Why: which earlier review a review compares with is what carried decisions rest on: the review
-// origin first, the ancestor fallback second, nothing else. Which of a person's retractions are
-// their last act follows the decision that stood when they retracted, in the store's append order.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
@@ -145,6 +142,75 @@ const carriedFor = (units: ReadonlyArray<string>) =>
       ),
   );
 const no = () => Effect.succeed(false);
+
+// After a rebase, the branch identifies its last published review even when the base changed.
+test("a rebased cycle selects the newest branch packet unless a review origin matches", async () => {
+  const { location, fixture, old, packets } = await setup();
+  const baseRef = "refs/heads/lower";
+  const branch = "upper";
+  const opening = (cycleId: string, branchTipOid: string, name = branch) => ({
+    id: mintUlid(),
+    kind: "cycle.opened@2",
+    idempotencyKey: `read:${cycleId}`,
+    actor: agent,
+    occurredAt: at,
+    attribution: { cycleId },
+    payload: { branch: name, branchTipOid, baseRef, baseOid: range.baseOid },
+  });
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      const empty = mintUlid();
+      const rebased = mintUlid();
+      const different = mintUlid();
+      const sharedOrigin = mintUlid();
+      const newHead = "c".repeat(40);
+      yield* Log.append([
+        opening(old.cycleId, headOid),
+        opening(fixture.cycleId, headOid),
+        opening(empty, newHead),
+        opened(empty, newHead, baseRef),
+        opening(rebased, newHead),
+        opened(rebased, newHead, baseRef),
+        opening(different, newHead, "other"),
+        opened(different, newHead, baseRef),
+        opening(sharedOrigin, newHead),
+        opened(sharedOrigin, newHead, baseRef),
+        origin(old.cycleId, headOid, 7),
+        origin(sharedOrigin, newHead, 7),
+      ]);
+      return {
+        rebased: yield* Lineage.earlierReview({
+          cycleId: rebased,
+          isAncestor: no,
+        }),
+        different: yield* Lineage.earlierReview({
+          cycleId: different,
+          isAncestor: no,
+        }),
+        origin: yield* Lineage.earlierReview({
+          cycleId: sharedOrigin,
+          isAncestor: no,
+        }),
+        oldest: yield* Lineage.earlierReview({
+          cycleId: old.cycleId,
+          isAncestor: no,
+        }),
+      };
+    }).pipe(Effect.provide(contentLayer(location))),
+  );
+  const expected = [
+    { packetId: packets.fresh, cycleId: fixture.cycleId, sameCycle: false },
+  ];
+  expect(result.rebased).toEqual(expected);
+  expect(result.oldest).toEqual([
+    { packetId: packets.old, cycleId: old.cycleId, sameCycle: true },
+  ]);
+  expect(result.different).toEqual([]);
+  expect(result.origin).toEqual([
+    { packetId: packets.old, cycleId: old.cycleId, sameCycle: false },
+  ]);
+});
 
 test("the earlier review is the newest cycle sharing the review origin, else an ancestor on the same base", async () => {
   const { location, fixture, old, packets } = await setup();

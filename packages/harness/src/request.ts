@@ -616,14 +616,25 @@ export const requestReview = (options: ReviewOptions) =>
                       `--contains=${range.headOid}`,
                     )
                   : tips;
-              if (accepted.includes(named)) return { branch: named };
+              if (accepted.includes(named))
+                return {
+                  branch: named,
+                  branchTipOid:
+                    tips.length === 0
+                      ? yield* resolveCommit(
+                          options.repository,
+                          `refs/heads/${named}`,
+                        )
+                      : range.headOid,
+                };
               const message =
                 tips.length === 0
                   ? "--branch names no local branch that holds this review's head. Pass --branch <name> with a local branch that does."
                   : `--branch names no branch that ends at this review's head, so pass --branch with ${formatBranchNames(tips, "disjunction")}${tips.length === 1 ? " or leave it out" : ""}.`;
               return yield* Effect.fail(new Error(message));
             }
-            if (tips.length < 2) return { branch: tips[0] };
+            const branchTipOid = range.headOid;
+            if (tips.length < 2) return { branch: tips[0], branchTipOid };
             const checkout = (yield* git(
               options.branchCheckout ?? options.repository,
               ["symbolic-ref", "--quiet", "HEAD"],
@@ -636,7 +647,7 @@ export const requestReview = (options: ReviewOptions) =>
             const branch = tips.find(
               (name) => `refs/heads/${name}` === checkout,
             );
-            return { branch, sharedTips: tips };
+            return { branch, branchTipOid, sharedTips: tips };
           })
         : undefined;
     const pullRequest = /^refs\/pull\/([1-9]\d{0,14})\/(?:head|merge)$/.exec(
@@ -807,7 +818,6 @@ export const requestReview = (options: ReviewOptions) =>
             })),
           });
         }
-        // Bind a read-opened cycle with a second opening event so older readers can see its head.
         if (!joined)
           events.push({
             id: mintUlid(),
@@ -817,6 +827,21 @@ export const requestReview = (options: ReviewOptions) =>
             occurredAt,
             attribution: { cycleId, range },
             payload: {},
+          });
+        if (cycle === undefined && branchSelection?.branch !== undefined)
+          events.push({
+            id: mintUlid(),
+            kind: "cycle.opened@2",
+            idempotencyKey: `cycle.review:${cycleId}`,
+            actor,
+            occurredAt,
+            attribution: { cycleId },
+            payload: {
+              baseRef: range.baseRef,
+              baseOid: range.baseOid,
+              branch: branchSelection.branch,
+              branchTipOid: branchSelection.branchTipOid,
+            },
           });
         let association: string | undefined;
         if (origin !== undefined) {

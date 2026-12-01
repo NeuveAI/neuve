@@ -461,6 +461,12 @@ test("a review-opened cycle keeps its ticket, documents, commit text, and gaps",
   );
   try {
     const review = await f.request();
+    expect(review.events).toContainEqual(
+      expect.objectContaining({
+        kind: "cycle.opened@2",
+        payload: expect.objectContaining({ branch: "work" }),
+      }),
+    );
     const { scopeKey, snapshot } = await f.precompute();
     expect(f.calls()).toEqual(["start", "NEU-13"]);
     expect(sourcesOf(snapshot)).toEqual([

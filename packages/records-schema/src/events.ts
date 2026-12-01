@@ -292,7 +292,7 @@ export const CycleOpened = event(
   Attribution.extend({ cycleId: Ulid, range: Range }),
 );
 
-/** A review cycle opened by a read, before a review gives it a head. */
+/** The branch, base and branch tip of a review cycle. */
 export const CycleOpenedV2 = event(
   "cycle.opened@2",
   z.strictObject({

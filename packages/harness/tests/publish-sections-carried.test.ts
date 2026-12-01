@@ -4,13 +4,15 @@
 import { expect, test } from "bun:test";
 import { Effect } from "effect";
 import {
+  Cycles,
   Dispositions,
+  HumanCommands,
   Log,
   PublishedPackets,
   mintUlid,
   sha256Hex,
 } from "@neuve/records-core";
-import type { RecordEvent } from "@neuve/records-schema";
+import type { Range, RecordEvent } from "@neuve/records-schema";
 import {
   publishSettled,
   publishSettledForTest,
@@ -52,16 +54,18 @@ const registration = (actor: string, name: string) => ({
   payload: { actorKind: "human", harness: "git", email: `${name}@example.com` },
 });
 
+const boundCycle = (cycleId: string, range: Range) => ({
+  id: mintUlid(),
+  kind: "cycle.opened@1",
+  idempotencyKey: `test:cycle:${cycleId}`,
+  actor: opener,
+  occurredAt: new Date().toISOString(),
+  attribution: { cycleId, range },
+  payload: {},
+});
+
 const opened = (cycleId: string, head: string) => [
-  {
-    id: mintUlid(),
-    kind: "cycle.opened@1",
-    idempotencyKey: `test:cycle:${cycleId}`,
-    actor: opener,
-    occurredAt: new Date().toISOString(),
-    attribution: { cycleId, range: { ...range, headOid: head } },
-    payload: {},
-  },
+  boundCycle(cycleId, { ...range, headOid: head }),
   {
     id: mintUlid(),
     kind: "review.origin-recorded@1",
@@ -82,7 +86,7 @@ const opened = (cycleId: string, head: string) => [
   },
 ];
 
-/** A person's disposition on an earlier unit, as `neuve review decide` records one. */
+/** A person's disposition on an earlier unit. */
 const decision = (
   actor: string,
   cycleId: string,
@@ -232,6 +236,218 @@ const movedA = (offset: number) => {
   );
 };
 
+const branchReview = () => {
+  const store = scratch();
+  const publish = (branch: string, range: Range, batch: SettledBatch) =>
+    Effect.gen(function* () {
+      const { cycleId } = yield* Cycles.openOrJoinCycle(
+        {
+          branch,
+          branchTipOid: range.headOid,
+          baseRef: range.baseRef,
+          baseOid: range.baseOid,
+        },
+        opener,
+      );
+      yield* Log.append([boundCycle(cycleId, range)]);
+      yield* publishSettled(
+        store.ctx({ cycleId, range }),
+        inputOf([batch], {
+          ending: true,
+          totals: { batches: 1, sections: batch.sections.length },
+        }),
+      );
+      const packet = yield* PublishedPackets.readStanding(cycleId);
+      if (packet?.kind !== "packet.published@2") throw new Error("no packet");
+      const published = packet.batches[0]!;
+      return {
+        cycleId,
+        gaps: published.gaps,
+        units: published.units.filter(
+          (u) => u.judgement.lane === "human-required",
+        ),
+      };
+    });
+  return { store, publish };
+};
+
+const stackRange = { ...range, baseRef: "lower" };
+const rebasedRange = { ...range, baseOid: "4".repeat(40), headOid: laterHead };
+const approve = (unitId: string) =>
+  HumanCommands.recordDisposition({
+    person: { email: "ana@example.com" },
+    unitId,
+    verdict: "approve",
+  });
+
+const changedExport = () =>
+  section({
+    label: "a2-touched",
+    path: "src/a.ts",
+    name: "exported",
+    where: { startLine: 30, endLine: 52 },
+    ranges: lines("src/a.ts", 31, 3),
+    lane: "human-required",
+  });
+
+// An unchanged unit stays closed over a rebase and a third review can carry from the copied decision.
+test("a same-branch rebase carries a person's approval through successive cycles", async () => {
+  const { store, publish } = branchReview();
+  const { a } = threeBatches();
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* publish("upper", stackRange, a);
+      const decision = yield* approve(first.units[0]!.unitId);
+      const second = yield* publish("upper", rebasedRange, movedA(7));
+      const third = yield* publish(
+        "upper",
+        {
+          baseRef: "new-base",
+          baseOid: "5".repeat(40),
+          headOid: "6".repeat(40),
+        },
+        movedA(11),
+      );
+      return { first, decision, second, third };
+    }),
+  );
+  const second = result.second.units[0]!;
+  const third = result.third.units[0]!;
+  expect(second.judgement.closed).toBe(true);
+  expect(second.carriedDecisions).toMatchObject([
+    {
+      kind: "disposition.carried@1",
+      actor: result.decision.actor,
+      payload: {
+        verdict: "approve",
+        from: {
+          cycle: result.first.cycleId,
+          judgement: result.decision.dispositionId,
+        },
+      },
+    },
+  ]);
+  expect(third.judgement.closed).toBe(true);
+  expect(third.carriedDecisions).toMatchObject([
+    {
+      kind: "disposition.carried@1",
+      actor: result.decision.actor,
+      payload: {
+        verdict: "approve",
+        from: {
+          cycle: result.second.cycleId,
+          judgement: second.carriedDecisions[0]!.id,
+        },
+      },
+    },
+  ]);
+});
+
+// A change to one hunk reopens its unit and the previous decision remains reachable via lineage.
+test("a changed unit after rebasing shows the previous version's decision without carrying it", async () => {
+  const { store, publish } = branchReview();
+  const { a } = threeBatches();
+  const touched = changedExport();
+  const changed = batchOf(
+    a.title,
+    a.paths,
+    [touched],
+    [unit("src/a.ts", "human-required", [touched])],
+  );
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* publish("upper", stackRange, a);
+      const earlierId = first.units[0]!.unitId;
+      const decision = yield* approve(earlierId);
+      const second = yield* publish("upper", rebasedRange, changed);
+      const now = second.units[0]!;
+      const source = now.lineage?.payload.from[0];
+      const earlier =
+        source === undefined ? [] : yield* Dispositions.current(source);
+      return { first, earlierId, decision, now, earlier };
+    }),
+  );
+  expect(result.now.lineage?.payload.from).toMatchObject([
+    {
+      cycleId: result.first.cycleId,
+      unitId: result.earlierId,
+      relation: "changed",
+    },
+  ]);
+  expect(result.earlier).toMatchObject([
+    { eventId: result.decision.dispositionId, verdict: "approve" },
+  ]);
+  expect(result.now.carriedDecisions).toEqual([]);
+  expect(result.now.judgement.closed).toBe(false);
+});
+
+// A partially changed unit names the existing gap when its earlier approval cannot carry.
+test("a same-branch rebase discloses a withheld decision for a partially changed unit", async () => {
+  const { store, publish } = branchReview();
+  const { a } = threeBatches();
+  const stable = section({
+    label: "a1",
+    path: "src/a.ts",
+    name: "retry",
+    where: { startLine: 1, endLine: 20 },
+    ranges: lines("src/a.ts", 3, 3),
+    lane: "human-required",
+  });
+  const grouped = (changed: ReturnType<typeof section>) => {
+    const sections = [stable, changed];
+    return batchOf(a.title, a.paths, sections, [
+      unit("src/a.ts", "human-required", sections),
+    ]);
+  };
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* publish(
+        "upper",
+        stackRange,
+        grouped(a.sections[1]!),
+      );
+      yield* approve(first.units[0]!.unitId);
+      const second = yield* publish(
+        "upper",
+        rebasedRange,
+        grouped(changedExport()),
+      );
+      return { now: second.units[0]!, gaps: second.gaps };
+    }),
+  );
+  expect(result.now.lineage?.payload.from).toMatchObject([
+    { relation: "changed", unchanged: 1, changed: 1 },
+  ]);
+  expect(result.now.carriedDecisions).toEqual([]);
+  expect(result.now.judgement.closed).toBe(false);
+  expect(result.gaps).toContainEqual(
+    expect.objectContaining({
+      attribution: expect.objectContaining({ unitIds: [result.now.unitId] }),
+      payload: expect.objectContaining({ kind: "later-decision-not-carried" }),
+    }),
+  );
+});
+
+// Identical section keys on another branch cannot establish that the earlier approval applies.
+test("a different branch with the same changes does not inherit the decision", async () => {
+  const { store, publish } = branchReview();
+  const { a } = threeBatches();
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = yield* publish("upper", stackRange, a);
+      yield* approve(first.units[0]!.unitId);
+      const second = yield* publish("other", rebasedRange, a);
+      return { first: first.units[0]!, second: second.units[0]! };
+    }),
+  );
+  expect(result.first.sections.map((s) => s.key)).toEqual(
+    result.second.sections.map((s) => s.key),
+  );
+  expect(result.second.lineage).toBeUndefined();
+  expect(result.second.carriedDecisions).toEqual([]);
+  expect(result.second.judgement.closed).toBe(false);
+});
+
 test("an unchanged human-required unit a person approved carries the approval and closes", async () => {
   const { a } = threeBatches();
   const review = twoCycles({ earlier: [a] });
@@ -334,14 +550,7 @@ test("a person's standing decision carries after they retract an older one that 
 
 test("a changed unit carries nothing; lineage says changed", async () => {
   const { a } = threeBatches();
-  const changed = section({
-    label: "a2-touched",
-    path: "src/a.ts",
-    name: "exported",
-    where: { startLine: 30, endLine: 52 },
-    ranges: lines("src/a.ts", 31, 3),
-    lane: "human-required",
-  });
+  const changed = changedExport();
   const later = batchOf(
     "Retry policy",
     ["src/a.ts"],

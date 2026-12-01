@@ -11,18 +11,32 @@ import {
   Blobs,
   Computations,
   Cycles,
+  HumanCommands,
   Identity,
   JobQueue,
   Log,
   mintUlid,
+  PublishedPackets,
   Queries,
   Store,
   isReviewRun,
   storeLocationIn,
 } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION, runKeyFor } from "../src/config.ts";
-import { requestReview, type ReviewOptions } from "../src/request.ts";
-import { keepLocalScope, readLocalScope, readScopeText } from "../src/scope.ts";
+import { publishSettled } from "../src/publish-sections.ts";
+import {
+  requestReview,
+  type ReviewOptions,
+  type ReviewRequest,
+} from "../src/request.ts";
+import { openRunLog } from "../src/run-log.ts";
+import {
+  keepLocalScope,
+  readLocalScope,
+  readScopeOpening,
+  readScopeText,
+} from "../src/scope.ts";
+import { inputOf, threeBatches } from "./publish-sections-fixtures.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -394,19 +408,26 @@ test("reuses the key and queued job of a review written before plans joined the 
   expect(jobs.map((job) => job.seq)).toEqual(oldJobs.map((job) => job.seq));
 });
 
-test("opens and reuses a range cycle from a detached checkout without an earlier read", async () => {
+test("opens and reuses a range cycle without recording an unknown branch", async () => {
   const repo = fixture();
   repo.git("switch", "--detach", repo.head);
-  const { first, second, jobs } = await repo.run(
+  repo.git("branch", "-D", "feature");
+  const { first, second, openings, jobs } = await repo.run(
     Effect.gen(function* () {
       const first = yield* repo.request();
       const second = yield* repo.request();
-      return { first, second, jobs: yield* scopeJobs };
+      return {
+        first,
+        second,
+        openings: yield* Log.history({ cycleId: first.cycleId }),
+        jobs: yield* scopeJobs,
+      };
     }),
   );
   expect(first.openedCycle).toBe(true);
-  expect(first.events.map((event) => event.kind)).toEqual([
+  expect(openings.map(({ event }) => event.kind)).toEqual([
     "cycle.opened@1",
+    "review.requested@1",
     "review.requested@1",
   ]);
   expect(second.cycleId).toBe(first.cycleId);
@@ -416,6 +437,115 @@ test("opens and reuses a range cycle from a detached checkout without an earlier
       kind: "scope.fetch",
       dedupeKey: `scope.fetch:${first.cycleId}`,
     }),
+  ]);
+});
+
+test("a review-opened branch cycle queues one range scope fetch and the next read opens its own cycle", async () => {
+  const repo = fixture();
+  const tip = repo.commit("later tip");
+  const { review, events, jobs, scope, taken, nextRead } = await repo.run(
+    Effect.gen(function* () {
+      const review = yield* repo.request(repo.head, { branch: "feature" });
+      const events = yield* Log.history({ cycleId: review.cycleId });
+      const jobs = yield* scopeJobs;
+      const scope = yield* readScopeOpening(review.cycleId);
+      const taken = yield* Cycles.branchReadCycle("feature");
+      const nextRead = yield* repo.read();
+      return { review, events, jobs, scope, taken, nextRead };
+    }),
+  );
+  expect(events.map(({ event }) => event.kind)).toEqual([
+    "cycle.opened@1",
+    "cycle.opened@2",
+    "review.requested@1",
+  ]);
+  expect(events[1]?.event).toMatchObject({
+    attribution: { cycleId: review.cycleId },
+    payload: {
+      baseRef: repo.base,
+      baseOid: repo.base,
+      branch: "feature",
+      branchTipOid: tip,
+    },
+  });
+  expect(jobs).toEqual([
+    expect.objectContaining({
+      kind: "scope.fetch",
+      dedupeKey: `scope.fetch:${review.cycleId}`,
+      eventId: events[0]?.event.id,
+    }),
+  ]);
+  expect(scope).toBeUndefined();
+  expect(taken).toEqual({ cycleId: review.cycleId, open: false });
+  expect(nextRead.opened).toBe(true);
+  expect(nextRead.cycleId).not.toBe(review.cycleId);
+});
+
+test("reviews without a prior read carry a person's approval after a branch rebase", async () => {
+  const repo = fixture();
+  const { a } = threeBatches();
+  const publish = (review: ReviewRequest) =>
+    Effect.gen(function* () {
+      const runId = mintUlid();
+      yield* publishSettled(
+        {
+          repository: repo.repository,
+          runId,
+          runKey: review.runKey,
+          range: review.range,
+          cycleId: review.cycleId,
+          config: review.config,
+          log: openRunLog(repo.location, runId),
+          startedAt: Date.now(),
+        },
+        inputOf([a], {
+          ending: true,
+          totals: { batches: 1, sections: a.sections.length },
+        }),
+      );
+      const packet = yield* PublishedPackets.readStanding(review.cycleId);
+      const unit =
+        packet?.kind === "packet.published@2"
+          ? packet.batches[0]?.units.find(
+              ({ judgement }) => judgement.lane === "human-required",
+            )
+          : undefined;
+      if (unit === undefined) throw new Error("Missing human-required unit");
+      return unit;
+    });
+  const request = (range: string) =>
+    repo.run(repo.request(repo.head, { range }));
+
+  repo.git("branch", "lower", repo.base);
+  const first = await request("lower..feature");
+  const before = await repo.run(publish(first));
+  expect(before.judgement.closed).toBe(false);
+  const decision = await repo.run(
+    HumanCommands.recordDisposition({
+      person: { email: "reviewer@example.test" },
+      unitId: before.unitId,
+      verdict: "approve",
+    }),
+  );
+
+  repo.git("switch", "-c", "main", "lower");
+  writeFileSync(join(repo.repository, "unrelated.txt"), "A change on main\n");
+  repo.git("add", "unrelated.txt");
+  repo.git("commit", "-qm", "Advance main");
+  repo.git("rebase", "main", "feature");
+  const second = await request("main..feature");
+  expect(second.openedCycle).toBe(true);
+  expect(second.cycleId).not.toBe(first.cycleId);
+  const rebased = await repo.run(publish(second));
+  expect(rebased.judgement.closed).toBe(true);
+  expect(rebased.carriedDecisions).toMatchObject([
+    {
+      kind: "disposition.carried@1",
+      payload: {
+        verdict: "approve",
+        from: { cycle: first.cycleId, judgement: decision.dispositionId },
+      },
+    },
   ]);
 });
 

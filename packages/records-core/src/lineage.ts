@@ -150,14 +150,10 @@ const sameItems = (a: string, b: string) => {
 };
 
 /**
- * The earlier packets a review of `cycleId` compares its units with (records design, section 2):
- * the cycle's packet of record, when one stands (another sequence's, since a review asks this
- * before it publishes), and the packet of record of the newest earlier cycle of the same review.
- * The same review is the newest earlier cycle (by cycle ID) that shares a review origin with this
- * one (`review.origin-recorded@1`: the same host, channel and chat, or the same external item),
- * else the newest earlier cycle on the same base ref whose head `isAncestor` says is an ancestor of
- * this cycle's head. A cycle with no packet of record is passed over. The publisher's first plan
- * asks this once and stores the answer.
+ * Returns this cycle's packet of record, when one stands, and the packet of record from one
+ * earlier cycle. In order of preference, choose the newest earlier cycle that shares the review
+ * origin, was opened by a read on the same branch, or has the same base ref and an ancestral
+ * head. Newest is by cycle ID. Each rule skips cycles without a packet of record.
  */
 export const earlierReview = <R>(input: {
   readonly cycleId: string;
@@ -203,6 +199,26 @@ export const earlierReview = <R>(input: {
           candidates.add(row.cycleId);
     }
     for (const cycleId of [...candidates].sort().reverse()) {
+      const packetId = yield* standingPacketId(cycleId);
+      if (packetId !== undefined) {
+        packets.push({ packetId, cycleId, sameCycle: false });
+        return packets;
+      }
+    }
+    const branchCycles = yield* sql<{
+      cycleId: string;
+    }>`SELECT DISTINCT json_extract(earlier.envelope, '$.attribution.cycleId') AS cycle_id
+      FROM events earlier
+      WHERE earlier.kind = 'cycle.opened@2'
+        AND json_extract(earlier.envelope, '$.attribution.cycleId') < ${input.cycleId}
+        AND json_extract(earlier.envelope, '$.payload.branch') = (
+          SELECT json_extract(opening.envelope, '$.payload.branch')
+          FROM event_cycles current JOIN events opening ON opening.seq = current.event_seq
+          WHERE current.cycle_id = ${input.cycleId} AND opening.kind = 'cycle.opened@2'
+          ORDER BY opening.seq DESC LIMIT 1
+        )
+      ORDER BY cycle_id DESC`;
+    for (const { cycleId } of branchCycles) {
       const packetId = yield* standingPacketId(cycleId);
       if (packetId !== undefined) {
         packets.push({ packetId, cycleId, sameCycle: false });
