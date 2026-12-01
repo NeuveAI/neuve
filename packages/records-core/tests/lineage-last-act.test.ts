@@ -424,12 +424,15 @@ test("an agent's decision, a copy and a retraction that withdrew nothing are not
 // The same change is a section key. A person's acts about a new unit are those on the
 // connected units that hold at least one of its section keys.
 
-/** A version 3 unit holding `keys`, its sections blob stored, in a fresh cycle and batch. */
-const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {
+/** Version 3 units in a fresh cycle and batch, with one optional missing sections blob. */
+const sectionUnits = (
+  shapes: ReadonlyArray<ReadonlyArray<string>>,
+  missingSectionsAt?: number,
+) => {
   const cycleId = mintUlid();
   const batchId = mintUlid();
   const texts: Array<string> = [];
-  const units = shapes.map((keys) => {
+  const units = shapes.map((keys, index) => {
     const unitId = mintUlid();
     const text = canonicalJson({
       sections: keys.map((key, n) => ({
@@ -453,7 +456,7 @@ const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {
         ],
       })),
     });
-    texts.push(text);
+    if (index !== missingSectionsAt) texts.push(text);
     return {
       unitId,
       event: {
@@ -511,11 +514,33 @@ const sectionUnits = (shapes: ReadonlyArray<ReadonlyArray<string>>) => {
   ];
   return {
     cycleId,
+    batchId,
     unitIds: units.map((u) => u.unitId),
     store,
     events,
   };
 };
+
+const olderShapeUnit = (
+  cycleId: string,
+  batchId: string,
+  unitId: string,
+  path: string,
+) => ({
+  id: mintUlid(),
+  kind: "unit.recorded@2",
+  idempotencyKey: `unit:${unitId}`,
+  actor: agent,
+  occurredAt: at,
+  attribution: { cycleId, batchId, unitIds: [unitId] },
+  payload: {
+    title: "Older shape",
+    ownedRanges: [
+      { kind: "lines", side: "new", path, startLine: 40, endLine: 42 },
+    ],
+    grouping: { gapLines: 20 },
+  },
+});
 
 const K1 = sha256Hex("section:k1");
 const K2 = sha256Hex("section:k2");
@@ -641,6 +666,81 @@ test("a partly decided regrouping and a regrouping with a changed section are wi
   };
   expect(result.partial).toMatchObject([withheld]);
   expect(result.changed).toMatchObject([withheld]);
+});
+
+// An approval on a unit with unknown section keys cannot establish coverage of a pending key.
+test.each([
+  { label: "an older-shape unit in the same file", olderShape: true },
+  { label: "a version 3 unit with a missing sections blob", olderShape: false },
+])(
+  "an older approval on $label cannot cover an undecided section",
+  async ({ olderShape }) => {
+    const { cycleId, batchId, unitIds, store, events } = olderShape
+      ? sectionUnits([[K1]])
+      : sectionUnits([[K1], [K2]], 1);
+    const [first, older = mintUlid()] = unitIds;
+    const path = "src/x.ts";
+    const result = await withContent(
+      Effect.gen(function* () {
+        yield* store;
+        const newest = decide(cycleId, first!);
+        yield* Log.append([
+          ...events,
+          ...(olderShape
+            ? [olderShapeUnit(cycleId, batchId, older, path)]
+            : []),
+          decide(cycleId, older),
+          newest,
+        ]);
+        const answers = yield* Lineage.lastActs([
+          {
+            units: [],
+            sharing: [first!],
+            sectionKeys: [K1, K2],
+            paths: [path],
+          },
+        ]);
+        return { answers, newest: newest.id };
+      }),
+    );
+    expect(result.answers).toMatchObject([
+      {
+        kind: "known",
+        people: [
+          { kind: "withheld", actorId: human, decision: { id: result.newest } },
+        ],
+      },
+    ]);
+  },
+);
+
+// Complete approval coverage still requires a compared unit holding the newest decision.
+test("a fully approved regrouping is withheld when no compared unit holds the newest decision", async () => {
+  const {
+    cycleId,
+    unitIds: [first, second],
+    store,
+    events,
+  } = sectionUnits([[K1], [K2]]);
+  const result = await withContent(
+    Effect.gen(function* () {
+      yield* store;
+      const newest = decide(cycleId, second!);
+      yield* Log.append([...events, decide(cycleId, first!), newest]);
+      const answers = yield* Lineage.lastActs([
+        { units: [], sharing: [first!], sectionKeys: [K1, K2] },
+      ]);
+      return { answers, newest: newest.id };
+    }),
+  );
+  expect(result.answers).toMatchObject([
+    {
+      kind: "known",
+      people: [
+        { kind: "withheld", actorId: human, decision: { id: result.newest } },
+      ],
+    },
+  ]);
 });
 
 // A carry selects one decision and can keep only the comments that decision rests on.
@@ -996,27 +1096,7 @@ test("an act on an older-shape unit counts only in a file the new unit holds", a
             attribution: { cycleId, batchId },
             payload: { title: "Older", focus: "Older shape" },
           },
-          {
-            id: mintUlid(),
-            kind: "unit.recorded@2",
-            idempotencyKey: `unit:${older}`,
-            actor: agent,
-            occurredAt: at,
-            attribution: { cycleId, batchId, unitIds: [older] },
-            payload: {
-              title: "Older shape",
-              ownedRanges: [
-                {
-                  kind: "lines",
-                  side: "new",
-                  path,
-                  startLine: 40,
-                  endLine: 42,
-                },
-              ],
-              grouping: { gapLines: 20 },
-            },
-          },
+          olderShapeUnit(cycleId, batchId, older, path),
           asked,
         ]);
         const [answer] = yield* Lineage.lastActs([

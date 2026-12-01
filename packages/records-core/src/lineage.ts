@@ -816,11 +816,12 @@ const reading = Effect.gen(function* () {
         const heldKeys = keysOn(holdsOf.get(act.unitId)!, paths);
         const matched =
           heldKeys === null
-            ? [...pending]
+            ? null
             : [...heldKeys].filter((key) => pending.has(key));
-        if (matched.length === 0) continue;
+        if (matched?.length === 0) continue;
         if (act.kind === "retraction" && !(yield* counts(actorId, act)))
           continue;
+        if (matched === null) return undefined;
         for (const key of matched) pending.delete(key);
         last.push(act);
       }
@@ -836,7 +837,7 @@ const reading = Effect.gen(function* () {
         )
           return undefined;
         if (stored.value.event.payload.verdict !== "approve")
-          return last.length === 1 ? {} : undefined;
+          return last.length === 1 ? ("same-decision" as const) : undefined;
         const lane = yield* decisionLane(act.unitId);
         if (
           lane === null ||
@@ -845,7 +846,7 @@ const reading = Effect.gen(function* () {
         )
           lowestLane = lane;
       }
-      return { lowestLane };
+      return lowestLane;
     });
 
   const currentOf = new Map<
@@ -963,12 +964,15 @@ const reading = Effect.gen(function* () {
           if (last.kind === "retraction") continue;
           const decision = { id: last.id, seq: last.seq };
           let held = yield* heldBy(units, actorId, decision.id);
-          let basis: { readonly lowestLane?: Lane | null } | undefined;
+          let lowestLane: Lane | null | undefined;
           if (held === undefined && keys !== null) {
             const shared = yield* heldBy(sharing, actorId, decision.id);
             if (shared !== undefined) {
-              basis = yield* regroupedBasis(actorId, keys, paths);
-              if (basis !== undefined) held = shared;
+              const basis = yield* regroupedBasis(actorId, keys, paths);
+              if (basis !== undefined) {
+                held = shared;
+                if (basis !== "same-decision") lowestLane = basis;
+              }
             }
           }
           people.push(
@@ -980,7 +984,7 @@ const reading = Effect.gen(function* () {
                   decision,
                   unitId: held.unitId,
                   eventId: held.eventId,
-                  ...basis,
+                  ...(lowestLane === undefined ? {} : { lowestLane }),
                 },
           );
         }
@@ -1011,8 +1015,9 @@ const reading = Effect.gen(function* () {
  * just before it; a carried copy is not an act. A withdrawal as the last act, or no act, brings
  * nothing. The latest decision carries when one of `units` holds it or a standing copy. Otherwise,
  * with known keys, it carries from `sharing` only if every key's latest act is an approval or
- * every key's latest act is the same decision. Incomplete coverage, incompatible acts, a missing
- * holder, or exceeding the read limit during the per-key walk withholds that person's decision.
+ * every key's latest act is the same decision. A missing holder withholds the decision. The
+ * per-key walk also withholds if it reaches an act whose unit may cover a pending key but whose
+ * keys are unknown, finds incomplete coverage or incompatible acts, or exceeds its read limit.
  * If the first walk exceeds `ActsReadMax` before finding any act on the unit, or the connected
  * walk exceeds `ConnectedUnitsMax`, the unit is `not-known`.
  *

@@ -465,15 +465,41 @@ test("a partly decided regroup leaves the unit open and records a later-decision
   );
 });
 
-// An earlier approval in a lower lane must still count when the newest approval is in the new lane.
-test("a regrouped approval cannot lift work from a lower lane", async () => {
+// Every contributing approval must come from a known lane at least as high as the new unit's.
+test.each([
+  {
+    name: "a regrouped approval cannot lift work from a lower lane",
+    earlierLane: "agentic" as const,
+  },
+  {
+    name: "a regrouped approval does not carry when a decision unit has no known lane",
+    earlierLane: null,
+  },
+])("$name", async ({ earlierLane }) => {
   const { store, change, start, publish } = regrouping();
-  const retry = change("retry", 1, "agentic");
+  const retry = change("retry", 1, earlierLane ?? "human-required");
   const limit = change("limit", 20);
   const result = await store.run(
     Effect.gen(function* () {
       const first = yield* start([retry], [limit]);
-      yield* approve(first.unitFor(retry).unitId);
+      const retryUnit = first.unitFor(retry);
+      const decisionUnit = earlierLane === null ? mintUlid() : retryUnit.unitId;
+      if (earlierLane === null) {
+        const { event } = Option.getOrThrow(
+          yield* Log.get(retryUnit.recorded!.id),
+        );
+        if (event.kind !== "unit.recorded@3")
+          throw new Error("no unit recording");
+        yield* Log.append([
+          {
+            ...event,
+            id: mintUlid(),
+            idempotencyKey: `unit:${decisionUnit}`,
+            attribution: { ...event.attribution, unitIds: [decisionUnit] },
+          },
+        ]);
+      }
+      yield* approve(decisionUnit);
       yield* approve(first.unitFor(limit).unitId);
       const later = yield* publish([change("retry", 1), limit]);
       return { regrouped: later.unitFor(limit), gaps: later.gaps };
