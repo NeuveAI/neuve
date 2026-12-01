@@ -1056,9 +1056,10 @@ export class Builds {
 	async landAgent(api: ToolExecutionApi, context: Context): Promise<ToolExecutionResult> {
 		const chat = api.conversationId;
 		const member = this.agent(chat);
-		const git = this.options.host?.git;
+		const host = this.options.host;
 		const denied = "Only a path-scope implementer of an active plan can land work.";
-		if (member?.role !== "implementer" || member.part === undefined || !git) return refuse(denied);
+		if (member?.role !== "implementer" || member.part === undefined || !host) return refuse(denied);
+		const { git } = host;
 		const record = (await api.snapshot(BuildsDoc, context))?.records[member.build];
 		if (record?.build.state.kind !== "started" || record.build.merged) return refuse(denied);
 		const start = record.starts[agentKey(member.role, member.part)];
@@ -1090,8 +1091,31 @@ export class Builds {
 			agent.landed = { head, at: Date.now() };
 			return true;
 		}, context);
-		if (recorded) this.log("info", "build.agent.landed", { build: member.build, part: member.part, head, branch });
-		return answer(`Landed ${head} on ${branch}.`);
+		const build = member.build;
+		const fields = { build, branch, head };
+		if (recorded) this.log("info", "build.agent.landed", { ...fields, part: member.part });
+		const landed = `Landed ${head} on ${branch}.`;
+		const push = await git(path, ["push", "origin", `${planRef}:${planRef}`], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"]);
+		if (push.status === 0) {
+			this.log("info", "build.plan.pushed", fields);
+			return answer(landed);
+		}
+		const detail = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
+		this.log("warn", "build.plan.push.failed", { ...fields, error: detail });
+		const planningChat = record.build.chat as ConversationId;
+		const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, chat, head])}`;
+		await api.commit(async tx => {
+			const { messages } = await tx.doc(BuildsDoc);
+			if (messages.some(row => row.requestId === requestId)) return;
+			const text = `Git could not push branch ${branch} after landing ${head}.\n${detail}`;
+			messages.push({ requestId, message: { build, from: chat, to: planningChat, at: Date.now(), text } });
+		}, context);
+		await this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+			this.#messageFailed(requestId, build, planningChat, error)));
+		const snapshot = await api.snapshot(BuildsDoc, context);
+		const notice = snapshot?.messages.find(row => row.requestId === requestId);
+		const delivery = notice?.submission === undefined ? "The notice for the planning chat is recorded." : "The planning chat was told.";
+		return answer(`${landed} The push failed.\n${detail}\n${delivery}`);
 	}
 
 	async messageAgent({ to, part, text }: AgentMessageArgs, api: ToolExecutionApi, context: Context): Promise<ToolExecutionResult> {
