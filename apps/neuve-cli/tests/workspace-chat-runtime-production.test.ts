@@ -111,6 +111,7 @@ const MarkerEvent = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("prompt"),
+    pid: z.number().int(),
     content: z.union([
       z.string(),
       z.array(z.object({ type: z.literal("text"), text: z.string() })),
@@ -195,7 +196,7 @@ for await (const line of createInterface({input:process.stdin})) {
       models:[{value:'default', displayName:'Test default', description:'Fake model'}]
     } : {}}});
   } else if (message.type === 'user') {
-    record({type:'prompt', content:message.message.content});
+    record({type:'prompt', pid:process.pid, content:message.message.content});
     if (${holdBuilds} && JSON.stringify(message.message.content).includes('Approved plan')) continue;
     send({type:'rate_limit_event', rate_limit_info:{status:'allowed_warning', rateLimitType:'five_hour', utilization:0.9, resetsAt:2000000000}, uuid:crypto.randomUUID(), session_id:session});
     send({...${JSON.stringify(textDelta("Reply from the fake Claude executable"))}, session_id:session});
@@ -458,8 +459,21 @@ for (const [end, name] of [
           4_000,
           "the admitted agent in the channel",
         );
+        const secondBrief = `Approved plan "${second.plan.title}" (${second.plan.hash}).`;
         const admitted = await waitForChannel(
-          () => launches().at(end === "close" ? 2 : 1),
+          () => {
+            const events = markerEvents(fake.marker);
+            const prompt = events
+              .filter((event) => event.type === "prompt")
+              .find(({ content }) =>
+                typeof content === "string"
+                  ? content.includes(secondBrief)
+                  : content.some(({ text }) => text.includes(secondBrief)),
+              );
+            return events
+              .filter((event) => event.type === "started")
+              .find((event) => event.pid === prompt?.pid);
+          },
           4_000,
           "the admitted Claude process",
         );
@@ -750,6 +764,7 @@ test("production sources deliver a worker chat through a fake Claude executable 
     expect(events.filter((event) => event.type === "prompt")).toEqual([
       {
         type: "prompt",
+        pid: started.pid,
         content: [{ type: "text", text: "person: Production worker turn" }],
       },
     ]);
@@ -1016,6 +1031,7 @@ test("a Claude review route opens coding sessions on the built-in account's Clau
     expect(events.filter((event) => event.type === "prompt")).toEqual([
       {
         type: "prompt",
+        pid: expect.any(Number),
         content: [
           { type: "text", text: "person: Coding turn on the Claude route" },
         ],
