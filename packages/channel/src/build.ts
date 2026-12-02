@@ -57,6 +57,7 @@ type ScopeReadAnswer = { text: string; isError?: true };
 
 type Start = {
 	part?: string;
+	needs?: string[];
 	model?: ModelRef;
 	effort: Effort;
 	worktree?: Worktree;
@@ -64,7 +65,7 @@ type Start = {
 	lane: string;
 	pendingRuns?: SubmissionId[];
 	lastRun?: SubmissionId;
-	state: Extract<Build["state"], { kind: "starting" | "started" | "failed" }>;
+	state: Extract<Build["state"], { kind: "starting" | "started" | "failed" }> | { kind: "held" };
 } & (
 	| { role: "implementer" }
 	| { by: ConversationId; task: TaskId } & (
@@ -113,6 +114,7 @@ const StartParameters = Type.Object({
 	role: Role,
 	part: Type.Optional(Type.String()),
 	brief: Type.Optional(Type.String()),
+	needs: Type.Optional(Type.Array(Type.String())),
 }, { additionalProperties: false });
 const ScopeParameters = Type.Object({
 	question: Type.String({ pattern: "\\S" }),
@@ -129,10 +131,20 @@ const stopped = "The plan's agents have been stopped.";
 const pendingStart = "The agent start is recorded and will finish when work resumes.";
 export const waitForBrief = "Wait for the host to send the agent’s brief.";
 
+const isPendingStart = (state: Start["state"] | undefined) => state?.kind === "starting" || state?.kind === "held";
+const pathScopes = (parts: readonly string[]) => parts.map(part => JSON.stringify(part)).join(", ");
+
 function landingRefs({ build, starts }: StoredBuild, lane: Worktree | undefined) {
 	const path = starts[firstImplementer]?.worktree?.path;
 	const { branch } = build;
 	if (path && branch && lane) return { path, branch, planRef: `refs/heads/${branch}`, laneRef: `refs/heads/${lane.branch}` };
+}
+
+async function hasLanded(record: StoredBuild, git: BuildHost["git"] | undefined, agent: BuildAgent | undefined) {
+	if (!git || !agent?.landed) return false;
+	const target = landingRefs(record, record.starts[agentKey(agent.role, agent.part)]?.worktree);
+	return target !== undefined
+		&& (await git(target.path, ["merge-base", "--is-ancestor", target.laneRef, target.planRef])).status === 0;
 }
 
 function unknownAgent(records: readonly StoredBuild[]): string {
@@ -230,7 +242,7 @@ export function buildTools(builds: () => Builds) {
 		name: "neuve-build",
 		tools: [defineTool({
 			name: AGENT_START_TOOL,
-			description: "Ask the host to start another agent of this plan. Give an implementer a path scope in the part field and a brief. For a reviewer, the host writes the brief. A reviewer follows the implementer who asked for it, or the first implementer if the planning chat or a reviewer asked.",
+			description: "Ask the host to start another agent of this plan. Give an implementer a path scope in the part field and a brief. Use needs to name any existing implementer path scopes this one needs. The host starts it once all those scopes have landed on the plan's branch. For a reviewer, the host writes the brief. A reviewer follows the implementer who asked for it, or the first implementer if the planning chat or a reviewer asked.",
 			parameters: StartParameters,
 			replay: "safe",
 			execute: (args, api, context) => builds().startAgent(args, api, context),
@@ -688,7 +700,9 @@ export class Builds {
 			if (shared && (build.state.kind === "starting" || build.state.kind === "started")) {
 				build.state = { kind: "paused", reason: "shared" };
 			} else if (!shared && build.state.kind === "paused") {
-				build.state = starts[firstImplementer]!.state;
+				const { state } = starts[firstImplementer]!;
+				if (state.kind === "held") continue;
+				build.state = state;
 				resumed.push(build.id);
 			}
 		}
@@ -813,9 +827,7 @@ export class Builds {
 				const { role, part } = member;
 				const pathScope = role === "implementer" ? part : undefined;
 				const lane = pathScope === undefined ? undefined : start.worktree;
-				const target = lane && landingRefs(record, lane);
-				const landed = !failed && !record.stopping && agent.landed !== undefined && target !== undefined
-					&& (await this.options.host?.git(target.path, ["merge-base", "--is-ancestor", target.laneRef, target.planRef]))?.status === 0;
+				const landed = pathScope !== undefined && !record.stopping && await hasLanded(record, this.options.host?.git, agent);
 				if (latest) {
 					start.lastRun = input.id;
 					if (!record.stopping && !(await tx.doc(LiveDoc, chat)).run) {
@@ -833,9 +845,14 @@ export class Builds {
 					!(start.state.kind === "starting" && start.brief?.requestId === input.requestId))) return;
 				const requestIds: string[] = [];
 				const planningChat = build.chat as ConversationId;
+				const held = pathScope === undefined || landed ? [] : Object.values(record.starts).flatMap(other =>
+					other.state.kind === "held" && other.part !== undefined && other.needs?.includes(pathScope) ? [other.part] : []);
+				const heldNote = held.length
+					? ` The host is holding starts for ${pathScopes(held)} until ${JSON.stringify(pathScope)} lands.`
+					: "";
 				if (!failed && pathScope !== undefined && lane && !landed) {
 					const requestId = `${messagePrefix}unlanded:${JSON.stringify([build.id, chat, input.id])}`;
-					const text = `The turn for path scope ${JSON.stringify(pathScope)} ended on branch ${JSON.stringify(lane.branch)}. Its work has not landed on the plan's branch.`;
+					const text = `The turn for path scope ${JSON.stringify(pathScope)} ended on branch ${JSON.stringify(lane.branch)}. Its work has not landed on the plan's branch.${heldNote}`;
 					messages.push({ requestId, message: { build: build.id, from: chat, to: planningChat, at: Date.now(), text } });
 					requestIds.push(requestId);
 				}
@@ -862,7 +879,7 @@ export class Builds {
 				recipients.delete(chat);
 				for (const to of recipients) {
 					const requestId = failurePrefix + JSON.stringify([build.id, chat, notice.turn, to]);
-					messages.push({ requestId, message: { ...message, to }, failure: notice });
+					messages.push({ requestId, message: { ...message, to, text: to === planningChat ? text + heldNote : text }, failure: notice });
 					requestIds.push(requestId);
 				}
 				return { requestIds, failed };
@@ -996,19 +1013,20 @@ export class Builds {
 	}
 
 	async startAgent(
-		{ role, part, brief }: Static<typeof StartParameters>,
+		{ role, part, brief, needs }: Static<typeof StartParameters>,
 		api: ToolExecutionApi,
 		context: Context,
 	): Promise<ToolExecutionResult> {
 		let request: AgentStartArgs;
 		if (role === "reviewer") {
 			if (brief !== undefined) return refuse("The host writes the reviewer's brief.");
+			if (needs !== undefined) return refuse("Only implementers can name needs.");
 			if (part !== undefined && !part.trim()) return refuse("Give the reviewer a path scope or leave it out.");
 			request = { role, part };
 		} else {
 			if (!part?.trim()) return refuse("Give the implementer a path scope.");
 			if (!brief?.trim()) return refuse("Give the implementer a brief.");
-			request = { role, part, brief };
+			request = { role, part, brief, needs };
 		}
 		const key = agentKey(role, part);
 		const reserved = await api.commit(async tx => {
@@ -1061,9 +1079,21 @@ export class Builds {
 					source: { branch, base },
 				};
 			} else {
+				const { needs } = request;
+				if (needs?.includes(request.part)) {
+					return { refusal: `Path scope ${JSON.stringify(request.part)} cannot need itself.` };
+				}
+				const unknown = needs?.find(need => !starts[agentKey("implementer", need)]);
+				if (unknown !== undefined) {
+					const known = Object.values(starts).flatMap(start =>
+						start.role === "implementer" && start.part !== undefined ? [start.part] : []);
+					const available = known.length ? `The plan has starts for ${pathScopes(known)}.` : "The plan has no path-scope starts.";
+					return { refusal: `There is no start for ${JSON.stringify(unknown)} in this plan. ${available}` };
+				}
 				const approved = starts[firstImplementer]!;
 				starts[key] = {
 					...start, role: request.role, part: request.part, text: request.brief,
+					...(needs?.length ? { needs } : {}),
 					...(approved.model ? { model: { ...approved.model } } : {}), effort: approved.effort,
 				};
 			}
@@ -1077,8 +1107,12 @@ export class Builds {
 		if (role === "reviewer") void this.#syncPull(id, true);
 		await this.#track(this.#runStart(id, host, key));
 		const { build, starts } = (await api.snapshot(BuildsDoc, context))!.records[id]!;
-		const { state } = starts[key]!;
+		const { state, needs: recordedNeeds } = starts[key]!;
 		if (state.kind === "failed") return refuse(state.detail);
+		if (state.kind === "held") {
+			const verb = recordedNeeds?.length === 1 ? "lands" : "land";
+			return answer(`The start for ${JSON.stringify(part)} is held until ${pathScopes(recordedNeeds ?? [])} ${verb} on the plan's branch.`);
+		}
 		if (state.kind === "starting") return build.state.kind === "stopped" ? refuse(stopped) : answer(pendingStart);
 		return answer(part === undefined ? `The ${role} started.` : `The ${role} for ${part} started.`);
 	}
@@ -1114,16 +1148,23 @@ export class Builds {
 				return refuse(`${detail}\nAsk again later.`);
 			}
 		}
-		const recorded = await api.commit(async tx => {
-			const { build } = (await tx.doc(BuildsDoc)).records[member.build]!;
+		const { recorded, held } = await api.commit(async tx => {
+			const { build, starts } = (await tx.doc(BuildsDoc)).records[member.build]!;
 			const agent = build.agents[member.index]!;
-			if (agent.landed?.head === head) return false;
-			agent.landed = { head, at: Date.now() };
-			return true;
+			const recorded = agent.landed?.head !== head;
+			if (recorded) agent.landed = { head, at: Date.now() };
+			const held = Object.keys(starts).filter(key => starts[key]?.state.kind === "held");
+			return { recorded, held };
 		}, context);
 		const build = member.build;
 		const fields = { build, branch, head };
 		if (recorded) this.log("info", "build.agent.landed", { ...fields, part: member.part });
+		if (held.length) {
+			void this.#track(Promise.all(held.map(key => this.#runStart(build, host, key))).then(
+				() => {},
+				error => this.log("error", "build.resume.failed", { build, ...failure(error) }),
+			));
+		}
 		const landed = `Landed ${head} on ${branch}.`;
 		const push = await git(path, ["push", "origin", `${planRef}:${planRef}`], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"]);
 		if (push.status === 0) {
@@ -1245,7 +1286,7 @@ export class Builds {
 					if (build.state.kind === "delivered" && revision) {
 						await this.#deliver(build.state.to, host);
 					}
-					await Promise.all(Object.entries(starts).filter(([, start]) => start.state.kind === "starting")
+					await Promise.all(Object.entries(starts).filter(([, start]) => isPendingStart(start.state))
 						.map(([key]) => this.#runStart(build.id, host, key)));
 					await this.#deliver(build.id, host);
 				} catch (error) {
@@ -1258,7 +1299,7 @@ export class Builds {
 
 	#runStart(id: string, host: BuildHost, key: string) {
 		return this.#resumePending(host, id, `${id}:${key}`, () => this.#start(id, host, key),
-			() => this.#document?.records[id]?.starts[key]?.state.kind === "starting");
+			() => isPendingStart(this.#document?.records[id]?.starts[key]?.state));
 	}
 
 	async #resumePending(host: BuildHost, id: string, key: string, run: () => Promise<void>, pending: () => boolean) {
@@ -1428,7 +1469,7 @@ export class Builds {
 	async #start(id: string, host: BuildHost, key: string): Promise<void> {
 		const record = (await this.harness.snapshot(BuildsDoc, context))?.records[id];
 		const start = record?.starts[key];
-		if (!this.#canSend(id) || !record || start?.state.kind !== "starting") return;
+		if (!this.#canSend(id) || !record || !start || !isPendingStart(start.state)) return;
 		const { role, part, lane } = start;
 		const first = key === firstImplementer;
 		const by = "by" in start ? start.by : undefined;
@@ -1439,6 +1480,39 @@ export class Builds {
 			}, context);
 		const log = (event: string, fields?: Record<string, unknown>) =>
 			this.log("info", event, { build: id, role, part, ...fields });
+		const { needs } = start;
+		if (needs && !start.worktree) {
+			const result = await this.harness.commit(async tx => {
+				const { records, messages } = await tx.doc(BuildsDoc);
+				const current = records[id]!;
+				if (!this.#canSend(id)) return;
+				const agents = needs.map(need => current.build.agents.find(agent => agent.role === "implementer" && agent.part === need));
+				const landed = await Promise.all(agents.map(agent => hasLanded(current, host.git, agent)));
+				const ready = landed.every(Boolean);
+				const saved = current.starts[key]!;
+				const kind = ready ? "starting" : "held";
+				if (saved.state.kind === kind) return { ready };
+				saved.state = { kind };
+				const to = current.build.chat as ConversationId;
+				if (ready || part === undefined || by === undefined || by === to) return { ready };
+				const need = agents.find((agent, index) => !landed[index] && (agent?.state === "failed" || agent?.state === "stopped"))?.part;
+				if (need === undefined) return { ready };
+				const requestId = `${messagePrefix}held:${JSON.stringify([id, key, need])}`;
+				if (messages.some(row => row.requestId === requestId)) return { ready };
+				const text = `The host is holding the start for ${JSON.stringify(part)} until ${JSON.stringify(need)} lands.`;
+				messages.push({ requestId, message: { build: id, from: by, to, at: Date.now(), text } });
+				return { ready, requestId, to };
+			}, context);
+			if (!result) return;
+			const { ready, requestId, to } = result;
+			if (ready === false && start.state.kind === "starting") log("build.agent.held", { needs });
+			if (ready && start.state.kind === "held") log("build.agent.released", { needs });
+			if (requestId !== undefined) {
+				await host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+					this.#messageFailed(requestId, id, to, error));
+			}
+			if (!ready || !this.#canSend(id)) return;
+		}
 		let detail = `The ${role}'s worktree could not be created.`;
 		try {
 			const planBranch = record.build.branch ?? record.starts[firstImplementer]?.worktree?.branch;
