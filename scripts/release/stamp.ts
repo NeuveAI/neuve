@@ -1,6 +1,10 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
+import {
+  ACE_RELEASE_PATH,
+  releaseSchema,
+  releaseVersionSchema,
+} from "../../apps/neuve-cli/src/release-metadata.ts";
 
 const root = resolve(import.meta.dir, "../..");
 
@@ -14,19 +18,23 @@ export const stampInstaller = (script: string, version: string) => {
   return script.replace(line, `\nshipped_version=${version}\n`);
 };
 
-/** The version inside one release archive, read from its `lib/neuve/release.json`. */
+/** Read the version from the archive's own release record. */
 const archiveVersion = async (archive: string, name: string) => {
-  const target = name.replace(/^neuve-/, "").replace(/\.tar\.gz$/, "");
-  const child = Bun.spawn(
-    ["tar", "-xOzf", archive, `neuve-${target}/lib/neuve/release.json`],
-    { stdout: "pipe", stderr: "pipe" },
-  );
+  const top = name.replace(/\.tar\.gz$/, "");
+  const ace = name.startsWith("neuve-ace-");
+  const record = ace ? `${ACE_RELEASE_PATH}/version` : "lib/neuve/release.json";
+  const child = Bun.spawn(["tar", "-xOzf", archive, `${top}/${record}`], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [text, code] = await Promise.all([
     new Response(child.stdout).text(),
     child.exited,
   ]);
-  if (code !== 0) throw new Error(`${name} has no readable release.json.`);
-  return releaseSchema.parse(JSON.parse(text)).version;
+  if (code !== 0) throw new Error(`${name} has no readable ${record}.`);
+  return ace
+    ? releaseVersionSchema.parse(text.trimEnd())
+    : releaseSchema.parse(JSON.parse(text)).version;
 };
 
 /**
@@ -37,7 +45,7 @@ export const stampFolder = async (folder: string) => {
   const archives = (await readdir(folder))
     .filter((name) => /^neuve-.*\.tar\.gz$/.test(name))
     .sort();
-  if (archives.length === 0)
+  if (!archives.some((name) => !name.startsWith("neuve-ace-")))
     throw new Error(
       `${folder} has no release archives to stamp an installer for.`,
     );

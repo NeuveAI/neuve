@@ -27,6 +27,7 @@ export const installer = join(root, "scripts/install.sh");
 /** This host's release target: darwin-arm64, linux-x64 or linux-arm64. */
 export const TARGET = `${process.platform}-${process.arch}`;
 export const ASSET = `neuve-${TARGET}.tar.gz`;
+export const ACE_ASSET = `neuve-ace-${TARGET}.tar.gz`;
 
 const hash = async (path: string) =>
   createHash("sha256")
@@ -97,6 +98,7 @@ export const tinyRelease = async (
   version: string,
   options: Readonly<{
     skills?: boolean;
+    ace?: boolean;
     /** Answers `setup --help` naming `neuve setup upgrade`, and `setup upgrade` (exiting 1 for `fails`). */
     setupSteps?: boolean | "fails";
     /** Changes the staged tree before it is packed: a way to plant bad members. */
@@ -210,6 +212,29 @@ export const tinyRelease = async (
     { env: { ...process.env, COPYFILE_DISABLE: "1" }, stderr: "pipe" },
   );
   if (packed.exitCode !== 0) throw new Error(packed.stderr.toString());
+  if (options.ace) {
+    const aceName = `neuve-ace-${TARGET}`;
+    const ace = join(content, aceName, "lib/neuve/ace");
+    await mkdir(join(ace, "app"), { recursive: true });
+    await writeFile(
+      join(ace, "app/index.html"),
+      `<title>Ace ${version}</title>`,
+    );
+    await writeFile(join(ace, "version"), `${version}\n`);
+    const result = Bun.spawnSync(
+      [
+        "tar",
+        "--no-xattrs",
+        "-czf",
+        join(assets, ACE_ASSET),
+        "-C",
+        content,
+        aceName,
+      ],
+      { env: { ...process.env, COPYFILE_DISABLE: "1" }, stderr: "pipe" },
+    );
+    if (!result.success) throw new Error(result.stderr.toString());
+  }
   await writeFile(join(assets, "install.sh"), await readFile(installer));
   await writeChecksums(assets);
   return { directory, archive, sums: join(assets, "SHA256SUMS"), version };

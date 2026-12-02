@@ -1,11 +1,10 @@
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Effect } from "effect";
 import { z } from "zod";
 import { resolveStoreLocation, Starter } from "@neuve/records-core";
-import { reviewFetch } from "../../neuve-web/apps/web/serve-handler.ts";
+import { loadDeskFetch } from "./review-desk-server.ts";
 import { claimDesk, deskSocket, liveDesk } from "./review-desk-claim.ts";
 import { diagnoseDesk, REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
 import { requireRepositorySetup } from "./setup-status.ts";
@@ -21,10 +20,6 @@ export const REVIEW_DESK_HELP = `Usage: neuve review ${REVIEW_DESK_COMMAND} [--r
   Run neuve setup in the repository first.
 `;
 
-const fetchHandler = z.custom<
-  (request: Request) => Response | Promise<Response>
->((value) => typeof value === "function");
-const serverEntry = z.object({ default: z.object({ fetch: fetchHandler }) });
 const portNumber = z.coerce.number().int().min(0).max(65535);
 
 // What a page asks for while the desk restarts on a reinstalled version; it reloads by itself.
@@ -41,7 +36,7 @@ const addressInUse = (error: unknown) =>
 /**
  * `neuve review desk`: serves the installed desk folder from this process, so neither Bun nor a
  * build is needed at run time. The web app picks its repository when its server starts
- * (`NEUVE_REPOSITORY`), so one desk folder, built once for `/`, serves any repository.
+ * (`NEUVE_REPOSITORY`), so one desk folder serves any repository.
  */
 export const runReviewDesk = async (
   args: readonly string[],
@@ -112,15 +107,7 @@ export const runReviewDesk = async (
     delete process.env["NEUVE_CODING_URL"];
     delete process.env["NEUVE_HOST_URL"];
     delete process.env["NEUVE_HOST_TOKEN_FILE"];
-    const entry = serverEntry.parse(
-      await import(
-        pathToFileURL(join(desk.directory, "server/server.js")).href
-      ),
-    );
-    const client = await realpath(join(desk.directory, "client"));
-    const served = reviewFetch(client, "/", (request) =>
-      entry.default.fetch(request),
-    );
+    const served = await loadDeskFetch(desk.directory, "/");
     // This process keeps the server it loaded; an install replaces the folder beside it. Once
     // desk.json is another file, no page mixes the new client with the old server: the desk
     // restarts on the new version once the installer has let go of the prefix.

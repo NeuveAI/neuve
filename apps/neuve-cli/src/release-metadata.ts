@@ -26,6 +26,9 @@ export const RELEASE_TARGETS = [
   "linux-arm64",
 ] as const;
 
+/** The optional Ace part is listed here after the installer places it under the prefix. */
+export const ACE_RELEASE_PATH = "lib/neuve/ace";
+
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const revision = z.string().regex(/^[0-9a-f]{40,64}$/);
 

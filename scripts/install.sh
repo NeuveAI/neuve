@@ -47,6 +47,8 @@ dry_run=0
 force=0
 uninstall=0
 archive=
+ace_archive=
+with_ace=${NEUVE_WITH:-}
 checksums=
 temporary=
 staging=
@@ -270,7 +272,8 @@ show_help() {
     else start_tag='v<version>'; tag_note="Replace v<version> with the release's tag on GitHub, such as v0.1.0-preview.1."; fi
     cat <<HELP
 Usage: sh install.sh [--version <version>] [--prefix <folder>] [--no-modify-path] [--no-skills]
-                     [--force] [--dry-run] [--uninstall] [--archive <file> --checksums <file>]
+                     [--with ace] [--force] [--dry-run] [--uninstall]
+                     [--archive <file> --checksums <file> [--ace-archive <file>]]
 
 Installs Neuve from a release of the GitHub repository $repo. It checks the release against its
 SHA256SUMS before anything is installed.
@@ -297,22 +300,26 @@ Options:
   --prefix <folder>    Where to install. Default: ~/.neuve. Also NEUVE_INSTALL_DIR.
   --no-modify-path     Don't add <prefix>/bin to PATH in your shell startup file.
   --no-skills          Don't offer the agent skills after installing.
+  --with ace          Install Ace's coding app in the browser for neuve workspace. Also NEUVE_WITH=ace.
   --no-agent           Don't set up the launchd agent or systemd timer that starts background
                        workers at login and every 5 minutes. Also NEUVE_NO_AGENT=1.
   --force              Install the same version again, or replace a copy built from source.
   --dry-run            Print what the install would do, and change nothing.
   --uninstall          Remove Neuve from the prefix. Records and settings are kept.
   --archive <file> --checksums <file>
-                       Install from release files you already downloaded.
+                       Install from release files you already downloaded. Use --ace-archive <file>
+                       for the matching Ace archive when adding or upgrading Ace.
 HELP
 }
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --version|--prefix|--archive|--checksums)
+        --version|--prefix|--archive|--checksums|--with|--ace-archive)
             [ "$#" -ge 2 ] || fail "$1 needs a value."
             case "$1" in
                 --version) version=$2; version_option="The version" ;; --prefix) prefix=$2 ;;
                 --archive) archive=$2 ;; --checksums) checksums=$2 ;;
+                --with) [ "$2" = ace ] || fail '--with accepts ace.'; with_ace=$2 ;;
+                --ace-archive) ace_archive=$2 ;;
             esac
             shift 2 ;;
         --no-modify-path) no_path=1; shift ;;
@@ -325,6 +332,8 @@ while [ "$#" -gt 0 ]; do
         *) fail "Unknown option: $1. Run with --help to see the options." ;;
     esac
 done
+
+case "$with_ace" in ''|ace) ;; *) fail 'NEUVE_WITH accepts ace.' ;; esac
 
 startup_paths_valid=0
 if no_controls "$HOME" && no_controls "${ZDOTDIR:-$HOME}" && no_controls "$PWD"; then startup_paths_valid=1; fi
@@ -360,6 +369,9 @@ case "$arch" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=x64 ;; *) fail "
 target=$platform-$arch
 os_name=$os
 asset=neuve-$target.tar.gz
+ace_name=neuve-ace-$target
+ace_asset=$ace_name.tar.gz
+ace_component=lib/neuve/ace
 
 # Resolve existing ancestors without creating the prefix, including aliases of .local.
 physical() (
@@ -405,7 +417,7 @@ folded=$(printf '%s' "$prefix" | tr '[:upper:]' '[:lower:]')
 case "$folded" in */.local|*/.local/*) fail "$source_folder_message" ;; esac
 # Every folder an install writes into, below the prefix. lib/neuve/desk is the review desk, once a
 # release carries it.
-payload_folders=' /bin /lib /lib/neuve /lib/neuve/semantic /lib/neuve/desk /share /share/neuve /share/neuve/notices /share/neuve/skills'
+payload_folders=' /bin /lib /lib/neuve /lib/neuve/semantic /lib/neuve/desk /lib/neuve/ace /share /share/neuve /share/neuve/notices /share/neuve/skills'
 refuse_shared_home() {
     path_output physical "$1/.local" || fail 'Can'\''t resolve the .local folder in your home, which the install must stay out of.'
     shared=$path_value
@@ -493,6 +505,7 @@ version_order() {
 refresh_ownership() {
     owned=0
     old_version=
+    installed_ace=0
     old_version_unreadable=0
     current_hash=absent
     if [ ! -L "$prefix/bin/neuve" ] && [ -f "$prefix/bin/neuve" ]; then
@@ -508,6 +521,7 @@ refresh_ownership() {
             elif [ "$uninstall" = 1 ] && [ ! -e "$prefix/bin/neuve" ] && [ ! -L "$prefix/bin/neuve" ]; then owned=1; fi
         fi
         if [ "$owned" = 1 ]; then
+            if grep -Eq '^[[:space:]]*"lib/neuve/ace",?[[:space:]]*$' "$lib/release.json"; then installed_ace=1; fi
             old_version=$(json_string "$lib/release.json" version)
             valid_version "$old_version" || { old_version=; old_version_unreadable=1; }
         fi
@@ -527,6 +541,7 @@ foreign_payload() {
     [ -n "$foreign_files" ]
 }
 refresh_ownership
+wants_ace() { [ "$with_ace" = ace ] || [ "$installed_ace" = 1 ]; }
 
 plist=$HOME/Library/LaunchAgents/dev.neuve.worker.plist
 agent_log=$HOME/Library/Logs/neuve-worker-sweep.log
@@ -1007,6 +1022,7 @@ if [ "$uninstall" = 1 ]; then
     if [ "$dry_run" = 1 ]; then
         say "Dry run: nothing is removed or changed."
         say "Would remove Neuve from $prefix (bin/neuve, lib/neuve, share/neuve/notices, share/neuve/skills), and the line the installer added to PATH."
+        if [ "$installed_ace" = 1 ]; then say "Would remove Ace from $lib/ace."; fi
         say 'Would keep Records in each repository'\''s .git/neuve/ folder, and settings in your user data folder.'
         exit 0
     fi
@@ -1141,6 +1157,9 @@ case "$version" in
 esac
 if [ -n "$tag" ] && ! valid_version "${tag#v}"; then fail "$version_option must be latest or a release version such as 0.1.0-preview.1."; fi
 [ -z "$archive" ] && [ -z "$checksums" ] || { [ -n "$archive" ] && [ -n "$checksums" ]; } || fail 'Use --archive and --checksums together.'
+if [ -n "$ace_archive" ]; then
+    [ -n "$archive" ] && wants_ace || fail 'Use --ace-archive with --archive when adding or upgrading Ace.'
+fi
 critical=1
 temporary=$(trap '' $handled_signals; exec mktemp -d "${TMPDIR:-/tmp}/neuve-install.XXXXXXXX")
 finish_critical
@@ -1159,7 +1178,8 @@ compare_installed() {
     fi
     # The same version again installs in place when the background agent is set up: that run is
     # also how a half-finished agent is repaired. Without the agent there is nothing to repair.
-    if [ "$order" = 0 ] && [ "$force" = 0 ] && [ "$no_agent" = 1 ]; then
+    if [ "$order" = 0 ] && [ "$force" = 0 ] && [ "$no_agent" = 1 ] &&
+        { [ "$with_ace" != ace ] || { [ "$installed_ace" = 1 ] && [ -f "$lib/ace/app/index.html" ]; }; }; then
         say "neuve $old_version is already installed at $prefix/bin/neuve, so nothing changed. To install it again, add --force."
         exit 0
     fi
@@ -1167,14 +1187,31 @@ compare_installed() {
 
 # The archive against SHA256SUMS, before anything reads or unpacks it.
 verify_archive() {
-    [ -f "$archive" ] && [ -f "$checksums" ] || fail 'Can'\''t find the archive or SHA256SUMS file. Check the --archive and --checksums paths.'
-    expected=$(awk -v name="$asset" '$2 == name && length($1) == 64 && $1 !~ /[^0-9a-f]/ {print $1}' "$checksums")
-    [ "${#expected}" = 64 ] || fail "SHA256SUMS doesn't list $asset exactly once, so it can't be checked."
+    [ -f "$1" ] && [ -f "$checksums" ] || fail "Can't find $2 or SHA256SUMS. Check the release file paths."
+    expected=$(awk -v name="$2" '$2 == name && length($1) == 64 && $1 !~ /[^0-9a-f]/ {print $1}' "$checksums")
+    [ "${#expected}" = 64 ] || fail "SHA256SUMS doesn't list $2 exactly once, so it can't be checked."
     [ -n "$hash_tool" ] || fail 'Install shasum or sha256sum to verify the release.'
-    actual=$(hash_file "$archive") || fail 'Can'\''t read the release archive.'
+    actual=$(hash_file "$1") || fail 'Can'\''t read the release archive.'
     actual=${actual%% *}
-    [ "$actual" = "$expected" ] || fail "$asset doesn't match SHA256SUMS, so nothing was installed."
+    [ "$actual" = "$expected" ] || fail "$2 doesn't match SHA256SUMS, so nothing was installed."
 }
+# Check the archive's paths and types before extraction, including the Ace archive's single payload folder.
+check_members() {
+    protected tar -tzf "$1" >"$temporary/members" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'Can'\''t read the release archive.'; }
+    while IFS= read -r member; do
+        case "$member" in "$2/"*) ;; *) fail 'The archive has an unexpected top-level folder.' ;; esac
+        case "/${member%/}/" in */../*|*/./*|*'//'*) fail 'The archive contains an unsafe path.' ;; esac
+        if [ "$2" = "$ace_name" ]; then
+            case "$member" in
+                "$2/"|"$2/lib/"|"$2/lib/neuve/"|"$2/$ace_component/"*) ;;
+                *) fail 'The Ace archive contains a path outside its payload folder.' ;;
+            esac
+        fi
+    done <"$temporary/members"
+    protected tar -tvzf "$1" >"$temporary/modes" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'Can'\''t inspect the release archive.'; }
+    if LC_ALL=C grep -Eq '^[^d-]' "$temporary/modes"; then fail 'The archive contains a link or special file.'; fi
+}
+
 route=
 token=
 json_value() {
@@ -1275,7 +1312,7 @@ resolve_tag() {
 no_build_here() {
     [ -f "$1" ] || return 0
     awk -v name="$asset" '$2 == name { found = 1 } END { exit found ? 0 : 1 }' "$1" && return 0
-    listed_builds=$(awk '$2 ~ /^neuve-.*\.tar\.gz$/ { name = $2; sub(/^neuve-/, "", name); sub(/\.tar\.gz$/, "", name)
+    listed_builds=$(awk '$2 ~ /^neuve-(darwin|linux)-.*\.tar\.gz$/ { name = $2; sub(/^neuve-/, "", name); sub(/\.tar\.gz$/, "", name)
         if (name == "darwin-arm64") name = "Macs with Apple silicon"; else if (name == "linux-x64") name = "Linux on x64"; else if (name == "linux-arm64") name = "Linux on arm64"
         list = list (list == "" ? "" : ", ") name } END { print list }' "$1")
     [ -n "$listed_builds" ] || return 0
@@ -1318,6 +1355,7 @@ download_release() {
         [ "$api_status" = 200 ] || github_error "$api_status" "the release $tag"
         archive_id=
         sums_id=
+        ace_id=
         index=0
         while json_value "$temporary/release.json" "assets.$index.name"; do
             name=$json_value
@@ -1325,6 +1363,7 @@ download_release() {
             case "$json_value" in ''|*[!0-9]*) json_value= ;; esac
             if [ "$name" = "$asset" ]; then archive_id=$json_value; fi
             if [ "$name" = SHA256SUMS ]; then sums_id=$json_value; fi
+            if [ "$name" = "$ace_asset" ]; then ace_id=$json_value; fi
             index=$((index + 1))
         done
         [ -n "$archive_id" ] && [ -n "$sums_id" ] || fail "The release $tag in $repo has no $asset or SHA256SUMS."
@@ -1333,6 +1372,18 @@ download_release() {
     fi
     [ -f "$archive" ] || no_build_here "$checksums"
     [ -f "$archive" ] && [ -f "$checksums" ] || fail "The download of $tag from $repo is missing $asset or SHA256SUMS."
+}
+
+download_ace() {
+    ace_archive=$download/$ace_asset
+    case "$route" in
+        public) public_get "$downloads/$repo/releases/download/v$installed_version/$ace_asset" "$ace_archive" "$ace_asset" ;;
+        gh) protected gh release download "$tag" --repo "$repo" --pattern "$ace_asset" --dir "$download" 2>"$temporary/gh-error" || {
+            show_error "$temporary/gh-error"; fail "Couldn't download $ace_asset for $tag from $repo. Nothing was installed."; } ;;
+        token)
+            [ -n "$ace_id" ] || fail "The release $tag in $repo has no $ace_asset. Nothing was installed."
+            api_asset "$ace_id" "$ace_archive" "$ace_asset" ;;
+    esac
 }
 
 latest_note=
@@ -1349,7 +1400,8 @@ if [ "$route" != archive ]; then
 fi
 if [ "$dry_run" = 1 ]; then
     if [ "$route" = archive ]; then
-        verify_archive
+        verify_archive "$archive" "$asset"
+        if wants_ace; then verify_archive "$ace_archive" "$ace_asset"; fi
         protected tar -xOzf "$archive" "neuve-$target/lib/neuve/release.json" >"$temporary/release-record" 2>/dev/null || fail 'The archive has no release.json.'
         archive_version=$(json_string "$temporary/release-record" version)
         valid_version "$archive_version" || fail 'The release has no valid version.'
@@ -1358,6 +1410,7 @@ if [ "$dry_run" = 1 ]; then
             fail 'The release doesn'\''t match the version you asked for.'
         fi
         compare_installed "$archive_version"
+        if wants_ace && [ -z "$ace_archive" ]; then fail 'Add --ace-archive <file> for the matching Ace archive.'; fi
         say "Release: neuve $archive_version from $archive, checked against $checksums."
         if xattr -p com.apple.quarantine "$archive" >/dev/null 2>&1; then say "A real install would stop here: macOS marks $archive as downloaded from the internet. To clear the mark, run: xattr -d com.apple.quarantine \"$archive\"."; fi
     else
@@ -1371,6 +1424,7 @@ if [ "$dry_run" = 1 ]; then
     fi
     if [ "$owned" = 1 ] && [ -n "$old_version" ]; then installed_note="replacing neuve $old_version"; else installed_note="a new install"; fi
     say "Would install into $prefix ($installed_note)."
+    if wants_ace; then say "Would install Ace from ${ace_archive:-$ace_asset}, checked against the same SHA256SUMS."; fi
     case ":$PATH:" in
         *":$prefix/bin:"*) say "PATH: $prefix/bin is already on PATH." ;;
         *)
@@ -1393,23 +1447,13 @@ if [ "$route" != archive ]; then
     if [ -n "$tag" ]; then say "Downloading neuve $tag for $target."; else say "Downloading the newest neuve for $target."; fi
     download_release
 fi
-# The token is needed only for the download.
-unset GH_TOKEN GITHUB_TOKEN 2>/dev/null || :
-token=
 say 'Checking the release against SHA256SUMS and unpacking it.'
-verify_archive
+verify_archive "$archive" "$asset"
 # A file downloaded through a browser carries macOS's quarantine mark, which tar passes to every file
 # it unpacks. macOS then holds the unsigned neuve at its first run, so stop before running anything.
 quarantine_message="macOS marks $archive as downloaded from the internet (com.apple.quarantine), so it would stop neuve from running. Nothing was installed. To clear the mark, run: xattr -d com.apple.quarantine \"$archive\". Then run the same command again."
 if xattr -p com.apple.quarantine "$archive" >/dev/null 2>&1; then fail "$quarantine_message"; fi
-# Reject traversal and links before extracting anything under the prefix.
-protected tar -tzf "$archive" >"$temporary/members" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'Can'\''t read the release archive.'; }
-while IFS= read -r member; do
-    case "$member" in "neuve-$target/"*) ;; *) fail 'The archive has an unexpected top-level folder.' ;; esac
-    case "/$member" in */../*|*/./*|*'//'*) fail 'The archive contains an unsafe path.' ;; esac
-done <"$temporary/members"
-protected tar -tvzf "$archive" >"$temporary/modes" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'Can'\''t inspect the release archive.'; }
-if LC_ALL=C grep -Eq '^[^d-]' "$temporary/modes"; then fail 'The archive contains a link or special file.'; fi
+check_members "$archive" "neuve-$target"
 # The release's own record decides the version, before anything under the prefix changes.
 protected tar -xOzf "$archive" "neuve-$target/lib/neuve/release.json" >"$temporary/release-record" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'The archive has no release.json.'; }
 [ "$(json_string "$temporary/release-record" target)" = "$target" ] || fail 'This release is built for another platform.'
@@ -1420,11 +1464,38 @@ if [ -n "$tag" ] && [ "v$installed_version" != "$tag" ]; then
     fail 'The release doesn'\''t match the version you asked for.'
 fi
 compare_installed "$installed_version"
+ace_payload=
+if wants_ace; then
+    if [ "$route" != archive ]; then
+        say "Downloading Ace for neuve $installed_version on $target."
+        download_ace
+    fi
+    [ -n "$ace_archive" ] || fail 'Add --ace-archive <file> for the matching Ace archive.'
+    if xattr -p com.apple.quarantine "$ace_archive" >/dev/null 2>&1; then
+        fail "macOS marks $ace_archive as downloaded from the internet. Run: xattr -d com.apple.quarantine \"$ace_archive\". Then run the same command again."
+    fi
+    # Inspect and extract the same private copy even when the archive came from a local path.
+    protected cp "$ace_archive" "$temporary/ace.tar.gz" || fail "Can't read $ace_archive."
+    verify_archive "$temporary/ace.tar.gz" "$ace_asset"
+    check_members "$temporary/ace.tar.gz" "$ace_name"
+    protected tar -xzf "$temporary/ace.tar.gz" -C "$temporary" 2>"$temporary/tar-error" || { show_error "$temporary/tar-error"; fail 'Can'\''t unpack the Ace archive.'; }
+    ace_payload=$temporary/$ace_name/$ace_component
+    [ -f "$ace_payload/app/index.html" ] && [ -f "$ace_payload/version" ] || fail 'The Ace archive is incomplete.'
+    printf '%s\n' "$installed_version" | cmp -s - "$ace_payload/version" || fail 'The Ace archive has a different release version. Nothing was installed.'
+fi
+# The token is needed only for the downloads.
+unset GH_TOKEN GITHUB_TOKEN 2>/dev/null || :
+token=
 if [ "$owned" = 0 ] && [ "$force" = 0 ] && foreign_payload; then fail 'This folder already has a bin/neuve, lib/neuve or share/neuve that this installer didn'\''t write. Choose another folder with --prefix, or use --force to replace it.'; fi
 create_directory "$prefix"
 take_lock
 refresh_ownership
 compare_installed "$installed_version"
+if wants_ace; then
+    [ -n "$ace_payload" ] || fail 'Another install added Ace to this prefix. Run the same command again to upgrade both parts.'
+else
+    ace_payload=
+fi
 if [ "$owned" = 0 ] && [ "$force" = 0 ] && foreign_payload; then fail 'This folder already has a bin/neuve, lib/neuve or share/neuve that this installer didn'\''t write. Choose another folder with --prefix, or use --force to replace it.'; fi
 stage_candidate=$prefix/.staging.$$
 critical=1
@@ -1441,6 +1512,15 @@ if xattr -r -l "$stage" 2>/dev/null | grep -q 'com\.apple\.quarantine'; then fai
 release=$stage/lib/neuve/release.json
 [ -f "$release" ] || fail 'The archive has no release.json.'
 cmp -s "$release" "$temporary/release-record" || fail 'The archive changed while it was being installed, so nothing was replaced.'
+[ ! -e "$stage/$ace_component" ] || fail 'Ace must come from its own archive.'
+if [ -n "$ace_payload" ]; then
+    protected cp -Rp "$ace_payload" "$stage/$ace_component"
+    sed '/^[[:space:]]*"files": \[ *$/a\
+    "lib/neuve/ace",
+' "$release" >"$temporary/release-with-ace"
+    grep -Eq '^[[:space:]]*"lib/neuve/ace",$' "$temporary/release-with-ace" || fail 'The release.json cannot record Ace.'
+    protected mv "$temporary/release-with-ace" "$release"
+fi
 reported=$("$stage/bin/neuve" --version 2>"$temporary/version-error") || { show_error "$temporary/version-error"; fail 'The downloaded neuve doesn'\''t run on this machine, so nothing was replaced.'; }
 [ "$reported" = "neuve $installed_version" ] || fail 'The downloaded neuve reports a different version from its release.json, so nothing was replaced.'
 staged_hash=$(hash_file "$stage/bin/neuve")
@@ -1454,7 +1534,7 @@ protected rm "$stage/lib/neuve/install.json.in"
 for file in "$prefix/bin/neuve" "$lib/entire-graph" "$lib/install.json" "$lib/release.json"; do
     if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then fail "$file isn't a plain file, so the installer won't replace it. Move it away and try again."; fi
 done
-for folder in "$lib/semantic" "$lib/desk" "$share/notices" "$share/skills"; do
+for folder in "$lib/semantic" "$lib/desk" "$lib/ace" "$share/notices" "$share/skills"; do
     if [ -L "$folder" ] || { [ -e "$folder" ] && [ ! -d "$folder" ]; }; then fail "$folder isn't a real folder, so the installer won't replace it. Move it away and try again."; fi
 done
 create_directory "$prefix/bin"
@@ -1494,6 +1574,7 @@ transaction=1
 for name in lib/neuve/semantic lib/neuve/desk share/neuve/notices share/neuve/skills; do
     if [ -d "$stage/$name" ] || [ "$owned" = 1 ]; then replace_component folder "$name"; fi
 done
+if [ -d "$stage/$ace_component" ]; then replace_component folder "$ace_component"; fi
 replace_component file lib/neuve/entire-graph
 replace_component file bin/neuve
 # Preserve the record across upgrades; the build never writes this installer state.

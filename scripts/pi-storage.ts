@@ -187,6 +187,15 @@ export const defaultStorageProfile = (
     : "local";
 };
 
+/** The local workspace state lives outside the project it opens. */
+export const localWorkspaceRoot = (
+  home = homedir(),
+  platform = process.platform,
+) =>
+  platform === "darwin"
+    ? join(home, "Library", "Application Support", "Neuve", "workspace")
+    : join(home, ".local", "state", "neuve", "workspace");
+
 export const localStorageProfile = async (
   source: string,
   home = homedir(),
@@ -209,10 +218,7 @@ export const localStorageProfile = async (
       checkout,
       result.stderr || "git worktree list found no main worktree.",
     );
-  const root =
-    platform === "darwin"
-      ? join(home, "Library", "Application Support", "Neuve", "workspace")
-      : join(home, ".local", "state", "neuve", "workspace");
+  const root = localWorkspaceRoot(home, platform);
   const canonicalClone = await realpath(main);
   return {
     ...(checkout === canonicalClone ? {} : { sourceCheckout: checkout }),
