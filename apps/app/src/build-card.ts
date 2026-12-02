@@ -87,7 +87,10 @@ export function readOnly(id: ChatId, chat: Chat | undefined, builds: Build[]): b
 	return !!chat?.build || builds.some((build) => build.agents.some((agent) => agent.chat === id));
 }
 
-export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): AgentLineView {
+/** A line for an agent that has its own chat, so it can be chosen to show that chat. */
+export type ChatLineView = AgentLineView & { chat: ChatId };
+
+export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): ChatLineView {
 	const caption = agent.state === "failed" && agent.failure ? failureCaption(agent.failure) : agent.caption;
 	return {
 		chat: agent.chat,
@@ -102,7 +105,7 @@ export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): 
  * The main agent's line for each chat that planned a build with agents. Where two chats planned,
  * each line carries its chat's newest plan's title, as the mention list tells agents apart.
  */
-export function mainLines(builds: Build[], chats: Chat[], avatar: string): AgentLineView[] {
+export function mainLines(builds: Build[], chats: Chat[], avatar: string): ChatLineView[] {
 	const planned = new Map<ChatId, string>();
 	for (const build of builds) if (build.agents.length) planned.set(build.chat, build.plan.title);
 	return [...planned].map(([chat, title]) => ({
