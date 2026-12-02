@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
+import { RELEASE_BUILD } from "./cli-version.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
 import { routeHostModels, routeModelRef } from "./workspace-models.ts";
@@ -78,7 +79,9 @@ Neuve's configured team discovery and tailnet listeners remain active by default
 The coding web listener always stays on loopback.
 Storage defaults to pi-transition for its declared clone and worktrees; elsewhere it is local.
 --source <checkout> picks the Neuve checkout to run.
-The installed CLI uses the app from --with ace and takes its local storage profile from the project.
+Without --source, a release build uses the app installed with --with ace and defaults to the project's local storage profile.
+Without --source, a CLI built with install:cli runs the canonical clone named by --profile. It defaults to the pi-transition clone.
+A CLI built with install:cli needs --source <checkout> with --profile local.
 bun workspace from a Neuve checkout runs that checkout.
 The current directory is opened by default.
 --repo opens and selects that project; otherwise Neuve keeps its usual project selection.
@@ -140,32 +143,56 @@ async function workspace(args: readonly string[]): Promise<number> {
   const hostPort = portOf("--port", values.port);
   const webPort = portOf("--web-port", values["web-port"] ?? "4141");
   const compiled = Bun.main.startsWith("/$bunfs/");
+  const compiledWithoutSource = compiled && requestedSource === undefined;
   const installed =
-    compiled && requestedSource === undefined
+    RELEASE_BUILD && compiledWithoutSource
       ? await requireInstalledAce()
       : undefined;
+  const useProfileCheckout = !RELEASE_BUILD && compiledWithoutSource;
+  if (useProfileCheckout && values.profile === "local")
+    throw new CliFailure(
+      "refused",
+      "workspace_source_required",
+      "With --profile local, the installed CLI needs --source <checkout>. Or run bun workspace from your Neuve checkout.",
+    );
   const projectPath = values.repo ?? process.cwd();
   let source: string | undefined;
   let profile: StorageProfile;
   let validated: ValidatedStorage;
   try {
     if (installed === undefined) {
-      const candidate = requestedSource ?? resolve(import.meta.dir, "../../..");
+      const selectedProfile = useProfileCheckout
+        ? await readStorageProfile("", values.profile ?? "pi-transition")
+        : undefined;
+      const candidate =
+        requestedSource ??
+        selectedProfile?.paths.canonicalClone ??
+        resolve(import.meta.dir, "../../..");
+      // A missing pinned volume takes precedence over a missing checkout.
+      const selectedStorage =
+        selectedProfile === undefined
+          ? undefined
+          : await validateStorageProfile(selectedProfile, {
+              checkout: candidate,
+            });
       source = await realpath(candidate).catch((error) => {
         if (requestedSource === undefined) throw error;
         throw new Error(
           nameDiagnosticPath(error, "--source", candidate, resolve(candidate)),
         );
       });
+      profile =
+        selectedProfile ?? (await readStorageProfile(source, values.profile));
+      validated =
+        selectedStorage ??
+        (await validateStorageProfile(profile, { checkout: source }));
+    } else {
+      profile = await readStorageProfile(
+        projectPath,
+        values.profile ?? "local",
+      );
+      validated = await validateStorageProfile(profile);
     }
-    profile = await readStorageProfile(
-      source ?? projectPath,
-      values.profile ?? (source === undefined ? "local" : undefined),
-    );
-    validated = await validateStorageProfile(
-      profile,
-      source === undefined ? {} : { checkout: source },
-    );
   } catch (error) {
     if (
       values.profile !== undefined &&
@@ -185,6 +212,14 @@ async function workspace(args: readonly string[]): Promise<number> {
       error.path === source
     )
       error.message = nameDiagnosticPath(error, "--source", source);
+    if (
+      useProfileCheckout &&
+      values.profile === undefined &&
+      error instanceof StorageRefused &&
+      error.reason === "volume-absent"
+    )
+      error.message +=
+        " The installed CLI defaults to the pi-transition profile. Run bun workspace from your Neuve checkout, or pass --source <checkout>.";
     throw error;
   }
   const repository = await validateWorkspaceProject(

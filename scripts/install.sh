@@ -300,7 +300,7 @@ Options:
   --prefix <folder>    Where to install. Default: ~/.neuve. Also NEUVE_INSTALL_DIR.
   --no-modify-path     Don't add <prefix>/bin to PATH in your shell startup file.
   --no-skills          Don't offer the agent skills after installing.
-  --with ace          Install Ace's coding app in the browser for neuve workspace. Also NEUVE_WITH=ace.
+  --with ace           Install Ace's coding app in the browser for neuve workspace. Also NEUVE_WITH=ace.
   --no-agent           Don't set up the launchd agent or systemd timer that starts background
                        workers at login and every 5 minutes. Also NEUVE_NO_AGENT=1.
   --force              Install the same version again, or replace a copy built from source.
