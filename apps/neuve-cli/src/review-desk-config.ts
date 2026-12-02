@@ -11,8 +11,10 @@ import { quote } from "./shell-quote.ts";
 export const REVIEW_DESK_COMMAND = "desk";
 
 /**
- * `<desk>/desk.json`, written last by `build-desk.ts`: the base the web app was built for, the CLI
- * version it belongs to and the content hash of everything beside it (`hashDesk`).
+ * `<desk>/desk.json`, written last by `build-desk.ts`: the base Vite built the web app for, the CLI
+ * version it belongs to and the content hash of everything beside it (`hashDesk`). The desk serves
+ * under whatever base its server is given when it is imported (`NEUVE_REVIEW_BASE`), so `base` is
+ * always `/` and nothing reads it.
  */
 export const deskManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
