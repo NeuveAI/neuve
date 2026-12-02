@@ -53,7 +53,7 @@ import type { AccountStatus } from "@neuve/runtime/status";
 
 import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
-import { Builds, BuildsDoc, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
+import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
 	caption,
 	CaptionsDoc,
@@ -2311,7 +2311,7 @@ export class Channel {
 			if (builds) {
 				const sendBuilds = (value: Readonly<BuildsState> | null) => send({
 					kind: "builds", chat: conversation.id,
-					builds: Object.values(value?.records ?? {}).map(({ build }) => build),
+					builds: Object.values(value?.records ?? {}).map(buildSummary),
 					messages: workLog(value),
 				});
 				sendBuilds(builds.value);

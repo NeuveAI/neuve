@@ -140,7 +140,9 @@ const BuildSchema = z.object({
 		caption: text.optional(),
 		failure: AgentFailureSchema.optional(),
 		landed: z.object({ head: text, at: z.number() }).optional(),
+		needs: z.array(text).optional(),
 	})),
+	held: z.array(z.object({ part: text, needs: z.array(text) })).optional(),
 	branch: text.optional(),
 	review: z.object({
 		chat: id, review: text, phase: z.union([ReviewStateSchema, z.literal("connection_lost")]),

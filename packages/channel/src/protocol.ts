@@ -326,6 +326,7 @@ export type BuildAgent = AgentName & {
 	failure?: AgentFailure;
 	/** The last recorded lane head on the plan's branch and when the host recorded it, in ms. */
 	landed?: { head: string; at: number };
+	needs?: string[];
 };
 
 /** Where a build stands. The host writes it, and the build card says it plainly. */
@@ -367,6 +368,7 @@ export type Build = {
 	state: BuildState;
 	/** Its agents, in the order the host started them. */
 	agents: BuildAgent[];
+	held?: { part: string; needs: string[] }[];
 	/** The plan's branch: the first implementer's lane branch, set once its worktree exists. */
 	branch?: string;
 	/** The plan's newest Neuve review, from the review cards of its agents' chats. */
@@ -374,6 +376,24 @@ export type Build = {
 	/** The host merged the plan's pull request at `at`, in ms, at the person's click. */
 	merged?: { number: number; at: number };
 };
+
+export type BuildPathScope =
+	| (AgentName & { chat: ChatId; needs: string[]; state: AgentState | "landed" })
+	| { role: "implementer"; part: string; chat?: never; needs: string[]; state: "held" };
+
+export function buildPathScopes(build: Build): BuildPathScope[] {
+	const scopes = build.agents.map<BuildPathScope>(({ role, part, chat, needs, state, landed }) => ({
+		role,
+		...(part === undefined ? {} : { part }),
+		chat,
+		needs: needs ?? [],
+		state: landed && (state === "running" || state === "done") ? "landed" : state,
+	}));
+	for (const { part, needs } of build.held ?? []) {
+		scopes.push({ role: "implementer", part, needs, state: "held" });
+	}
+	return scopes;
+}
 
 /** A plan's newest Neuve review, as its card in agent chat `chat` last showed it. */
 export type BuildReview = {

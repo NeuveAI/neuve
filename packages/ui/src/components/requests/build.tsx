@@ -43,9 +43,9 @@ function planRows(view: BuildCardView) {
 }
 
 /**
- * The card's height at a given width: its head when it has one, the plan's rows, a line per agent,
- * and its footer once it has agents. A failure's sentence wraps, measured with the timeline's own
- * text measurer; any other second line is one truncated line.
+ * The card's height at a given width: its head when it has one, the plan's rows, a line per agent
+ * and held start, and its footer once it has agents. A failure's sentence wraps, measured with the
+ * timeline's own text measurer; any other second line is one truncated line.
  */
 export function buildCardHeight(view: BuildCardView, width: number) {
 	let head = 0;
@@ -180,7 +180,7 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 						<ul>
 							{view.agents.map((agent) => (
 								<li
-									key={agent.chat}
+									key={agent.chat ?? agent.name}
 									className="flex min-w-0 items-center gap-2 text-xs"
 									style={{ blockSize: ROW }}
 								>

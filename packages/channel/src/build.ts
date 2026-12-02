@@ -123,6 +123,17 @@ const ScopeParameters = Type.Object({
 const scopeReadExtension = { name: "neuve-query" };
 
 const agentKey = (role: AgentRole, part?: string) => JSON.stringify([role, part ?? null]);
+
+export function buildSummary({ build, starts }: StoredBuild): Build {
+	const agents = build.agents.map(agent => {
+		const needs = starts[agentKey(agent.role, agent.part)]?.needs;
+		return needs?.length ? { ...agent, needs: [...needs] } : agent;
+	});
+	const held = Object.values(starts).flatMap(({ state, part, needs }) =>
+		state.kind === "held" && part !== undefined && needs !== undefined ? [{ part, needs: [...needs] }] : []);
+	return { ...build, agents, ...(held.length ? { held } : {}) };
+}
+
 const firstImplementer = agentKey("implementer");
 const messagePrefix = "neuve.build:message:";
 const failurePrefix = `${messagePrefix}failure:`;
