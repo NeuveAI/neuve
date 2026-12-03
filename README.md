@@ -87,6 +87,17 @@ curl -fsSL https://neuve.ai/install.sh | sh -s -- --uninstall
 
 `neuve upgrade` installs the latest release. To install a given release, add its tag, such as `neuve upgrade --version v0.1.0`. The second line uninstalls Neuve.
 
+### Ace's coding app
+
+Neuve can also install Ace's coding app, which runs in your browser. Add `--with ace` to the install line:
+
+```sh
+curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace
+neuve workspace --repo /path/to/your/repository
+```
+
+`neuve workspace` prints a JSON line whose `web` field is the app's address, `http://127.0.0.1:4141/` by default. Open it in your browser. Run the install line with `--with ace` again to add the app to an existing install. `neuve upgrade` keeps it, and `--uninstall` removes it with Neuve. `neuve ace --help` lists Ace's own commands.
+
 ### If an install was cut off
 
 If you close the terminal or press Ctrl-C during an install, upgrade or uninstall, the installer puts the previous version back. Run the same command again.
