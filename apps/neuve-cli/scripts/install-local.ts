@@ -39,7 +39,10 @@ import {
   SCHEMA_VERSION,
   WRITER_VERSION,
 } from "@neuve/records-core";
-import { readDeskMetadata } from "../src/review-desk-config.ts";
+import {
+  deskManifestSchema,
+  readDeskMetadata,
+} from "../src/review-desk-config.ts";
 import { hashDesk } from "../src/review-desk-files.ts";
 import { buildDesk } from "./build-desk.ts";
 import { CLI_VERSION } from "../src/cli-version.ts";
@@ -285,7 +288,10 @@ const deskState = async (
   if (stats === null) return "absent";
   if (!stats.isDirectory()) return "foreign";
   try {
-    const metadata = await readDeskMetadata(directory);
+    const metadata = await readDeskMetadata(
+      directory,
+      z.object(deskManifestSchema.shape),
+    );
     return (await hashDesk(directory).catch(() => undefined)) ===
       metadata.sha256
       ? metadata
@@ -328,7 +334,8 @@ const installDesk = async (source: string, destination: string) => {
   if (
     typeof current === "object" &&
     current.sha256 === metadata.sha256 &&
-    current.version === metadata.version
+    current.version === metadata.version &&
+    (await readDeskMetadata(destination).catch(() => undefined)) !== undefined
   )
     return;
   const staging = `${destination}.tmp-${process.pid}-${randomUUID()}`;

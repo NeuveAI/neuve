@@ -116,12 +116,15 @@ export const diagnoseDesk = async (
   }
 };
 
-/** `desk.json` as written, refusing a link or anything but a regular file. */
-export const readDeskMetadata = async (directory: string) => {
+/** Reads a regular `desk.json` file. The schema controls which metadata keys are accepted. */
+export const readDeskMetadata = async (
+  directory: string,
+  schema: z.ZodType<DeskManifest> = deskManifestSchema,
+) => {
   const path = join(directory, "desk.json");
   if (!(await lstat(path)).isFile())
     throw new Error(`${path} is not a regular file.`);
-  return deskManifestSchema.parse(await Bun.file(path).json());
+  return schema.parse(await Bun.file(path).json());
 };
 
 /** A desk this CLI may serve: its metadata, its content hash and its version all hold. */
