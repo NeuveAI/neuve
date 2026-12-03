@@ -11,12 +11,10 @@ import { quote } from "./shell-quote.ts";
 export const REVIEW_DESK_COMMAND = "desk";
 
 /**
- * `<desk>/desk.json`, written last by `build-desk.ts`: the base the web app was built for, the CLI
- * version it belongs to and the content hash of everything beside it (`hashDesk`).
+ * `<desk>/desk.json` records the CLI version and the content hash of the desk files (`hashDesk`).
  */
 export const deskManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
-  base: z.literal("/"),
   version: z.string(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
@@ -118,12 +116,15 @@ export const diagnoseDesk = async (
   }
 };
 
-/** `desk.json` as written, refusing a link or anything but a regular file. */
-export const readDeskMetadata = async (directory: string) => {
+/** Reads a regular `desk.json` file. The schema controls which metadata keys are accepted. */
+export const readDeskMetadata = async (
+  directory: string,
+  schema: z.ZodType<DeskManifest> = deskManifestSchema,
+) => {
   const path = join(directory, "desk.json");
   if (!(await lstat(path)).isFile())
     throw new Error(`${path} is not a regular file.`);
-  return deskManifestSchema.parse(await Bun.file(path).json());
+  return schema.parse(await Bun.file(path).json());
 };
 
 /** A desk this CLI may serve: its metadata, its content hash and its version all hold. */

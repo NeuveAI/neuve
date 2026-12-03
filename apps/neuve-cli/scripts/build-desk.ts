@@ -21,12 +21,13 @@ import { deskManifestSchema } from "../src/review-desk-config.ts";
 import { hashDesk } from "../src/review-desk-files.ts";
 
 /**
- * Builds the review desk once, for any repository: the web app built for the base `/`, its server
- * bundled into one self-contained `server/server.js`, and `desk.json` written last:
+ * Builds the review desk once, for any repository and any base: the web app, which serves under
+ * the base its server reads from `NEUVE_REVIEW_BASE` when it is imported (`/` when unset), its
+ * server bundled into one self-contained `server/server.js`, and `desk.json` written last:
  *
  *   <out>/client/          the browser's files
  *   <out>/server/server.js the web app's server, with every package inside it
- *   <out>/desk.json        { schemaVersion, base, version, sha256 } (review-desk-config.ts)
+ *   <out>/desk.json        { schemaVersion, version, sha256 } (review-desk-config.ts)
  *
  * The compiled CLI serves it in-process (`neuve review desk`), so a desk needs no Bun and no
  * build at run time. `bun run install:cli` builds it into its private build folder and installs it
@@ -262,7 +263,6 @@ export const buildDesk = async (input: BuildDeskInput) => {
       JSON.stringify(
         deskManifestSchema.parse({
           schemaVersion: 1,
-          base: "/",
           version,
           sha256,
         }),

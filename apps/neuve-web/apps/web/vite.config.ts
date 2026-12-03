@@ -1,4 +1,5 @@
 import { defineConfig } from "vite"
+import type { Plugin } from "vite"
 import { devtools } from "@tanstack/devtools-vite"
 import { tanstackStart } from "@tanstack/react-start/plugin/vite"
 import viteReact from "@vitejs/plugin-react"
@@ -30,6 +31,52 @@ const SERVER_EXTERNAL_IDS = new RegExp(
   `^(?:${SERVER_EXTERNAL.map((name) => name.replace("/", "\\/")).join("|")})(?:/.*)?$`
 )
 
+/**
+ * The base a built app serves under, as an expression read when it runs. The
+ * server takes `NEUVE_REVIEW_BASE` from the process that imports it ("/" when
+ * unset); the browser takes the folder above its own chunk, since every chunk
+ * sits in `<base>assets/`.
+ */
+const RUNTIME_BASE = {
+  server: '(process.env.NEUVE_REVIEW_BASE || "/")',
+  client: 'new URL("../", import.meta.url).pathname',
+}
+
+/**
+ * Makes a production build serve under the base given when it is served, so
+ * one build serves `/` and `/review/<project>/` alike. Vite's asset URLs,
+ * `import.meta.env.BASE_URL`, the router's basepath and the server functions'
+ * address all read the run-time base; Start's manifest is rebased per request
+ * by the server entry (`src/server.ts`).
+ */
+const runtimeBase = (): Plugin => ({
+  name: "neuve:runtime-base",
+  apply: "build",
+  config: () => ({
+    experimental: {
+      renderBuiltUrl: (filename, { hostType, ssr }) =>
+        hostType === "css"
+          ? { relative: true }
+          : {
+              runtime: `${ssr ? RUNTIME_BASE.server : RUNTIME_BASE.client} + ${JSON.stringify(filename)}`,
+            },
+    },
+  }),
+  configEnvironment: (name) => {
+    const base = name === "client" ? RUNTIME_BASE.client : RUNTIME_BASE.server
+    const serverFnBase = `(${base} + "_serverFn/")`
+    return {
+      define: {
+        "import.meta.env.BASE_URL": base,
+        "process.env.TSS_ROUTER_BASEPATH": base,
+        "import.meta.env.TSS_ROUTER_BASEPATH": base,
+        "process.env.TSS_SERVER_FN_BASE": serverFnBase,
+        "import.meta.env.TSS_SERVER_FN_BASE": serverFnBase,
+      },
+    }
+  },
+})
+
 const config = defineConfig({
   optimizeDeps: { holdUntilCrawlEnd: false },
   resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom", "jotai"] },
@@ -46,6 +93,7 @@ const config = defineConfig({
     tailwindcss(),
     tanstackStart(),
     viteReact(),
+    runtimeBase(),
   ],
 })
 

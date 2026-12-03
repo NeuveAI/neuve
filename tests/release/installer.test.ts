@@ -14,8 +14,9 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
+  ACE_ASSET,
   ASSET,
   readLaunchdProgram,
   scratchDirectory,
@@ -29,6 +30,7 @@ import {
   stubs,
   tinyRelease,
 } from "./release-fixture.ts";
+import { writeChecksums } from "../../scripts/release/checksums.ts";
 import { stampInstaller } from "../../scripts/release/stamp.ts";
 
 afterEach(removeAllScratch, 60_000);
@@ -111,6 +113,108 @@ describe.each(shells)("installer under %s", (shell) => {
   // Seven installer runs and four tiny releases. One tiny install took 1.4 to 2.1 s at a load of 35, so
   // 7 runs come to about 13 s there, within 30 s but with little room above it; at a load of 11 to 13
   // the whole case took under 4 s. 90 s keeps a margin for a heavier machine and still catches a hang.
+  test("Ace can be added to the same release, kept on upgrade, and removed on uninstall", async () => {
+    const context = await scratch();
+    const release = await tinyRelease("0.1.0", { ace: true });
+    const next = await tinyRelease("0.1.1", { ace: true });
+    const ace = join(context.prefix, "lib/neuve/ace");
+    const metadata = join(context.prefix, "lib/neuve/release.json");
+    const part = (release: { archive: string }) => [
+      "--ace-archive",
+      join(dirname(release.archive), ACE_ASSET),
+    ];
+    ok(await install(context, release, [], shell));
+    expect(await snapshot(ace)).toEqual({});
+    expect((await Bun.file(metadata).json()).files).not.toContain(
+      "lib/neuve/ace",
+    );
+
+    const dryRun = await install(
+      context,
+      release,
+      ["--dry-run", "--with", "ace", ...part(release)],
+      shell,
+    );
+    ok(dryRun);
+    expect(dryRun.output).toContain("Would install Ace from ");
+    expect(await snapshot(ace)).toEqual({});
+
+    ok(
+      await install(
+        context,
+        release,
+        ["--with", "ace", ...part(release)],
+        shell,
+      ),
+    );
+    expect(await read(join(ace, "app/index.html"))).toBe(
+      "<title>Ace 0.1.0</title>",
+    );
+    expect((await Bun.file(metadata).json()).files).toContain("lib/neuve/ace");
+
+    const before = await snapshot(context.home);
+    const missing = join(dirname(next.archive), `${ACE_ASSET}.missing`);
+    refused(
+      await install(context, next, ["--ace-archive", missing], shell),
+      `Can't read ${missing}.`,
+    );
+    expect(await snapshot(context.home)).toEqual(before);
+
+    ok(await install(context, next, part(next), shell));
+    expect(await read(join(ace, "app/index.html"))).toBe(
+      "<title>Ace 0.1.1</title>",
+    );
+    expect((await Bun.file(metadata).json()).files).toContain("lib/neuve/ace");
+    const uninstall = await install(
+      context,
+      undefined,
+      ["--uninstall", "--dry-run"],
+      shell,
+    );
+    ok(uninstall);
+    expect(uninstall.output).toContain("Would remove Ace from ");
+    expect(await read(join(ace, "app/index.html"))).toBe(
+      "<title>Ace 0.1.1</title>",
+    );
+    ok(await install(context, undefined, ["--uninstall"], shell));
+    expect(await snapshot(ace)).toEqual({});
+  });
+
+  test("NEUVE_WITH installs Ace on a fresh prefix only after the part passes verification", async () => {
+    const context = await scratch();
+    context.env.NEUVE_WITH = "ace";
+    const release = await tinyRelease("0.1.0", { ace: true });
+    const archive = join(dirname(release.archive), ACE_ASSET);
+    const args = ["--ace-archive", archive];
+    const before = await snapshot(context.home);
+    const bytes = await readFile(archive);
+    await writeFile(archive, Buffer.concat([bytes, Buffer.from("tampered")]));
+    refused(
+      await install(context, release, args, shell),
+      `${ACE_ASSET} doesn't match SHA256SUMS`,
+    );
+    expect(await snapshot(context.home)).toEqual(before);
+
+    const wrongVersion = await tinyRelease("0.1.1", { ace: true });
+    await writeFile(
+      archive,
+      await readFile(join(dirname(wrongVersion.archive), ACE_ASSET)),
+    );
+    await writeChecksums(dirname(release.archive));
+    refused(
+      await install(context, release, args, shell),
+      "The Ace archive has a different release version.",
+    );
+    expect(await snapshot(context.home)).toEqual(before);
+
+    await writeFile(archive, bytes);
+    await writeChecksums(dirname(release.archive));
+    ok(await install(context, release, args, shell));
+    expect(
+      await read(join(context.prefix, "lib/neuve/ace/app/index.html")),
+    ).toBe("<title>Ace 0.1.0</title>");
+  });
+
   test("the same version is a no-op unless --force, and an older one is refused", async () => {
     const context = await scratch();
     const older = await tinyRelease("0.1.0-preview.2");

@@ -2664,11 +2664,14 @@ esac
       const help = await run([context.cli, "--help"], context.env);
       success(help);
       expect(help.stdout).not.toContain("  workspace [");
-      expect(await run([context.cli, "workspace"], context.env)).toEqual({
-        code: 2,
-        stdout: "",
-        stderr: "neuve: neuve workspace isn't part of this release.\n",
-      });
+      const workspace = await run([context.cli, "workspace"], context.env);
+      expect(workspace.code).toBe(1);
+      expect(workspace.stderr).toContain(
+        "This install does not include Ace's coding app.",
+      );
+      expect(workspace.stderr).toContain(
+        "curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace",
+      );
       const repository = join(context.directory, "repository");
       await mkdir(repository);
       for (const argv of [

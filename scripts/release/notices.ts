@@ -373,21 +373,35 @@ export interface BundledEntry {
   readonly files: ReadonlyArray<string>;
 }
 
-/** The npm packages and workspace notices a bundle's metafile names, copied under `notices`. */
+/** The npm packages and workspace notices a bundle contains, copied under `notices`. */
 export const collectNpm = async (
-  input: Readonly<{
-    root: string;
-    metafile: string;
-    notices: string;
-    /** Upstream license texts for packages that ship none; this folder's `licenses/` by default. */
-    stored?: string;
-  }>,
+  input: Readonly<
+    (
+      | {
+          metafile: string;
+        }
+      | {
+          inputs: readonly string[];
+        }
+    ) & {
+      root: string;
+      notices: string;
+      /** License texts already carried elsewhere in the source tree, indexed by package and version. */
+      fallback?: Readonly<Record<string, string>>;
+      /** Upstream license texts for packages that ship none; this folder's `licenses/` by default. */
+      stored?: string;
+    }
+  >,
 ) => {
   const stored = input.stored ?? STORED_LICENSES;
-  const inputs = Object.keys(
-    metafileSchema.parse(JSON.parse(await readFile(input.metafile, "utf8")))
-      .inputs,
-  );
+  const inputs =
+    "inputs" in input
+      ? input.inputs
+      : Object.keys(
+          metafileSchema.parse(
+            JSON.parse(await readFile(input.metafile, "utf8")),
+          ).inputs,
+        );
   const packageDirectories = new Set<string>();
   const workspaceNotices = new Set<string>();
   for (const path of inputs) {
@@ -429,6 +443,17 @@ export const collectNpm = async (
       files.push(target);
     }
     if (files.length === 0) {
+      const fallback = input.fallback?.[`${manifest.name}@${manifest.version}`];
+      if (fallback !== undefined) {
+        const target = join(
+          "bundled/npm",
+          `${manifest.name}@${manifest.version}`,
+          "LICENSE",
+        );
+        await copyInto(fallback, join(input.notices, target));
+        entries.push({ ...manifest, files: [target] });
+        continue;
+      }
       // The package ships no license file: the text kept from its upstream repository, or no build.
       const kept = join(stored, `${manifest.name}@${manifest.version}`);
       const names = (await licenseFiles(kept).catch(() => [])).filter(
@@ -552,7 +577,7 @@ export const relativeLinks = (markdown: string) =>
     .map((match) => match[1] ?? "")
     .filter((target) => target !== "" && !/^[a-z]+:/i.test(target));
 
-const table = (entries: ReadonlyArray<BundledEntry>) =>
+export const noticeTable = (entries: ReadonlyArray<BundledEntry>) =>
   [
     "| Package | Version | License | License files |",
     "| --- | --- | --- | --- |",
@@ -640,7 +665,7 @@ export const writeNotices = async (
     "",
     "### npm packages in `bin/neuve`",
     "",
-    table(npm.packages),
+    noticeTable(npm.packages),
     "",
     "### Notices of Neuve's own folders that carry copied code, compiled into `bin/neuve`",
     "",
@@ -697,7 +722,7 @@ export const writeNotices = async (
     "",
     "### Go modules in `lib/neuve/entire-graph`",
     "",
-    table(go),
+    noticeTable(go),
     "",
   ].join("\n");
   await writeFile(

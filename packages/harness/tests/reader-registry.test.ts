@@ -21,7 +21,7 @@ const root = resolve(import.meta.dir, "../../..");
  * root. Any other computed import is unclassified, and an entry whose call is gone fails too.
  */
 const COMPUTED_IMPORTS: Record<string, string> = {
-  'apps/neuve-cli/src/review-desk.ts: import(pathToFileURL(join(desk.directory, "server/server.js")).href)':
+  'apps/neuve-cli/src/review-desk-server.ts: import(pathToFileURL(join(directory, "server/server.js")).href)':
     "the review desk's server bundle (build-desk.ts), built from this checkout at this CLI's version (desk.json must match it) and checked by its own serverEntry shape. Its Records and Graph reads are the records-core, harness and graph-client readers this registry already walks, bundled in; the rest is the web app's",
 };
 

@@ -165,7 +165,6 @@ test("an installed desk serves any set-up repository without Bun, one desk per r
       ),
     ).toEqual({
       schemaVersion: 1,
-      base: "/",
       version,
       sha256: await hashDesk(built),
     });

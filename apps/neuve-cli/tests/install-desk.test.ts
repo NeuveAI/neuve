@@ -35,7 +35,7 @@ const fakeDesk = async (at: string, label: string, version = "0.1.0") => {
   const sha256 = await hashDesk(at);
   await writeFile(
     join(at, "desk.json"),
-    JSON.stringify({ schemaVersion: 1, base: "/", version, sha256 }),
+    JSON.stringify({ schemaVersion: 1, version, sha256 }),
   );
   return sha256;
 };
@@ -71,6 +71,50 @@ test("the desk is installed beside the CLI and replaced only when Neuve installe
   await install(join(root, "two/desk"));
   expect((await readDesk(installed, "0.1.0")).sha256).toBe(second);
   // The intact desk it replaced is gone, and nothing is left beside the new one.
+  expect((await readdir(join(prefix, "lib/neuve"))).sort()).toEqual([
+    "desk",
+    "entire-graph",
+    "install.json",
+  ]);
+});
+
+test("an intact installed desk with a base field is replaced and removed", async () => {
+  const { root, prefix, install, installed } = await setting();
+  const first = await fakeDesk(join(root, "one/desk"), "one", "0.0.9");
+  await install(join(root, "one/desk"));
+  await writeFile(
+    join(installed, "desk.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      version: "0.0.9",
+      sha256: first,
+      base: "/",
+    }),
+  );
+
+  const second = await fakeDesk(join(root, "two/desk"), "two");
+  await install(join(root, "two/desk"));
+  expect((await readDesk(installed, "0.1.0")).sha256).toBe(second);
+  expect((await readdir(join(prefix, "lib/neuve"))).sort()).toEqual([
+    "desk",
+    "entire-graph",
+    "install.json",
+  ]);
+});
+
+test("an installed desk with a base field is replaced even when its version and hash match", async () => {
+  const { root, prefix, install, installed } = await setting();
+  const source = join(root, "one/desk");
+  const version = "0.1.0";
+  const sha256 = await fakeDesk(source, "one", version);
+  await install(source);
+  await writeFile(
+    join(installed, "desk.json"),
+    JSON.stringify({ schemaVersion: 1, version, sha256, base: "/" }),
+  );
+
+  await install(source);
+  expect((await readDesk(installed, version)).sha256).toBe(sha256);
   expect((await readdir(join(prefix, "lib/neuve"))).sort()).toEqual([
     "desk",
     "entire-graph",

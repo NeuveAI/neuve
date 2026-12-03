@@ -610,9 +610,12 @@ export async function runWorkspaceWorker(): Promise<number> {
       ),
     );
     const source = configuration.environment["NEUVE_WORKSPACE_SOURCE"];
-    if (source === undefined)
+    if (source === undefined && !Bun.main.startsWith("/$bunfs/"))
       throw new Error("A workspace worker requires its launcher configuration");
-    const storage = await validateStorageProfile(profile, { checkout: source });
+    const storage = await validateStorageProfile(
+      profile,
+      source === undefined ? {} : { checkout: source },
+    );
     await runWorker(
       codingWorkerSetup(
         storage,

@@ -42,7 +42,7 @@ import { CLI_VERSION, RELEASE_BUILD } from "./cli-version.ts";
  */
 const VERSION = `neuve ${CLI_VERSION}`;
 
-// The workspace isn't part of a release yet, so a release build's help leaves it out.
+// Release help presents the review commands. The installer describes the optional workspace.
 const WORKSPACE_HELP = RELEASE_BUILD
   ? ""
   : `
@@ -264,16 +264,18 @@ const main = async (args: readonly string[]): Promise<number> => {
     return runDoctor(args.slice(1), CLI_VERSION);
   }
   if (command === "workspace") {
-    if (RELEASE_BUILD)
-      throw new CliFailure(
-        "usage",
-        "not_in_release",
-        "neuve workspace isn't part of this release.",
-      );
     if (args[1] === "worker")
       return (await import("./workspace-worker.ts")).runWorkspaceWorker();
+    if (args[1] === "review-web")
+      return (await import("./review-desk-server.ts")).runWorkspaceReviewWeb();
     const { runWorkspaceCli } = await import("./workspace-cli.ts");
     return runWorkspaceCli(args.slice(1));
+  }
+  if (command === "ace" && RELEASE_BUILD) {
+    await (await import("./installed-ace.ts")).requireInstalledAce();
+    process.argv.splice(2, 1);
+    await import("./ace-cli.ts");
+    return Number(process.exitCode ?? 0);
   }
   if (command === "review" && args[1] === REVIEW_DESK_COMMAND) {
     const { runReviewDesk } = await import("./review-desk.ts");

@@ -17,6 +17,7 @@ import { findProgram } from "@neuve/runtime";
 import { resolveStoreLocation, Worker } from "@neuve/records-core";
 import { isCompiled } from "../../../packages/harness/src/compiled.ts";
 import { discoverGraphBinary } from "./graph-query.ts";
+import { aceInstallCommand, inspectInstalledAce } from "./installed-ace.ts";
 import { readInstalledManifest } from "./installed-copy.ts";
 import {
   diagnoseDesk,
@@ -476,6 +477,18 @@ export const inspectDoctor = async (input: {
           fix: desk.fix,
         },
   );
+
+  if (prefix !== undefined) {
+    const ace = await inspectInstalledAce(prefix, input.version);
+    if (ace.kind === "ready") checks.push(ok("Ace's coding app", ace.app));
+    if (ace.kind === "incomplete")
+      checks.push({
+        check: "Ace's coding app",
+        status: "missing",
+        detail: `The installed app at ${ace.directory} is incomplete or from another version.`,
+        fix: `${await aceInstallCommand(prefix, input.version)} --force`,
+      });
+  }
 
   // The repository: setup, then the sign-in its reviews use and its worker.
   let repository: string | undefined;

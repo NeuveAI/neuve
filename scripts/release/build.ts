@@ -20,6 +20,7 @@ import { buildDesk } from "../../apps/neuve-cli/scripts/build-desk.ts";
 import { installLayout } from "../../apps/neuve-cli/scripts/install-local.ts";
 import { installManifestSchema } from "../../apps/neuve-cli/src/install-manifest.ts";
 import {
+  ACE_RELEASE_PATH,
   RELEASE_TARGETS,
   releaseSchema,
   releaseVersionSchema,
@@ -31,6 +32,7 @@ import {
   readSkillTemplate,
   writeSkillShare,
 } from "../../apps/neuve-cli/src/skill-bundle.ts";
+import { writeAceMetadata } from "./ace.ts";
 import { writeNotices } from "./notices.ts";
 
 /**
@@ -45,6 +47,9 @@ import { writeNotices } from "./notices.ts";
  *   neuve-darwin-arm64/lib/neuve/install.json.in      the install manifest, with the prefix left blank
  *   neuve-darwin-arm64/share/neuve/notices/           Neuve's MIT LICENSE, third-party notices and license texts
  *   neuve-darwin-arm64/share/neuve/skills/            the `neuve` agent skill the installer offers
+ *
+ * The companion archive, `neuve-ace-<target>.tar.gz`, carries the production Ace app
+ * and its notices under `lib/neuve/ace`. Both installs use the same review desk.
  *
  * The CLI, the skill's `metadata.version` and the desk's `desk.json` all carry the one release
  * version. It refuses a target other than this host's, and rechecks those three versions in the
@@ -280,6 +285,32 @@ export const buildArchive = async (
     await run(["tar", "--no-xattrs", "-czf", archive, "-C", temporary, name], {
       env: { ...process.env, COPYFILE_DISABLE: "1" },
     });
+    const aceName = `neuve-ace-${target}`;
+    const ace = join(temporary, aceName, ACE_RELEASE_PATH);
+    const appRoot = join(root, "apps/app");
+    await run(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--bun",
+        "vite",
+        "build",
+        "--configLoader",
+        "native",
+        "--outDir",
+        join(ace, "app"),
+        "--emptyOutDir",
+      ],
+      { cwd: appRoot },
+    );
+    await writeAceMetadata({ root, appRoot, directory: ace, version });
+    const aceArchive = join(output, `${aceName}.tar.gz`);
+    await run(
+      ["tar", "--no-xattrs", "-czf", aceArchive, "-C", temporary, aceName],
+      {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      },
+    );
     const verify = join(temporary, "verify");
     await mkdir(verify);
     await run(["tar", "-xzf", archive, "-C", verify]);
@@ -305,7 +336,16 @@ export const buildArchive = async (
         "The extracted review desk's version does not match the release.",
       );
     await run([extracted.graph, "version"]);
-    return { archive, release, notices };
+    await run(["tar", "-xzf", aceArchive, "-C", verify]);
+    const extractedAce = join(verify, aceName, ACE_RELEASE_PATH);
+    if (
+      (await readFile(join(extractedAce, "version"), "utf8")) !== `${version}\n`
+    )
+      throw new Error(
+        "The extracted Ace app's version does not match the release.",
+      );
+    await readFile(join(extractedAce, "app/index.html"));
+    return { archive, aceArchive, release, notices };
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
@@ -326,7 +366,7 @@ if (import.meta.main) {
     throw new Error(
       "Usage: bun scripts/release/build.ts --version <x.y.z> --out <folder> [--graph <engine>]",
     );
-  const { archive } = await buildArchive({
+  const { archive, aceArchive } = await buildArchive({
     version: values.version,
     out: values.out,
     ...(values.target === undefined ? {} : { target: values.target }),
@@ -335,5 +375,5 @@ if (import.meta.main) {
       ? {}
       : { repository: values.repository }),
   });
-  await Bun.write(Bun.stdout, `${archive}\n`);
+  await Bun.write(Bun.stdout, `${archive}\n${aceArchive}\n`);
 }

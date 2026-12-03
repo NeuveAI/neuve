@@ -1,4 +1,5 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
+import { requireInstalledAce } from "./installed-ace.ts";
 import { CliFailure } from "@neuve/runtime/failure";
 import {
   readFile,
@@ -29,6 +30,7 @@ import {
   type HostConfig,
 } from "@ace/host/host-config";
 import {
+  localWorkspaceRoot,
   readStorageProfile,
   StorageProfile,
   spawnEnvironment,
@@ -65,7 +67,7 @@ export function requireWorkspaceBun(executable: string): void {
 
 const RuntimeReceipt = z.strictObject({
   version: z.literal(1),
-  source: z.string().min(1),
+  source: z.string().min(1).optional(),
   profile: StorageProfile,
   settings: z.string().min(1),
   keychain: z.string().min(1),
@@ -80,7 +82,7 @@ const RuntimeReceipt = z.strictObject({
 
 export async function writeWorkspaceRuntime(
   profile: StorageProfile,
-  source: string,
+  source: string | undefined,
   configuration: HostConfig,
   appUrl?: string,
 ): Promise<void> {
@@ -95,7 +97,7 @@ export async function writeWorkspaceRuntime(
         RuntimeReceipt.parse({
           version: 1,
           profile,
-          source,
+          ...(source === undefined ? {} : { source }),
           settings: native.settings,
           keychain: native.keychain,
           appUrl,
@@ -122,7 +124,7 @@ export function workspaceConfiguration(input: {
   storage: ValidatedStorage;
   environment: Record<string, string>;
   profile: StorageProfile;
-  source: string;
+  source?: string;
   user: string;
   port: number;
   route: AnyRouteConfig;
@@ -130,23 +132,29 @@ export function workspaceConfiguration(input: {
 }): HostConfig {
   const { home, lanes } = workspaceDirectories(input.storage);
   const bundled = Bun.main.startsWith("/$bunfs/");
+  const source = input.source;
+  if (!bundled && source === undefined)
+    throw new Error("A source workspace requires its checkout.");
   const command = bundled
     ? [process.execPath, "workspace", "worker"]
     : [
         process.execPath,
         ...Starter.sourceRunFlags(),
-        join(input.source, "apps/neuve-cli/src/workspace-worker.ts"),
+        join(source ?? "", "apps/neuve-cli/src/workspace-worker.ts"),
       ];
   // A bundled worker uses the executable's code, regardless of the source checkout.
-  const provenance = bundled
-    ? undefined
-    : Bun.spawnSync(["git", "-C", input.source, "rev-parse", "HEAD"], {
-        env: input.environment,
-        timeout: 2000,
-      });
+  const provenance =
+    bundled || source === undefined
+      ? undefined
+      : Bun.spawnSync(["git", "-C", source, "rev-parse", "HEAD"], {
+          env: input.environment,
+          timeout: 2000,
+        });
   const commit = provenance?.success
     ? provenance.stdout.toString().trim()
     : undefined;
+  const environment = { ...input.environment };
+  delete environment.NEUVE_WORKSPACE_SOURCE;
   return HostConfigSchema.parse({
     build: {
       version: CLI_VERSION,
@@ -171,9 +179,9 @@ export function workspaceConfiguration(input: {
     workerCloseTimeoutMs: 130_000,
     worker: command,
     environment: {
-      ...input.environment,
+      ...environment,
       NEUVE_WORKSPACE_PROFILE: JSON.stringify(input.profile),
-      NEUVE_WORKSPACE_SOURCE: input.source,
+      ...(source === undefined ? {} : { NEUVE_WORKSPACE_SOURCE: source }),
     },
   });
 }
@@ -200,7 +208,7 @@ export async function writeCarriedSkill(
 
 async function activateWorkspaceCli(
   profile: StorageProfile,
-  source: string,
+  source: string | undefined,
   configuration: HostConfig,
   args: readonly string[],
   fresh: boolean,
@@ -231,37 +239,54 @@ export async function configureWorkspaceCli(
   args: readonly string[],
   command = args[0],
 ): Promise<boolean> {
-  const source = await realpath(resolve(import.meta.dirname, "../../.."));
-  let home = process.env.ACE_HOME;
-  let initial: StorageProfile | undefined;
-  if (home === undefined) {
-    initial = process.env.NEUVE_WORKSPACE_PROFILE
-      ? StorageProfile.parse(JSON.parse(process.env.NEUVE_WORKSPACE_PROFILE))
-      : await readStorageProfile(source);
-    home = join(initial.paths.state, "neuve-host");
-  }
+  const checkout = RELEASE_BUILD
+    ? undefined
+    : await realpath(resolve(import.meta.dirname, "../../.."));
+  const configuredHome = process.env.ACE_HOME;
+  const initial =
+    configuredHome !== undefined
+      ? undefined
+      : process.env.NEUVE_WORKSPACE_PROFILE
+        ? StorageProfile.parse(JSON.parse(process.env.NEUVE_WORKSPACE_PROFILE))
+        : checkout === undefined
+          ? undefined
+          : await readStorageProfile(checkout);
+  const home =
+    configuredHome ??
+    join(
+      initial?.paths.state ?? join(localWorkspaceRoot(), "state"),
+      "neuve-host",
+    );
   let text: string;
   try {
     text = await readFile(join(home, RECEIPT), "utf8");
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
       throw error;
-    if (initial === undefined) return false;
+    if (configuredHome !== undefined && checkout !== undefined) return false;
+    const app =
+      checkout === undefined ? await requireInstalledAce() : undefined;
+    const profile =
+      initial ?? (await readStorageProfile(process.cwd(), "local"));
     const storage = await prepareStorage(
-      await validateStorageProfile(initial, { checkout: source }),
+      await validateStorageProfile(
+        profile,
+        checkout === undefined ? {} : { checkout },
+      ),
     );
     const configuration = workspaceConfiguration({
       storage,
-      profile: initial,
-      source,
+      profile,
+      ...(checkout === undefined ? {} : { source: checkout }),
+      ...(app === undefined ? {} : { app }),
       environment: spawnEnvironment(storage, process.env),
       user: process.env.USER ?? process.env.LOGNAME ?? "",
       port: 4140,
       route: settingsRoute(),
     });
     await activateWorkspaceCli(
-      initial,
-      source,
+      profile,
+      checkout,
       configuration,
       args,
       true,
@@ -270,32 +295,40 @@ export async function configureWorkspaceCli(
     return true;
   }
   const receipt = RuntimeReceipt.parse(JSON.parse(text));
-  if ((await realpath(receipt.source)) !== source)
+  const source =
+    receipt.source === undefined ? undefined : await realpath(receipt.source);
+  if (checkout !== undefined && source !== checkout)
     throw new CliFailure(
       "refused",
       "workspace_checkout_mismatch",
-      `The workspace runs from ${JSON.stringify(receipt.source)}.`,
-      command === "serve"
+      source === undefined
+        ? "The workspace runs from an installed release."
+        : `The workspace runs from ${JSON.stringify(source)}.`,
+      command === "serve" || source === undefined
         ? undefined
         : [
             {
-              argv: ["bun", "--cwd", receipt.source, "ace", ...args],
+              argv: ["bun", "--cwd", source, "ace", ...args],
               when: "To run the same Ace command from the active checkout",
             },
           ],
     );
-  const storage = await validateStorageProfile(receipt.profile, {
-    checkout: source,
-  });
+  const app = source === undefined ? await requireInstalledAce() : undefined;
+  const storage = await validateStorageProfile(
+    receipt.profile,
+    source === undefined ? {} : { checkout: source },
+  );
   const environment = spawnEnvironment(storage, process.env);
+  delete environment.NEUVE_WORKSPACE_SOURCE;
   const configuration = HostConfigSchema.parse({
     ...receipt.configuration,
+    ...(app === undefined ? {} : { app }),
     environment: {
       ...environment,
       ACE_CONFIG_HOME: receipt.settings,
       ACE_KEYCHAIN_SERVICE: receipt.keychain,
       NEUVE_WORKSPACE_PROFILE: JSON.stringify(receipt.profile),
-      NEUVE_WORKSPACE_SOURCE: source,
+      ...(source === undefined ? {} : { NEUVE_WORKSPACE_SOURCE: source }),
     },
   });
   const workerUnavailable = () =>

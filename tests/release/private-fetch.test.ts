@@ -24,6 +24,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ACE_ASSET,
   ASSET,
   filesContaining,
   install,
@@ -60,8 +61,11 @@ let publicFiles: ReturnType<typeof Bun.serve>;
 let privateRepo = false;
 
 beforeAll(async () => {
-  releases.set("v0.2.0-preview.1", await tinyRelease("0.2.0-preview.1"));
-  releases.set("v0.1.0", await tinyRelease("0.1.0"));
+  releases.set(
+    "v0.2.0-preview.1",
+    await tinyRelease("0.2.0-preview.1", { ace: true }),
+  );
+  releases.set("v0.1.0", await tinyRelease("0.1.0", { ace: true }));
   files = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -159,18 +163,20 @@ beforeAll(async () => {
           tag_name: tag,
           draft: false,
           body: null,
-          assets: ["install.sh", ASSET, "SHA256SUMS"].map((name, position) => ({
-            id: (index + 1) * 100 + position,
-            name,
-            label: null,
-            url: `http://127.0.0.1:${api.port}${base}/assets/${(index + 1) * 100 + position}`,
-          })),
+          assets: ["install.sh", ASSET, "SHA256SUMS", ACE_ASSET].map(
+            (name, position) => ({
+              id: (index + 1) * 100 + position,
+              name,
+              label: null,
+              url: `http://127.0.0.1:${api.port}${base}/assets/${(index + 1) * 100 + position}`,
+            }),
+          ),
         });
       }
       if (url.pathname.startsWith(`${base}/assets/`)) {
         const id = Number(url.pathname.slice(`${base}/assets/`.length));
         const tag = [...releases.keys()][Math.floor(id / 100) - 1];
-        const name = ["install.sh", ASSET, "SHA256SUMS"][id % 100];
+        const name = ["install.sh", ASSET, "SHA256SUMS", ACE_ASSET][id % 100];
         if (
           tag === undefined ||
           name === undefined ||
@@ -278,6 +284,20 @@ describe.skipIf(process.platform !== "darwin")("the token route", () => {
     await expectNoToken(context, result.output, argv);
     // The private download folder is gone; nothing else was left in the temporary folder.
     expect(await readdir(context.temporary)).toEqual([]);
+  });
+
+  test("fetches the Ace part through the same token route", async () => {
+    const { context, argv } = await withToken();
+    const result = await install(context, undefined, ["--with", "ace"]);
+    expect(result.code, result.output).toBe(0);
+    expect(
+      await readFile(join(context.prefix, "lib/neuve/ace/version"), "utf8"),
+    ).toBe("0.2.0-preview.1\n");
+    const part = seen.find((request) =>
+      new URL(request.url).pathname.endsWith(`/${ACE_ASSET}`),
+    );
+    expect(part).toMatchObject({ server: "download", authorization: null });
+    await expectNoToken(context, result.output, argv);
   });
 
   test("an installer from a release downloads that release; only --version latest asks for the newest", async () => {
@@ -394,8 +414,8 @@ describe("the GitHub CLI route", () => {
         `if [ "$1 $2" = "auth status" ]; then exit ${signedIn ? 0 : 1}; fi`,
         'if [ "$1" = api ]; then echo v0.2.0-preview.1; exit 0; fi',
         'if [ "$1 $2" = "release download" ]; then',
-        '  dir=; while [ "$#" -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done',
-        `  cp "${release.archive}" "${release.sums}" "$dir/"; exit 0`,
+        `  dir=; part=; while [ "$#" -gt 0 ]; do [ "$1" = --dir ] && dir=$2; [ "$1" = '${ACE_ASSET}' ] && part=1; shift; done`,
+        `  if [ "$part" = 1 ]; then cp "${join(release.directory, "assets", ACE_ASSET)}" "$dir/"; else cp "${release.archive}" "${release.sums}" "$dir/"; fi; exit $?`,
         "fi",
         "exit 1",
         "",
@@ -424,6 +444,19 @@ describe("the GitHub CLI route", () => {
     );
     expect(calls).toHaveLength(3);
     expect(await readdir(context.temporary)).toEqual([]);
+  });
+
+  test("downloads Ace with gh using the same tagged release", async () => {
+    const context = await scratch();
+    const log = await ghStub(context, true);
+    const result = await install(context, undefined, ["--with", "ace"]);
+    expect(result.code, result.output).toBe(0);
+    expect(
+      await readFile(join(context.prefix, "lib/neuve/ace/version"), "utf8"),
+    ).toBe("0.2.0-preview.1\n");
+    expect(await readFile(log, "utf8")).toContain(
+      `release download v0.2.0-preview.1 --repo ${REPO} --pattern ${ACE_ASSET} --dir `,
+    );
   });
 
   test("the repository comes from NEUVE_REPO, the one place it is set", async () => {
@@ -482,6 +515,20 @@ describe("the public route", () => {
     ]);
     expect(seen.every((request) => request.authorization === null)).toBe(true);
     expect(await readdir(context.temporary)).toEqual([]);
+  });
+
+  test("downloads the Ace part of the newest public release by its tag", async () => {
+    const context = await publicContext();
+    const result = await install(context, undefined, ["--with", "ace"]);
+    expect(result.code, result.output).toBe(0);
+    expect(
+      await readFile(join(context.prefix, "lib/neuve/ace/version"), "utf8"),
+    ).toBe("0.1.0\n");
+    expect(seen.map((request) => new URL(request.url).pathname)).toEqual([
+      `/${REPO}/releases/latest/download/${ASSET}`,
+      `/${REPO}/releases/latest/download/SHA256SUMS`,
+      `/${REPO}/releases/download/v0.1.0/${ACE_ASSET}`,
+    ]);
   });
 
   test("--version downloads that release's tag, previews included", async () => {

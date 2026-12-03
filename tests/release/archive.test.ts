@@ -6,6 +6,7 @@
 // archive built elsewhere (for example by a release dry run) instead of building one.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  copyFile,
   mkdir,
   readdir,
   readFile,
@@ -14,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { installManifestSchema } from "../../apps/neuve-cli/src/install-manifest.ts";
 import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
 import { readDeskMetadata } from "../../apps/neuve-cli/src/review-desk-config.ts";
@@ -27,6 +28,7 @@ import {
   licenceRowProblems,
 } from "../../scripts/release/licence-text.ts";
 import {
+  ACE_ASSET,
   ASSET,
   TARGET,
   install,
@@ -46,6 +48,7 @@ const VERSION = "0.1.0-test.archive";
 const NAME = `neuve-${TARGET}`;
 
 let archive: string;
+let aceArchive: string;
 let sums: string;
 let extracted: string;
 let members: Array<string>;
@@ -74,7 +77,9 @@ describe.skipIf(!available)("the native release archive", () => {
       ).archive;
     const assets = join(out, "assets");
     await mkdir(assets);
-    await writeFile(join(assets, ASSET), await readFile(archive));
+    aceArchive = join(assets, ACE_ASSET);
+    await copyFile(join(dirname(archive), ACE_ASSET), aceArchive);
+    await copyFile(archive, join(assets, ASSET));
     await writeChecksums(assets);
     sums = join(assets, "SHA256SUMS");
     archive = join(assets, ASSET);
@@ -301,6 +306,32 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(await licenceRowProblems(text, shippedText)).toEqual([]);
   });
 
+  test("the Ace archive ships the browser app and the notices for the same release", async () => {
+    const note = join(`neuve-ace-${TARGET}`, "lib/neuve/ace");
+    const readPart = (...path: string[]) =>
+      run(["tar", "-xOzf", aceArchive, join(note, ...path)], {
+        PATH: "/usr/bin:/bin",
+      });
+    const version = releaseSchema.parse(
+      await Bun.file(inside("lib/neuve/release.json")).json(),
+    ).version;
+    expect(await readPart("version")).toMatchObject({
+      code: 0,
+      stdout: `${version}\n`,
+    });
+    const html = await readPart("app/index.html");
+    expect(html.code).toBe(0);
+    expect(html.stdout).toContain("/assets/");
+    const notices = await readPart("notices/THIRD_PARTY_NOTICES.md");
+    expect(notices.code).toBe(0);
+    expect(notices.stdout).toContain("under the [MIT license](LICENSE)");
+    expect(notices.stdout).toContain("| react |");
+    expect(notices.stdout).toContain("| tailwindcss |");
+    expect(
+      members.some((member) => member.startsWith(`${NAME}/lib/neuve/ace/`)),
+    ).toBe(false);
+  });
+
   test("installs into a scratch home and runs neuve setup with neither Bun nor Go on PATH", async () => {
     const context: Scratch = await scratch();
     const home = context.home;
@@ -368,6 +399,28 @@ describe.skipIf(!available)("the native release archive", () => {
       ).code,
     ).toBe(0);
     const cli = join(await realpath(context.prefix), "bin/neuve");
+    const refused = await run([cli, "workspace"], context.env, {
+      cwd: repository,
+    });
+    expect(refused.code, refused.output).toBe(1);
+    expect(refused.stderr).toContain(
+      "curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace",
+    );
+    const withAce = await install(
+      context,
+      { directory: "", archive, sums, version: VERSION },
+      ["--with", "ace", "--ace-archive", aceArchive],
+    );
+    expect(withAce.code, withAce.output).toBe(0);
+    const channels = await run(
+      [cli, "ace", "ls"],
+      { ...context.env, USER: "release-test" },
+      { cwd: repository },
+    );
+    expect(channels).toMatchObject({
+      code: 0,
+      stdout: "NAME\tID\tSTATE\tMODEL\tPROJECT\n",
+    });
     const setup = await run([cli, "setup", "--repo", repository], context.env, {
       cwd: repository,
     });
