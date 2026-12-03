@@ -35,7 +35,7 @@ const fakeDesk = async (at: string, label: string, version = "0.1.0") => {
   const sha256 = await hashDesk(at);
   await writeFile(
     join(at, "desk.json"),
-    JSON.stringify({ schemaVersion: 1, base: "/", version, sha256 }),
+    JSON.stringify({ schemaVersion: 1, version, sha256 }),
   );
   return sha256;
 };

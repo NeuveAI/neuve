@@ -27,7 +27,7 @@ import { hashDesk } from "../src/review-desk-files.ts";
  *
  *   <out>/client/          the browser's files
  *   <out>/server/server.js the web app's server, with every package inside it
- *   <out>/desk.json        { schemaVersion, base, version, sha256 } (review-desk-config.ts)
+ *   <out>/desk.json        { schemaVersion, version, sha256 } (review-desk-config.ts)
  *
  * The compiled CLI serves it in-process (`neuve review desk`), so a desk needs no Bun and no
  * build at run time. `bun run install:cli` builds it into its private build folder and installs it
@@ -263,7 +263,6 @@ export const buildDesk = async (input: BuildDeskInput) => {
       JSON.stringify(
         deskManifestSchema.parse({
           schemaVersion: 1,
-          base: "/",
           version,
           sha256,
         }),
