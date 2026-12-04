@@ -141,8 +141,7 @@ export const readSetting = async (
       otlp.headers = Object.fromEntries(
         Object.keys(otlp.headers).map((name) => [name, "<redacted>"]),
       );
-    const url = new URL(otlp.baseUrl);
-    if (url.username || url.password || url.search || url.hash)
+    if (otlp.baseUrl !== new URL(otlp.baseUrl).origin)
       otlp.baseUrl = "<redacted>";
   }
   return parts.reduce<unknown>((object, part) => {

@@ -324,3 +324,14 @@ test("settings hides credentials embedded in an OTLP URL", async () => {
     stderr: "",
   });
 });
+
+test("settings hides an OTLP URL with a token in its path", async () => {
+  const { home } = await scratchHome(
+    '{"version":1,"telemetry":{"otlp":{"baseUrl":"https://collector.example/v1/path-token"}}}',
+  );
+  expect(await cli(home, "telemetry.otlp.baseUrl")).toEqual({
+    code: 0,
+    stdout: "<redacted>\n",
+    stderr: "",
+  });
+});
