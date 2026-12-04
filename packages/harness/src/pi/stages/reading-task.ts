@@ -92,9 +92,13 @@ import {
   type HeadGateEnd,
   type HeadGateStatus,
 } from "../../readings/evidence.ts";
-import { assessTextOf, type AssessText } from "../../readings/briefing.ts";
+import { assessTextOf } from "../../readings/briefing.ts";
 import { ReadingPlan, planGroup } from "../../readings/plan.ts";
-import { readingOrder, renderReading } from "../../readings/reading.ts";
+import {
+  readingOrder,
+  renderReading,
+  type AssessText,
+} from "../../readings/reading.ts";
 import {
   AssessStored,
   LaneReviewStored,

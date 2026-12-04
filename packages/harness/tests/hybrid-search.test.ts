@@ -313,7 +313,13 @@ test("with the flag Assess, Lane review and the claim check are shown bounded ex
     // Twenty lines of a thirty-line region.
     expect(text).toContain("export const related20 = 20;");
     expect(text).not.toContain("export const related21 = 21;");
-    expect(text).toContain("It may be unrelated");
+    // Lane review weighs the excerpts and may rest a comment on them; Assess and the claim check
+    // are told they may be unrelated.
+    expect(text).toContain(
+      agent.startsWith("lane-review.")
+        ? "Weigh whether it bears on the section"
+        : "It may be unrelated",
+    );
   }
   // One row from each reading that used the group's one decision, the second reading it stored.
   const row = expect.objectContaining({
