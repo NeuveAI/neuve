@@ -23,6 +23,8 @@ A review runs on a model the person signs in to; Neuve keeps no credential of it
 
 `neuve doctor` shows which route a review will use and whether its credential is present.
 
+Use `neuve settings <key>` to read one setting, or add a value to set it. For example, `neuve settings search.hybrid.prepare true` turns on commit-time search preparation when `search.hybrid` is already set up. Reads hide telemetry header values.
+
 Never sign in on the person's behalf. Don't ask for, type, copy or store a credential, and don't run `neuve auth login openai` or `claude auth login` for them. When one is missing, say which route needs what, give the command, and let the person run it.
 
 ## Worked example

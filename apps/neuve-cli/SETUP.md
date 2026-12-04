@@ -52,6 +52,15 @@ An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/ne
 
 Your own [review settings](../../packages/harness/src/settings.ts) choose the model a review runs on. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. Without the file, reviews run on the Anthropic route.
 
+Run `neuve settings <key>` to read a setting. Add a value to set it. Values take JSON or plain text. Reads hide telemetry header values.
+
+```sh
+neuve settings review.effort high
+neuve settings search.hybrid.prepare true
+```
+
+Set `search.hybrid.prepare` after you have a complete `search.hybrid` block.
+
 ```json
 {
   "version": 1,

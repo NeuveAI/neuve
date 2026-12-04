@@ -26,13 +26,11 @@ import type { AgentHarness } from "./capture/agent-hooks.ts";
 import { repairCapture } from "./capture/setup-hooks.ts";
 import { ReviewRouteName } from "../../../packages/harness/src/settings.ts";
 import {
-  RouteRefused,
-  SETUP_ROUTE_REFUSAL,
+  SettingRefused,
   settingsRoute,
   SettingsUnreadable,
-  writeRoute,
-  type RouteName,
-} from "./settings-route.ts";
+  writeSetting,
+} from "./settings-file.ts";
 import type { AccountStatus } from "@neuve/runtime";
 import { constants } from "node:fs";
 import {
@@ -164,6 +162,9 @@ export const ASK_INSTALL_AGAIN = "--ask-install-again";
 
 /** Setup's flags that take no value. */
 const SWITCHES = ["--no-skills", ASK_INSTALL_AGAIN, "--json"];
+
+const SETUP_ROUTE_REFUSAL =
+  "neuve setup --route takes openai (ChatGPT), anthropic (an Anthropic API key) or claude (your Claude subscription, through Claude Code).";
 
 /** Setup's flags that take no value; `--agents` only ever says which programs. */
 export const switches = (given: readonly string[]) => ({
@@ -1061,31 +1062,35 @@ export const ROUTE_CHOICES = [
   { route: "openai", label: "ChatGPT" },
   { route: "anthropic", label: "An Anthropic API key" },
   { route: "claude", label: "Your Claude subscription, through Claude Code" },
-] as const satisfies ReadonlyArray<{ route: RouteName; label: string }>;
+] as const satisfies ReadonlyArray<{ route: ReviewRouteName; label: string }>;
 
 /** What setup asks at a terminal when no route is set yet. */
 export const ROUTE_QUESTION = "How should reviews sign in?";
 
 const chooseRoute = async (
-  flag: RouteName | undefined,
+  flag: ReviewRouteName | undefined,
   screen: Screen,
 ): Promise<
-  { refused: string } | { route: RouteName | undefined; unreadable?: true }
+  | { refused: string }
+  | { route: ReviewRouteName | undefined; unreadable?: true }
 > => {
-  const write = async (route: RouteName) => {
+  const home = homedir();
+  const write = async (route: ReviewRouteName) => {
     try {
-      await writeRoute(route);
+      await writeSetting("review.route", route, home);
       return { route };
     } catch (error) {
-      if (error instanceof SettingsUnreadable || error instanceof RouteRefused)
+      if (error instanceof SettingRefused)
+        return { refused: SETUP_ROUTE_REFUSAL };
+      if (error instanceof SettingsUnreadable)
         return { refused: error.message };
       throw error;
     }
   };
   if (flag !== undefined) return write(flag);
-  let current: RouteName | undefined;
+  let current: ReviewRouteName | undefined;
   try {
-    current = await settingsRoute();
+    current = await settingsRoute(home);
   } catch {
     // The sign-in step and doctor say the settings can't be read; nothing is asked or written.
     return { route: undefined, unreadable: true };
@@ -1102,7 +1107,7 @@ const chooseRoute = async (
   return picked === undefined ? { route: undefined } : write(picked);
 };
 
-const ROUTE_NAME: Record<RouteName, string> = {
+const ROUTE_NAME: Record<ReviewRouteName, string> = {
   openai: "ChatGPT",
   anthropic: "an Anthropic API key",
   claude: "your Claude subscription, through Claude Code",
@@ -1112,7 +1117,7 @@ const ROUTE_NAME: Record<RouteName, string> = {
 const reviewsStep = async (
   screen: Screen,
   repository: string,
-  route: RouteName | undefined,
+  route: ReviewRouteName | undefined,
   /** ` --repo <path>` when run from outside the repository, else empty. */
   repo: string,
   /** The settings can't be read, so no route can be chosen until they are fixed. */

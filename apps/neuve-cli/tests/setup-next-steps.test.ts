@@ -301,9 +301,6 @@ test.skipIf(prerequisite.skip)(
   60_000,
 );
 
-// Why: `neuve setup --route` is how a tester picks ChatGPT or an Anthropic API key. It writes only
-// the route, names the next sign-in step, and a route the settings schema refuses stops setup
-// before anything is written. Doctor then shows the route.
 test.skipIf(prerequisite.skip)(
   "setup --route writes the route and names its sign-in; a refused route writes nothing",
   async () => {
@@ -334,12 +331,16 @@ test.skipIf(prerequisite.skip)(
     );
     expect(existsSync(settings)).toBe(false);
     expect(existsSync(join(repository, ".git/neuve/setup"))).toBe(false);
+    await mkdir(dirname(settings), { recursive: true });
+    await writeFile(
+      settings,
+      '{"version": 1, "review": { "effort": "low", "route": "anthropic" }}\n',
+    );
     const done = await setup("openai");
     expect(done.code, done.stderr).toBe(0);
-    expect(JSON.parse(await readFile(settings, "utf8"))).toEqual({
-      version: 1,
-      review: { route: "openai" },
-    });
+    expect(await readFile(settings, "utf8")).toBe(
+      '{"version": 1, "review": { "effort": "low", "route": "openai" }}\n',
+    );
     expect(done.stdout).toContain(
       "to do   Reviews      sign in with ChatGPT: neuve auth login openai\n",
     );
