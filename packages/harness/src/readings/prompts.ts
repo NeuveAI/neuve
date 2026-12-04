@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 26;
+export const LANE_REVIEW_PROMPT_VERSION = 27;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 28;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 29;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
@@ -153,11 +153,11 @@ export const NOT_ASKED = {
 export const laneReviewScopedSystem = replaced(laneReviewSystem, [
   [
     "Reach past the changed lines: who calls this, what path a failure takes.",
-    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit: each is a judgement of its own, and scope fit never stands in for the others. Use the reading's evidence as fully as you can and base verdicts on correctness and the defects or gaps it shows. Give verdicts and comments only on the sections you were assigned. Put a defect the change causes elsewhere on the changed line that causes it, with the other code in evidenceAnchors.",
+    "Review these sections for correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit: each is a judgement of its own, and scope fit never stands in for the others. Weigh what the reading shows beside the changed rows as evidence: callers, tests, code search found and what the assessment observed. Give verdicts and comments only on the sections you were assigned. A defect the change causes in code it does not change is a comment on the changed line that causes it, with that code in evidenceAnchors.",
   ],
   [
     "What code checks, so an answer that breaks it does not stand:",
-    "- crossBatchClaims (at most five, [] if none): for a concrete claim on changed lines outside your assigned sections, report { path, side, startLine, endLine, kind: defect, risk or question, text, fails: the failure path for a defect, else empty, evidenceAnchors }. Give no verdict on those sections.\n- When a comment or crossBatchClaim rests on evidence outside its changed rows, name the source lines in up to three evidenceAnchors { path, side: old for base or new for head, startLine, endLine }. Otherwise use [].\nWhat code checks, so an answer that breaks it does not stand:",
+    "- crossBatchClaims (at most five, [] if none): for a concrete claim on changed lines outside your assigned sections, report { path, side, startLine, endLine, kind: defect, risk or question, text, fails: the failure path for a defect, else empty, evidenceAnchors }. Give no verdict on those sections.\n- For a defect comment or crossBatchClaim that depends on code elsewhere, give up to three evidenceAnchors { path, side: old for base or new for head, startLine, endLine } for those lines. Otherwise use [].\nWhat code checks, so an answer that breaks it does not stand:",
   ],
   [
     "Answer unsure when you could not check what matters, and say what you could not check.",
