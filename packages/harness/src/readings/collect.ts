@@ -1194,12 +1194,21 @@ export const readingsPort = (
       doc.unavailable = null;
       step = "task";
       const created: Array<{ name: string; task: TaskId<unknown> }> = [];
+      // Each group's Assess task is made before its Lane review, which is given it to wait on.
       for (const { name, input } of prepared.tasks) {
+        const assess =
+          input.kind === "lane-review"
+            ? doc.tasks[readingName("assess", input.group)]
+            : undefined;
         const id =
           doc.tasks[name] ??
-          (await tx.createTask(task, input as ReadingTaskInput, {
-            ownership: { kind: "task", taskId: owner },
-          }));
+          (await tx.createTask(
+            task,
+            (assess === undefined
+              ? input
+              : { ...input, assess }) as ReadingTaskInput,
+            { ownership: { kind: "task", taskId: owner } },
+          ));
         doc.tasks[name] = id;
         created.push({ name, task: id as TaskId<unknown> });
       }

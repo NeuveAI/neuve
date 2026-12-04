@@ -319,7 +319,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 20,
+          opVersion: 22,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -1119,7 +1119,7 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([21, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([23, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

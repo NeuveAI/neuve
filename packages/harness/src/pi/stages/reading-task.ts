@@ -1,4 +1,8 @@
-import type { CrossBatchClaim } from "../../readings/answers.ts";
+import type {
+  AssessJudgement,
+  CrossBatchClaim,
+  ReadingProof,
+} from "../../readings/answers.ts";
 import { copyJson, type Context } from "@earendil-works/chord";
 import {
   defineDoc,
@@ -43,7 +47,7 @@ import {
   revisionViews,
   usesTool,
 } from "../../lookups.ts";
-import { RangeManifest } from "../../manifest.ts";
+import { RangeManifest, type ManifestHunk } from "../../manifest.ts";
 import {
   lookupContext,
   storedOutput,
@@ -66,7 +70,6 @@ import {
 import { ReviewMap } from "../../review-map.ts";
 import type { RouteEffort } from "../../route.ts";
 import type { BlobStructure } from "../../sections.ts";
-import type { ReadingProof } from "../../readings/answers.ts";
 import {
   claimAnchor,
   claimEvidence,
@@ -89,11 +92,17 @@ import {
   type HeadGateEnd,
   type HeadGateStatus,
 } from "../../readings/evidence.ts";
+import { assessTextOf } from "../../readings/briefing.ts";
 import { ReadingPlan, planGroup } from "../../readings/plan.ts";
-import { readingOrder, renderReading } from "../../readings/reading.ts";
+import {
+  readingOrder,
+  renderReading,
+  type AssessText,
+} from "../../readings/reading.ts";
 import {
   AssessStored,
   LaneReviewStored,
+  assessOutcomes,
   assessStep,
   laneReviewOutcomes,
   laneReviewStep,
@@ -156,6 +165,12 @@ export type ReadingTaskInput = {
    * the reading's child, and never the merge base's read: no reading reads it.
    */
   readonly relations?: number | undefined;
+  /**
+   * Lane review only: its group's Assess task, as a plain number. The Lane review waits for it to
+   * end and is shown what it observed (`ASSESSED_LEGEND`); one that ended with nothing stored shows
+   * nothing. Not the reading's child.
+   */
+  readonly assess?: number | undefined;
   readonly manifestKey: string;
   readonly cutoffAt: number;
   /**
@@ -210,6 +225,8 @@ export const readingStepInput = (
   keys: Keys | undefined,
   only?: ReadonlyArray<string>,
   evidence?: string,
+  /** Lane review: the group's stored Assess outputs it is shown. */
+  assess?: ReadonlyArray<string>,
 ): AgentStepInput => {
   const common = {
     plan: input.planKey,
@@ -226,7 +243,12 @@ export const readingStepInput = (
     params: copyJson(
       input.kind === "assess"
         ? common
-        : { ...common, frame: keys?.frame, map: keys?.map },
+        : {
+            ...common,
+            frame: keys?.frame,
+            map: keys?.map,
+            ...(assess === undefined ? {} : { assess: [...assess] }),
+          },
     ),
     cutoffAt: input.cutoffAt,
   };
@@ -368,7 +390,7 @@ type ReadingCheckpoint =
   | { readonly phase: "front" }
   /**
    * Waiting on the head gate (not its child), and a Lane review given no keys whose front task had
-   * not ended on that task too, both settled.
+   * not ended on that task too, both settled; or a Lane review waiting on its group's Assess task.
    */
   | { readonly phase: "relations" }
   | {
@@ -381,6 +403,8 @@ type ReadingCheckpoint =
        * checks are shown the same; absent when none could be stored, and in a checkpoint from before.
        */
       readonly evidence?: string;
+      /** Lane review: the group's stored Assess outputs the read was shown, so the re-read is too. */
+      readonly assess?: ReadonlyArray<string>;
     }
   | {
       readonly phase: "claims";
@@ -1274,6 +1298,42 @@ type ReadingParams =
       readonly params: KindParams<"verify-claim">;
     };
 
+/** Each section's Assess judgement from the stored Assess outputs named, judged sections only. */
+export const assessOf = async (
+  ctx: Ctx,
+  run: Run,
+  plan: ReadingPlan,
+  keys: ReadonlyArray<string>,
+  signal?: AbortSignal,
+): Promise<Map<string, AssessJudgement | undefined>> => {
+  const out = new Map<string, AssessJudgement | undefined>();
+  for (const key of keys) {
+    const stored = await run(storedOutput(ctx, key, AssessStored), signal);
+    for (const { key: section, outcome } of assessOutcomes(stored, plan))
+      if (outcome.judged) out.set(section, outcome.judgement);
+  }
+  return out;
+};
+
+/** What a Lane review is shown of its group's Assess, per section, from the stored outputs named. */
+export const assessedOf = async (
+  ctx: Ctx,
+  run: Run,
+  plan: ReadingPlan,
+  hunks: ReadonlyMap<string, ManifestHunk>,
+  keys: ReadonlyArray<string>,
+  signal?: AbortSignal,
+): Promise<Map<string, AssessText>> => {
+  const sections = new Map(plan.sections.map((s) => [s.key, s]));
+  const out = new Map<string, AssessText>();
+  for (const [key, judgement] of await assessOf(ctx, run, plan, keys, signal)) {
+    const section = sections.get(key);
+    if (judgement !== undefined && section !== undefined)
+      out.set(key, assessTextOf(judgement, { section, hunks }));
+  }
+  return out;
+};
+
 /**
  * The agent of one reading step, from its durable parameters (run.ts): the stored plan rendered
  * for the group (only the `only` sections for a re-read), the Assess or Lane review step over it,
@@ -1388,6 +1448,7 @@ export const readingStep = async (
     // The excerpts are given to the check apart from the reading, so they are cut first.
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
+      check: true,
       hunks,
       structures,
       only: [found.key],
@@ -1460,6 +1521,14 @@ export const readingStep = async (
   const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
   const lookups = lookupContext(ctx, await view());
+  const assessed = await assessedOf(
+    ctx,
+    run,
+    plan,
+    hunks,
+    p.assess ?? [],
+    signal,
+  );
   const budget: ReturnType<typeof readingBudget> = readingBudget(
     [
       readTool(lookups),
@@ -1483,6 +1552,7 @@ export const readingStep = async (
             structures,
             proofs,
             rows: rowsOf(frame, map),
+            assessed,
             only,
             evidence,
             scopeAndTests,
@@ -2147,12 +2217,52 @@ export const readingTask = (
   const claimInput = claimStepInput;
 
   /**
+   * A Lane review's group's stored Assess outputs once its Assess task ended: undefined for a
+   * reading given none or whose task is gone. While it runs, commits the wait on it (to the
+   * `relations` phase, which starts the read again) and answers `running`; its end wakes this task.
+   */
+  const assessSteps = async (
+    input: ReadingTaskInput,
+    runtime: Runtime,
+    context: Context,
+  ): Promise<ReadonlyArray<string> | "running" | undefined> => {
+    if (input.kind !== "lane-review" || input.assess === undefined)
+      return undefined;
+    const id = childId<ReadingTaskResult>(input.assess);
+    const task = await runtime.getTask(id, context);
+    if (task === undefined) return undefined;
+    if (task.state.status === "terminal") {
+      const outcome = task.state.outcome;
+      return outcome.status === "completed" || outcome.status === "aborted"
+        ? [...(outcome.result?.steps ?? [])]
+        : [];
+    }
+    await runtime.commit(
+      () => ({
+        status: "waiting",
+        checkpoint: { phase: "relations" },
+        on: [id],
+        policy: "allSettled",
+      }),
+      context,
+    );
+    waits.waiting(runtime.taskId, {
+      "harness.task_id": runtime.taskId,
+      "harness.task_kind": "reading",
+      "harness.waiting_on": "assess",
+      "harness.waiting_on_ids": String(input.assess),
+    });
+    return "running";
+  };
+
+  /**
    * Starts the read with the keys it is shown (a Lane review's; none for Assess) and the group's
    * relation evidence, decided here once for the group (`groupEvidence`: the first of its two
    * readings to get here decides, from what is stored now, and never waits for more; a reading
    * given the head gate gets here once it ended, and its end is recorded with the decision). Keys
    * that came from the front task's result, and the evidence, are kept in the checkpoint, so the
-   * re-read and the claims' checks are shown the same.
+   * re-read and the claims' checks are shown the same. A Lane review given its group's Assess task
+   * first waits for it to end, then is shown the outputs it stored, kept in the checkpoint too.
    */
   const startRead = async (
     input: ReadingTaskInput,
@@ -2160,6 +2270,8 @@ export const readingTask = (
     keys: Keys | undefined,
     context: Context,
   ) => {
+    const assess = await assessSteps(input, runtime, context);
+    if (assess === "running") return;
     const found =
       keys !== undefined && keysOf(input) === undefined ? keys : undefined;
     const gate = await headGate(input, runtime, context);
@@ -2180,7 +2292,7 @@ export const readingTask = (
       [
         {
           name: "read",
-          input: stepOf(input, "read", keys, undefined, evidence),
+          input: stepOf(input, "read", keys, undefined, evidence, assess),
         },
       ],
       ([read]) => ({
@@ -2188,6 +2300,7 @@ export const readingTask = (
         read: read!,
         ...(found === undefined ? {} : { keys: found }),
         ...(evidence === undefined ? {} : { evidence }),
+        ...(assess === undefined ? {} : { assess }),
       }),
       context,
     );
@@ -2353,7 +2466,10 @@ export const readingTask = (
     // 3: a reading may carry the head gate (`relations`) and waits on it before its read (the
     // `relations` phase). Every version-2 record is a version-3 one as it is: its input holds no
     // gate, so it resumes in the phase it was in and never waits on one.
-    version: 3,
+    // 4: a Lane review may carry its group's Assess task (`assess`) and waits on it before its read,
+    // through the `relations` phase. Every version-3 record is a version-4 one as it is: its input
+    // holds no Assess task, so it never waits on one.
+    version: 4,
     migrate: (input, checkpoint) => ({
       input: input as unknown as ReadingTaskInput,
       checkpoint: checkpoint as unknown as ReadingCheckpoint,
@@ -2421,6 +2537,7 @@ export const readingTask = (
                     keysOf(task.input, at),
                     unanswered,
                     at.evidence,
+                    at.assess,
                   ),
                 },
               ]

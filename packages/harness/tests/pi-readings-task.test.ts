@@ -55,6 +55,7 @@ import { childId } from "../src/pi/stages/children.ts";
 import type { FrontResult } from "../src/pi/stages/front-task.ts";
 import { agentKinds } from "../src/pi/stages/kinds.ts";
 import {
+  assessedOf,
   failureLabel,
   readingBinds,
   readingTask,
@@ -91,7 +92,7 @@ import {
 } from "../src/readings/claims.ts";
 import { GroupEvidence } from "../src/readings/evidence.ts";
 import { planReadings } from "../src/readings/plan.ts";
-import { renderReading } from "../src/readings/reading.ts";
+import { ASSESSED_LEGEND, renderReading } from "../src/readings/reading.ts";
 import {
   AssessStored,
   LaneReviewStored,
@@ -131,7 +132,8 @@ interface Policy {
    * What every Assess answer holds beyond its one class: a factor over its text bound, more
    * requirements than the cap, or (the first submission only) an answer not of the schema.
    */
-  readonly assess?: "long-factor" | "many-requirements" | "broken-first";
+  readonly assess?:
+    "long-factor" | "many-requirements" | "broken-first" | "impact";
   /** Every reading's model call fails with a route failure of this kind, past pi's retries. */
   readonly refuse?: RouteFailureKind;
 }
@@ -302,7 +304,17 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
             ? [{ f: "connections", t: "x".repeat(130), cites: [] }]
             : [],
         requirements,
-        impact: [],
+        impact:
+          policy.assess === "impact"
+            ? [
+                {
+                  s: sections[0],
+                  effect: "narrowed",
+                  t: "ASSESSED-IMPACT",
+                  cites: [],
+                },
+              ]
+            : [],
         classes: [
           {
             S: sections.filter((s) => !skip.has(s)),
@@ -451,6 +463,7 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
       only?: Array<string>;
       answer?: string;
       claim?: string;
+      assess?: Array<string>;
     };
     if (input.kind === "verify-claim") {
       const stored = await run(storedOutput(ctx, p.answer!, LaneReviewStored));
@@ -502,6 +515,13 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
                 hunks,
                 structures: range.structures,
                 only,
+                assessed: await assessedOf(
+                  ctx,
+                  run,
+                  plan,
+                  hunks,
+                  p.assess ?? [],
+                ),
               }),
               goal: { goal: "Let callers count parsed items.", doneWhen: [] },
               tools: [],
@@ -1199,6 +1219,64 @@ const paramsOf = (step: { readonly input: unknown }) =>
     frame?: string;
     map?: string;
   };
+
+// Lane review is shown what its group's Assess observed, so it starts only once that Assess ended.
+test("a Lane review given its group's Assess task reads after it ends and is shown what it observed", async () => {
+  const at = await world("after-assess", { assess: "impact" });
+  const opened = await at.open();
+  const rootConversation = await opened.harness.root(context);
+  const owner = {
+    ownership: { kind: "conversation" } as const,
+    conversationId: rootConversation.id,
+  };
+  const common = {
+    planKey: at.planKey,
+    group: at.group.id,
+    rank: at.group.rank,
+    manifestKey: "manifest-key",
+    cutoffAt: Date.now() + 60_000,
+  };
+  const [assess, review] = await opened.harness.commit(async (tx) => {
+    const a = (await tx.createTask(
+      opened.reading,
+      { kind: "assess", ...common } satisfies ReadingTaskInput,
+      owner,
+    )) as TaskId<ReadingTaskResult>;
+    const r = (await tx.createTask(
+      opened.reading,
+      {
+        kind: "lane-review",
+        ...common,
+        frameKey: "frame-key",
+        mapKey: "map-key",
+        assess: Number(a),
+      } satisfies ReadingTaskInput,
+      owner,
+    )) as TaskId<ReadingTaskResult>;
+    return [a, r] as const;
+  }, context);
+  opened.harness.resume();
+  const assessed = resultOf(
+    (await opened.harness.waitForTask(assess, context)).state.outcome,
+  );
+  const reviewed = resultOf(
+    (await opened.harness.waitForTask(review, context)).state.outcome,
+  );
+  await opened.harness.close(context);
+  expect(reviewed.steps).toHaveLength(1);
+  const asked = at.sent.map((x) => textOf(x.messages));
+  const first = (words: string) =>
+    asked.findIndex((text) => text.includes(words));
+  // Sent after Assess, carrying its stored outputs' impact entry under the legend that says what it is.
+  expect(first("You review changed code")).toBeGreaterThan(
+    first("You assess changed code"),
+  );
+  const shown = asked[first("You review changed code")]!;
+  expect(shown).toContain(ASSESSED_LEGEND);
+  expect(shown).toContain("assessed impact (narrowed): ASSESSED-IMPACT");
+  expect(assessed.steps).toHaveLength(1);
+  expect(asked[first("You assess changed code")]).not.toContain("assessed ");
+}, 60_000);
 
 // A reading must not fail the review, nor run without the Frame, because Map was late. A
 // Lane review created before the Frame and the Map waits on the front task, then reads with the keys

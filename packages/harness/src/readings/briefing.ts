@@ -16,7 +16,12 @@ import { batchHandle, batchKeyOf } from "../publish-sections-input.ts";
 import { clip, type AssessJudgement } from "./answers.ts";
 import type { GroupEvidence } from "./evidence.ts";
 import { READING_RECIPE, type PlanSection, type ReadingPlan } from "./plan.ts";
-import { oneLine, renderReading, type Reading } from "./reading.ts";
+import {
+  oneLine,
+  renderReading,
+  type AssessText,
+  type Reading,
+} from "./reading.ts";
 import {
   GENERATED_GROUP,
   ownedRangesOf,
@@ -289,26 +294,6 @@ export const briefingLayout = (
 // ---------------------------------------------------------------------------------------------
 // What the steps are shown
 // ---------------------------------------------------------------------------------------------
-
-/** A requirement as the briefing reads it: its words, the hunks it sits on, and the tests that reach it. */
-export interface RequirementText {
-  readonly requirement: string;
-  /** The section's hunk IDs its anchors fall on, in the section's order. */
-  readonly hunks: ReadonlyArray<string>;
-  /** Each `testedBy` line as `<path>:<line> <text>`, the text from the head side's hunk. */
-  readonly tested: ReadonlyArray<string>;
-}
-
-/** What a section's Assess wrote, as text only: no level, proof record or proof state. */
-export interface AssessText {
-  readonly impact: ReadonlyArray<{
-    readonly effect: string;
-    readonly text: string;
-  }>;
-  readonly findings: ReadonlyArray<string>;
-  readonly requirements: ReadonlyArray<RequirementText>;
-  readonly lean: string | null;
-}
 
 /** A stored line cite (`path:side:start-end`), or undefined. */
 const STABLE_LINES = /^(.+):(old|new):(\d+)-(\d+)$/;

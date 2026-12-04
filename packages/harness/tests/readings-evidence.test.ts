@@ -118,6 +118,7 @@ import {
 import { CALLER_ROWS } from "../src/readings/prompts.ts";
 import {
   EVIDENCE_LEGEND,
+  NOT_CHANGED_ROW,
   readingOrder,
   renderReading,
 } from "../src/readings/reading.ts";
@@ -1031,6 +1032,26 @@ test("the reading says per row what its line shows: called here, used here, call
   expect(reading.text).toContain(EVIDENCE_LEGEND.call);
   expect(reading.text).toContain(EVIDENCE_LEGEND.reference);
   expect(reading.text).toContain(EVIDENCE_LEGEND.tests);
+  // Assess may never cite a row; Lane review names one it rests on in evidenceAnchors.
+  expect(reading.text).toContain(NOT_CHANGED_ROW.assess);
+  const reviewed = renderReading(plan, group.id, {
+    for: "lane-review",
+    hunks,
+    structures: structures(),
+    evidence,
+  }).text;
+  expect(reviewed).toContain(NOT_CHANGED_ROW["lane-review"]);
+  expect(reviewed).not.toContain(NOT_CHANGED_ROW.assess);
+  // The claim check writes no comment: its rows are only never cited.
+  const checked = renderReading(plan, group.id, {
+    for: "lane-review",
+    check: true,
+    hunks,
+    structures: structures(),
+    evidence,
+  }).text;
+  expect(checked).toContain(NOT_CHANGED_ROW.assess);
+  expect(checked).not.toContain(NOT_CHANGED_ROW["lane-review"]);
   // A row that shows only its caller: its function and that function's first line, or no line.
   const callerOnly = withShows(base, () => "caller");
   const only = evidenceOf(slicesOf(callerOnly));
