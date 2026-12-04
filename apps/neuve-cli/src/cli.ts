@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { homedir } from "node:os";
 import { publicCloseReason } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
 import { resolveStoreLocation } from "@neuve/records-core";
@@ -18,6 +19,7 @@ import {
   parserFailure,
   reportFailure,
   unknownCommandRefusal,
+  usageFailure,
 } from "@neuve/runtime/failure";
 import { runRelationsCli } from "./relations-cli.ts";
 import { runReviewCli, PublicReviewError } from "./review-cli.ts";
@@ -33,6 +35,7 @@ import { runSetupHooks } from "./capture/setup-hooks.ts";
 
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
 import { runSetup, runSetupUpgrade } from "./setup.ts";
+import { type JsonValue, readSetting, writeSetting } from "./settings-file.ts";
 import { runSkillsCli } from "./skills-cli.ts";
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version.ts";
 
@@ -73,6 +76,8 @@ Commands:
   setup hooks [--repo <path>] [--agents claude-code,codex|none] [--dry-run]
               Capture commits and agent sessions in this repository. Run
               neuve setup hooks --help for the files it changes.
+  settings <key> [<value>]
+              Read or set one key in your Neuve settings.
   skills list|install|uninstall [--agents claude-code,codex] [--scope user|repo] [--dry-run]
               Install the Neuve skill, which teaches Claude Code and Codex to use Neuve. Run
               neuve skills --help for the folders it writes.
@@ -211,6 +216,36 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
   }
 };
 
+const runSettings = async (args: readonly string[]): Promise<number> => {
+  const [key, raw] = args;
+  const usage = "Usage: neuve settings <key> [<value>]";
+  if (key === "--help" && args.length === 1) {
+    await Bun.write(
+      Bun.stdout,
+      `${usage}\n  Use a dotted key such as review.effort. Values take JSON or plain text.\n`,
+    );
+    return 0;
+  }
+  if (key === undefined || key.startsWith("-") || args.length > 2)
+    throw usageFailure(usage);
+  const home = homedir();
+  if (raw !== undefined) {
+    let value: JsonValue = raw;
+    try {
+      value = JSON.parse(raw);
+    } catch {}
+    await writeSetting(key, value, home);
+    return 0;
+  }
+  const value = await readSetting(key, home);
+  if (value === undefined) return 1;
+  await Bun.write(
+    Bun.stdout,
+    `${typeof value === "string" ? value : JSON.stringify(value)}\n`,
+  );
+  return 0;
+};
+
 const main = async (args: readonly string[]): Promise<number> => {
   const command = args[0];
   if (command === "engine")
@@ -255,6 +290,7 @@ const main = async (args: readonly string[]): Promise<number> => {
   if (command === "skills") return runSkillsCli(args.slice(1));
   if (command === "agents") return runAgentsCli(args.slice(1));
   if (command === "setup") return runSetup(args.slice(1));
+  if (command === "settings") return runSettings(args.slice(1));
   if (command === "records") return runRecordsCli(args.slice(1));
   if (command === "worker") return runWorkerCli(args.slice(1));
   if (command === "jobs") return runJobsCli(args.slice(1));
@@ -332,5 +368,9 @@ try {
           error instanceof PublicReviewError ? error : publicCloseReason(error),
         )
       : asCliFailure(error));
-  process.exitCode = reportFailure(failure, args, "neuve: ");
+  process.exitCode = reportFailure(
+    failure,
+    command === "settings" ? [] : args,
+    "neuve: ",
+  );
 }
