@@ -1012,7 +1012,10 @@ export class Builds {
 			const plans = (await api.snapshot(PlansDoc, context))?.chats[build.chat];
 			const plan = await approvedPlan(plans);
 			const value = await query.read({
-				repository: path, revision: base, question, scope, plan,
+				repository: path, revision: base, scope, plan,
+				question: member.role === "implementer" && member.part !== undefined
+					? `For path scope ${JSON.stringify(member.part)}: ${question}`
+					: question,
 				previousPlans: plans!.flatMap(({ file, plan }) =>
 					plan.state === "replaced" ? [{ file, title: plan.title, hash: plan.hash }] : []),
 				...(start.role === "reviewer" ? { branch: start.source.branch } : {}),
