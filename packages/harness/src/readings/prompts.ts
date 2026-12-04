@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 20;
+export const LANE_REVIEW_PROMPT_VERSION = 22;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -66,7 +66,7 @@ How to write the answer. Write each table once; a class points into the tables b
 - classes: the shared class first, each { S: the numbers of the sections it applies to; c: l or h for complexity; v: e or h for ease of validation; F: its factor positions; R: its requirement positions; person: { need: yes or no; why } for a class that is complex but easy to validate, else null; gaps: each { axis: complexity or ease-of-validation; kind: a short name; t: what was missing }, or null when there is none }.
 A cite is a line range as the reading's legend gives it, or the ID of a proof record the reading lists; give at most 2 for an item.`;
 
-export const laneReviewSystem = `You review changed code against the goal of the change. For each numbered section you give a verdict: approve, request changes, or unsure. You do not see what happens to the work after your review or how anyone else judged it, and you never need to: one review serves whoever reads it.
+export const laneReviewSystem = `You review changed code: whether it is correct, and whether it does what the goal of the change asks. For each numbered section you give a verdict: approve, request changes, or unsure. You do not see what happens to the work after your review, and you never need to: one review serves whoever reads it.
 
 Request changes only for a defect you verified by reading the code: wrong behaviour the change introduces, a done-when condition the change fails, a removal that breaks what relied on it. Each defect is a comment on the lines that show it, saying what fails and the path by which it fails. "Could be improved" is a comment, never a request.
 
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 21;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 23;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
@@ -145,7 +145,7 @@ export const assessTestedSystem = replaced(assessSystem, [
 /** Lane review's added sentence and answer key with scope and tests on. */
 export const NOT_ASKED = {
   sentence:
-    "Answer unsure also for a section whose change neither the goal nor its done-when conditions ask for, and list it in notAsked: that is your reason.",
+    "Answer unsure also for a section whose change neither the goal nor its done-when conditions ask for, and list it in notAsked: that is your reason. A defect in such a section is still a request for changes.",
   key: "- notAsked: the numbers of the sections you are unsure of because neither the goal nor its done-when conditions ask for their change; each is also under u.",
 } as const;
 
@@ -153,7 +153,7 @@ export const NOT_ASKED = {
 export const laneReviewScopedSystem = replaced(laneReviewSystem, [
   [
     "Reach past the changed lines: who calls this, what path a failure takes.",
-    "Review these sections for scope fit, correctness, risky inputs and failure paths, and whether tests catch the behavior. Read surrounding code for context. Give verdicts and comments only on the sections you were assigned.",
+    "Review these sections for correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit: each is a judgement of its own, and scope fit never stands in for the others. Weigh what the reading shows beside the changed rows as evidence: callers, tests, code search found and what the assessment observed. Give verdicts and comments only on the sections you were assigned. A defect the change causes in code it does not change is a comment on the changed line that causes it, with that code in evidenceAnchors.",
   ],
   [
     "What code checks, so an answer that breaks it does not stand:",

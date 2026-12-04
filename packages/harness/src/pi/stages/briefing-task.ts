@@ -11,7 +11,6 @@ import { logTimed, scopedLogSpan, waitSpans } from "../../log-span.ts";
 import { storedOutput, type StageRecord } from "../../pipeline.ts";
 import { ReviewMap } from "../../review-map.ts";
 import type { RouteEffort } from "../../route.ts";
-import type { AssessJudgement } from "../../readings/answers.ts";
 import {
   BRIEFING_START_MARGIN_MS,
   BriefingStored,
@@ -22,12 +21,7 @@ import {
   digestMaterial,
   partMaterial,
 } from "../../readings/briefing.ts";
-import type { ReadingPlan } from "../../readings/plan.ts";
-import {
-  AssessStored,
-  assessOutcomes,
-  type ReadingProducer,
-} from "../../readings/steps.ts";
+import type { ReadingProducer } from "../../readings/steps.ts";
 import type { GroupEvidence } from "../../readings/evidence.ts";
 import { batchKeyOf } from "../../publish-sections-input.ts";
 import { definePolicyTask } from "../failure-policy.ts";
@@ -37,6 +31,7 @@ import { childId, resultOf } from "./children.ts";
 import { ChildrenDoc } from "./docs.ts";
 import type { FrontResult } from "./front-task.ts";
 import {
+  assessOf,
   failureLabel,
   readEvidence,
   readManifest,
@@ -195,23 +190,6 @@ const resultOfTask = <R>(outcome: TaskOutcome<R> | undefined) =>
   outcome?.status === "completed" || outcome?.status === "aborted"
     ? outcome.result
     : undefined;
-
-/** Each section's Assess judgement from the stored Assess outputs named, judged sections only. */
-const assessOf = async (
-  ctx: Ctx,
-  run: Run,
-  plan: ReadingPlan,
-  keys: ReadonlyArray<string>,
-  signal?: AbortSignal,
-): Promise<Map<string, AssessJudgement | undefined>> => {
-  const out = new Map<string, AssessJudgement | undefined>();
-  for (const key of keys) {
-    const stored = await run(storedOutput(ctx, key, AssessStored), signal);
-    for (const { key: section, outcome } of assessOutcomes(stored, plan))
-      if (outcome.judged) out.set(section, outcome.judgement);
-  }
-  return out;
-};
 
 /** The batch's files, as the publisher keys it: its Map group's files less the excluded ones. */
 const batchPaths = (map: ReviewMap, batch: string) => {

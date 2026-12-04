@@ -117,6 +117,8 @@ export const KindParams = {
     only: z.array(z.string()).optional(),
     effort: ReadingStepEffort,
     evidence: ReadingEvidence,
+    /** The group's stored Assess outputs it is shown (`readings/reading.ts`, `ASSESSED_LEGEND`). */
+    assess: z.array(z.string()).optional(),
   }),
   "verify-claim": z.strictObject({
     plan: z.string(),
