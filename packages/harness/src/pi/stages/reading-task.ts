@@ -47,7 +47,7 @@ import {
   revisionViews,
   usesTool,
 } from "../../lookups.ts";
-import { RangeManifest } from "../../manifest.ts";
+import { RangeManifest, type ManifestHunk } from "../../manifest.ts";
 import {
   lookupContext,
   storedOutput,
@@ -92,7 +92,7 @@ import {
   type HeadGateEnd,
   type HeadGateStatus,
 } from "../../readings/evidence.ts";
-import { assessTextOf } from "../../readings/briefing.ts";
+import { assessTextOf, type AssessText } from "../../readings/briefing.ts";
 import { ReadingPlan, planGroup } from "../../readings/plan.ts";
 import { readingOrder, renderReading } from "../../readings/reading.ts";
 import {
@@ -1311,6 +1311,25 @@ export const assessOf = async (
   return out;
 };
 
+/** What a Lane review is shown of its group's Assess, per section, from the stored outputs named. */
+export const assessedOf = async (
+  ctx: Ctx,
+  run: Run,
+  plan: ReadingPlan,
+  hunks: ReadonlyMap<string, ManifestHunk>,
+  keys: ReadonlyArray<string>,
+  signal?: AbortSignal,
+): Promise<Map<string, AssessText>> => {
+  const sections = new Map(plan.sections.map((s) => [s.key, s]));
+  const out = new Map<string, AssessText>();
+  for (const [key, judgement] of await assessOf(ctx, run, plan, keys, signal)) {
+    const section = sections.get(key);
+    if (judgement !== undefined && section !== undefined)
+      out.set(key, assessTextOf(judgement, { section, hunks }));
+  }
+  return out;
+};
+
 /**
  * The agent of one reading step, from its durable parameters (run.ts): the stored plan rendered
  * for the group (only the `only` sections for a re-read), the Assess or Lane review step over it,
@@ -1497,16 +1516,13 @@ export const readingStep = async (
   const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
   const lookups = lookupContext(ctx, await view());
-  const sectionOf = new Map(plan.sections.map((s) => [s.key, s]));
-  const assessed = new Map(
-    [...(await assessOf(ctx, run, plan, p.assess ?? [], signal))].flatMap(
-      ([key, judgement]) => {
-        const section = sectionOf.get(key);
-        return judgement === undefined || section === undefined
-          ? []
-          : [[key, assessTextOf(judgement, { section, hunks })] as const];
-      },
-    ),
+  const assessed = await assessedOf(
+    ctx,
+    run,
+    plan,
+    hunks,
+    p.assess ?? [],
+    signal,
   );
   const budget: ReturnType<typeof readingBudget> = readingBudget(
     [
