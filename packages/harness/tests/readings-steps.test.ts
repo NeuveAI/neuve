@@ -20,10 +20,15 @@ import {
   type LaneReviewAnswer,
 } from "../src/readings/answers.ts";
 import { decideSection, type ReadingOutcome } from "../src/readings/decide.ts";
+import {
+  EVIDENCE_RECIPE,
+  type EvidenceRow,
+  type GroupEvidence,
+} from "../src/readings/evidence.ts";
 import { composeUnits } from "../src/readings/units.ts";
 import { planReadings } from "../src/readings/plan.ts";
 import { ASSESS_PROMPT_VERSION } from "../src/readings/prompts.ts";
-import { renderReading } from "../src/readings/reading.ts";
+import { renderReading, type AssessText } from "../src/readings/reading.ts";
 import {
   AssessStored,
   LaneReviewStored,
@@ -280,6 +285,230 @@ const result = <O>(
   resumedTurns: 0,
   restarted: false,
   modelCalls: status === "backstop" ? 0 : 1,
+});
+
+const priorityFixture = () => {
+  const built = build();
+  const helper = built.plan.sections.find(
+    (section) => section.path === "src/parse.ts" && section.name === "helper",
+  )!;
+  const plan = {
+    ...built.plan,
+    sections: built.plan.sections.map((section) =>
+      section.key === helper.key
+        ? {
+            ...section,
+            paired: [
+              {
+                side: "new" as const,
+                line: 3,
+                text: "function helper(x: number) {",
+              },
+            ],
+          }
+        : section,
+    ),
+  };
+  const caller: EvidenceRow = {
+    kind: "caller",
+    symbol: "helper",
+    path: "src/api.ts",
+    shows: "call",
+    confirmed: true,
+    from: null,
+    line: 12,
+    text: "helper(2);",
+  };
+  const evidence: GroupEvidence = {
+    recipe: EVIDENCE_RECIPE,
+    group: built.group,
+    outcome: "read",
+    relations: { head: "head-relations", base: null },
+    sections: [
+      {
+        key: helper.key,
+        relations: "partial",
+        rows: [
+          { ...caller, path: "name.ts", confirmed: false },
+          { ...caller, kind: "test", path: "helper.test.ts" },
+          { ...caller, path: "maybe.ts", undecided: true },
+          { ...caller, path: "wrapper.ts", shows: "caller", from: "wrap" },
+          caller,
+          {
+            ...caller,
+            path: "handover.ts",
+            shows: "reference",
+            text: "register(helper);",
+          },
+        ],
+        found: [
+          {
+            path: "src/api.ts",
+            startLine: 30,
+            name: null,
+            text: "return x + 1;",
+          },
+          {
+            path: "src/analog.ts",
+            startLine: 7,
+            name: null,
+            text: "return y + 1;",
+          },
+        ],
+      },
+    ],
+  };
+  const assessed = new Map<string, AssessText>([
+    [
+      helper.key,
+      {
+        impact: [{ effect: "changed", text: "The offset increased." }],
+        requirements: [
+          {
+            requirement: "Keep the result numeric.",
+            hunks: helper.hunkIds,
+            tested: [],
+          },
+        ],
+        findings: [],
+        lean: null,
+      },
+    ],
+  ]);
+  const sources = {
+    hunks: built.hunks,
+    structures: built.range.structures,
+    only: [helper.key],
+    evidence,
+  };
+  return { plan, group: built.group, sources, assessed };
+};
+
+test("Assess and claim-check readings keep their exact bytes with evidence present", () => {
+  const { plan, group, sources } = priorityFixture();
+  const assess = renderReading(plan, group, {
+    for: "assess",
+    ...sources,
+    scopeAndTests: true,
+  });
+  const claim = renderReading(plan, group, {
+    for: "lane-review",
+    check: true,
+    ...sources,
+    evidence: {
+      ...sources.evidence,
+      sections: sources.evidence.sections.map(
+        ({ found: _found, ...entry }) => entry,
+      ),
+    },
+  });
+  expect(sha256Hex(assess.text)).toBe(
+    "037fe7d8bb62385a624798b6b7057c8010f707578ab2eebd10bbed5e067fce37",
+  );
+  expect(sha256Hex(claim.text)).toBe(
+    "41ee3e225dbf3ce40f89b22554d5d27df352cda56ba180f3c571bc19b6f9d8e2",
+  );
+});
+
+const fromPairing = (text: string) =>
+  text.slice(text.indexOf("paired n3")).split(/^<\/data-/m)[0];
+
+test("Lane review shows each section's evidence strongest first after pairing", () => {
+  const { plan, group, sources, assessed } = priorityFixture();
+  const reading = renderReading(plan, group, {
+    for: "lane-review",
+    ...sources,
+    assessed,
+  });
+  expect(fromPairing(reading.text)).toBe(
+    [
+      "paired n3\tfunction helper(x: number) {",
+      "assessed impact (changed): The offset increased.",
+      "assessed must hold: Keep the result numeric.",
+      "caller of helper, called here: src/api.ts line 12\thelper(2);",
+      "caller of helper, used here: handover.ts line 12\tregister(helper);",
+      "test of helper, called here: helper.test.ts line 12\thelper(2);",
+      "caller of helper, unconfirmed, called here: name.ts line 12\thelper(2);",
+      "caller of helper, may be a test, called here: maybe.ts line 12\thelper(2);",
+      "caller of helper, called from wrap: wrapper.ts line 12\thelper(2);",
+      "found by search, base revision: src/api.ts from line 30",
+      "found 30\treturn x + 1;",
+      "found by search, base revision: src/analog.ts from line 7",
+      "found 7\treturn y + 1;",
+      "",
+    ].join("\n"),
+  );
+  expect(
+    reading.text.match(
+      /evidence after a section's rows comes strongest first/g,
+    ),
+  ).toHaveLength(1);
+});
+
+test("a section with only search excerpts has no empty evidence groups", () => {
+  const { plan, group, sources } = priorityFixture();
+  const [entry] = sources.evidence.sections;
+  const reading = renderReading(plan, group, {
+    for: "lane-review",
+    ...sources,
+    evidence: {
+      ...sources.evidence,
+      sections: [{ ...entry!, rows: [], found: entry!.found!.slice(0, 1) }],
+    },
+  });
+  expect(fromPairing(reading.text)).toBe(
+    "paired n3\tfunction helper(x: number) {\nfound by search, base revision: src/api.ts from line 30\nfound 30\treturn x + 1;\n",
+  );
+});
+
+test("a Lane review answer keeps a shown caller's location in the stored comment", () => {
+  const { plan, group, sources } = priorityFixture();
+  const reading = renderReading(plan, group, {
+    for: "lane-review",
+    ...sources,
+    scopeAndTests: true,
+  });
+  expect(reading.text).toContain(
+    "caller of helper, called here: src/api.ts line 12\thelper(2);",
+  );
+  const step = laneReviewStep({
+    stage: "verify",
+    reading,
+    goal: { goal: "Keep the caller's result stable.", doneWhen: [] },
+    tools: [],
+    keys: { frame: "frame-a", manifest: "manifest-a" },
+    scopeAndTests: true,
+  });
+  const answer = step.spec.submit.schema.parse({
+    files: [{ f: 1, checked: "Read helper and its caller.", rows: null }],
+    sections: { a: [], r: [1], u: [] },
+    comments: [
+      {
+        s: 1,
+        side: "new",
+        start: 4,
+        end: 4,
+        kind: "defect",
+        effect: null,
+        t: "The caller gets an extra offset.",
+        cites: ["1n4"],
+        fails: "Passing 2 returns 4 instead of 3.",
+        row: null,
+        evidenceAnchors: [
+          { path: "src/api.ts", side: "new", startLine: 12, endLine: 12 },
+        ],
+      },
+    ],
+    unsure: [],
+    notAsked: [],
+    crossBatchClaims: [],
+  });
+  const stored = LaneReviewStored.parse(
+    step.compose(result("submitted", answer)),
+  );
+  expect(stored.answer.comments[0]?.evidenceAnchors).toEqual([
+    { path: "src/api.ts", side: "new", startLine: 12, endLine: 12 },
+  ]);
 });
 
 // A failed reading must end as "not judged", never as an approval.

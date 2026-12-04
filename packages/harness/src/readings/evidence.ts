@@ -7,7 +7,9 @@ import type {
   SliceSubject,
 } from "../relations.ts";
 import type { PlanSection, ReadingPlan } from "./plan.ts";
-import { readingOrder } from "./reading.ts";
+import { readingOrder, rowLifts } from "./reading.ts";
+
+export { rowLifts };
 
 /**
  * What a reading group is shown of who calls its changed code: for
@@ -219,21 +221,6 @@ export const EvidenceRow = z
     message: "a test row is marked undecided",
   });
 export type EvidenceRow = z.infer<typeof EvidenceRow>;
-
-/**
- * Whether a row lifts its symbol's gap: a caller row from a file a followed declaration classifies
- * as not a test (`kind` `caller` and not `undecided`), trusted (`confirmed`), whose line is the call
- * itself or hands the name over (`shows` `call` or `reference`), with its line and text from the
- * head commit. Nothing else lifts: a `caller` row, a row matched by name only, an undecided file's
- * row, and every test row are context.
- */
-export const rowLifts = (row: EvidenceRow) =>
-  row.kind === "caller" &&
-  row.undecided !== true &&
-  row.confirmed &&
-  (row.shows === "call" || row.shows === "reference") &&
-  row.line !== null &&
-  row.text !== null;
 
 /**
  * An excerpt hybrid search found for a section (`found.ts`): code of the merge base, from its first

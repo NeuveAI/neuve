@@ -224,10 +224,8 @@ const keyOf = (
 };
 
 /**
- * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version ten
- * lower, its answer version 4 and its turn limit 3. A reading for each done-when row, two tool
- * turns, the caller page and weighing what the readers observed moved those and no other input of
- * these keys, and no Assess or claim-check key.
+ * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version twelve
+ * lower, its answer version 4 and its turn limit 3.
  */
 const beforeRowReading = <
   S extends { readonly opVersion: number; readonly spec: object },
@@ -241,7 +239,7 @@ const beforeRowReading = <
     ? [
         {
           ...step,
-          opVersion: step.opVersion - 10,
+          opVersion: step.opVersion - 12,
           spec: { ...step.spec, turnLimit: 3 },
         },
         { ...inputs, answer: 4 },

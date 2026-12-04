@@ -54,8 +54,8 @@ export interface AssessText {
  * when it has one; the legend says what each shown kind of row is, and for a test row that a test
  * naming the code proves nothing about what it catches (`EVIDENCE_LEGEND`); then, in a run with
  * hybrid search, the section's excerpts (`foundLines`), each line led by `found`, and the legend
- * says what they are (`FOUND_LEGEND`); then, on Lane review, what the group's Assess observed of the
- * section (`ASSESSED_LEGEND`), each line led by `assessed`. Then, once, the proof records when given.
+ * says what they are (`FOUND_LEGEND`). Lane review puts these rows and what Assess observed of the
+ * section (`ASSESSED_LEGEND`) in priority order (`laneEvidenceLines`). Then, once, the proof records when given.
  * Files are numbered from 1 too.
  *
  * With scope and tests on (`scopeAndTests`, the two readings' own steps only): an Assess legend adds
@@ -222,6 +222,13 @@ const legendOf = (
     ...(paired
       ? [
           'A row marked "paired" after a section\'s changed rows is an unchanged line of the same declaration that names something a removed row of that section names, with its line number on the side shown. It says nothing about whether the removal is right. It is not a changed row and cannot be cited.',
+        ]
+      : []),
+    ...(kind === "lane-review" &&
+    !check &&
+    (assessed || evidence.length > 0 || found)
+      ? [
+          "The evidence after a section's rows comes strongest first. Assess's impact and must-hold observations come first, followed by trusted caller rows showing a call or hand-over, test rows, other caller rows, and search excerpts in relevance order.",
         ]
       : []),
     ...evidenceLegend(evidence, check ? "assess" : kind),
@@ -562,6 +569,18 @@ const placeOf = (row: EvidenceRow) =>
 export const evidenceLine = (row: EvidenceRow) =>
   `${row.kind === "caller" ? "caller" : "test"} of ${oneLine(row.symbol)}${row.confirmed ? "" : ", unconfirmed"}${row.undecided === true ? ", may be a test" : ""}, ${placeOf(row)}: ${oneLine(row.path)}${row.line === null || row.text === null ? "" : ` line ${row.line}\t${rowText(oneLineRow(row.text))}`}`;
 
+/**
+ * Whether a row lifts its symbol's gap. Graph must trust the match, the file must be a known
+ * non-test, and the head line and text must show the call or hand-over.
+ */
+export const rowLifts = (row: EvidenceRow) =>
+  row.kind === "caller" &&
+  row.undecided !== true &&
+  row.confirmed &&
+  (row.shows === "call" || row.shows === "reference") &&
+  row.line !== null &&
+  row.text !== null;
+
 /** A row's text never holds a line feed: one read from a file is a single line already. */
 const oneLineRow = (text: string) => text.replace(/\n/g, LINE_BREAK_MARK);
 
@@ -573,9 +592,6 @@ const sectionLines = (
   number: number,
   section: RenderedSection,
   sources: Pick<CommonSources, "hunks" | "structures" | "facts">,
-  evidence: ReadonlyArray<EvidenceRow> = [],
-  found: ReadonlyArray<FoundRow> = [],
-  assessed: ReadonlyArray<string> = [],
 ): Array<string> => {
   const body: Array<string> = [
     `Section ${number}: ${section.name === null ? section.kind : `${section.kind} ${oneLine(section.name)}`}`,
@@ -603,9 +619,6 @@ const sectionLines = (
     body.push("This section only removes lines; it adds none.");
   body.push(...diffRows(section, sources.hunks));
   body.push(...(section.paired ?? []).map(pairedLine));
-  body.push(...evidence.map((row) => evidenceLine(row)));
-  body.push(...found.flatMap(foundLines));
-  body.push(...assessed);
   return body;
 };
 
@@ -618,6 +631,26 @@ export const foundLines = (row: FoundRow): Array<string> => [
   ...row.text
     .split("\n")
     .map((line, at) => `found ${row.startLine + at}\t${rowText(line)}`),
+];
+
+/**
+ * Lane review puts Assess's impact and anchored requirements first. Next are rows that lift
+ * (`rowLifts`: Graph trusts the match, the line shows a call or hand-over, and the file is a
+ * known non-test), test rows, then unconfirmed, undecided or caller-only rows. Search excerpts
+ * keep the reranker's order from `withFound`, with scores absent from the reading.
+ */
+const laneEvidenceLines = (
+  assessed: ReadonlyArray<string>,
+  rows: ReadonlyArray<EvidenceRow>,
+  found: ReadonlyArray<FoundRow>,
+) => [
+  ...assessed,
+  ...rows.filter(rowLifts).map(evidenceLine),
+  ...rows.filter((row) => row.kind === "test").map(evidenceLine),
+  ...rows
+    .filter((row) => row.kind === "caller" && !rowLifts(row))
+    .map(evidenceLine),
+  ...found.flatMap(foundLines),
 ];
 
 /**
@@ -801,6 +834,7 @@ export function renderReading(
   // by path, `OTHER_FILES` at most. On Assess: one legend sentence on what a shown test proves.
   const scope = sources.scopeAndTests === true;
   const scoped = scope && sources.for === "lane-review";
+  const laneReview = sources.for === "lane-review" && sources.check !== true;
   const uncovered = (path: string) => scoped && rowsOf(path).length === 0;
   const others = scoped
     ? [...new Set(plan.sections.map((section) => section.path))].filter(
@@ -858,16 +892,21 @@ export function renderReading(
     // The file's header and its sections in one data block: one tag pair per file, not per section.
     const body = [
       ...header,
-      ...own.flatMap(({ index, section }) =>
-        sectionLines(
-          index,
-          section,
-          { ...sources, facts },
-          shown.get(section.key),
-          found.get(section.key),
-          assessed.get(section.key),
-        ),
-      ),
+      ...own.flatMap(({ index, section }) => {
+        const rows = shown.get(section.key) ?? [];
+        const excerpts = found.get(section.key) ?? [];
+        const observations = assessed.get(section.key) ?? [];
+        return [
+          ...sectionLines(index, section, { ...sources, facts }),
+          ...(laneReview
+            ? laneEvidenceLines(observations, rows, excerpts)
+            : [
+                ...rows.map(evidenceLine),
+                ...excerpts.flatMap(foundLines),
+                ...observations,
+              ]),
+        ];
+      }),
     ];
     parts.push(`File ${file.index}\n${dataBlock("file", {}, body.join("\n"))}`);
   }
