@@ -1042,6 +1042,16 @@ test("the reading says per row what its line shows: called here, used here, call
   }).text;
   expect(reviewed).toContain(NOT_CHANGED_ROW["lane-review"]);
   expect(reviewed).not.toContain(NOT_CHANGED_ROW.assess);
+  // The claim check writes no comment: its rows are only never cited.
+  const checked = renderReading(plan, group.id, {
+    for: "lane-review",
+    check: true,
+    hunks,
+    structures: structures(),
+    evidence,
+  }).text;
+  expect(checked).toContain(NOT_CHANGED_ROW.assess);
+  expect(checked).not.toContain(NOT_CHANGED_ROW["lane-review"]);
   // A row that shows only its caller: its function and that function's first line, or no line.
   const callerOnly = withShows(base, () => "caller");
   const only = evidenceOf(slicesOf(callerOnly));

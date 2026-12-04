@@ -1444,6 +1444,7 @@ export const readingStep = async (
     // The excerpts are given to the check apart from the reading, so they are cut first.
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
+      check: true,
       hunks,
       structures,
       only: [found.key],

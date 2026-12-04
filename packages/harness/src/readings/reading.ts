@@ -110,6 +110,8 @@ export interface LaneReviewSources extends CommonSources {
   readonly for: "lane-review";
   readonly rows?: ReadonlyMap<string, ReadonlyArray<RowBasis>> | undefined;
   readonly assessed?: ReadonlyMap<string, AssessText> | undefined;
+  /** The claim check reads a Lane review section but writes no comment: its rows are only never cited. */
+  readonly check?: boolean | undefined;
 }
 
 export type ReadingKind = "assess" | "lane-review";
@@ -183,6 +185,8 @@ const legendOf = (
   found = false,
   /** Whether the reading shows a line of what Assess observed. */
   assessed = false,
+  /** Whether the reading is the claim check's (`LaneReviewSources.check`). */
+  check = false,
 ) => {
   const fields = [
     "a path",
@@ -201,7 +205,7 @@ const legendOf = (
           'A row marked "paired" after a section\'s changed rows is an unchanged line of the same declaration that names something a removed row of that section names, with its line number on the side shown. It says nothing about whether the removal is right. It is not a changed row and cannot be cited.',
         ]
       : []),
-    ...evidenceLegend(evidence, kind),
+    ...evidenceLegend(evidence, check ? "assess" : kind),
     ...(unconfirmed
       ? [
           'A row marked "unconfirmed" was matched by name only; it may point at another function of the same name.',
@@ -805,6 +809,7 @@ export function renderReading(
       scopeLines,
       found.size > 0,
       [...assessed.values()].some((lines) => lines.length > 0),
+      sources.for === "lane-review" && sources.check === true,
     ),
   ];
   for (const file of files) {
