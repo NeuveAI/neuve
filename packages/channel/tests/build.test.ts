@@ -874,15 +874,16 @@ test("scope reads reach the host with the worktree, base, plan first and calling
 	const [primary, reviewer, second] = builds[0]!.agents;
 	for (const [index, { chat: caller }] of [primary!, reviewer!, second!].entries()) {
 		const question = `Read ${index}.`;
+		const expectedQuestion = index === 2 ? 'For path scope "parser": Read 2.' : question;
 		const followUp = caller === second!.chat ? [fauxAssistantMessage("Planning heard the notice.")] : [];
 		const result = await askScope(run, caller, question, ["README.md"], ...followUp);
-		expect(result).toMatchObject({ error: false, text: JSON.stringify({ query: question }) });
+		expect(result).toMatchObject({ error: false, text: JSON.stringify({ query: expectedQuestion }) });
 		const worktree = run.worktrees[index]!;
 		const planPath = requests[index]!.scope[0]!;
 		expect(dirname(planPath)).toBe(run.plans);
 		expect(await readFile(planPath, "utf8")).toBe(planText);
 		expect(requests[index]).toEqual({
-			repository: worktree.path, revision: worktree.base, question,
+			repository: worktree.path, revision: worktree.base, question: expectedQuestion,
 			...(index === 1 ? { branch: run.worktrees[0]!.branch } : {}),
 			scope: [planPath, join(worktree.path, "README.md")],
 			plan: { path: planPath, sha256: plan.hash },
