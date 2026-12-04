@@ -445,7 +445,7 @@ test("Lane review shows each section's evidence strongest first after pairing", 
   ).toHaveLength(1);
 });
 
-test("a section with only search excerpts has no empty evidence groups", () => {
+test("a reading with only search excerpts names only excerpts in the order line", () => {
   const { plan, group, sources } = priorityFixture();
   const [entry] = sources.evidence.sections;
   const reading = renderReading(plan, group, {
@@ -458,6 +458,11 @@ test("a section with only search excerpts has no empty evidence groups", () => {
   });
   expect(fromPairing(reading.text)).toBe(
     "paired n3\tfunction helper(x: number) {\nfound by search, base revision: src/api.ts from line 30\nfound 30\treturn x + 1;\n",
+  );
+  expect(
+    reading.text.split("\n").find((line) => line.includes("strongest first")),
+  ).toBe(
+    "The evidence after a section's rows comes strongest first. The order is search excerpts in relevance order.",
   );
 });
 

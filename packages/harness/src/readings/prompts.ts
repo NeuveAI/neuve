@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 24;
+export const LANE_REVIEW_PROMPT_VERSION = 26;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 25;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 27;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
@@ -153,7 +153,7 @@ export const NOT_ASKED = {
 export const laneReviewScopedSystem = replaced(laneReviewSystem, [
   [
     "Reach past the changed lines: who calls this, what path a failure takes.",
-    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit separately. Use the reading's evidence as fully as you can and base verdicts on correctness and the defects or gaps it shows. Give verdicts and comments only on the sections you were assigned. Put a defect the change causes elsewhere on the changed line that causes it.",
+    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit separately. Use the reading's evidence as fully as you can and base verdicts on correctness and the defects or gaps it shows. Give verdicts and comments only on the sections you were assigned. Put a defect the change causes elsewhere on the changed line that causes it, with the other code in evidenceAnchors.",
   ],
   [
     "What code checks, so an answer that breaks it does not stand:",

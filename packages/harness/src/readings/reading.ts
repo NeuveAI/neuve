@@ -214,6 +214,15 @@ const legendOf = (
     ...(facts ? ["a change fact"] : []),
     ...(kind === "lane-review" ? ["a done-when row"] : []),
   ];
+  const order = [
+    assessed && "the assessment's impact and must-hold observations",
+    evidence.some(rowLifts) &&
+      "trusted caller rows showing a call or hand-over",
+    evidence.some((row) => row.kind === "test") && "test rows",
+    evidence.some((row) => row.kind === "caller" && !rowLifts(row)) &&
+      "other caller rows",
+    found && "search excerpts in relevance order",
+  ].filter(Boolean);
   return [
     "How to read this reading",
     'Files are numbered from 1, and sections from 1 across the whole reading; each section starts, inside its file\'s data block, with a line "Section <number>:" followed by its kind and name. Answer for each section by its number.',
@@ -224,11 +233,9 @@ const legendOf = (
           'A row marked "paired" after a section\'s changed rows is an unchanged line of the same declaration that names something a removed row of that section names, with its line number on the side shown. It says nothing about whether the removal is right. It is not a changed row and cannot be cited.',
         ]
       : []),
-    ...(kind === "lane-review" &&
-    !check &&
-    (assessed || evidence.length > 0 || found)
+    ...(kind === "lane-review" && !check && order.length > 0
       ? [
-          "The evidence after a section's rows comes strongest first. Assess's impact and must-hold observations come first, followed by trusted caller rows showing a call or hand-over, test rows, other caller rows, and search excerpts in relevance order.",
+          `The evidence after a section's rows comes strongest first. The order is ${order.join(", ")}.`,
         ]
       : []),
     ...evidenceLegend(evidence, check ? "assess" : kind),
@@ -860,7 +867,9 @@ export function renderReading(
       unconfirmed,
       paired,
       scopeLines,
-      found.size > 0,
+      laneReview
+        ? [...found.values()].some((rows) => rows.length > 0)
+        : found.size > 0,
       [...assessed.values()].some((lines) => lines.length > 0),
       sources.for === "lane-review" && sources.check === true,
     ),
