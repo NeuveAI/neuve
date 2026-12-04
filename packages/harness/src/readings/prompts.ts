@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 27;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 28;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
@@ -153,7 +153,7 @@ export const NOT_ASKED = {
 export const laneReviewScopedSystem = replaced(laneReviewSystem, [
   [
     "Reach past the changed lines: who calls this, what path a failure takes.",
-    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit separately. Use the reading's evidence as fully as you can and base verdicts on correctness and the defects or gaps it shows. Give verdicts and comments only on the sections you were assigned. Put a defect the change causes elsewhere on the changed line that causes it, with the other code in evidenceAnchors.",
+    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit: each is a judgement of its own, and scope fit never stands in for the others. Use the reading's evidence as fully as you can and base verdicts on correctness and the defects or gaps it shows. Give verdicts and comments only on the sections you were assigned. Put a defect the change causes elsewhere on the changed line that causes it, with the other code in evidenceAnchors.",
   ],
   [
     "What code checks, so an answer that breaks it does not stand:",

@@ -319,7 +319,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 22,
+          opVersion: 26,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -1097,14 +1097,10 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
   ).toBe(assessSystem);
   expect(laneReviewScopedSystem).toContain(NOT_ASKED.sentence);
   expect(laneReviewScopedSystem).toContain(NOT_ASKED.key);
-  for (const subject of [
-    "scope fit",
-    "correctness",
-    "risky inputs",
-    "whether tests catch the behavior",
-    "crossBatchClaims",
-  ])
-    expect(laneReviewScopedSystem).toContain(subject);
+  expect(laneReviewScopedSystem).toContain(
+    "Check correctness, risky inputs and failure paths, whether tests catch the behavior, and scope fit: each is a judgement of its own, and scope fit never stands in for the others.",
+  );
+  expect(laneReviewScopedSystem).toContain("crossBatchClaims");
   // Assess stays blind to goal and scope.
   for (const word of ["done-when", "goal", "D1", "Counting returns"])
     expect(assessTask(assess)).not.toContain(word);
@@ -1119,7 +1115,7 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([23, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([28, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });
