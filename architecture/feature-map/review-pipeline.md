@@ -75,18 +75,20 @@ Tests for the clock are in [`review-deadline.test.ts`], [`run-clock.test.ts`], [
 
 ## What Frame hands to Lane review
 
-Status: the pull request that makes Frame read commit bodies ([#203](https://github.com/NeuveAI/neuve/pull/203)) is open and under test. When it merges or closes, the third row changes and this section is updated with it.
+Status: the pull request that makes Frame read commit bodies ([#203](https://github.com/NeuveAI/neuve/pull/203)) is open and under test. If it merges, the row "Frame sees each commit's subject, not its body" becomes "subject and body", and more text then competes for the five rows. If it closes, the row stays. Either way this section is updated with it.
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Lane review is told the goal and every done-when row Frame wrote, and nothing else about what was asked | The Lane review task opens with "The goal of the change" and "Its done-when conditions" | [`readings-steps.test.ts`]: "the Assess key holds only what was read; the Lane review key also holds the goal" | `laneReviewTask` in [`prompts.ts`]; `readingStep` in [`reading-task.ts`] |
 | Each file is judged only on the rows its Map group links. A file no row covers says so | The reading lists "done-when rows it may be judged on" per file. Run log `map.groups` counts rows no group links as `unlinked` | [`readings-scope-and-tests.test.ts`]: "on, Lane review's reading marks each file no done-when row covers…" | `rowsOf` in [`reading-task.ts`]; `composeMap` in [`review-map.ts`] |
 | Frame sees each commit's subject, not its body | Run log `frame.inputs` gives commits shown against commits in the range | **None today.** No test builds Frame's task text, and no log line holds it | `frameTask` in [`frame.ts`]; `scopeBlock` in [`scope-text.ts`] |
-| A requirement Frame was shown reaches its rows | Run log `frame.result` gives the number of rows, the gaps, and whether the answer was the model's, repaired or the fallback | **None today.** The rows' text is stored but nothing compares it with the scope from one build to the next | `FrameSubmission` and `composeFrame` in [`frame.ts`] |
+| A requirement Frame was shown reaches its rows | Run log `frame.result` gives the number of rows, the gaps, and whether the answer was the model's, repaired or the fallback. It holds no row text, so it cannot show one row replacing another | **None today.** The rows' text is kept as the Frame stage's output in Records' computation store. `neuve review show` prints only how many rows there are, and nothing compares the text with the scope from one build to the next | `FrameSubmission` and `composeFrame` in [`frame.ts`] |
 | Frame writes at most five rows, with distinct text, each citing scope it was shown | Same line | [`frame.test.ts`]: "repair removes unknown citations, duplicates and an unsupported stratum" | `frameProblems` and `repairFrame` in [`frame.ts`] |
 | A section whose change neither the goal nor a row asks for is answered unsure and listed as not asked | Run log `reading.call` counts `notAsked` | [`readings-scope-and-tests.test.ts`], the same test | `NOT_ASKED` in [`prompts.ts`] |
 
-**Trap.** Frame has room for five rows. When a change gives Frame more to read, new rows can take the place of old ones, and Lane review then reads the code as meeting what remains. The review looks calmer and has lost a requirement. Rows three and four are where that shows, and neither has a check.
+**Trap.** Frame has room for five rows. When a change gives Frame more to read, new rows can take the place of old ones, and Lane review then reads the code as meeting what remains. The review looks calmer and has lost a requirement. The two behaviours above marked "None today" are where that shows.
+
+To tell this from a defect that Lane review raised and Verify dropped, read the run log: every claim Verify checked has a `verify.claim` stage there, and `reading.unit` counts refuted comments. With neither, the defect was never raised, and the loss is here.
 
 ## Precompute, Map and Plan
 
@@ -211,7 +213,7 @@ These four conditions were the bar for the last measured change. They follow the
 
 ### Main's spread
 
-Measured on main as it stood on 5 December 2026, with search off and Graph linked. A set is seven runs over five ranges.
+Measured on main as it stood on 5 December 2026, with search off and Graph linked. A set is seven runs over five ranges: one run each of three ranges and two each of the accounts range and one other. Eight sets were measured, so the accounts range ran 16 times.
 
 | Set | False items | True comments | "A person decides" notes |
 | --- | --- | --- | --- |
@@ -225,7 +227,7 @@ Measured on main as it stood on 5 December 2026, with search off and Graph linke
 | 8 | 6 | 7 | 1 |
 | **Spread** | **2 to 12** | **7 to 13** | **0 or 1** |
 
-Main found the sign-in grouping defect of the accounts range in 14 of 16 runs.
+Main found the tracked defect of the accounts range, the sign-in grouping defect, in 14 of 16 runs. That is the rate the third condition compares against, and no threshold is written for how far below it counts as a loss.
 
 A set on a changed build that lands inside every column's spread shows no regression and no gain. One set outside the spread is a reason to read the transcripts, not a verdict.
 
