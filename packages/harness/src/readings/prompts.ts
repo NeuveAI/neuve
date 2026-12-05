@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 22;
+export const LANE_REVIEW_PROMPT_VERSION = 24;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -34,7 +34,7 @@ export const CALLER_ROWS =
  */
 export const ROW_READING = {
   sentence:
-    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it. The reading is what you read in the code, never a status: a row the code reads as meeting still has no evidence without such proof records.",
+    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it. For a row requiring an actor's own value, mark it met only if the reading shows the call carrying what ties the value to that actor, not-met if it shows the call without that tie, and no-evidence otherwise. The reading is what you read in the code, never a status: a row the code reads as meeting still has no evidence without such proof records.",
   key: "reading: whether the changed code, and any test the reading shows, does what the row asks, in at most 240 characters",
 } as const;
 
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 23;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 25;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
