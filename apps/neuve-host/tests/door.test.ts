@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentRef, pushCommand, receivePush } from "../src/door";
@@ -161,32 +161,36 @@ test("a chat id that is not a plain name is refused before Git runs", async () =
 	}
 });
 
-test("when receiving fails, the isolate's push process is stopped, not left waiting for the door", async () => {
+test("when receiving fails, the isolate's push process is stopped and reaped before the error returns", async () => {
 	await fixture(async ({ clone, door }) => {
-		// A stand-in for Apple's container tool: it runs the push in the clone, as `container exec` does
-		// in the isolate, and writes its pid so the test can see whether it is still running. Bun finds
-		// executables on the PATH it started with, so the door runs in a child Bun given that PATH.
+		// Stand-ins on the child's PATH. `container` runs the push in the clone, as `container exec`
+		// does in the isolate, and writes its pid. `git` holds the door's first check of its repository
+		// until that pid exists, so the door fails only once the push is running.
 		const tools = join(clone, "..", "tools");
 		const pid = join(tools, "pid");
 		await Bun.write(join(tools, "container"), `#!/bin/sh\necho $$ > "${pid}"\ncd "$4" || exit 1\nshift 5\nexec "$@"\n`);
+		await Bun.write(join(tools, "git"), `#!/bin/sh\ncase "$*" in *--is-bare-repository*) while [ ! -s "${pid}" ]; do sleep 0.01; done;; esac\nexec "${Bun.which("git")}" "$@"\n`);
 		await chmod(join(tools, "container"), 0o755);
+		await chmod(join(tools, "git"), 0o755);
 		await writeFile(door, "not a repository");
+
+		// Bun finds executables on the PATH it started with, so the door runs in a child Bun given that
+		// PATH. The child looks at the push the moment the error reaches it; a process not yet reaped
+		// still answers a signal.
 		const script = `
 			const { receiveFromIsolate } = await import(${JSON.stringify(join(import.meta.dir, "../src/door.ts"))});
-			const received = receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", limit: 1 << 20 });
-			await Bun.sleep(500);
-			console.log(await received.then(() => "received", (error) => error.message));
+			const fs = await import("node:fs");
+			const message = await receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", limit: 1 << 20 })
+				.then(() => "received", (error) => error.message);
+			const pusher = Number(fs.readFileSync(${JSON.stringify(pid)}, "utf8"));
+			let running = true;
+			try { process.kill(pusher, 0); } catch { running = false; }
+			if (running) process.kill(pusher, "SIGKILL");
+			console.log(JSON.stringify({ message, running }));
 		`;
 		const child = Bun.spawn([process.execPath, "-e", script], { env: { ...env, PATH: `${tools}:${env.PATH}` }, stdout: "pipe", stderr: "pipe" });
-		// The door refuses the file it was given as its repository, after the push has been started.
-		expect((await new Response(child.stdout).text()).trim()).toBe("Git failed with exit status 128.");
-
-		// A push stopped before its first line ran never wrote its pid; one that got going must be gone.
-		const started = await readFile(pid, "utf8").catch(() => undefined);
-		if (started === undefined) return;
-		const pusher = Number(started);
-		const running = (() => { try { process.kill(pusher, 0); return true; } catch { return false; } })();
-		if (running) process.kill(pusher);
-		expect(running).toBe(false);
+		const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+		expect(err).toBe("");
+		expect(JSON.parse(out)).toEqual({ message: "Git failed with exit status 128.", running: false });
 	});
 });
