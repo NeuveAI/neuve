@@ -1,0 +1,25 @@
+#!/bin/sh
+# Neuve's checks at the door. Git runs this with the pushed objects still in quarantine, before any
+# ref moves, and drops them when it refuses.
+#
+# A push changes only the ref the host chose, NEUVE_DOOR_REF. Git's receive.hideRefs also lets refs
+# below it through, so the exact name is checked here. No push deletes the agent's ref: it goes when
+# the lane goes, and Git's receive.denyDeletes covers only branches.
+zero=$(git hash-object --stdin </dev/null | tr 0-9a-f 0)
+while read -r old new ref; do
+	if [ -z "$NEUVE_DOOR_REF" ] || [ "$ref" != "$NEUVE_DOOR_REF" ]; then echo "The door takes no push to $ref."; exit 1; fi
+	if [ "$new" = "$zero" ]; then echo "The door does not delete $ref."; exit 1; fi
+done
+# The size check counts every received object uncompressed, reachable or not, because Git's own
+# input limit counts the compressed stream, which a large file slips past.
+[ -n "$GIT_QUARANTINE_PATH" ] || exit 0
+{
+	GIT_OBJECT_DIRECTORY="$GIT_QUARANTINE_PATH" GIT_ALTERNATE_OBJECT_DIRECTORIES='' \
+		git cat-file --batch-all-objects --batch-check='%(objectsize)' || echo failed
+} | awk -v limit="$NEUVE_DOOR_LIMIT" '
+	$1 == "failed" { failed = 1 }
+	{ total += $1 }
+	END {
+		if (failed || limit == "") { print "The door could not measure this push."; exit 1 }
+		if (total > limit + 0) { printf "The push brings %d bytes, over the limit of %d.\n", total, limit; exit 1 }
+	}'
