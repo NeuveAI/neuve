@@ -94,7 +94,7 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | Each engine run in the harness has a time limit once it starts | [Graph and search](graph-and-search.md#the-boundary-to-graph) |
 | With hybrid preparation off, a commit queues no hybrid job and nothing says so | [Graph and search](graph-and-search.md#commit-time-preparation) |
 | Lookups never read the working tree | [Graph and search](graph-and-search.md#lookups-a-reviewing-agent-may-call) |
-| A waiting agent of a plan marks the planning chat too | [Ace](ace.md#chats-questions-and-permission-requests) |
+| A waiting agent of a plan marks the channel's row in the sidebar | [Ace](ace.md#chats-questions-and-permission-requests) |
 
 Some tests that do exist run only where the built Graph engine is present, or where a Unix socket can be bound, and pass silently otherwise. A row that rests on one of them is checked in CI and not in a lane's worktree. Many of the review desk's controls have Storybook stories and no test; no CI job runs the stories.
 
@@ -135,8 +135,6 @@ Each part lists its own, with both sides. Together:
 | What of the agent control record is built | [Ace](ace.md#open-for-the-owner) |
 | Whether held starts are built | [Ace](ace.md#open-for-the-owner) |
 | How many built-in accounts there are | [Ace](ace.md#open-for-the-owner) |
-| Where a plan's branch is cut from | [Ace](ace.md#open-for-the-owner) |
-| Whether a locked work lane is kept | [Ace](ace.md#open-for-the-owner) |
 | The words of the waiting mark | [Ace](ace.md#open-for-the-owner) |
 | What "stopped" means for an agent | [Ace](ace.md#open-for-the-owner) |
 
