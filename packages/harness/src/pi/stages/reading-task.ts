@@ -1,7 +1,9 @@
-import type {
-  AssessJudgement,
-  CrossBatchClaim,
-  ReadingProof,
+import {
+  storedLineCite,
+  type Anchor,
+  type AssessJudgement,
+  type CrossBatchClaim,
+  type ReadingProof,
 } from "../../readings/answers.ts";
 import { copyJson, type Context } from "@earendil-works/chord";
 import {
@@ -18,8 +20,9 @@ import { blobStructures, structureKeyOf } from "../../blob-structure.ts";
 import { cpuWork } from "../../budget/cpu.ts";
 import { turnLimitFor } from "../../config.ts";
 import { readDeclarations, testStatusOf } from "../../declarations.ts";
+import { overlaps } from "../../disposition.ts";
 import { readingBudget } from "../../readings/tool-budget.ts";
-import { sectionOwning } from "../../readings/settled.ts";
+import { ownedRangesOf, sectionOwning } from "../../readings/settled.ts";
 import { batchKeyOf } from "../../publish-sections-input.ts";
 import {
   CrossBatchClaimsDoc,
@@ -1364,8 +1367,16 @@ export const readingStep = async (
     comment: Parameters<typeof claimVerifyStep>[0]["comment"],
     reading: { readonly text: string },
     found?: ReadonlyArray<FoundRow>,
+    cited: ReadonlyArray<Anchor> = [],
   ) => {
-    const anchors = comment.evidenceAnchors ?? [];
+    const anchors = [
+      ...new Map(
+        [...(comment.evidenceAnchors ?? []), ...cited].map((anchor) => [
+          JSON.stringify(claimAnchor(anchor)),
+          anchor,
+        ]),
+      ).values(),
+    ];
     const evidence =
       anchors.length === 0
         ? undefined
@@ -1417,7 +1428,7 @@ export const readingStep = async (
     signal,
   );
   const hunks = new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk]));
-  const paths = planGroup(plan, params.group).paths;
+  const group = planGroup(plan, params.group);
   // The group's stored relation evidence, as every step of the group is shown it. One that cannot
   // be read fails the step (not judged), never a reading shown less than its group was.
   const evidence =
@@ -1445,21 +1456,42 @@ export const readingStep = async (
       throw new Error(
         `The Lane review answer ${p.answer} holds no defect claim ${p.claim}`,
       );
+    const keys = new Set(group.keys);
+    const sections = plan.sections.filter(({ key }) => keys.has(key));
+    const only = new Set([found.key]);
+    const cited = found.comment.cites.flatMap((cite) => {
+      const anchor = storedLineCite(cite);
+      if (anchor === undefined) return [];
+      let path = anchor.path;
+      for (const section of sections) {
+        if (section.path !== anchor.path) continue;
+        const range = ownedRangesOf(section, hunks).find(
+          (range) =>
+            range.kind === "lines" &&
+            range.side === anchor.side &&
+            overlaps(range, anchor),
+        );
+        if (range === undefined) continue;
+        only.add(section.key);
+        path = range.path;
+      }
+      return [{ ...anchor, path }];
+    });
     // The excerpts are given to the check apart from the reading, so they are cut first.
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
       check: true,
       hunks,
       structures,
-      only: [found.key],
+      only: [...only],
       evidence:
         evidence === undefined
           ? undefined
           : {
               ...evidence,
-              sections: evidence.sections.map(
-                ({ found: _found, ...section }) => section,
-              ),
+              sections: evidence.sections
+                .filter(({ key }) => key === found.key)
+                .map(({ found: _found, ...section }) => section),
             },
     });
     return verifyClaim(
@@ -1468,9 +1500,10 @@ export const readingStep = async (
       found.comment,
       reading,
       sectionEvidence(evidence, found.key).found,
+      cited,
     );
   }
-  const proofs = await proofsFor(ctx, run, paths, signal);
+  const proofs = await proofsFor(ctx, run, group.paths, signal);
   const only = input.params.part === "reread" ? input.params.only : undefined;
   // Scope and tests, as the run's configuration froze it: the two readings' own steps (a read and
   // its re-read) render and answer with it; a claim check above never does.
