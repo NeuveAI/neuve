@@ -34,7 +34,7 @@ export const CALLER_ROWS =
  */
 export const ROW_READING = {
   sentence:
-    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it. If the row requires an actor's own value, verify that the call carries what ties the value to that actor. The reading is what you read in the code, never a status: a row the code reads as meeting still has no evidence without such proof records.",
+    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it. For a row requiring an actor's own value, mark it met only if the reading shows the call carrying what ties the value to that actor, not-met if it shows the call without that tie, and no-evidence otherwise. The reading is what you read in the code, never a status: a row the code reads as meeting still has no evidence without such proof records.",
   key: "reading: whether the changed code, and any test the reading shows, does what the row asks, in at most 240 characters",
 } as const;
 

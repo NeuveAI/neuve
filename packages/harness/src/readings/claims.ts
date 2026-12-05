@@ -130,7 +130,7 @@ export const claimTask = (
       fails: comment.fails,
       anchor: claimAnchor(comment),
     })}\n`,
-    `The changed section the claim is about, as the reviewer read it\n${reading.text}\n`,
+    `The claim's own section and any sections its comment cites\n${reading.text}\n`,
   ].join("");
   const room = VERIFY_INPUT_CHARS - wrap("").length;
   /** The task's text, then the excerpts in what is left of it. */

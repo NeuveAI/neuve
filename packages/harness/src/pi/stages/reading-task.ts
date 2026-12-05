@@ -1481,6 +1481,7 @@ export const readingStep = async (
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
       check: true,
+      firstSection: found.key,
       hunks,
       structures,
       only: [...only],

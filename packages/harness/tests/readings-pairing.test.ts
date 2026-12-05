@@ -566,7 +566,7 @@ const graph = graphTestPrerequisite({
 });
 
 /** A repository whose one commit removes the release line of `src/watch.ts`. */
-const repositoryOf = (root: string) => {
+const repositoryOf = (root: string, extraPadding: string) => {
   const repository = join(root, "repo");
   mkdirSync(join(repository, "src"), { recursive: true });
   mkdirSync(join(repository, "lib"), { recursive: true });
@@ -593,7 +593,10 @@ const repositoryOf = (root: string) => {
   writeFileSync(join(repository, "lib", "extra.ts"), EXTRA_BEFORE);
   const base = commit("base");
   writeFileSync(join(repository, "src", "watch.ts"), WATCH_AFTER);
-  writeFileSync(join(repository, "lib", "extra.ts"), EXTRA_AFTER);
+  writeFileSync(
+    join(repository, "lib", "extra.ts"),
+    EXTRA_AFTER.replace("return 2;", `return 2;${extraPadding}`),
+  );
   const head = commit("drop the release");
   // The working tree moves on after the commit: the rows must come from the commit's trees.
   writeFileSync(join(repository, "src", "watch.ts"), "// not the commit\n");
@@ -601,15 +604,25 @@ const repositoryOf = (root: string) => {
 };
 
 test.skipIf(graph.skip).each([
-  ["preserves the claim section's pairing rows from the stored plan", false],
+  [
+    "preserves the claim section's pairing rows from the stored plan",
+    false,
+    "",
+  ],
   // Why: A defect can depend on a cited changed line owned by another section in its group.
-  ["includes the cited sibling section and pins its committed source", true],
+  ["includes the cited sibling section and pins its committed source", true, ""],
+  // Why: A long earlier citation must not displace the claim's own section from Verify's input.
+  [
+    "keeps the claim's own section when an earlier cited section is long",
+    true,
+    `\n  // ${"x".repeat(100)}`.repeat(300),
+  ],
 ] as const)(
   "the claim check %s",
-  async (_name, citeSibling) => {
+  async (_name, citeSibling, extraPadding) => {
     graph.require();
     const root = mkdtempSync(join(directory, "claim-"));
-    const { repository, range } = repositoryOf(root);
+    const { repository, range } = repositoryOf(root, extraPadding);
     const location = storeLocationIn(join(root, "store"));
     const scope = await Effect.runPromise(Scope.make());
     const records = await Effect.runPromise(
@@ -658,7 +671,10 @@ test.skipIf(graph.skip).each([
     const planKey = await run(
       storePlan(ctx, {
         manifestKey: manifest.key,
-        bounds: DEFAULT_READING_BOUNDS,
+        bounds:
+          extraPadding === ""
+            ? DEFAULT_READING_BOUNDS
+            : { ...DEFAULT_READING_BOUNDS, maxCharacters: 72_000 },
         map: oneBatchPlanMap(manifest),
         manifest: manifest.value,
       }),
@@ -690,6 +706,17 @@ test.skipIf(graph.skip).each([
     const shown = pairedLines(review.text);
     expect(shown).toContain(SET_UP);
     const at = review.index.sections.find((s) => s.key === watch.key)!;
+    const cites = [`${at.file}o7`];
+    if (extraPadding !== "") {
+      const extra = review.index.files.find(
+        ({ path }) => path === "lib/extra.ts",
+      )!;
+      expect(extra.index).toBeLessThan(at.file);
+      expect(review.text.length).toBeGreaterThan(30_000);
+      cites.push(`${extra.index}n5`);
+    } else if (citeSibling) {
+      cites.push(`${at.file}n2`);
+    }
     const stored = LaneReviewStored.parse({
       group: group.id,
       sections: review.sectionKeys,
@@ -720,9 +747,7 @@ test.skipIf(graph.skip).each([
             kind: "defect",
             effect: null,
             t: "The keydown listener is no longer removed.",
-            cites: citeSibling
-              ? [`${at.file}o7`, `${at.file}n2`]
-              : [`${at.file}o7`],
+            cites,
             fails: "Each stop leaves the listener on the target.",
             row: null,
           },
@@ -770,8 +795,12 @@ test.skipIf(graph.skip).each([
         },
       },
     );
+    expect(claim.spec.task).toMatch(/^Section \d+: declaration watch$/m);
     expect(pairedLines(claim.spec.task)).toEqual(shown);
-    if (citeSibling) {
+    if (extraPadding !== "") {
+      expect(claim.spec.task).toMatch(/^Section \d+: declaration more$/m);
+      expect(claim.spec.task).toContain("lib/extra.ts (new) lines 5-5");
+    } else if (citeSibling) {
       expect(claim.spec.task).toMatch(/^Section \d+: declaration ready$/m);
       expect(claim.spec.task).toContain(
         "src/watch.ts (new) lines 2-2, context 8\n1: export function ready() {\n2:   return true;",
