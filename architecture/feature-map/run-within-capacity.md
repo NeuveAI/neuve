@@ -1,11 +1,11 @@
 # Run heavy work within the machine's capacity
 
-Reviews, lane builds and agents each take a place before they start, wait when the machine is full, and give the place back when they end. A person or an agent can see what holds a place and what waits, so a machine running many lanes stays usable.
+Lane builds and agents each take a place before they start, wait when the machine is full, and give the place back when they end. A review runs as a job of the repository's worker, and its heavy steps wait on the same engine. A person or an agent can see what holds a place and what waits, so a machine running many lanes stays usable.
 
 ## Sub-features
 
 - **The engine.** One engine per machine admits whole processes into two pools, lane builds and agents, in arrival order. Each pool's size comes from the machine's threads.
-- **The worker and its jobs.** One worker per repository takes the repository's jobs, a review among them, a slot at a time.
+- **The worker and its jobs.** One worker per repository takes the repository's jobs, a review among them, one job per slot.
 - **See what holds and what waits.** The repository's jobs and the machine's pool grants in one list.
 - **Run a command in a pool.** A command starts once the engine grants it a place.
 - **Queued agents.** A plan's agent that waits for a place reads queued in Ace and starts when a place frees.
@@ -34,6 +34,7 @@ Reviews, lane builds and agents each take a place before they start, wait when t
 - A stopped worker puts its active job back to waiting, and the attempt is not counted.
 - A lane build inside a lane build is refused.
 - Pool work never runs outside a current engine. An older engine is reported once and waited out.
+- There are two pools. The vocabulary's entry for a pool also names browsers, which is not built.
 - The vocabulary names a `neuve capacity` command that does not exist. `neuve jobs` shows the grants. This is [open for the owner](../state-flows/neuve-command.md#open-for-the-owner).
 
 ## Flows behind it

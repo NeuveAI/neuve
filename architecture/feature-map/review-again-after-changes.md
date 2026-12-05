@@ -1,6 +1,6 @@
 # Review again after changes
 
-After requests for changes, an implementer commits fixes and a new review of the branch runs in a new review cycle. Reclustering makes the new cycle's review units, and a person's decision on work that did not change carries to the new unit, so nobody is asked twice about the same lines.
+After requests for changes, an implementer commits fixes and a new review of the branch runs in a new review cycle. Reclustering makes the new cycle's review units, and a person's decision on work that did not change carries to the new unit, so a person is not asked again about the same lines unless the new review gives a reason.
 
 ## Sub-features
 
@@ -22,12 +22,13 @@ After requests for changes, an implementer commits fixes and a new review of the
 
 ## What shows it worked
 
-- The new request prints a new cycle.
-- Units over unchanged work open already decided and marked as carried. `neuve review show` prints such a disposition as made by a person and carried from an earlier review.
+- The new request prints the cycle it opened or joined, a different one from the earlier review's.
+- Units over unchanged work open already decided, marked on the desk as from an earlier review. `neuve review show` prints such a disposition as made by a person and carried from an earlier review.
 - Units over changed work read "Needs your decision" again.
 
 ## Gotchas
 
+- A person's earlier approval of unchanged work is not carried when the new review's agent requests changes on the unit, or when the new review places it in a higher review lane. The desk says so, and that a person decides it again.
 - A regrouped unit carries a decision only when every one of its sections was last approved, or all its sections share one decision.
 - Only the author withdraws a carried decision. Undo on the desk reopens the unit everywhere.
 - A plan or ticket that changed during a cycle is scope for the next cycle, not this one.

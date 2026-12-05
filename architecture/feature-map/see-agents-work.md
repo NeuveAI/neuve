@@ -1,11 +1,11 @@
 # See which agents did the work, and what got in their way
 
-A person sees the agent sessions Neuve captured in a repository, with their turns and the commits they made, and reads what an agent said made its session hard. An agent says so in its own words, once per session.
+A person sees the agent sessions Neuve captured in a repository, with their turns and the commits they made, and reads what an agent said made its session hard. An agent may say so in its own words, once per session.
 
 ## Sub-features
 
 - **Captured sessions.** The agent hooks record each agent session, its subagents, its turns and the commits linked to it.
-- **List the agents.** The agents Records knows, with their sessions, turns and commits.
+- **List the actors.** The people, agents and subagents Records knows, each with its session, its turns and how many commits it made.
 - **Vent.** An agent records what is making its session difficult: unclear scope, a flaky tool, missing access.
 - **Read the vents.** The person lists what agents recorded.
 
@@ -21,11 +21,12 @@ A person sees the agent sessions Neuve captured in a repository, with their turn
 
 ## What shows it worked
 
-- `neuve agents` prints a table with the session, its subagent and the linked commit, or "No actors recorded."
+- `neuve agents` prints one row per person, agent and subagent, with its alias, kind, harness, model, session, parent, turns and count of commits, or "No actors recorded."
 - After a vent, `neuve vents` lists it with its session.
 
 ## Gotchas
 
+- A captured session shows in `neuve agents` only once the worker has taken in what the hooks wrote.
 - Nothing is captured until `neuve setup hooks` has run. A vent outside a captured agent session records nothing and exits 1.
 - One vent per session. A second is answered and the first is kept.
 - A vent's text is pruned after 30 days and then reads as pruned. The record of who vented stays.

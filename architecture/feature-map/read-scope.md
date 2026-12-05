@@ -5,7 +5,7 @@ An agent, or a person, asks what a piece of work touches and gets ranked source 
 ## Sub-features
 
 - **Ask a question of a revision.** One answer holds what was retrieved, how the pieces relate, the cycle's scope with citations, and its gaps.
-- **Name the scope.** The read that opens the cycle can name scope files, such as an approved plan or a ticket. Uncommitted ones are copied into the cycle.
+- **Name the scope.** The read that opens the cycle can name scope files, such as an approved plan or a ticket. Uncommitted ones are copied into the cycle. The repository's own instructions file at its root is read as scope without being named.
 - **Join the cycle.** Every later read on the branch joins the same cycle, from any worktree and at any revision, and gets the scope files as the first read held them.
 - **See what is missing.** Scope that could not be read is a stated gap, never left out silently.
 
@@ -16,14 +16,14 @@ An agent, or a person, asks what a piece of work touches and gets ranked source 
 ## How an agent reaches it
 
 - The same command, as the [shipped skill's scope reference](../../apps/neuve-cli/skills/neuve/references/inner-loop-scope.md) tells it: the implementer opens with it, and the reviewer runs the same read.
-- In an Ace chat, the query tool Ace gives the chat. It supplies the plan, the base revision and the branch.
+- In an Ace chat that works an approved plan, the query tool Ace gives the plan's agents. It supplies the plan, the base revision and the branch.
 - Where the command cannot write, as inside a sandbox, the query tool that `neuve mcp` serves.
 
 ## What shows it worked
 
 - The answer carries the cycle's id, the scope with a citation for each source, and a list of gaps.
 - A second read on the same branch carries the same cycle id and cites the same scope files.
-- After a review is requested for the branch's range, the next read carries a new cycle id.
+- After a review request takes the branch's open cycle, the next read carries a new cycle id.
 
 ## Gotchas
 

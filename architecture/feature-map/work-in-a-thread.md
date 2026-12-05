@@ -1,18 +1,18 @@
 # Work with an agent in a thread
 
-A person writes in a thread and an agent works in the chat's work lane, on the account the chat names. When the agent needs an answer or a permission, the chat is marked as waiting on the person until they answer.
+A person writes in a thread and an agent works in the chat's work lane, on the model the person chose. When the agent needs an answer or a permission, the chat is marked as waiting on the person until they answer.
 
 ## Sub-features
 
 - **A chat and its work lane.** The lane is a Git worktree on a branch of the channel, started from the checkout's current commit.
 - **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
 - **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
-- **Archive and return.** Archiving removes the lane and keeps its branch. Uncommitted work is saved first and comes back when the chat runs again.
+- **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
 - **Review cards.** A review requested from the chat's shell shows in the chat with links to the batch and the desk.
 
 ## How a person reaches it
 
-- Write in a thread of a coding channel in Ace. Choose the chat's account in the composer.
+- Write in a thread of a coding channel in Ace. Choose the model in the composer.
 - Answer a question or a request on its card in the chat.
 
 ## How an agent reaches it
@@ -23,13 +23,14 @@ A person writes in a thread and an agent works in the chat's work lane, on the a
 ## What shows it worked
 
 - The agent's changes are in the lane's worktree, which `git worktree list` shows.
-- A waiting chat reads "Needs you: the agent is waiting for your answer", and the mark lifts when the person answers.
-- After an archive, the branch is still there, and running the chat again brings the lane back with its uncommitted work.
+- A waiting chat's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer", shown to the person whose message started the run. It lifts when they answer.
+- After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
 ## Gotchas
 
 - A runtime asks for permission only when it has tools of its own and supports such requests, the chat is attended, and the chat is not planning.
 - A request left open when the runtime ends, or when Neuve restarts, is closed with its reason.
+- The composer is not available while the channel is archived.
 - A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.

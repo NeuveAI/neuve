@@ -5,7 +5,7 @@ A person, or an agent the person asked, sets Neuve up in a repository, signs in 
 ## Sub-features
 
 - **Set up.** `neuve setup` records this copy of Neuve for the repository, checks its Graph engine can work there, and chooses the route a review runs on.
-- **Sign in the account a review runs on.** The person signs in the model account of the chosen route. Status names the account and its expiry.
+- **Sign in the account a review runs on.** The person signs in the model account of the chosen route. Status names a signed-in account and its expiry; the Anthropic route has only its key.
 - **Capture agent sessions.** `neuve setup hooks` installs Git hooks and agent hooks, which tie proof, vents and commits to the session that made them.
 - **Install the skill.** `neuve skills install` gives agents the instructions for using Neuve.
 - **Check health.** `neuve doctor` names each missing thing with its fix.
@@ -14,15 +14,15 @@ A person, or an agent the person asked, sets Neuve up in a repository, signs in 
 
 ## How a person reaches it
 
-- Run `neuve setup` in the repository, with `--route` to choose the route, then do the sign-in it names: `neuve auth login openai` in the browser for the OpenAI route, or an Anthropic API key in `ANTHROPIC_API_KEY`, set in the shell that starts the worker, for the Anthropic route.
+- Run `neuve setup` in the repository, with `--route` to choose the route, then do the sign-in it names. There are three routes: OpenAI, signed in with `neuve auth login openai` in the browser; Anthropic, with an Anthropic API key in `ANTHROPIC_API_KEY`, set in the shell that starts the worker; and Claude, a Claude subscription through Claude Code, signed in with `claude auth login`.
 - Run `neuve setup hooks` and `neuve skills install`.
 - Run `neuve doctor` at any time, and `neuve auth status` to see who is signed in.
 
 ## How an agent reaches it
 
 - Only when the person asks, with the same commands, as the [shipped skill's setup reference](../../apps/neuve-cli/skills/neuve/references/setup.md) tells it.
-- An agent reads `neuve doctor` and `neuve auth status`, names the missing sign-in and its command, and stops there. It never asks for, types, copies or stores a credential.
-- A setup step that must ask a question waits when there is no terminal, and writes nothing.
+- An agent reads `neuve doctor` and `neuve auth status`, names the missing sign-in and its command, and stops there. It never asks for, types, copies or stores a credential, and never runs `neuve auth login openai` or `claude auth login` for the person.
+- Without a terminal, setup asks nothing: a step that needs a yes is left as a "to do" line with its command, and writes nothing.
 
 ## What shows it worked
 
@@ -34,7 +34,7 @@ A person, or an agent the person asked, sets Neuve up in a repository, signs in 
 ## Gotchas
 
 - Setup writes nothing in the working tree. Its record is kept outside it.
-- No command prints a token or a key. A key in the environment is named, never shown.
+- No command prints a token or a key to a terminal, and a key in the environment is named, never shown. `neuve auth lease` gives a token to a pipe only.
 - A hook prints nothing and always exits 0, so it never blocks a commit or adds to an agent's context. Its failures go to a log.
 - `neuve setup hooks` keeps hooks and settings that are not its own and backs up each file it changes.
 - `neuve upgrade` refuses a copy built from source.

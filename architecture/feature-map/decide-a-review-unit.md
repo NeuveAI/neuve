@@ -8,20 +8,20 @@ A person reads one review unit on the review desk, with as much explanation as t
 - **Choose how much is explained.** The review delivery dial offers the stops the unit has content for. At the last stop, human-required work offers a suggested review.
 - **Decide in the dock.** Each lane has its own actions, in the table below.
 - **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left.
-- **Undo.** A person withdraws their own decision and the unit waits again.
+- **Undo.** A person withdraws their own decision. A human-required unit waits again; on the other lanes the agent's disposition stands again.
 - **Move between units.** The unit rail lists the batch's units or files, each with the disposition that stands on it, and a meter of what still needs a decision.
 - **Mark a file viewed, and give feedback on the review.**
 
 | Review lane | What a person can record |
 | --- | --- |
 | Human-required | Approve, or request changes |
-| Human-suggested | Request changes; agree when the agent approved, or approve when the agent requested changes |
+| Human-suggested | Request changes; agree when the agent approved, otherwise approve |
 | Agentic review | Comment, or request changes |
 | Static automation | Nothing: the check's result settles it |
 
 ## How a person reaches it
 
-- From the batch overview, open a unit. Or follow the cycle's link from a review request.
+- From the batch overview, open a unit. Or follow the cycle's link from a review request to the review's page, and choose "Open next".
 - Decide in the decision dock at the foot of the desk.
 
 ## How an agent reaches it
@@ -33,12 +33,12 @@ A person reads one review unit on the review desk, with as much explanation as t
 ## What shows it worked
 
 - After a decision and a reload, the dock reads "You approved this unit" or "You requested changes", with Undo.
-- The unit leaves "Needs your decision" on the desk, the overview's waiting count falls, and `neuve review show` prints the unit as closed by a person's disposition.
-- After Undo, the unit waits again everywhere.
+- A human-required unit leaves "Needs your decision" on the desk, the overview's waiting count falls, and `neuve review show` prints the unit's closure as closed.
+- After Undo on human-required work, the unit waits again everywhere.
 
 ## Gotchas
 
-- A request for changes is sent only with words or an attached marker. With both empty, sending does nothing.
+- A request for changes is sent only with words or an attached marker. With both empty, the send button stays disabled.
 - A comment on lines the unit does not own is refused.
 - A suggested review is not a disposition until the person sends it, and sending it records the person as the actor.
 - Digests, the context margin and marker pins are advisory. None approves anything.
@@ -46,6 +46,8 @@ A person reads one review unit on the review desk, with as much explanation as t
 - The feedback controls show only when the person turns feedback on in Settings.
 - The dock hides approval on agentic work, but the desk's server and Records would accept one. That, the optional comment on an approval, and where review delivery is kept are [open for the owner](../state-flows/review-desk.md#open-for-the-owner).
 - Comment threads between a person and an agent are not on the desk today.
+- A unit with no review lane yet offers request changes and comment, and no approval.
+- The shipped skill's desk reference lists different actions for agentic and human-suggested work than the dock offers. The table above follows the dock.
 
 ## Flows behind it
 

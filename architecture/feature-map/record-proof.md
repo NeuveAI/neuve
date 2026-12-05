@@ -17,7 +17,7 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 ## How an agent reaches it
 
 - Commit the work, then run `neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>` with the artefact as a file, text or standard input, as the [shipped skill's proof reference](../../apps/neuve-cli/skills/neuve/references/proof.md) tells it.
-- In an Ace chat, or where the command cannot tie the call to the session, the proof tool that `neuve mcp` serves.
+- Where the command cannot tie the call to the session, as inside a sandbox, the proof tool that `neuve mcp` serves. Ace offers it to the chats whose runtime runs its own tools.
 - Run `neuve proof list` before handing the work over.
 
 ## What shows it worked
@@ -30,7 +30,7 @@ An implementer records what it observed at a commit: a test run, an analyser's o
 
 - A call outside a captured agent session records nothing and exits 1. It needs the agent hooks that setup installs.
 - A record is current only while it observed a commit in the head's history and none of the unit's files changed after that commit. Recording before committing leaves it stale.
-- One kind alone reads Thin. Proven needs two or more kinds that agree, with a current test run among them where the behaviour can be tested.
+- One kind alone reads Thin. Proven needs two or more kinds that agree, every kind that applies, and a current test run among them where the behaviour can be tested.
 - Proof recorded from a working tree with uncommitted changes is stored and marked, not refused.
 - Credential shapes and email addresses in the text are masked. The artefact is kept 30 days unless a published review cites it.
 

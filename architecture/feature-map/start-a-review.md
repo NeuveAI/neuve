@@ -12,7 +12,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 
 ## How a person reaches it
 
-- Choose "Start a review" on the Reviews list of the review desk. It offers the branch's work past its base.
+- Choose "Start a review" on the Reviews list of the review desk. It offers the branch's work past its base, and is there only when the branch has no review yet, has moved past its newest finished review, or its newest review failed.
 - Run `neuve review <base>..<head>` in a repository that is set up, and `neuve review show <base>..<head>` to read the result.
 
 ## How an agent reaches it
@@ -25,7 +25,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 ## What shows it worked
 
 - The request prints the cycle, the job and the run, then "Review desk:" with an address or the command to open it.
-- `neuve review show` prints a receipt, each batch with its digest, and each unit with its lane and its closure: closed by a disposition, or open and waiting on a person.
+- `neuve review show` prints a receipt, each batch with its digest, and each unit with its lane and its closure: closed, by a disposition or because static automation needs none, or open and waiting on a disposition.
 - The Reviews list shows the review, and the units that wait on the person.
 
 ## Gotchas
@@ -33,8 +33,8 @@ A person or an agent asks for a review of a commit range and gets a current revi
 - A review reads commits. Uncommitted work is in no review.
 - Without setup the request is refused and says to run `neuve setup`.
 - When no running worker has the sign-in the review's route needs, the job waits and says which sign-in is missing. That is not a failure.
-- A review that ends timed out has still published what settled. Batches it did not reach wait for a follow-on run, or for the next request when none starts.
-- A unit no agent could judge is human-required with no suggested review, and says why.
+- A review that ends timed out has still published what settled. Batches it did not reach wait for a follow-on run. After the last follow-on run allowed, they go to a person. If no follow-on run can start, they wait for the next request.
+- A unit no agent could judge is human-required with no agent's verdict, and says why.
 - On the desk, a branch that moved after it was shown is refused until it is checked again, and a detached head or a branch with nothing ahead of its base is refused with the reason.
 - An agent's disposition closes agentic and human-suggested work. It never closes human-required work.
 

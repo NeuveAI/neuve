@@ -7,13 +7,13 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand.
 - **The batch digest.** What the batch changes and why it is one batch.
 - **The lane bar.** The batch's units counted by review lane, and how many wait on the person.
-- **What waits.** A unit waits on the person while its lane needs a person's decision and no person has a current one on it.
+- **What waits.** A human-required unit waits on the person while no person has a current decision on it.
 - **Live state.** A review still running says whether it is queued, has no worker, is held for a sign-in, or is working. A batch not yet published is counted as pending.
 
 ## How a person reaches it
 
 - Run `neuve review desk` and open the address it prints. The Reviews list is the first page, and a batch opens its overview.
-- Follow the cycle's link that a review request printed. It opens the first human-required unit that waits, else the first unit that waits, else the first unit.
+- Follow the cycle's link that a review request printed. It opens that review's page: its batches, its lane counts, and "Open next", which goes to the first human-required unit that waits, else the first unit that waits, else the first unit.
 
 ## How an agent reaches it
 

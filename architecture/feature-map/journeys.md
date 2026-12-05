@@ -24,7 +24,7 @@ flowchart LR
 | 6 | [Assess a review unit and record a disposition](decide-a-review-unit.md) | The person's disposition closes the unit |
 | 7 | [Review again after changes](review-again-after-changes.md) | Requests for changes send the work back to step 2, in a new cycle |
 
-**Where it stops most often.** Between steps 3 and 4 a review waits when no worker has the sign-in its route needs. Between 4 and 5 a cut-off publishes what settled and leaves the rest for a follow-on run. [Start a review](start-a-review.md) lists both under its gotchas.
+**Where it stops most often.** Both are between steps 4 and 5. A requested review waits when no worker has the sign-in its route needs. A cut-off publishes what settled and leaves the rest for a follow-on run. [Start a review](start-a-review.md) lists both under its gotchas.
 
 ## The lane loop: an implementer, a reviewer, then one review
 
@@ -34,7 +34,7 @@ The [shipped skill](../../apps/neuve-cli/skills/neuve/SKILL.md) puts Neuve's rev
 | --- | --- | --- |
 | 1 | Implementer | [Read scope before starting work](read-scope.md) |
 | 2 | Implementer | Builds and commits, then [records proof](record-proof.md) |
-| 3 | Reviewer | [Reads the same scope](read-scope.md), judges the work with Git and the recorded proof, and requires corrections |
+| 3 | Reviewer | [Reads the same scope](read-scope.md), judges the work with Git and the recorded proof, and requires corrections, which send the work back to step 2 |
 | 4 | Reviewer, once it approves | [Starts one review](start-a-review.md) of the whole range |
 | 5 | Person | [Sees what the batch needs](see-what-a-batch-needs.md) and [decides](decide-a-review-unit.md) the human-required units |
 
@@ -45,10 +45,10 @@ No review is requested per correction round, and the implementer does not reques
 | Step | Who | Feature |
 | --- | --- | --- |
 | 1 | Person | [Plans and approves](plan-and-build.md) in a channel |
-| 2 | The plan's agents | Build in their work lanes, each taking [a place from the engine](run-within-capacity.md), and land path scope by path scope |
-| 3 | The plan's agents | [Read scope](read-scope.md) and [record proof](record-proof.md) with the tools Ace gives their chats |
-| 4 | The plan's agents, or the person | [Start the review](start-a-review.md) of the plan's branch |
-| 5 | Person | [Decides](decide-a-review-unit.md) what waits on them, then merges once the review covers the pull request's head |
+| 2 | The plan's implementers | Build, each taking [a place from the engine](run-within-capacity.md). The first works on the plan's branch; path scopes land on it |
+| 3 | The plan's implementers | [Read scope](read-scope.md) and [record proof](record-proof.md) with Neuve, from their chats |
+| 4 | The plan's reviewer, started once the first implementer has pushed | Judges the work and, once it approves, [starts the review](start-a-review.md) of the plan's branch |
+| 5 | Person | [Decides](decide-a-review-unit.md) what waits on them, then merges once the reviewer's finished review covers the pull request's head |
 
 A question or a permission request at any step marks the chat as waiting on the person: [work with an agent in a thread](work-in-a-thread.md).
 

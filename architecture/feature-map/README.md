@@ -37,7 +37,7 @@ The map says what a user can do and see. How each feature works underneath, stag
 ## What is not a feature
 
 - **What happens between a commit and a decided unit**: commit-time preparation, the review pipeline's stages, the worker and its jobs. It is nobody's outcome on its own. The journeys name it and the state flows tell it.
-- **The maintainers' own commands**, such as `neuve records`, `neuve relations prepare` and `neuve hybrid prepare`. The shipped skill sets them aside, and the flows they belong to name them.
+- **The maintainers' own commands**, such as `neuve records`, which the shipped skill sets aside. The flows they belong to name them, along with the preparation commands `neuve relations prepare` and `neuve hybrid prepare`.
 
 ## Words the vocabulary lacks
 
@@ -57,8 +57,12 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Follow-on run | The run that takes up what a cut-off left | Nothing |
 | Path scope, channel | A plan's part with its own implementer; where Ace's chats live | Used in the text of other entries, with no entries of their own |
 | Agent session | What proof, vents and commits are tied to | Nothing |
+| Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |
+| Sign-in, skill | What a route needs before a review runs; the instructions Neuve ships for agents | Nothing |
+| Cut-off | The point where a run starts no new work | Nothing |
+| Slot, grant, queued, lane build | The worker's places for jobs; a place the engine gave; waiting for one; one of the two kinds of pool work | "Queued" and "lane build" appear inside the "Held" and "Pool" entries only |
 
-Two entries name something that is not what exists today: `neuve capacity`, a command the "Capacity" entry names, and the "Agents control". The files that touch them say what exists instead.
+Three entries name something that is not what exists today: `neuve capacity`, a command the "Capacity" entry names; the "Agents control"; and browsers as a third kind of pool work in the "Pool" entry. The files that touch them say what exists instead.
 
 ## Keeping it true
 
