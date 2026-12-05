@@ -48,7 +48,7 @@ export function pushCommand(chat: string): string[] {
 /**
  * Receives one push over `stream` into the host's repository. Only the chat's own ref is shown or
  * may change. Git keeps the pushed objects in quarantine until fsck passes them and the checks in
- * door-hooks accept them (no deletion, the size limit), so a refused push leaves no objects and no
+ * door-hooks accept them (only that exact ref, no deletion, the size limit), so a refused push leaves no objects and no
  * ref behind.
  */
 export async function receivePush({ repository, chat, limit, stream, signal }: DoorPush): Promise<DoorResult> {
@@ -65,7 +65,7 @@ export async function receivePush({ repository, chat, limit, stream, signal }: D
 		"-c", `receive.hideRefs=!${ref}`,
 		"receive-pack", repository,
 	], {
-		env: { ...gitEnv(), NEUVE_DOOR_LIMIT: String(limit) },
+		env: { ...gitEnv(), NEUVE_DOOR_LIMIT: String(limit), NEUVE_DOOR_REF: ref },
 		stdin: stream.output, stdout: "pipe", stderr: "ignore",
 		...(signal ? { signal } : {}),
 	});

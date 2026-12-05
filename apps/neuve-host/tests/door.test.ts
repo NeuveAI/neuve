@@ -134,6 +134,13 @@ test("objects the pushed commit does not reach still count toward the limit", as
 test("only the chat's own ref may change, and it cannot be deleted", async () => {
 	await fixture(async ({ clone, door }) => {
 		const head = await git(clone, ["rev-parse", "HEAD"]);
+		// Git's hideRefs matches by prefix, so a ref below the chat's own must be refused by name.
+		const below = pushCommand("chat-1");
+		below[5] = `${below[5]}/x`;
+		const nested = await push(clone, door, "chat-1", 1 << 20, below);
+		expect(nested.pushed).toContain("takes no push");
+		expect(await git(door, ["for-each-ref", "--format=%(refname)"])).toBe("");
+
 		await push(clone, door, "chat-1", 1 << 20);
 
 		const elsewhere = pushCommand("chat-2");
