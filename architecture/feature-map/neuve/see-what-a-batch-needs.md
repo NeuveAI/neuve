@@ -2,6 +2,8 @@
 
 A person opens the batch overview and sees what one batch holds and what waits on them: the batch digest, the lane bar, and the review units that need their decision. An agent reads the same from the review's printed result and sends the person the link.
 
+**Parts it touches:** Web app, Command. Every sub-feature is the web app; the command opens the desk and prints the same result for an agent. Graph has no part in it.
+
 ## Sub-features
 
 - **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand.
@@ -18,7 +20,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## How an agent reaches it
 
 - Run `neuve review show <base>..<head>` and read each unit's lane and closure.
-- Tell the person which units wait on them, by title and lane, and where to decide them, as the [shipped skill's desk reference](../../apps/neuve-cli/skills/neuve/references/desk.md) tells it. An agent does not drive the desk.
+- Tell the person which units wait on them, by title and lane, and where to decide them, as the [shipped skill's desk reference](../../../apps/neuve-cli/skills/neuve/references/desk.md) tells it. An agent does not drive the desk.
 
 ## What shows it worked
 
@@ -32,9 +34,9 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - A decision recorded at an older head does not by itself decide a unit in a new cycle. It decides the new unit only when it carries, as [Review again after changes](review-again-after-changes.md) says.
 - A batch a newer one replaced redirects to the newer one, and a review a later review's range replaced leaves the list.
 - A pending batch is never counted as waiting on a person.
-- "Start a review" is on the Reviews list, not on the overview, and the batch's goal is not shown. Both are [open for the owner](../state-flows/review-desk.md#open-for-the-owner).
+- "Start a review" is on the Reviews list, not on the overview, and the batch's goal is not shown. Both are [open for the owner](../../state-flows/neuve/review-desk.md#open-for-the-owner).
 
 ## Flows behind it
 
-- [Opening the desk](../state-flows/review-desk.md#opening-the-desk) and [Batch overview](../state-flows/review-desk.md#batch-overview).
-- [Dispositions](../state-flows/records.md#dispositions) for what makes a unit wait.
+- [Opening the desk](../../state-flows/neuve/review-desk.md#opening-the-desk) and [Batch overview](../../state-flows/neuve/review-desk.md#batch-overview).
+- [Dispositions](../../state-flows/neuve/records.md#dispositions) for what makes a unit wait.

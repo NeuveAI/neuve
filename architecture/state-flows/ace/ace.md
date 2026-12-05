@@ -1,6 +1,8 @@
 # Ace
 
-Ace is the coding app Neuve ships: a host on the person's machine, channels with their chats, plans a person approves, the agents the host starts for an approved plan, and the work lanes those agents work in. The [work lanes record](../decisions/0018-work-lanes.md) says how a lane is made and found, the [agent control record](../decisions/0019-agent-control-plane.md) says how the engine admits heavy work, and the [runtime contract record](../decisions/0017-runtime-contract-and-accounts.md) says how accounts and runtimes are named. This part states what a person or an agent can observe.
+Ace is the coding app Neuve ships: a host on the person's machine, channels with their chats, plans a person approves, the agents the host starts for an approved plan, and the work lanes those agents work in. The [work lanes record](../../decisions/0018-work-lanes.md) says how a lane is made and found, the [agent control record](../../decisions/0019-agent-control-plane.md) says how the engine admits heavy work, and the [runtime contract record](../../decisions/0017-runtime-contract-and-accounts.md) says how accounts and runtimes are named. This part states what a person or an agent can observe.
+
+**Crosses both products.** The engine in this flow also admits Neuve's heavy work, and the `neuve` command shows its grants; what a person does with it is in [Run heavy work within the machine's capacity](../../feature-map/neuve/run-within-capacity.md). It lives here because the agent control record places it with Ace's agents.
 
 Reach the behaviours here in a channel of the running Ace build. The channel's worker keeps a private log per channel; "worker log" below names an event in it. `ace watch <channel>` prints a channel's plans and agents from a shell.
 
@@ -152,48 +154,48 @@ stateDiagram-v2
 | Point | A record or decision says | The code does |
 | --- | --- | --- |
 | What of the agent control record is built | Its "Not built" list names the queued state and Ace's grants for agents | Both exist: `AgentState` in [`protocol.ts`] has "queued", and a plan's agent takes a place in the agent pool |
-| Held starts | The [ruling on starts that wait for other work](../../process/decisions.md#a-plans-work) is marked not built | `startAgent` in [`build.ts`] holds a start until what it needs has landed |
+| Held starts | The [ruling on starts that wait for other work](../../../process/decisions.md#a-plans-work) is marked not built | `startAgent` in [`build.ts`] holds a start until what it needs has landed |
 | How many built-in accounts there are | The runtime contract record: three | Four: `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
-| The words of the waiting mark | The [vocabulary](../../vocabulary.md): "Waiting on you" | The app says "Needs you: the agent is waiting for your answer" and "Waiting for an answer" |
+| The words of the waiting mark | The [vocabulary](../../../vocabulary.md): "Waiting on you" | The app says "Needs you: the agent is waiting for your answer" and "Waiting for an answer" |
 | What "stopped" means for an agent | The agent control record: its starter or owner ended | Also a path scope whose turn ended without landing, and a run that ended not done: `endRun` in [`build.ts`] |
 
 **Not built**, as the agent control record says: a pool for browsers, and channel workers started under their channel's owner instead of detached. The record's list of what is not built is longer; these are the two this part's behaviours touch.
 
-[`channel.ts`]: ../../packages/channel/src/channel.ts
-[`protocol.ts`]: ../../packages/channel/src/protocol.ts
-[`plan.ts`]: ../../packages/channel/src/plan.ts
-[`plan-mode.ts`]: ../../packages/channel/src/plan-mode.ts
-[`build.ts`]: ../../packages/channel/src/build.ts
-[`approvals.ts`]: ../../packages/channel/src/approvals.ts
-[`external-lanes.ts`]: ../../packages/channel/src/external-lanes.ts
-[`catalog.ts`]: ../../apps/neuve-host/src/catalog.ts
-[`projects.ts`]: ../../apps/neuve-host/src/projects.ts
-[`manage.ts`]: ../../apps/neuve-host/src/manage.ts
-[`transcript.ts`]: ../../packages/harness/src/chat-runtime/transcript.ts
-[`bridge.ts`]: ../../packages/harness/src/chat-runtime/bridge.ts
-[`scheduler.ts`]: ../../packages/harness/src/budget/scheduler.ts
-[`local.ts`]: ../../packages/harness/src/budget/local.ts
-[`pool.ts`]: ../../packages/harness/src/budget/pool.ts
-[`defaults.ts`]: ../../packages/runtime/src/defaults.ts
-[`registry.ts`]: ../../packages/runtime/src/registry.ts
-[`identity.ts`]: ../../packages/records-core/src/identity.ts
-[`plans.test.ts`]: ../../apps/neuve-host/tests/plans.test.ts
-[`host/chat-lanes.test.ts`]: ../../apps/neuve-host/tests/chat-lanes.test.ts
-[`channel/chat-lanes.test.ts`]: ../../packages/channel/tests/chat-lanes.test.ts
-[`plan-mode.test.ts`]: ../../packages/channel/tests/plan-mode.test.ts
-[`plan-exit.test.ts`]: ../../packages/channel/tests/plan-exit.test.ts
-[`build.test.ts`]: ../../packages/channel/tests/build.test.ts
-[`approvals.test.ts`]: ../../packages/channel/tests/approvals.test.ts
-[`workspace-chat-runtime-production.test.ts`]: ../../apps/neuve-cli/tests/workspace-chat-runtime-production.test.ts
-[`workspace-chat-runtime-approvals.test.ts`]: ../../apps/neuve-cli/tests/workspace-chat-runtime-approvals.test.ts
-[`workspace-native-review.test.ts`]: ../../apps/neuve-cli/tests/workspace-native-review.test.ts
-[`workspace-lane-pool.test.ts`]: ../../apps/neuve-cli/tests/workspace-lane-pool.test.ts
-[`machine-budget.test.ts`]: ../../packages/harness/tests/machine-budget.test.ts
-[`budget-generations.test.ts`]: ../../packages/harness/tests/budget-generations.test.ts
-[`contract-refused-account.test.ts`]: ../../packages/harness/tests/contract-refused-account.test.ts
-[`app.tsx`]: ../../apps/app/src/app.tsx
-[`runtime-tools.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
-[`runtime-work.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-work.test.ts
-[`runtime-branch.test.ts`]: ../../packages/harness/tests/pi/stages/runtime-branch.test.ts
-[`session.test.ts`]: ../../packages/runtime-codex/tests/session.test.ts
-[`runtime.test.ts`]: ../../packages/runtime-claude/tests/runtime.test.ts
+[`channel.ts`]: ../../../packages/channel/src/channel.ts
+[`protocol.ts`]: ../../../packages/channel/src/protocol.ts
+[`plan.ts`]: ../../../packages/channel/src/plan.ts
+[`plan-mode.ts`]: ../../../packages/channel/src/plan-mode.ts
+[`build.ts`]: ../../../packages/channel/src/build.ts
+[`approvals.ts`]: ../../../packages/channel/src/approvals.ts
+[`external-lanes.ts`]: ../../../packages/channel/src/external-lanes.ts
+[`catalog.ts`]: ../../../apps/neuve-host/src/catalog.ts
+[`projects.ts`]: ../../../apps/neuve-host/src/projects.ts
+[`manage.ts`]: ../../../apps/neuve-host/src/manage.ts
+[`transcript.ts`]: ../../../packages/harness/src/chat-runtime/transcript.ts
+[`bridge.ts`]: ../../../packages/harness/src/chat-runtime/bridge.ts
+[`scheduler.ts`]: ../../../packages/harness/src/budget/scheduler.ts
+[`local.ts`]: ../../../packages/harness/src/budget/local.ts
+[`pool.ts`]: ../../../packages/harness/src/budget/pool.ts
+[`defaults.ts`]: ../../../packages/runtime/src/defaults.ts
+[`registry.ts`]: ../../../packages/runtime/src/registry.ts
+[`identity.ts`]: ../../../packages/records-core/src/identity.ts
+[`plans.test.ts`]: ../../../apps/neuve-host/tests/plans.test.ts
+[`host/chat-lanes.test.ts`]: ../../../apps/neuve-host/tests/chat-lanes.test.ts
+[`channel/chat-lanes.test.ts`]: ../../../packages/channel/tests/chat-lanes.test.ts
+[`plan-mode.test.ts`]: ../../../packages/channel/tests/plan-mode.test.ts
+[`plan-exit.test.ts`]: ../../../packages/channel/tests/plan-exit.test.ts
+[`build.test.ts`]: ../../../packages/channel/tests/build.test.ts
+[`approvals.test.ts`]: ../../../packages/channel/tests/approvals.test.ts
+[`workspace-chat-runtime-production.test.ts`]: ../../../apps/neuve-cli/tests/workspace-chat-runtime-production.test.ts
+[`workspace-chat-runtime-approvals.test.ts`]: ../../../apps/neuve-cli/tests/workspace-chat-runtime-approvals.test.ts
+[`workspace-native-review.test.ts`]: ../../../apps/neuve-cli/tests/workspace-native-review.test.ts
+[`workspace-lane-pool.test.ts`]: ../../../apps/neuve-cli/tests/workspace-lane-pool.test.ts
+[`machine-budget.test.ts`]: ../../../packages/harness/tests/machine-budget.test.ts
+[`budget-generations.test.ts`]: ../../../packages/harness/tests/budget-generations.test.ts
+[`contract-refused-account.test.ts`]: ../../../packages/harness/tests/contract-refused-account.test.ts
+[`app.tsx`]: ../../../apps/app/src/app.tsx
+[`runtime-tools.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
+[`runtime-work.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-work.test.ts
+[`runtime-branch.test.ts`]: ../../../packages/harness/tests/pi/stages/runtime-branch.test.ts
+[`session.test.ts`]: ../../../packages/runtime-codex/tests/session.test.ts
+[`runtime.test.ts`]: ../../../packages/runtime-claude/tests/runtime.test.ts

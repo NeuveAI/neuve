@@ -6,33 +6,36 @@ The map says what a user can do and see. How each feature works underneath, stag
 
 ## Features
 
-### Reviewing work
+The features are grouped by product: Neuve, the code-review tool, and Ace, the coding app Neuve ships. A feature that crosses both lives with the product whose user gets the outcome, says so at its top, and is linked from the other.
+
+### Neuve
+
+Each Neuve feature is tagged with the parts of Neuve it touches: the **command** (`apps/neuve-cli`), the **web app** (`apps/neuve-web`: the review desk and batch overview) and **Graph** (`apps/neuve-graph`, through `packages/graph-client`). A feature's file repeats its tags at the top, and tags a sub-feature that touches fewer parts.
+
+| Feature | The outcome | Command | Web app | Graph |
+| --- | --- | --- | --- | --- |
+| **Reviewing work** | | | | |
+| [Read scope before starting work](neuve/read-scope.md) | An agent or a person knows what the work touches and what it will be judged against | Yes | | Yes |
+| [Record proof of a change](neuve/record-proof.md) | What an implementer observed counts in the review | Yes | Yes | |
+| [Start a review and get review units to decide](neuve/start-a-review.md) | A commit range becomes batches of review units, each in a review lane | Yes | Yes | Yes |
+| [See what a batch needs](neuve/see-what-a-batch-needs.md) | A person knows what a batch holds and what waits on them | Yes | Yes | |
+| [Assess a review unit and record a disposition](neuve/decide-a-review-unit.md) | A unit is decided by the one its lane names | Yes | Yes | |
+| [Review again after changes](neuve/review-again-after-changes.md) | Fixes get a new cycle, and a person is not asked again about unchanged work without a reason | Yes | Yes | |
+| **Running Neuve** | | | | |
+| [Set Neuve up in a repository and keep it working](neuve/set-up-neuve.md) | Scope reads, proof and reviews work in the repository, on the person's account | Yes | | Yes |
+| [Run heavy work within the machine's capacity](neuve/run-within-capacity.md) (crosses into Ace) | Many lanes run without overloading the machine, and what waits is visible | Yes | | Yes |
+| [See which agents did the work, and what got in their way](neuve/see-agents-work.md) | A person knows which agent sessions made which commits, and what made them hard | Yes | | |
+
+Every Neuve feature touches at least one of the three parts. Underneath, all of them also rest on Records and the harness, which are not parts a user reaches and carry no tag.
+
+### Ace
 
 | Feature | The outcome |
 | --- | --- |
-| [Read scope before starting work](read-scope.md) | An agent or a person knows what the work touches and what it will be judged against |
-| [Record proof of a change](record-proof.md) | What an implementer observed counts in the review |
-| [Start a review and get review units to decide](start-a-review.md) | A commit range becomes batches of review units, each in a review lane |
-| [See what a batch needs](see-what-a-batch-needs.md) | A person knows what a batch holds and what waits on them |
-| [Assess a review unit and record a disposition](decide-a-review-unit.md) | A unit is decided by the one its lane names |
-| [Review again after changes](review-again-after-changes.md) | Fixes get a new cycle, and nobody decides unchanged work twice |
+| [Plan work and have agents build it](ace/plan-and-build.md) (crosses into Neuve) | An approved plan becomes a pull request ready to merge |
+| [Work with an agent in a thread](ace/work-in-a-thread.md) | An agent works in its own work lane and asks the person when it must |
 
-### Building work in Ace
-
-| Feature | The outcome |
-| --- | --- |
-| [Plan work and have agents build it](plan-and-build.md) | An approved plan becomes a pull request ready to merge |
-| [Work with an agent in a thread](work-in-a-thread.md) | An agent works in its own work lane and asks the person when it must |
-
-### Running Neuve
-
-| Feature | The outcome |
-| --- | --- |
-| [Set Neuve up in a repository and keep it working](set-up-neuve.md) | Scope reads, proof and reviews work in the repository, on the person's account |
-| [Run heavy work within the machine's capacity](run-within-capacity.md) | Many lanes run without overloading the machine, and what waits is visible |
-| [See which agents did the work, and what got in their way](see-agents-work.md) | A person knows which agent sessions made which commits, and what made them hard |
-
-[Journeys](journeys.md) follows the paths that cross features, such as from a commit to a decided review unit.
+[Journeys](journeys.md) follows the paths that cross features, and marks the ones that cross both products.
 
 ## What is not a feature
 

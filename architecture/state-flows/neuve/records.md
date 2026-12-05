@@ -1,10 +1,12 @@
 # Records
 
-Records is the system of records: one SQLite file per repository, an append-only event log, the tables rebuilt from it, a queue of jobs, and the one background worker that runs them. The [persistence record](../decisions/0004-persistence-and-range-immutability.md) says what is kept, the [event-driven record](../decisions/0002-event-driven-processes.md) says how the worker and its jobs run, and the [shared-work record](../decisions/0016-shared-work.md) says how callers share one run. This part states what the store, the queue and the worker promise and what shows each working or broken.
+Records is the system of records: one SQLite file per repository, an append-only event log, the tables rebuilt from it, a queue of jobs, and the one background worker that runs them. The [persistence record](../../decisions/0004-persistence-and-range-immutability.md) says what is kept, the [event-driven record](../../decisions/0002-event-driven-processes.md) says how the worker and its jobs run, and the [shared-work record](../../decisions/0016-shared-work.md) says how callers share one run. This part states what the store, the queue and the worker promise and what shows each working or broken.
+
+**Parts it touches:** Command, which runs the worker and the hooks and prints jobs; Web app, which records a person's dispositions. The store's own code is Records, which is none of the three parts.
 
 Reach the behaviours here through the commands that read the store: `neuve records history`, `neuve jobs`, `neuve worker status` and `neuve agents`. The store is the `neuve` folder inside the repository's Git common directory, so every worktree shares it.
 
-A "job" on this page is a row in the store's queue, as `neuve jobs` lists it. The [vocabulary's](../../vocabulary.md) job is the machine's heavy work, which the engine in [Ace](ace.md#the-engine) admits.
+A "job" on this page is a row in the store's queue, as `neuve jobs` lists it. The [vocabulary's](../../../vocabulary.md) job is the machine's heavy work, which the engine in [Ace](../ace/ace.md#the-engine) admits.
 
 ## Flow from a hook to a finished job
 
@@ -152,65 +154,65 @@ stateDiagram-v2
 | How many slots the worker has | The event-driven record: two, one for reviews and one for everything else | Three. Capture scans have a slot of their own: `JobSlot` in [`operational.ts`] |
 | Whether reused outputs are ever removed | The persistence record: outputs the pipeline reuses are kept permanently | Kinds declared recomputable are evicted over a size limit: [`evictable.ts`] |
 | How long raw captures last | The persistence record: at most 30 days | 30 days and up to one more, since the prune runs once a day: `pruneKey` in [`retention.ts`]. A raw capture that is part of a newer capture is kept with that one, so it can last longer |
-| When a review cycle ends | The [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md): when every needed disposition is in | Nothing stores or computes a cycle's end. Each unit is open or closed, and each run has a state |
+| When a review cycle ends | The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md): when every needed disposition is in | Nothing stores or computes a cycle's end. Each unit is open or closed, and each run has a state |
 | Which callers share work the recorded way | The shared-work record lists two callers as not yet on it, and describes the engine's claim as not yet built | Both callers are on it and the engine's claim is in use: `sharedTreeIndex` in [`lookups.ts`], `ReviewWebs` in [`workspace-review-build.ts`], `SharedWorkHost` in [`local.ts`] |
 | Whether a file lock may judge a holder dead by its process id | The shared-work record forbids that for shared work | `withFileLock` in [`file-lock.ts`] does so, and waits by retrying. It guards files, not shared work, so the record may not apply |
 | Where the backstop runs | The event-driven record: a macOS launchd agent | Also a systemd timer on Linux: [`systemd.ts`] |
 
 **Not built**, as the persistence record says: a mirror of durable records in Git, so that records survive a fresh clone.
 
-[`log.ts`]: ../../packages/records-core/src/log.ts
-[`jobs.ts`]: ../../packages/records-core/src/jobs.ts
-[`queue.ts`]: ../../packages/records-core/src/queue.ts
-[`worker.ts`]: ../../packages/records-core/src/worker.ts
-[`worker-socket.ts`]: ../../packages/records-core/src/worker-socket.ts
-[`starter.ts`]: ../../packages/records-core/src/starter.ts
-[`sweep.ts`]: ../../packages/records-core/src/sweep.ts
-[`launchd.ts`]: ../../packages/records-core/src/launchd.ts
-[`systemd.ts`]: ../../packages/records-core/src/systemd.ts
-[`admin.ts`]: ../../packages/records-core/src/admin.ts
-[`spool.ts`]: ../../packages/records-core/src/spool.ts
-[`ingest.ts`]: ../../packages/records-core/src/ingest.ts
-[`computations.ts`]: ../../packages/records-core/src/computations.ts
-[`shared-work.ts`]: ../../packages/records-core/src/shared-work.ts
-[`blobs.ts`]: ../../packages/records-core/src/blobs.ts
-[`retention.ts`]: ../../packages/records-core/src/retention.ts
-[`evictable.ts`]: ../../packages/records-core/src/evictable.ts
-[`store.ts`]: ../../packages/records-core/src/store.ts
-[`schema.ts`]: ../../packages/records-core/src/schema.ts
-[`rules.ts`]: ../../packages/records-core/src/rules.ts
-[`dispositions.ts`]: ../../packages/records-core/src/dispositions.ts
-[`human-commands.ts`]: ../../packages/records-core/src/human-commands.ts
-[`lineage.ts`]: ../../packages/records-core/src/lineage.ts
-[`identity.ts`]: ../../packages/records-core/src/identity.ts
-[`file-lock.ts`]: ../../packages/records-core/src/file-lock.ts
-[`events.ts`]: ../../packages/records-schema/src/events.ts
-[`operational.ts`]: ../../packages/records-schema/src/operational.ts
-[`lookups.ts`]: ../../packages/harness/src/lookups.ts
-[`handler.ts`]: ../../packages/harness/src/handler.ts
-[`workspace-review-build.ts`]: ../../apps/neuve-cli/src/workspace-review-build.ts
-[`stop-and-drop.test.ts`]: ../../packages/harness/tests/stop-and-drop.test.ts
-[`systemd-native.test.ts`]: ../../tests/release/systemd-native.test.ts
-[`vents.test.ts`]: ../../packages/records-core/tests/vents.test.ts
-[`local.ts`]: ../../packages/harness/src/budget/local.ts
-[`log.test.ts`]: ../../packages/records-core/tests/log.test.ts
-[`queue.test.ts`]: ../../packages/records-core/tests/queue.test.ts
-[`precompute-retry.test.ts`]: ../../packages/records-core/tests/precompute-retry.test.ts
-[`worker.test.ts`]: ../../packages/records-core/tests/worker.test.ts
-[`worker-hold.test.ts`]: ../../packages/records-core/tests/worker-hold.test.ts
-[`worker-handoff.test.ts`]: ../../packages/records-core/tests/worker-handoff.test.ts
-[`newer-build.test.ts`]: ../../packages/records-core/tests/newer-build.test.ts
-[`rebuild.test.ts`]: ../../packages/records-core/tests/rebuild.test.ts
-[`spool.test.ts`]: ../../packages/records-core/tests/spool.test.ts
-[`computations.test.ts`]: ../../packages/records-core/tests/computations.test.ts
-[`shared-work.test.ts`]: ../../packages/records-core/tests/shared-work.test.ts
-[`retention.test.ts`]: ../../packages/records-core/tests/retention.test.ts
-[`evict-pass.test.ts`]: ../../packages/records-core/tests/evict-pass.test.ts
-[`evict-store-refuses.test.ts`]: ../../packages/records-core/tests/evict-store-refuses.test.ts
-[`gate.test.ts`]: ../../packages/records-core/tests/gate.test.ts
-[`stats.test.ts`]: ../../packages/records-core/tests/stats.test.ts
-[`human-commands.test.ts`]: ../../packages/records-core/tests/human-commands.test.ts
-[`human-commands-carried.test.ts`]: ../../packages/records-core/tests/human-commands-carried.test.ts
-[`lineage-last-act.test.ts`]: ../../packages/records-core/tests/lineage-last-act.test.ts
-[`feedback.test.ts`]: ../../packages/records-core/tests/feedback.test.ts
-[`capture.test.ts`]: ../../apps/neuve-cli/tests/capture.test.ts
+[`log.ts`]: ../../../packages/records-core/src/log.ts
+[`jobs.ts`]: ../../../packages/records-core/src/jobs.ts
+[`queue.ts`]: ../../../packages/records-core/src/queue.ts
+[`worker.ts`]: ../../../packages/records-core/src/worker.ts
+[`worker-socket.ts`]: ../../../packages/records-core/src/worker-socket.ts
+[`starter.ts`]: ../../../packages/records-core/src/starter.ts
+[`sweep.ts`]: ../../../packages/records-core/src/sweep.ts
+[`launchd.ts`]: ../../../packages/records-core/src/launchd.ts
+[`systemd.ts`]: ../../../packages/records-core/src/systemd.ts
+[`admin.ts`]: ../../../packages/records-core/src/admin.ts
+[`spool.ts`]: ../../../packages/records-core/src/spool.ts
+[`ingest.ts`]: ../../../packages/records-core/src/ingest.ts
+[`computations.ts`]: ../../../packages/records-core/src/computations.ts
+[`shared-work.ts`]: ../../../packages/records-core/src/shared-work.ts
+[`blobs.ts`]: ../../../packages/records-core/src/blobs.ts
+[`retention.ts`]: ../../../packages/records-core/src/retention.ts
+[`evictable.ts`]: ../../../packages/records-core/src/evictable.ts
+[`store.ts`]: ../../../packages/records-core/src/store.ts
+[`schema.ts`]: ../../../packages/records-core/src/schema.ts
+[`rules.ts`]: ../../../packages/records-core/src/rules.ts
+[`dispositions.ts`]: ../../../packages/records-core/src/dispositions.ts
+[`human-commands.ts`]: ../../../packages/records-core/src/human-commands.ts
+[`lineage.ts`]: ../../../packages/records-core/src/lineage.ts
+[`identity.ts`]: ../../../packages/records-core/src/identity.ts
+[`file-lock.ts`]: ../../../packages/records-core/src/file-lock.ts
+[`events.ts`]: ../../../packages/records-schema/src/events.ts
+[`operational.ts`]: ../../../packages/records-schema/src/operational.ts
+[`lookups.ts`]: ../../../packages/harness/src/lookups.ts
+[`handler.ts`]: ../../../packages/harness/src/handler.ts
+[`workspace-review-build.ts`]: ../../../apps/neuve-cli/src/workspace-review-build.ts
+[`stop-and-drop.test.ts`]: ../../../packages/harness/tests/stop-and-drop.test.ts
+[`systemd-native.test.ts`]: ../../../tests/release/systemd-native.test.ts
+[`vents.test.ts`]: ../../../packages/records-core/tests/vents.test.ts
+[`local.ts`]: ../../../packages/harness/src/budget/local.ts
+[`log.test.ts`]: ../../../packages/records-core/tests/log.test.ts
+[`queue.test.ts`]: ../../../packages/records-core/tests/queue.test.ts
+[`precompute-retry.test.ts`]: ../../../packages/records-core/tests/precompute-retry.test.ts
+[`worker.test.ts`]: ../../../packages/records-core/tests/worker.test.ts
+[`worker-hold.test.ts`]: ../../../packages/records-core/tests/worker-hold.test.ts
+[`worker-handoff.test.ts`]: ../../../packages/records-core/tests/worker-handoff.test.ts
+[`newer-build.test.ts`]: ../../../packages/records-core/tests/newer-build.test.ts
+[`rebuild.test.ts`]: ../../../packages/records-core/tests/rebuild.test.ts
+[`spool.test.ts`]: ../../../packages/records-core/tests/spool.test.ts
+[`computations.test.ts`]: ../../../packages/records-core/tests/computations.test.ts
+[`shared-work.test.ts`]: ../../../packages/records-core/tests/shared-work.test.ts
+[`retention.test.ts`]: ../../../packages/records-core/tests/retention.test.ts
+[`evict-pass.test.ts`]: ../../../packages/records-core/tests/evict-pass.test.ts
+[`evict-store-refuses.test.ts`]: ../../../packages/records-core/tests/evict-store-refuses.test.ts
+[`gate.test.ts`]: ../../../packages/records-core/tests/gate.test.ts
+[`stats.test.ts`]: ../../../packages/records-core/tests/stats.test.ts
+[`human-commands.test.ts`]: ../../../packages/records-core/tests/human-commands.test.ts
+[`human-commands-carried.test.ts`]: ../../../packages/records-core/tests/human-commands-carried.test.ts
+[`lineage-last-act.test.ts`]: ../../../packages/records-core/tests/lineage-last-act.test.ts
+[`feedback.test.ts`]: ../../../packages/records-core/tests/feedback.test.ts
+[`capture.test.ts`]: ../../../apps/neuve-cli/tests/capture.test.ts

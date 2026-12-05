@@ -2,6 +2,8 @@
 
 A person reads one review unit on the review desk, with as much explanation as the review delivery stop they chose gives, and records a disposition in the decision dock: approve, agree, request changes, or comment, as the unit's review lane allows. An agent's disposition arrives with the unit, recorded by the review itself.
 
+**Parts it touches:** Web app, Command. Every sub-feature is the web app; the command is how an agent reads the result. Graph has no part in it.
+
 ## Sub-features
 
 - **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only.
@@ -28,7 +30,7 @@ A person reads one review unit on the review desk, with as much explanation as t
 
 - An agent does not use the desk. The reviewing agent's disposition is recorded by the review, on agentic and human-suggested work.
 - On human-required work an agent's review is only the suggested review. An agent never records or sends a disposition in a person's name.
-- An agent reads a person's requests for changes with `neuve review show`, and acts on them as the [shipped skill's lanes reference](../../apps/neuve-cli/skills/neuve/references/lanes-and-dispositions.md) tells it.
+- An agent reads a person's requests for changes with `neuve review show`, and acts on them as the [shipped skill's lanes reference](../../../apps/neuve-cli/skills/neuve/references/lanes-and-dispositions.md) tells it.
 
 ## What shows it worked
 
@@ -44,13 +46,13 @@ A person reads one review unit on the review desk, with as much explanation as t
 - Digests, the context margin and marker pins are advisory. None approves anything.
 - A file's viewed mark and the review delivery stop are kept in one browser only.
 - The feedback controls show only when the person turns feedback on in Settings.
-- The dock hides approval on agentic work, but the desk's server and Records would accept one. That, the optional comment on an approval, and where review delivery is kept are [open for the owner](../state-flows/review-desk.md#open-for-the-owner).
+- The dock hides approval on agentic work, but the desk's server and Records would accept one. That, the optional comment on an approval, and where review delivery is kept are [open for the owner](../../state-flows/neuve/review-desk.md#open-for-the-owner).
 - Comment threads between a person and an agent are not on the desk today.
 - A unit with no review lane yet offers request changes and comment, and no approval.
 - The shipped skill's desk reference lists different actions for agentic and human-suggested work than the dock offers. The table above follows the dock.
 
 ## Flows behind it
 
-- [Review desk](../state-flows/review-desk.md#review-desk) for the desk's rules.
-- [Dispositions](../state-flows/records.md#dispositions) for who may record, withdraw or replace one.
-- [Verify and Decide](../state-flows/review-pipeline.md#verify-and-decide) for how a unit got its lane and its agent's disposition.
+- [Review desk](../../state-flows/neuve/review-desk.md#review-desk) for the desk's rules.
+- [Dispositions](../../state-flows/neuve/records.md#dispositions) for who may record, withdraw or replace one.
+- [Verify and Decide](../../state-flows/neuve/review-pipeline.md#verify-and-decide) for how a unit got its lane and its agent's disposition.

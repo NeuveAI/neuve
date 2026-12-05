@@ -1,6 +1,8 @@
 # Review desk and batch overview
 
-The batch overview shows a person what a batch holds and what waits on them. The review desk is where they read one review unit and decide it. Both are pages of one web app that reads [Records](records.md) and records the person's decisions there. The [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md) says what a batch, a unit and a lane are, and the [vocabulary](../../vocabulary.md) names the parts of each page.
+The batch overview shows a person what a batch holds and what waits on them. The review desk is where they read one review unit and decide it. Both are pages of one web app that reads [Records](records.md) and records the person's decisions there. The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says what a batch, a unit and a lane are, and the [vocabulary](../../../vocabulary.md) names the parts of each page.
+
+**Parts it touches:** Web app throughout. Command, which serves the desk and shares one review request with it.
 
 Reach every behaviour here by running `neuve review desk` in a repository that is set up, then opening the address it prints. The Reviews list is the first page. A batch opens its overview and a unit opens the desk.
 
@@ -121,7 +123,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | Whether a person can approve agentic or static-automation work | The vocabulary's entry for the decision dock: a person can't approve agentic work | Only the dock hides the button. `sendDecision` in [`review-commands.ts`] and `checkWorkflowRules` in [`rules.ts`] accept the approval |
 | A comment with an approval | The same entry: a comment on an approval is optional | The dock offers none, and the desk's server drops any text sent with an approval (`recordDecision` in [`desk.server.ts`]). Records takes a note on an approval and refuses only comment records on one (`recordDisposition` in [`human-commands.ts`]) |
-| The stage names a running review shows | The [pipeline record](../decisions/0005-harness-pipeline.md): Precompute, Frame, Map, Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] has Find and Link, and no Plan, Assess, Lane review or Decide |
+| The stage names a running review shows | The [pipeline record](../../decisions/0005-harness-pipeline.md): Precompute, Frame, Map, Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] has Find and Link, and no Plan, Assess, Lane review or Decide |
 | Where "Start a review" is | The vocabulary's entry for the batch overview: it starts a review | The button is on the Reviews list: [`index.tsx`] |
 | What the lane bar shows | The vocabulary: counts, not dispositions | It also shows how many units wait on the person, which comes from dispositions: `LaneBar` in [`lane-bar.tsx`] |
 | Where review delivery is set | The vocabulary: per workspace, refined by repository language | One browser's storage: [`delivery.ts`] |
@@ -129,58 +131,58 @@ stateDiagram-v2
 
 **Not found in the code**, though the vocabulary or a record names it: the batch's goal on the overview, a state for a review cycle that has ended, comment threads between a person and an agent on the live desk, and anything on the lineage page, which always loads empty.
 
-[`review-desk.ts`]: ../../apps/neuve-cli/src/review-desk.ts
-[`review-desk-claim.ts`]: ../../apps/neuve-cli/src/review-desk-claim.ts
-[`review-desk-config.ts`]: ../../apps/neuve-cli/src/review-desk-config.ts
-[`review-desk.test.ts`]: ../../apps/neuve-cli/tests/review-desk.test.ts
-[`start.ts`]: ../../apps/neuve-web/apps/web/src/start.ts
-[`index.tsx`]: ../../apps/neuve-web/apps/web/src/routes/index.tsx
-[`projection.ts`]: ../../apps/neuve-web/apps/web/src/server/projection.ts
-[`live-events.server.ts`]: ../../apps/neuve-web/apps/web/src/server/live-events.server.ts
-[`start-review.server.ts`]: ../../apps/neuve-web/apps/web/src/server/start-review.server.ts
-[`review-request.server.ts`]: ../../apps/neuve-web/apps/web/src/server/review-request.server.ts
-[`reviews.server.ts`]: ../../apps/neuve-web/apps/web/src/server/reviews.server.ts
-[`review-commands.ts`]: ../../apps/neuve-web/apps/web/src/server/review-commands.ts
-[`feedback.ts`]: ../../apps/neuve-web/apps/web/src/server/feedback.ts
-[`recorded-decision.ts`]: ../../apps/neuve-web/apps/web/src/components/recorded-decision.ts
-[`decision-dock.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/decision-dock.tsx
-[`atoms.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/atoms.ts
-[`diff-model.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/diff-model.ts
-[`context-margin.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/context-margin.tsx
-[`unit-rail.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/unit-rail.tsx
-[`landing.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/landing.ts
-[`lane-bar.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/batch-overview/lane-bar.tsx
-[`batch-hero.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/batch-overview/batch-hero.tsx
-[`review-start.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/states/review-start.ts
-[`running-review.tsx`]: ../../apps/neuve-web/packages/ui/src/neuve/states/running-review.tsx
-[`delivery.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/shared/delivery.ts
-[`comment-anchor.ts`]: ../../packages/review-rules/src/comment-anchor.ts
-[`human-commands.ts`]: ../../packages/records-core/src/human-commands.ts
-[`rules.ts`]: ../../packages/records-core/src/rules.ts
-[`cycle-routes.test.ts`]: ../../apps/neuve-web/apps/web/src/components/cycle-routes.test.ts
-[`next-start.test.ts`]: ../../apps/neuve-web/apps/web/src/components/next-start.test.ts
-[`recorded-decision.test.ts`]: ../../apps/neuve-web/apps/web/src/components/recorded-decision.test.ts
-[`csrf.test.ts`]: ../../apps/neuve-web/apps/web/src/server/csrf.test.ts
-[`live-events.test.ts`]: ../../apps/neuve-web/apps/web/src/server/live-events.test.ts
-[`start-review.test.ts`]: ../../apps/neuve-web/apps/web/src/server/start-review.test.ts
-[`review-request.test.ts`]: ../../apps/neuve-web/apps/web/src/server/review-request.test.ts
-[`home.test.ts`]: ../../apps/neuve-web/apps/web/src/server/home.test.ts
-[`overview-decisions.test.ts`]: ../../apps/neuve-web/apps/web/src/server/overview-decisions.test.ts
-[`desk-new-shape.test.ts`]: ../../apps/neuve-web/apps/web/src/server/desk-new-shape.test.ts
-[`reviews-standing.test.ts`]: ../../apps/neuve-web/apps/web/src/server/reviews-standing.test.ts
-[`desk-line-comments.test.ts`]: ../../apps/neuve-web/apps/web/src/server/desk-line-comments.test.ts
-[`checkpoints.test.ts`]: ../../apps/neuve-web/apps/web/src/server/checkpoints.test.ts
-[`carried-decisions.test.ts`]: ../../apps/neuve-web/apps/web/src/server/carried-decisions.test.ts
-[`delivery-stops.test.ts`]: ../../apps/neuve-web/apps/web/src/server/delivery-stops.test.ts
-[`section-verdicts.test.ts`]: ../../apps/neuve-web/apps/web/src/server/section-verdicts.test.ts
-[`feedback-grade.test.ts`]: ../../apps/neuve-web/apps/web/src/server/feedback-grade.test.ts
-[`stage-states.test.ts`]: ../../apps/neuve-web/packages/ui/test/states/stage-states.test.ts
-[`request-sendable.test.ts`]: ../../apps/neuve-web/packages/ui/test/review-desk/request-sendable.test.ts
-[`diff-model.test.ts`]: ../../apps/neuve-web/packages/ui/test/review-desk/diff-model.test.ts
-[`delivery-dial.test.ts`]: ../../apps/neuve-web/packages/ui/test/shared/delivery-dial.test.ts
-[`landing.test.ts`]: ../../apps/neuve-web/packages/ui/test/review-desk/landing.test.ts
-[`live-events.ts`]: ../../apps/neuve-web/apps/web/src/server/live-events.ts
-[`next-start.ts`]: ../../apps/neuve-web/apps/web/src/components/next-start.ts
-[`desk.server.ts`]: ../../apps/neuve-web/apps/web/src/server/desk.server.ts
-[`feedback/atoms.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/feedback/atoms.ts
-[`held-line.test.ts`]: ../../apps/neuve-web/packages/ui/test/states/held-line.test.ts
+[`review-desk.ts`]: ../../../apps/neuve-cli/src/review-desk.ts
+[`review-desk-claim.ts`]: ../../../apps/neuve-cli/src/review-desk-claim.ts
+[`review-desk-config.ts`]: ../../../apps/neuve-cli/src/review-desk-config.ts
+[`review-desk.test.ts`]: ../../../apps/neuve-cli/tests/review-desk.test.ts
+[`start.ts`]: ../../../apps/neuve-web/apps/web/src/start.ts
+[`index.tsx`]: ../../../apps/neuve-web/apps/web/src/routes/index.tsx
+[`projection.ts`]: ../../../apps/neuve-web/apps/web/src/server/projection.ts
+[`live-events.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/live-events.server.ts
+[`start-review.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/start-review.server.ts
+[`review-request.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/review-request.server.ts
+[`reviews.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/reviews.server.ts
+[`review-commands.ts`]: ../../../apps/neuve-web/apps/web/src/server/review-commands.ts
+[`feedback.ts`]: ../../../apps/neuve-web/apps/web/src/server/feedback.ts
+[`recorded-decision.ts`]: ../../../apps/neuve-web/apps/web/src/components/recorded-decision.ts
+[`decision-dock.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/decision-dock.tsx
+[`atoms.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/atoms.ts
+[`diff-model.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/diff-model.ts
+[`context-margin.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/context-margin.tsx
+[`unit-rail.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/unit-rail.tsx
+[`landing.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/landing.ts
+[`lane-bar.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/batch-overview/lane-bar.tsx
+[`batch-hero.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/batch-overview/batch-hero.tsx
+[`review-start.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/states/review-start.ts
+[`running-review.tsx`]: ../../../apps/neuve-web/packages/ui/src/neuve/states/running-review.tsx
+[`delivery.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/shared/delivery.ts
+[`comment-anchor.ts`]: ../../../packages/review-rules/src/comment-anchor.ts
+[`human-commands.ts`]: ../../../packages/records-core/src/human-commands.ts
+[`rules.ts`]: ../../../packages/records-core/src/rules.ts
+[`cycle-routes.test.ts`]: ../../../apps/neuve-web/apps/web/src/components/cycle-routes.test.ts
+[`next-start.test.ts`]: ../../../apps/neuve-web/apps/web/src/components/next-start.test.ts
+[`recorded-decision.test.ts`]: ../../../apps/neuve-web/apps/web/src/components/recorded-decision.test.ts
+[`csrf.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/csrf.test.ts
+[`live-events.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/live-events.test.ts
+[`start-review.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/start-review.test.ts
+[`review-request.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/review-request.test.ts
+[`home.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/home.test.ts
+[`overview-decisions.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/overview-decisions.test.ts
+[`desk-new-shape.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/desk-new-shape.test.ts
+[`reviews-standing.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/reviews-standing.test.ts
+[`desk-line-comments.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/desk-line-comments.test.ts
+[`checkpoints.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/checkpoints.test.ts
+[`carried-decisions.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/carried-decisions.test.ts
+[`delivery-stops.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/delivery-stops.test.ts
+[`section-verdicts.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/section-verdicts.test.ts
+[`feedback-grade.test.ts`]: ../../../apps/neuve-web/apps/web/src/server/feedback-grade.test.ts
+[`stage-states.test.ts`]: ../../../apps/neuve-web/packages/ui/test/states/stage-states.test.ts
+[`request-sendable.test.ts`]: ../../../apps/neuve-web/packages/ui/test/review-desk/request-sendable.test.ts
+[`diff-model.test.ts`]: ../../../apps/neuve-web/packages/ui/test/review-desk/diff-model.test.ts
+[`delivery-dial.test.ts`]: ../../../apps/neuve-web/packages/ui/test/shared/delivery-dial.test.ts
+[`landing.test.ts`]: ../../../apps/neuve-web/packages/ui/test/review-desk/landing.test.ts
+[`live-events.ts`]: ../../../apps/neuve-web/apps/web/src/server/live-events.ts
+[`next-start.ts`]: ../../../apps/neuve-web/apps/web/src/components/next-start.ts
+[`desk.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/desk.server.ts
+[`feedback/atoms.ts`]: ../../../apps/neuve-web/packages/ui/src/neuve/review-desk/feedback/atoms.ts
+[`held-line.test.ts`]: ../../../apps/neuve-web/packages/ui/test/states/held-line.test.ts

@@ -1,6 +1,8 @@
 # The `neuve` command
 
-The `neuve` command is how a person or an agent sets Neuve up, reads scope, records proof, requests a review and reads its receipt. The [shipped skill](../../apps/neuve-cli/skills/neuve/SKILL.md) tells agents how to use it and the [release record](../decisions/0010-release-and-distribution.md) says how it is installed. This part states what each command promises and what shows it working or broken. What a review does after it is requested is the [review pipeline](review-pipeline.md); what the worker and its jobs do is [Records](records.md).
+The `neuve` command is how a person or an agent sets Neuve up, reads scope, records proof, requests a review and reads its receipt. The [shipped skill](../../../apps/neuve-cli/skills/neuve/SKILL.md) tells agents how to use it and the [release record](../../decisions/0010-release-and-distribution.md) says how it is installed. This part states what each command promises and what shows it working or broken. What a review does after it is requested is the [review pipeline](review-pipeline.md); what the worker and its jobs do is [Records](records.md).
+
+**Parts it touches:** Command throughout. Graph in scope reads and in the preparation commands.
 
 Reach every behaviour here by running the command named in its row. Every command ends with an exit code, and a failure is one message on the error stream, or one JSON object there when `--json` was given.
 
@@ -136,68 +138,68 @@ Both tie a call to the agent session that made it, which needs the agent hooks f
 
 | Point | One source says | Another says |
 | --- | --- | --- |
-| When idleness ends a cycle | The skill's scope reference and the [ruling that a cycle belongs to a branch](../../process/decisions.md#review-cycles): seven days with no run | `lastRunActivity` in [`cycles.ts`]: seven days with no event of the cycle, and a query is such an event. An owner's confirmation in the same record has a read restarting the seven days of the cycle's unmasked ticket copy. The code applies that copy's seven-day constant, `SCOPE_COPY_IDLE_MS`, to closing the cycle |
+| When idleness ends a cycle | The skill's scope reference and the [ruling that a cycle belongs to a branch](../../../process/decisions.md#review-cycles): seven days with no run | `lastRunActivity` in [`cycles.ts`]: seven days with no event of the cycle, and a query is such an event. An owner's confirmation in the same record has a read restarting the seven days of the cycle's unmasked ticket copy. The code applies that copy's seven-day constant, `SCOPE_COPY_IDLE_MS`, to closing the cycle |
 | Whether a query always reports its cycle | The skill's scope reference reads as if every query joins or opens a cycle | `runQueryGraph` in [`graph-query.ts`] prints `cycle_id` only when the answer has scope or gaps |
 | When setup exits 0 | The skill's setup reference: when the Graph engine's check passes | `runSetup` in [`setup.ts`] also exits 1 when the route is refused or its capture repair fails |
 | What the top-level help lists | `HELP` in [`cli.ts`] | `WORKER_HELP` in [`worker-cli.ts`] also has `worker recover`; `REVIEW_HELP` in [`review-cli.ts`] also has `--hybrid-search`, which the skill uses, and names `--branch` on the review line, which the top-level help gives only among its general options |
-| The `neuve capacity` command | The [vocabulary's entry for capacity](../../vocabulary.md): `neuve capacity` shows the threads each job holds | No such command exists. `neuve jobs` lists pool grants and `neuve run --pool` takes one |
+| The `neuve capacity` command | The [vocabulary's entry for capacity](../../../vocabulary.md): `neuve capacity` shows the threads each job holds | No such command exists. `neuve jobs` lists pool grants and `neuve run --pool` takes one |
 
-[`cli.ts`]: ../../apps/neuve-cli/src/cli.ts
-[`query-cycle.ts`]: ../../apps/neuve-cli/src/query-cycle.ts
-[`graph-query.ts`]: ../../apps/neuve-cli/src/graph-query.ts
-[`review-cli.ts`]: ../../apps/neuve-cli/src/review-cli.ts
-[`review-worker.ts`]: ../../apps/neuve-cli/src/review-worker.ts
-[`review-desk.ts`]: ../../apps/neuve-cli/src/review-desk.ts
-[`review-desk-claim.ts`]: ../../apps/neuve-cli/src/review-desk-claim.ts
-[`setup.ts`]: ../../apps/neuve-cli/src/setup.ts
-[`setup-steps.ts`]: ../../apps/neuve-cli/src/setup-steps.ts
-[`setup-status.ts`]: ../../apps/neuve-cli/src/setup-status.ts
-[`setup-hooks.ts`]: ../../apps/neuve-cli/src/capture/setup-hooks.ts
-[`installation.ts`]: ../../apps/neuve-cli/src/installation.ts
-[`hook-main.ts`]: ../../apps/neuve-cli/src/hook-main.ts
-[`hook-cli.ts`]: ../../apps/neuve-cli/src/capture/hook-cli.ts
-[`skills-cli.ts`]: ../../apps/neuve-cli/src/skills-cli.ts
-[`doctor.ts`]: ../../apps/neuve-cli/src/doctor.ts
-[`upgrade-cli.ts`]: ../../apps/neuve-cli/src/upgrade-cli.ts
-[`version-skew.ts`]: ../../apps/neuve-cli/src/version-skew.ts
-[`auth-cli.ts`]: ../../apps/neuve-cli/src/auth-cli.ts
-[`settings-file.ts`]: ../../apps/neuve-cli/src/settings-file.ts
-[`proof-cli.ts`]: ../../apps/neuve-cli/src/proof-cli.ts
-[`vent-cli.ts`]: ../../apps/neuve-cli/src/vent-cli.ts
-[`worker-cli.ts`]: ../../apps/neuve-cli/src/worker-cli.ts
-[`run-cli.ts`]: ../../apps/neuve-cli/src/run-cli.ts
-[`relations-cli.ts`]: ../../apps/neuve-cli/src/relations-cli.ts
-[`hybrid-cli.ts`]: ../../apps/neuve-cli/src/hybrid-cli.ts
-[`agents-cli.ts`]: ../../apps/neuve-cli/src/capture/agents-cli.ts
-[`mcp.ts`]: ../../apps/neuve-cli/src/mcp.ts
-[`records-cli.ts`]: ../../apps/neuve-cli/src/records-cli.ts
-[`cycles.ts`]: ../../packages/records-core/src/cycles.ts
-[`request.ts`]: ../../packages/harness/src/request.ts
-[`proofs.ts`]: ../../packages/records-core/src/proofs.ts
-[`cli.test.ts`]: ../../apps/neuve-cli/tests/cli.test.ts
-[`cli-failure.test.ts`]: ../../apps/neuve-cli/tests/cli-failure.test.ts
-[`setup-next-steps.test.ts`]: ../../apps/neuve-cli/tests/setup-next-steps.test.ts
-[`setup-steps.test.ts`]: ../../apps/neuve-cli/tests/setup-steps.test.ts
-[`capture.test.ts`]: ../../apps/neuve-cli/tests/capture.test.ts
-[`skills-cli.test.ts`]: ../../apps/neuve-cli/tests/skills-cli.test.ts
-[`skill-drift.test.ts`]: ../../apps/neuve-cli/tests/skill-drift.test.ts
-[`doctor.test.ts`]: ../../apps/neuve-cli/tests/doctor.test.ts
-[`upgrade-cli.test.ts`]: ../../apps/neuve-cli/tests/upgrade-cli.test.ts
-[`version-skew.test.ts`]: ../../apps/neuve-cli/tests/version-skew.test.ts
-[`auth-cli.test.ts`]: ../../apps/neuve-cli/tests/auth-cli.test.ts
-[`auth-cli-accounts.test.ts`]: ../../apps/neuve-cli/tests/auth-cli-accounts.test.ts
-[`settings-file.test.ts`]: ../../apps/neuve-cli/tests/settings-file.test.ts
-[`review-account-route.test.ts`]: ../../apps/neuve-cli/tests/review-account-route.test.ts
-[`held-review-wording.test.ts`]: ../../apps/neuve-cli/tests/held-review-wording.test.ts
-[`review-worker.test.ts`]: ../../apps/neuve-cli/tests/review-worker.test.ts
-[`review-show-new-shape.test.ts`]: ../../apps/neuve-cli/tests/review-show-new-shape.test.ts
-[`review-desk.test.ts`]: ../../apps/neuve-cli/tests/review-desk.test.ts
-[`export-dump-cli.test.ts`]: ../../apps/neuve-cli/tests/export-dump-cli.test.ts
-[`startup-lifecycle.test.ts`]: ../../apps/neuve-cli/tests/startup-lifecycle.test.ts
-[`jobs-cli.test.ts`]: ../../apps/neuve-cli/tests/jobs-cli.test.ts
-[`run-cli.test.ts`]: ../../apps/neuve-cli/tests/run-cli.test.ts
-[`relations-prepare.test.ts`]: ../../apps/neuve-cli/tests/relations-prepare.test.ts
-[`workspace-native-review.test.ts`]: ../../apps/neuve-cli/tests/workspace-native-review.test.ts
-[`request-read-cycle.test.ts`]: ../../packages/harness/tests/request-read-cycle.test.ts
-[`proofs.test.ts`]: ../../packages/records-core/tests/proofs.test.ts
-[`vents.test.ts`]: ../../packages/records-core/tests/vents.test.ts
+[`cli.ts`]: ../../../apps/neuve-cli/src/cli.ts
+[`query-cycle.ts`]: ../../../apps/neuve-cli/src/query-cycle.ts
+[`graph-query.ts`]: ../../../apps/neuve-cli/src/graph-query.ts
+[`review-cli.ts`]: ../../../apps/neuve-cli/src/review-cli.ts
+[`review-worker.ts`]: ../../../apps/neuve-cli/src/review-worker.ts
+[`review-desk.ts`]: ../../../apps/neuve-cli/src/review-desk.ts
+[`review-desk-claim.ts`]: ../../../apps/neuve-cli/src/review-desk-claim.ts
+[`setup.ts`]: ../../../apps/neuve-cli/src/setup.ts
+[`setup-steps.ts`]: ../../../apps/neuve-cli/src/setup-steps.ts
+[`setup-status.ts`]: ../../../apps/neuve-cli/src/setup-status.ts
+[`setup-hooks.ts`]: ../../../apps/neuve-cli/src/capture/setup-hooks.ts
+[`installation.ts`]: ../../../apps/neuve-cli/src/installation.ts
+[`hook-main.ts`]: ../../../apps/neuve-cli/src/hook-main.ts
+[`hook-cli.ts`]: ../../../apps/neuve-cli/src/capture/hook-cli.ts
+[`skills-cli.ts`]: ../../../apps/neuve-cli/src/skills-cli.ts
+[`doctor.ts`]: ../../../apps/neuve-cli/src/doctor.ts
+[`upgrade-cli.ts`]: ../../../apps/neuve-cli/src/upgrade-cli.ts
+[`version-skew.ts`]: ../../../apps/neuve-cli/src/version-skew.ts
+[`auth-cli.ts`]: ../../../apps/neuve-cli/src/auth-cli.ts
+[`settings-file.ts`]: ../../../apps/neuve-cli/src/settings-file.ts
+[`proof-cli.ts`]: ../../../apps/neuve-cli/src/proof-cli.ts
+[`vent-cli.ts`]: ../../../apps/neuve-cli/src/vent-cli.ts
+[`worker-cli.ts`]: ../../../apps/neuve-cli/src/worker-cli.ts
+[`run-cli.ts`]: ../../../apps/neuve-cli/src/run-cli.ts
+[`relations-cli.ts`]: ../../../apps/neuve-cli/src/relations-cli.ts
+[`hybrid-cli.ts`]: ../../../apps/neuve-cli/src/hybrid-cli.ts
+[`agents-cli.ts`]: ../../../apps/neuve-cli/src/capture/agents-cli.ts
+[`mcp.ts`]: ../../../apps/neuve-cli/src/mcp.ts
+[`records-cli.ts`]: ../../../apps/neuve-cli/src/records-cli.ts
+[`cycles.ts`]: ../../../packages/records-core/src/cycles.ts
+[`request.ts`]: ../../../packages/harness/src/request.ts
+[`proofs.ts`]: ../../../packages/records-core/src/proofs.ts
+[`cli.test.ts`]: ../../../apps/neuve-cli/tests/cli.test.ts
+[`cli-failure.test.ts`]: ../../../apps/neuve-cli/tests/cli-failure.test.ts
+[`setup-next-steps.test.ts`]: ../../../apps/neuve-cli/tests/setup-next-steps.test.ts
+[`setup-steps.test.ts`]: ../../../apps/neuve-cli/tests/setup-steps.test.ts
+[`capture.test.ts`]: ../../../apps/neuve-cli/tests/capture.test.ts
+[`skills-cli.test.ts`]: ../../../apps/neuve-cli/tests/skills-cli.test.ts
+[`skill-drift.test.ts`]: ../../../apps/neuve-cli/tests/skill-drift.test.ts
+[`doctor.test.ts`]: ../../../apps/neuve-cli/tests/doctor.test.ts
+[`upgrade-cli.test.ts`]: ../../../apps/neuve-cli/tests/upgrade-cli.test.ts
+[`version-skew.test.ts`]: ../../../apps/neuve-cli/tests/version-skew.test.ts
+[`auth-cli.test.ts`]: ../../../apps/neuve-cli/tests/auth-cli.test.ts
+[`auth-cli-accounts.test.ts`]: ../../../apps/neuve-cli/tests/auth-cli-accounts.test.ts
+[`settings-file.test.ts`]: ../../../apps/neuve-cli/tests/settings-file.test.ts
+[`review-account-route.test.ts`]: ../../../apps/neuve-cli/tests/review-account-route.test.ts
+[`held-review-wording.test.ts`]: ../../../apps/neuve-cli/tests/held-review-wording.test.ts
+[`review-worker.test.ts`]: ../../../apps/neuve-cli/tests/review-worker.test.ts
+[`review-show-new-shape.test.ts`]: ../../../apps/neuve-cli/tests/review-show-new-shape.test.ts
+[`review-desk.test.ts`]: ../../../apps/neuve-cli/tests/review-desk.test.ts
+[`export-dump-cli.test.ts`]: ../../../apps/neuve-cli/tests/export-dump-cli.test.ts
+[`startup-lifecycle.test.ts`]: ../../../apps/neuve-cli/tests/startup-lifecycle.test.ts
+[`jobs-cli.test.ts`]: ../../../apps/neuve-cli/tests/jobs-cli.test.ts
+[`run-cli.test.ts`]: ../../../apps/neuve-cli/tests/run-cli.test.ts
+[`relations-prepare.test.ts`]: ../../../apps/neuve-cli/tests/relations-prepare.test.ts
+[`workspace-native-review.test.ts`]: ../../../apps/neuve-cli/tests/workspace-native-review.test.ts
+[`request-read-cycle.test.ts`]: ../../../packages/harness/tests/request-read-cycle.test.ts
+[`proofs.test.ts`]: ../../../packages/records-core/tests/proofs.test.ts
+[`vents.test.ts`]: ../../../packages/records-core/tests/vents.test.ts

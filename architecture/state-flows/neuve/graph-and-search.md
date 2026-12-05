@@ -1,6 +1,8 @@
 # Graph and search
 
-Neuve Graph answers questions about code at a commit: which code matches a question, and how symbols relate. Neuve reaches it through one validated boundary, and prepares its data when a commit is recorded. During a review it searches nothing, and reads relations in the background only where they are not already stored. The [Graph search service record](../decisions/0013-graph-search-service.md) says how the engine is run and shared, and the [hybrid retrieval record](../decisions/0006-hybrid-retrieval-and-context-references.md) says what a review may look up. This part states what the TypeScript side promises. Graph's own code is a separate repository and is not mapped here.
+Neuve Graph answers questions about code at a commit: which code matches a question, and how symbols relate. Neuve reaches it through one validated boundary, and prepares its data when a commit is recorded. During a review it searches nothing, and reads relations in the background only where they are not already stored. The [Graph search service record](../../decisions/0013-graph-search-service.md) says how the engine is run and shared, and the [hybrid retrieval record](../../decisions/0006-hybrid-retrieval-and-context-references.md) says what a review may look up. This part states what the TypeScript side promises. Graph's own code is a separate repository and is not mapped here.
+
+**Parts it touches:** Graph throughout. Command, which starts commit-time preparation from its worker and runs the preparation commands.
 
 Reach the behaviours here with `neuve query`, `neuve relations prepare`, `neuve hybrid prepare`, a commit in a repository whose capture is on, and `neuve review --hybrid-search`. The worker's log and `neuve jobs` show the commit-time work.
 
@@ -42,7 +44,7 @@ flowchart TD
 | Two searches run at once while the shared service answers, and one when it does not. A search someone waits on goes first | The same span's service fields | [`graph-slots.test.ts`]: "the slots follow the service: two calls at once while it answers, one when it is off, waited-on first" | `observeService` and `wakeNext` in [`graph-search.ts`] |
 | Each engine run in the harness has a time limit once it starts | "Graph did not answer within … s of running" | **None today** | `runBound` in [`graph-search.ts`] |
 
-**Trap.** "work may have been duplicated" is not about the Graph service. It is printed when the machine's engine cannot hold a shared-work claim: it could not be reached within two seconds, it is an older build, or it changed while the claim was held. The work still runs, possibly twice. See [the engine in Ace](ace.md#the-engine).
+**Trap.** "work may have been duplicated" is not about the Graph service. It is printed when the machine's engine cannot hold a shared-work claim: it could not be reached within two seconds, it is an older build, or it changed while the claim was held. The work still runs, possibly twice. See [the engine in Ace](../ace/ace.md#the-engine).
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
@@ -99,50 +101,50 @@ flowchart TD
 | --- | --- | --- |
 | Which Graph cache a query uses | The Graph search service record: one cache per repository store, which `neuve query` shares with the worker | `graphCacheDirectory` in [`graph-query.ts`] points queries at a machine-wide folder. The harness's searches and base declarations use the store's; its relations reads use the machine-wide default |
 | Whether any wait on Graph is unbounded | The same record's rule: a bounded wait, then a stated fallback. A later ruling excepts commit-time hybrid preparation | `neuve relations prepare` without a timeout has no overall bound, though each engine read is capped, and `neuve query` waits without a bound |
-| How harness searches are shared | The [shared-work record](../decisions/0016-shared-work.md) lists the search queue as moved onto the shared helper | Searches in [`graph-search.ts`] share through a map of their own. Only the clone uses the helper |
+| How harness searches are shared | The [shared-work record](../../decisions/0016-shared-work.md) lists the search queue as moved onto the shared helper | Searches in [`graph-search.ts`] share through a map of their own. Only the clone uses the helper |
 | Which structural lookups exist | The hybrid retrieval record names seven, among them a symbol at a position, the tree, and the same batch | [`lookups.ts`] has read, read many, uses, definitions and outline |
 | Parallel reads | The Graph search service record lists parallel reads as next | The harness already admits two searches at once while the service answers: `GRAPH_POLITE` in [`graph-search.ts`] |
 
 **Not built**, as the Graph search service record says: snapshots kept only for declared bases. The record's aim of searches kept by the service whatever process asked is partly met: the service already carries a search on past its callers' deadline and keeps the answer for the next identical ask.
 
-[`graph-client`]: ../../packages/graph-client/src/index.ts
-[`graph-query.ts`]: ../../apps/neuve-cli/src/graph-query.ts
-[`boundary.ts`]: ../../apps/neuve-cli/src/boundary.ts
-[`relations-cli.ts`]: ../../apps/neuve-cli/src/relations-cli.ts
-[`hybrid-cli.ts`]: ../../apps/neuve-cli/src/hybrid-cli.ts
-[`graph-search.ts`]: ../../packages/harness/src/graph-search.ts
-[`commit-prepare.ts`]: ../../packages/harness/src/commit-prepare.ts
-[`commit-hybrid.ts`]: ../../packages/harness/src/commit-hybrid.ts
-[`hybrid.ts`]: ../../packages/harness/src/hybrid.ts
-[`settings.ts`]: ../../packages/harness/src/settings.ts
-[`relations-index.ts`]: ../../packages/harness/src/relations-index.ts
-[`graph-declare.ts`]: ../../packages/harness/src/graph-declare.ts
-[`found.ts`]: ../../packages/harness/src/readings/found.ts
-[`lookups.ts`]: ../../packages/harness/src/lookups.ts
-[`data-block.ts`]: ../../packages/harness/src/data-block.ts
-[`reading-task.ts`]: ../../packages/harness/src/pi/stages/reading-task.ts
-[`shared-work.ts`]: ../../packages/records-core/src/shared-work.ts
-[`shared-work-socket.ts`]: ../../packages/records-core/src/shared-work-socket.ts
-[`graph-client-inspection.test.ts`]: ../../packages/graph-client/tests/graph-client-inspection.test.ts
-[`graph-client-cache-boundary.test.ts`]: ../../packages/graph-client/tests/graph-client-cache-boundary.test.ts
-[`graph-client-process-group.test.ts`]: ../../packages/graph-client/tests/graph-client-process-group.test.ts
-[`snapshot.test.ts`]: ../../packages/graph-client/tests/snapshot.test.ts
-[`graph-queue.test.ts`]: ../../packages/harness/tests/graph-queue.test.ts
-[`graph-slots.test.ts`]: ../../packages/harness/tests/graph-slots.test.ts
-[`graph-outline-sharing.test.ts`]: ../../packages/harness/tests/graph-outline-sharing.test.ts
-[`commit-relations.test.ts`]: ../../packages/harness/tests/commit-relations.test.ts
-[`hybrid-settings.test.ts`]: ../../packages/harness/tests/hybrid-settings.test.ts
-[`hybrid-processes.test.ts`]: ../../packages/harness/tests/hybrid-processes.test.ts
-[`hybrid-leads.test.ts`]: ../../packages/harness/tests/hybrid-leads.test.ts
-[`hybrid-search.test.ts`]: ../../packages/harness/tests/hybrid-search.test.ts
-[`evict-relations.test.ts`]: ../../packages/harness/tests/evict-relations.test.ts
-[`graph-declare.test.ts`]: ../../packages/harness/tests/graph-declare.test.ts
-[`relations-round.test.ts`]: ../../packages/harness/tests/relations-round.test.ts
-[`relations-memo.test.ts`]: ../../packages/harness/tests/relations-memo.test.ts
-[`result-cap.test.ts`]: ../../packages/harness/tests/result-cap.test.ts
-[`id-tagged-blocks.test.ts`]: ../../packages/harness/tests/id-tagged-blocks.test.ts
-[`uses-route.test.ts`]: ../../packages/harness/tests/uses-route.test.ts
-[`cli.test.ts`]: ../../apps/neuve-cli/tests/cli.test.ts
-[`review-hybrid-search.test.ts`]: ../../apps/neuve-cli/tests/review-hybrid-search.test.ts
-[`relations-prepare.test.ts`]: ../../apps/neuve-cli/tests/relations-prepare.test.ts
-[`request.ts`]: ../../packages/harness/src/request.ts
+[`graph-client`]: ../../../packages/graph-client/src/index.ts
+[`graph-query.ts`]: ../../../apps/neuve-cli/src/graph-query.ts
+[`boundary.ts`]: ../../../apps/neuve-cli/src/boundary.ts
+[`relations-cli.ts`]: ../../../apps/neuve-cli/src/relations-cli.ts
+[`hybrid-cli.ts`]: ../../../apps/neuve-cli/src/hybrid-cli.ts
+[`graph-search.ts`]: ../../../packages/harness/src/graph-search.ts
+[`commit-prepare.ts`]: ../../../packages/harness/src/commit-prepare.ts
+[`commit-hybrid.ts`]: ../../../packages/harness/src/commit-hybrid.ts
+[`hybrid.ts`]: ../../../packages/harness/src/hybrid.ts
+[`settings.ts`]: ../../../packages/harness/src/settings.ts
+[`relations-index.ts`]: ../../../packages/harness/src/relations-index.ts
+[`graph-declare.ts`]: ../../../packages/harness/src/graph-declare.ts
+[`found.ts`]: ../../../packages/harness/src/readings/found.ts
+[`lookups.ts`]: ../../../packages/harness/src/lookups.ts
+[`data-block.ts`]: ../../../packages/harness/src/data-block.ts
+[`reading-task.ts`]: ../../../packages/harness/src/pi/stages/reading-task.ts
+[`shared-work.ts`]: ../../../packages/records-core/src/shared-work.ts
+[`shared-work-socket.ts`]: ../../../packages/records-core/src/shared-work-socket.ts
+[`graph-client-inspection.test.ts`]: ../../../packages/graph-client/tests/graph-client-inspection.test.ts
+[`graph-client-cache-boundary.test.ts`]: ../../../packages/graph-client/tests/graph-client-cache-boundary.test.ts
+[`graph-client-process-group.test.ts`]: ../../../packages/graph-client/tests/graph-client-process-group.test.ts
+[`snapshot.test.ts`]: ../../../packages/graph-client/tests/snapshot.test.ts
+[`graph-queue.test.ts`]: ../../../packages/harness/tests/graph-queue.test.ts
+[`graph-slots.test.ts`]: ../../../packages/harness/tests/graph-slots.test.ts
+[`graph-outline-sharing.test.ts`]: ../../../packages/harness/tests/graph-outline-sharing.test.ts
+[`commit-relations.test.ts`]: ../../../packages/harness/tests/commit-relations.test.ts
+[`hybrid-settings.test.ts`]: ../../../packages/harness/tests/hybrid-settings.test.ts
+[`hybrid-processes.test.ts`]: ../../../packages/harness/tests/hybrid-processes.test.ts
+[`hybrid-leads.test.ts`]: ../../../packages/harness/tests/hybrid-leads.test.ts
+[`hybrid-search.test.ts`]: ../../../packages/harness/tests/hybrid-search.test.ts
+[`evict-relations.test.ts`]: ../../../packages/harness/tests/evict-relations.test.ts
+[`graph-declare.test.ts`]: ../../../packages/harness/tests/graph-declare.test.ts
+[`relations-round.test.ts`]: ../../../packages/harness/tests/relations-round.test.ts
+[`relations-memo.test.ts`]: ../../../packages/harness/tests/relations-memo.test.ts
+[`result-cap.test.ts`]: ../../../packages/harness/tests/result-cap.test.ts
+[`id-tagged-blocks.test.ts`]: ../../../packages/harness/tests/id-tagged-blocks.test.ts
+[`uses-route.test.ts`]: ../../../packages/harness/tests/uses-route.test.ts
+[`cli.test.ts`]: ../../../apps/neuve-cli/tests/cli.test.ts
+[`review-hybrid-search.test.ts`]: ../../../apps/neuve-cli/tests/review-hybrid-search.test.ts
+[`relations-prepare.test.ts`]: ../../../apps/neuve-cli/tests/relations-prepare.test.ts
+[`request.ts`]: ../../../packages/harness/src/request.ts

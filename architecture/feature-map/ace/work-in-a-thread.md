@@ -8,7 +8,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
 - **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
 - **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
-- **Review cards.** A review requested from the chat's shell shows in the chat with links to the batch and the desk.
+- **Review cards.** A review requested from the chat's shell shows in the chat with links to the batch and the desk. The review itself is Neuve's: [Start a review and get review units to decide](../neuve/start-a-review.md).
 
 ## How a person reaches it
 
@@ -34,10 +34,10 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.
-- The app's words for the waiting mark differ from the vocabulary's "Waiting on you", which is [open for the owner](../state-flows/ace.md#open-for-the-owner).
+- The app's words for the waiting mark differ from the vocabulary's "Waiting on you", which is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
 
 ## Flows behind it
 
-- [Chats, questions and permission requests](../state-flows/ace.md#chats-questions-and-permission-requests).
-- [Work lanes](../state-flows/ace.md#work-lanes).
-- [Accounts and runtimes](../state-flows/ace.md#accounts-and-runtimes).
+- [Chats, questions and permission requests](../../state-flows/ace/ace.md#chats-questions-and-permission-requests).
+- [Work lanes](../../state-flows/ace/ace.md#work-lanes).
+- [Accounts and runtimes](../../state-flows/ace/ace.md#accounts-and-runtimes).

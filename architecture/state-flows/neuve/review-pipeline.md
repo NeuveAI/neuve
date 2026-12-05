@@ -1,6 +1,8 @@
 # Review pipeline
 
-A review reads a commit range and publishes batches of review units, each with a lane and, where an agent may decide, a disposition. The [pipeline record](../decisions/0005-harness-pipeline.md) gives the design and the [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md) says what a batch, a unit and a lane are. This part states what each stage hands to the next, which behaviours a measurement can name, and what shows each one working or broken.
+A review reads a commit range and publishes batches of review units, each with a lane and, where an agent may decide, a disposition. The [pipeline record](../../decisions/0005-harness-pipeline.md) gives the design and the [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says what a batch, a unit and a lane are. This part states what each stage hands to the next, which behaviours a measurement can name, and what shows each one working or broken.
+
+**Parts it touches:** Graph, in Precompute and wherever a stage reads prepared data. The stages' own code is the harness, which is none of the three parts; a review is started from the command or the web app, and those flows are [the `neuve` command](neuve-command.md) and the [review desk](review-desk.md).
 
 Reach every behaviour here the same way: `neuve review <base>..<head>`, then `neuve review show <base>..<head>` for the receipt. A run's log is one file per run in the `run-logs` folder of the repository's Neuve store. The "run log" entries below name the `type` of a line in that file.
 
@@ -108,7 +110,7 @@ stateDiagram-v2
   s4 --> s6: the cut-off, nothing left unread or every batch published
 ```
 
-The checker walks every order of those steps and holds each one to these rules from the [pipeline record](../decisions/0005-harness-pipeline.md):
+The checker walks every order of those steps and holds each one to these rules from the [pipeline record](../../decisions/0005-harness-pipeline.md):
 
 | Rule | Holds |
 | --- | --- |
@@ -226,13 +228,13 @@ These are points where the code and a record say different things. The map state
 
 | Point | The record says | The code does |
 | --- | --- | --- |
-| A provider quota refusal | The [pipeline record](../decisions/0005-harness-pipeline.md) says it leaves its batches pending with a disclosed gap | Publish has that path and a test for it. Nothing marks a reading as refused. A quota refusal holds the reading step, and the held step ends the run attempt as failed (`holdsFor` in [`agent-step.ts`]; the `held-failure` stop in [`handler.ts`]). What is published after that was not traced |
+| A provider quota refusal | The [pipeline record](../../decisions/0005-harness-pipeline.md) says it leaves its batches pending with a disclosed gap | Publish has that path and a test for it. Nothing marks a reading as refused. A quota refusal holds the reading step, and the held step ends the run attempt as failed (`holdsFor` in [`agent-step.ts`]; the `held-failure` stop in [`handler.ts`]). What is published after that was not traced |
 | The note on work no agent judged | Both records give the note "No agent decision in this run" | The current path writes one note per cause, such as "No reading of this section completed, so a person decides it." The recorded wording is only in the older digest code in [`link.ts`] |
-| How many calls the briefing makes | The owner's [ruling on the briefing step](../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
+| How many calls the briefing makes | The owner's [ruling on the briefing step](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026): one call per Map group | Two tasks per reading group: its briefing, and a digest task that writes the digests of batches the group shares with other groups and owns. That task makes one child task per such batch and ends at once when the group owns none. A briefing makes a call for each part of its group (`briefingTaskInputs` in [`collect.ts`]; [`briefing-task.ts`]) |
 | Risk floors | Both records say Decide applies risk floors | The one floor, for removals, is switched off in every review (`decideSections` in [`settled.ts`]) |
 | Frame and Map deadlines | The pipeline record says 90 and 120 seconds from their starts | The deadline is checked only when a turn ends and never interrupts a call. Past it the step asks for a final answer, sent back once if refused, bounded only by the cut-off. Frame and Map have one turn each, so the deadline changes only whether the stage reads as ended by `timeout` or by its turn limit |
 
-**A record that is out of date, not an open point.** The [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md) says code writes the batch digest and that an agent's request for changes can stay on an agentic or human-suggested unit. The owner's later [rulings on lanes and dispositions](../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) settle both: the briefing step writes the digest with code's text as the fallback ([`briefing.ts`]), and a confirmed defect makes its section human-required. The code follows the rulings, and the record wants amending.
+**A record that is out of date, not an open point.** The [batch and unit record](../../decisions/0007-batches-units-lanes-and-cycles.md) says code writes the batch digest and that an agent's request for changes can stay on an agentic or human-suggested unit. The owner's later [rulings on lanes and dispositions](../../../process/decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026) settle both: the briefing step writes the digest with code's text as the fallback ([`briefing.ts`]), and a confirmed defect makes its section human-required. The code follows the rulings, and the record wants amending.
 
 ## Judging a measurement
 
@@ -258,7 +260,7 @@ Each item also gets its kind from the left column as a class, and a tag when it 
 
 ### What a change must hold to
 
-These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../process/decisions.md#reviews-and-isolates-4-december-2026).
+These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../../process/decisions.md#reviews-and-isolates-4-december-2026).
 
 1. False items stay inside main's spread.
 2. Lane review's own false defects stay at main's rate.
@@ -300,70 +302,70 @@ A set on a changed build that lands inside every column's spread shows no regres
 | Units change lane with the same code | Assess levels, the lane rule, a gap, or a public name the section adds | [Verify and Decide](#verify-and-decide) |
 | More reviews end timed out, or batches go missing | The clock or the publisher | [The run's clock](#the-runs-clock), [Publish](#publish) |
 
-[`frame.ts`]: ../../packages/harness/src/frame.ts
-[`scope-text.ts`]: ../../packages/harness/src/scope-text.ts
-[`review-map.ts`]: ../../packages/harness/src/review-map.ts
-[`pipeline.ts`]: ../../packages/harness/src/pipeline.ts
-[`link.ts`]: ../../packages/harness/src/link.ts
-[`budget.ts`]: ../../packages/harness/src/budget.ts
-[`run-schedule.ts`]: ../../packages/harness/src/run-schedule.ts
-[`reading-groups.ts`]: ../../packages/harness/src/reading-groups.ts
-[`lane-rule.ts`]: ../../packages/harness/src/lane-rule.ts
-[`disposition.ts`]: ../../packages/harness/src/disposition.ts
-[`proof-state.ts`]: ../../packages/harness/src/proof-state.ts
-[`verify.ts`]: ../../packages/harness/src/verify.ts
-[`receipt.ts`]: ../../packages/harness/src/receipt.ts
-[`run-log.ts`]: ../../packages/harness/src/run-log.ts
-[`call-telemetry.ts`]: ../../packages/harness/src/call-telemetry.ts
-[`publish-sections.ts`]: ../../packages/harness/src/publish-sections.ts
-[`publish-sections-input.ts`]: ../../packages/harness/src/publish-sections-input.ts
-[`prompts.ts`]: ../../packages/harness/src/readings/prompts.ts
-[`steps.ts`]: ../../packages/harness/src/readings/steps.ts
-[`plan.ts`]: ../../packages/harness/src/readings/plan.ts
-[`collect.ts`]: ../../packages/harness/src/readings/collect.ts
-[`reading.ts`]: ../../packages/harness/src/readings/reading.ts
-[`evidence.ts`]: ../../packages/harness/src/readings/evidence.ts
-[`found.ts`]: ../../packages/harness/src/readings/found.ts
-[`answers.ts`]: ../../packages/harness/src/readings/answers.ts
-[`claims.ts`]: ../../packages/harness/src/readings/claims.ts
-[`decide.ts`]: ../../packages/harness/src/readings/decide.ts
-[`settled.ts`]: ../../packages/harness/src/readings/settled.ts
-[`units.ts`]: ../../packages/harness/src/readings/units.ts
-[`briefing.ts`]: ../../packages/harness/src/readings/briefing.ts
-[`review-task.ts`]: ../../packages/harness/src/pi/review-task.ts
-[`reading-task.ts`]: ../../packages/harness/src/pi/stages/reading-task.ts
-[`readings-plan-task.ts`]: ../../packages/harness/src/pi/stages/readings-plan-task.ts
-[`batch-waiter-task.ts`]: ../../packages/harness/src/pi/stages/batch-waiter-task.ts
-[`frame.test.ts`]: ../../packages/harness/tests/frame.test.ts
-[`review-map.test.ts`]: ../../packages/harness/tests/review-map.test.ts
-[`linguist-exclusion.test.ts`]: ../../packages/harness/tests/linguist-exclusion.test.ts
-[`scope-integration.test.ts`]: ../../packages/harness/tests/scope-integration.test.ts
-[`reading-groups.test.ts`]: ../../packages/harness/tests/reading-groups.test.ts
-[`readings-plan.test.ts`]: ../../packages/harness/tests/readings-plan.test.ts
-[`pi-readings-priority.test.ts`]: ../../packages/harness/tests/pi-readings-priority.test.ts
-[`pi-review-readings-hook.test.ts`]: ../../packages/harness/tests/pi-review-readings-hook.test.ts
-[`readings-reading.test.ts`]: ../../packages/harness/tests/readings-reading.test.ts
-[`readings-steps.test.ts`]: ../../packages/harness/tests/readings-steps.test.ts
-[`readings-scope-and-tests.test.ts`]: ../../packages/harness/tests/readings-scope-and-tests.test.ts
-[`readings-evidence.test.ts`]: ../../packages/harness/tests/readings-evidence.test.ts
-[`hybrid-search.test.ts`]: ../../packages/harness/tests/hybrid-search.test.ts
-[`read-many.test.ts`]: ../../packages/harness/tests/read-many.test.ts
-[`readings-answers.test.ts`]: ../../packages/harness/tests/readings-answers.test.ts
-[`pi-readings-task.test.ts`]: ../../packages/harness/tests/pi-readings-task.test.ts
-[`pi-review-shape.test.ts`]: ../../packages/harness/tests/pi-review-shape.test.ts
-[`readings-decide.test.ts`]: ../../packages/harness/tests/readings-decide.test.ts
-[`readings-settled.test.ts`]: ../../packages/harness/tests/readings-settled.test.ts
-[`readings-units.test.ts`]: ../../packages/harness/tests/readings-units.test.ts
-[`lane-rule.test.ts`]: ../../packages/harness/tests/lane-rule.test.ts
-[`publish-sections-read.test.ts`]: ../../packages/harness/tests/publish-sections-read.test.ts
-[`publish-sections-chain.test.ts`]: ../../packages/harness/tests/publish-sections-chain.test.ts
-[`publish-sections-refusals.test.ts`]: ../../packages/harness/tests/publish-sections-refusals.test.ts
-[`pi-review-publish-phase.test.ts`]: ../../packages/harness/tests/pi-review-publish-phase.test.ts
-[`receipt-pi-parity.test.ts`]: ../../packages/harness/tests/receipt-pi-parity.test.ts
-[`review-deadline.test.ts`]: ../../packages/harness/tests/review-deadline.test.ts
-[`run-clock.test.ts`]: ../../packages/harness/tests/run-clock.test.ts
-[`cutoff-stop.test.ts`]: ../../packages/harness/tests/cutoff-stop.test.ts
-[`agent-step.ts`]: ../../packages/harness/src/pi/stages/agent-step.ts
-[`handler.ts`]: ../../packages/harness/src/handler.ts
-[`readings-probe.test.ts`]: ../../packages/harness/tests/readings-probe.test.ts
-[`briefing-task.ts`]: ../../packages/harness/src/pi/stages/briefing-task.ts
+[`frame.ts`]: ../../../packages/harness/src/frame.ts
+[`scope-text.ts`]: ../../../packages/harness/src/scope-text.ts
+[`review-map.ts`]: ../../../packages/harness/src/review-map.ts
+[`pipeline.ts`]: ../../../packages/harness/src/pipeline.ts
+[`link.ts`]: ../../../packages/harness/src/link.ts
+[`budget.ts`]: ../../../packages/harness/src/budget.ts
+[`run-schedule.ts`]: ../../../packages/harness/src/run-schedule.ts
+[`reading-groups.ts`]: ../../../packages/harness/src/reading-groups.ts
+[`lane-rule.ts`]: ../../../packages/harness/src/lane-rule.ts
+[`disposition.ts`]: ../../../packages/harness/src/disposition.ts
+[`proof-state.ts`]: ../../../packages/harness/src/proof-state.ts
+[`verify.ts`]: ../../../packages/harness/src/verify.ts
+[`receipt.ts`]: ../../../packages/harness/src/receipt.ts
+[`run-log.ts`]: ../../../packages/harness/src/run-log.ts
+[`call-telemetry.ts`]: ../../../packages/harness/src/call-telemetry.ts
+[`publish-sections.ts`]: ../../../packages/harness/src/publish-sections.ts
+[`publish-sections-input.ts`]: ../../../packages/harness/src/publish-sections-input.ts
+[`prompts.ts`]: ../../../packages/harness/src/readings/prompts.ts
+[`steps.ts`]: ../../../packages/harness/src/readings/steps.ts
+[`plan.ts`]: ../../../packages/harness/src/readings/plan.ts
+[`collect.ts`]: ../../../packages/harness/src/readings/collect.ts
+[`reading.ts`]: ../../../packages/harness/src/readings/reading.ts
+[`evidence.ts`]: ../../../packages/harness/src/readings/evidence.ts
+[`found.ts`]: ../../../packages/harness/src/readings/found.ts
+[`answers.ts`]: ../../../packages/harness/src/readings/answers.ts
+[`claims.ts`]: ../../../packages/harness/src/readings/claims.ts
+[`decide.ts`]: ../../../packages/harness/src/readings/decide.ts
+[`settled.ts`]: ../../../packages/harness/src/readings/settled.ts
+[`units.ts`]: ../../../packages/harness/src/readings/units.ts
+[`briefing.ts`]: ../../../packages/harness/src/readings/briefing.ts
+[`review-task.ts`]: ../../../packages/harness/src/pi/review-task.ts
+[`reading-task.ts`]: ../../../packages/harness/src/pi/stages/reading-task.ts
+[`readings-plan-task.ts`]: ../../../packages/harness/src/pi/stages/readings-plan-task.ts
+[`batch-waiter-task.ts`]: ../../../packages/harness/src/pi/stages/batch-waiter-task.ts
+[`frame.test.ts`]: ../../../packages/harness/tests/frame.test.ts
+[`review-map.test.ts`]: ../../../packages/harness/tests/review-map.test.ts
+[`linguist-exclusion.test.ts`]: ../../../packages/harness/tests/linguist-exclusion.test.ts
+[`scope-integration.test.ts`]: ../../../packages/harness/tests/scope-integration.test.ts
+[`reading-groups.test.ts`]: ../../../packages/harness/tests/reading-groups.test.ts
+[`readings-plan.test.ts`]: ../../../packages/harness/tests/readings-plan.test.ts
+[`pi-readings-priority.test.ts`]: ../../../packages/harness/tests/pi-readings-priority.test.ts
+[`pi-review-readings-hook.test.ts`]: ../../../packages/harness/tests/pi-review-readings-hook.test.ts
+[`readings-reading.test.ts`]: ../../../packages/harness/tests/readings-reading.test.ts
+[`readings-steps.test.ts`]: ../../../packages/harness/tests/readings-steps.test.ts
+[`readings-scope-and-tests.test.ts`]: ../../../packages/harness/tests/readings-scope-and-tests.test.ts
+[`readings-evidence.test.ts`]: ../../../packages/harness/tests/readings-evidence.test.ts
+[`hybrid-search.test.ts`]: ../../../packages/harness/tests/hybrid-search.test.ts
+[`read-many.test.ts`]: ../../../packages/harness/tests/read-many.test.ts
+[`readings-answers.test.ts`]: ../../../packages/harness/tests/readings-answers.test.ts
+[`pi-readings-task.test.ts`]: ../../../packages/harness/tests/pi-readings-task.test.ts
+[`pi-review-shape.test.ts`]: ../../../packages/harness/tests/pi-review-shape.test.ts
+[`readings-decide.test.ts`]: ../../../packages/harness/tests/readings-decide.test.ts
+[`readings-settled.test.ts`]: ../../../packages/harness/tests/readings-settled.test.ts
+[`readings-units.test.ts`]: ../../../packages/harness/tests/readings-units.test.ts
+[`lane-rule.test.ts`]: ../../../packages/harness/tests/lane-rule.test.ts
+[`publish-sections-read.test.ts`]: ../../../packages/harness/tests/publish-sections-read.test.ts
+[`publish-sections-chain.test.ts`]: ../../../packages/harness/tests/publish-sections-chain.test.ts
+[`publish-sections-refusals.test.ts`]: ../../../packages/harness/tests/publish-sections-refusals.test.ts
+[`pi-review-publish-phase.test.ts`]: ../../../packages/harness/tests/pi-review-publish-phase.test.ts
+[`receipt-pi-parity.test.ts`]: ../../../packages/harness/tests/receipt-pi-parity.test.ts
+[`review-deadline.test.ts`]: ../../../packages/harness/tests/review-deadline.test.ts
+[`run-clock.test.ts`]: ../../../packages/harness/tests/run-clock.test.ts
+[`cutoff-stop.test.ts`]: ../../../packages/harness/tests/cutoff-stop.test.ts
+[`agent-step.ts`]: ../../../packages/harness/src/pi/stages/agent-step.ts
+[`handler.ts`]: ../../../packages/harness/src/handler.ts
+[`readings-probe.test.ts`]: ../../../packages/harness/tests/readings-probe.test.ts
+[`briefing-task.ts`]: ../../../packages/harness/src/pi/stages/briefing-task.ts

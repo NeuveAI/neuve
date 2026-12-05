@@ -2,12 +2,14 @@
 
 After requests for changes, an implementer commits fixes and a new review of the branch runs in a new review cycle. Reclustering makes the new cycle's review units, and a person's decision on work that did not change carries to the new unit, so a person is not asked again about the same lines unless the new review gives a reason.
 
+**Parts it touches:** Command, Web app. Graph has no part in it beyond the new review itself.
+
 ## Sub-features
 
 - **A new cycle for new commits.** A review request closes the branch's open cycle to reads, and the next read or request opens the next one.
 - **Carried decisions.** A person's decision carries to a new unit made of the same unchanged sections, and shows as that person's, marked as carried.
 - **Changed work waits again.** A unit with a changed section, or one only partly decided before, carries nothing.
-- **Older reviews step aside.** A review that a later review's range replaced leaves the Reviews list, and its batches redirect to the newer ones.
+- **Older reviews step aside.** A review that a later review's range replaced leaves the Reviews list, and its batches redirect to the newer ones. *(Web app)*
 
 ## How a person reaches it
 
@@ -33,10 +35,10 @@ After requests for changes, an implementer commits fixes and a new review of the
 - Only the author withdraws a carried decision. Undo on the desk reopens the unit everywhere.
 - A plan or ticket that changed during a cycle is scope for the next cycle, not this one.
 - The vocabulary's lineage view is not built. Its page always loads empty.
-- Nothing stores or shows that a review cycle has ended. That is [open for the owner](../state-flows/records.md#open-for-the-owner).
+- Nothing stores or shows that a review cycle has ended. That is [open for the owner](../../state-flows/neuve/records.md#open-for-the-owner).
 
 ## Flows behind it
 
-- [Dispositions](../state-flows/records.md#dispositions) for what carries.
-- [The review cycle, as reads see it](../state-flows/neuve-command.md#the-review-cycle-as-reads-see-it).
-- [Starting a review from the Reviews list](../state-flows/review-desk.md#starting-a-review-from-the-reviews-list) for when a new review is offered.
+- [Dispositions](../../state-flows/neuve/records.md#dispositions) for what carries.
+- [The review cycle, as reads see it](../../state-flows/neuve/neuve-command.md#the-review-cycle-as-reads-see-it).
+- [Starting a review from the Reviews list](../../state-flows/neuve/review-desk.md#starting-a-review-from-the-reviews-list) for when a new review is offered.

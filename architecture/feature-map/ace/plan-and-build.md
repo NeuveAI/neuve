@@ -2,6 +2,8 @@
 
 A person asks for a plan in Plan mode and approves it. The host then starts agents that build the approved plan: a first implementer on the plan's branch, implementers for path scopes in their own work lanes whose work lands on that branch, and the plan's reviewer. The person merges the pull request once the reviewer's finished review covers its head.
 
+**Crosses both products.** The plan's implementers read scope and record proof with Neuve, and its reviewer requests a Neuve review. The feature lives with Ace because the person gets the outcome, a pull request ready to merge, in Ace. Neuve's side is in [Start a review and get review units to decide](../neuve/start-a-review.md), and the places agents wait for are in [Run heavy work within the machine's capacity](../neuve/run-within-capacity.md).
+
 ## Sub-features
 
 - **Plan mode.** The chat drafts a plan and cannot write files while it plans.
@@ -43,13 +45,13 @@ A person asks for a plan in Plan mode and approves it. The host then starts agen
 - Sharing a channel after its agents started pauses them: the card reads "Paused", and starts and messages are refused until sharing is turned off.
 - A review the person starts themself does not make the pull request ready. Only the plan's reviewer's does.
 - A lane that has diverged from the plan's branch is refused until its implementer merges the plan's branch in.
-- A path scope whose turn ends without landing is marked stopped, and the coordinator is told once. The card's "Stopped" title, with who and when, appears only when a person stops the agents. So stopped does not always mean a person stopped it, which is [open for the owner](../state-flows/ace.md#open-for-the-owner).
+- A path scope whose turn ends without landing is marked stopped, and the coordinator is told once. The card's "Stopped" title, with who and when, appears only when a person stops the agents. So stopped does not always mean a person stopped it, which is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
 - An agent waiting for a place from the engine reads queued. One whose start waits for other work reads "Needs" with what it needs. Neither is waiting on a person.
 - After a person stops the plan's agents, only a person's mention starts them again.
 - A refused push keeps the landing and tells the coordinator once.
 
 ## Flows behind it
 
-- [Flow from a plan to a merged pull request](../state-flows/ace.md#flow-from-a-plan-to-a-merged-pull-request).
-- [A plan](../state-flows/ace.md#a-plan) and [the agents of an approved plan](../state-flows/ace.md#the-agents-of-an-approved-plan).
-- [Work lanes](../state-flows/ace.md#work-lanes).
+- [Flow from a plan to a merged pull request](../../state-flows/ace/ace.md#flow-from-a-plan-to-a-merged-pull-request).
+- [A plan](../../state-flows/ace/ace.md#a-plan) and [the agents of an approved plan](../../state-flows/ace/ace.md#the-agents-of-an-approved-plan).
+- [Work lanes](../../state-flows/ace/ace.md#work-lanes).

@@ -2,6 +2,8 @@
 
 A person sees the agent sessions Neuve captured in a repository, with their turns and the commits they made, and reads what an agent said made its session hard. An agent may say so in its own words, once per session.
 
+**Parts it touches:** Command. Neither the web app nor Graph has a part in it.
+
 ## Sub-features
 
 - **Captured sessions.** The agent hooks record each agent session, its subagents, its turns and the commits linked to it.
@@ -16,7 +18,7 @@ A person sees the agent sessions Neuve captured in a repository, with their turn
 
 ## How an agent reaches it
 
-- Run `neuve vent <text>`, up to 2,000 characters, as the [shipped skill's proof reference](../../apps/neuve-cli/skills/neuve/references/proof.md) tells it.
+- Run `neuve vent <text>`, up to 2,000 characters, as the [shipped skill's proof reference](../../../apps/neuve-cli/skills/neuve/references/proof.md) tells it.
 - In an Ace chat, or where the command cannot tie the call to the session, the vent tool that `neuve mcp` serves.
 
 ## What shows it worked
@@ -34,5 +36,5 @@ A person sees the agent sessions Neuve captured in a repository, with their turn
 
 ## Flows behind it
 
-- [Proof and vents](../state-flows/neuve-command.md#proof-and-vents).
-- [Flow from a hook to a finished job](../state-flows/records.md#flow-from-a-hook-to-a-finished-job) and [Identity](../state-flows/records.md#identity).
+- [Proof and vents](../../state-flows/neuve/neuve-command.md#proof-and-vents).
+- [Flow from a hook to a finished job](../../state-flows/neuve/records.md#flow-from-a-hook-to-a-finished-job) and [Identity](../../state-flows/neuve/records.md#identity).

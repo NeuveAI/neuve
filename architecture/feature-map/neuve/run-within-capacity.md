@@ -2,13 +2,17 @@
 
 Lane builds and agents each take a place before they start, wait when the machine is full, and give the place back when they end. A review runs as a job of the repository's worker, and its heavy steps wait on the same engine. A person or an agent can see what holds a place and what waits, so a machine running many lanes stays usable.
 
+**Crosses both products.** Ace's agents and lane builds take their places from the same engine. The feature lives with Neuve because a person sees and steers it with the `neuve` command; [Plan work and have agents build it](../ace/plan-and-build.md) links here.
+
+**Parts it touches:** Command, Graph. The web app has no part in it.
+
 ## Sub-features
 
-- **The engine.** One engine per machine admits whole processes into two pools, lane builds and agents, in arrival order. Each pool's size comes from the machine's threads.
-- **The worker and its jobs.** One worker per repository takes the repository's jobs, a review among them, one job per slot.
-- **See what holds and what waits.** The repository's jobs and the machine's pool grants in one list.
-- **Run a command in a pool.** A command starts once the engine grants it a place.
-- **Queued agents.** A plan's agent that waits for a place reads queued in Ace and starts when a place frees.
+- **The engine.** One engine per machine admits whole processes into two pools, lane builds and agents, in arrival order. Each pool's size comes from the machine's threads. Graph's own commands run under the engine's grants too.
+- **The worker and its jobs.** One worker per repository takes the repository's jobs, a review among them, one job per slot. *(Command)*
+- **See what holds and what waits.** The repository's jobs and the machine's pool grants in one list. *(Command)*
+- **Run a command in a pool.** A command starts once the engine grants it a place. *(Command)*
+- **Queued agents.** A plan's agent that waits for a place reads queued in Ace and starts when a place frees. *(none of the three: this is Ace)*
 
 ## How a person reaches it
 
@@ -35,10 +39,10 @@ Lane builds and agents each take a place before they start, wait when the machin
 - A lane build inside a lane build is refused.
 - Pool work never runs outside a current engine. An older engine is reported once and waited out.
 - There are two pools. The vocabulary's entry for a pool also names browsers, which is not built.
-- The vocabulary names a `neuve capacity` command that does not exist. `neuve jobs` shows the grants. This is [open for the owner](../state-flows/neuve-command.md#open-for-the-owner).
+- The vocabulary names a `neuve capacity` command that does not exist. `neuve jobs` shows the grants. This is [open for the owner](../../state-flows/neuve/neuve-command.md#open-for-the-owner).
 
 ## Flows behind it
 
-- [The engine](../state-flows/ace.md#the-engine).
-- [The worker](../state-flows/records.md#the-worker) and [a job](../state-flows/records.md#a-job).
-- [Worker, jobs and pools](../state-flows/neuve-command.md#worker-jobs-and-pools).
+- [The engine](../../state-flows/ace/ace.md#the-engine).
+- [The worker](../../state-flows/neuve/records.md#the-worker) and [a job](../../state-flows/neuve/records.md#a-job).
+- [Worker, jobs and pools](../../state-flows/neuve/neuve-command.md#worker-jobs-and-pools).

@@ -1,6 +1,6 @@
 # Architecture
 
-This folder describes the system that follows from the owner's [design decisions](../process/decisions.md), recorded on 16 October 2026. The [foundations](../foundations/) define what the product means, and the [vocabulary](../vocabulary.md) defines its terms. This folder covers how the system is built: its layers, how they communicate, where data lives, and why. Each file in [`decisions/`](decisions/) records one architectural decision and links back to the owner decisions it comes from.
+This folder describes the system that follows from the owner's [design decisions](../process/decisions.md), recorded on 16 October 2026. The [foundations](../foundations) define what the product means, and the [vocabulary](../vocabulary.md) defines its terms. This folder covers how the system is built: its layers, how they communicate, where data lives, and why. Each file in [`decisions/`](decisions) records one architectural decision and links back to the owner decisions it comes from.
 
 These records describe the target architecture.
 
