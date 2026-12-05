@@ -96,7 +96,8 @@ Most tests in this table bind a Unix socket and are skipped without a word where
 | Only outputs of a kind declared recomputable are evicted, oldest first, down to the kind's size limit. An output an event names, or a model produced, is never evicted | `neuve records stats` shows each kind's size and limit | [`evict-pass.test.ts`]: "over the cap the oldest stored go first, the pass stops at the cap, every trace goes, and nothing stored in the last 15 minutes is taken"; [`evict-store-refuses.test.ts`]: "raw deletes are refused for an undeclared kind, an event-named output and a model-produced output; the allowed one goes only in order" | [`evictable.ts`] |
 | An older store is backed up and migrated on open. A store a newer build requires more of is refused | "migrated the Records store", with the backup's path | [`gate.test.ts`]: "an older store migrates on open after a backup, and keeps the versions an older gate accepts"; "a store whose minimum writer is above this build refuses it on open, on write and on migrate" | `checkVersions` and `migrate` in [`store.ts`] |
 | The store holds no second copy of state the log already holds | `neuve records stats` exits 0 | [`stats.test.ts`]: "stats finds no state copy and no undeclared table on a store at the current migration" | [`schema.ts`] |
-| The schemas for events have tests of their own | | **None today.** The schema package has no tests; the store's tests exercise it | `RecordEvent` in [`events.ts`] |
+
+The schema package that defines every event, `RecordEvent` in [`events.ts`], has no tests of its own. The store's tests exercise it.
 
 ## Dispositions
 
