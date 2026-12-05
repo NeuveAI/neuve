@@ -533,6 +533,7 @@ export interface ReadingIndex {
 }
 
 const LINES = /^(\d+)([no])(\d+)(?:-(\d+))?$/;
+const STABLE_LINES = /^(.+):(old|new):(\d+)-(\d+)$/;
 
 /** The largest line number a cite or a comment's anchor may name; anything past it names nothing. */
 export const MAX_LINE = 10_000_000;
@@ -544,6 +545,17 @@ const wellFormed = (startLine: number, endLine: number) =>
   startLine >= 1 &&
   endLine >= startLine &&
   endLine <= MAX_LINE;
+
+/** The source anchor a stored line cite names. Fact and proof cites have no source anchor. */
+export const storedLineCite = (cite: string): Anchor | undefined => {
+  const match = STABLE_LINES.exec(cite);
+  if (match === null) return undefined;
+  const [, path, side, start, end] = match;
+  const startLine = Number(start);
+  const endLine = Number(end);
+  if (path === undefined || !wellFormed(startLine, endLine)) return undefined;
+  return { path, side: side === "new" ? "new" : "old", startLine, endLine };
+};
 
 /** A reading index with its `resolve`, from what the reading listed. */
 export const readingIndex = (

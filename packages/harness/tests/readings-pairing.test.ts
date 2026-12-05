@@ -21,6 +21,7 @@ import {
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
 import { defaultConfig } from "../src/config.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
+import { revisionViews } from "../src/lookups.ts";
 import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { McpClients, mcpClientsLayer } from "../src/mcp-client.ts";
 import { storedOutput } from "../src/pipeline.ts";
@@ -565,8 +566,8 @@ const graph = graphTestPrerequisite({
 });
 
 /** A repository whose one commit removes the release line of `src/watch.ts`. */
-const repositoryOf = () => {
-  const repository = join(directory, "repo");
+const repositoryOf = (root: string) => {
+  const repository = join(root, "repo");
   mkdirSync(join(repository, "src"), { recursive: true });
   mkdirSync(join(repository, "lib"), { recursive: true });
   Bun.spawnSync(["git", "init", "-q", repository]);
@@ -599,13 +600,17 @@ const repositoryOf = () => {
   return { repository, range: { baseOid: base, headOid: head } };
 };
 
-// The request is judged on what lane review saw.
-test.skipIf(graph.skip)(
-  "the claim check's text holds the same pairing rows as lane review's for that section, through the stored plan read from the commit's trees",
-  async () => {
+test.skipIf(graph.skip).each([
+  ["preserves the claim section's pairing rows from the stored plan", false],
+  // Why: A defect can depend on a cited changed line owned by another section in its group.
+  ["includes the cited sibling section and pins its committed source", true],
+] as const)(
+  "the claim check %s",
+  async (_name, citeSibling) => {
     graph.require();
-    const { repository, range } = repositoryOf();
-    const location = storeLocationIn(join(directory, "store"));
+    const root = mkdtempSync(join(directory, "claim-"));
+    const { repository, range } = repositoryOf(root);
+    const location = storeLocationIn(join(root, "store"));
     const scope = await Effect.runPromise(Scope.make());
     const records = await Effect.runPromise(
       Layer.buildWithScope(
@@ -715,7 +720,9 @@ test.skipIf(graph.skip)(
             kind: "defect",
             effect: null,
             t: "The keydown listener is no longer removed.",
-            cites: [`${at.file}o7`],
+            cites: citeSibling
+              ? [`${at.file}o7`, `${at.file}n2`]
+              : [`${at.file}o7`],
             fails: "Each stop leaves the listener on the target.",
             row: null,
           },
@@ -741,14 +748,17 @@ test.skipIf(graph.skip)(
         : [],
     )[0]!;
 
-    // The claim check as production prepares it (`readingStep`): the stored plan's group, the one
-    // section the claim is on.
     const claim = await readingStep(
       ctx,
       run,
-      async () => {
-        throw new Error("a claim check reads no range view");
-      },
+      async () => ({
+        ...(await run(revisionViews(repository, manifest.value))),
+        manifest: manifest.value,
+        snapshot: undefined,
+        hunks,
+        commits: [],
+        byPath: new Map(),
+      }),
       {
         kind: "verify-claim",
         params: {
@@ -761,6 +771,13 @@ test.skipIf(graph.skip)(
       },
     );
     expect(pairedLines(claim.spec.task)).toEqual(shown);
+    if (citeSibling) {
+      expect(claim.spec.task).toMatch(/^Section \d+: declaration ready$/m);
+      expect(claim.spec.task).toContain(
+        "src/watch.ts (new) lines 2-2, context 8\n1: export function ready() {\n2:   return true;",
+      );
+      expect(claim.spec.task).not.toContain("declaration more");
+    }
     // So does an Assess re-read of that section alone.
     const reread = await readingStep(
       ctx,
