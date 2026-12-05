@@ -9,7 +9,7 @@ Reach the behaviours here with `neuve query`, `neuve relations prepare`, `neuve 
 ```mermaid
 flowchart TD
     A["A commit is recorded"] -- "the commit" --> B["Commit preparation job"]
-    B -- "the commit's changed sections" --> C["Range manifest for the commit"]
+    B -- "the commit" --> C["Range manifest for the commit"]
     C --> D["Search index of the commit's tree"]
     D --> E{"A branch tip or the checked-out commit?"}
     E -- yes --> F["Graph relations of the commit, then of its merge base"]
@@ -57,7 +57,7 @@ flowchart TD
 | A failed relations read is logged with its reason, stores nothing and never fails the job | "failed (…); left to the review" | [`commit-relations.test.ts`]: "a failed read is logged with its reason and stores nothing; the step never fails" | `commitRelations` in [`commit-prepare.ts`] |
 | Hybrid preparation is off unless the settings turn it on | `neuve jobs` lists a hybrid job per commit only when on | [`hybrid-settings.test.ts`]: "hybrid preparation is off unless the settings turn it on" covers the setting's default. **None today** for the off path queuing nothing | `enqueueHybrid` in [`commit-hybrid.ts`]; `hybridPrepare` in [`settings.ts`] |
 | With the setting off, a commit queues no hybrid job and no line says so | No job, no log line | **None today** | `enqueueHybrid` in [`commit-hybrid.ts`] |
-| Hybrid preparation pauses on low disk or high swap, waiting two minutes and then twice as long each time, up to thirty | The job is delayed and its attempt is not counted | [`hybrid-processes.test.ts`]: "a paused job waits two minutes, then twice as long each time, at most thirty" | `prepareHybrid` in [`commit-hybrid.ts`] |
+| Hybrid preparation pauses on low disk or high swap, waiting two minutes and then twice as long each time, up to thirty | The job is delayed and its attempt is not counted | [`hybrid-processes.test.ts`]: "a paused job waits two minutes, then twice as long each time, at most thirty" | `prepareHybrid`, `nextPauseMs` and `HybridPaused` in [`commit-hybrid.ts`] |
 | A job out of its time budget continues with the sections left, and stops when it cannot progress | The job's report | [`hybrid-leads.test.ts`]: "a job out of budget continues with the hunks left, and stops continuing when it cannot progress" | `prepareHybrid` in [`commit-hybrid.ts`] |
 | When Graph fails for a section, its search result is fused from the other searches and says so | The stored result's note | [`hybrid-leads.test.ts`]: "a hunk whose Graph search fails is fused without Graph, and its lead says so" | [`hybrid.ts`] |
 | Stored relations are limited in size. Over the limit the oldest index goes and is computed again when needed | `neuve records stats` | [`evict-relations.test.ts`]: "the relations index is declared; over the cap the oldest index goes, and the next side that needs it computes it again under the same key" | [`relations-index.ts`] |
@@ -67,10 +67,10 @@ flowchart TD
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| Without the hybrid search flag a review searches nothing and reads none of the prepared results | No search line in the request | [`hybrid-search.test.ts`]: "without the flag a review searches nothing, and reads none of the results prepared for it" | `hybridSearchFor` in [`found.ts`] |
+| Without the hybrid search flag a review searches nothing and reads none of the prepared results | No search line in the request | [`hybrid-search.test.ts`]: "without the flag a review searches nothing, and reads none of the results prepared for it" | `requestReview` in [`request.ts`], which freezes a search into the request only with the flag; the reading task in [`reading-task.ts`], which checks for it |
 | With the flag, a review reads only results prepared before it was requested, and is refused when none are | "Hybrid search: … of … hunk(s) had prepared results" | [`hybrid-search.test.ts`]: "a run reads only the hunks that were prepared when it was requested"; [`review-hybrid-search.test.ts`]: "a review with hybrid search says what was prepared for it" | `hybridSearchFor` in [`found.ts`] |
 | Search excerpts are shown to Assess, Lane review and Verify, bounded in number and size, and to no other step | Run log `search.rows` per reading group | [`hybrid-search.test.ts`]: "with the flag Assess, Lane review and the claim check are shown bounded excerpts, and no other step" | `withFound` in [`found.ts`] |
-| An excerpt over a removed line, or over a line a caller row already shows, is left out | The `stale` count in `search.rows` | [`hybrid-search.test.ts`]: "a result over a removed line, or over a caller's line in the base, is left out" | `withFound` in [`found.ts`] |
+| An excerpt over a removed line, or over a line a caller row already shows, is left out | The excerpt is missing from the reading's text and the `shown` count in `search.rows` is lower. `stale` counts only results whose file changed since the merge base | [`hybrid-search.test.ts`]: "a result over a removed line, or over a caller's line in the base, is left out" | `withFound` in [`found.ts`] |
 | Prepared data is matched to a revision by its key. A change of recipe or of engine build makes it not found, never wrongly reused | A side reads as not stored | [`relations-round.test.ts`]: "an index stored under the previous recipe is not found, and the round computes"; [`relations-memo.test.ts`]: "another engine's index is its own: the memo never serves it for the first engine's" | `relationsSpec` in [`relations-index.ts`] |
 | A review's stored-only read of relations starts nothing. A side not stored is a gap | Two "not stored" gaps | [`relations-round.test.ts`]: "the stored-only lookup with nothing stored gives two not-stored gaps and starts nothing" | [`relations-index.ts`] |
 
@@ -79,7 +79,7 @@ flowchart TD
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Every lookup returns a bounded page and says how to read on | A result ends with where the next page starts | [`result-cap.test.ts`]: "every pager's whole result stays within 3,000 estimated tokens, and uses loses no match" | [`lookups.ts`] |
-| Repository text is handed to the model as data, in a block that only its own tag closes | Every result sits inside a data block | [`id-tagged-blocks.test.ts`]: "data blocks and proof records close only on their own digest tag, whatever closers the text plants" | `DATA_NOTE` in [`lookups.ts`] |
+| Repository text is handed to the model as data, in a block that only its own tag closes | Every result sits inside a data block | [`id-tagged-blocks.test.ts`]: "data blocks and proof records close only on their own digest tag, whatever closers the text plants" | `dataBlock` in [`data-block.ts`]; `DATA_NOTE` in [`lookups.ts`] tells the model so |
 | A search for uses answers as a search of the whole tree does, and says which way it ran | Span `harness.lookup.uses` | [`uses-route.test.ts`]: "uses through the index answers as a whole-tree git grep does, and its span names the route" | [`lookups.ts`] |
 | Lookups read committed code at the range's head and merge base, never the working tree | The revision named in each result | **None today** | `revisionViews` in [`lookups.ts`] |
 
@@ -98,12 +98,12 @@ flowchart TD
 | Point | A record says | The code does |
 | --- | --- | --- |
 | Which Graph cache a query uses | The Graph search service record: one cache per repository store, which `neuve query` shares with the worker | `graphCacheDirectory` in [`graph-query.ts`] points queries at a machine-wide folder. The harness uses the store's |
-| Whether any wait on Graph is unbounded | The same record's rule: a bounded wait, then a stated fallback. A later ruling excepts commit-time hybrid preparation | `neuve relations prepare` without a timeout and `neuve query` also wait without a bound |
+| Whether any wait on Graph is unbounded | The same record's rule: a bounded wait, then a stated fallback. A later ruling excepts commit-time hybrid preparation | `neuve relations prepare` without a timeout has no overall bound, though each engine read is capped, and `neuve query` waits without a bound |
 | How harness searches are shared | The [shared-work record](../decisions/0016-shared-work.md) lists the search queue as moved onto the shared helper | Searches in [`graph-search.ts`] share through a map of their own. Only the clone uses the helper |
 | Which structural lookups exist | The hybrid retrieval record names seven, among them a symbol at a position, the tree, and the same batch | [`lookups.ts`] has read, read many, uses, definitions and outline |
 | Parallel reads | The Graph search service record lists parallel reads as next | The harness already admits two searches at once while the service answers: `GRAPH_POLITE` in [`graph-search.ts`] |
 
-**Not built**, as the Graph search service record says: snapshots kept only for declared bases, and searches kept by the service whatever process asked.
+**Not built**, as the Graph search service record says: snapshots kept only for declared bases. The record's aim of searches kept by the service whatever process asked is partly met: the service already carries a search on past its callers' deadline and keeps the answer for the next identical ask.
 
 [`graph-client`]: ../../packages/graph-client/src/index.ts
 [`graph-query.ts`]: ../../apps/neuve-cli/src/graph-query.ts
@@ -119,6 +119,8 @@ flowchart TD
 [`graph-declare.ts`]: ../../packages/harness/src/graph-declare.ts
 [`found.ts`]: ../../packages/harness/src/readings/found.ts
 [`lookups.ts`]: ../../packages/harness/src/lookups.ts
+[`data-block.ts`]: ../../packages/harness/src/data-block.ts
+[`reading-task.ts`]: ../../packages/harness/src/pi/stages/reading-task.ts
 [`shared-work.ts`]: ../../packages/records-core/src/shared-work.ts
 [`shared-work-socket.ts`]: ../../packages/records-core/src/shared-work-socket.ts
 [`graph-client-inspection.test.ts`]: ../../packages/graph-client/tests/graph-client-inspection.test.ts
@@ -143,3 +145,4 @@ flowchart TD
 [`cli.test.ts`]: ../../apps/neuve-cli/tests/cli.test.ts
 [`review-hybrid-search.test.ts`]: ../../apps/neuve-cli/tests/review-hybrid-search.test.ts
 [`relations-prepare.test.ts`]: ../../apps/neuve-cli/tests/relations-prepare.test.ts
+[`request.ts`]: ../../packages/harness/src/request.ts

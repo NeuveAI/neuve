@@ -36,10 +36,10 @@ flowchart TD
 | --- | --- | --- | --- |
 | One desk per repository. A second call prints the open desk's address | "It is already open for this repository." | [`review-desk.test.ts`]: "an installed desk serves any set-up repository without Bun, one desk per repository" | `claimDesk` and `liveDesk` in [`review-desk-claim.ts`] |
 | When port 4141 is in use and no port was named, the desk takes a free one and says so | "Port 4141 is in use. The desk uses port … instead." | [`review-desk.test.ts`], the same test | `runReviewDesk` in [`review-desk.ts`] |
-| A desk whose files do not match what was installed is refused | The reason and its fix, exit 1 | [`review-desk.test.ts`]: "a release desk uses the public installer to force a reinstall" | `readDesk` in [`review-desk-config.ts`] |
-| A link to a review cycle opens the unit that waits first | The cycle's address redirects to a unit | [`cycle-routes.test.ts`]: "opens the unit the cycle's desk entry chooses, keeping returnTo" | `cycleEntry` in [`reviews.server.ts`] |
+| A desk whose files do not match what was installed is refused | The reason and its fix, exit 1 | [`review-desk.test.ts`]: "an installed desk serves any set-up repository without Bun, one desk per repository" | `readDesk` and `diagnoseDesk` in [`review-desk-config.ts`] |
+| A review cycle's desk link opens its first human-required unit that waits, else its first unit that waits, else its first unit | `/cycles/<cycle>/desk` redirects to that unit. `/cycles/<cycle>` lists that one review | [`cycle-routes.test.ts`]: "opens the unit the cycle's desk entry chooses, keeping returnTo"; "is the home list scoped to the cycle, not a redirect to its first batch" | `cycleEntry` in [`reviews.server.ts`] |
 | The desk's server takes commands only from its own page | A post from another site gets 403 | [`csrf.test.ts`]: "a cross-site post to a desk command is refused"; "a same-origin post passes the boundary" | `csrfMiddleware` in [`start.ts`] |
-| A page reloads only for a change that can concern what it shows, and says when updates have stopped | The header reads "Live" or "Reconnecting" | [`live-events.test.ts`]: "the page reloads only for a change that can concern what it shows"; "a read that fails ends the streams too, so the page shows it is reconnecting" | `eventStream` in [`live-events.server.ts`] |
+| A page reloads only for a change that can concern what it shows, and says when updates have stopped | The header reads "Live" or "Reconnecting" | [`live-events.test.ts`]: "the page reloads only for a change that can concern what it shows"; "a read that fails ends the streams too, so the page shows it is reconnecting" | `pageConcerned` in [`live-events.ts`] decides which page a change concerns; `eventStream` in [`live-events.server.ts`] ends the stream when reads fail |
 
 ## Starting a review from the Reviews list
 
@@ -62,9 +62,9 @@ stateDiagram-v2
 | The range offered is the branch's work past its base: on the main branch, what is not yet on the remote | The preview names the branch and its base | [`start-review.test.ts`]: "a feature branch previews its head against its base's merge base"; "on main, the work not yet on origin/main is previewed (10.103)" | `baseOf` and `branchPreview` in [`start-review.server.ts`] |
 | A detached head, or a branch with nothing ahead, is refused with the reason | "HEAD is detached. Check out a branch to review it." | [`start-review.test.ts`]: "a branch with nothing ahead, and main with nothing unpushed, are refused"; "a detached head, and main with no remote-tracking copy, are refused" | `branchPreview` in [`start-review.server.ts`] |
 | The desk and the command freeze the same request for one range and settings, so neither repeats the other's review | One run for both | [`review-request.test.ts`]: "the web app and the CLI freeze the same run key for one range and settings" | `requestFromWeb` in [`review-request.server.ts`] |
-| A failed review is offered again. New work is offered only once the branch has moved past the newest finished review | "Start a review", or "Try again" | [`next-start.test.ts`]: "a failed newest review is offered again, even when no review finished"; "new work is offered only once the branch moved past the newest finished review" | `reviewStart` in [`start-review.server.ts`] |
+| A failed review is offered again. New work is offered only once the branch has moved past the newest finished review | "Start a review", or "Try again" | [`next-start.test.ts`]: "a failed newest review is offered again, even when no review finished"; "new work is offered only once the branch moved past the newest finished review" | `nextStart` in [`next-start.ts`]; `reviewStart` in [`start-review.server.ts`] supplies the failure |
 | A branch that moved after it was shown is refused | "… moved since it was shown. Check it again." | **None today** | `startReview` in [`start-review.server.ts`] |
-| A running review says whether it is queued, has no worker, is held for a sign-in, or is working | "Queued. The worker picks it up next." and its siblings | **None today** for the held and no-worker lines. [`stage-states.test.ts`] covers the stage list | `newestJob` in [`start-review.server.ts`]; `PhaseLine` in [`running-review.tsx`] |
+| A running review says whether it is queued, has no worker, is held for a sign-in, or is working | "Queued. The worker picks it up next." and its siblings | [`held-line.test.ts`]: "a Claude route's held line quotes the worker's sentence, with its command as code"; "a direct route's held line keeps the credential wording". [`stage-states.test.ts`] covers the stage list. **None today** for the queued and no-worker lines, or for which of the four is chosen | `newestJob` in [`start-review.server.ts`]; `PhaseLine` in [`running-review.tsx`] |
 
 ## Batch overview
 
@@ -85,6 +85,7 @@ stateDiagram-v2
     Rest --> Composing: Request changes, or Comment
     Composing --> Rest: cancel
     Rest --> Approved: Approve
+    Rest --> ChangesRequested: at the guided stop, the suggested request sent as yours
     Rest --> Agreed: Agree, on human-suggested work the agent approved
     Composing --> ChangesRequested: sent with words or an attached marker
     Composing --> Commented: Comment sent
@@ -96,21 +97,21 @@ stateDiagram-v2
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| The decision dock offers each lane its own actions: approve or request changes on human-required work, agree or request changes on human-suggested work, comment or request changes on agentic work, and only the check's result on static-automation work | The dock's buttons | **None today** | `DecisionDock` and `DockLaneDecision` in [`decision-dock.tsx`] |
+| The decision dock offers each lane its own actions: approve or request changes on human-required work; approve, shown as agree when the agent approved, or request changes on human-suggested work; comment or request changes on agentic work; and only the check's result on static-automation work | The dock's buttons | **None today** | `DecisionDock` and `DockLaneDecision` in [`decision-dock.tsx`] |
 | A request for changes is sent only with words or an attached marker | The send does nothing while both are empty | [`request-sendable.test.ts`]: "a blank request with the live desk's empty marker is not sendable and is not sent"; "an attached comment marker on a human-required unit still sends without text" | `requestSendableAtom` in [`atoms.ts`]; `recordDisposition` in [`human-commands.ts`] |
 | After a reload the dock shows the person's current decision, with Undo | "You approved this unit" or "You requested changes" | [`recorded-decision.test.ts`]: "the reader's current disposition reopens the dock decided, with its receipt for Undo" | `recordedDecision` in [`recorded-decision.ts`] |
 | Undo withdraws the person's own decision and the unit waits again everywhere | The unit returns to "Needs your decision" | [`desk-new-shape.test.ts`]: "a carried decision is the person's on the unit page, and its Undo reopens the unit everywhere" | `withdrawDecision` in [`review-commands.ts`] |
 | The diff draws the lines the unit owns. Other units' lines fold into one row per stretch and are read-only | A folded row opens in place; another unit's lines name their unit | [`diff-model.test.ts`]: "other units' runs fold into one gap row per stretch"; "the whole file draws every line with other units' runs read-only" | `rangedView` in [`diff-model.ts`] |
 | A comment is recorded on its lines, and refused on lines the unit does not own | The comment shows on its lines | [`desk-line-comments.test.ts`]: "a line comment on a new-shape unit is recorded on its lines"; "an old-shape unit's line comments are recorded inside its lines and refused outside them" | `sendLineComment` in [`review-commands.ts`]; `anchorWithinOwned` in [`comment-anchor.ts`] |
-| The context margin shows one marker per line | A pin beside the line | [`checkpoints.test.ts`]: "Records' lines are the diff's, one marker per line" | `anchorFor` in [`projection.ts`] |
+| A checkpoint shows one marker for each line range Records anchors it to, or one marker with no line when it is anchored to the unit as a whole | A pin beside the lines | [`checkpoints.test.ts`]: "Records' lines are the diff's, one marker per line" | `checkpointsOf` in [`projection.ts`] |
 | The margin opens in layers: a peek, a card, then the source | The card reads "Before you decide" | **None today** | [`context-margin.tsx`] |
 | Every card in the unit rail shows the disposition that stands on its unit | The rail's chips and the human-gate meter agree | [`carried-decisions.test.ts`]: "every rail card carries the disposition the meter counts, whichever unit is open" | `UnitRail` in [`unit-rail.tsx`] |
 | The rail switches between units and files, and collapses | "Units" and "Files" | **None today** | `UnitRail` in [`unit-rail.tsx`] |
 | The review delivery stops a unit offers are the ones it has content for. A stop not offered cannot be picked | Disabled choices on the dial | [`delivery-stops.test.ts`]: "a unit with only Facts offers Facts alone"; [`delivery-dial.test.ts`]: "stops not offered are disabled radios; offered ones are not" | `deliveryStopsOf` in [`projection.ts`] |
 | On human-required work at the guided stop, the dock offers the suggested review and the person sends it as their own | "… suggested by the harness, sent by you" | **None today** for sending it. [`section-verdicts.test.ts`]: "a section the desk marks undecided gets no suggestion, even when one is written for it" covers what is suggested | `DockSuggestedRest` in [`decision-dock.tsx`] |
 | A comment set aside is kept as a draft until the page is left | A "Draft" pin | **None today** | `parkedDraftsAtom` in [`atoms.ts`] |
-| A file marked viewed folds, and the mark is kept in the browser only | "Viewed" | [`landing.test.ts`]: "marks and unmarks" | `viewedFilesAtom` in [`landing.ts`] |
-| Feedback is sent only when the person turns it on, and the browser cannot send the harness's own grade | The feedback controls | [`feedback-grade.test.ts`]: "the browser cannot send the harness's grade: the command's schema refuses it" | `sendFeedback` in [`feedback.ts`] |
+| A file marked viewed folds, and the mark is kept in the browser only | "Viewed" | **None today** for the fold and for where the mark is kept. [`landing.test.ts`]: "marks and unmarks" covers switching the mark on and off | `viewedFilesAtom` and `nextViewedFiles` in [`landing.ts`] |
+| The feedback controls show only when the person turns feedback on in Settings. The server takes feedback either way. The browser cannot send the harness's own grade | The feedback controls | **None today** for the setting. [`feedback-grade.test.ts`]: "the browser cannot send the harness's grade: the command's schema refuses it" | `feedbackSettingAtom` in [`feedback/atoms.ts`]; `sendFeedback` in [`feedback.ts`] |
 
 **Trap.** The desk's server does more than relay. It chooses the base a review starts from, which reviews a later one replaced, and whether a range has landed. A change to those rules changes what "waiting on you" lists with no change to Records.
 
@@ -119,8 +120,8 @@ stateDiagram-v2
 | Point | One source says | The code does |
 | --- | --- | --- |
 | Whether a person can approve agentic or static-automation work | The vocabulary's entry for the decision dock: a person can't approve agentic work | Only the dock hides the button. `sendDecision` in [`review-commands.ts`] and `checkWorkflowRules` in [`rules.ts`] accept the approval |
-| A comment with an approval | The same entry: a comment on an approval is optional | The dock offers none, and `recordDisposition` in [`human-commands.ts`] refuses comments on an approval |
-| The stage names a running review shows | The [pipeline record](../decisions/0005-harness-pipeline.md): Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] lists Find and Link among its stages |
+| A comment with an approval | The same entry: a comment on an approval is optional | The dock offers none, and the desk's server drops any text sent with an approval (`recordDecision` in [`desk.server.ts`]). Records takes a note on an approval and refuses only comment records on one (`recordDisposition` in [`human-commands.ts`]) |
+| The stage names a running review shows | The [pipeline record](../decisions/0005-harness-pipeline.md): Precompute, Frame, Map, Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] has Find and Link, and no Plan, Assess, Lane review or Decide |
 | Where "Start a review" is | The vocabulary's entry for the batch overview: it starts a review | The button is on the Reviews list: [`index.tsx`] |
 | What the lane bar shows | The vocabulary: counts, not dispositions | It also shows how many units wait on the person, which comes from dispositions: `LaneBar` in [`lane-bar.tsx`] |
 | Where review delivery is set | The vocabulary: per workspace, refined by repository language | One browser's storage: [`delivery.ts`] |
@@ -178,3 +179,8 @@ stateDiagram-v2
 [`diff-model.test.ts`]: ../../apps/neuve-web/packages/ui/test/review-desk/diff-model.test.ts
 [`delivery-dial.test.ts`]: ../../apps/neuve-web/packages/ui/test/shared/delivery-dial.test.ts
 [`landing.test.ts`]: ../../apps/neuve-web/packages/ui/test/review-desk/landing.test.ts
+[`live-events.ts`]: ../../apps/neuve-web/apps/web/src/server/live-events.ts
+[`next-start.ts`]: ../../apps/neuve-web/apps/web/src/components/next-start.ts
+[`desk.server.ts`]: ../../apps/neuve-web/apps/web/src/server/desk.server.ts
+[`feedback/atoms.ts`]: ../../apps/neuve-web/packages/ui/src/neuve/review-desk/feedback/atoms.ts
+[`held-line.test.ts`]: ../../apps/neuve-web/packages/ui/test/states/held-line.test.ts

@@ -42,7 +42,7 @@ Start here when a measurement or a person reports that something got worse.
 | A review stops raising a defect or risk it raised before, and its done-when rows read as met | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Lane review judges scope fit against Frame's rows. A requirement missing from the rows is one Lane review is never asked about |
 | A review says a change was not requested when a commit message asks for it | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Frame is shown each commit's subject and not its body |
 | A review says it could not check something the code settles | [Assess and Lane review](review-pipeline.md#assess-and-lane-review) | That note is Lane review's unsure answer. Its lookups end after two turns |
-| More units carry "a person decides" with no defect shown | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify dropped the claim a request for changes rested on |
+| More units carry "a person decides" with no defect shown | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify dropped the claim a request for changes rested on. The note has six other causes, named on the run log's `reading.section` line |
 | A false defect reaches the desk | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify kept a claim, or left it unconfirmed and it was shown as a question |
 | A unit changes lane though its code did not change | [Verify and Decide](review-pipeline.md#verify-and-decide) | The lane comes from Assess's two levels and the lane rule |
 | Reviews end timed out, or a batch is missing from the desk | [The run's clock](review-pipeline.md#the-runs-clock) and [Publish](review-pipeline.md#publish) | A cut-off publishes what settled and asks for a follow-on run |
@@ -62,22 +62,30 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | --- | --- |
 | Frame sees each commit's subject, not its body. Under test in the [pull request that makes Frame read commit bodies](https://github.com/NeuveAI/neuve/pull/203) | [Review pipeline](review-pipeline.md#what-frame-hands-to-lane-review) |
 | A requirement Frame was shown reaches its done-when rows | [Review pipeline](review-pipeline.md#what-frame-hands-to-lane-review) |
-| A first run that ends with no Map publishes with the disclosure that no section was judged | [Review pipeline](review-pipeline.md#precompute-map-and-plan) |
+| A whole scope fetch that fails becomes a gap and the review goes on | [Review pipeline](review-pipeline.md#precompute-map-and-plan) |
 | Lane review never sees a complexity or validation level | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
 | Lane review's lookups end after its first two turns | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
-| A defect claim on another group's lines with no failure path is dropped without a trace | [Review pipeline](review-pipeline.md#verify-and-decide) |
-| The run log never holds prompt text or credentials | [Review pipeline](review-pipeline.md#publish) |
-| A hook always exits 0, so it cannot block a commit or a prompt | [The `neuve` command](neuve-command.md#setup-and-health) |
+| A defect claim on another group's lines is dropped without a trace when it gives no failure path or its file is in no Map group | [Review pipeline](review-pipeline.md#verify-and-decide) |
+| Every section of a source file carries a callers gap | [Review pipeline](review-pipeline.md#verify-and-decide) |
+| A section that adds a public name is at least human-suggested | [Review pipeline](review-pipeline.md#verify-and-decide) |
+| A confirmed claim from another group overrides a section's own approval | [Review pipeline](review-pipeline.md#verify-and-decide) |
+| The characters Lane review read in its lookups are recorded nowhere | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
+| Prompt bodies, tool content and credentials never enter the run log | [Review pipeline](review-pipeline.md#publish) |
+| A hook that fails still exits 0, and a Git hook's exit | [The `neuve` command](neuve-command.md#setup-and-health) |
 | What `neuve hybrid prepare` prints and how it exits | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
-| `neuve agents` lists the agents Records knows | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
+| Recording the same proof twice writes nothing new | [The `neuve` command](neuve-command.md#proof-and-vents) |
+| `neuve worker status` exits 3 with no worker | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
+| The table `neuve agents` prints | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
 | The vent tool of `neuve mcp`, and the list of its tools | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
 | The `neuve records` commands that check, rebuild, measure, prune, ingest and export, run as commands | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
 | A job has no lease and no timed lock | [Records](records.md#a-job) |
-| Dropping an active job makes the worker abort it | [Records](records.md#a-job) |
-| The backstop picks the repositories that have work | [Records](records.md#the-worker) |
-| Two aliases that clash: the later one gets a longer alias | [Records](records.md#identity) |
+| The backstop picks a repository for its spool files or a prune due, and leaves idle ones alone | [Records](records.md#the-worker) |
+| The worker checks the spool and the queue once more before it exits idle | [Records](records.md#the-worker) |
+| Spool files are ingested in order, and an event a workflow rule refused is tried once more | [Records](records.md#the-log-the-tables-and-the-stores) |
 | A branch that moved after it was shown is refused a review | [Review desk](review-desk.md#starting-a-review-from-the-reviews-list) |
-| A running review says it has no worker, or is held for a sign-in | [Review desk](review-desk.md#starting-a-review-from-the-reviews-list) |
+| A running review says it is queued or has no worker | [Review desk](review-desk.md#starting-a-review-from-the-reviews-list) |
+| A file marked viewed folds, and the mark stays in the browser | [Review desk](review-desk.md#review-desk) |
+| Feedback controls show only when feedback is turned on | [Review desk](review-desk.md#review-desk) |
 | The decision dock offers each lane its own actions | [Review desk](review-desk.md#review-desk) |
 | The context margin opens in layers | [Review desk](review-desk.md#review-desk) |
 | The unit rail switches between units and files, and collapses | [Review desk](review-desk.md#review-desk) |
@@ -99,8 +107,6 @@ Each part lists its own, with both sides. Together:
 | What a provider quota refusal does to a reading | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | The wording of the note on work no agent judged | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | Whether risk floors apply | [Review pipeline](review-pipeline.md#open-for-the-owner) |
-| Who writes the batch digest | [Review pipeline](review-pipeline.md#open-for-the-owner) |
-| Whether an agent's request for changes can stay on an agentic or human-suggested unit | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | What Frame's and Map's deadlines do | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | When idleness ends a review cycle | [The `neuve` command](neuve-command.md#open-for-the-owner) |
 | Whether a query always reports its cycle | [The `neuve` command](neuve-command.md#open-for-the-owner) |

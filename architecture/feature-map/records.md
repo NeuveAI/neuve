@@ -38,11 +38,12 @@ stateDiagram-v2
     Delayed --> Waiting: its time came
     Waiting --> Active: the worker takes it
     Active --> Completed: the handler succeeded
-    Active --> Delayed: failed with attempts left
-    Active --> Waiting: worker stopped, or the job is held
-    Active --> Failed: last attempt, deadline, stall limit, or dropped
+    Active --> Delayed: failed with attempts left, a missed deadline included, or paused
+    Active --> Waiting: worker stopped, the job is held, or a dead worker left it
+    Active --> Failed: last attempt, a failure that cannot be retried, stall limit, or dropped
     Waiting --> Failed: dropped
     Delayed --> Failed: dropped
+    Failed --> Waiting: commit preparation requested again
     Completed --> [*]
     Failed --> [*]
 ```
@@ -54,8 +55,8 @@ stateDiagram-v2
 | A job a dead worker left active goes back to waiting when the next worker starts, and fails past its stall limit. A stop does not count as an attempt | The job's stall count | [`queue.test.ts`]: "jobs left active by a dead worker go back to waiting, then fail past the stall limit or at their last attempt; a stop does not count" | `recoverStalled` and `release` in [`queue.ts`] |
 | Each slot takes its most urgent job: priority first, then the kind's own order | `neuve worker status` shows what each slot runs | [`queue.test.ts`]: "each slot takes its most urgent job: priority first, then the kind's order" | `take` in [`queue.ts`] |
 | A job has no lease and no timed lock. Only the one worker takes jobs | `neuve jobs inspect` shows no expiry | **None today** for the absence itself. The dead-worker test above covers recovery | `JobQueue` in [`queue.ts`] |
-| Dropping a waiting or delayed job fails it with the cause "Dropped". Dropping an active job asks the worker to abort it | The job's last error | [`queue.test.ts`]: "a retired kind's job drops while waiting or delayed, and while active only once no worker holds the store". **None today** for aborting an active job of a current kind | `drop` in [`queue.ts`]; `runJob` in [`worker.ts`] |
-| Failed commit preparation is revived by a later request for the same key. No other failed job comes back | The same job is waiting again | [`precompute-retry.test.ts`]: "a new review request revives failed discovery for the same range" | `enqueue` in [`queue.ts`] |
+| Dropping a waiting or delayed job fails it with the cause "Dropped". Dropping an active job asks the worker to abort it | The job's last error | [`queue.test.ts`]: "a retired kind's job drops while waiting or delayed, and while active only once no worker holds the store"; [`stop-and-drop.test.ts`]: "an active review dropped mid-stage ends dropped at once, never retried, with its run folder gone", skipped where a socket cannot be bound | `drop` in [`queue.ts`]; `dropActiveJob` in [`handler.ts`]; `runJob` in [`worker.ts`] |
+| Failed commit preparation is revived by a later request or event for the same key. A failed capture scan can be sent back by hand, as a new job. No other failed job comes back | The same job is waiting again | [`precompute-retry.test.ts`]: "later triggers retry failed preparation once while preserving active and completed jobs"; "a new review request revives failed discovery for the same range" | `enqueue` and `retryFailedScan` in [`queue.ts`]; `appendOne` in [`log.ts`] |
 
 ## The worker
 
@@ -67,7 +68,9 @@ stateDiagram-v2
     Running --> Released: 60 seconds with nothing to do
     Released --> Running: a rescan found work
     Released --> [*]: nothing in the spool or the queue
+    Released --> [*]: another worker claimed meanwhile
     Running --> [*]: its build is gone
+    Running --> [*]: stopped on request
 ```
 
 Most tests in this table bind a Unix socket and are skipped without a word where that is not allowed, a lane's sandbox included.
@@ -75,12 +78,12 @@ Most tests in this table bind a Unix socket and are skipped without a word where
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | One worker per repository. Two started together: one claims and the other exits | `neuve worker status` names one process | [`worker.test.ts`]: "two workers started at once: one claims, ingests, runs the job and exits idle; the other exits" | `claim` and `run` in [`worker.ts`]; `takeWorkerLock` in [`worker-socket.ts`] |
-| A worker starts when work is written and exits after 60 idle seconds, checking the spool and the queue once more before it goes | Worker log: "claimed", then the idle line | [`worker.test.ts`]: "a worker does not idle out while work its handler left running still runs" | `loop` in [`worker.ts`]; `ensureWorker` in [`starter.ts`] |
+| A worker starts when work is written and exits after 60 idle seconds, checking the spool and the queue once more before it goes | Worker log: "claimed", then the idle line | [`worker.test.ts`]: "a worker does not idle out while work its handler left running still runs" covers the idle exit. **None today** for the last check before it goes | `loop` in [`worker.ts`]; `ensureWorker` in [`starter.ts`] |
 | A review starts at once beside a burst of commits, which keep preparing during it | `neuve worker status` shows both slots busy | [`worker.test.ts`]: "a review starts at once beside a commit burst, which keeps preparing during the review" | `loop` in [`worker.ts`] |
 | A job the worker cannot run now is held: not run, not counted, and the other jobs stay runnable | Worker log: "held: this worker cannot run it now" | [`worker-hold.test.ts`]: "a job the worker cannot run is held: never run, never counted, and the worker still idles out"; "a held job leaves the other jobs runnable" | `hold` in [`worker.ts`] |
 | A worker whose build has gone stops before its next job, and one wake replaces it | The queued job completes under the new worker | [`worker-handoff.test.ts`]: "one wake replaces a worker whose build disappeared and completes the queued job" | `checkBuild` in [`worker.ts`] |
 | An older build's worker never takes a newer build's review jobs | The job stays waiting | [`newer-build.test.ts`]: "main's worker never claims or recovers the newer build's review jobs" | `take` in [`queue.ts`] |
-| A backstop starts a worker for every repository that has spool files, queued jobs or a prune due, at login and every five minutes | The sweep's log | **None today** for which repositories the sweep picks. Release tests cover installing the timer on each system | `sweep` in [`sweep.ts`]; [`launchd.ts`]; [`systemd.ts`] |
+| A backstop starts a worker for every repository that has spool files, queued jobs or a prune due, at login and every five minutes | The sweep's log | [`systemd-native.test.ts`]: "native systemd sweep completes queued work and idles out: KillMode=…" covers a repository with queued jobs, on Linux with systemd only. **None today** for spool files, a prune due, or leaving idle repositories alone | `sweep` in [`sweep.ts`]; [`launchd.ts`]; [`systemd.ts`] |
 
 ## The log, the tables and the stores
 
@@ -88,7 +91,7 @@ Most tests in this table bind a Unix socket and are skipped without a word where
 | --- | --- | --- | --- |
 | The log is append-only. A retry of the same event returns the stored one; the same key with different content fails and rolls the whole batch back | Nothing new in `neuve records history` | [`log.test.ts`]: "a retry with a new ULID and time but the same key and content returns the stored event"; "the same key with different content fails and rolls back the whole batch, job included" | `append` and `appendOne` in [`log.ts`] |
 | Every table but the log can be rebuilt from the log, and a rebuild gives the same tables | `neuve records rebuild --verify` exits 0 | [`rebuild.test.ts`]: "rebuild reproduces the appended projections, and equal logs project identically" | `rebuild` in [`admin.ts`] |
-| A hook's event is spooled and ingested once, in order. A malformed file is refused and set aside | The spool empties; a rejected file keeps its reason | [`spool.test.ts`]: "a spooled event parses back unchanged; malformed spool files are refused" | `writeSpoolLine` in [`spool.ts`]; `ingestSpool` in [`ingest.ts`] |
+| A hook's event is spooled and ingested once, in order. A malformed file is refused and set aside | The spool empties; a rejected file keeps its reason | [`spool.test.ts`]: "a spooled event parses back unchanged; malformed spool files are refused" covers writing and reading one file; [`vents.test.ts`]: "through the spool, a second vent keeps the earlier one, and durable vent text is refused; ingestion goes on" covers setting a file aside. **None today** for ingesting in order, or for the one retry of an event a workflow rule refused | `writeSpoolLine` in [`spool.ts`]; `ingestSpool` in [`ingest.ts`] |
 | A finished computation is looked up by the hash of its inputs and never run again. Callers that ask at once share one attempt | A second review of the same range reuses its stored stages | [`computations.test.ts`]: "a finished computation is looked up, never recomputed; failed attempts stay; concurrent requests share one attempt" | `run` in [`computations.ts`] |
 | When more than one caller asks for the same work, one runs it and every other caller gets its answer | A span marks a run that may have been duplicated | [`shared-work.test.ts`]: "all callers subscribe in arrival order and one cancellation leaves the other running" | `SharedWork` in [`shared-work.ts`] |
 | Blobs are stored by the hash of their bytes and hashed again on read | `neuve records fsck` reports changed bytes | [`computations.test.ts`]: "blobs are content-addressed inline or as files, re-hashed on read, and fsck reports tampered bytes" | [`blobs.ts`] |
@@ -125,7 +128,7 @@ stateDiagram-v2
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
 | Each agent session and subagent gets a three-word alias made from its identity | `neuve agents` lists it | [`capture.test.ts`]: "hook events are accepted by Records and list the session, its subagent and the linked commit" | `agentFingerprint` and `baseAlias` in [`identity.ts`] |
-| When two aliases clash, the later one gets a longer alias | A four-word alias | **None today** | `assignAliases` in [`identity.ts`] |
+| When two aliases clash, the later one gets a longer alias | A four-word alias | [`rebuild.test.ts`]: "the same events appended in different orders project identically" | `assignAliases` in [`identity.ts`] |
 
 ## Open for the owner
 
@@ -133,9 +136,9 @@ stateDiagram-v2
 | --- | --- | --- |
 | How many slots the worker has | The event-driven record: two, one for reviews and one for everything else | Three. Capture scans have a slot of their own: `JobSlot` in [`operational.ts`] |
 | Whether reused outputs are ever removed | The persistence record: outputs the pipeline reuses are kept permanently | Kinds declared recomputable are evicted over a size limit: [`evictable.ts`] |
-| How long raw captures last | The persistence record: at most 30 days | 30 days and up to one more, since the prune runs once a day: `pruneKey` in [`retention.ts`] |
+| How long raw captures last | The persistence record: at most 30 days | 30 days and up to one more, since the prune runs once a day: `pruneKey` in [`retention.ts`]. A raw capture that is part of a newer capture is kept with that one, so it can last longer |
 | When a review cycle ends | The [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md): when every needed disposition is in | Nothing stores or computes a cycle's end. Each unit is open or closed, and each run has a state |
-| Which callers share work the recorded way | The shared-work record lists two callers as not yet on it, and describes the engine's claim as not yet built | Both callers are on it and the engine's claim is in use: `sharedTreeIndex` in [`lookups.ts`], `SharedWorkHost` in [`local.ts`] |
+| Which callers share work the recorded way | The shared-work record lists two callers as not yet on it, and describes the engine's claim as not yet built | Both callers are on it and the engine's claim is in use: `sharedTreeIndex` in [`lookups.ts`], `ReviewWebs` in [`workspace-review-build.ts`], `SharedWorkHost` in [`local.ts`] |
 | Whether a file lock may judge a holder dead by its process id | The shared-work record forbids that for shared work | `withFileLock` in [`file-lock.ts`] does so, and waits by retrying. It guards files, not shared work, so the record may not apply |
 | Where the backstop runs | The event-driven record: a macOS launchd agent | Also a systemd timer on Linux: [`systemd.ts`] |
 
@@ -169,6 +172,11 @@ stateDiagram-v2
 [`events.ts`]: ../../packages/records-schema/src/events.ts
 [`operational.ts`]: ../../packages/records-schema/src/operational.ts
 [`lookups.ts`]: ../../packages/harness/src/lookups.ts
+[`handler.ts`]: ../../packages/harness/src/handler.ts
+[`workspace-review-build.ts`]: ../../apps/neuve-cli/src/workspace-review-build.ts
+[`stop-and-drop.test.ts`]: ../../packages/harness/tests/stop-and-drop.test.ts
+[`systemd-native.test.ts`]: ../../tests/release/systemd-native.test.ts
+[`vents.test.ts`]: ../../packages/records-core/tests/vents.test.ts
 [`local.ts`]: ../../packages/harness/src/budget/local.ts
 [`log.test.ts`]: ../../packages/records-core/tests/log.test.ts
 [`queue.test.ts`]: ../../packages/records-core/tests/queue.test.ts
