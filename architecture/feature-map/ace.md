@@ -69,10 +69,9 @@ stateDiagram-v2
     Stopped --> Running: a new run starts in its chat
     Done --> Running: a new run starts in its chat
     Failed --> Running: a new run starts in its chat
-    Landed --> Done: the plan's pull request merged
 ```
 
-A new run starts in an agent's chat when a person mentions it or another agent messages it. After a person stops the plan's agents, only a mention starts them again. A merge sets every agent of the plan to done.
+A new run starts in an agent's chat when a person mentions it or another agent messages it. After a person stops the plan's agents, only a mention starts them again. A merge sets every agent of the plan to done; one that landed still reads as landed.
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
@@ -94,10 +93,10 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| A chat whose run waits for the person's answer is marked, and the mark lifts when they answer | "Needs you: the agent is waiting for your answer" | [`approvals.test.ts`]: "a person's invocation dismisses both waits and reaches the same chat" | [`channel.ts`] |
+| A chat whose run waits for the person's answer is marked, and the mark lifts when they answer | "Needs you: the agent is waiting for your answer" | [`approvals.test.ts`]: "a person's invocation dismisses both waits and reaches the same chat" covers the mark appearing. **None today** for the mark lifting | [`channel.ts`] |
 | A waiting agent of any of the channel's unmerged plans marks the channel's row in the sidebar, as a question does | The channel row's mark | **None today** by name | `summary` in [`build.ts`]; `row` in [`app.tsx`] |
 | Only a person answers a permission request, and only a person sets whether a chat is attended | An agent's answer is refused | [`approvals.test.ts`]: "approval refusals check the author first and preserve the recorded response"; "attendance changes on a busy chat, persists when omitted, and stays local to the chat" | `requirePerson` in [`approvals.ts`]; the attendance check in [`channel.ts`] |
-| A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld" | `approvalPolicy` in [`transcript.ts`] |
+| A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld"; [`runtime-work.test.ts`]: "plan mode limits tools and workspace access on a $runtimeName runtime" | `approvalPolicy` in [`transcript.ts`] |
 | A request left open when the runtime ends, or when Neuve restarts, is closed with its reason | "This request closed when Neuve restarted." | [`workspace-chat-runtime-approvals.test.ts`]: "attach closes approvals left open in the stored channel before any turn starts" | `closedReason` in [`approvals.ts`] |
 | A review requested from any shell Ace started is tied to its chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats" | `aceChatEnvironment` in [`identity.ts`] |
 
@@ -194,3 +193,4 @@ stateDiagram-v2
 [`contract-refused-account.test.ts`]: ../../packages/harness/tests/contract-refused-account.test.ts
 [`app.tsx`]: ../../apps/app/src/app.tsx
 [`runtime-tools.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
+[`runtime-work.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-work.test.ts
