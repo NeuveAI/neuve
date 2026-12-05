@@ -43,6 +43,7 @@ import {
 } from "@neuve/records-core";
 import { Context, Effect, Exit, Layer, Option, Scope } from "effect";
 import { PipelineConfig, defaultConfig, runKeyFor } from "../src/config.ts";
+import { dataBlock } from "../src/data-block.ts";
 import { readingsConfig } from "../src/request.ts";
 import type { Settings } from "../src/settings.ts";
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
@@ -3174,9 +3175,24 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
       turnLimit: 4,
     }),
   );
-  // A claim check shown no evidence matches its pin with the offered input removed.
-  expect(keyOf(withoutOffered(mixedClaim))).toBe(PARENT.claim);
-  expect(keyOf(mixedClaim)).not.toBe(PARENT.claim);
+  const claimWithoutOffered = withoutOffered(mixedClaim);
+  const { task } = mixedClaim.spec;
+  const claimBody = task.slice(task.indexOf("\n") + 1, task.lastIndexOf("\n"));
+  const parentBody = claimBody.replace(
+    "The claim's own section and any sections its comment cites",
+    "The changed section the claim is about, as the reviewer read it",
+  );
+  expect(keyOf(claimWithoutOffered)).not.toBe(PARENT.claim);
+  expect(
+    keyOf({
+      ...claimWithoutOffered,
+      inputs: {
+        ...claimWithoutOffered.inputs,
+        task: sha256Hex(dataBlock("verify-evidence", {}, parentBody)),
+      },
+    }),
+  ).toBe(PARENT.claim);
+  expect(keyOf(mixedClaim)).not.toBe(keyOf(claimWithoutOffered));
   const mixedAssess = erased(
     assessStep({
       stage: "verify",

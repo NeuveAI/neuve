@@ -610,7 +610,11 @@ test.skipIf(graph.skip).each([
     "",
   ],
   // Why: A defect can depend on a cited changed line owned by another section in its group.
-  ["includes the cited sibling section and pins its committed source", true, ""],
+  [
+    "includes the cited sibling section and pins its committed source",
+    true,
+    "",
+  ],
   // Why: A long earlier citation must not displace the claim's own section from Verify's input.
   [
     "keeps the claim's own section when an earlier cited section is long",
