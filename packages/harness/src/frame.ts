@@ -6,7 +6,7 @@ import { Stratum, type ScopeSnapshot } from "./scope.ts";
 import { scopeBlock } from "./scope-text.ts";
 import type { ChangeMap } from "./review-map.ts";
 
-export const FRAME_PROMPT_VERSION = 2;
+export const FRAME_PROMPT_VERSION = 3;
 export const FRAME_SCOPE_TOKENS = 24_000;
 export const FRAME_COMMIT_TOKENS = 12_000;
 export const FRAME_AREA_TOKENS = 4_000;
@@ -264,10 +264,12 @@ export const frameTask = (o: {
     }
     const commits = ctx.commits.map((commit) => {
       const section = sectionsByCommit.get(commit.oid);
-      return `${section === undefined ? commit.oid.slice(0, 12) : `${section.id} [${section.source}]`} ${commit.subject.slice(0, 400)}`;
+      const subject = `${section === undefined ? commit.oid.slice(0, 12) : `${section.id} [${section.source}]`} ${commit.subject.slice(0, 400)}`;
+      return { subject, body: commit.body.trimEnd() };
     });
+    const subjects = commits.map((commit) => commit.subject);
     const citedIds = new Set([...sectionsByCommit.values()].map((s) => s.id));
-    let shown = [...commits];
+    let shown = subjects;
     while (
       shown.length > 2 &&
       estimateTokens(Buffer.byteLength(shown.join("\n"))) > FRAME_COMMIT_TOKENS
@@ -276,9 +278,18 @@ export const frameTask = (o: {
       shown = Array.from(
         { length: count },
         (_, i) =>
-          commits[Math.round((i * (commits.length - 1)) / (count - 1))]!,
+          subjects[Math.round((i * (subjects.length - 1)) / (count - 1))]!,
       );
     }
+    const messages = commits
+      .map(({ subject, body }) =>
+        body === "" ? subject : `${subject}\n${body}`,
+      )
+      .join("\n");
+    const commitText =
+      estimateTokens(Buffer.byteLength(messages)) <= FRAME_COMMIT_TOKENS
+        ? messages
+        : shown.join("\n");
     const areas = new Map<
       string,
       {
@@ -330,7 +341,7 @@ export const frameTask = (o: {
       dataBlock(
         "commits",
         {},
-        `${shown.join("\n")}\n${commits.length - shown.length} more`,
+        `${commitText}\n${commits.length - shown.length} more`,
       ),
       dataBlock("areas", {}, lines.join("\n")),
     ].join("\n\n");

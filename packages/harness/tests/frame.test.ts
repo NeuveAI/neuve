@@ -6,10 +6,11 @@ import {
   composeFrame,
   fallbackFrame,
   frameProblems,
+  frameTask,
   repairFrame,
   type FrameSubmission,
 } from "../src/frame.ts";
-import { ScopeSnapshot, type ScopeSource } from "../src/scope.ts";
+import { ScopeSnapshot, sectionsOf, type ScopeSource } from "../src/scope.ts";
 const source = (id: string, stratum: ScopeSource["stratum"]): ScopeSource => ({
   id,
   kind: "repository-document",
@@ -206,6 +207,61 @@ test("Frame lists omitted scope without naming an unavailable tool", async () =>
   expect(text).toContain("not included");
   expect(text).toContain("base.s1");
   expect(text).not.toContain("scope_section");
+});
+
+const renderCommitMessages = (body: string) => {
+  const store = storeFixture("frame-commits-");
+  return store.run(
+    Effect.gen(function* () {
+      const ctx = yield* store.ctx();
+      const range = view();
+      const commits = [
+        { oid: range.head.commit, subject: "Manage lane builds", body },
+        {
+          oid: "3".repeat(40),
+          subject: "Explain shutdown",
+          body: "Record why the build stopped.",
+        },
+      ];
+      const commitSource: ScopeSource = {
+        ...source("S1", "commit-or-pr-text"),
+        kind: "commit-text",
+        ref: { found: "test", commits: commits.map((commit) => commit.oid) },
+        sections: sectionsOf(
+          "S1",
+          commits
+            .map((commit) => `# ${commit.subject}\n\n${commit.body}`)
+            .join("\n\n"),
+        ),
+      };
+      return yield* frameTask({
+        ctx: lookupContext(ctx, {
+          ...range,
+          commits,
+          snapshot: { ...snapshot, sources: [commitSource] },
+        }),
+        candidates: [],
+      });
+    }),
+  );
+};
+
+test("Frame sees a body-only requirement under its commit subject", async () => {
+  const { text } = await renderCommitMessages(
+    "  Archiving or deleting a channel stops builds for its lanes.\n\nKeep the shutdown reason. \n\t",
+  );
+  expect(text).toContain(
+    'kind="commits">\nS1.1 [S1] Manage lane builds\n  Archiving or deleting a channel stops builds for its lanes.\n\nKeep the shutdown reason.\nS1.2 [S1] Explain shutdown\nRecord why the build stopped.\n0 more\n</data-',
+  );
+});
+
+test("Frame keeps the subjects when the commit bodies exceed the bound", async () => {
+  const { text } = await renderCommitMessages(
+    "Release details. ".repeat(2_000),
+  );
+  expect(text).toContain(
+    'kind="commits">\nS1.1 [S1] Manage lane builds\nS1.2 [S1] Explain shutdown\n0 more\n</data-',
+  );
 });
 
 // Why: a source and one of its sections must remain distinct citation kinds on every route.
