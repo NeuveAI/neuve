@@ -1,48 +1,307 @@
 # Review pipeline
 
-A review reads a commit range and publishes batches of review units. The [pipeline record](../decisions/0005-harness-pipeline.md) gives the design. This part states what each stage hands to the next and which behaviours a measurement can name.
+A review reads a commit range and publishes batches of review units, each with a lane and, where an agent may decide, a disposition. The [pipeline record](../decisions/0005-harness-pipeline.md) gives the design and the [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md) says what a batch, a unit and a lane are. This part states what each stage hands to the next, which behaviours a measurement can name, and what shows each one working or broken.
 
-> Sample. Only the hand-off from Frame to Lane review is written. The other stages, Records and the desk follow in the same shape.
+Reach every behaviour here the same way: `neuve review <base>..<head>`, then `neuve review show <base>..<head>` for the receipt. A run's log is one file per run in the `run-logs` folder of the repository's Neuve store. The "run log" entries below name the `type` of a line in that file.
 
 ## Flow
 
 ```mermaid
 flowchart TD
-    P["Precompute<br/>reads the range and its scope"]
-    F["Frame<br/>states the goal and up to five done-when rows"]
-    M["Map<br/>groups changed files by intent"]
-    A["Assess<br/>records complexity, requirements and gaps"]
-    L["Lane review<br/>judges its sections"]
+    REQ(["Review request"])
+    P["Precompute"]
+    F["Frame"]
+    M["Map"]
+    PL["Plan"]
+    A["Assess"]
+    L["Lane review"]
+    V["Verify"]
+    D["Decide"]
+    PUB["Publish"]
+    REC[("Records")]
 
-    P -->|"done-when candidates, scope sections,<br/>commit subjects, changed areas"| F
+    REQ -->|"range, frozen settings, run clock"| P
+    P -->|"scope sections, done-when candidates,<br/>commit subjects, changed areas"| F
+    P -->|"range manifest: changed files and hunks"| M
     F -->|"goal and done-when rows"| M
-    P -->|"range manifest"| M
-    M -->|"which rows each file is judged on"| L
+    M -->|"groups of files, one batch each"| PL
+    PL -->|"reading groups of changed sections,<br/>riskiest first"| A
+    PL -->|"the same reading groups"| L
+    A -->|"impact entries and requirements"| L
     F -->|"goal and every done-when row"| L
-    A -->|"impact entries and requirements,<br/>never a level"| L
-    F -. "no goal, no rows" .-> A
+    M -->|"the rows each file is judged on"| L
+    L -->|"defect claims"| V
+    A -->|"complexity, ease of validation, gaps"| D
+    L -->|"verdict per section, comments"| D
+    V -->|"each claim confirmed, refuted<br/>or unconfirmed"| D
+    D -->|"settled batches: units, lanes,<br/>dispositions, shown comments"| PUB
+    PUB -->|"packets, one more batch each time"| REC
+
+    P -. "no range manifest" .-> PUB
+    F -. "no Frame or no Map" .-> PUB
 ```
 
-Frame is the only source of the goal and the done-when rows. Lane review receives nothing else that says what the change was asked to do. Assess receives neither.
+Two things in this flow matter most when a review gets worse.
+
+- Frame is the only source of the goal and the done-when rows. Lane review receives nothing else that says what the change was asked to do, and Assess receives neither.
+- A request for changes stands only on a claim Verify confirmed. Everything else an agent could not settle goes to a person.
 
 ## Stages
 
 | Stage | Receives | Produces | Passes on | What changes the path |
 | --- | --- | --- | --- | --- |
-| Frame | Checklist items found under "Done when" and acceptance headings of fetched scope; scope sections that fit its allowance, tickets and pull requests first; each commit's subject; the changed areas | A goal, one to five done-when rows, the kind of source they rest on, and its gaps | The goal and rows to Map and to every Lane review | An answer with a bad citation is repaired by code. No usable answer gives a fallback goal built from the changed areas, with the first five checklist items as rows |
-| Lane review | The goal and all rows; per file, the rows its Map group links; the reading of its sections; what Assess observed there | A verdict per section, what it checked, comments | Defect claims to Verify | A front task that ended with no Frame or Map ends the reading before it starts |
+| Precompute | The range, the review cycle, the frozen settings | The range manifest (changed files, hunks, owned ranges, files marked generated or vendored) and the scope snapshot (tickets, plans, documents, commit messages) | The manifest to Map and Plan; scope to Frame | A scope fetch that fails becomes a gap, never a stop. At the cut-off it is skipped and the run falls back to the plain range diff. With no manifest at all the run goes straight to Publish |
+| Frame | Checklist items under "Done when" and acceptance headings of fetched scope; scope sections that fit its allowance, tickets and pull requests first; each commit's subject; the changed areas | A goal, one to five done-when rows, the kind of source they rest on, its gaps | The goal and rows to Map and to every Lane review | One turn and one resend. An answer with a bad citation is repaired by code. No usable answer gives a fallback goal built from the changed areas, with the first five checklist items as rows |
+| Map | Frame's output and one entry per changed file, with lockfiles and generated or vendored files left out | At most six groups of files, each linked to the done-when rows it serves; the excluded files; the rows no group links | Groups to Plan as batches; per-file rows to Lane review | One turn and one resend. Files the answer misses are placed by code. No usable answer groups files by folder. Excluded files form one batch that no model reads |
+| Plan | The manifest and Map's groups. It waits for both Frame and Map | Changed sections cut at each file's own structure, packed into reading groups inside each batch | One Assess and one Lane review task per group, riskiest group first | No Frame or no Map means no readings. A section too large for one group is read alone. A larger one still is not read and goes to a person |
+| Assess | The reading of its group alone: changed rows, caller and test rows, proof records | Per section: complexity, ease of validation, requirements, impact entries, gaps | Levels and gaps to Decide; impact entries and requirements to Lane review | Two turns, no lookups, one resend of a refused answer |
+| Lane review | The goal and all rows; per file, the rows its Map group links; the reading; what Assess observed on its sections; search excerpts when the run has hybrid search | Per section a verdict (approve, request changes, unsure), what it checked, comments on lines the section owns, and claims about changed lines elsewhere | Defect claims to Verify; verdicts and comments to Decide | It starts when its group's Assess ends. Four turns, lookups in the first two. Code checks the answer, resends a refused one once, then repairs it: a section in breach becomes unsure. Unanswered sections are read once more |
+| Verify | One claim, the section as the reviewer read it, and the pinned source the claim cites | Keep or drop, with a reason | Confirmed, refuted or unconfirmed to Decide | One turn, no lookups. Identical claims share one check. A check that never started before the cut-off waits for a follow-on run |
+| Decide | Assess and Lane review outcomes per section, claim results, proof records, excluded files | Per section a lane and a verdict; units formed from a file's sections that share a lane; which comments are shown | Settled batches to Publish | Code only. A section no agent could decide is human-required with its cause |
+| Publish | Settled batches, in batch order | Packets in Records, each holding the earlier batches plus one more; gaps; the receipt | The batch overview and review desk read Records | A batch waiting on a check of a claim from another group lets ready batches publish first. A published batch is frozen |
+
+## The run's clock
+
+| Point | When | What happens | Shows in |
+| --- | --- | --- | --- |
+| Start | First attempt | The clock is stored once and survives retries | Run log `run.started` |
+| Frame and Map deadlines | 90 and 120 seconds after each step is created | The step goes to its final answer | Stage record ended by `timeout` |
+| Cut-off | 9 minutes 10 seconds into a default 10-minute run | No new model work starts. Five seconds later the run's tasks are stopped | Run log `cutoff` |
+| Ending | After the cut-off | Settled batches publish, the rest wait, and one follow-on run is asked for | Receipt `timed-out`; run log `publish.follow-on` |
+| Follow-on cap | After eight follow-on runs | Sections still not reached are settled as human-required | Gap `undecided-not-reached` |
+| Owner stop | Any time | Nothing more is published from that attempt | Review ends `aborted` |
+
+Tests for the clock are in [`review-deadline.test.ts`], [`run-clock.test.ts`], [`cutoff-stop.test.ts`] and [`pi-review-publish-phase.test.ts`]. The constants are `RUN_LIFETIME` in [`budget.ts`], the margins in [`run-schedule.ts`] and `FOLLOW_ON_CAP` in [`batch-waiter-task.ts`].
 
 ## What Frame hands to Lane review
 
-| Behaviour | How to reach it | Shows it working | Shows it broken | Rests on |
-| --- | --- | --- | --- | --- |
-| Lane review is told the goal and every done-when row Frame wrote, and nothing else about what was asked | `neuve review <base>..<head>` | The Lane review call opens with "The goal of the change" and "Its done-when conditions", holding the same rows Frame stored | The test of the Lane review task text in [`readings-reading.test.ts`](../../packages/harness/tests/readings-reading.test.ts) | `laneReviewTask` in [`prompts.ts`](../../packages/harness/src/readings/prompts.ts); the Lane review branch of `readingStep` in [`reading-task.ts`](../../packages/harness/src/pi/stages/reading-task.ts) |
-| Each file is judged only on the rows its Map group links | Same | A reading lists, per file, the linked rows | A row no group links is counted as `unlinked` in the run log's Map result | `rowsOf` in [`reading-task.ts`](../../packages/harness/src/pi/stages/reading-task.ts); `unlinkedDoneWhen` in [`review-map.ts`](../../packages/harness/src/review-map.ts) |
-| Frame sees each commit's subject, not its body | Same | The run log's `frame.inputs` line gives commits shown against commits in the range | None today. No test or log line tells whether a requirement written only in a commit body reached the rows | `frameTask` in [`frame.ts`](../../packages/harness/src/frame.ts); `scopeBlock` in [`scope-text.ts`](../../packages/harness/src/scope-text.ts), which lists commit messages without their sections |
-| Frame writes at most five rows, with distinct text | Same | The run log's `frame.result` line gives the number of rows, the gaps and whether the answer was the model's, repaired or the fallback | [`frame.test.ts`](../../packages/harness/tests/frame.test.ts) | `FrameSubmission`, `repairFrame` and `fallbackFrame` in [`frame.ts`](../../packages/harness/src/frame.ts) |
+Status: the pull request that makes Frame read commit bodies ([#203](https://github.com/NeuveAI/neuve/pull/203)) is open and under test. When it merges or closes, the third row changes and this section is updated with it.
 
-**Trap.** Nothing checks that a requirement survives from one version of Frame to the next. When a change to Frame gives it more to read, new rows can take the place of old ones inside the limit of five, and Lane review then reads the code as meeting what remains. The third row above is where that shows, and it has no check.
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| Lane review is told the goal and every done-when row Frame wrote, and nothing else about what was asked | The Lane review task opens with "The goal of the change" and "Its done-when conditions" | [`readings-steps.test.ts`]: "the Assess key holds only what was read; the Lane review key also holds the goal" | `laneReviewTask` in [`prompts.ts`]; `readingStep` in [`reading-task.ts`] |
+| Each file is judged only on the rows its Map group links. A file no row covers says so | The reading lists "done-when rows it may be judged on" per file. Run log `map.groups` counts rows no group links as `unlinked` | [`readings-scope-and-tests.test.ts`]: "on, Lane review's reading marks each file no done-when row covers…" | `rowsOf` in [`reading-task.ts`]; `composeMap` in [`review-map.ts`] |
+| Frame sees each commit's subject, not its body | Run log `frame.inputs` gives commits shown against commits in the range | **None today.** No test builds Frame's task text, and no log line holds it | `frameTask` in [`frame.ts`]; `scopeBlock` in [`scope-text.ts`] |
+| A requirement Frame was shown reaches its rows | Run log `frame.result` gives the number of rows, the gaps, and whether the answer was the model's, repaired or the fallback | **None today.** The rows' text is stored but nothing compares it with the scope from one build to the next | `FrameSubmission` and `composeFrame` in [`frame.ts`] |
+| Frame writes at most five rows, with distinct text, each citing scope it was shown | Same line | [`frame.test.ts`]: "repair removes unknown citations, duplicates and an unsupported stratum" | `frameProblems` and `repairFrame` in [`frame.ts`] |
+| A section whose change neither the goal nor a row asks for is answered unsure and listed as not asked | Run log `reading.call` counts `notAsked` | [`readings-scope-and-tests.test.ts`], the same test | `NOT_ASKED` in [`prompts.ts`] |
+
+**Trap.** Frame has room for five rows. When a change gives Frame more to read, new rows can take the place of old ones, and Lane review then reads the code as meeting what remains. The review looks calmer and has lost a requirement. Rows three and four are where that shows, and neither has a check.
+
+## Precompute, Map and Plan
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| A scope source that cannot be fetched is a gap, not a failed review | Run log `precompute.scope`; a `gap` of kind `scope` | [`scope-integration.test.ts`] | `precomputeWithScope` in [`pipeline.ts`] |
+| Lockfiles and files marked generated or vendored are left out of Map and read by no model. They form one human-suggested batch | Run log `map.manifest` counts `excluded` | [`linguist-exclusion.test.ts`]: "mapExclusion: a lockfile name first, then the repository's declaration…" | `mapExclusion` in [`review-map.ts`]; `fillGroups` in [`link.ts`] |
+| Map places every remaining file exactly once, in at most six groups | Run log `map.groups` with no missing or duplicate files | [`review-map.test.ts`]: "repair places every remaining entry once and marks code placements" | `mapProblems` and `repairMap` in [`review-map.ts`] |
+| A reading group holds at most 16 files, 48,000 characters and 40 sections, inside one batch. A file and its test land together when they fit | Run log `readings.plan` gives sections, groups and unread counts | [`reading-groups.test.ts`]: "each bound alone closes a group: files, characters, items" | `ReadingBoundsSchema` in [`reading-groups.ts`]; `planReadings` in [`plan.ts`] |
+| A section over 160,000 characters is not read and goes to a person as too large | `readings.plan` counts it under `too-large` | [`readings-plan.test.ts`]: "every owned row is in exactly one section, each read section in exactly one group, and each unread one has its cause" | `READING_TOO_LARGE` in [`plan.ts`] |
+| Groups run riskiest first. Risk here is code facts only: source before tests before documents, a public name, a removal, size | Run log `reading.call` carries each group's `rank` | [`pi-readings-priority.test.ts`] | `rankOf` in [`plan.ts`]; `byRank` in [`collect.ts`] |
+| With no Frame or no Map there are no readings, and the review says no section was judged | Run log `readings.prepare` with status `failed` | [`pi-review-readings-hook.test.ts`]: "when Frame falls back, no reading starts and the review publishes its fallback". **None today** for a first run that ends with no Map | `readingsPlanTask` in [`readings-plan-task.ts`] |
+
+## Assess and Lane review
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| Assess sees neither the goal, the rows nor the lane | Its task is the reading alone | [`readings-reading.test.ts`]: "an Assess reading holds no goal, done-when row or decision word…" | `assessTask` in [`prompts.ts`] |
+| Lane review starts after its group's Assess and is shown what Assess observed on its sections: impact entries and requirements | The reading holds "assessed impact" and "assessed must hold" lines | [`pi-readings-task.test.ts`]: "a Lane review given its group's Assess task reads after it ends and is shown what it observed" | `assessSteps` in [`reading-task.ts`]; `assessedLines` in [`reading.ts`] |
+| Lane review never sees a complexity or validation level | No such line in the reading | **None today.** No test checks the "assessed" lines carry no level | `assessedLines` in [`reading.ts`] |
+| For each changed symbol the reading shows at most one caller row and one test row. A test row is context and proves nothing | Run log `reading.call` gives `evidenceRows` | [`readings-evidence.test.ts`]: "the reading holds exactly the capped rows, from the head commit…" | [`evidence.ts`] |
+| With hybrid search, the reading shows at most two search excerpts per section | Run log `search.rows` per group | [`hybrid-search.test.ts`] | [`found.ts`] |
+| Lane review may look up code in its first two turns, within 200,000 characters | The stage note gives characters read | **None today** for the two-turn limit. The character budget is covered by [`read-many.test.ts`] | `laneReviewStep` in [`steps.ts`] |
+| Code checks every answer. A request for changes needs a defect comment on lines its section owns. An approval cannot sit beside a defect, a row marked not met, or its own unsure note | Run log `reading.call` gives `problems`; a `gap` of kind `output-repaired` | [`readings-answers.test.ts`]: "Lane review: a request with no defect, an approval beside one or beside a not-met row, become unsure" | `laneReviewIssues` and `laneReviewRepair` in [`answers.ts`] |
+| A done-when row is marked met only on two or more kinds of proof, current for the file, that agree | The row's status in the answer | [`readings-answers.test.ts`]: "Lane review: off-section comments, rows not given, met without converging proof, and missing rows" | `metProblem` in [`proof-state.ts`] |
+| A section left unanswered is read once more, alone, then left not judged | Run log `reading.call` with part `reread` | [`pi-readings-task.test.ts`]: "a reading answered whole needs no re-read…" | The `reread` phase of `readingTask` in [`reading-task.ts`] |
+| A claim about changed lines outside the reviewer's own sections is checked and lands on the unit that owns those lines | A comment on the owning unit citing the answer that raised it | [`pi-review-shape.test.ts`]: "a claim on another reading group reaches the same batch" | `claimsOf` in [`reading-task.ts`] |
+
+**Traps.**
+
+- A "could not check" note is Lane review's unsure answer. It can be false: the code may settle the question and the reviewer did not look, or ran out of lookups.
+- A test that calls the changed code is shown as context. It lifts no gap and lowers no lane.
+
+## Verify and Decide
+
+```mermaid
+stateDiagram-v2
+    [*] --> Raised: Lane review raises a defect
+    Raised --> Confirmed: Verify keeps it
+    Raised --> Refuted: Verify drops it
+    Raised --> Unconfirmed: Verify gave no answer
+    Raised --> NotReached: the cut-off came first
+    NotReached --> Raised: a follow-on run
+    Confirmed --> [*]: a request for changes rests on it
+    Refuted --> [*]: never shown
+    Unconfirmed --> [*]: shown as a question, a person decides
+```
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| Each distinct defect claim is checked once, in a fresh context with no lookups | One `verify.claim` stage per claim in the run log | [`pi-readings-task.test.ts`]: "identical defect claims make one check…" | `claimKey` and `claimVerifyStep` in [`claims.ts`] |
+| Verify drops a claim its evidence does not support. Missing or cut evidence cannot establish a claim | The stored check says drop | [`pi-review-shape.test.ts`]: "Verify reports evidence missing at the cited revision" | `verifySystem` in [`verify.ts`] |
+| A request for changes stands only on confirmed claims | Run log `reading.section` gives the verdict and what it rests on | [`readings-decide.test.ts`]: "every row of the outcome table gives its lane, undecided cause and disposition" | `decideSection` in [`decide.ts`] |
+| When Lane review asked for changes and no claim was confirmed, a person decides. The unit carries the note "The Lane review asked for changes here, but no defect it raised was confirmed, so a person decides it." | Gap `undecided-disagreed` in Records | Same test | `undecidedOf` in [`decide.ts`]; `UNDECIDED_NOTES` in [`settled.ts`] |
+| An unconfirmed defect is shown as a question. A refuted one is never shown | Run log `reading.unit` counts shown and refuted comments | [`readings-settled.test.ts`]: "a defect claim Verify neither confirmed nor refuted is handed over as a question with its claim's ID…" | [`settled.ts`] |
+| The lane comes from complexity and ease of validation: low and easy with every requirement proven is static automation; low and hard is human-suggested; high and hard is human-required; a gap sends work to human-suggested | Run log `reading.section` gives the lane and how it was reached | [`lane-rule.test.ts`]: "each cell of the matrix gives its lane, and a move raises its axis to the top" | `MATRIX` and `laneOf` in [`lane-rule.ts`] |
+| A confirmed request for changes is human-required at any complexity | The lane note says a confirmed defect raises both axes | [`lane-rule.test.ts`]: "a confirmed request for changes with low complexity is human-required…" | `confirmedMoveOf` in [`lane-rule.ts`] |
+| A unit is a file's sections that share a lane in one batch. A unit with any undecided section has no verdict | Run log `reading.unit` | [`readings-units.test.ts`]: "a file's decided and undecided sections in one lane are one unit with no verdict; a file across two lanes is two units" | `composeUnits` in [`units.ts`] |
+| An agent never approves human-required work. On that lane only its request for changes is recorded, and its review is a suggestion | Gap `approval-withheld` if an approval arrives | [`publish-sections-read.test.ts`]: "an agent approval on a human-required unit is withheld, and Records refuses one" | `applyLane` in [`disposition.ts`]; [`publish-sections.ts`] |
+| The desk shows every comment a request rests on, then three more | Run log `reading.unit` counts `shown` and `belowCut` | [`readings-units.test.ts`]: "a confirmed defect a request rests on is shown even behind three impact comments" | `rankComments` in [`units.ts`] |
+| Work no agent could judge is human-required with a note that says why: no reading completed, not reached, unsure, unconfirmed, too large, no text | Gap `undecided-` followed by the cause | [`readings-decide.test.ts`], the outcome table test | `UNDECIDED_NOTES` in [`settled.ts`] |
+| A claim on lines no section owns, or on another group's lines and never published, is kept in the run log with its anchor | Run log `review.claim-unpublished` with a reason | [`pi-review-shape.test.ts`]: "a claim on an unchanged line is kept in the run log" | `claimsOf` in [`reading-task.ts`]; `retainUnpublishedClaims` in [`batch-waiter-task.ts`] |
+| A defect claim on another group's lines that gives no failure path is dropped | Nothing | **None today.** No log line and no test | `claimsOf` in [`reading-task.ts`] |
+
+**Trap.** "A person decides" notes and false defects move together. A reviewer that raises more defects sends more claims to Verify; each one Verify drops removes the request it rested on and leaves the note behind.
+
+## Publish
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| Batches publish in batch order as they settle. A batch waiting on a claim check lets ready batches go first | Run log `publish.waiter` per batch | [`pi-review-publish-phase.test.ts`]: "a decided batch publishes while an earlier batch waits for Verify" | `batchWaiterTask` in [`batch-waiter-task.ts`] |
+| Each packet holds the earlier batches plus one more. A published batch is never written again | `packet.published` events in Records; run log `publish` with a rising `ordinal` | [`publish-sections-chain.test.ts`]: "three calls give three packets, each the previous one plus its batch" | `publishSettled` in [`publish-sections.ts`] |
+| A batch that fails the publisher's checks is refused alone and named in a gap | Run log `publish.settled` lists `refused` | [`publish-sections-refusals.test.ts`] | `checkBatch` in [`publish-sections-input.ts`] |
+| At the cut-off what settled is published and the rest is disclosed | The receipt's timeout line reads "reached: published what completed, disclosed the rest" | [`pi-review-publish-phase.test.ts`]: "at the cut-off the settled batches publish, the partial one never does, and one follow-on is asked" | `publishEnding` in [`review-task.ts`] |
+| A follow-on run continues the same packets and judges only what is left | The decided batch is unchanged after the follow-on | Same file: "a chain under one run key: the follow-on leaves the decided batch byte-equal and decides only the rest" | [`publish-sections.ts`] |
+| The receipt gives the route, time, cost, each stage's status, gaps and disclosures | `neuve review show` | [`receipt-pi-parity.test.ts`] pins the printed text | `formatReceipt` in [`receipt.ts`] |
+| The run log holds counts and timings, never prompt text or credentials | The file itself | **None today** for the promise as a whole. [`pi-review-shape.test.ts`] covers "a run-log write failure cannot fail a published review" | [`run-log.ts`]; [`call-telemetry.ts`] |
+
+## Open for the owner
+
+These are points where the code and a record say different things. The map states neither as the product's meaning.
+
+| Point | The record says | The code does |
+| --- | --- | --- |
+| A provider quota refusal | The [pipeline record](../decisions/0005-harness-pipeline.md) says it leaves its batches pending with a disclosed gap | Publish has that path and a test for it. Nothing found marks a reading as refused: a quota refusal holds the reading step, and at the cut-off its sections read as not reached and ask for a follow-on |
+| The note on work no agent judged | Both records give the note "No agent decision in this run" | The current path writes one note per cause, such as "No reading of this section completed, so a person decides it." The recorded wording is only in the older digest code in [`link.ts`] |
+| Risk floors | Both records say Decide applies risk floors | The one floor, for removals, is switched off in every review (`decideSections` in [`settled.ts`]) |
+| Who writes the batch digest | The [batch and unit record](../decisions/0007-batches-units-lanes-and-cycles.md) says code writes it | A model writes it when the briefing ran; code's text is the fallback ([`briefing.ts`]) |
+| An agent's request for changes | The same record says the agent approves or requests changes on agentic and human-suggested units | A confirmed request for changes always makes the section human-required, so a decided request never stays on those two lanes |
+| Frame and Map deadlines | The pipeline record says 90 and 120 seconds from their starts | At the deadline the step moves to one final model call, bounded only by the cut-off |
 
 ## Judging a measurement
 
-Not written in this sample. It will hold the written rule a judge follows for each stored review item, and main's measured spread from run to run, so that a difference inside the spread is not read as a regression.
+A measurement runs the same ranges on two builds and compares what each review published. Reviews vary from run to run on the same build, so a difference means something only when it falls outside that spread. The review-alignment work of 4 and 5 December 2026 read three differences as regressions before it had a written rule. One was a real loss, one was a judging error and one was a wording change.
+
+### The rule a judge follows
+
+One judge reads every stored item under this rule, without knowing which build produced it. An item is a published review comment, an unsure note, or a defect a reviewer raised that was not published.
+
+| Kind of item | True when | False when |
+| --- | --- | --- |
+| A description of the change | It describes the code at head, or the change, correctly, even when it is unimportant | It misdescribes the code |
+| A defect or risk | The failure it names can happen in this code | The code prevents it, or the claim misreads the code |
+| A missing test | No test in the range or at head covers what it names | A test covers it |
+| A "not requested" note | No commit message, subject or body, asks for or describes the change | A commit message does |
+| A "could not check" note | The question is real and stays open in the code | The code at head settles it with no failure |
+| A note on a section that only adds or removes a blank line | The section is whitespace only | It is not |
+| An "a person decides" note | Not judged. It is counted on its own | |
+
+The judge checks each item against the code and never trusts its wording. "Unclear" is for an item the code cannot settle.
+
+Each item also gets its kind from the left column as a class, and a tag when it names a tracked defect: a known defect in one of the measured ranges. An item earns the tag only when it names that defect's actual failure. Naming the same lines is not enough.
+
+### What a change must hold to
+
+These four conditions were the bar for the last measured change. They follow the owner's ruling that [a review would rather miss something than make something up](../../process/decisions.md#reviews-and-isolates-4-december-2026).
+
+1. False items stay inside main's spread.
+2. Lane review's own false defects stay at main's rate.
+3. Each tracked defect is found at main's rate.
+4. "A person decides" notes stay at main's count.
+
+### Main's spread
+
+Measured on main as it stood on 5 December 2026, with search off and Graph linked. A set is seven runs over five ranges.
+
+| Set | False items | True comments | "A person decides" notes |
+| --- | --- | --- | --- |
+| 1 | 12 | 7 | 0 |
+| 2 | 3 | 13 | 0 |
+| 3 | 2 | 12 | 0 |
+| 4 | 8 | 12 | 1 |
+| 5 | 8 | 9 | 0 |
+| 6 | 6 | 9 | 0 |
+| 7 | 9 | 7 | 0 |
+| 8 | 6 | 7 | 1 |
+| **Spread** | **2 to 12** | **7 to 13** | **0 or 1** |
+
+Main found the sign-in grouping defect of the accounts range in 14 of 16 runs.
+
+A set on a changed build that lands inside every column's spread shows no regression and no gain. One set outside the spread is a reason to read the transcripts, not a verdict.
+
+### From the class that moved to a stage
+
+| Class that moved | Stage that writes it | Section |
+| --- | --- | --- |
+| A tracked defect is found less often | Frame's rows, then what Lane review was shown | [What Frame hands to Lane review](#what-frame-hands-to-lane-review), then [Assess and Lane review](#assess-and-lane-review) |
+| More false "not requested" notes | Frame: a requirement did not reach the rows | [What Frame hands to Lane review](#what-frame-hands-to-lane-review) |
+| More false "could not check" notes | Lane review: its lookups or what the reading showed | [Assess and Lane review](#assess-and-lane-review) |
+| More false defects | Lane review raised them and Verify kept them | [Verify and Decide](#verify-and-decide) |
+| More "a person decides" notes | Verify dropped claims that requests rested on | [Verify and Decide](#verify-and-decide) |
+| Fewer true missing-test comments | Lane review: test rows are context only | [Assess and Lane review](#assess-and-lane-review) |
+| Units change lane with the same code | Assess levels or the lane rule | [Verify and Decide](#verify-and-decide) |
+| More reviews end timed out, or batches go missing | The clock or the publisher | [The run's clock](#the-runs-clock), [Publish](#publish) |
+
+[`frame.ts`]: ../../packages/harness/src/frame.ts
+[`scope-text.ts`]: ../../packages/harness/src/scope-text.ts
+[`review-map.ts`]: ../../packages/harness/src/review-map.ts
+[`pipeline.ts`]: ../../packages/harness/src/pipeline.ts
+[`link.ts`]: ../../packages/harness/src/link.ts
+[`budget.ts`]: ../../packages/harness/src/budget.ts
+[`run-schedule.ts`]: ../../packages/harness/src/run-schedule.ts
+[`reading-groups.ts`]: ../../packages/harness/src/reading-groups.ts
+[`lane-rule.ts`]: ../../packages/harness/src/lane-rule.ts
+[`disposition.ts`]: ../../packages/harness/src/disposition.ts
+[`proof-state.ts`]: ../../packages/harness/src/proof-state.ts
+[`verify.ts`]: ../../packages/harness/src/verify.ts
+[`receipt.ts`]: ../../packages/harness/src/receipt.ts
+[`run-log.ts`]: ../../packages/harness/src/run-log.ts
+[`call-telemetry.ts`]: ../../packages/harness/src/call-telemetry.ts
+[`publish-sections.ts`]: ../../packages/harness/src/publish-sections.ts
+[`publish-sections-input.ts`]: ../../packages/harness/src/publish-sections-input.ts
+[`prompts.ts`]: ../../packages/harness/src/readings/prompts.ts
+[`steps.ts`]: ../../packages/harness/src/readings/steps.ts
+[`plan.ts`]: ../../packages/harness/src/readings/plan.ts
+[`collect.ts`]: ../../packages/harness/src/readings/collect.ts
+[`reading.ts`]: ../../packages/harness/src/readings/reading.ts
+[`evidence.ts`]: ../../packages/harness/src/readings/evidence.ts
+[`found.ts`]: ../../packages/harness/src/readings/found.ts
+[`answers.ts`]: ../../packages/harness/src/readings/answers.ts
+[`claims.ts`]: ../../packages/harness/src/readings/claims.ts
+[`decide.ts`]: ../../packages/harness/src/readings/decide.ts
+[`settled.ts`]: ../../packages/harness/src/readings/settled.ts
+[`units.ts`]: ../../packages/harness/src/readings/units.ts
+[`briefing.ts`]: ../../packages/harness/src/readings/briefing.ts
+[`review-task.ts`]: ../../packages/harness/src/pi/review-task.ts
+[`reading-task.ts`]: ../../packages/harness/src/pi/stages/reading-task.ts
+[`readings-plan-task.ts`]: ../../packages/harness/src/pi/stages/readings-plan-task.ts
+[`batch-waiter-task.ts`]: ../../packages/harness/src/pi/stages/batch-waiter-task.ts
+[`frame.test.ts`]: ../../packages/harness/tests/frame.test.ts
+[`review-map.test.ts`]: ../../packages/harness/tests/review-map.test.ts
+[`linguist-exclusion.test.ts`]: ../../packages/harness/tests/linguist-exclusion.test.ts
+[`scope-integration.test.ts`]: ../../packages/harness/tests/scope-integration.test.ts
+[`reading-groups.test.ts`]: ../../packages/harness/tests/reading-groups.test.ts
+[`readings-plan.test.ts`]: ../../packages/harness/tests/readings-plan.test.ts
+[`pi-readings-priority.test.ts`]: ../../packages/harness/tests/pi-readings-priority.test.ts
+[`pi-review-readings-hook.test.ts`]: ../../packages/harness/tests/pi-review-readings-hook.test.ts
+[`readings-reading.test.ts`]: ../../packages/harness/tests/readings-reading.test.ts
+[`readings-steps.test.ts`]: ../../packages/harness/tests/readings-steps.test.ts
+[`readings-scope-and-tests.test.ts`]: ../../packages/harness/tests/readings-scope-and-tests.test.ts
+[`readings-evidence.test.ts`]: ../../packages/harness/tests/readings-evidence.test.ts
+[`hybrid-search.test.ts`]: ../../packages/harness/tests/hybrid-search.test.ts
+[`read-many.test.ts`]: ../../packages/harness/tests/read-many.test.ts
+[`readings-answers.test.ts`]: ../../packages/harness/tests/readings-answers.test.ts
+[`pi-readings-task.test.ts`]: ../../packages/harness/tests/pi-readings-task.test.ts
+[`pi-review-shape.test.ts`]: ../../packages/harness/tests/pi-review-shape.test.ts
+[`readings-decide.test.ts`]: ../../packages/harness/tests/readings-decide.test.ts
+[`readings-settled.test.ts`]: ../../packages/harness/tests/readings-settled.test.ts
+[`readings-units.test.ts`]: ../../packages/harness/tests/readings-units.test.ts
+[`lane-rule.test.ts`]: ../../packages/harness/tests/lane-rule.test.ts
+[`publish-sections-read.test.ts`]: ../../packages/harness/tests/publish-sections-read.test.ts
+[`publish-sections-chain.test.ts`]: ../../packages/harness/tests/publish-sections-chain.test.ts
+[`publish-sections-refusals.test.ts`]: ../../packages/harness/tests/publish-sections-refusals.test.ts
+[`pi-review-publish-phase.test.ts`]: ../../packages/harness/tests/pi-review-publish-phase.test.ts
+[`receipt-pi-parity.test.ts`]: ../../packages/harness/tests/receipt-pi-parity.test.ts
+[`review-deadline.test.ts`]: ../../packages/harness/tests/review-deadline.test.ts
+[`run-clock.test.ts`]: ../../packages/harness/tests/run-clock.test.ts
+[`cutoff-stop.test.ts`]: ../../packages/harness/tests/cutoff-stop.test.ts
