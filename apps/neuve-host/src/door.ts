@@ -1,4 +1,6 @@
-import { mkdir, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
@@ -33,14 +35,16 @@ export function agentRef(chat: string): string {
 /**
  * What an isolate runs, in its clone, to push its HEAD through the door. Its stdin and stdout are
  * the stream the host opened: Git's ext transport hands them to a relay that ends when the host's
- * end closes, so the push ends by itself once the host's receive-pack has answered.
+ * end closes, so the push ends by itself once the host's receive-pack has answered. The pack is
+ * not thin: the door counts every object in quarantine, and bases Git copies in to complete a thin
+ * pack would count against the push.
  */
 export function pushCommand(chat: string): string[] {
 	const relay = "exec 5<&0; cat <&5 >&4 & exec cat <&3";
 	const transport = `ext::sh -c ${relay.replaceAll("%", "%%").replaceAll(" ", "% ")}`;
 	return [
 		"sh", "-c",
-		`exec 3<&0 4>&1; git -c protocol.ext.allow=always push "$1" "HEAD:$2" 0</dev/null 1>&2`,
+		`exec 3<&0 4>&1; git -c protocol.ext.allow=always push --no-thin "$1" "HEAD:$2" 0</dev/null 1>&2`,
 		"sh", transport, agentRef(chat),
 	];
 }
@@ -54,6 +58,9 @@ export function pushCommand(chat: string): string[] {
 export async function receivePush({ repository, chat, limit, stream, signal }: DoorPush): Promise<DoorResult> {
 	if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("The door's limit must be a whole number of bytes.");
 	const ref = agentRef(chat);
+	await access(join(hooks, "pre-receive"), constants.X_OK).catch(() => {
+		throw new Error("The door's checks are missing, so it takes no push.");
+	});
 	await ensureBare(repository, signal);
 	const before = await resolve(repository, ref, signal);
 	const child = Bun.spawn([

@@ -96,6 +96,27 @@ test("a push whose objects exceed the limit gets no ref and keeps no objects", a
 	});
 });
 
+test("a small change to a large file the door already holds is counted once, not with its base", async () => {
+	await fixture(async ({ clone, door }) => {
+		// With 100 or more objects Git keeps a pushed pack whole, and a thin pack's missing bases are
+		// copied into quarantine, where the size check would count them as part of the push.
+		const large = crypto.getRandomValues(new Uint8Array(65536));
+		const file = new Uint8Array(3 << 20).map((_, index) => large[index % large.length]!);
+		await writeFile(join(clone, "large"), file);
+		await git(clone, ["add", "large"]);
+		await git(clone, ["commit", "--quiet", "-m", "large"]);
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		expect((await push(clone, door, "chat-1", 8 << 20)).after).toBe(head);
+
+		await writeFile(join(clone, "large"), new Uint8Array([...file, 1]));
+		for (let index = 0; index < 120; index++) await writeFile(join(clone, `small-${index}`), `${index}\n`);
+		await git(clone, ["add", "."]);
+		await git(clone, ["commit", "--quiet", "-m", "small change"]);
+		const next = await git(clone, ["rev-parse", "HEAD"]);
+		expect(await push(clone, door, "chat-1", 4 << 20)).toMatchObject({ before: head, after: next, ended: true });
+	});
+});
+
 test("objects the pushed commit does not reach still count toward the limit", async () => {
 	await fixture(async ({ clone, door }) => {
 		const head = await git(clone, ["rev-parse", "HEAD"]);
