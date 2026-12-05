@@ -31,22 +31,37 @@ flowchart TD
 
 ## A job
 
+This chart was made by a model checker from [the job model](models/job/Job.tla), not drawn by hand. Each step in the model is one write in [`queue.ts`] or the event log's job insert in [`log.ts`].
+
 ```mermaid
 stateDiagram-v2
-    [*] --> Waiting: requested
-    [*] --> Delayed: requested for a later time
-    Delayed --> Waiting: its time came
-    Waiting --> Active: the worker takes it
-    Active --> Completed: the handler succeeded
-    Active --> Delayed: failed with attempts left, a missed deadline included, or paused
-    Active --> Waiting: worker stopped, the job is held, or a dead worker left it
-    Active --> Failed: last attempt, a failure that cannot be retried, stall limit, or dropped
-    Waiting --> Failed: dropped
-    Delayed --> Failed: dropped
-    Failed --> Waiting: commit preparation requested again
-    Completed --> [*]
-    Failed --> [*]
+  s0: Not requested
+  s1: Delayed
+  s2: Waiting
+  s3: Failed
+  s4: Active
+  s5: Active, its worker dead
+  s6: Completed
+  [*] --> s0
+  s0 --> s1: requested for a later time
+  s0 --> s2: requested
+  s1 --> s2: its time came
+  s1 --> s3: dropped
+  s2 --> s3: dropped
+  s3 --> s2: commit preparation requested again
+  s2 --> s4: the worker takes it
+  s4 --> s1: paused, the attempt not counted or an attempt failed with attempts left
+  s4 --> s2: the worker stopped or holds the job, the attempt not counted
+  s4 --> s5: the worker dies
+  s4 --> s6: the handler succeeded
+  s4 --> s3: dropped or a failure that cannot be retried or the last attempt failed
+  s5 --> s2: the next worker puts it back
+  s5 --> s3: the next worker finds it past its stall limit or last attempt
 ```
+
+The checker walks every order of those steps and holds each one to two rules from the job policy's description in [`jobs.ts`]: a job has no more counted attempts than its kind allows, plus one for each time failed commit preparation was asked for again; and a dead worker leaves a job active no more often than its stall limit, plus the one time that fails it. Both hold, and each was first shown to fail on a model broken on purpose. The model has one job, one worker at a time, three attempts, one stall allowed and at most two revivals. It leaves out other jobs, slots and priorities, and the order in which two requests for the same key arrive.
+
+To make the chart again after a queue write changes, run the `statechart` skill of pstack on the model with [its settings](models/job/Job.cfg) and [its view](models/job/view.mjs). A rule that breaks is a finding for the owner. Never loosen the rule to make it hold.
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |

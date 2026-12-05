@@ -78,6 +78,50 @@ Two things in this flow matter most when a review gets worse.
 
 Tests for the clock are in [`review-deadline.test.ts`], [`run-clock.test.ts`], [`cutoff-stop.test.ts`] and [`pi-review-publish-phase.test.ts`]. The constants are `RUN_LIFETIME` in [`budget.ts`], the margins in [`run-schedule.ts`] and `FOLLOW_ON_CAP` in [`batch-waiter-task.ts`].
 
+## A review across its runs
+
+This chart was made by a model checker from [the review model](models/review-run/ReviewRun.tla), not drawn by hand. Each step in the model is one ending in `publishEnding` or the Publish phase of [`review-task.ts`], or the follow-on ask in [`batch-waiter-task.ts`].
+
+```mermaid
+stateDiagram-v2
+  s0: The first run is going
+  s1: Stopped by the owner
+  s2: Cut off, a follow-on run asked for
+  s3: A follow-on run is going
+  s4: Ended, batches a quota refusal stopped stay pending
+  s5: Ended, batches not reached wait for the next request
+  s6: Completed
+  s7: Ended at the last run allowed, every batch published
+  [*] --> s0
+  s0 --> s1: the owner stops the review
+  s0 --> s2: the cut-off, batches not reached
+  s2 --> s1: the owner stops the review
+  s2 --> s3: the follow-on run starts
+  s2 --> s5: the ask for a follow-on is refused or fails
+  s0 --> s4: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
+  s3 --> s1: the owner stops the review
+  s3 --> s2: the cut-off, batches not reached or the cut-off, before the follow-on made any batch
+  s3 --> s5: the follow-on ends early with no batches to publish
+  s0 --> s6: the cut-off, nothing left unread or every batch published
+  s3 --> s4: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
+  s3 --> s7: the cut-off of the last run allowed, batches not reached go to a person
+  s3 --> s6: the cut-off, nothing left unread or every batch published
+```
+
+The checker walks every order of those steps and holds each one to these rules from the [pipeline record](../decisions/0005-harness-pipeline.md):
+
+| Rule | Holds |
+| --- | --- |
+| A review asks for no more follow-on runs than its cap | Yes |
+| A batch the run did not reach waits for a follow-on run, or the newest packet says it waits for the next review request | Yes |
+| A published batch never changes | Yes |
+| An owner's stop publishes nothing more | Yes |
+| A batch a provider quota refusal stopped is never in a completed review | Only by how the model is built: its quota refusal follows the record, and the code's path is [open for the owner](#open-for-the-owner) |
+
+Each rule was first shown to fail on a model broken on purpose. The model has two batches, two follow-on runs allowed where the product allows eight, and one review request. It leaves out a run attempt that fails and is retried, a second review request, and everything inside a stage.
+
+To make the chart again after the ending or the follow-on ask changes, run the `statechart` skill of pstack on the model with [its settings](models/review-run/ReviewRun.cfg) and [its view](models/review-run/view.mjs). A rule that breaks is a finding for the owner. Never loosen the rule to make it hold.
+
 ## What Frame hands to Lane review
 
 Status: the pull request that makes Frame read commit bodies ([#203](https://github.com/NeuveAI/neuve/pull/203)) is open and under test. If it merges, the row "Frame sees each commit's subject, not its body" becomes "subject and body", and more text then competes for the five rows. If it closes, the row stays. Either way this section is updated with it.
