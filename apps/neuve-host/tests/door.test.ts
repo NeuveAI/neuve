@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentRef, pushCommand, receivePush } from "../src/door";
@@ -159,4 +159,34 @@ test("a chat id that is not a plain name is refused before Git runs", async () =
 	for (const chat of ["", "../main", "a/b", "-x", "a b", "a.lock"]) {
 		expect(() => agentRef(chat)).toThrow();
 	}
+});
+
+test("when receiving fails, the isolate's push process is stopped, not left waiting for the door", async () => {
+	await fixture(async ({ clone, door }) => {
+		// A stand-in for Apple's container tool: it runs the push in the clone, as `container exec` does
+		// in the isolate, and writes its pid so the test can see whether it is still running. Bun finds
+		// executables on the PATH it started with, so the door runs in a child Bun given that PATH.
+		const tools = join(clone, "..", "tools");
+		const pid = join(tools, "pid");
+		await Bun.write(join(tools, "container"), `#!/bin/sh\necho $$ > "${pid}"\ncd "$4" || exit 1\nshift 5\nexec "$@"\n`);
+		await chmod(join(tools, "container"), 0o755);
+		await writeFile(door, "not a repository");
+		const script = `
+			const { receiveFromIsolate } = await import(${JSON.stringify(join(import.meta.dir, "../src/door.ts"))});
+			const received = receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", limit: 1 << 20 });
+			await Bun.sleep(500);
+			console.log(await received.then(() => "received", (error) => error.message));
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], { env: { ...env, PATH: `${tools}:${env.PATH}` }, stdout: "pipe", stderr: "pipe" });
+		// The door refuses the file it was given as its repository, after the push has been started.
+		expect((await new Response(child.stdout).text()).trim()).toBe("Git failed with exit status 128.");
+
+		// A push stopped before its first line ran never wrote its pid; one that got going must be gone.
+		const started = await readFile(pid, "utf8").catch(() => undefined);
+		if (started === undefined) return;
+		const pusher = Number(started);
+		const running = (() => { try { process.kill(pusher, 0); return true; } catch { return false; } })();
+		if (running) process.kill(pusher);
+		expect(running).toBe(false);
+	});
 });

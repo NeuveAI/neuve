@@ -82,7 +82,10 @@ export async function receivePush({ repository, chat, limit, stream, signal }: D
 	return { ref, before, after: await resolve(repository, ref, signal) };
 }
 
-/** Runs the push in `isolate`'s clone at `clone` with Apple's container tool and receives it. */
+/**
+ * Runs the push in `isolate`'s clone at `clone` with Apple's container tool and receives it. When
+ * receiving fails, the pushing process is stopped and reaped before the error is thrown.
+ */
 export async function receiveFromIsolate(
 	{ isolate, clone, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string },
 ): Promise<DoorResult> {
@@ -90,9 +93,14 @@ export async function receiveFromIsolate(
 		stdin: "pipe", stdout: "pipe", stderr: "ignore",
 		...(push.signal ? { signal: push.signal } : {}),
 	});
-	const result = await receivePush({ ...push, stream: { output: pusher.stdout, input: pusher.stdin } });
-	await pusher.exited;
-	return result;
+	try {
+		return await receivePush({ ...push, stream: { output: pusher.stdout, input: pusher.stdin } });
+	} catch (error) {
+		pusher.kill();
+		throw error;
+	} finally {
+		await pusher.exited;
+	}
 }
 
 function gitEnv() {
