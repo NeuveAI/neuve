@@ -98,7 +98,7 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | Only a person answers a permission request, and only a person sets whether a chat is attended | An agent's answer is refused | [`approvals.test.ts`]: "approval refusals check the author first and preserve the recorded response"; "attendance changes on a busy chat, persists when omitted, and stays local to the chat" | `requirePerson` in [`approvals.ts`]; the attendance check in [`channel.ts`] |
 | A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld"; [`runtime-work.test.ts`]: "plan mode limits tools and workspace access on a $runtimeName runtime" | `approvalPolicy` in [`transcript.ts`] |
 | A request left open when the runtime ends, or when Neuve restarts, is closed with its reason | "This request closed when Neuve restarted." | [`workspace-chat-runtime-approvals.test.ts`]: "attach closes approvals left open in the stored channel before any turn starts" | `closedReason` in [`approvals.ts`] |
-| A review requested from any shell Ace started is tied to its chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats" | `aceChatEnvironment` in [`identity.ts`] |
+| A review requested from a shell that carries its chat's variable, which Ace sets in the shells it starts, is tied to that chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats". **None today** for a shell Ace starts carrying the variable | `aceChatEnvironment` in [`identity.ts`] |
 
 ## Work lanes
 
@@ -144,7 +144,7 @@ stateDiagram-v2
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| A chat or a review route names an account, and the account names the runtime that runs it | The built-in accounts | [`workspace-chat-runtime-production.test.ts`]: "production sources deliver a worker chat through a fake Claude executable and reject the signed-out account" | `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
+| A chat names an account, and the account's runtime runs it. A review route names an account the same way | The built-in accounts | [`workspace-chat-runtime-production.test.ts`]: "production sources deliver a worker chat through a fake Claude executable and reject the signed-out account" covers a chat. **None today** found for a review route's account reaching its runtime | `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
 | An account that is refused is told apart from one that is absent | The readiness answer | [`contract-refused-account.test.ts`]: "a refused account is distinct from absent through lookup, checkTurn, capabilities and readiness" | [`registry.ts`] |
 
 ## Open for the owner

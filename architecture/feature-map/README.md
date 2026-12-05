@@ -91,6 +91,9 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | Each engine run in the harness has a time limit once it starts | [Graph and search](graph-and-search.md#the-boundary-to-graph) |
 | With hybrid preparation off, a commit queues no hybrid job and nothing says so | [Graph and search](graph-and-search.md#commit-time-preparation) |
 | Lookups never read the working tree | [Graph and search](graph-and-search.md#lookups-a-reviewing-agent-may-call) |
+| A shell Ace starts carries its chat's variable, so a review from it is tied to the chat | [Ace](ace.md#chats-questions-and-permission-requests) |
+| A review route's account reaches its runtime | [Ace](ace.md#accounts-and-runtimes) |
+| `neuve records stats` finds a second copy of state when there is one | [Records](records.md#the-log-the-tables-and-the-stores) |
 | The waiting mark lifts when the person answers | [Ace](ace.md#chats-questions-and-permission-requests) |
 | A waiting agent of a plan marks the channel's row in the sidebar | [Ace](ace.md#chats-questions-and-permission-requests) |
 
