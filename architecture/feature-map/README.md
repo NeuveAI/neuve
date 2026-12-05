@@ -92,7 +92,6 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | With hybrid preparation off, a commit queues no hybrid job and nothing says so | [Graph and search](graph-and-search.md#commit-time-preparation) |
 | Lookups never read the working tree | [Graph and search](graph-and-search.md#lookups-a-reviewing-agent-may-call) |
 | The waiting mark lifts when the person answers | [Ace](ace.md#chats-questions-and-permission-requests) |
-| An excerpt left out of a reading for a removed line or a caller's line is counted nowhere | [Graph and search](graph-and-search.md#prepared-data-and-a-review) |
 | A waiting agent of a plan marks the channel's row in the sidebar | [Ace](ace.md#chats-questions-and-permission-requests) |
 
 Some tests that do exist run only where the built Graph engine is present, or where a Unix socket can be bound, and pass silently otherwise. A row that rests on one of them is checked in CI and not in a lane's worktree. Many of the review desk's controls have Storybook stories and no test; no CI job runs the stories.
