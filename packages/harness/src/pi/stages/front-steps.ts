@@ -108,6 +108,7 @@ export const frameStep = (
         ctx.log.write({
           type: "frame.result",
           conditions: frame.doneWhen.length,
+          doneWhen: frame.doneWhen.map((row) => row.text),
           gaps: frame.gaps.length,
           source: frame.source,
         });

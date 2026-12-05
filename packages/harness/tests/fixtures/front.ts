@@ -145,6 +145,11 @@ export const runFront = async (
                             candidateId: null,
                             sectionId: null,
                           },
+                          {
+                            text: "Consumers keep the same export name",
+                            candidateId: null,
+                            sectionId: null,
+                          },
                         ],
                       }
                     : {
@@ -153,7 +158,7 @@ export const runFront = async (
                             label: "Value",
                             why: "Updates the exported value.",
                             tier: "core",
-                            doneWhen: ["D1"],
+                            doneWhen: ["D1", "D2"],
                             entries: ["f1"],
                           },
                         ],
