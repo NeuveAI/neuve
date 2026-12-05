@@ -11,14 +11,15 @@
 // range still open; and which reviewed commits descend from which. A git failure must never read as
 // "gone" (that would empty the list), and a change already on the default branch before a branch
 // forked is not that branch landing. A branch rebased with a changed commit leaves its older head
-// gone, which is how only the newest review of a rebased branch counts.
+// gone, which is how only the newest review of a rebased branch counts. A rebase keeps each
+// commit's patch-id, which is how a rebased review a later one carries says a newer one replaced it.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, test } from "bun:test"
 
 import { movedPast } from "./branch-moved.server"
-import { ancestryOf, rangeEnds } from "./range-done.server"
+import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
 import { orNone } from "./reviews.server"
 
 const directories: Array<string> = []
@@ -184,6 +185,9 @@ test("a directory git can't read says nothing: no range is gone, and the load fa
   await expect(
     ancestryOf(at, ["a".repeat(40), "b".repeat(40)])
   ).rejects.toThrow()
+  await expect(
+    rangePatchesOf(at, [{ baseOid: "a".repeat(40), headOid: "b".repeat(40) }])
+  ).rejects.toThrow()
   expect(
     await orNone(rangeEnds(at, ranges), new Map(), "how the ranges ended")
   ).toEqual(new Map())
@@ -254,4 +258,39 @@ test("a branch rebased with a changed commit leaves the older head gone, and the
       ])
     )
   ).toEqual({ before: "gone" })
+})
+
+test("a rebase keeps each commit's patch-id; a changed commit doesn't", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-rebase-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  const base = commit(at, "base")
+  git(at, "checkout", "--quiet", "-b", "before")
+  commit(at, "one")
+  const before = commit(at, "two")
+  // The default branch moves on; the branch is replayed onto it, with one more commit.
+  git(at, "checkout", "--quiet", "main")
+  const moved = commit(at, "elsewhere")
+  git(at, "checkout", "--quiet", "-b", "after")
+  git(at, "cherry-pick", "--quiet", `${base}..${before}`)
+  const after = commit(at, "three")
+  // Another branch changes "two" before replaying.
+  git(at, "checkout", "--quiet", "-b", "changed", moved)
+  commit(at, "one")
+  writeFileSync(join(at, "two"), "different")
+  git(at, "add", "two")
+  git(at, "commit", "--quiet", "-m", "two, changed")
+  const changed = git(at, "rev-parse", "HEAD")
+  const patches = await rangePatchesOf(at, [
+    { baseOid: base, headOid: before },
+    { baseOid: moved, headOid: after },
+    { baseOid: moved, headOid: changed },
+  ])
+  const of = (range: string) => new Set(patches.get(range))
+  const gone = [...of(`${base}..${before}`)]
+  expect(gone).toHaveLength(2)
+  expect(gone.every((patch) => of(`${moved}..${after}`).has(patch))).toBe(true)
+  expect(gone.every((patch) => of(`${moved}..${changed}`).has(patch))).toBe(
+    false
+  )
 })

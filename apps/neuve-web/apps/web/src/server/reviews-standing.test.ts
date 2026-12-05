@@ -914,6 +914,73 @@ test("past the newest 200 reviews, All, Waiting on you and what waits read every
   }
 })
 
+test("a rebased review a later one carries says a newer one replaced it, even beside a review whose commits the repository no longer holds", async () => {
+  // Why: an older review says a newer one exists, and one unreadable range must not cost the
+  // rebase rule its answers.
+  const repo = mkdtempSync(join(tmpdir(), "reviews-rebased-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  const git = (...args: Array<string>) => {
+    const run = Bun.spawnSync(["git", "-C", repo, ...args], {
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: repo,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    })
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString())
+    return run.stdout.toString().trim()
+  }
+  const commit = (file: string) => {
+    writeFileSync(join(repo, file), file)
+    git("add", file)
+    git("commit", "--quiet", "-m", file)
+    return git("rev-parse", "HEAD")
+  }
+  try {
+    git("init", "--quiet", "-b", "main")
+    const base = commit("base")
+    // Reviewed once, then rebased onto a moved main and reviewed again; the first branch is gone.
+    git("checkout", "--quiet", "-b", "first")
+    commit("one")
+    const firstHead = commit("two")
+    git("checkout", "--quiet", "main")
+    const moved = commit("elsewhere")
+    git("checkout", "--quiet", "-b", "second")
+    git("cherry-pick", "--quiet", `${base}..${firstHead}`)
+    const secondHead = git("rev-parse", "HEAD")
+    git("checkout", "--quiet", "main")
+    git("branch", "--quiet", "-D", "first")
+
+    const rebased = oldReview(firstHead, [{ lane: "human-required" }], base)
+    // A review of commits this repository never held.
+    const missing = oldReview("ddddddd", [{ lane: "human-required" }])
+    const replay = oldReview(secondHead, [{ lane: "human-required" }], moved)
+    await seed([rebased, missing, replay], storeLocationIn(join(repo, ".git")))
+    process.env[REPOSITORY_VARIABLE] = repo
+
+    const read = await reviewsRead({ page: 1, filter: "waiting" })
+    if (read.status !== "ready") throw new Error("no reviews read")
+    // The missing review's work is gone too: it waits no more.
+    expect(read.data.reviews.map((review) => review.id)).toEqual([
+      replay.cycleId,
+    ])
+    expect(read.data.waiting.units).toBe(1)
+    // Under All, the rebased review says a newer one holds it.
+    const all = await reviewsRead({ page: 1, filter: "all" })
+    if (all.status !== "ready") throw new Error("no reviews read")
+    expect(
+      all.data.reviews.find((review) => review.id === rebased.cycleId)
+    ).toMatchObject({ newer: true, gate: [] })
+  } finally {
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 test("a unit waits only while its review's work is live: merged, squash-merged, rebased or missing work waits no more", async () => {
   // Why: a human-required unit stops waiting once its work is merged or rewritten. A squash merge
   // leaves the reviewed head off main while its branch may stay on origin, and a rebase that changes

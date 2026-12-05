@@ -10,8 +10,8 @@
 //
 // Why: "Waiting on you" is the default list. Which
 // reviews it holds and in what order decide what a person opens first, so they are pinned here: a
-// review a later review's range holds is never counted beside it, a unit nobody decided stops
-// waiting once its review's work is merged or rewritten, and human-required work comes first. A cycle's own address counts
+// review a later review's range holds is never counted beside it, a review whose work is merged or
+// rewritten asks for nothing more, and human-required work comes first. A cycle's own address counts
 // its lanes across every batch and its desk opens on the first human-required unit that waits,
 // even when that unit is in a later batch.
 import { expect, test } from "bun:test"
@@ -21,6 +21,7 @@ import {
   NO_STANDING,
   defaultListOf,
   entryUnitOf,
+  rebasedOf,
   replacedOf,
   summaryOf,
   waitingOf,
@@ -289,7 +290,7 @@ test("Waiting on you lists human-required work first; a merged or rewritten revi
   expect(across.waiting).toHaveLength(3)
 })
 
-test("a merged or rewritten review keeps the decisions made on it and asks for nothing more", () => {
+test('a review whose work ended with a unit undecided asks for nothing: no squares, no "to decide", no "Decided"', () => {
   const ended = review([
     {
       batchId: "b1",
@@ -307,10 +308,37 @@ test("a merged or rewritten review keeps the decisions made on it and asks for n
     ended: new Set(["u1", "u2", "u3"]),
   }
   const summary = summaryOf(ended, standing, new Set(), undefined)
-  expect(summary.gate).toEqual([
-    { lane: "human-required", mark: "changes-requested" },
-  ])
+  expect(summary.gate).toEqual([])
   expect(summary.batches[0]?.needYou).toBe(0)
   expect(entryUnitOf(ended.batches[0]?.units ?? [], standing)).toBeUndefined()
   expect(waitingOf([ended], standing).units).toBe(0)
+})
+
+test("a gone review a later whole review carries commit for commit counts once; one it doesn't carry stays", () => {
+  const reviews = [
+    ranged("01A", "o", "a"),
+    ranged("01B", "o", "b"),
+    ranged("01C", "p", "c"),
+    // Stopped with batches unpublished: it carries nothing yet.
+    { ...ranged("01D", "p", "d"), pendingBatches: 1 },
+  ]
+  const ends = new Map([
+    ["01A", "gone" as const],
+    ["01B", "gone" as const],
+  ])
+  const patches: Record<string, Array<string>> = {
+    "01A": ["p1", "p2"],
+    "01B": ["p3"],
+    "01C": ["p1", "p2", "p4"],
+    "01D": ["p3"],
+  }
+  // 01A's every commit is in 01C; 01B's only commit is in 01D, which isn't whole.
+  expect([
+    ...rebasedOf(reviews, ends, (review) => patches[review.cycleId]),
+  ]).toEqual(["01A"])
+  // One commit 01C lacks keeps 01A listed.
+  patches["01A"] = ["p1", "p5"]
+  expect(
+    rebasedOf(reviews, ends, (review) => patches[review.cycleId]).size
+  ).toBe(0)
 })

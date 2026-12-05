@@ -25,7 +25,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## What shows it worked
 
 - The lane bar's counts match the units listed, and its "waiting on you" count falls when the person decides a unit.
-- A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it, or until its work is merged or rewritten.
+- A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it, or until its work is merged or rewritten; then its review asks for nothing more.
 - The Reviews list's tabs and its count of what waits read the same reviews.
 - The header reads "Live" while the page follows changes, and "Reconnecting" when updates have stopped.
 
