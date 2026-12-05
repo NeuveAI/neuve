@@ -87,25 +87,25 @@ stateDiagram-v2
   s0: The first run is going
   s1: Stopped by the owner
   s2: Cut off, a follow-on run asked for
-  s3: A follow-on run is going
-  s4: Ended, batches a quota refusal stopped stay pending
+  s3: Ended, batches a quota refusal stopped stay pending
+  s4: A follow-on run is going
   s5: Ended, batches not reached wait for the next request
   s6: Completed
   s7: Ended at the last run allowed, every batch published
   [*] --> s0
   s0 --> s1: the owner stops the review
   s0 --> s2: the cut-off, batches not reached
+  s0 --> s3: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
   s2 --> s1: the owner stops the review
-  s2 --> s3: the follow-on run starts
+  s2 --> s4: the follow-on run starts
   s2 --> s5: the ask for a follow-on is refused or fails
-  s0 --> s4: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
-  s3 --> s1: the owner stops the review
-  s3 --> s2: the cut-off, batches not reached or the cut-off, before the follow-on made any batch
-  s3 --> s5: the follow-on ends early with no batches to publish
+  s4 --> s1: the owner stops the review
+  s4 --> s2: the cut-off, batches not reached or the cut-off, before the follow-on made any batch
+  s4 --> s5: the follow-on ends early with no batches to publish
   s0 --> s6: the cut-off, nothing left unread or every batch published
-  s3 --> s4: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
-  s3 --> s7: the cut-off of the last run allowed, batches not reached go to a person
-  s3 --> s6: the cut-off, nothing left unread or every batch published
+  s4 --> s3: the cut-off of the last run allowed, batches not reached go to a person or the cut-off, only refused batches left
+  s4 --> s7: the cut-off of the last run allowed, batches not reached go to a person
+  s4 --> s6: the cut-off, nothing left unread or every batch published
 ```
 
 The checker walks every order of those steps and holds each one to these rules from the [pipeline record](../decisions/0005-harness-pipeline.md):
@@ -118,7 +118,7 @@ The checker walks every order of those steps and holds each one to these rules f
 | An owner's stop publishes nothing more | Yes |
 | A batch a provider quota refusal stopped is never in a completed review | Only by how the model is built: its quota refusal follows the record, and the code's path is [open for the owner](#open-for-the-owner) |
 
-Each rule was first shown to fail on a model broken on purpose. The model has two batches, two follow-on runs allowed where the product allows eight, and one review request. It leaves out a run attempt that fails and is retried, a second review request, and everything inside a stage.
+Each rule was first shown to fail on a model broken on purpose. The model has two batches, two follow-on runs allowed where the product allows eight, and one review request. It leaves out a run attempt that fails and is retried, a second review request, everything inside a stage, and a follow-on with no batches that cannot read what the earlier runs published, which then writes no packet.
 
 To make the chart again after the ending or the follow-on ask changes, run the `statechart` skill of pstack on the model with [its settings](models/review-run/ReviewRun.cfg) and [its view](models/review-run/view.mjs). A rule that breaks is a finding for the owner. Never loosen the rule to make it hold.
 

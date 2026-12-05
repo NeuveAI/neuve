@@ -11,7 +11,8 @@ VARIABLES batch, run, followOns, startedWork, waits
 
 vars == <<batch, run, followOns, startedWork, waits>>
 
-\* waits: what the newest packet says the unread batches wait for once no follow-on is coming.
+\* waits: what the gap in the newest packet says the batches not reached wait for when no
+\* follow-on starts. The ending call writes it at the cut-off, before the follow-on is asked for.
 \* batch: "unread" (its readings are not done), "refused" (a provider quota refusal),
 \* "settled" (decided, not yet published), "published", "published-undecided" (published as
 \* human-required because no run reached it).
@@ -63,7 +64,8 @@ CutOffAsksFollowOn ==
   /\ run = "running" /\ Unread # {} /\ Refused = {} /\ followOns < Cap
   /\ batch' = PublishSettled
   /\ run' = "asked"
-  /\ UNCHANGED <<followOns, startedWork, waits>>
+  /\ waits' = "the next request"
+  /\ UNCHANGED <<followOns, startedWork>>
 
 \* The last run the review is allowed (the cap, or a quota refusal): batches not reached settle
 \* as human-required. Refused batches stay as they are.
@@ -88,20 +90,20 @@ FollowOnStarts ==
   /\ run' = "running" /\ followOns' = followOns + 1 /\ startedWork' = FALSE
   /\ UNCHANGED <<batch, waits>>
 
-\* The ask is stored after the ending call. Refused, answered "cap-reached" or thrown, it is a
-\* recorded outcome and the batches stay pending (the Publish phase in review-task.ts).
+\* The ask comes after the ending call is stored. Refused, answered "cap-reached" or thrown, it
+\* is a logged outcome that writes nothing to the packet (the Publish phase in review-task.ts).
 FollowOnAskFails ==
   /\ run = "asked"
   /\ run' = "timed-out"
-  /\ waits' = IF Unread # {} THEN "the next request" ELSE waits
-  /\ UNCHANGED <<batch, followOns, startedWork>>
+  /\ UNCHANGED <<batch, followOns, startedWork, waits>>
 
 \* A follow-on run cut off before it made any batch asks for the next one, as a per-batch
 \* ending does (ask: past, in the no-batches ending of review-task.ts).
 FollowOnCutOffWithNoBatches ==
   /\ run = "running" /\ followOns > 0 /\ ~startedWork /\ Unread # {}
   /\ run' = "asked"
-  /\ UNCHANGED <<batch, followOns, startedWork, waits>>
+  /\ waits' = "the next request"
+  /\ UNCHANGED <<batch, followOns, startedWork>>
 
 \* A follow-on run that ends before its cut-off with no batches to publish asks for none.
 FollowOnMakesNoBatches ==
