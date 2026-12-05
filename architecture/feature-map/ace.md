@@ -98,7 +98,7 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | Only a person answers a permission request, and only a person sets whether a chat is attended | An agent's answer is refused | [`approvals.test.ts`]: "approval refusals check the author first and preserve the recorded response"; "attendance changes on a busy chat, persists when omitted, and stays local to the chat" | `requirePerson` in [`approvals.ts`]; the attendance check in [`channel.ts`] |
 | A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld"; [`runtime-work.test.ts`]: "plan mode limits tools and workspace access on a $runtimeName runtime" | `approvalPolicy` in [`transcript.ts`] |
 | A request left open when the runtime ends, or when Neuve restarts, is closed with its reason | "This request closed when Neuve restarted." | [`workspace-chat-runtime-approvals.test.ts`]: "attach closes approvals left open in the stored channel before any turn starts" | `closedReason` in [`approvals.ts`] |
-| A review requested from a shell that carries its chat's variable, which Ace sets in the shells it starts, is tied to that chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats". **None today** for a shell Ace starts carrying the variable | `aceChatEnvironment` in [`identity.ts`] |
+| A review requested from a shell that carries its chat's variable, which Ace sets in the shells it starts, is tied to that chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats". [`session.test.ts`]: "an Ace chat reaches the Codex process and its restricted shell environment" and [`runtime.test.ts`]: "a Claude Code subprocess inherits its Ace chat" check that the two runtimes pass on a chat's variable they are given. **None today** for Ace setting it, in the worker's shell environment or in a runtime chat's settings | `aceChatEnvironment` in [`identity.ts`] |
 
 ## Work lanes
 
@@ -144,7 +144,7 @@ stateDiagram-v2
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
-| A chat names an account, and the account's runtime runs it. A review route names an account the same way | The built-in accounts | [`workspace-chat-runtime-production.test.ts`]: "production sources deliver a worker chat through a fake Claude executable and reject the signed-out account" covers a chat. **None today** found for a review route's account reaching its runtime | `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
+| A chat names an account, and the account's runtime runs it. A review route names an account the same way | The built-in accounts | [`workspace-chat-runtime-production.test.ts`]: "production sources deliver a worker chat through a fake Claude executable and reject the signed-out account" covers a chat. [`runtime-branch.test.ts`]: "a Claude route on a loop-owning account runs the contract engine through openAttempt" covers a review route's account running its stage on that account's runtime | `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
 | An account that is refused is told apart from one that is absent | The readiness answer | [`contract-refused-account.test.ts`]: "a refused account is distinct from absent through lookup, checkTurn, capabilities and readiness" | [`registry.ts`] |
 
 ## Open for the owner
@@ -194,3 +194,6 @@ stateDiagram-v2
 [`app.tsx`]: ../../apps/app/src/app.tsx
 [`runtime-tools.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
 [`runtime-work.test.ts`]: ../../packages/harness/tests/chat-runtime/runtime-work.test.ts
+[`runtime-branch.test.ts`]: ../../packages/harness/tests/pi/stages/runtime-branch.test.ts
+[`session.test.ts`]: ../../packages/runtime-codex/tests/session.test.ts
+[`runtime.test.ts`]: ../../packages/runtime-claude/tests/runtime.test.ts
