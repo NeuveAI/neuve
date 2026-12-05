@@ -4,6 +4,8 @@ This folder describes the system that follows from the owner's [design decisions
 
 These records describe the target architecture.
 
+The [feature map](feature-map/README.md) says what a person or an agent can do with Neuve, and the [state flows](state-flows/README.md) follow each feature down to its stages and checks. Both sit beside these records. They state what each part promises, what each stage of a process hands to the next, and what shows a behaviour working or broken, so a regression can name the behaviour and the stage.
+
 ## Layers
 
 Neuve has six base layers. Each owns its own internal abstractions and talks to the others only through the boundaries listed here. See [0001](decisions/0001-layers-and-responsibilities.md).
