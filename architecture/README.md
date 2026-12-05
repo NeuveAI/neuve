@@ -4,7 +4,7 @@ This folder describes the system that follows from the owner's [design decisions
 
 These records describe the target architecture.
 
-The [state flows](state-flows/README.md) sit beside these records. They state what each part promises, what each stage of a process hands to the next, and what shows a behaviour working or broken, so a regression can name the behaviour and the stage.
+The [feature map](feature-map/README.md) says what a person or an agent can do with Neuve, and the [state flows](state-flows/README.md) follow each feature down to its stages and checks. Both sit beside these records. They state what each part promises, what each stage of a process hands to the next, and what shows a behaviour working or broken, so a regression can name the behaviour and the stage.
 
 ## Layers
 

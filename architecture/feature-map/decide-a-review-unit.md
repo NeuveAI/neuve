@@ -1,0 +1,54 @@
+# Assess a review unit and record a disposition
+
+A person reads one review unit on the review desk, with as much explanation as the review delivery stop they chose gives, and records a disposition in the decision dock: approve, agree, request changes, or comment, as the unit's review lane allows. An agent's disposition arrives with the unit, recorded by the review itself.
+
+## Sub-features
+
+- **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only.
+- **Choose how much is explained.** The review delivery dial offers the stops the unit has content for. At the last stop, human-required work offers a suggested review.
+- **Decide in the dock.** Each lane has its own actions, in the table below.
+- **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left.
+- **Undo.** A person withdraws their own decision and the unit waits again.
+- **Move between units.** The unit rail lists the batch's units or files, each with the disposition that stands on it, and a meter of what still needs a decision.
+- **Mark a file viewed, and give feedback on the review.**
+
+| Review lane | What a person can record |
+| --- | --- |
+| Human-required | Approve, or request changes |
+| Human-suggested | Request changes; agree when the agent approved, or approve when the agent requested changes |
+| Agentic review | Comment, or request changes |
+| Static automation | Nothing: the check's result settles it |
+
+## How a person reaches it
+
+- From the batch overview, open a unit. Or follow the cycle's link from a review request.
+- Decide in the decision dock at the foot of the desk.
+
+## How an agent reaches it
+
+- An agent does not use the desk. The reviewing agent's disposition is recorded by the review, on agentic and human-suggested work.
+- On human-required work an agent's review is only the suggested review. An agent never records or sends a disposition in a person's name.
+- An agent reads a person's requests for changes with `neuve review show`, and acts on them as the [shipped skill's lanes reference](../../apps/neuve-cli/skills/neuve/references/lanes-and-dispositions.md) tells it.
+
+## What shows it worked
+
+- After a decision and a reload, the dock reads "You approved this unit" or "You requested changes", with Undo.
+- The unit leaves "Needs your decision" on the desk, the overview's waiting count falls, and `neuve review show` prints the unit as closed by a person's disposition.
+- After Undo, the unit waits again everywhere.
+
+## Gotchas
+
+- A request for changes is sent only with words or an attached marker. With both empty, sending does nothing.
+- A comment on lines the unit does not own is refused.
+- A suggested review is not a disposition until the person sends it, and sending it records the person as the actor.
+- Digests, the context margin and marker pins are advisory. None approves anything.
+- A file's viewed mark and the review delivery stop are kept in one browser only.
+- The feedback controls show only when the person turns feedback on in Settings.
+- The dock hides approval on agentic work, but the desk's server and Records would accept one. That, the optional comment on an approval, and where review delivery is kept are [open for the owner](../state-flows/review-desk.md#open-for-the-owner).
+- Comment threads between a person and an agent are not on the desk today.
+
+## Flows behind it
+
+- [Review desk](../state-flows/review-desk.md#review-desk) for the desk's rules.
+- [Dispositions](../state-flows/records.md#dispositions) for who may record, withdraw or replace one.
+- [Verify and Decide](../state-flows/review-pipeline.md#verify-and-decide) for how a unit got its lane and its agent's disposition.

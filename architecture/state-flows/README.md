@@ -1,8 +1,8 @@
-# Feature map and state flows
+# State flows
 
-This folder states what Neuve promises to do, how to reach each behaviour, and what shows it working or broken. The owner asked for it on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the behaviour and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
+This folder tells how Neuve works underneath its features: each process as a flow, each stage with what it receives and passes on, and each rule with the check that covers it. The owner asked for it on 5 December 2026, in the [ruling that Neuve keeps a feature map and state flows](../../process/decisions.md#reviews-and-isolates-4-december-2026), so that a regression names the feature and the stage where it broke. It builds what the [verification principle](../../foundations/07-verification-and-evidence.md#what-the-reference-contributes) already asked for.
 
-The [architecture records](../README.md) say how the system is built and why. This folder says what a person or an agent can observe. It points at code, records and decisions and repeats none of them.
+The [feature map](../feature-map/README.md) says what a person or an agent can do and see, one file per feature. The [architecture records](../README.md) say how the system is built and why. This folder sits between them: it follows a feature down to the stage and the check. It points at code, records and decisions and repeats none of them.
 
 ## Parts
 
@@ -31,28 +31,28 @@ Each part has the same three kinds of section.
 | Shows it broken | The test, log line or stored value that changes when it fails. "None today" when nothing would |
 | Rests on | The code, record or decision the row was drawn from |
 
-A part ends with the points **open for the owner**: places where code and a record or decision say different things. The map states neither side as the product's meaning. A target an architecture record already calls unbuilt is marked **Not built** and is not a disagreement.
+A part ends with the points **open for the owner**: places where code and a record or decision say different things. These flows state neither side as the product's meaning. A target an architecture record already calls unbuilt is marked **Not built** and is not a disagreement.
 
-## From a symptom to a stage
+## From a symptom to a feature and a flow
 
-Start here when a measurement or a person reports that something got worse.
+Start here when a measurement or a person reports that something got worse. The feature says what the user lost. The flow says where to look for the cause.
 
-| Symptom | Look at | Why there |
-| --- | --- | --- |
-| A review stops raising a defect or risk it raised before, and its done-when rows read as met | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Lane review judges scope fit against Frame's rows. A requirement missing from the rows is one Lane review is never asked about |
-| A review says a change was not requested when a commit message asks for it | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Frame is shown each commit's subject and not its body |
-| A review says it could not check something the code settles | [Assess and Lane review](review-pipeline.md#assess-and-lane-review) | That note is Lane review's unsure answer. Its lookups end after two turns |
-| More units carry "a person decides" with no defect shown | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify dropped the claim a request for changes rested on. The note has six other causes, named on the run log's `reading.section` line |
-| A false defect reaches the desk | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify kept a claim, or left it unconfirmed and it was shown as a question |
-| A unit changes lane though its code did not change | [Verify and Decide](review-pipeline.md#verify-and-decide) | The lane comes from Assess's two levels and the lane rule |
-| Reviews end timed out, or a batch is missing from the desk | [The run's clock](review-pipeline.md#the-runs-clock) and [Publish](review-pipeline.md#publish) | A cut-off publishes what settled and asks for a follow-on run |
-| A review was requested and nothing happens | [Flow of a review request](neuve-command.md#flow-of-a-review-request), then [the worker](records.md#the-worker) | The job waits for a worker that has the route's sign-in, or is held by one that lacks it |
-| A commit was made and the next review has no caller rows or search excerpts | [Flow from a commit to prepared data](graph-and-search.md#flow-from-a-commit-to-prepared-data) | A review searches nothing, and a reading waits only so long for relations not yet stored. At commit time relations are skipped off a branch tip, and hybrid preparation is off unless the settings turn it on |
-| "work may have been duplicated" appears | [The boundary to Graph](graph-and-search.md#the-boundary-to-graph) | The machine's engine could not hold a shared-work claim. The work ran anyway |
-| A unit shows as waiting on a person, or stops waiting, with no new decision | [Batch overview](review-desk.md#batch-overview), then [Dispositions](records.md#dispositions) | What waits is read from Records' judgement against the unit's current lane |
-| A plan's agent does not start | [The agents of an approved plan](ace.md#the-agents-of-an-approved-plan) | Its start is held for work that has not landed, it is queued for a place from the engine, or the channel is shared |
-| A work lane or its uncommitted work is gone after an archive | [Work lanes](ace.md#work-lanes) | Uncommitted work is saved as a snapshot before a lane is removed, and restored when its chat runs again |
-| Two measurement rounds differ and nobody can say whether it matters | [Judging a measurement](review-pipeline.md#judging-a-measurement) | The written rule and main's spread from run to run |
+| Symptom | Feature | Flow to look at | Why there |
+| --- | --- | --- | --- |
+| A review stops raising a defect or risk it raised before, and its done-when rows read as met | [Start a review](../feature-map/start-a-review.md) | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Lane review judges scope fit against Frame's rows. A requirement missing from the rows is one Lane review is never asked about |
+| A review says a change was not requested when a commit message asks for it | [Start a review](../feature-map/start-a-review.md) | [What Frame hands to Lane review](review-pipeline.md#what-frame-hands-to-lane-review) | Frame is shown each commit's subject and not its body |
+| A review says it could not check something the code settles | [Start a review](../feature-map/start-a-review.md) | [Assess and Lane review](review-pipeline.md#assess-and-lane-review) | That note is Lane review's unsure answer. Its lookups end after two turns |
+| More units carry "a person decides" with no defect shown | [Assess a review unit](../feature-map/decide-a-review-unit.md) | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify dropped the claim a request for changes rested on. The note has six other causes, named on the run log's `reading.section` line |
+| A false defect reaches the desk | [Assess a review unit](../feature-map/decide-a-review-unit.md) | [Verify and Decide](review-pipeline.md#verify-and-decide) | Verify kept a claim, or left it unconfirmed and it was shown as a question |
+| A unit changes lane though its code did not change | [Review again after changes](../feature-map/review-again-after-changes.md) | [Verify and Decide](review-pipeline.md#verify-and-decide) | The lane comes from Assess's two levels and the lane rule |
+| Reviews end timed out, or a batch is missing from the desk | [Start a review](../feature-map/start-a-review.md) | [The run's clock](review-pipeline.md#the-runs-clock) and [Publish](review-pipeline.md#publish) | A cut-off publishes what settled and asks for a follow-on run |
+| A review was requested and nothing happens | [Start a review](../feature-map/start-a-review.md) | [Flow of a review request](neuve-command.md#flow-of-a-review-request), then [the worker](records.md#the-worker) | The job waits for a worker that has the route's sign-in, or is held by one that lacks it |
+| A commit was made and the next review has no caller rows or search excerpts | [Start a review](../feature-map/start-a-review.md) | [Flow from a commit to prepared data](graph-and-search.md#flow-from-a-commit-to-prepared-data) | A review searches nothing, and a reading waits only so long for relations not yet stored. At commit time relations are skipped off a branch tip, and hybrid preparation is off unless the settings turn it on |
+| "work may have been duplicated" appears | [Run heavy work within capacity](../feature-map/run-within-capacity.md) | [The boundary to Graph](graph-and-search.md#the-boundary-to-graph) | The machine's engine could not hold a shared-work claim. The work ran anyway |
+| A unit shows as waiting on a person, or stops waiting, with no new decision | [See what a batch needs](../feature-map/see-what-a-batch-needs.md) | [Batch overview](review-desk.md#batch-overview), then [Dispositions](records.md#dispositions) | What waits is read from Records' judgement against the unit's current lane |
+| A plan's agent does not start | [Plan work and have agents build it](../feature-map/plan-and-build.md) | [The agents of an approved plan](ace.md#the-agents-of-an-approved-plan) | Its start is held for work that has not landed, it is queued for a place from the engine, or the channel is shared |
+| A work lane or its uncommitted work is gone after an archive | [Work with an agent in a thread](../feature-map/work-in-a-thread.md) | [Work lanes](ace.md#work-lanes) | Uncommitted work is saved as a snapshot before a lane is removed, and restored when its chat runs again |
+| Two measurement rounds differ and nobody can say whether it matters | [Start a review](../feature-map/start-a-review.md) | [Judging a measurement](review-pipeline.md#judging-a-measurement) | The written rule and main's spread from run to run |
 
 ## Behaviours nothing checks today
 
@@ -154,4 +154,4 @@ Each part lists its own, with both sides. Together:
 
 ## Keeping it true
 
-A change that alters a behaviour, a stage's inputs or outputs, or a check updates its row in the same change. Rows name files and symbols, not line numbers, so they survive edits nearby. A row that code contradicts is either a defect in the code or drift in the map. Fix drift here. Report a defect, and never rewrite the row to match it.
+A change that alters a behaviour, a stage's inputs or outputs, or a check updates its row in the same change. Rows name files and symbols, not line numbers, so they survive edits nearby. A row that code contradicts is either a defect in the code or drift in this folder. Fix drift here. Report a defect, and never rewrite the row to match it.

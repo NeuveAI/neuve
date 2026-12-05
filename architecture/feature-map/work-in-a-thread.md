@@ -1,0 +1,42 @@
+# Work with an agent in a thread
+
+A person writes in a thread and an agent works in the chat's work lane, on the account the chat names. When the agent needs an answer or a permission, the chat is marked as waiting on the person until they answer.
+
+## Sub-features
+
+- **A chat and its work lane.** The lane is a Git worktree on a branch of the channel, started from the checkout's current commit.
+- **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
+- **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
+- **Archive and return.** Archiving removes the lane and keeps its branch. Uncommitted work is saved first and comes back when the chat runs again.
+- **Review cards.** A review requested from the chat's shell shows in the chat with links to the batch and the desk.
+
+## How a person reaches it
+
+- Write in a thread of a coding channel in Ace. Choose the chat's account in the composer.
+- Answer a question or a request on its card in the chat.
+
+## How an agent reaches it
+
+- The chat's tools, which run in the chat's sandbox and work lane.
+- Raise a question, or a permission request, and wait. An agent cannot answer a permission request or set whether a chat is attended.
+
+## What shows it worked
+
+- The agent's changes are in the lane's worktree, which `git worktree list` shows.
+- A waiting chat reads "Needs you: the agent is waiting for your answer", and the mark lifts when the person answers.
+- After an archive, the branch is still there, and running the chat again brings the lane back with its uncommitted work.
+
+## Gotchas
+
+- A runtime asks for permission only when it has tools of its own and supports such requests, the chat is attended, and the chat is not planning.
+- A request left open when the runtime ends, or when Neuve restarts, is closed with its reason.
+- A lane whose state a snapshot cannot hold is kept on archive, not removed: a merge in progress, a nested repository, staged changes that differ from its files, or a locked lane.
+- Saved work is never restored onto a branch that has moved on.
+- A lanes folder inside the project is refused.
+- The app's words for the waiting mark differ from the vocabulary's "Waiting on you", which is [open for the owner](../state-flows/ace.md#open-for-the-owner).
+
+## Flows behind it
+
+- [Chats, questions and permission requests](../state-flows/ace.md#chats-questions-and-permission-requests).
+- [Work lanes](../state-flows/ace.md#work-lanes).
+- [Accounts and runtimes](../state-flows/ace.md#accounts-and-runtimes).
