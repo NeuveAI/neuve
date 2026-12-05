@@ -13,7 +13,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## How a person reaches it
 
 - Run `neuve review desk` and open the address it prints. The Reviews list is the first page, and a batch opens its overview.
-- Follow the cycle's link that a review request printed. It opens that review's page: its batches, its lane counts, and "Open next", which goes to the first human-required unit that waits, else the first unit that waits, else the first unit.
+- Follow the cycle's link that a review request printed. It opens that review's page: its batches, its lane counts, and, while a unit waits, "Open next", which goes to the first human-required unit that waits, else the first unit that waits.
 
 ## How an agent reaches it
 

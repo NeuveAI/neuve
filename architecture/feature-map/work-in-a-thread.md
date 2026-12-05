@@ -23,7 +23,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 ## What shows it worked
 
 - The agent's changes are in the lane's worktree, which `git worktree list` shows.
-- A waiting chat's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer", shown to the person whose message started the run. It lifts when they answer.
+- While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
 ## Gotchas

@@ -12,7 +12,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 
 ## How a person reaches it
 
-- Choose "Start a review" on the Reviews list of the review desk. It offers the branch's work past its base, and is there only when the branch has no review yet, has moved past its newest finished review, or its newest review failed.
+- Choose "Start a review" on the Reviews list of the review desk. It offers the branch's work past its base, and is there only when the repository has no review yet, when the checked-out head has moved past the repository's newest finished review, or when the newest review failed.
 - Run `neuve review <base>..<head>` in a repository that is set up, and `neuve review show <base>..<head>` to read the result.
 
 ## How an agent reaches it

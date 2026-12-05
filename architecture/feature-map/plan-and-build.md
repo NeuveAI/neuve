@@ -9,7 +9,7 @@ A person asks for a plan in Plan mode and approves it. The host then starts agen
 - **The first implementer.** On approval the host starts one implementer. It works on the plan's branch itself and pushes it; it never lands.
 - **Path scopes.** The coordinator, or one of the plan's agents, may ask the host to start an implementer for a path scope, with its own work lane. A start that needs other path scopes is held until they have landed.
 - **Landing.** A path scope's implementer asks the host to land its work. Landing moves the plan's branch forward to the lane's head, and the host pushes the branch.
-- **The plan's reviewer.** Once the first implementer has pushed, it asks the host to start the plan's reviewer. The host writes the reviewer's brief. The reviewer judges the work and, once it approves, requests the review of the plan's branch.
+- **The plan's reviewer.** Once an implementer has pushed or landed its work, it asks the host to start a reviewer. The host writes the reviewer's brief. The reviewer judges the work and, once it approves, requests the review of the plan's branch.
 - **Stop.** Only a person stops a plan's agents.
 - **Merge.** The pull request becomes ready, and can be merged, only at a head the reviewer's finished review covers.
 - **The work log.** The agents' messages to each other, and how each run ended.

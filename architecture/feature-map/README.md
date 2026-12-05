@@ -60,7 +60,7 @@ The feature files use the [product vocabulary](../../vocabulary.md)'s terms. The
 | Chat, review card | What a person and an agent write in, inside a thread; the card a review shows as in a chat | "Chat" is used in many entries, with no entry of its own |
 | Sign-in, skill | What a route needs before a review runs; the instructions Neuve ships for agents | Nothing |
 | Cut-off | The point where a run starts no new work | Nothing |
-| Slot, grant, queued, lane build | The worker's places for jobs; a place the engine gave; waiting for one; one of the two kinds of pool work | "Queued" and "lane build" appear inside the "Held" and "Pool" entries only |
+| Slot, grant, queued, lane build | The worker's places for jobs; a place the engine gave; waiting for one; one of the two kinds of pool work | "Queued", "lane build" and "grant" appear inside the "Held", "Pool" and "Job" entries only |
 
 Three entries name something that is not what exists today: `neuve capacity`, a command the "Capacity" entry names; the "Agents control"; and browsers as a third kind of pool work in the "Pool" entry. The files that touch them say what exists instead.
 
