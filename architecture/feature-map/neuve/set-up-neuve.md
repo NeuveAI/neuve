@@ -2,15 +2,15 @@
 
 A person, or an agent the person asked, sets Neuve up in a repository, signs in the account a review runs on, turns on the capture of agent sessions, installs the skill, and later checks health and upgrades. After it, scope reads, proof and reviews work in that repository.
 
-**Parts it touches:** Command, Graph. The web app has no part in it.
+**Parts it touches:** Command, Graph, Web app.
 
 ## Sub-features
 
-- **Set up.** `neuve setup` records this copy of Neuve for the repository, checks its Graph engine can work there, and chooses the route a review runs on.
+- **Set up.** `neuve setup` records this copy of Neuve for the repository, checks its Graph engine can work there, and chooses the route a review runs on. *(Command, Graph)*
 - **Sign in the account a review runs on.** The person signs in the model account of the chosen route. Status names a signed-in account and its expiry; the Anthropic route has only its key. *(Command)*
 - **Capture agent sessions.** `neuve setup hooks` installs Git hooks and agent hooks, which tie proof, vents and commits to the session that made them. *(Command)*
 - **Install the skill.** `neuve skills install` gives agents the instructions for using Neuve. *(Command)*
-- **Check health.** `neuve doctor` names each missing thing with its fix.
+- **Check health.** `neuve doctor` names each missing thing with its fix, the Graph engine and the installed review desk among them.
 - **Settings.** `neuve settings` reads or sets one key. *(Command)*
 - **Upgrade.** `neuve upgrade` installs a release. `neuve setup upgrade` brings every repository set up on the machine to the new version's steps. *(Command)*
 

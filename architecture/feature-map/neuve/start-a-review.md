@@ -9,7 +9,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 - **Request a range.** The range is written `<base>..<head>`. The same range, plan and settings always name the same review, so a second request joins the first. *(Command, Web app)*
 - **Follow or detach.** The request follows the run to its end, or returns as soon as the job is queued. *(Command)*
 - **Read the result.** The published batches, each unit's lane, owned ranges, comments, disposition and whether it still waits on a person, then the gaps the run disclosed. *(Command)*
-- **Batches arrive as they settle.** A ready batch publishes without waiting for the others. A run that is cut off publishes what settled and asks for a follow-on run for the rest. *(Graph: the review reads the data Graph prepared; the stages themselves are the harness)*
+- **Batches arrive as they settle.** A ready batch publishes without waiting for the others. A run that is cut off publishes what settled and asks for a follow-on run for the rest. *(Command, Web app: both show batches as they come. The stages themselves are the harness, which reads the data Graph prepared)*
 - **Get to the desk.** The request ends with the review desk's address for the cycle, or the command that opens the desk. *(Command, Web app)*
 
 ## How a person reaches it

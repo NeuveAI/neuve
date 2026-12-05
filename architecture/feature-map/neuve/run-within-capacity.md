@@ -8,11 +8,11 @@ Lane builds and agents each take a place before they start, wait when the machin
 
 ## Sub-features
 
-- **The engine.** One engine per machine admits whole processes into two pools, lane builds and agents, in arrival order. Each pool's size comes from the machine's threads. Graph's own commands run under the engine's grants too.
+- **The engine.** One engine per machine admits whole processes into two pools, lane builds and agents, in arrival order. Each pool's size comes from the machine's threads. The Graph commands that a review or commit-time preparation starts take a CPU grant from the engine; a scope read's do not.
 - **The worker and its jobs.** One worker per repository takes the repository's jobs, a review among them, one job per slot. *(Command)*
 - **See what holds and what waits.** The repository's jobs and the machine's pool grants in one list. *(Command)*
 - **Run a command in a pool.** A command starts once the engine grants it a place. *(Command)*
-- **Queued agents.** A plan's agent that waits for a place reads queued in Ace and starts when a place frees. *(none of the three: this is Ace)*
+- **Queued agents.** A plan's agent that waits for a place reads queued in Ace and starts when a place frees. *(Command, which runs Ace's chat runtime)*
 
 ## How a person reaches it
 

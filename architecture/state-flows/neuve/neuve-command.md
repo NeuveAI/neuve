@@ -2,7 +2,7 @@
 
 The `neuve` command is how a person or an agent sets Neuve up, reads scope, records proof, requests a review and reads its receipt. The [shipped skill](../../../apps/neuve-cli/skills/neuve/SKILL.md) tells agents how to use it and the [release record](../../decisions/0010-release-and-distribution.md) says how it is installed. This part states what each command promises and what shows it working or broken. What a review does after it is requested is the [review pipeline](review-pipeline.md); what the worker and its jobs do is [Records](records.md).
 
-**Parts it touches:** Command throughout. Graph in scope reads and in the preparation commands.
+**Parts it touches:** Command throughout. Graph in scope reads, setup, health and the preparation commands. Web app where the command serves the desk, prints its address and checks it is installed.
 
 Reach every behaviour here by running the command named in its row. Every command ends with an exit code, and a failure is one message on the error stream, or one JSON object there when `--json` was given.
 

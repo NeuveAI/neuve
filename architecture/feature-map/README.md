@@ -22,7 +22,7 @@ Each Neuve feature is tagged with the parts of Neuve it touches: the **command**
 | [Assess a review unit and record a disposition](neuve/decide-a-review-unit.md) | A unit is decided by the one its lane names | Yes | Yes | |
 | [Review again after changes](neuve/review-again-after-changes.md) | Fixes get a new cycle, and a person is not asked again about unchanged work without a reason | Yes | Yes | |
 | **Running Neuve** | | | | |
-| [Set Neuve up in a repository and keep it working](neuve/set-up-neuve.md) | Scope reads, proof and reviews work in the repository, on the person's account | Yes | | Yes |
+| [Set Neuve up in a repository and keep it working](neuve/set-up-neuve.md) | Scope reads, proof and reviews work in the repository, on the person's account | Yes | Yes | Yes |
 | [Run heavy work within the machine's capacity](neuve/run-within-capacity.md) (crosses into Ace) | Many lanes run without overloading the machine, and what waits is visible | Yes | | Yes |
 | [See which agents did the work, and what got in their way](neuve/see-agents-work.md) | A person knows which agent sessions made which commits, and what made them hard | Yes | | |
 

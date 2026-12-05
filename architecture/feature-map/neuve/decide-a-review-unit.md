@@ -2,17 +2,17 @@
 
 A person reads one review unit on the review desk, with as much explanation as the review delivery stop they chose gives, and records a disposition in the decision dock: approve, agree, request changes, or comment, as the unit's review lane allows. An agent's disposition arrives with the unit, recorded by the review itself.
 
-**Parts it touches:** Web app, Command. Every sub-feature is the web app; the command is how an agent reads the result. Graph has no part in it.
+**Parts it touches:** Web app, Command. The command is how an agent reads the result. Graph has no part in it.
 
 ## Sub-features
 
-- **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only.
-- **Choose how much is explained.** The review delivery dial offers the stops the unit has content for. At the last stop, human-required work offers a suggested review.
-- **Decide in the dock.** Each lane has its own actions, in the table below.
-- **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left.
-- **Undo.** A person withdraws their own decision. A human-required unit waits again; on the other lanes the agent's disposition stands again.
-- **Move between units.** The unit rail lists the batch's units or files, each with the disposition that stands on it, and a meter of what still needs a decision.
-- **Mark a file viewed, and give feedback on the review.**
+- **Read the unit.** Its digest, the diff of the lines it owns, and the context margin beside it. Other units' lines fold away and are read-only. *(Web app)*
+- **Choose how much is explained.** The review delivery dial offers the stops the unit has content for. At the last stop, human-required work offers a suggested review. *(Web app)*
+- **Decide in the dock.** Each lane has its own actions, in the table below. *(Web app)*
+- **Comment on lines.** A review comment is recorded on lines the unit owns. One set aside is kept as a draft until the page is left. *(Web app)*
+- **Undo.** A person withdraws their own decision. A human-required unit waits again; on the other lanes the agent's disposition stands again. *(Web app)*
+- **Move between units.** The unit rail lists the batch's units or files, each with the disposition that stands on it, and a meter of what still needs a decision. *(Web app)*
+- **Mark a file viewed, and give feedback on the review.** *(Web app)*
 
 | Review lane | What a person can record |
 | --- | --- |

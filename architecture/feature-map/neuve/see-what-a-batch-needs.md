@@ -2,15 +2,15 @@
 
 A person opens the batch overview and sees what one batch holds and what waits on them: the batch digest, the lane bar, and the review units that need their decision. An agent reads the same from the review's printed result and sends the person the link.
 
-**Parts it touches:** Web app, Command. Every sub-feature is the web app; the command opens the desk and prints the same result for an agent. Graph has no part in it.
+**Parts it touches:** Web app, Command. The command opens the desk and prints the same result for an agent. Graph has no part in it.
 
 ## Sub-features
 
-- **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand.
-- **The batch digest.** What the batch changes and why it is one batch.
-- **The lane bar.** The batch's units counted by review lane, and how many wait on the person.
-- **What waits.** A human-required unit waits on the person while no person has a current decision on it.
-- **Live state.** A review still running says whether it is queued, has no worker, is held for a sign-in, or is working. A batch not yet published is counted as pending.
+- **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand. *(Web app)*
+- **The batch digest.** What the batch changes and why it is one batch. *(Web app)*
+- **The lane bar.** The batch's units counted by review lane, and how many wait on the person. *(Web app)*
+- **What waits.** A human-required unit waits on the person while no person has a current decision on it. *(Web app)*
+- **Live state.** A review still running says whether it is queued, has no worker, is held for a sign-in, or is working. A batch not yet published is counted as pending. *(Web app)*
 
 ## How a person reaches it
 

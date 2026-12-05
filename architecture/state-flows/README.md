@@ -13,7 +13,7 @@ The flows are grouped by product, as the [feature map](../feature-map/README.md)
 | Flow | Covers | Command | Web app | Graph |
 | --- | --- | --- | --- | --- |
 | [Review pipeline](neuve/review-pipeline.md) | A review of a commit range, stage by stage, from reading the range to publishing batches, and how a measurement of it is judged. Its own code is the harness | | | Yes |
-| [The `neuve` command](neuve/neuve-command.md) | Setup, sign-in, scope reads, proof, review requests and receipts, and the review cycle as reads see it | Yes | | Yes |
+| [The `neuve` command](neuve/neuve-command.md) | Setup, sign-in, scope reads, proof, review requests and receipts, and the review cycle as reads see it | Yes | Yes | Yes |
 | [Records](neuve/records.md) | The store, the worker and its jobs, dispositions and identity. Its own code is Records | Yes | Yes | |
 | [Review desk and batch overview](neuve/review-desk.md) | What a person sees and decides, and starting a review from the desk | Yes | Yes | |
 | [Graph and search](neuve/graph-and-search.md) | The boundary to Graph, commit-time preparation, and what a review reads of it | Yes | | Yes |
