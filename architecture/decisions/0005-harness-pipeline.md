@@ -21,7 +21,7 @@ The plan task waits for Frame and Map. If the front task ends without a Map, it 
 
 Frame and Map have one turn and one invalid-answer retry each. Their deadlines are 90 and 120 seconds from their respective starts. Assess can resend a refused answer. Lane review can look up context, answer, and resend a refused answer. Verify uses one turn. A reading may reread unanswered sections once.
 
-A default run lasts ten minutes and stops model work at 9:10. A cut-off retains stored readings and checks. A batch with sections the run did not reach waits for a follow-on run, up to eight follow-ons. At the cap, work no agent could judge is human-required with the note "No agent decision in this run". Work too large for a reading has the same lane. A provider quota refusal leaves its batches pending with a disclosed gap. An owner stop ends publication from that attempt.
+A default run lasts ten minutes and stops model work at 9:10. A cut-off retains stored readings and checks. A batch with sections the run did not reach waits for a follow-on run, up to eight follow-ons, or for the next review request when no follow-on starts. At the cap, work no agent could judge is human-required with the note "No agent decision in this run". Work too large for a reading has the same lane. A provider quota refusal leaves its batches pending with a disclosed gap. An owner stop ends publication from that attempt.
 
 ## Retained boundaries
 

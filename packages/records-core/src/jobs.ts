@@ -100,7 +100,10 @@ export interface JobPolicy {
   readonly priority: number;
   /** Among waiting jobs of the kind: `oldest` first (enqueue order) or `newest` first. */
   readonly order: "oldest" | "newest";
-  /** Attempts in total, counting a stalled attempt; the last failure is final. */
+  /**
+   * Attempts in total, counting a stalled attempt. The last failure is final until the job is
+   * asked for again where its kind is revived; each such request gives one more attempt.
+   */
   readonly maxAttempts: number;
   /**
    * Delays between attempts: step `n` gives the delay after the `n`th failed attempt. The delay is
