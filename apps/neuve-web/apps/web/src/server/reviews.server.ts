@@ -23,15 +23,15 @@ import { repositoryName } from "./git-source.server"
 import { git } from "./git.server"
 import { excludedSections, LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
+import { ancestryOf, rangeEnds } from "./range-done.server"
 import type { RangeEnd } from "./range-done.server"
 import { NoStore, readRecords, repository } from "./records.server"
 
 /**
- * The Reviews page's load (`/`): every review of the repository, newest run
- * first, ten to a page, through records-core's `ReviewList`. What waits on
- * a person, and the "Waiting on you" filter, are counted over the newest
- * `WAITING_CAP` reviews in one read; its span says how many it read.
+ * The Reviews page's load (`/`): every review of the repository run since
+ * the last clear, newest run first, ten to a page, through records-core's
+ * `ReviewList`. All, "Waiting on you" and what waits on a person are counted
+ * over that one set of reviews.
  *
  * A unit waits on a person while Records' closure rule
  * (`Dispositions.judgeDispositions`) still needs a person's act on it: a
@@ -43,21 +43,21 @@ import { NoStore, readRecords, repository } from "./records.server"
  * link's `laterThan`, leads from it to a unit that opens, which counts in
  * its own review instead. Nor does any unit of a review a later published
  * review's range holds (`replacedOf`): that review reviewed the same
- * changes, so only the newest review per branch counts. A review
- * whose every human unit is taken over is older: its row asks for nothing
- * and says a newer review replaced it. The BFF decides nothing: Records says
- * each review's state, lanes, lineage and dispositions, and git says how
- * the ranges relate and whether one landed.
+ * changes, so only the newest review per branch counts. Nor does a unit
+ * nobody decided in a review whose work ended (`RangeEnd`): merged, or
+ * rewritten so its head is on no branch or tag, a rebased branch's older
+ * review among them. A review whose every human unit is taken over is
+ * older: its row asks for nothing and says a newer review replaced it. The
+ * BFF decides nothing: Records says each review's state, lanes, lineage and
+ * dispositions, and git says how the ranges relate and whether one ended.
  *
  * "Waiting on you", the default list, holds the reviews with a unit that
- * waits, landed ones only while a human-required unit waits
- * (`listedByDefault`), human-required work first (`defaultListOf`). The
- * header's counts and "Open next" count over it. A cycle's own address
- * (`cycle`) lists that one review, wherever it stands.
+ * waits, human-required work first (`defaultListOf`). The header's counts
+ * and "Open next" count over it. A cycle's own address (`cycle`) lists that
+ * one review, wherever it stands.
  */
 
 export const PAGE_SIZE = 10
-export const WAITING_CAP = ReviewList.LIMIT_MAX
 
 type Listed = ReviewList.ListedReview
 type RecordedLane = ReviewList.ListedUnit["lane"]
@@ -98,12 +98,15 @@ export interface UnitStanding {
   readonly decided: ReadonlyMap<string, Verdict>
   /** Units no agent read: a lockfile or a generated file. */
   readonly notRead: ReadonlySet<string>
+  /** Units of reviews whose work was merged or rewritten (`RangeEnd`). */
+  readonly ended: ReadonlySet<string>
 }
 
 export const NO_STANDING: UnitStanding = {
   takenOver: new Set(),
   decided: new Map(),
   notRead: new Set(),
+  ended: new Set(),
 }
 
 export const markOf = (
@@ -126,11 +129,16 @@ const humanLane = (
     : undefined
 }
 
-/** A human unit this review asks about: not taken over, and read by an agent. */
+/**
+ * A human unit this review asks about: not taken over, read by an agent, and
+ * live, or decided while it was (a unit of ended work nobody decided asks for
+ * nothing).
+ */
 export const asks = (standing: UnitStanding) => (unit: ReviewList.ListedUnit) =>
   humanLane(unit) !== undefined &&
   !standing.takenOver.has(unit.unitId) &&
-  !standing.notRead.has(unit.unitId)
+  !standing.notRead.has(unit.unitId) &&
+  (!standing.ended.has(unit.unitId) || standing.decided.has(unit.unitId))
 
 const units = (review: Listed) => review.batches.flatMap((batch) => batch.units)
 
@@ -170,35 +178,6 @@ const wholeOf = (review: Listed, facts: LaneFacts = LANE_FACTS) =>
   review.batches.length > 0 && facts.listedPendingBatches(review) === 0
 
 /**
- * The gone reviews (`ends`) a later whole review carries: every commit of
- * the gone range has a commit of the later range with the same patch-id,
- * git's rebase equivalence (`git cherry`). A rebased pull request reviewed
- * again counts once. A gone review with a commit no later review carries
- * stays.
- */
-export const rebasedOf = (
-  reviews: ReadonlyArray<Listed>,
-  ends: ReadonlyMap<string, RangeEnd>,
-  patchesOf: (review: Listed) => ReadonlyArray<string> | undefined,
-  facts: LaneFacts = LANE_FACTS
-): ReadonlySet<string> =>
-  new Set(
-    reviews
-      .filter((earlier) => {
-        if (ends.get(earlier.cycleId) !== "gone") return false
-        const own = patchesOf(earlier) ?? []
-        if (own.length === 0) return false
-        return reviews.some((later) => {
-          if (later.cycleId <= earlier.cycleId || !wholeOf(later, facts))
-            return false
-          const carried = new Set(patchesOf(later) ?? [])
-          return own.every((patch) => carried.has(patch))
-        })
-      })
-      .map((review) => review.cycleId)
-  )
-
-/**
  * The reviews a later review replaces: one opened later, with every batch
  * published, whose base is at or before the earlier base and whose head is
  * at or past the earlier head. It reviewed the same changes, and decisions
@@ -226,57 +205,23 @@ export const replacedOf = (
   )
 
 /**
- * Whether "Waiting on you" lists a review, given its units that wait
- * and how its range ended. A review still open is listed while
- * anything of it waits; a landed or gone one (its commits rewritten, maybe
- * landed under new hashes) only while a human-required unit waits, since a
- * person still decides it.
- */
-export const listedByDefault = (
-  waiting: number,
-  required: number,
-  end: RangeEnd | undefined
-) => (end === undefined ? waiting > 0 : required > 0)
-
-/**
- * "Waiting on you": the reviews `listedByDefault` holds, newest run first
- * within each group: open reviews with a human-required unit that waits,
- * then landed or gone ones with one, then the rest.
+ * "Waiting on you": the reviews with a unit that waits, newest run first
+ * within each group: those with a human-required unit that waits, then the
+ * rest.
  */
 export const defaultListOf = (
   reviews: ReadonlyArray<Listed>,
-  standing: UnitStanding,
-  ends: ReadonlyMap<string, RangeEnd>
-): ReadonlyArray<Listed> => {
-  const rank = (review: Listed) => {
-    if (requiredWaiting(review, standing).length === 0) return 2
-    return ends.has(review.cycleId) ? 1 : 0
-  }
-  return reviews
-    .filter((review) =>
-      listedByDefault(
-        waitingUnits(review, standing).length,
-        requiredWaiting(review, standing).length,
-        ends.get(review.cycleId)
-      )
-    )
-    .map((review, index) => ({ review, index, rank: rank(review) }))
+  standing: UnitStanding
+): ReadonlyArray<Listed> =>
+  reviews
+    .filter((review) => waitingUnits(review, standing).length > 0)
+    .map((review, index) => ({
+      review,
+      index,
+      rank: requiredWaiting(review, standing).length > 0 ? 0 : 1,
+    }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .map(({ review }) => review)
-}
-
-/**
- * What a list ("Waiting on you" or All) holds after a clear ("Clear"): the
- * reviews run after it. What waits on a person still counts every review,
- * cleared or not.
- */
-export const afterClear = (
-  reviews: ReadonlyArray<Listed>,
-  cleared: string | undefined
-): ReadonlyArray<Listed> =>
-  cleared === undefined
-    ? reviews
-    : reviews.filter((review) => Date.parse(review.at) > Date.parse(cleared))
 
 /** Every human unit of the review is held by a later review: it asks for nothing. */
 const isOlder = (review: Listed, standing: UnitStanding) => {
@@ -414,11 +359,7 @@ export const standingOf = (
       })
       if (later !== undefined) taken.add(unit.unitId)
     }
-    const partial: UnitStanding = {
-      takenOver: taken,
-      decided: new Map(),
-      notRead: new Set(),
-    }
+    const partial: UnitStanding = { ...NO_STANDING, takenOver: taken }
     const asked = reviews.flatMap((review) =>
       askedUnits(review, partial).map((unit) => ({
         review,
@@ -481,7 +422,12 @@ export const standingOf = (
       "neuve.reviews.taken-over": taken.size,
       "neuve.reviews.replaced": replaced.size,
     })
-    return { takenOver: taken, decided, notRead } satisfies UnitStanding
+    return {
+      takenOver: taken,
+      decided,
+      notRead,
+      ended: new Set(),
+    } satisfies UnitStanding
   }).pipe(Effect.withSpan("web.reviews.standing"))
 
 /**
@@ -509,13 +455,6 @@ export const waitingOf = (
     nextUnitId: next ? entryUnitOf(units(next), standing) : undefined,
   }
 }
-
-/** Records' word on two sets of reviews, whose units are their own. */
-const both = (a: UnitStanding, b: UnitStanding): UnitStanding => ({
-  takenOver: new Set([...a.takenOver, ...b.takenOver]),
-  decided: new Map([...a.decided, ...b.decided]),
-  notRead: new Set([...a.notRead, ...b.notRead]),
-})
 
 /** Records' word on `reviews`' units, and where anyone gave feedback. */
 const answers = (
@@ -560,6 +499,29 @@ export const orNone = <A>(read: Promise<A>, none: A, what: string) =>
     return none
   })
 
+/**
+ * Every review run after `cleared`, or every review without a clear, newest
+ * run first: Records' pages read to the last.
+ */
+const reviewsSince = (cleared: string | undefined) =>
+  Effect.gen(function* () {
+    const all: Array<Listed> = []
+    let before: number | undefined
+    do {
+      const page = yield* ReviewList.reviews({
+        limit: ReviewList.LIMIT_MAX,
+        before,
+        endedAfter: cleared,
+      })
+      all.push(...page.reviews)
+      before = page.next
+    } while (before !== undefined)
+    return all
+  }).pipe(Effect.withSpan("web.reviews.since-clear"))
+
+const finished = (review: Listed) =>
+  review.state === "completed" || review.state === "timed-out"
+
 export async function reviewsRead(options: {
   readonly page: number
   readonly filter: ReviewsFilter
@@ -567,33 +529,40 @@ export async function reviewsRead(options: {
   readonly cycle?: string | undefined
 }): Promise<ReviewsRead> {
   const at = repository()
+  const cycle = options.cycle
   const read = await readRecords("web.load.reviews", () =>
     Effect.gen(function* () {
-      const recent = yield* ReviewList.reviews({ limit: WAITING_CAP }).pipe(
-        Effect.tap((page) =>
-          Effect.annotateCurrentSpan({
-            "neuve.reviews.read": page.reviews.length,
-            "neuve.reviews.total": page.total,
-          })
-        ),
-        Effect.withSpan("web.reviews.waiting-scan", {
-          attributes: { "neuve.reviews.cap": WAITING_CAP },
-        })
-      )
-      const cycle = options.cycle
-      // A cycle past the newest WAITING_CAP is read on its own.
-      const scoped =
-        cycle === undefined ||
-        recent.reviews.some((review) => review.cycleId === cycle)
-          ? []
-          : (yield* ReviewList.reviews({ limit: 1, cycleId: cycle })).reviews
+      const cleared = yield* ReviewList.cleared
+      // A cycle's address reads the newest reviews, with the cycle on its
+      // own when it is past them: the later ones hold what replaced it.
       const reviews =
         cycle === undefined
-          ? recent.reviews
-          : [
-              ...recent.reviews.filter((review) => review.cycleId >= cycle),
-              ...scoped,
-            ]
+          ? yield* reviewsSince(cleared)
+          : yield* Effect.gen(function* () {
+              const recent = (yield* ReviewList.reviews({
+                limit: ReviewList.LIMIT_MAX,
+              })).reviews.filter((review) => review.cycleId >= cycle)
+              return recent.some((review) => review.cycleId === cycle)
+                ? recent
+                : [
+                    ...recent,
+                    ...(yield* ReviewList.reviews({ limit: 1, cycleId: cycle }))
+                      .reviews,
+                  ]
+            })
+      yield* Effect.annotateCurrentSpan("neuve.reviews.read", reviews.length)
+      // New work counts from the newest review that finished, cleared or not.
+      const newestHead =
+        cycle !== undefined
+          ? undefined
+          : (
+              reviews.find(finished) ??
+              (cleared === undefined
+                ? undefined
+                : (yield* ReviewList.reviews({
+                    limit: ReviewList.LIMIT_MAX,
+                  })).reviews.find(finished))
+            )?.range.headOid
       const descends = yield* Effect.promise(() =>
         orNone(
           ancestryOf(
@@ -607,39 +576,28 @@ export async function reviewsRead(options: {
           "the reviewed history"
         )
       )
-      const replaced = replacedOf(reviews, descends)
-      const cleared = yield* ReviewList.cleared
       return {
-        recent,
         reviews,
         cleared,
-        // Cleared, All counts every review run after the clear, as Records
-        // pages them; a cycle's address lists its one review.
-        clearedTotal:
-          cleared === undefined || cycle !== undefined
-            ? undefined
-            : recent.next === undefined
-              ? afterClear(recent.reviews, cleared).length
-              : (yield* ReviewList.reviews({ limit: 1, endedAfter: cleared }))
-                  .total,
-        ...(yield* answers(reviews, replaced)),
+        newestHead,
+        ...(yield* answers(reviews, replacedOf(reviews, descends))),
       }
     })
   ).catch((error: unknown) => {
     if (error instanceof NoStore) return undefined
     throw error
   })
-  if (!options.cycle && (!read || read.recent.total === 0))
+  if (!cycle && (!read || (read.reviews.length === 0 && !read.cleared)))
     return { status: "empty" }
   const reviews = read?.reviews ?? []
-  let standing = read?.standing ?? NO_STANDING
   const feedback = new Set(read?.feedback)
+  const asked = read?.standing ?? NO_STANDING
   // How a range ended matters only to a review with a unit that waits.
   const ends = await orNone(
     rangeEnds(
       at,
       reviews
-        .filter((review) => waitingUnits(review, standing).length > 0)
+        .filter((review) => waitingUnits(review, asked).length > 0)
         .map((review) => ({
           cycleId: review.cycleId,
           baseRef: review.range.baseRef,
@@ -649,126 +607,46 @@ export async function reviewsRead(options: {
     new Map<string, RangeEnd>(),
     "how the ranges ended"
   )
-  // A gone review a later review carries, commit for commit, is replaced
-  // like one whose range a later review holds.
-  const gone = reviews.filter((review) => ends.get(review.cycleId) === "gone")
-  if (gone.length > 0) {
-    const first = gone.reduce(
-      (earliest, review) =>
-        review.cycleId < earliest ? review.cycleId : earliest,
-      gone[0]?.cycleId ?? ""
-    )
-    const asked = reviews.filter(
-      (review) =>
-        ends.get(review.cycleId) === "gone" ||
-        (review.cycleId > first && wholeOf(review))
-    )
-    const patches = await orNone(
-      rangePatchesOf(
-        at,
-        asked.map((review) => review.range)
-      ),
-      new Map<string, ReadonlyArray<string>>(),
-      "the reviewed commits"
-    )
-    const rebased = rebasedOf(reviews, ends, (review) =>
-      patches.get(`${review.range.baseOid}..${review.range.headOid}`)
-    )
-    if (rebased.size > 0)
-      standing = {
-        ...standing,
-        takenOver: new Set([
-          ...standing.takenOver,
-          ...reviews
-            .filter((review) => rebased.has(review.cycleId))
-            .flatMap((review) => units(review).map((unit) => unit.unitId)),
-        ]),
-      }
+  const standing: UnitStanding = {
+    ...asked,
+    ended: new Set(
+      reviews
+        .filter((review) => ends.has(review.cycleId))
+        .flatMap((review) => units(review).map((unit) => unit.unitId))
+    ),
   }
-  let pageStanding = standing
-  const waiting = defaultListOf(
-    reviews.slice(0, read?.recent.reviews.length),
-    standing,
-    ends
-  )
-  const shown = afterClear(waiting, read?.cleared)
-  // One clear applies to both lists: All holds every review run after it,
-  // the newest WAITING_CAP's first.
-  const all =
-    read?.clearedTotal === undefined
-      ? undefined
-      : afterClear(read.recent.reviews, read.cleared)
-  const allTotal = read?.clearedTotal ?? read?.recent.total ?? 0
-  const own = reviews.filter((review) => review.cycleId === options.cycle)
-  const listed = options.cycle
-    ? own
-    : options.filter === "waiting"
-      ? shown
-      : (all ?? reviews)
-  const across = waitingOf(options.cycle ? own : waiting, standing)
-  const total = options.cycle
-    ? own.length
-    : options.filter === "waiting"
-      ? shown.length
-      : allTotal
+  const own = reviews.filter((review) => review.cycleId === cycle)
+  const waiting = defaultListOf(cycle ? own : reviews, standing)
+  const listed = cycle ? own : options.filter === "waiting" ? waiting : reviews
+  const across = waitingOf(waiting, standing)
+  const total = listed.length
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const page = Math.min(Math.max(1, Math.trunc(options.page) || 1), pageCount)
   const offset = (page - 1) * PAGE_SIZE
-  // The newest WAITING_CAP reviews hold every page of All but those past
-  // them; a page that reaches past them reads its reviews, and Records'
-  // word on those past them, apart.
-  let onPage: ReadonlyArray<Listed> = listed.slice(offset, offset + PAGE_SIZE)
-  const answered = new Set(reviews.map((review) => review.cycleId))
-  if (
-    !options.cycle &&
-    options.filter === "all" &&
-    onPage.length < Math.min(PAGE_SIZE, allTotal - offset)
-  ) {
-    const apart = await readRecords("web.load.reviews.page", () =>
-      Effect.gen(function* () {
-        const page = (yield* ReviewList.reviews({
-          limit: PAGE_SIZE,
-          offset,
-          endedAfter: read?.cleared,
-        })).reviews
-        return {
-          page,
-          ...(yield* answers(
-            page.filter((review) => !answered.has(review.cycleId))
-          )),
-        }
-      })
-    )
-    onPage = apart.page
-    pageStanding = both(standing, apart.standing)
-    for (const cycleId of apart.feedback) feedback.add(cycleId)
-  }
+  const onPage = listed.slice(offset, offset + PAGE_SIZE)
   const [subjects, repo] = await Promise.all([
     Promise.all(onPage.map((review) => subjectOf(at, review.range.headOid))),
     repositoryName(at),
   ])
   const data: ReviewsData = {
-    ...(options.cycle ? { cycle: options.cycle } : {}),
+    ...(cycle ? { cycle } : {}),
     repo,
     reviews: onPage.map((review, index) =>
-      summaryOf(review, pageStanding, feedback, subjects[index])
+      summaryOf(review, standing, feedback, subjects[index])
     ),
-    filter: options.cycle ? "all" : options.filter,
+    filter: cycle ? "all" : options.filter,
     // Undo stays offered only while the clear still empties the list shown;
     // once it lists a newer review, Clear clears it.
-    ...(read?.cleared && !options.cycle && total === 0
+    ...(read?.cleared && !cycle && total === 0
       ? { cleared: true as const }
       : {}),
     page,
     pageSize: PAGE_SIZE,
     total,
-    // A cycle's address counts its one review.
-    counts: options.cycle
-      ? {
-          all: own.length,
-          waiting: defaultListOf(own, standing, ends).length,
-        }
-      : { all: allTotal, waiting: shown.length },
+    counts: {
+      all: cycle ? own.length : reviews.length,
+      waiting: waiting.length,
+    },
     waiting: {
       units: across.units,
       reviews: across.waiting.length,
@@ -776,14 +654,9 @@ export async function reviewsRead(options: {
     },
     // A failed or running review reviewed nothing yet: new work counts from
     // the newest review that finished. A cycle's address offers none.
-    newestHead: options.cycle
-      ? undefined
-      : read?.recent.reviews.find(
-          (review) =>
-            review.state === "completed" || review.state === "timed-out"
-        )?.range.headOid,
+    newestHead: read?.newestHead,
   }
-  return { status: "ready", data, onPage, standing: pageStanding }
+  return { status: "ready", data, onPage, standing }
 }
 
 /**

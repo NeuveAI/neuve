@@ -78,6 +78,8 @@ stateDiagram-v2
 | On the other lanes the overview shows the review that stands: the agent's, unless a person's overrides it | The unit's row | [`overview-decisions.test.ts`]: "the other lanes show the review that stands: the agent's, unless a person's overrides it" | `personDecision` in [`projection.ts`] |
 | A batch still to publish is counted as pending, never as waiting on a person | "… not reviewed" or "Reviewing … more" | [`desk-new-shape.test.ts`]: "a batch still to publish is counted as pending, never as waiting on a person, until it arrives" | `PendingMeta` in [`batch-hero.tsx`] |
 | Records decides what waits. An agent's disposition closes human-suggested work and never human-required work | The Reviews list | [`reviews-standing.test.ts`]: "Records' closure decides what waits: an agent's disposition closes human-suggested work, never human-required" | [`reviews.server.ts`] |
+| A unit nobody decided stops waiting once its review's work is merged, squash-merged or rewritten, so only the newest review of a rebased branch counts. A branch closed unmerged but still pushed keeps its units waiting ([17.159](../../../process/decisions.md#reviews-and-isolates-4-december-2026)) | The Reviews list | [`reviews-standing.test.ts`]: "a unit waits only while its review's work is live: merged, squash-merged, rebased or missing work waits no more" | `asks` in [`reviews.server.ts`]; `rangeEnds` in [`range-done.server.ts`] |
+| All, "Waiting on you" and what waits above them read one set of reviews: every review run since the last clear | The tab counts and the headline agree | [`reviews-standing.test.ts`]: "past the newest 200 reviews, All, Waiting on you and what waits read every review after the clear, and a review's own address counts what of it waits" | `reviewsRead` in [`reviews.server.ts`] |
 
 ## Review desk
 
@@ -142,6 +144,7 @@ stateDiagram-v2
 [`start-review.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/start-review.server.ts
 [`review-request.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/review-request.server.ts
 [`reviews.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/reviews.server.ts
+[`range-done.server.ts`]: ../../../apps/neuve-web/apps/web/src/server/range-done.server.ts
 [`review-commands.ts`]: ../../../apps/neuve-web/apps/web/src/server/review-commands.ts
 [`feedback.ts`]: ../../../apps/neuve-web/apps/web/src/server/feedback.ts
 [`recorded-decision.ts`]: ../../../apps/neuve-web/apps/web/src/components/recorded-decision.ts

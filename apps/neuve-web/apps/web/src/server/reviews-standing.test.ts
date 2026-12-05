@@ -64,6 +64,40 @@ const read = <TResult, TError, TNeeds>(
     >
   )
 
+/** Git in `repo`, with a test identity and no config of the owner's. */
+const gitIn =
+  (repo: string) =>
+  (...args: Array<string>) => {
+    const run = Bun.spawnSync(["git", "-C", repo, ...args], {
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: repo,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    })
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString())
+    return run.stdout.toString().trim()
+  }
+
+/**
+ * A repository at `repo` whose `count` commits each sit on a branch of
+ * their own off main's first commit: heads whose work is still live, none
+ * holding another.
+ */
+const liveHeads = (repo: string, count: number) => {
+  const git = gitIn(repo)
+  git("init", "--quiet", "-b", "main")
+  git("commit", "--quiet", "--allow-empty", "-m", "Base")
+  return Array.from({ length: count }, (_, index) => {
+    git("checkout", "--quiet", "-b", `live-${index}`, "main")
+    git("commit", "--quiet", "--allow-empty", "-m", `Live ${index}`)
+    return git("rev-parse", "HEAD")
+  })
+}
+
 const registrations = [
   envelope("actor.registered@1", `actor:${agent}`, agent, undefined, {
     actorKind: "agent",
@@ -507,6 +541,7 @@ test("a review a later review's range holds counts nothing, even at its own addr
     git("init", "--quiet", "-b", "main")
     git("commit", "--quiet", "--allow-empty", "-m", "Base")
     const base = git("rev-parse", "HEAD")
+    git("checkout", "--quiet", "-b", "topic")
     git("commit", "--quiet", "--allow-empty", "-m", "Review this")
     const head = git("rev-parse", "HEAD")
     const first = oldReview(
@@ -690,9 +725,9 @@ test("a cycle's address reads that one review from Records, and its desk opens o
   const repo = mkdtempSync(join(tmpdir(), "reviews-cycle-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
-    Bun.spawnSync(["git", "init", "--quiet", repo])
-    const other = oldReview("aaaaaaa", [{ lane: "human-required" }])
-    const cycle = oldReview("ccccccc", [
+    const [otherHead = "", cycleHead = ""] = liveHeads(repo, 2)
+    const other = oldReview(otherHead, [{ lane: "human-required" }])
+    const cycle = oldReview(cycleHead, [
       { lane: "human-suggested" },
       { lane: "agentic", agent: "approve" },
       { lane: "human-required" },
@@ -732,9 +767,9 @@ test("a clear empties both lists and offers Undo only while the list shown is em
   const repo = mkdtempSync(join(tmpdir(), "reviews-cleared-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
-    Bun.spawnSync(["git", "init", "--quiet", repo])
+    const [hiddenHead = "", freshHead = ""] = liveHeads(repo, 2)
     const location = storeLocationIn(join(repo, ".git"))
-    const hidden = oldReview("aaaaaaa", [{ lane: "human-required" }])
+    const hidden = oldReview(hiddenHead, [{ lane: "human-required" }])
     await seed([hidden], location)
     const clear = await read(
       location,
@@ -747,8 +782,9 @@ test("a clear empties both lists and offers Undo only while the list shown is em
     if (afterClear.status !== "ready") throw new Error("no reviews read")
     expect(afterClear.data.reviews).toEqual([])
     expect(afterClear.data.cleared).toBe(true)
-    // What waits on you still counts the review the clear hid.
-    expect(afterClear.data.waiting.units).toBe(1)
+    // What waits on you reads the reviews the lists read.
+    expect(afterClear.data.waiting).toMatchObject({ units: 0, reviews: 0 })
+    expect(afterClear.data.counts).toEqual({ all: 0, waiting: 0 })
     // One clear applies to both lists.
     const allAfterClear = await reviewsRead({ page: 1, filter: "all" })
     if (allAfterClear.status !== "ready") throw new Error("no reviews read")
@@ -758,7 +794,7 @@ test("a clear empties both lists and offers Undo only while the list shown is em
 
     // Requested after the clear, whatever the clock says now.
     const later = new Date(Date.parse(clear.occurredAt) + 1000).toISOString()
-    const fresh = oldReview("ccccccc", [{ lane: "human-required" }])
+    const fresh = oldReview(freshHead, [{ lane: "human-required" }])
     const newer = { ...fresh, request: { ...fresh.request, occurredAt: later } }
     await read(
       location,
@@ -781,7 +817,7 @@ test("a clear empties both lists and offers Undo only while the list shown is em
       newer.cycleId,
     ])
     expect(afterNewer.data.cleared).toBeUndefined()
-    expect(afterNewer.data.waiting.units).toBe(2)
+    expect(afterNewer.data.waiting).toMatchObject({ units: 1, reviews: 1 })
 
     const all = await reviewsRead({ page: 1, filter: "all" })
     if (all.status !== "ready") throw new Error("no reviews read")
@@ -795,16 +831,17 @@ test("a clear empties both lists and offers Undo only while the list shown is em
   }
 })
 
-test("past the newest 200 reviews, a cleared All counts and pages every review after the clear, and a review's own address counts what of it waits", async () => {
-  // Why: All after a clear must count and reach every review run after it, past the newest 200, and
-  // a review's own address past those 200 must say what of it waits. Reproducing needs more than
-  // 200 reviews, so this seeds a real store.
+test("past the newest 200 reviews, All, Waiting on you and what waits read every review after the clear, and a review's own address counts what of it waits", async () => {
+  // Why: the tabs and the count of what waits must read one set of reviews: every review run after
+  // the clear, past the newest 200 too, or a review the tabs count is missing from what waits. A
+  // review's own address past those 200 must say what of it waits. Reproducing needs more than 200
+  // reviews, so this seeds a real store.
   const repo = mkdtempSync(join(tmpdir(), "reviews-window-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
-    Bun.spawnSync(["git", "init", "--quiet", repo])
+    const heads = liveHeads(repo, 202)
     const location = storeLocationIn(join(repo, ".git"))
-    const hidden = oldReview("aaaaaaa", [{ lane: "human-required" }])
+    const hidden = oldReview(heads[201] ?? "", [{ lane: "human-required" }])
     await seed([hidden], location)
     const clear = await read(
       location,
@@ -815,7 +852,7 @@ test("past the newest 200 reviews, a cleared All counts and pages every review a
     // Requested after the clear, whatever the clock says now; the oldest has a person's approval.
     const later = new Date(Date.parse(clear.occurredAt) + 1000).toISOString()
     const ran = Array.from({ length: 201 }, (_, index) => {
-      const review = oldReview(index.toString(16).padStart(7, "1"), [
+      const review = oldReview(heads[index] ?? "", [
         {
           lane: "human-required",
           ...(index === 0 ? { person: "approve" as const } : {}),
@@ -854,6 +891,14 @@ test("past the newest 200 reviews, a cleared All counts and pages every review a
         gate: [{ lane: "human-required", mark: "approved" }],
       },
     ])
+    // Every review after the clear but the approved one waits, the oldest past the newest 200.
+    expect(all.data.counts.waiting).toBe(200)
+    expect(all.data.waiting).toMatchObject({ units: 200, reviews: 200 })
+    const waiting = await reviewsRead({ page: 20, filter: "waiting" })
+    if (waiting.status !== "ready") throw new Error("no reviews read")
+    expect(waiting.data.reviews.map((review) => review.id)).toContain(
+      ran[1]?.cycleId
+    )
 
     const own = await reviewsRead({
       page: 1,
@@ -869,27 +914,16 @@ test("past the newest 200 reviews, a cleared All counts and pages every review a
   }
 })
 
-test("the list counts a rebased review once, even beside a review whose commits the repository no longer holds", async () => {
-  // Why: one unreadable range must not cost the rebase rule its answers,
-  // or a pull request reviewed before and after a rebase waits twice.
-  const repo = mkdtempSync(join(tmpdir(), "reviews-rebased-"))
+test("a unit waits only while its review's work is live: merged, squash-merged, rebased or missing work waits no more", async () => {
+  // Why: a human-required unit stops waiting once its work is merged or rewritten. A squash merge
+  // leaves the reviewed head off main while its branch may stay on origin, and a rebase that changes
+  // a commit leaves the older review's head on no branch; a branch closed unmerged but still pushed
+  // keeps its work live. Only git decides this, so it runs on a real repository.
+  const repo = mkdtempSync(join(tmpdir(), "reviews-ended-"))
   const before = process.env[REPOSITORY_VARIABLE]
-  const git = (...args: Array<string>) => {
-    const run = Bun.spawnSync(["git", "-C", repo, ...args], {
-      env: {
-        PATH: process.env["PATH"] ?? "",
-        HOME: repo,
-        GIT_AUTHOR_NAME: "Test",
-        GIT_AUTHOR_EMAIL: "test@example.com",
-        GIT_COMMITTER_NAME: "Test",
-        GIT_COMMITTER_EMAIL: "test@example.com",
-      },
-    })
-    if (run.exitCode !== 0) throw new Error(run.stderr.toString())
-    return run.stdout.toString().trim()
-  }
-  const commit = (file: string) => {
-    writeFileSync(join(repo, file), file)
+  const git = gitIn(repo)
+  const commit = (file: string, text = file) => {
+    writeFileSync(join(repo, file), text)
     git("add", file)
     git("commit", "--quiet", "-m", file)
     return git("rev-parse", "HEAD")
@@ -897,37 +931,56 @@ test("the list counts a rebased review once, even beside a review whose commits 
   try {
     git("init", "--quiet", "-b", "main")
     const base = commit("base")
-    // Reviewed once, then rebased onto a moved main and reviewed again; the first branch is gone.
-    git("checkout", "--quiet", "-b", "first")
+    // Squash-merged, its branch still on origin.
+    git("checkout", "--quiet", "-b", "squashed")
+    const squashed = commit("squashed")
+    git("update-ref", "refs/remotes/origin/squashed", "squashed")
+    git("checkout", "--quiet", "main")
+    git("merge", "--quiet", "--squash", "squashed")
+    git("commit", "--quiet", "-m", "squashed (#1)")
+    const merged = git("rev-parse", "HEAD")
+    // Reviewed, then rebased onto the moved main with a commit changed, and reviewed again.
+    git("checkout", "--quiet", "-b", "topic", base)
     commit("one")
     const firstHead = commit("two")
+    git("checkout", "--quiet", "-B", "topic", merged)
+    commit("one")
+    const secondHead = commit("two", "changed")
+    // Closed unmerged; its branch is still on origin.
+    git("checkout", "--quiet", "-b", "closed", merged)
+    const closed = commit("closed")
+    git("update-ref", "refs/remotes/origin/closed", "closed")
     git("checkout", "--quiet", "main")
-    const moved = commit("elsewhere")
-    git("checkout", "--quiet", "-b", "second")
-    git("cherry-pick", "--quiet", `${base}..${firstHead}`)
-    const secondHead = git("rev-parse", "HEAD")
-    git("checkout", "--quiet", "main")
-    git("branch", "--quiet", "-D", "first")
+    git("branch", "--quiet", "-D", "closed", "squashed")
+    git("update-ref", "refs/remotes/origin/main", "main")
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
+    const ofSquash = oldReview(squashed, [{ lane: "human-required" }], base)
     const rebased = oldReview(firstHead, [{ lane: "human-required" }], base)
     // A review of commits this repository never held.
     const missing = oldReview("ddddddd", [{ lane: "human-required" }])
-    const replay = oldReview(secondHead, [{ lane: "human-required" }], moved)
-    await seed([rebased, missing, replay], storeLocationIn(join(repo, ".git")))
+    const replay = oldReview(secondHead, [{ lane: "human-required" }], merged)
+    const ofClosed = oldReview(closed, [{ lane: "human-required" }], merged)
+    await seed(
+      [ofSquash, rebased, missing, replay, ofClosed],
+      storeLocationIn(join(repo, ".git"))
+    )
     process.env[REPOSITORY_VARIABLE] = repo
 
     const read = await reviewsRead({ page: 1, filter: "waiting" })
     if (read.status !== "ready") throw new Error("no reviews read")
     expect(read.data.reviews.map((review) => review.id).sort()).toEqual(
-      [missing.cycleId, replay.cycleId].sort()
+      [replay.cycleId, ofClosed.cycleId].sort()
     )
-    expect(read.data.waiting.units).toBe(2)
-    // Under All, the rebased review says a newer one holds it.
+    expect(read.data.counts).toEqual({ all: 5, waiting: 2 })
+    expect(read.data.waiting).toMatchObject({ units: 2, reviews: 2 })
+    // Under All, a review whose work ended asks for nothing.
     const all = await reviewsRead({ page: 1, filter: "all" })
     if (all.status !== "ready") throw new Error("no reviews read")
-    expect(
-      all.data.reviews.find((review) => review.id === rebased.cycleId)
-    ).toMatchObject({ newer: true, gate: [] })
+    for (const ended of [ofSquash, rebased, missing])
+      expect(
+        all.data.reviews.find((review) => review.id === ended.cycleId)
+      ).toMatchObject({ gate: [], batches: [{ needYou: 0 }] })
   } finally {
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before

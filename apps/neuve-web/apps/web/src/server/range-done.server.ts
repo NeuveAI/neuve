@@ -8,9 +8,6 @@ import { git as run, spawnGit } from "./git.server"
  * user's last fetch left the repository:
  * - which reviewed commits descend from which, for a later review whose
  *   range holds an earlier one;
- * - each range's commits by patch-id (`git patch-id --stable`, the rebase
- *   equivalence `git cherry` uses), for a rebased review a later review
- *   carries;
  * - whether a range is done against the repository's default branch
  *   (`origin/HEAD`, else the review's recorded base ref when it names a
  *   branch): landed, when its head is in the default branch or the diff of
@@ -194,74 +191,6 @@ export async function ancestryOf(
         ancestors(descendant).has(ancestor)
     }
   )
-}
-
-const rangePatchWork = new SharedWork<ReadonlyArray<string>>()
-let rangePatchMemo = new Map<string, ReadonlyArray<string>>()
-
-/**
- * Each range's commits by patch-id, merges left out, by `base..head`: the
- * changes a rebase carries under new hashes. Only ranges whose commits the
- * repository holds are read, and each on its own: a range git can't read is
- * absent (unknown, never "no commits"). Throws when git can't read the
- * repository at all.
- */
-export async function rangePatchesOf(
-  at: string,
-  ranges: ReadonlyArray<{ readonly baseOid: string; readonly headOid: string }>
-): Promise<ReadonlyMap<string, ReadonlyArray<string>>> {
-  const held = await present(
-    at,
-    ranges.flatMap(({ baseOid, headOid }) => [baseOid, headOid])
-  )
-  const asked = [
-    ...new Set(
-      ranges
-        .filter(
-          ({ baseOid, headOid }) => held.has(baseOid) && held.has(headOid)
-        )
-        .map(({ baseOid, headOid }) => `${baseOid}..${headOid}`)
-    ),
-  ]
-  // Only the ranges this load asks for keep their answers.
-  const kept = new Map<string, ReadonlyArray<string>>()
-  for (const range of asked) {
-    const answer = rangePatchMemo.get(`${at}\0${range}`)
-    if (answer) kept.set(`${at}\0${range}`, answer)
-  }
-  rangePatchMemo = kept
-  const read = await Promise.allSettled(
-    asked.map((range) =>
-      once(
-        rangePatchWork,
-        "web.range.patches",
-        `${at}\0${range}`,
-        rangePatchMemo,
-        async () =>
-          (
-            await patchIds(at, [
-              "log",
-              "-p",
-              "--no-merges",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--format=commit %H",
-              "--end-of-options",
-              range,
-            ])
-          ).map(({ patch }) => patch)
-      )
-    )
-  )
-  const patches = new Map<string, ReadonlyArray<string>>()
-  read.forEach((each, index) => {
-    const range = asked[index]
-    if (range === undefined) return
-    if (each.status === "fulfilled") patches.set(range, each.value)
-    else console.warn(`git could not read the commits of ${range}`, each.reason)
-  })
-  return patches
 }
 
 /** What each default branch tip answers, dropped once a load no longer reads that tip. */
