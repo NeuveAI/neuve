@@ -18,7 +18,15 @@ for (const stop of [undefined, "setup", "map", "user-stop"] as const)
       }
       expect(run.result.frameKey).toMatch(/^[a-f0-9]{64}$/);
       expect(run.result.mapKey).toMatch(/^[a-f0-9]{64}$/);
-      expect(run.frame?.doneWhen.map((d) => d.id)).toEqual(["D1"]);
+      expect(run.frame?.doneWhen.map((d) => d.id)).toEqual(
+        stop === "setup" ? ["D1"] : ["D1", "D2"],
+      );
+      // Why: the run log must show the stored Frame's conditions in their original order.
+      expect(
+        run.log.find((entry) => entry.type === "frame.result"),
+      ).toMatchObject({
+        doneWhen: run.frame?.doneWhen.map((row) => row.text),
+      });
       expect(
         run.map?.groups.flatMap((g) => g.files.map((f) => f.path)),
       ).toEqual(["app.ts"]);
