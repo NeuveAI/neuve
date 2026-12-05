@@ -1,0 +1,155 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentRef, pushCommand, receivePush } from "../src/door";
+
+// These drive the door with the same push command an isolate runs, from a local clone over pipes,
+// so they hold on Linux CI where no micro-VM exists. Everything the pushing side does is treated
+// as hostile; only what the host's repository ends up holding is checked.
+
+const env = {
+	PATH: process.env.PATH,
+	GIT_CONFIG_NOSYSTEM: "1",
+	GIT_CONFIG_GLOBAL: "/dev/null",
+	GIT_AUTHOR_NAME: "agent", GIT_AUTHOR_EMAIL: "agent@isolate.invalid",
+	GIT_COMMITTER_NAME: "agent", GIT_COMMITTER_EMAIL: "agent@isolate.invalid",
+};
+
+async function git(cwd: string, args: string[], input?: string | Uint8Array) {
+	const child = Bun.spawn(["git", ...args], { cwd, env, stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe" });
+	const [out, err, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+	return out.trim();
+}
+
+async function fixture(run: (paths: { clone: string; door: string }) => Promise<void>) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "door-")));
+	try {
+		const clone = join(root, "clone");
+		await git(root, ["init", "--quiet", "--initial-branch=main", clone]);
+		await writeFile(join(clone, "readme"), "first\n");
+		await git(clone, ["add", "readme"]);
+		await git(clone, ["commit", "--quiet", "-m", "first"]);
+		await run({ clone, door: join(root, "door.git") });
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}
+
+/** Pushes the clone's HEAD the way an isolate does, with `argv` in place of the usual command. */
+async function push(clone: string, door: string, chat: string, limit: number, argv = pushCommand(chat)) {
+	const pusher = Bun.spawn(argv, { cwd: clone, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+	const result = await receivePush({ repository: door, chat, limit, stream: { output: pusher.stdout, input: pusher.stdin } });
+	const ended = await Promise.race([pusher.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
+	if (!ended) pusher.kill();
+	return { ...result, ended, pushed: await new Response(pusher.stderr).text() };
+}
+
+async function has(door: string, object: string) {
+	const child = Bun.spawn(["git", "-C", door, "cat-file", "-e", object], { env, stderr: "ignore" });
+	return await child.exited === 0;
+}
+
+test("a commit lands at the chat's own ref and the push ends by itself", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		const result = await push(clone, door, "chat-1", 1 << 20);
+		expect(result).toMatchObject({ ref: "refs/neuve/agents/chat-1", before: undefined, after: head, ended: true });
+
+		await writeFile(join(clone, "readme"), "second\n");
+		await git(clone, ["commit", "--quiet", "-am", "second"]);
+		const next = await git(clone, ["rev-parse", "HEAD"]);
+		expect(await push(clone, door, "chat-1", 1 << 20)).toMatchObject({ before: head, after: next, ended: true });
+	});
+});
+
+test("a tree with a .git entry is refused and leaves neither the ref nor the object", async () => {
+	await fixture(async ({ clone, door }) => {
+		const blob = await git(clone, ["hash-object", "-w", "--stdin"], "[core]\n\tfsmonitor = touch /tmp/owned\n");
+		const tree = await git(clone, ["mktree"], `100644 blob ${blob}\t.git\n`);
+		const commit = await git(clone, ["commit-tree", tree, "-m", "hostile"]);
+		await git(clone, ["update-ref", "HEAD", commit]);
+
+		const result = await push(clone, door, "chat-1", 1 << 20);
+		expect(result).toMatchObject({ before: undefined, after: undefined, ended: true });
+		expect(result.pushed).toContain("hasDotgit");
+		expect(await has(door, tree)).toBe(false);
+	});
+});
+
+test("a push whose objects exceed the limit gets no ref and keeps no objects", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		expect((await push(clone, door, "chat-1", 1 << 20)).after).toBe(head);
+
+		// Zeros compress to almost nothing, so the stream stays small while the file is not.
+		await writeFile(join(clone, "large"), new Uint8Array(4 << 20));
+		await git(clone, ["add", "large"]);
+		await git(clone, ["commit", "--quiet", "-m", "large"]);
+		const blob = await git(clone, ["rev-parse", "HEAD:large"]);
+
+		const result = await push(clone, door, "chat-1", 1 << 20);
+		expect(result).toMatchObject({ before: head, after: head, ended: true });
+		expect(result.pushed).toContain("over the limit");
+		expect(await has(door, blob)).toBe(false);
+	});
+});
+
+test("objects the pushed commit does not reach still count toward the limit", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		const hidden = await git(clone, ["hash-object", "-w", "--stdin"], new Uint8Array(4 << 20));
+		const pack = Bun.spawnSync(["git", "pack-objects", "--stdout", "-q"], {
+			cwd: clone, env, stdin: new Blob([`${hidden}\n${(await git(clone, ["rev-list", "--objects", "HEAD"])).split("\n").map(line => line.split(" ")[0]).join("\n")}\n`]),
+		}).stdout;
+
+		// A hand-written client: it waits for the door's advertisement, then names the ref and sends a
+		// pack carrying a blob that nothing it pushes refers to.
+		const handWritten = (repository: string, limit: number) => {
+			let send: ReadableStreamDefaultController<Uint8Array> | undefined;
+			const output = new ReadableStream<Uint8Array>({ start: (controller) => { send = controller; } });
+			const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
+			let advertised = "";
+			const input = {
+				write(chunk: Uint8Array) {
+					advertised += new TextDecoder().decode(chunk);
+					if (!advertised.endsWith("0000") || !send) return;
+					send.enqueue(new TextEncoder().encode(`${pkt(`${"0".repeat(40)} ${head} ${agentRef("chat-1")}\0report-status\n`)}0000`));
+					send.enqueue(pack);
+					send.close();
+					send = undefined;
+				},
+				end() {},
+			};
+			return receivePush({ repository, chat: "chat-1", limit, stream: { output, input } });
+		};
+		expect(await handWritten(door, 1 << 20)).toMatchObject({ before: undefined, after: undefined });
+		expect(await has(door, hidden)).toBe(false);
+		// The same client lands under a limit the hidden blob fits in, so the refusal above was the size.
+		expect(await handWritten(`${door}-wide`, 8 << 20)).toMatchObject({ after: head });
+	});
+});
+
+test("only the chat's own ref may change, and it cannot be deleted", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		await push(clone, door, "chat-1", 1 << 20);
+
+		const elsewhere = pushCommand("chat-2");
+		const other = await push(clone, door, "chat-1", 1 << 20, elsewhere);
+		expect(other.ended).toBe(true);
+		expect(await git(door, ["for-each-ref", "--format=%(refname)"])).toBe("refs/neuve/agents/chat-1");
+
+		const deletion = pushCommand("chat-1");
+		deletion[2] = deletion[2]!.replace('"HEAD:$2"', '":$2"');
+		const deleted = await push(clone, door, "chat-1", 1 << 20, deletion);
+		expect(deleted).toMatchObject({ before: head, after: head, ended: true });
+	});
+});
+
+test("a chat id that is not a plain name is refused before Git runs", async () => {
+	for (const chat of ["", "../main", "a/b", "-x", "a b", "a.lock"]) {
+		expect(() => agentRef(chat)).toThrow();
+	}
+});
