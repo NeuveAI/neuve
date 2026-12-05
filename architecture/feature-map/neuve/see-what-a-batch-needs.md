@@ -1,0 +1,42 @@
+# See what a batch needs
+
+A person opens the batch overview and sees what one batch holds and what waits on them: the batch digest, the lane bar, and the review units that need their decision. An agent reads the same from the review's printed result and sends the person the link.
+
+**Parts it touches:** Web app, Command. The command opens the desk and prints the same result for an agent. Graph has no part in it.
+
+## Sub-features
+
+- **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand. *(Web app)*
+- **The batch digest.** What the batch changes and why it is one batch. *(Web app)*
+- **The lane bar.** The batch's units counted by review lane, and how many wait on the person. *(Web app)*
+- **What waits.** A human-required unit waits on the person while no person has a current decision on it. *(Web app)*
+- **Live state.** A review still running says whether it is queued, has no worker, is held for a sign-in, or is working. A batch not yet published is counted as pending. *(Web app)*
+
+## How a person reaches it
+
+- Run `neuve review desk` and open the address it prints. The Reviews list is the first page, and a batch opens its overview.
+- Follow the cycle's link that a review request printed. It opens that review's page: its batches, its lane counts, and, while a unit waits, "Open next", which goes to the first human-required unit that waits, else the first unit that waits.
+
+## How an agent reaches it
+
+- Run `neuve review show <base>..<head>` and read each unit's lane and closure.
+- Tell the person which units wait on them, by title and lane, and where to decide them, as the [shipped skill's desk reference](../../../apps/neuve-cli/skills/neuve/references/desk.md) tells it. An agent does not drive the desk.
+
+## What shows it worked
+
+- The lane bar's counts match the units listed, and its "waiting on you" count falls when the person decides a unit.
+- A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it.
+- The header reads "Live" while the page follows changes, and "Reconnecting" when updates have stopped.
+
+## Gotchas
+
+- The overview records no disposition. Decisions are made on the review desk.
+- A decision recorded at an older head does not by itself decide a unit in a new cycle. It decides the new unit only when it carries, as [Review again after changes](review-again-after-changes.md) says.
+- A batch a newer one replaced redirects to the newer one, and a review a later review's range replaced leaves the list.
+- A pending batch is never counted as waiting on a person.
+- "Start a review" is on the Reviews list, not on the overview, and the batch's goal is not shown. Both are [open for the owner](../../state-flows/neuve/review-desk.md#open-for-the-owner).
+
+## Flows behind it
+
+- [Opening the desk](../../state-flows/neuve/review-desk.md#opening-the-desk) and [Batch overview](../../state-flows/neuve/review-desk.md#batch-overview).
+- [Dispositions](../../state-flows/neuve/records.md#dispositions) for what makes a unit wait.

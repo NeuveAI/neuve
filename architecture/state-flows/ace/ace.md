@@ -1,0 +1,201 @@
+# Ace
+
+Ace is the coding app Neuve ships: a host on the person's machine, channels with their chats, plans a person approves, the agents the host starts for an approved plan, and the work lanes those agents work in. The [work lanes record](../../decisions/0018-work-lanes.md) says how a lane is made and found, the [agent control record](../../decisions/0019-agent-control-plane.md) says how the engine admits heavy work, and the [runtime contract record](../../decisions/0017-runtime-contract-and-accounts.md) says how accounts and runtimes are named. This part states what a person or an agent can observe.
+
+**Crosses both products.** The engine in this flow also admits Neuve's heavy work, and the `neuve` command shows its grants; what a person does with it is in [Run heavy work within the machine's capacity](../../feature-map/neuve/run-within-capacity.md). It lives here because the agent control record places it with Ace's agents.
+
+Reach the behaviours here in a channel of the running Ace build. The channel's worker keeps a private log per channel; "worker log" below names an event in it. `ace watch <channel>` prints a channel's plans and agents from a shell.
+
+## Flow from a plan to a merged pull request
+
+```mermaid
+flowchart TD
+    A["A person chooses Plan, or agrees when the agent asks"] --> B["Plan mode: the agent drafts a plan"]
+    B -- "the draft" --> C{"A person approves it?"}
+    C -- "yes, in a channel only they use, on this machine" --> D["The host starts the first implementer in a new work lane"]
+    C -- "yes, in a shared or hosted channel" --> X["No agents start, and the card says why"]
+    D -- "the plan's branch" --> E["The coordinator may split the plan into path scopes"]
+    E -- "one implementer per path scope, each in its own lane" --> F["A path scope's implementer commits and lands on the plan's branch"]
+    D -- "the plan's branch, pushed by the first implementer itself" --> G["Draft pull request"]
+    F -- "the plan's branch, pushed by the host after a landing" --> G
+    G --> H["The reviewer's Neuve review of the pull request's head"]
+    H -- "a finished review of that head" --> I["Pull request marked ready"]
+    I --> J["A person merges"]
+```
+
+| Stage | Receives | Produces | Passes on | What changes the path |
+| --- | --- | --- | --- | --- |
+| Plan mode | The person's choice of Plan, or their yes to the agent's request | A draft plan, written only through the plan tool | The draft to the person | Only a person's own top-level chat can enter. The chat is read-only while it plans |
+| Approval | A person's approval of the plan as it currently reads | An approved plan and a record of the agents to start | The plan to the host | A plan that changed since it was read is refused. An agent cannot approve. Approving approves no work |
+| First implementer | The approved plan | A work lane cut from the checkout's current commit, a chat no person owns, and a brief | The plan's branch | A shared or hosted channel starts nothing. A live earlier start for the same chat receives the revision instead |
+| Path scopes | The coordinator's request to start an implementer for a path scope | One implementer and lane per path scope | Each lane's commits | A start that names other path scopes is held until they have landed |
+| Landing | The commits of a path scope's implementer in its lane. The first implementer never lands: it works on the plan's branch and pushes it itself | The plan's branch moved forward to the lane's head, then pushed | Held starts are checked again | When the plan's branch has moved on, the landing is refused and the implementer merges the plan's branch in and asks again |
+| Pull request | The plan's branch on origin, pushed by the first implementer or by the host after a landing | A draft, then ready once the reviewer's review covers its head | The pull request to the person | New commits past the reviewed head make it a draft again |
+| Merge | A person's merge | The merged pull request; lanes at the merged head are removed | Nothing | Merge is refused until the reviewer has finished a review of that head |
+
+## A plan
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft: the agent writes it in Plan mode
+    Draft --> Draft: rewritten
+    Draft --> Approved: a person approves the current text
+    Approved --> Replaced: another plan of the same chat is approved
+```
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| Only a person approves a plan, and only the text they read | The plan reads "approved" in `ace watch` | [`plans.test.ts`]: "plan approvals are versioned, human-only, idempotent and confined to the chat" | `approve` in [`plan.ts`]; [`channel.ts`] |
+| Plan mode starts only with the person's agreement, after the current turn | "Plan mode will start after this turn." | [`plan-mode.test.ts`]: "Plan mode follows the person's response of %s" | `reconcilePlanEntry` in [`plan-mode.ts`] |
+| A planning chat and the chats it started cannot write files | The write is refused | [`plan-mode.test.ts`]: "the plan tool guard refuses writes in the planning chat and its child" | `planTools` in [`plan-mode.ts`] |
+| Approval takes the chat out of Plan mode, once it is idle | The composer leaves Plan | [`plan-exit.test.ts`]: "approval exits immediately once, and a revision exits with its own approval association"; "approval defers while an affected run is busy (descendant: %s)" | `reconcilePlanExit` in [`plan-mode.ts`] |
+| Approving a plan approves no work. The pull request becomes ready, and can be merged, only at a head the reviewer's finished review covers | The card offers Merge only then | [`build.test.ts`]: "a plan's pull request follows its pushed and reviewed head through merge" | `mergePull` in [`build.ts`] |
+
+## The agents of an approved plan
+
+```mermaid
+stateDiagram-v2
+    [*] --> Held: its start names path scopes that have not landed
+    Held --> Running: every one has landed
+    [*] --> Running: the host starts it
+    Running --> Queued: the engine has no free place for an agent
+    Queued --> Running: a place is granted
+    Running --> Waiting: it asks a person a question
+    Waiting --> Running: answered
+    Running --> Landed: its lane is on the plan's branch
+    Running --> Done: its run ends done
+    Running --> Stopped: a person stops the plan's agents, or its run ends without landing
+    Running --> Failed: its run failed
+    Queued --> Stopped: a person stops the plan's agents
+    Waiting --> Stopped: a person stops the plan's agents
+    Stopped --> Running: a new run starts in its chat
+    Done --> Running: a new run starts in its chat
+    Failed --> Running: a new run starts in its chat
+```
+
+A new run starts in an agent's chat when a person mentions it or another agent messages it. After a person stops the plan's agents, only a mention starts them again. A merge sets every agent of the plan to done; one that landed still reads as landed.
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| On approval the host starts one implementer, in a chat no person owns, with a brief naming its branch and lane | Worker log `build.started`; a branch for the plan | [`build.test.ts`]: "approval starts one ownerless implementer with the marked brief and write access" | `firstStart` and `briefText` in [`build.ts`] |
+| A new plan's lane starts from the checkout's current commit | The branch's first parent | [`build.test.ts`]: "a new plan starts from the checkout's HEAD, even when origin's default branch is elsewhere" | `buildWorktree` in [`external-lanes.ts`] |
+| No agents start in a shared or hosted channel. Turning sharing off starts them | The card reads "Not started" with the reason | [`build.test.ts`]: "approval records the unavailable build in a ${mode} channel"; "unsharing starts the build approved while shared and sends one brief" | `approve` and `share` in [`build.ts`] |
+| The coordinator may split an approved plan into path scopes. Nobody outside the plan can ask for an agent, and nobody can before approval | "The implementer for … started." | [`build.test.ts`]: "agent start lets the planning chat split an approved plan"; "agent start refuses the planning chat of an unapproved plan" | `startAgent` in [`build.ts`] |
+| A later implementer starts from the plan's branch | Its lane's first commit | [`build.test.ts`]: "a second implementer starts from the plan's branch with the approved settings and its own brief" | `startAgent` in [`build.ts`] |
+| A start that names other path scopes is held until they land, and released when they do | Worker log `build.agent.held`, then `build.agent.released`. The card reads "Needs …" | [`build.test.ts`]: "the builds watch shows a path scope held, then started with its needs at the landed head"; "a failed need holds its dependent while independent work starts and releases it after landing" | `startAgent` in [`build.ts`] |
+| A path scope lands by moving the plan's branch forward to its lane's head, once | "Landed … on …" | [`build.test.ts`]: "agent_land fast-forwards the plan worktree, pushes the branch, and records the landing once" | `landAgent` in [`build.ts`] |
+| A lane that has diverged from the plan's branch is refused until its implementer merges the plan's branch in | "Merge … into your lane and ask again." | [`build.test.ts`]: "agent_land refuses a divergent lane until its implementer merges the plan branch" | `landAgent` in [`build.ts`] |
+| The host pushes the plan's branch after a landing. A refused push keeps the landing and tells the coordinator once | Worker log `build.plan.pushed` or `build.plan.push.failed` | [`build.test.ts`]: "agent_land keeps a landing when origin refuses the push and tells the planning chat once" | `landAgent` in [`build.ts`] |
+| A path scope whose turn ends without landing is stopped, and the coordinator is told once | "Its work has not landed on the plan's branch." | [`build.test.ts`]: "an unlanded path scope tells the planning chat once per turn" | `endRun` in [`build.ts`] |
+| An agent that waits for a place from the engine shows as queued and starts when a place frees | Worker log `build.agent.queued`, then `build.agent.admitted` | [`workspace-chat-runtime-production.test.ts`]: "a queued plan agent starts after the first session closes"; "a stopped plan agent leaves the queue without opening a process" | `agentAdmission` in [`build.ts`]; [`bridge.ts`] |
+| Only a person stops a plan's agents, and stopping ends the work they started | The card reads "Stopped", with who and when | [`build.test.ts`]: "stop-all ends the build and its child work, and a later approval starts a new agent" | `stop` in [`build.ts`] |
+| The work log shows the agents' messages to each other, and tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
+
+## Chats, questions and permission requests
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| A chat whose run waits for the person's answer is marked, and the mark lifts when they answer | "Needs you: the agent is waiting for your answer" | [`approvals.test.ts`]: "a person's invocation dismisses both waits and reaches the same chat" covers the mark appearing. **None today** for the mark lifting | [`channel.ts`] |
+| A waiting agent of any of the channel's unmerged plans marks the channel's row in the sidebar, as a question does | The channel row's mark | **None today** by name | `summary` in [`build.ts`]; `row` in [`app.tsx`] |
+| Only a person answers a permission request, and only a person sets whether a chat is attended | An agent's answer is refused | [`approvals.test.ts`]: "approval refusals check the author first and preserve the recorded response"; "attendance changes on a busy chat, persists when omitted, and stays local to the chat" | `requirePerson` in [`approvals.ts`]; the attendance check in [`channel.ts`] |
+| A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld"; [`runtime-work.test.ts`]: "plan mode limits tools and workspace access on a $runtimeName runtime" | `approvalPolicy` in [`transcript.ts`] |
+| A request left open when the runtime ends, or when Neuve restarts, is closed with its reason | "This request closed when Neuve restarted." | [`workspace-chat-runtime-approvals.test.ts`]: "attach closes approvals left open in the stored channel before any turn starts" | `closedReason` in [`approvals.ts`] |
+| A review requested from a shell that carries its chat's variable, which Ace sets in the shells it starts, is tied to that chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats". [`session.test.ts`]: "an Ace chat reaches the Codex process and its restricted shell environment" and [`runtime.test.ts`]: "a Claude Code subprocess inherits its Ace chat" check that the two runtimes pass on a chat's variable they are given. **None today** for Ace setting it, in the worker's shell environment or in a runtime chat's settings | `aceChatEnvironment` in [`identity.ts`] |
+
+## Work lanes
+
+```mermaid
+stateDiagram-v2
+    [*] --> Present: a chat's first message outside Plan mode, the lane tool, or a plan's start
+    Present --> Removed: the channel is archived or deleted, after uncommitted work is saved as a snapshot
+    Present --> Kept: a snapshot cannot hold its state, or Git refuses
+    Removed --> Present: a chat runs in it again, and the snapshot is restored
+    Present --> Removed: its plan merged and its branch is at the merged head
+```
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| A lane is a Git worktree in the channel's lanes folder, on a branch under the channel's prefix | `git worktree list` | [`host/chat-lanes.test.ts`]: "lane preferences choose new worktree locations and branch namespaces without moving old lanes" | `lanePrefix` and `paths` in [`catalog.ts`]; `buildWorktree` in [`external-lanes.ts`] |
+| A chat's lane starts from the checkout's current commit | The lane's first parent | [`channel/chat-lanes.test.ts`]: "a chat lane starts from the checkout's HEAD, even when local main is ahead of origin" | `buildWorktree` in [`external-lanes.ts`] |
+| A lanes folder inside the project is refused | The preference is not saved | [`host/chat-lanes.test.ts`]: "a lanes folder inside the project is refused, whichever path names the project" | [`catalog.ts`] |
+| A channel's lanes are found from Git's worktree list, the worktree it was given included | Archive, review and a move to the cloud count the same lanes | [`host/chat-lanes.test.ts`]: "a cloud move and a review count the worktree a channel was given, wherever it lives" | `workLanes` in [`projects.ts`] |
+| Archive and delete remove every lane the host made, saving uncommitted work as a snapshot first, and keep every branch | A snapshot ref for the branch | [`host/chat-lanes.test.ts`]: "archive removes every lane the host made, saving a draft first, and retains refs/history and repeats safely"; "delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches" | `disposeLanes` and `snapshotLane` in [`manage.ts`] |
+| A lane whose state a snapshot cannot hold is kept: a merge in progress, a nested repository, staged changes that differ from its files. A locked lane is kept too | Worker log `lane.retained` with the reason | [`host/chat-lanes.test.ts`]: "archive keeps a lane with a merge in progress, whose state a snapshot can't hold"; "archive keeps a lane holding a nested repository, whose files a snapshot can't hold"; "archive keeps a lane with ${reason}, with a warning" | `disposeLanes` in [`manage.ts`] |
+| A removed lane comes back when its chat runs again, with its saved work. A snapshot is never restored onto a branch that moved on | The work is back, uncommitted | [`channel/chat-lanes.test.ts`]: "a lane the agent started comes back after archive, with the work saved in its snapshot"; "a snapshot isn't restored onto a branch that moved on, and stays for the person" | `buildWorktree` in [`external-lanes.ts`] |
+
+## The engine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: the pool is full
+    [*] --> Held: a place is free
+    Waiting --> Held: a place frees, in arrival order
+    Held --> [*]: the process that holds the place ends
+```
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| One engine per machine admits whole processes into two pools, lane builds and agents, and grants places in arrival order | `neuve jobs` lists each grant and what waits | [`machine-budget.test.ts`]: "pools cap whole processes independently of CPU and grant in arrival order even when a later request outranks the first" | `Pool` in [`scheduler.ts`]; `hostBudget` in [`local.ts`] |
+| Each pool's size comes from the machine's threads: four threads per lane build and one per agent | The engine's log gives held, waiting and the pool's size | [`machine-budget.test.ts`]: "pool caps fit whole jobs into the engine's threads and accept positive overrides" | `machinePoolCaps` in [`local.ts`] |
+| Any process that asks starts the engine, and the engine exits after its last holder goes | One engine process | [`budget-generations.test.ts`]: "concurrent cold askers share one cap and the engine exits after the last holder dies" | `startEngine` in [`local.ts`] |
+| Pool work never runs outside a current engine. An older engine is reported once and waited out | "Waiting for a current runtime engine." | [`budget-generations.test.ts`]: "pool work reports an older host once and waits until a current host can enforce its cap"; "unavailable pool work reports engine startup failure instead of taking the floor" | `admitPoolOnArrival` in [`local.ts`] |
+| An agent started inside a lane build or another agent uses that grant. A lane build inside a lane build is refused | "A lane build can't start inside a lane build." | [`workspace-lane-pool.test.ts`]: "pool nesting prevents a second lane from deadlocking and lets agents use their parent's grant" | `poolAdmission` in [`pool.ts`] |
+| A place is given back when its holder's connection closes, however the holder ended | The next waiter starts | [`machine-budget.test.ts`]: "engine jobs keep their declarations until their connections close" | [`local.ts`] |
+
+## Accounts and runtimes
+
+| Behaviour | Shows it working | Shows it broken | Rests on |
+| --- | --- | --- | --- |
+| A chat names an account, and the account's runtime runs it. A review route names an account the same way | The built-in accounts | [`workspace-chat-runtime-production.test.ts`]: "production sources deliver a worker chat through a fake Claude executable and reject the signed-out account" covers a chat. [`runtime-branch.test.ts`]: "a Claude route on a loop-owning account runs the contract engine through openAttempt" covers a review route's account running its stage on that account's runtime | `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
+| An account that is refused is told apart from one that is absent | The readiness answer | [`contract-refused-account.test.ts`]: "a refused account is distinct from absent through lookup, checkTurn, capabilities and readiness" | [`registry.ts`] |
+
+## Open for the owner
+
+| Point | A record or decision says | The code does |
+| --- | --- | --- |
+| What of the agent control record is built | Its "Not built" list names the queued state and Ace's grants for agents | Both exist: `AgentState` in [`protocol.ts`] has "queued", and a plan's agent takes a place in the agent pool |
+| Held starts | The [ruling on starts that wait for other work](../../../process/decisions.md#a-plans-work) is marked not built | `startAgent` in [`build.ts`] holds a start until what it needs has landed |
+| How many built-in accounts there are | The runtime contract record: three | Four: `DEFAULT_ACCOUNTS` in [`defaults.ts`] |
+| The words of the waiting mark | The [vocabulary](../../../vocabulary.md): "Waiting on you" | The app says "Needs you: the agent is waiting for your answer" and "Waiting for an answer" |
+| What "stopped" means for an agent | The agent control record: its starter or owner ended | Also a path scope whose turn ended without landing, and a run that ended not done: `endRun` in [`build.ts`] |
+
+**Not built**, as the agent control record says: a pool for browsers, and channel workers started under their channel's owner instead of detached. The record's list of what is not built is longer; these are the two this part's behaviours touch.
+
+[`channel.ts`]: ../../../packages/channel/src/channel.ts
+[`protocol.ts`]: ../../../packages/channel/src/protocol.ts
+[`plan.ts`]: ../../../packages/channel/src/plan.ts
+[`plan-mode.ts`]: ../../../packages/channel/src/plan-mode.ts
+[`build.ts`]: ../../../packages/channel/src/build.ts
+[`approvals.ts`]: ../../../packages/channel/src/approvals.ts
+[`external-lanes.ts`]: ../../../packages/channel/src/external-lanes.ts
+[`catalog.ts`]: ../../../apps/neuve-host/src/catalog.ts
+[`projects.ts`]: ../../../apps/neuve-host/src/projects.ts
+[`manage.ts`]: ../../../apps/neuve-host/src/manage.ts
+[`transcript.ts`]: ../../../packages/harness/src/chat-runtime/transcript.ts
+[`bridge.ts`]: ../../../packages/harness/src/chat-runtime/bridge.ts
+[`scheduler.ts`]: ../../../packages/harness/src/budget/scheduler.ts
+[`local.ts`]: ../../../packages/harness/src/budget/local.ts
+[`pool.ts`]: ../../../packages/harness/src/budget/pool.ts
+[`defaults.ts`]: ../../../packages/runtime/src/defaults.ts
+[`registry.ts`]: ../../../packages/runtime/src/registry.ts
+[`identity.ts`]: ../../../packages/records-core/src/identity.ts
+[`plans.test.ts`]: ../../../apps/neuve-host/tests/plans.test.ts
+[`host/chat-lanes.test.ts`]: ../../../apps/neuve-host/tests/chat-lanes.test.ts
+[`channel/chat-lanes.test.ts`]: ../../../packages/channel/tests/chat-lanes.test.ts
+[`plan-mode.test.ts`]: ../../../packages/channel/tests/plan-mode.test.ts
+[`plan-exit.test.ts`]: ../../../packages/channel/tests/plan-exit.test.ts
+[`build.test.ts`]: ../../../packages/channel/tests/build.test.ts
+[`approvals.test.ts`]: ../../../packages/channel/tests/approvals.test.ts
+[`workspace-chat-runtime-production.test.ts`]: ../../../apps/neuve-cli/tests/workspace-chat-runtime-production.test.ts
+[`workspace-chat-runtime-approvals.test.ts`]: ../../../apps/neuve-cli/tests/workspace-chat-runtime-approvals.test.ts
+[`workspace-native-review.test.ts`]: ../../../apps/neuve-cli/tests/workspace-native-review.test.ts
+[`workspace-lane-pool.test.ts`]: ../../../apps/neuve-cli/tests/workspace-lane-pool.test.ts
+[`machine-budget.test.ts`]: ../../../packages/harness/tests/machine-budget.test.ts
+[`budget-generations.test.ts`]: ../../../packages/harness/tests/budget-generations.test.ts
+[`contract-refused-account.test.ts`]: ../../../packages/harness/tests/contract-refused-account.test.ts
+[`app.tsx`]: ../../../apps/app/src/app.tsx
+[`runtime-tools.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
+[`runtime-work.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-work.test.ts
+[`runtime-branch.test.ts`]: ../../../packages/harness/tests/pi/stages/runtime-branch.test.ts
+[`session.test.ts`]: ../../../packages/runtime-codex/tests/session.test.ts
+[`runtime.test.ts`]: ../../../packages/runtime-claude/tests/runtime.test.ts
