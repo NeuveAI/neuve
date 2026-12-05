@@ -4,7 +4,7 @@ This folder describes the system that follows from the owner's [design decisions
 
 These records describe the target architecture.
 
-The [feature map and state flows](feature-map/README.md) sit beside these records. They state what each part promises, what each stage of a process hands to the next, and what shows a behaviour working or broken, so a regression can name the behaviour and the stage.
+The [state flows](state-flows/README.md) sit beside these records. They state what each part promises, what each stage of a process hands to the next, and what shows a behaviour working or broken, so a regression can name the behaviour and the stage.
 
 ## Layers
 
