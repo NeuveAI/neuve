@@ -66,10 +66,7 @@ Each row is a behaviour whose "Shows it broken" field reads "None today". These 
 | Lane review never sees a complexity or validation level | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
 | Lane review's lookups end after its first two turns | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
 | A defect claim on another group's lines is dropped without a trace when it gives no failure path or its file is in no Map group | [Review pipeline](review-pipeline.md#verify-and-decide) |
-| Every section of a source file carries a callers gap | [Review pipeline](review-pipeline.md#verify-and-decide) |
-| A section that adds a public name is at least human-suggested | [Review pipeline](review-pipeline.md#verify-and-decide) |
 | A confirmed claim from another group overrides a section's own approval | [Review pipeline](review-pipeline.md#verify-and-decide) |
-| The characters Lane review read in its lookups are recorded nowhere | [Review pipeline](review-pipeline.md#assess-and-lane-review) |
 | Prompt bodies, tool content and credentials never enter the run log | [Review pipeline](review-pipeline.md#publish) |
 | A hook that fails still exits 0, and a Git hook's exit | [The `neuve` command](neuve-command.md#setup-and-health) |
 | What `neuve hybrid prepare` prints and how it exits | [The `neuve` command](neuve-command.md#worker-jobs-and-pools) |
@@ -108,6 +105,7 @@ Each part lists its own, with both sides. Together:
 | --- | --- |
 | What a provider quota refusal does to a reading | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | The wording of the note on work no agent judged | [Review pipeline](review-pipeline.md#open-for-the-owner) |
+| How many calls the briefing makes | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | Whether risk floors apply | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | What Frame's and Map's deadlines do | [Review pipeline](review-pipeline.md#open-for-the-owner) |
 | When idleness ends a review cycle | [The `neuve` command](neuve-command.md#open-for-the-owner) |
