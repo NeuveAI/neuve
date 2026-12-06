@@ -115,14 +115,9 @@ export function WaitingPanel({ data }: { data: Pick<ReviewsData, "waiting"> }) {
       <div className="flex min-w-0 flex-col gap-1">
         <p className="m-0 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-pretty">
           {units > 0
-            ? `${plural(units, "unit waits", "units wait")} on you`
+            ? `${plural(units, "unit", "units")} in ${plural(reviews, "review", "reviews")} ${units === 1 ? "waits" : "wait"} on you`
             : "Nothing waits on you"}
         </p>
-        {units > 0 && (
-          <p className="m-0 text-[13px] text-ink-muted">
-            in {plural(reviews, "review", "reviews")}
-          </p>
-        )}
       </div>
       {nextUnitId && (
         <NeuveLink

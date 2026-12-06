@@ -1263,8 +1263,9 @@ export interface ReviewsData {
   pageSize: number
   /** Reviews the filter lists, over every page. */
   total: number
+  /** Reviews each list holds: All, and "Waiting on you". */
   counts: { all: number; waiting: number }
-  /** The human units no person has decided across reviews, and the unit Open next opens. */
+  /** The units that wait on a person across the reviews "Waiting on you" holds, and the unit Open next opens. */
   waiting: { units: number; reviews: number; nextUnitId?: string }
   /** The head the newest review reviewed, for the new-work notice. */
   newestHead?: string

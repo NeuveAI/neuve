@@ -9,13 +9,7 @@ import { expect, test } from "bun:test"
 import type { ReviewList } from "@neuve/records-core"
 
 import { homeBatchOf, homeBatchesOf, plainDigest } from "./home.server"
-import {
-  NO_STANDING,
-  afterClear,
-  defaultListOf,
-  summaryOf,
-  waitingOf,
-} from "./reviews.server"
+import { NO_STANDING, summaryOf } from "./reviews.server"
 import type { UnitStanding } from "./reviews.server"
 
 test("a digest reads as plain prose: phrase links as their phrase, local IDs dropped", () => {
@@ -101,6 +95,18 @@ test("an older review's batch asks for nothing, and its desk opens on its first 
   expect(batch.deskUnitId).toBe("u1")
 })
 
+test('a batch of a review whose work ended asks for nothing: no "to decide" and no "Decided"', () => {
+  const ended: UnitStanding = {
+    ...standing,
+    ended: new Set(["u1", "u2", "u3", "u4"]),
+  }
+  const summary = summaryOf(review, ended, new Set(), undefined)
+  const batch = homeBatchOf(listed, summary.batches[0], undefined, ended, false)
+  expect(batch.needYou).toBe(0)
+  expect(batch.asked).toBe(0)
+  expect(batch.deskUnitId).toBe("u1")
+})
+
 test("a cycle's own address puts the batches with human-required work first; the list keeps packet order", () => {
   // Why: the page a person lands on from a cycle's address must lead with what they decide.
   const batches: Array<ReviewList.ListedBatch> = [
@@ -147,35 +153,4 @@ test("a review's title is its head commit's subject, else its first batch's titl
   )
   expect(titled("")).toBe("Refusal and cleanup hardening")
   expect(titled("", [])).toBe("a3a7bd3..08443d4")
-})
-
-// Why: "Clear" empties "Waiting on you" of the current reviews, but waiting human-required work is
-// never lost. After a clear the list holds only reviews run after it, earlier human-required ones
-// included in the hiding, while what waits on you (the count and Open next) still counts them.
-// Undo is the list read with no clear.
-test("after a clear, the default list holds only later reviews while earlier waiting work still counts, and undo restores it", () => {
-  const lanes = (
-    id: string,
-    at: string,
-    lane: ReviewList.ListedUnit["lane"]
-  ): ReviewList.ListedReview => ({
-    ...review,
-    cycleId: id,
-    at,
-    batches: [{ ...listed, units: [{ unitId: `${id}-u`, lane }] }],
-  })
-  const reviews = [
-    lanes("later", "2026-11-22T12:00:00.000Z", "human-suggested"),
-    lanes("required", "2026-11-21T09:00:00.000Z", "human-required"),
-    lanes("earlier", "2026-11-21T08:00:00.000Z", "human-suggested"),
-  ]
-  const waiting = defaultListOf(reviews, NO_STANDING, new Map())
-  const listedIds = (cleared?: string) =>
-    afterClear(waiting, cleared).map((entry) => entry.cycleId)
-  expect(listedIds("2026-11-22T10:00:00.000Z")).toEqual(["later"])
-  // The count still holds the hidden human-required review, and Open next leads to it first.
-  const counted = waitingOf(waiting, NO_STANDING)
-  expect(counted.units).toBe(3)
-  expect(counted.nextUnitId).toBe("required-u")
-  expect(listedIds()).toEqual(["required", "later", "earlier"])
 })

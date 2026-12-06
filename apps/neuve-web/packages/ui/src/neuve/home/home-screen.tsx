@@ -238,8 +238,8 @@ const clearingAtom = atom<{ pending: boolean; failure?: string }>({
 })
 
 /**
- * "Clear" empties both lists, "Waiting on you" and All, until later reviews
- * run, while what waits on you still counts above them; "Undo", offered
+ * "Clear" empties both lists, "Waiting on you" and All, and what waits on
+ * you above them, until later reviews run; "Undo", offered
  * while that clear still empties the list shown, brings back what it hid. Nothing is deleted. A refused
  * one leaves the list as it was and says why beside the button.
  */
@@ -389,7 +389,6 @@ function Home({
           >
             {groups.length === 0 && (
               <p className="m-0 text-ink-muted">
-                {/* A cleared list may hide work that still waits: the count above says so. */}
                 {data.filter === "waiting" && !data.cleared
                   ? "Nothing waits on you."
                   : "No reviews on this page."}

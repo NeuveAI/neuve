@@ -10,8 +10,8 @@
 //
 // Why: "Waiting on you" is the default list. Which
 // reviews it holds and in what order decide what a person opens first, so they are pinned here: a
-// review a later review's range holds is never counted beside it, a landed review stays only while
-// a human-required unit waits, and human-required work comes first. A cycle's own address counts
+// review a later review's range holds is never counted beside it, a review whose work is merged or
+// rewritten asks for nothing more, and human-required work comes first. A cycle's own address counts
 // its lanes across every batch and its desk opens on the first human-required unit that waits,
 // even when that unit is in a later batch.
 import { expect, test } from "bun:test"
@@ -260,7 +260,7 @@ test("a later published review whose range holds an earlier one replaces it", ()
   ])
 })
 
-test("Waiting on you lists open human-required work first, then landed, then the rest; Open next opens human-required work", () => {
+test("Waiting on you lists human-required work first; a merged or rewritten review's undecided units wait no more", () => {
   const units = (
     cycleId: string,
     ...lanes: Array<"human-required" | "human-suggested">
@@ -275,29 +275,43 @@ test("Waiting on you lists open human-required work first, then landed, then the
     ranged("01C", "a", "b", units("01C", "human-required")),
     ranged("01B", "a", "b", units("01B", "human-suggested")),
   ]
+  // 01G was squash-merged, 01E merged, 01D rewritten: their work ended.
   const standing = {
     ...NO_STANDING,
     decided: new Map([["01B-0", "approve" as const]]),
+    ended: new Set(["01G-0", "01E-0", "01D-0"]),
   }
-  const ends = new Map([
-    ["01G", "landed" as const],
-    ["01E", "landed" as const],
-    ["01D", "gone" as const],
-  ])
-  const listed = defaultListOf(reviews, standing, ends)
-  // 01F and 01C are open with human-required work; 01G landed and 01D is gone with some; 01H is
-  // open with human-suggested work. A landed review with only human-suggested work (01E) and one
-  // with nothing waiting (01B) are under All only.
-  expect(listed.map((each) => each.cycleId)).toEqual([
-    "01F",
-    "01C",
-    "01G",
-    "01D",
-    "01H",
-  ])
+  const listed = defaultListOf(reviews, standing)
+  // 01F and 01C hold human-required work that waits, then 01H's human-suggested work. 01B is
+  // decided; the ended reviews ask nothing.
+  expect(listed.map((each) => each.cycleId)).toEqual(["01F", "01C", "01H"])
   const across = waitingOf(listed, standing)
-  expect(across).toMatchObject({ units: 6, nextUnitId: "01F-1" })
-  expect(across.waiting).toHaveLength(5)
+  expect(across).toMatchObject({ units: 4, nextUnitId: "01F-1" })
+  expect(across.waiting).toHaveLength(3)
+})
+
+test('a review whose work ended with a unit undecided asks for nothing: no squares, no "to decide", no "Decided"', () => {
+  const ended = review([
+    {
+      batchId: "b1",
+      title: "Batch",
+      units: [
+        { unitId: "u1", lane: "human-required" },
+        { unitId: "u2", lane: "human-required" },
+        { unitId: "u3", lane: "human-suggested" },
+      ],
+    },
+  ])
+  const standing = {
+    ...NO_STANDING,
+    decided: new Map([["u2", "request-changes" as const]]),
+    ended: new Set(["u1", "u2", "u3"]),
+  }
+  const summary = summaryOf(ended, standing, new Set(), undefined)
+  expect(summary.gate).toEqual([])
+  expect(summary.batches[0]?.needYou).toBe(0)
+  expect(entryUnitOf(ended.batches[0]?.units ?? [], standing)).toBeUndefined()
+  expect(waitingOf([ended], standing).units).toBe(0)
 })
 
 test("a gone review a later whole review carries commit for commit counts once; one it doesn't carry stays", () => {
