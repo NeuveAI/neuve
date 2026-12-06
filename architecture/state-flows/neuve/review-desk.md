@@ -79,7 +79,7 @@ stateDiagram-v2
 | A batch still to publish is counted as pending, never as waiting on a person | "… not reviewed" or "Reviewing … more" | [`desk-new-shape.test.ts`]: "a batch still to publish is counted as pending, never as waiting on a person, until it arrives" | `PendingMeta` in [`batch-hero.tsx`] |
 | Records decides what waits. An agent's disposition closes human-suggested work and never human-required work | The Reviews list | [`reviews-standing.test.ts`]: "Records' closure decides what waits: an agent's disposition closes human-suggested work, never human-required" | [`reviews.server.ts`] |
 | A review whose work is merged, squash-merged or rewritten while a unit of it waits asks for nothing more: no unit of it waits, and its row shows no marks. So only the newest review of a rebased branch counts. A branch closed unmerged but still pushed keeps its units waiting ([17.159](../../../process/decisions.md#reviews-and-isolates-4-december-2026)) | The Reviews list | [`reviews-standing.test.ts`]: "a unit waits only while its review's work is live: merged, squash-merged, rebased or missing work waits no more" | `asks` in [`reviews.server.ts`]; `rangeEnds` in [`range-done.server.ts`] |
-| All, "Waiting on you" and what waits above them read one set of reviews: every review run since the last clear | The tab counts and the headline agree | [`reviews-standing.test.ts`]: "past the newest 200 reviews, All, Waiting on you and what waits read every review after the clear, and a review's own address counts what of it waits" | `reviewsRead` in [`reviews.server.ts`] |
+| All, "Waiting on you" and what waits above them read one set of reviews: every review run since the last clear, past the newest 200 too | The tab counts and the headline agree | [`reviews-standing.test.ts`]: "past the newest 200 reviews, All, Waiting on you and what waits read every review after the clear, and a review's own address counts what of it waits" | `reviewsRead` in [`reviews.server.ts`] |
 
 ## Review desk
 
@@ -123,6 +123,7 @@ stateDiagram-v2
 
 | Point | One source says | The code does |
 | --- | --- | --- |
+| Whether a clear takes its reviews out of what waits on you | No ruling covers the clear. [17.159](../../../process/decisions.md#reviews-and-isolates-4-december-2026) has the headline and the tabs read the same reviews | What waits counts over the reviews the lists hold, after the clear: one line in `reviewsRead` in [`reviews.server.ts`] |
 | Whether a person can approve agentic or static-automation work | The vocabulary's entry for the decision dock: a person can't approve agentic work | Only the dock hides the button. `sendDecision` in [`review-commands.ts`] and `checkWorkflowRules` in [`rules.ts`] accept the approval |
 | A comment with an approval | The same entry: a comment on an approval is optional | The dock offers none, and the desk's server drops any text sent with an approval (`recordDecision` in [`desk.server.ts`]). Records takes a note on an approval and refuses only comment records on one (`recordDisposition` in [`human-commands.ts`]) |
 | The stage names a running review shows | The [pipeline record](../../decisions/0005-harness-pipeline.md): Precompute, Frame, Map, Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] has Find and Link, and no Plan, Assess, Lane review or Decide |

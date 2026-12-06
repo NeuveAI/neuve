@@ -95,6 +95,18 @@ test("an older review's batch asks for nothing, and its desk opens on its first 
   expect(batch.deskUnitId).toBe("u1")
 })
 
+test('a batch of a review whose work ended asks for nothing: no "to decide" and no "Decided"', () => {
+  const ended: UnitStanding = {
+    ...standing,
+    ended: new Set(["u1", "u2", "u3", "u4"]),
+  }
+  const summary = summaryOf(review, ended, new Set(), undefined)
+  const batch = homeBatchOf(listed, summary.batches[0], undefined, ended, false)
+  expect(batch.needYou).toBe(0)
+  expect(batch.asked).toBe(0)
+  expect(batch.deskUnitId).toBe("u1")
+})
+
 test("a cycle's own address puts the batches with human-required work first; the list keeps packet order", () => {
   // Why: the page a person lands on from a cycle's address must lead with what they decide.
   const batches: Array<ReviewList.ListedBatch> = [

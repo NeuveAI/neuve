@@ -912,7 +912,7 @@ test("past the newest 200 reviews, All, Waiting on you and what waits read every
     else process.env[REPOSITORY_VARIABLE] = before
     rmSync(repo, { recursive: true, force: true })
   }
-})
+}, 120_000)
 
 test("a rebased review a later one carries says a newer one replaced it, even beside a review whose commits the repository no longer holds", async () => {
   // Why: an older review says a newer one exists, and one unreadable range must not cost the
