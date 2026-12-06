@@ -226,8 +226,7 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			...(setup.planning ? {planning: await setup.planning(worker)} : {}),
 		});
 		const extension = {
-			// An isolate holds its own clone, so the main chat gets a shell without touching the checkout.
-			environment: (cwd: string) => !!config.isolates || isPlaced(cwd, options.project),
+			environment: (cwd: string) => isPlaced(cwd, options.project),
 			...operations.extension,
 			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {
