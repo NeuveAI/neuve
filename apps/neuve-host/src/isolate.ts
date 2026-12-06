@@ -115,6 +115,31 @@ function once<T>(cache: Map<string, Promise<T>>, key: string, work: () => Promis
 	return found;
 }
 
+/**
+ * The shell script that clones `mirror` into the folder `$1` at commit `$2`, on branch `$3` when
+ * given, with `$4` and `$5` as the author. The clone is made in a scratch folder of a name no one
+ * else holds, beside the folder, and moved into place last, so a clone cut off part way leaves only
+ * its own scratch, which no call ever ran in. It deletes nothing but that scratch; an empty folder
+ * in the way is replaced, and any other refused.
+ */
+export function cloneScript(mirror: string): string {
+	return [
+		"set -e",
+		'mkdir -p "$(dirname "$1")"',
+		'scratch="$(mktemp -d "$1.neuve-clone.XXXXXX")"',
+		'trap \'rm -rf "$scratch"\' EXIT',
+		`git clone --quiet --shared --no-checkout ${mirror} "$scratch"`,
+		'cd "$scratch"',
+		'if [ -n "$3" ]; then git checkout --quiet -B "$3" "$2"; else git checkout --quiet --detach "$2"; fi',
+		'if [ -n "$4" ]; then git config user.name "$4"; fi',
+		'if [ -n "$5" ]; then git config user.email "$5"; fi',
+		"cd /",
+		// What `mv -T` does, which BSD mv lacks: an empty folder is replaced, any other refused.
+		'if [ -e "$1" ]; then rmdir "$1"; fi',
+		'mv "$scratch" "$1"',
+	].join("\n");
+}
+
 export function isolates({ root, channel, project, shared = [], container = "container", ping = PING_INTERVAL, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
@@ -159,11 +184,17 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	/**
 	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
 	 *
-	 * A call, its wait for the VM to come up included, ends when its reply arrives or when the link to
-	 * the VM's server ends, which fails every call in flight in the chat. The link ends when the server
-	 * exits, or when the host cuts the isolate off: when the server's output or error output can't be
-	 * read, when a line it sends is neither a pong nor a reply naming a call, when it misses three pings, or when a call the person stopped is still unsettled two seconds later. A
-	 * cut-off also kills the chat's container commands in flight. The next call starts a new server.
+	 * A call first waits for the VM to come up. That wait ends when the VM is ready, when a step of
+	 * starting it fails, or when the host cuts the isolate off. Until the server runs, only a stop
+	 * cuts it off: a call the person stopped that is still unsettled two seconds later. A start that
+	 * hangs while no one stops a call waits on.
+	 *
+	 * Once the server runs, a call ends when its reply arrives or when the link to the server ends,
+	 * which fails every call in flight in the chat. The link ends when the server exits, or when the
+	 * host cuts the isolate off: when the server's output or error output can't be read, when a line
+	 * it sends is neither a pong nor a reply naming a call, when it misses three pings, or when a call
+	 * the person stopped is still unsettled two seconds later. A cut-off also kills the chat's
+	 * container commands in flight. The next call starts a new server.
 	 */
 	class Isolate {
 		readonly link = new Link(randomUUID());
@@ -326,22 +357,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			await prepare();
 			await fetch(cwd, this.name);
 			await must([
-				container, "exec", this.name, "sh", "-c",
-				[
-					"set -e",
-					// Made beside the folder and moved into place last, so a clone cut off part way leaves only
-					// its own scratch, which no call ever ran in.
-					'scratch="$1.neuve-clone"',
-					'rm -rf "$scratch"',
-					`git clone --quiet --shared --no-checkout ${MIRROR} "$scratch"`,
-					'cd "$scratch"',
-					'if [ -n "$3" ]; then git checkout --quiet -B "$3" "$2"; else git checkout --quiet --detach "$2"; fi',
-					'if [ -n "$4" ]; then git config user.name "$4"; fi',
-					'if [ -n "$5" ]; then git config user.email "$5"; fi',
-					'cd /',
-					'mv -T "$scratch" "$1"',
-				].join("\n"),
-				"sh", cwd, commit, branch, ...author,
+				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, commit, branch, ...author,
 			], undefined, this.#cut.signal);
 			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit, branch });
 			return true;

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 
 import { images } from "../src/images";
-import { isolates } from "../src/isolate";
+import { cloneScript, isolates } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -279,4 +279,42 @@ test("a server that stops answering is cut off, so its call fails and the turn's
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
 	});
+});
+
+test("a clone leaves an agent's folder at the scratch's old fixed name as it was, and leaves no scratch behind", async () => {
+	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-clone-")));
+	try {
+		const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@a.invalid", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@a.invalid" };
+		const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { env, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+		const project = join(base, "project");
+		const mirror = join(base, "mirror.git");
+		git("init", "-q", "-b", "main", project);
+		git("-C", project, "commit", "-q", "--allow-empty", "-m", "first");
+		git("clone", "-q", "--bare", project, mirror);
+		const commit = git("-C", project, "rev-parse", "HEAD");
+		// The folder's parent need not exist yet: the clone makes it.
+		const folder = join(base, "work", "folder");
+		const agents = join(base, "other", "folder.neuve-clone");
+		await mkdir(agents, { recursive: true });
+		await writeFile(join(agents, "notes"), "the agent's own\n");
+
+		const cloned = Bun.spawnSync(["sh", "-c", cloneScript(mirror), "sh", folder, commit, "main", "Agent", "agent@example.invalid"], { env, stdout: "pipe", stderr: "pipe" });
+		expect(cloned.stderr.toString()).toBe("");
+		expect(cloned.exitCode).toBe(0);
+		expect(git("-C", folder, "rev-parse", "HEAD")).toBe(commit);
+		expect(git("-C", folder, "symbolic-ref", "--short", "HEAD")).toBe("main");
+		expect(await readFile(join(agents, "notes"), "utf8")).toBe("the agent's own\n");
+		expect(await readdir(join(base, "work"))).toEqual(["folder"]);
+
+		// And an agent's folder at the old fixed name beside the folder is left as it was.
+		const beside = join(base, "beside", "folder");
+		await mkdir(`${beside}.neuve-clone`, { recursive: true });
+		await writeFile(join(`${beside}.neuve-clone`, "notes"), "the agent's own\n");
+		expect(Bun.spawnSync(["sh", "-c", cloneScript(mirror), "sh", beside, commit, "", "", ""], { env }).exitCode).toBe(0);
+		expect(git("-C", beside, "rev-parse", "HEAD")).toBe(commit);
+		expect(await readFile(join(`${beside}.neuve-clone`, "notes"), "utf8")).toBe("the agent's own\n");
+		expect((await readdir(join(base, "beside"))).sort()).toEqual(["folder", "folder.neuve-clone"]);
+	} finally {
+		await rm(base, { recursive: true, force: true });
+	}
 });
