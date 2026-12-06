@@ -2214,17 +2214,24 @@ test("a not-met row is unchanged, with its reading carried and no proof state", 
 
 const tiedDefect = { ...defect, row: "D3" };
 const otherDefect = { ...tiedDefect, text: "The count can be negative." };
+const tiedQuestion = {
+  ...tiedDefect,
+  kind: "question",
+  text: "Could the count be negative?",
+} satisfies LaneReviewJudgement["comments"][number];
 
 const buildWithTiedDefects = ({
   additional,
   confirmedIn,
+  fileProofs,
   groups,
 }: {
-  readonly additional?: "unconfirmed" | "confirmed" | "missing";
+  readonly additional?: "unconfirmed" | "confirmed" | "missing" | "question";
   readonly confirmedIn?: {
     readonly section: typeof count;
     readonly reviewStep?: CollectedSection["steps"]["review"];
   };
+  readonly fileProofs?: number;
   readonly groups?: ReadonlyArray<MapGroup>;
 } = {}) => {
   const rows: Rows = [
@@ -2239,24 +2246,30 @@ const buildWithTiedDefects = ({
     { row: "D5", status: "not-met", cites: ["src/parse.ts:new:11-11"] },
   ];
   const collected = collectedFor();
+  const proofIndex = fileProofs === undefined ? {} : { fileProofs };
   collected.set(helper.key, {
     ...collected.get(helper.key)!,
-    review: judgedWith("approve", rows),
+    review: judgedWith("approve", rows, proofIndex),
   });
   const claims: Array<CollectedSection["claims"][number]> = [
     { id: claimKey(tiedDefect), source: "lane-review", verify: "refuted" },
   ];
-  if (additional !== undefined && additional !== "missing")
+  if (additional === "unconfirmed" || additional === "confirmed")
     claims.push({
       id: claimKey(otherDefect),
       source: "lane-review",
       verify: additional,
     });
+  const additionalComment =
+    additional === "question" ? tiedQuestion : otherDefect;
   collected.set(count.key, {
     ...collected.get(count.key)!,
     review: judgedWith("request-changes", rows, {
+      ...proofIndex,
       comments:
-        additional === undefined ? [tiedDefect] : [tiedDefect, otherDefect],
+        additional === undefined
+          ? [tiedDefect]
+          : [tiedDefect, additionalComment],
     }),
     claims,
   });
@@ -2348,6 +2361,19 @@ test("a not-met row with only refuted defects reads no evidence across the file 
   ).toBe("no-evidence");
 });
 
+test("a downgraded not-met row gives the refusal on a file with no proof records", () => {
+  const batch = buildWithTiedDefects({ fileProofs: 0 }).batches[0]!;
+  const rows = batch.units
+    .filter((unit) => unit.path === count.path)
+    .map((unit) => unit.guided.rows.find((row) => row.row === tiedDefect.row)!);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.status).toBe("no-evidence");
+    expect(row.does).toBe(NOT_CONFIRMED);
+    expect(row).not.toHaveProperty("proofState");
+  }
+});
+
 test.each(["unconfirmed", "confirmed", "missing"] as const)(
   "a not-met row with a refuted defect and a %s outcome for another defect stays not met",
   (verify) => {
@@ -2361,7 +2387,20 @@ test.each(["unconfirmed", "confirmed", "missing"] as const)(
   },
 );
 
-// Settled rows use only defects from the same Lane review step and file.
+// A defect moved onto owned lines as a question keeps its row without going to the claim check.
+test("a not-met row with a refuted defect and a tied question stays not met across the file", () => {
+  const batch = buildWithTiedDefects({ additional: "question" }).batches[0]!;
+  expect(
+    batch.units
+      .filter((unit) => unit.path === count.path)
+      .map(
+        (unit) =>
+          unit.guided.rows.find((row) => row.row === tiedDefect.row)?.status,
+      ),
+  ).toEqual(["not-met", "not-met"]);
+});
+
+// Settled rows use only comments from the same Lane review step and file.
 test("a shared row settles separately for each file read by one Lane review step", () => {
   const batch = buildWithTiedDefects({ confirmedIn: { section: drop } })
     .batches[0]!;

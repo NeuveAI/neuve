@@ -1842,17 +1842,18 @@ const readingFileKey = (
   path: string,
 ) => JSON.stringify([step, path]);
 
-/** Whether all defects tied to each row were refuted, by Lane review step and file. */
+/** Whether every comment tied to a row is a refuted defect, by Lane review step and file. */
 const rowRefutationsOf = (collected: SettledInput["collected"]) => {
   const files = new Map<string, Map<string, boolean>>();
   for (const { review, steps, claims } of collected.values()) {
     if (!review.judged) continue;
     for (const comment of review.judgement.comments) {
-      if (comment.kind !== "defect" || comment.row === null) continue;
+      if (comment.row === null) continue;
       const file = readingFileKey(steps.review, comment.path);
       const rows = files.get(file) ?? new Map<string, boolean>();
-      const id = claimKey(comment);
+      const id = comment.kind === "defect" ? claimKey(comment) : undefined;
       const refuted =
+        id !== undefined &&
         claims.find((claim) => claim.id === id)?.verify === "refuted";
       rows.set(comment.row, rows.get(comment.row) !== false && refuted);
       files.set(file, rows);
@@ -1865,8 +1866,9 @@ const rowRefutationsOf = (collected: SettledInput["collected"]) => {
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
  * each at the worst settled status across the unit's sections. A missing answer or a not-met
- * answer with only refuted defects gives no-evidence. Review and suggestion where an agent decided:
- * the unit has a verdict and no section is undecided; the suggestion only on human-required work.
+ * answer whose tied comments are all refuted defects gives no-evidence. Review and suggestion
+ * where an agent decided: the unit has a verdict and no section is undecided; the suggestion only
+ * on human-required work.
  * A unit with decided and undecided sections has no verdict; its review sums up the
  * decided sections (their worst verdict, what they checked, what a request rests on), and its
  * suggestion is only a request for changes. Each undecided section's reason is a note, titled in
@@ -1940,15 +1942,17 @@ const guidedOf = (input: {
         input.held,
         unit.sectionKeys,
       );
+      const downgraded = downgradedRows.has(row.id);
       // Missing: a no-evidence row, answered or not, whose file the Lane review was listed no proof
-      // record for.
+      // record for, unless it reads no evidence because its not-met finding was refused.
       const missing =
         status === "no-evidence" &&
+        !downgraded &&
         reviews.some((review) => review?.fileProofs === 0);
       const unanswered = status === "no-evidence" && given.length === 0;
       const refused =
         status === "no-evidence" &&
-        (downgradedRows.has(row.id) ||
+        (downgraded ||
           given.some((answer) => answer?.reading?.startsWith(MET_READING)));
       // The reading, kept apart from the status: every section's reading of the row, whatever its
       // status, in section order, once each; plain, at most 300 characters (`summaryOf`), and its
