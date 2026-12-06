@@ -30,6 +30,8 @@ const MEMORY = "8G";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
+/** Written last by a folder's clone, so a clone cut off part way never counts as made. */
+const CLONED = ".git/neuve-cloned";
 /**
  * The longest reply line the host reads from an isolate, which bounds what a VM can make the
  * channel's worker hold. It fits the largest image the host reads (32 MB) as base64.
@@ -308,7 +310,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 
 		/** Clones `cwd` into the isolate from the host folder's commit unless it is already there. */
 		async #clone(cwd: string): Promise<boolean> {
-			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, this.#cut.signal)).code === 0) return false;
+			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/${CLONED}`], undefined, this.#cut.signal)).code === 0) return false;
 			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
 			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
@@ -319,11 +321,14 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				container, "exec", this.name, "sh", "-c",
 				[
 					"set -e",
+					// A clone cut off part way is made again; a folder that was never a clone is left alone.
+					'if [ -e "$1/.git" ]; then rm -rf "$1"; fi',
 					`git clone --quiet --shared --no-checkout ${MIRROR} "$1"`,
 					'cd "$1"',
 					'if [ -n "$3" ]; then git checkout --quiet -B "$3" "$2"; else git checkout --quiet --detach "$2"; fi',
 					'if [ -n "$4" ]; then git config user.name "$4"; fi',
 					'if [ -n "$5" ]; then git config user.email "$5"; fi',
+					`touch ${CLONED}`,
 				].join("\n"),
 				"sh", cwd, commit, branch, ...author,
 			], undefined, this.#cut.signal);
