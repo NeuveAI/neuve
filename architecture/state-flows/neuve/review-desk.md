@@ -123,7 +123,6 @@ stateDiagram-v2
 
 | Point | One source says | The code does |
 | --- | --- | --- |
-| Whether a clear takes its reviews out of what waits on you | No ruling covers the clear. [17.159](../../../process/decisions.md#reviews-and-isolates-4-december-2026) has the headline and the tabs read the same reviews | What waits counts over the reviews the lists hold, after the clear: one line in `reviewsRead` in [`reviews.server.ts`] |
 | Whether a person can approve agentic or static-automation work | The vocabulary's entry for the decision dock: a person can't approve agentic work | Only the dock hides the button. `sendDecision` in [`review-commands.ts`] and `checkWorkflowRules` in [`rules.ts`] accept the approval |
 | A comment with an approval | The same entry: a comment on an approval is optional | The dock offers none, and the desk's server drops any text sent with an approval (`recordDecision` in [`desk.server.ts`]). Records takes a note on an approval and refuses only comment records on one (`recordDisposition` in [`human-commands.ts`]) |
 | The stage names a running review shows | The [pipeline record](../../decisions/0005-harness-pipeline.md): Precompute, Frame, Map, Plan, Assess, Lane review, Verify, Decide, Publish | `REVIEW_STAGES` in [`review-start.ts`] has Find and Link, and no Plan, Assess, Lane review or Decide |
