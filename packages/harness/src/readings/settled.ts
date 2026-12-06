@@ -1568,7 +1568,7 @@ const DOES = {
     "The Lane review found this condition not met, judged for the whole file.",
   "no-evidence":
     "The Lane review found no evidence either way, judged for the whole file.",
-  unconfirmed:
+  refused:
     "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
   missing:
@@ -1946,7 +1946,7 @@ const guidedOf = (input: {
         status === "no-evidence" &&
         reviews.some((review) => review?.fileProofs === 0);
       const unanswered = status === "no-evidence" && given.length === 0;
-      const unconfirmed =
+      const refused =
         status === "no-evidence" &&
         (downgradedRows.has(row.id) ||
           given.some((answer) => answer?.reading?.startsWith(MET_READING)));
@@ -1984,7 +1984,7 @@ const guidedOf = (input: {
               ? DOES.missing
               : unanswered
                 ? DOES.unanswered
-                : withoutCodes(DOES[unconfirmed ? "unconfirmed" : status]),
+                : withoutCodes(DOES[refused ? "refused" : status]),
         evidence,
         ...(missing ? { proofState: "missing" as const } : {}),
         ...(text.length === 0

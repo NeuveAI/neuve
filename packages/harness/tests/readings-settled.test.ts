@@ -2215,9 +2215,18 @@ test("a not-met row is unchanged, with its reading carried and no proof state", 
 const tiedDefect = { ...defect, row: "D3" };
 const otherDefect = { ...tiedDefect, text: "The count can be negative." };
 
-const buildWithTiedDefects = (
-  additional?: "unconfirmed" | "confirmed" | "missing",
-) => {
+const buildWithTiedDefects = ({
+  additional,
+  confirmedIn,
+  groups,
+}: {
+  readonly additional?: "unconfirmed" | "confirmed" | "missing";
+  readonly confirmedIn?: {
+    readonly section: typeof count;
+    readonly reviewStep?: CollectedSection["steps"]["review"];
+  };
+  readonly groups?: ReadonlyArray<MapGroup>;
+} = {}) => {
   const rows: Rows = [
     { row: "D1", status: "met", cites: ["p1"] },
     { row: "D2", status: "no-evidence", cites: [] },
@@ -2251,8 +2260,36 @@ const buildWithTiedDefects = (
     }),
     claims,
   });
+  const paths = new Set([count.path]);
+  if (confirmedIn !== undefined) {
+    const { section, reviewStep = STEP.review } = confirmedIn;
+    const { side, startLine } = section.owned[0]!;
+    const cites = [`${section.path}:${side}:${startLine}-${startLine}`];
+    const comment = {
+      ...tiedDefect,
+      path: section.path,
+      side,
+      startLine,
+      endLine: startLine,
+      text: "The label is singular.",
+      cites,
+    };
+    collected.set(section.key, {
+      ...collected.get(section.key)!,
+      review: judgedWith(
+        "request-changes",
+        [{ row: comment.row, status: "not-met", cites }],
+        { comments: [comment] },
+      ),
+      claims: [
+        { id: claimKey(comment), source: "lane-review", verify: "confirmed" },
+      ],
+      steps: { ...STEP, review: reviewStep },
+    });
+    paths.add(section.path);
+  }
   return build({
-    groups: [group("m1", [count.path], ["D1", "D2", "D3", "D5"])],
+    groups: groups ?? [group("m1", [...paths], ["D1", "D2", "D3", "D5"])],
     collected,
     frame: FRAME,
   }).out;
@@ -2314,7 +2351,7 @@ test("a not-met row with only refuted defects reads no evidence across the file 
 test.each(["unconfirmed", "confirmed", "missing"] as const)(
   "a not-met row with a refuted defect and a %s outcome for another defect stays not met",
   (verify) => {
-    const batch = buildWithTiedDefects(verify).batches[0]!;
+    const batch = buildWithTiedDefects({ additional: verify }).batches[0]!;
     for (const key of [helper.key, count.key]) {
       const unit = batch.units.find((unit) => unit.sectionKeys.includes(key));
       expect(unit?.guided.rows.find((row) => row.row === "D3")?.status).toBe(
@@ -2323,6 +2360,46 @@ test.each(["unconfirmed", "confirmed", "missing"] as const)(
     }
   },
 );
+
+// Settled rows use only defects from the same Lane review step and file.
+test("a shared row settles separately for each file read by one Lane review step", () => {
+  const batch = buildWithTiedDefects({ confirmedIn: { section: drop } })
+    .batches[0]!;
+  expect(
+    batch.units
+      .map((unit) => [
+        unit.path,
+        unit.guided.rows.find((row) => row.row === tiedDefect.row)?.status,
+      ])
+      .sort(),
+  ).toEqual([
+    [drop.path, "not-met"],
+    [count.path, "no-evidence"],
+    [count.path, "no-evidence"],
+  ]);
+});
+
+test("a shared row settles separately for each Lane review step on one file", () => {
+  const { batches } = buildWithTiedDefects({
+    confirmedIn: { section: helper, reviewStep: "f".repeat(64) },
+    groups: [helper, count].map((section, index) => ({
+      ...group(`m${index + 1}`, [section.path], [tiedDefect.row]),
+      hunkIds: section.hunkIds,
+    })),
+  });
+  expect(
+    batches
+      .flatMap((batch) => batch.units)
+      .filter((unit) => unit.path === count.path)
+      .map((unit) => [
+        unit.sectionKeys,
+        unit.guided.rows.find((row) => row.row === tiedDefect.row)?.status,
+      ]),
+  ).toEqual([
+    [[helper.key], "not-met"],
+    [[count.key], "no-evidence"],
+  ]);
+});
 
 // The desk's bounds: plain text of at most 300 characters with no cite token or local ID inline,
 // and at most 8 cites in evidence's form.
