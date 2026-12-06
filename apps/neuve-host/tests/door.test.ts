@@ -215,3 +215,13 @@ test("when receiving fails, the isolate's push process is stopped and reaped bef
 		expect(JSON.parse(out)).toEqual({ message: "Git failed with exit status 128.", running: false });
 	});
 });
+
+test("an amended commit replaces the chat's ref", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		expect((await push(clone, door, "chat-1", 1 << 20)).after).toBe(head);
+		await git(clone, ["commit", "--quiet", "--amend", "-m", "first, amended"]);
+		const amended = await git(clone, ["rev-parse", "HEAD"]);
+		expect(await push(clone, door, "chat-1", 1 << 20)).toMatchObject({ before: head, after: amended, ended: true });
+	});
+});

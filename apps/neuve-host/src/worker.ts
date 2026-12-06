@@ -31,6 +31,7 @@ import type { WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config } from "./host-config";
 import { isolates } from "./isolate";
+import { bringIn } from "./arrivals";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -92,6 +93,16 @@ const isolated = config.isolates ? isolates({
 		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
 	],
+	...(config.isolatePushLimit ? {
+		door: {
+			limit: config.isolatePushLimit,
+			async arrived(arrival) {
+				const started = performance.now();
+				const commits = await bringIn(record.project, id, arrival);
+				log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
+			},
+		},
+	} : {}),
 	log,
 }) : undefined;
 const isolatedEnvs = new Map<string, ExecutionEnv>();
@@ -156,7 +167,7 @@ const channel = await openChannel({
 		},
 	},
 	log,
-}, paths.base).catch(async (error: unknown) => {
+}, paths.base, isolated && { ref: (chat, path) => isolated.ref(chat, path), landed: (ref) => isolated.landed(ref) }).catch(async (error: unknown) => {
 	try { await closeSession?.(); }
 	catch (cleanup) { throw new AggregateError([error, cleanup], "Worker startup and session cleanup failed"); }
 	throw error;

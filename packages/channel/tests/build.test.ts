@@ -49,6 +49,8 @@ async function setup(options: {
 	onSharedWait?(): void;
 	onStep?(step: string, fields?: Record<string, unknown>): void;
 	pulls?: BuildHost["pulls"];
+	isolates?: BuildHost["isolates"];
+	branches?: string;
 	onPlans?: Fixture["options"]["onPlans"];
 	nonTurnModels?: Fixture["options"]["nonTurnModels"];
 	wrapTool?(tool: ToolRegistration): ToolRegistration;
@@ -75,6 +77,7 @@ async function setup(options: {
 			return outcome.value as T;
 		},
 		git: hostGit,
+		branches: options.branches ?? "one",
 		async worktree(...[target, source, named]) {
 			await options.beforeWorktree?.();
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
@@ -87,6 +90,7 @@ async function setup(options: {
 		},
 		...(options.withoutQuery ? {} : { query: { sessionId: "one", read: request => read(request) } }),
 		pulls: options.pulls,
+		...(options.isolates ? { isolates: options.isolates } : {}),
 	};
 	const fixture = await Fixture.create({
 		planFiles: {
@@ -1566,6 +1570,89 @@ test("a path scope stops and tells the planning chat once when it commits again 
 	await watch.until("reply", reply => reply.text === "Planning heard the notice.");
 	expect(watch.of("message").slice(messagesBeforeLanding).filter(message => message.author === `agent@${scoped}`)
 		.map(message => message.text)).toEqual([notice]);
+});
+
+/** Stands in for the door: each chat's commits arrive at its own ref in the project, set by `arrive`. */
+function door() {
+	const landed: string[] = [];
+	const ref = (chat: number) => `refs/neuve/agents/test-${chat}`;
+	return {
+		landed,
+		isolates: { ref: (chat: ConversationId) => ref(chat), async landed(planRef: string) { landed.push(planRef); } },
+		arrive: (repository: string, chat: number, head: string) => git(repository, "update-ref", ref(chat), head),
+	};
+}
+
+test("with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { scoped, plan, lane, origin, land } = await startPathScope(run);
+	expect(await land("before-arrival", { notice: true })).toMatchObject({
+		error: true, text: "None of your commits has reached the host yet. Commit your work and ask again.",
+	});
+	const head = await commitFile(lane.path, "README.md", "Committed inside the isolate\n");
+	doors.arrive(lane.path, scoped, head);
+	expect(await land("land")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(git(plan.path, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	// Only the ref moved: no checkout or merge ran in the plan's worktree.
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
+	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
+	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
+});
+
+test("with isolates, agent_land refuses an agent's ref that does not descend from the plan's branch", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { scoped, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const remoteHead = git(origin, "rev-parse", ref).trim();
+	doors.arrive(lane.path, scoped, await commitFile(lane.path, "README.md", "Child change\n"));
+	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
+	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Merge ${plan.branch} into your lane and ask again.` });
+	expect(git(plan.path, "rev-parse", ref).trim()).toBe(tip);
+	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
+	expect(doors.landed).toEqual([]);
+});
+
+test("with isolates, the first implementer is told to land, and lands its own work on the plan's branch", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { chat, agent } = await startBuild(run);
+	const brief = (await (await run.fixture.watch({ op: "watch", chat })).until("message")).text;
+	expect(brief).toContain("Use agent_land to land it on");
+	expect(brief).not.toContain("git push");
+	const plan = run.worktrees[0]!;
+	const head = await commitFile(plan.path, "README.md", "First implementer's work\n");
+	git(plan.path, "reset", "-q", "--hard", "HEAD~1");
+	doors.arrive(plan.path, chat, head);
+	run.fixture.script(tool("agent_land", {}, "first-land"), fauxAssistantMessage("Landed."));
+	await run.fixture.request({ op: "wait", submission: await wake(run, "Land your work.", chat) });
+	// The fixture's project has no origin, so the host's push fails after the landing.
+	const result = await agent.until("result", event => event.call === "first-land");
+	expect(result.error).toBe(false);
+	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}.`);
+	expect(git(plan.path, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+});
+
+test("agent_land refuses to land on or push a branch this channel did not make", async () => {
+	for (const branches of ["main", "other"]) {
+		const doors = door();
+		// The plan's branch is named under "one"; a host whose channel names branches under "main" or
+		// "other" holds a plan on the project's main branch or another channel's.
+		const run = await setup({ isolates: doors.isolates, branches });
+		const { scoped, plan, lane, origin, land } = await startPathScope(run);
+		const ref = `refs/heads/${plan.branch}`;
+		const before = git(plan.path, "rev-parse", ref).trim();
+		const remoteHead = git(origin, "rev-parse", ref).trim();
+		doors.arrive(lane.path, scoped, await commitFile(lane.path, "README.md", "Committed inside the isolate\n"));
+		expect(await land("foreign", { notice: true })).toMatchObject({
+			error: true, text: `${plan.branch} is not a branch this channel made, so the host does not land on it.`,
+		});
+		expect(git(plan.path, "rev-parse", ref).trim()).toBe(before);
+		expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
+		expect(doors.landed).toEqual([]);
+	}
 });
 
 test("agent_land refuses a divergent lane until its implementer merges the plan branch", async () => {

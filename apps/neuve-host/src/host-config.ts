@@ -103,6 +103,11 @@ export const HostConfigSchema = z.strictObject({
 	 * system mounts. When set, every chat's file and shell calls run only in its isolate.
 	 */
 	isolates: directory("isolates").optional(),
+	/**
+	 * Most bytes one push from an isolate may bring, counted uncompressed. Without it no commit leaves
+	 * an isolate: there is no limit of our own choosing.
+	 */
+	isolatePushLimit: z.int().positive().optional(),
 	/** The skills the `neuve` command carries, listed to agents after every installed skill. */
 	skills: directory("skills").optional(),
 	/** Native close, including any injected finalization, before the host reports failure. */

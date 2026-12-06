@@ -858,9 +858,9 @@ export const commitPrepareHandler =
         ]);
         return;
       }
-      if (event?.kind !== "commit.recorded@1")
+      if (event?.kind !== "commit.recorded@1" && event?.kind !== "commit.recorded@2")
         return yield* new NotACommit({
-          message: `job ${job.seq} has no commit.recorded@1 event`,
+          message: `job ${job.seq} has no commit.recorded event`,
           retryable: false,
         });
       // The gate is passed before the child starts, holding nothing (see the module comment).

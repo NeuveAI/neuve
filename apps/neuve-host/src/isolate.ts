@@ -4,7 +4,9 @@
  * the host. Calls cross by Ace's workspace protocol over `container exec`'s stdin and stdout, to
  * the server in isolate-server.ts. The isolate starts at the chat's first call, stops when a turn
  * ends with no call running, and boots again on the next call with its disk as it was. A call
- * never runs on the host: when the isolate can't be reached, the call fails.
+ * never runs on the host: when the isolate can't be reached, the call fails. After each shell call,
+ * the clone's HEAD leaves through the door into the project's mirror, which is the only way an
+ * agent's commits reach the host.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -17,6 +19,8 @@ import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-wor
 import type { Log } from "@ace/channel";
 import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { SharedWork } from "@neuve/records-core/shared-work";
+
+import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
@@ -63,8 +67,23 @@ export type IsolateOptions = {
 	container?: string;
 	/** How often the host pings an isolate's server: by default Ace's workspace schedule, cut off after three misses. */
 	ping?: number;
+	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
+	door?: {
+		/** Most bytes one push may bring, uncompressed. */
+		limit: number;
+		/** Called once new commits have arrived at the chat's ref in the mirror. */
+		arrived(push: Arrival): Promise<void>;
+	};
 	log: Log;
 };
+
+/** Commits that arrived from a chat's clone of `cwd`: its ref in the mirror moved from `before` to `after`. */
+export type Arrival = DoorResult & { chat: number; cwd: string; mirror: string; after: string };
+
+/** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
+export function agentName(channel: string, chat: number, cwd: string): string {
+	return `${digest(channel).slice(0, 12)}-${chat}-${digest(cwd).slice(0, 8)}`;
+}
 
 export type Isolates = {
 	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
@@ -73,6 +92,10 @@ export type Isolates = {
 	idle(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
 	close(): Promise<void>;
+	/** Where the chat's commits from its clone of `cwd` arrive, in the mirror and in the project. */
+	ref(chat: number, cwd: string): string;
+	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
+	landed(ref: string): Promise<void>;
 };
 
 type Run = { stdout: string; stderr: string; code: number };
@@ -141,7 +164,7 @@ export function cloneScript(mirror: string): string {
 	].join("\n");
 }
 
-export function isolates({ root, channel, project, shared = [], container = "container", ping = PING_INTERVAL, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, shared = [], container = "container", ping = PING_INTERVAL, door, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
 	const mirror = join(root, "mirrors", `${digest(project)}.git`);
@@ -186,17 +209,19 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	};
 
 	/**
-	 * Brings `folder`'s commit and the project's branches into the mirror, one fetch at a time. Once
+	 * Fetches `refspecs` from the host folder `from` into the mirror, one fetch at a time. Once
 	 * `signal` aborts, its caller stops waiting and its fetch is killed or never starts.
 	 */
-	const fetch = (folder: string, name: string, signal: AbortSignal) => {
+	const fetchInto = (from: string, signal: AbortSignal, ...refspecs: string[]) => {
 		const next = fetching.then(() => signal.aborted ? undefined : must([
-			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", folder,
-			`+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*",
+			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", from, ...refspecs,
 		], undefined, signal).then(() => undefined));
 		fetching = next.catch(() => undefined);
 		return until(next, signal);
 	};
+	/** Brings `folder`'s commit and the project's branches into the mirror. */
+	const fetch = (folder: string, name: string, signal: AbortSignal) =>
+		fetchInto(folder, signal, `+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*");
 
 	/**
 	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
@@ -383,6 +408,27 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			return true;
 		}
 
+		/**
+		 * Sends the HEAD of the clone at `cwd` through the door. It runs within the shell call that
+		 * preceded it, so it ends by that call's rule; a push the door refuses is said in `say`.
+		 */
+		async push(cwd: string, say: (text: string) => void): Promise<void> {
+			if (!door) return;
+			const started = performance.now();
+			const result = await receiveFromIsolate({
+				isolate: this.name, clone: cwd, container, repository: mirror,
+				chat: agentName(channel, this.chat, cwd), limit: door.limit,
+				signal: this.#cut.signal,
+			});
+			const { before, after, refused } = result;
+			log(refused ? "warn" : "info", "isolate.push", {
+				chat: this.chat, isolate: this.name, cwd, before, after, ms: Math.round(performance.now() - started),
+				...(refused ? { refused } : {}),
+			});
+			if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
+			if (after !== undefined && after !== before) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+		}
+
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
 				if (this.calls && !force) return;
@@ -452,7 +498,16 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			const inner = target.link.env(`isolate:${target.name}`, cwd);
 			const call = (method: string) => (...args: unknown[]) => within(
 				target, cwd, method,
-				() => (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args),
+				async () => {
+					const result = await (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args);
+					if (method === "exec") {
+						const [, options, context] = args as Parameters<ExecutionEnv["exec"]>;
+						await target.push(cwd, (text) => options?.onOutput?.(text, context)).catch((error: unknown) => {
+							log("warn", "isolate.push.failed", { chat, isolate: target.name, cwd, message: String(error) });
+						});
+					}
+					return result;
+				},
 				(message) => err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message)),
 				(args.at(-1) as Context | undefined)?.abortSignal,
 			);
@@ -473,6 +528,11 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
 				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
 			})));
+		},
+		ref: (chat, cwd) => agentRef(agentName(channel, chat, cwd)),
+		async landed(ref) {
+			await prepare(closing.signal);
+			await fetchInto(project, closing.signal, `+${ref}:${ref}`);
 		},
 	};
 }
