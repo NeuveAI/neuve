@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
-import { Link, type Reply } from "@ace/channel/workspace";
+import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
@@ -39,6 +39,16 @@ const TAIL = 1024 * 1024;
 /** How long a stopping server has to exit after its input closes. */
 const STOP_WAIT = 2_000;
 
+function isReply(value: unknown): value is Reply {
+	if (typeof value !== "object" || value === null || typeof (value as { call?: unknown }).call !== "string") return false;
+	if ("output" in value) return typeof value.output === "string";
+	if (!("result" in value) || typeof value.result !== "object" || value.result === null) return false;
+	const result = value.result as { ok?: unknown; error?: unknown };
+	if (result.ok === true) return true;
+	return result.ok === false && typeof result.error === "object" && result.error !== null
+		&& typeof (result.error as { message?: unknown }).message === "string";
+}
+
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export type IsolateOptions = {
@@ -51,6 +61,8 @@ export type IsolateOptions = {
 	shared?: { source: string; target: string }[];
 	/** The `container` command. */
 	container?: string;
+	/** How often the host pings an isolate's server; one that misses three pings is cut off. */
+	ping?: number;
 	log: Log;
 };
 
@@ -103,7 +115,7 @@ function once<T>(cache: Map<string, Promise<T>>, key: string, work: () => Promis
 	return found;
 }
 
-export function isolates({ root, channel, project, shared = [], container = "container", log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, shared = [], container = "container", ping = PING_INTERVAL, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
 	const mirror = join(root, "mirrors", `${digest(project)}.git`);
@@ -217,6 +229,23 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				child.stdin.write(`${JSON.stringify(call)}\n`);
 				void child.stdin.flush();
 			});
+			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
+			let missed = 0;
+			const pinger = setInterval(() => {
+				if (missed++ >= STALE / PING_INTERVAL) {
+					log("warn", "isolate.server.unresponsive", { chat: this.chat, isolate: this.name });
+					clearInterval(pinger);
+					// `container exec` passes a plain kill on to the frozen server, so it would never exit.
+					child.kill("SIGKILL");
+					this.link.detach();
+					return;
+				}
+				try {
+					child.stdin.write(`${PING}\n`);
+					void child.stdin.flush();
+				} catch {}
+			}, ping);
+			void child.exited.then(() => clearInterval(pinger));
 			const tooLong = () => {
 				log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
 				child.kill();
@@ -234,8 +263,15 @@ export function isolates({ root, channel, project, shared = [], container = "con
 						held = [];
 						length = 0;
 						if (!line) continue;
+						if (line === PONG) {
+							missed = 0;
+							continue;
+						}
 						try {
-							this.link.receive(JSON.parse(line) as Reply);
+							const reply: unknown = JSON.parse(line);
+							// The link forgets a call before it reads the result, so a malformed one would leave it waiting.
+							if (!isReply(reply)) throw new Error("not a reply");
+							this.link.receive(reply);
 						} catch (error) {
 							log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: String(error) });
 							child.kill();

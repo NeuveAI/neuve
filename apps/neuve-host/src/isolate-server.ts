@@ -5,7 +5,7 @@
  */
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
-import { type Call, serve } from "@ace/channel/workspace";
+import { type Call, PING, PONG, serve } from "@ace/channel/workspace";
 
 const envs = new Map<string, NodeExecutionEnv>();
 const handle = serve((cwd) => {
@@ -21,7 +21,8 @@ process.stdin.on("data", (chunk: string) => {
 	for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
 		const line = buffer.slice(0, end);
 		buffer = buffer.slice(end + 1);
-		if (line) void handle(JSON.parse(line) as Call);
+		if (line === PING) process.stdout.write(`${PONG}\n`);
+		else if (line) void handle(JSON.parse(line) as Call);
 	}
 });
 process.stdin.on("end", async () => {
