@@ -32,6 +32,7 @@ case "$1" in
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
 				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
+				callless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) process.stdout.write(l.includes("ping") ? "{\\"pong\\":true}\\n" : l.includes("method") ? "{}\\n" : ""); })' ;;
 				*) exec bun "$ROOT/server/$(basename "$2")" ;;
 			esac
 		fi
@@ -193,6 +194,19 @@ test("a reply that names its call but carries no result fails that call, and the
 		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a line that names no call cuts the isolate off, so a call with no stop still ends", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "callless";
+		const cuts: unknown[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: (_level, event, fields) => { if (event === "isolate.cut") cuts.push(fields); } });
+		const started = performance.now();
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect(cuts).toMatchObject([{ reason: "a line that names no call" }]);
+		await set.close();
 	});
 });
 

@@ -44,6 +44,10 @@ const TAIL = 1024 * 1024;
  */
 const STOP_WAIT = 2_000;
 
+/** A line the server may send: an object naming the call it answers. */
+const isReply = (line: unknown): line is Reply =>
+	typeof line === "object" && line !== null && ["string", "number"].includes(typeof (line as { call?: unknown }).call);
+
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export type IsolateOptions = {
@@ -157,8 +161,8 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	 *
 	 * A call, its wait for the VM to come up included, ends when its reply arrives or when the link to
 	 * the VM's server ends, which fails every call in flight in the chat. The link ends when the server
-	 * exits, or when the host cuts the isolate off: when the server's output can't be read, when it
-	 * misses three pings, or when a call the person stopped is still unsettled two seconds later. A
+	 * exits, or when the host cuts the isolate off: when the server's output or error output can't be
+	 * read, when a line it sends is neither a pong nor a reply naming a call, when it misses three pings, or when a call the person stopped is still unsettled two seconds later. A
 	 * cut-off also kills the chat's container commands in flight. The next call starts a new server.
 	 */
 	class Isolate {
@@ -283,7 +287,10 @@ export function isolates({ root, channel, project, shared = [], container = "con
 							continue;
 						}
 						try {
-							this.link.receive(JSON.parse(line) as Reply);
+							const reply: unknown = JSON.parse(line);
+							// A reply to a call the link no longer holds is dropped by the link: the server sends those after a cancel.
+							if (!isReply(reply)) return this.cutOff("a line that names no call", child);
+							this.link.receive(reply);
 						} catch (error) {
 							return this.cutOff(`a reply that isn't one: ${String(error)}`, child);
 						}
@@ -292,9 +299,12 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					length += rest.length;
 					if (length > MAX_LINE) return tooLong();
 				}
-			})();
+			})().catch((error: unknown) => this.cutOff(`its output could not be read: ${String(error)}`, child));
 			void (async () => {
-				const stderr = (await tail(child.stderr, 2000)).trim();
+				const stderr = (await tail(child.stderr, 2000).catch((error: unknown) => {
+					this.cutOff(`its error output could not be read: ${String(error)}`, child);
+					return "";
+				})).trim();
 				const code = await child.exited;
 				if (this.#server !== child) return;
 				this.#server = undefined;
