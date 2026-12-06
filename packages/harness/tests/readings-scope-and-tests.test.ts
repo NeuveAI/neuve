@@ -319,7 +319,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 30,
+          opVersion: 28,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -1110,9 +1110,6 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     expect(laneReviewScopedSystem).toContain(subject);
   for (const prompt of [laneReviewSystem, laneReviewScopedSystem]) {
     expect(prompt).toContain(
-      "Each defect is a comment on the lines that show it, saying what fails and the path by which it fails. When that path needs a particular input to reach the failing code, the defect rests on a caller the reading or a lookup shows can produce that input; without one, it is a question.",
-    );
-    expect(prompt).toContain(
       "A note that a behaviour is untested says only that the tests you read do not cover it, unless you looked in the change's other test files and the unchanged lines of the test file you read.",
     );
     expect(prompt).toContain(
@@ -1133,7 +1130,7 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([31, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([29, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

@@ -225,7 +225,7 @@ const keyOf = (
 };
 
 /**
- * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version eighteen
+ * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version sixteen
  * lower, its answer version 4 and its turn limit 3.
  */
 const beforeRowReading = <
@@ -240,7 +240,7 @@ const beforeRowReading = <
     ? [
         {
           ...step,
-          opVersion: step.opVersion - 18,
+          opVersion: step.opVersion - 16,
           spec: { ...step.spec, turnLimit: 3 },
         },
         { ...inputs, answer: 4 },
