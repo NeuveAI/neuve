@@ -47,8 +47,6 @@ async function fixture(run: (paths: { root: string; folder: string; calls: () =>
 		const folder = join(base, "folder");
 		await mkdir(root);
 		await mkdir(join(folder, ".git"), { recursive: true });
-		// The stand-in runs the isolate's commands on the host, so the folder counts as already cloned.
-		await writeFile(join(folder, ".git", "neuve-cloned"), "");
 		const container = join(base, "container");
 		await writeFile(container, STAND_IN);
 		await chmod(container, 0o755);
