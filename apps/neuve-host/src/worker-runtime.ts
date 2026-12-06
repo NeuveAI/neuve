@@ -226,7 +226,8 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			...(setup.planning ? {planning: await setup.planning(worker)} : {}),
 		});
 		const extension = {
-			environment: (cwd: string) => isPlaced(cwd, options.project),
+			// A chat outside a lane gets a shell only in its own isolate, never in the person's checkout.
+			environment: (cwd: string) => !!config.isolates || isPlaced(cwd, options.project),
 			...operations.extension,
 			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {
