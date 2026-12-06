@@ -15,6 +15,7 @@ import type { ManifestHunk } from "../manifest.ts";
 import type { NamedProof } from "../proof-state.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
+  MET_READING,
   storedLineCite,
   WORDED,
   type AssessJudgement,
@@ -1567,6 +1568,8 @@ const DOES = {
     "The Lane review found this condition not met, judged for the whole file.",
   "no-evidence":
     "The Lane review found no evidence either way, judged for the whole file.",
+  unconfirmed:
+    "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
   missing:
     "No test run or other proof is recorded for this condition, so it can't be shown met.",
@@ -1891,6 +1894,7 @@ const guidedOf = (input: {
   readonly pointers?: ReadonlySet<string> | undefined;
 }): SettledGuided => {
   const { unit } = input;
+  const downgradedRows = new Set<string>();
   const reviews = unit.sectionKeys.map<LaneReviewJudgement | undefined>(
     (key) => {
       const section = input.collected.get(key);
@@ -1902,11 +1906,15 @@ const guidedOf = (input: {
       if (refutations === undefined) return judgement;
       return {
         ...judgement,
-        rows: judgement.rows.map((answer) =>
-          answer.status === "not-met" && refutations.get(answer.row) === true
-            ? { ...answer, status: "no-evidence" }
-            : answer,
-        ),
+        rows: judgement.rows.map((answer) => {
+          if (
+            answer.status !== "not-met" ||
+            refutations.get(answer.row) !== true
+          )
+            return answer;
+          downgradedRows.add(answer.row);
+          return { ...answer, status: "no-evidence" };
+        }),
       };
     },
   );
@@ -1938,6 +1946,10 @@ const guidedOf = (input: {
         status === "no-evidence" &&
         reviews.some((review) => review?.fileProofs === 0);
       const unanswered = status === "no-evidence" && given.length === 0;
+      const unconfirmed =
+        status === "no-evidence" &&
+        (downgradedRows.has(row.id) ||
+          given.some((answer) => answer?.reading?.startsWith(MET_READING)));
       // The reading, kept apart from the status: every section's reading of the row, whatever its
       // status, in section order, once each; plain, at most 300 characters (`summaryOf`), and its
       // cites those readings' own, at most 8 (`rowEvidence`).
@@ -1972,7 +1984,7 @@ const guidedOf = (input: {
               ? DOES.missing
               : unanswered
                 ? DOES.unanswered
-                : withoutCodes(DOES[status]),
+                : withoutCodes(DOES[unconfirmed ? "unconfirmed" : status]),
         evidence,
         ...(missing ? { proofState: "missing" as const } : {}),
         ...(text.length === 0

@@ -2074,6 +2074,8 @@ test("through the real publisher: every unit has Guided, and a section is Facts 
 
 const MISSING =
   "No test run or other proof is recorded for this condition, so it can't be shown met.";
+const NOT_CONFIRMED =
+  "The Lane review's finding on this condition was not confirmed, judged for the whole file.";
 
 /**
  * helper and count, one unit of src/parse.ts, both approve. D1 is a met code refused (its reading
@@ -2165,19 +2167,18 @@ test("a no-evidence row whose file was listed no proof record is Missing, in the
   expect("reading" in d2!).toBe(false);
 });
 
-// The standard words stay wherever the file had proof records, and for a judgement built without
-// the reading's index.
-test("a no-evidence row whose file was listed proof records keeps the standard words and no proof state", () => {
+test("without Missing, a refused met says the finding was not confirmed and plain no-evidence keeps its words", () => {
   for (const fileProofs of [1, undefined]) {
     const { rows } = parseRows(proofCollected(fileProofs));
     const [d1, d2] = rows;
     for (const row of [d1!, d2!]) {
       expect(row.status).toBe("no-evidence");
-      expect(row.does).toBe(
-        "The Lane review found no evidence either way, judged for the whole file.",
-      );
       expect("proofState" in row).toBe(false);
     }
+    expect(d1!.does).toBe(NOT_CONFIRMED);
+    expect(d2!.does).toBe(
+      "The Lane review found no evidence either way, judged for the whole file.",
+    );
   }
 });
 
@@ -2276,7 +2277,7 @@ test("a not-met row with only refuted defects reads no evidence across the file 
     ]);
     const cites = key === count.key ? [lineAt(count.path, 11)] : [];
     expect(rows.find((row) => row.row === "D3")).toMatchObject({
-      does: "The Lane review found no evidence either way, judged for the whole file.",
+      does: NOT_CONFIRMED,
       evidence: cites,
       reading: { text: "The label reads in the singular.", cites },
     });
