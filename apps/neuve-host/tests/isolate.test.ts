@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
+import { images } from "../src/images";
 import { isolates } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
@@ -130,16 +131,15 @@ test("a garbled line from the server ends its link and the next call opens a new
 	});
 });
 
-test("an image is read by the chat's isolate, and only for its own envs", async () => {
+test("an image made in the isolate is read through the chat's env", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const set = isolates({ root, channel: "c", project: folder, container, log });
 		const env = set.env(folder, 1);
 		const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
 		const path = join(folder, "dot.png");
 		expect((await env.writeFile(path, png, BACKGROUND_CONTEXT)).ok).toBe(true);
-		const read = await set.image(path, BACKGROUND_CONTEXT, env);
+		const read = await images(path, BACKGROUND_CONTEXT, env);
 		expect(read.image.mimeType).toBe("image/png");
-		await expect(set.image(path, BACKGROUND_CONTEXT)).rejects.toThrow();
 		await set.close();
 	});
 });

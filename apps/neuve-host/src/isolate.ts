@@ -14,7 +14,6 @@ import { join } from "node:path";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
-import type { Images } from "@ace/channel/images";
 import { Link, type Reply } from "@ace/channel/workspace";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
@@ -51,8 +50,6 @@ export type IsolateOptions = {
 export type Isolates = {
 	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
 	env(cwd: string, chat: number): ExecutionEnv;
-	/** Reads an image inside the isolate behind `env`, one of this set's envs. */
-	image: Images;
 	/** A turn ended: stop the chat's isolate unless a call is still running. */
 	idle(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
@@ -283,9 +280,6 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		return found;
 	};
 
-	/** The isolate and folder behind each env this set hands out, so an image read finds its VM. */
-	const owners = new WeakMap<ExecutionEnv, { target: Isolate; cwd: string }>();
-
 	/** Runs `work` in `target` once it is up; an isolate that can't come up runs nothing anywhere. */
 	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T) => {
 		target.calls++;
@@ -319,15 +313,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					return call(property);
 				},
 			});
-			owners.set(env, { target, cwd });
 			return env;
-		},
-		async image(path, context, env) {
-			const owner = env && owners.get(env);
-			if (!owner) throw new Error("Only an isolated chat's images can be read here");
-			return await within(owner.target, owner.cwd, "image", () => owner.target.link.image(path, context), (message) => {
-				throw new Error(message);
-			});
 		},
 		async idle(chat) {
 			await chats.get(chat)?.stop();

@@ -126,7 +126,7 @@ const channel = await openChannel({
 	desktop,
 	desktopAvailable,
 	browser,
-	images: isolated ? isolated.image : images,
+	images,
 	tabs: tabs(id),
 	env(cwd, chat) {
 		const key = JSON.stringify([cwd, chat]);

@@ -5,7 +5,7 @@ import { createReadTool } from "@earendil-works/pi-durable/tools";
 
 /** `text` describes the image for the model; `image` is already bounded for a pi row. */
 export type ImageFile = { text: string; image: { mimeType: string; data: string } };
-/** Reads and bounds an image at an absolute path on the execution host; `env` is the chat's, when there is one. */
+/** Reads and bounds an image at an absolute path, through the chat's `env` when one is given. */
 export type Images = (path: string, context: Context, env?: ExecutionEnv) => Promise<ImageFile>;
 
 const NARROW_NO_BREAK_SPACE = " ";
