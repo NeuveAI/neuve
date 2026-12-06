@@ -15,11 +15,11 @@ import { isolates } from "../src/isolate";
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$STATE/calls"
 case "$1" in
-	image|build) exit 0 ;;
+	image|build) [ "$1:$HANG" = build:build ] && exec sleep 30; [ "$HANG" = build ] && exit 1; exit 0 ;;
 	inspect)
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
 		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
-	run|start) echo running > "$STATE/vm" ;;
+	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift; shift
@@ -41,7 +41,7 @@ esac
 
 async function fixture(run: (paths: { root: string; folder: string; calls: () => Promise<string[]>; container: string }) => Promise<void>) {
 	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-")));
-	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER };
+	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER, HANG: process.env.HANG };
 	try {
 		const root = join(base, "root");
 		const folder = join(base, "folder");
@@ -58,6 +58,7 @@ async function fixture(run: (paths: { root: string; folder: string; calls: () =>
 		process.env.STATE = previous.STATE;
 		process.env.ROOT = previous.ROOT;
 		process.env.SERVER = previous.SERVER;
+		process.env.HANG = previous.HANG;
 		await rm(base, { recursive: true, force: true });
 	}
 }
@@ -218,6 +219,41 @@ test("a stopped call ends even when the server answers pings but never the cance
 		expect(performance.now() - started).toBeLessThan(5_000);
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a call stopped while its isolate is starting ends, and the start is cut off", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.idle(1);
+		process.env.HANG = "start";
+		const stop = new AbortController();
+		const waiting = env.exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		process.env.HANG = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await calls()).filter((call) => call === "start")).toHaveLength(2);
+		await set.close();
+	});
+});
+
+test("a call stopped while the shared image builds ends without waiting for the build", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const stop = new AbortController();
+		const waiting = set.env(folder, 1).exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
 	});
 });
 

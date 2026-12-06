@@ -37,7 +37,11 @@ const SERVER_DIR = "/neuve/server";
 const MAX_LINE = 64 * 1024 * 1024;
 /** The most the host keeps of a command's output or of the server's errors. */
 const TAIL = 1024 * 1024;
-/** How long a server has to exit after its input closes, or to settle a call the person stopped. */
+/**
+ * How long a server has to exit after its input closes, or to settle a call the person stopped.
+ * pi's exec kills a stopped command's process group at once, so a working server answers in
+ * milliseconds; two seconds leaves room for a loaded host.
+ */
 const STOP_WAIT = 2_000;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -52,7 +56,7 @@ export type IsolateOptions = {
 	shared?: { source: string; target: string }[];
 	/** The `container` command. */
 	container?: string;
-	/** How often the host pings an isolate's server; one that misses three pings is cut off. */
+	/** How often the host pings an isolate's server: by default Ace's workspace schedule, cut off after three misses. */
 	ping?: number;
 	log: Log;
 };
@@ -68,9 +72,10 @@ export type Isolates = {
 
 type Run = { stdout: string; stderr: string; code: number };
 
-async function run(argv: string[], cwd?: string): Promise<Run> {
+async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<Run> {
 	const child = Bun.spawn(argv, {
 		...(cwd ? { cwd } : {}),
+		...(signal ? { signal, killSignal: "SIGKILL" as const } : {}),
 		env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
 		stdin: "ignore", stdout: "pipe", stderr: "pipe",
 	});
@@ -88,8 +93,8 @@ async function tail(stream: ReadableStream, max = TAIL): Promise<string> {
 	return text.slice(-max);
 }
 
-async function must(argv: string[], cwd?: string): Promise<string> {
-	const result = await run(argv, cwd);
+async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise<string> {
+	const result = await run(argv, cwd, signal);
 	if (result.code !== 0) {
 		throw new Error(`${argv.slice(0, 3).join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 	}
@@ -147,6 +152,15 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		return next;
 	};
 
+	/**
+	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
+	 *
+	 * A call, its wait for the VM to come up included, ends when its reply arrives or when the link to
+	 * the VM's server ends, which fails every call in flight in the chat. The link ends when the server
+	 * exits, or when the host cuts the isolate off: when the server's output can't be read, when it
+	 * misses three pings, or when a call the person stopped is still unsettled two seconds later. A
+	 * cut-off also kills the chat's container commands in flight. The next call starts a new server.
+	 */
 	class Isolate {
 		readonly link = new Link(randomUUID());
 		readonly name: string;
@@ -155,17 +169,25 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		#clones = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
 		#stopping = false;
+		#cut = new AbortController();
 
 		constructor(readonly chat: number) {
 			this.name = `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 		}
 
-		/** Fails every call in flight and ends the host's end of the server, whatever the VM does. */
+		/** Aborted when the isolate is cut off. */
+		get cut(): AbortSignal {
+			return this.#cut.signal;
+		}
+
+		/** Cuts the isolate off, as the class says. A `child` that is no longer the server is left alone. */
 		cutOff(reason: string, child = this.#server): void {
-			if (!child || child !== this.#server) return;
-			log("warn", "isolate.server.cut", { chat: this.chat, isolate: this.name, reason });
+			if (child !== this.#server) return;
+			log("warn", "isolate.cut", { chat: this.chat, isolate: this.name, reason });
+			this.#cut.abort();
+			this.#cut = new AbortController();
 			// `container exec` passes a plain kill on to the server, which a frozen server never acts on.
-			child.kill("SIGKILL");
+			child?.kill("SIGKILL");
 			this.link.detach();
 		}
 
@@ -182,7 +204,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				const started = performance.now();
 				const state = await this.#state();
 				if (state === "missing") await this.#create();
-				else if (state !== "running") await must([container, "start", this.name]);
+				else if (state !== "running") await must([container, "start", this.name], undefined, this.#cut.signal);
 				if (!this.link.attached) {
 					// A VM made by an earlier build lacks this build's server script.
 					await prepare();
@@ -197,7 +219,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		}
 
 		async #state(): Promise<string> {
-			const found = await run([container, "inspect", this.name]);
+			const found = await run([container, "inspect", this.name], undefined, this.#cut.signal);
 			if (found.code !== 0) {
 				if (/not found/i.test(found.stderr)) return "missing";
 				throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
@@ -216,7 +238,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				container, "run", "--detach", "--name", this.name, "--memory", MEMORY,
 				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
 				...mounts, image, "sleep", "infinity",
-			]);
+			], undefined, this.#cut.signal);
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image });
 		}
 
@@ -242,10 +264,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				} catch {}
 			}, ping);
 			void child.exited.then(() => clearInterval(pinger));
-			const tooLong = () => {
-				log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
-				child.kill();
-			};
+			const tooLong = () => this.cutOff("a reply line too long to be one", child);
 			void (async () => {
 				// Only a new chunk is searched for a line's end, so a long line is never rescanned.
 				let held: string[] = [];
@@ -266,9 +285,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 						try {
 							this.link.receive(JSON.parse(line) as Reply);
 						} catch (error) {
-							log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: String(error) });
-							child.kill();
-							return;
+							return this.cutOff(`a reply that isn't one: ${String(error)}`, child);
 						}
 					}
 					held.push(rest);
@@ -291,7 +308,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 
 		/** Clones `cwd` into the isolate from the host folder's commit unless it is already there. */
 		async #clone(cwd: string): Promise<boolean> {
-			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`])).code === 0) return false;
+			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, this.#cut.signal)).code === 0) return false;
 			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
 			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
@@ -309,7 +326,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					'if [ -n "$5" ]; then git config user.email "$5"; fi',
 				].join("\n"),
 				"sh", cwd, commit, branch, ...author,
-			]);
+			], undefined, this.#cut.signal);
 			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit, branch });
 			return true;
 		}
@@ -328,7 +345,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
 					if (await this.#state() !== "running") return;
-					await must([container, "stop", "--time", "1", this.name]);
+					await must([container, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
 					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 				} finally {
 					this.#stopping = false;
@@ -350,15 +367,25 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		// A stop must end the call even when the VM never answers the cancel.
 		let late: ReturnType<typeof setTimeout> | undefined;
 		const stopped = () => late = setTimeout(() => target.cutOff("a stopped call went unsettled"), STOP_WAIT);
+		if (signal?.aborted) stopped();
+		else signal?.addEventListener("abort", stopped, { once: true });
 		try {
 			try {
-				await target.ready(cwd);
+				// The image build and the mirror's fetch are shared, so a cut-off ends the wait, not them.
+				const cut = target.cut;
+				let severed = () => {};
+				await Promise.race([
+					target.ready(cwd),
+					new Promise<never>((_, reject) => {
+						severed = () => reject(new Error("it was cut off while starting"));
+						cut.addEventListener("abort", severed, { once: true });
+					}),
+				]).finally(() => cut.removeEventListener("abort", severed));
 			} catch (error) {
 				const message = `This chat's isolate is unavailable, so nothing ran: ${error instanceof Error ? error.message : String(error)}`;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message });
 				return refused(message);
 			}
-			signal?.addEventListener("abort", stopped, { once: true });
 			return await work();
 		} finally {
 			signal?.removeEventListener("abort", stopped);
