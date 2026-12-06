@@ -29,6 +29,7 @@ case "$1" in
 				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
+				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
 				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
 				*) exec bun "$ROOT/server/$(basename "$2")" ;;
 			esac
@@ -188,6 +189,16 @@ test("a reply that names its call but carries no result fails that call, and the
 		process.env.SERVER = "resultless";
 		const set = isolates({ root, channel: "c", project: folder, container, log });
 		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a reply whose bytes can't be decoded fails that call, and the turn's end stops the isolate", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "badbytes";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await set.env(folder, 1).readBinaryFile(join(folder, "x"), BACKGROUND_CONTEXT)).ok).toBe(false);
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
 	});

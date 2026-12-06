@@ -39,16 +39,6 @@ const TAIL = 1024 * 1024;
 /** How long a stopping server has to exit after its input closes. */
 const STOP_WAIT = 2_000;
 
-function isReply(value: unknown): value is Reply {
-	if (typeof value !== "object" || value === null || typeof (value as { call?: unknown }).call !== "string") return false;
-	if ("output" in value) return typeof value.output === "string";
-	if (!("result" in value) || typeof value.result !== "object" || value.result === null) return false;
-	const result = value.result as { ok?: unknown; error?: unknown };
-	if (result.ok === true) return true;
-	return result.ok === false && typeof result.error === "object" && result.error !== null
-		&& typeof (result.error as { message?: unknown }).message === "string";
-}
-
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export type IsolateOptions = {
@@ -268,10 +258,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 							continue;
 						}
 						try {
-							const reply: unknown = JSON.parse(line);
-							// The link forgets a call before it reads the result, so a malformed one would leave it waiting.
-							if (!isReply(reply)) throw new Error("not a reply");
-							this.link.receive(reply);
+							this.link.receive(JSON.parse(line) as Reply);
 						} catch (error) {
 							log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: String(error) });
 							child.kill();
