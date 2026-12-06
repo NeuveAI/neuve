@@ -13,7 +13,7 @@ import type { ManifestHunk } from "../manifest.ts";
 import type { AgentResult, AgentStep } from "../pi/stages/agent.ts";
 import type { RouteEffort } from "../route.ts";
 import { batchHandle, batchKeyOf } from "../publish-sections-input.ts";
-import { clip, type AssessJudgement } from "./answers.ts";
+import { clip, storedLineCite, type AssessJudgement } from "./answers.ts";
 import type { GroupEvidence } from "./evidence.ts";
 import { READING_RECIPE, type PlanSection, type ReadingPlan } from "./plan.ts";
 import {
@@ -295,9 +295,6 @@ export const briefingLayout = (
 // What the steps are shown
 // ---------------------------------------------------------------------------------------------
 
-/** A stored line cite (`path:side:start-end`), or undefined. */
-const STABLE_LINES = /^(.+):(old|new):(\d+)-(\d+)$/;
-
 /** The text of a head-side line, from the manifest's hunk that shows it; undefined when none does. */
 export const headLineText = (
   hunks: ReadonlyMap<string, ManifestHunk>,
@@ -370,15 +367,13 @@ export const assessTextOf = (
     if (at !== undefined) {
       for (const id of anchorHunks(r.anchors, at.section)) held.hunks.add(id);
       for (const cite of r.testedBy ?? []) {
-        const lines = STABLE_LINES.exec(cite);
-        if (lines === null) continue;
-        const [, path, side, start] = lines;
+        const anchor = storedLineCite(cite);
+        if (anchor === undefined) continue;
+        const { path, side, startLine } = anchor;
         const text =
-          side === "new"
-            ? headLineText(at.hunks, path!, Number(start))
-            : undefined;
+          side === "new" ? headLineText(at.hunks, path, startLine) : undefined;
         const line = clip(
-          `${path}:${start}${text === undefined ? "" : ` ${text}`}`,
+          `${path}:${startLine}${text === undefined ? "" : ` ${text}`}`,
           TESTED_LINE_CHARS,
         );
         if (!held.tested.includes(line)) held.tested.push(line);

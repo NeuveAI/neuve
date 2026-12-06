@@ -124,6 +124,7 @@ export const KindParams = {
     plan: z.string(),
     group: z.string(),
     manifest: z.string(),
+    frame: z.string().optional(),
     answer: z.string(),
     claim: z.string(),
     crossBatch: z

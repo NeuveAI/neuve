@@ -15,6 +15,7 @@ import type { ManifestHunk } from "../manifest.ts";
 import type { NamedProof } from "../proof-state.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
+  storedLineCite,
   WORDED,
   type AssessJudgement,
   type Effect as ImpactEffect,
@@ -2653,23 +2654,12 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           if (entry.effect === "removed" && entry.text === REMOVED_TEXT)
             continue;
           const cited = entry.cites
-            .map((stable) => /^(.+):(old|new):(\d+)-(\d+)$/.exec(stable))
-            .flatMap((match) =>
-              match === null
-                ? []
-                : [
-                    clipTo(
-                      {
-                        path: match[1]!,
-                        side: match[2] as "old" | "new",
-                        startLine: Number(match[3]),
-                        endLine: Number(match[4]),
-                      },
-                      section,
-                      ranges,
-                    ),
-                  ],
-            )
+            .map((cite) => {
+              const anchor = storedLineCite(cite);
+              return anchor === undefined
+                ? undefined
+                : clipTo(anchor, section, ranges);
+            })
             .find((anchor) => anchor !== undefined);
           const anchor =
             cited ??

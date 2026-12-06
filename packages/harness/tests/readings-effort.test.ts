@@ -5,8 +5,9 @@
 // names.
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import { Computations } from "@neuve/records-core";
+import { Computations, sha256Hex } from "@neuve/records-core";
 import { defaultConfig, type PipelineConfig } from "../src/config.ts";
+import { dataBlock } from "../src/data-block.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import { erased, type AgentStep } from "../src/pi/stages/agent.ts";
 import { KindParams } from "../src/pi/stages/run.ts";
@@ -224,10 +225,8 @@ const keyOf = (
 };
 
 /**
- * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version ten
- * lower, its answer version 4 and its turn limit 3. A reading for each done-when row, two tool
- * turns, the caller page and weighing what the readers observed moved those and no other input of
- * these keys, and no Assess or claim-check key.
+ * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version fourteen
+ * lower, its answer version 4 and its turn limit 3.
  */
 const beforeRowReading = <
   S extends { readonly opVersion: number; readonly spec: object },
@@ -241,7 +240,7 @@ const beforeRowReading = <
     ? [
         {
           ...step,
-          opVersion: step.opVersion - 10,
+          opVersion: step.opVersion - 14,
           spec: { ...step.spec, turnLimit: 3 },
         },
         { ...inputs, answer: 4 },
@@ -254,11 +253,25 @@ const parentInputs = (inputs: Record<string, unknown>) => {
   return rest;
 };
 
-// Turning nothing on must not cold-rebuild every stored reading. Against `PARENT_KEYS`, Assess and
-// Lane review differ in the stored form's version, their recipe and their prompt versions, and
-// the Lane review also in its answer version and turn limit; with what each step is offered set
-// back, the claim check shown no evidence keeps its key.
-test("with default effort settings, the claim check reuses its key and the changed reading inputs move their keys", () => {
+/** The claim check's inputs with the excerpt heading used by the parent keys. */
+const beforeClaimHeading = (
+  step: Pick<AgentStep<unknown, unknown>, "inputs" | "spec">,
+) => {
+  const { task } = step.spec;
+  const body = task.slice(task.indexOf("\n") + 1, task.lastIndexOf("\n"));
+  const parentBody = body.replace(
+    "The claim's own section and any sections its comment cites",
+    "The changed section the claim is about, as the reviewer read it",
+  );
+  return {
+    ...step.inputs,
+    task: sha256Hex(dataBlock("verify-evidence", {}, parentBody)),
+  };
+};
+
+// Turning nothing on must not cold-rebuild every stored reading: against `PARENT_KEYS`, only the
+// inputs later commits changed move a key, and setting them back recovers each pin.
+test("with default effort settings, the changed reading inputs move their keys and restoring parent inputs recovers them", () => {
   for (const [name, route] of [
     ["opus", OPUS_ROUTE],
     ["sol", SOL_ROUTE],
@@ -310,11 +323,15 @@ test("with default effort settings, the claim check reuses its key and the chang
       expect(keyOf(config, step, step.inputs)).not.toBe(parent[kind]);
     }
     expect("stored" in steps.claim.inputs).toBe(false);
-    expect(keyOf(config, steps.claim, steps.claim.inputs)).toBe(parent.claim);
-    // What each step is offered moves all three keys from their pins.
+    expect(keyOf(config, steps.claim, steps.claim.inputs)).not.toBe(
+      parent.claim,
+    );
+    expect(keyOf(config, steps.claim, beforeClaimHeading(steps.claim))).toBe(
+      parent.claim,
+    );
     for (const kind of ["assess", "laneReview", "claim"] as const)
       expect(fullKeyOf(config, steps[kind], steps[kind].inputs)).not.toBe(
-        parent[kind],
+        keyOf(config, steps[kind], steps[kind].inputs),
       );
   }
 });
@@ -472,7 +489,7 @@ test("without effort by risk, a reading runs at its kind's entry, else at the lo
  * risk and plain, in the order of the table `PARENT_TABLE` pins. With `before9`, Assess and Lane
  * review are keyed with the reading recipe (v8), prompt versions (each two lower) and stored
  * version (2) that `PARENT_TABLE` pins, and the Lane review also with its further inputs as
- * `beforeRowReading` sets them; the claim check, shown no evidence, keys the same either way.
+ * `beforeRowReading` sets them. Both tables use the parent claim heading to compare effort.
  */
 const keyTable = (before9 = false) => {
   const keyed = (
@@ -522,7 +539,11 @@ const keyTable = (before9 = false) => {
             {
               assess: keyed(config, steps.assess, "assess"),
               laneReview: keyed(config, steps.laneReview, "laneReview"),
-              claim: keyOf(config, steps.claim, steps.claim.inputs),
+              claim: keyOf(
+                config,
+                steps.claim,
+                beforeClaimHeading(steps.claim),
+              ),
             };
         }
   return out;

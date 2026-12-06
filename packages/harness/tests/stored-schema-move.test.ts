@@ -23,6 +23,10 @@ import {
 } from "../src/config.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import { PUBLISH_VERSION } from "../src/publish.ts";
+import {
+  LANE_REVIEW_PROMPT_VERSION,
+  LANE_REVIEW_SCOPED_PROMPT_VERSION,
+} from "../src/readings/prompts.ts";
 import { OPUS_ROUTE, SOL_ROUTE } from "../src/route.ts";
 import { wireSchema } from "../src/toolkit.ts";
 
@@ -52,6 +56,8 @@ export const fingerprints = () => ({
   versions: {
     FRAME_PROMPT_VERSION,
     MAP_PROMPT_VERSION,
+    LANE_REVIEW_PROMPT_VERSION,
+    LANE_REVIEW_SCOPED_PROMPT_VERSION,
     PUBLISH_VERSION,
     PIPELINE_VERSION,
   },
@@ -73,8 +79,10 @@ const EXPECTED = {
       "f1e8817bf21188827092c6354fd4dfe234ea7799819bc4e693203265e17018b2",
   },
   versions: {
-    FRAME_PROMPT_VERSION: 4,
+    FRAME_PROMPT_VERSION: 5,
     MAP_PROMPT_VERSION: 2,
+    LANE_REVIEW_PROMPT_VERSION: 26,
+    LANE_REVIEW_SCOPED_PROMPT_VERSION: 27,
     PUBLISH_VERSION: 7,
     PIPELINE_VERSION: 13,
   },

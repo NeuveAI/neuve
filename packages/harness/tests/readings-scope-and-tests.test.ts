@@ -319,7 +319,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 22,
+          opVersion: 26,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -1105,6 +1105,14 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     "crossBatchClaims",
   ])
     expect(laneReviewScopedSystem).toContain(subject);
+  for (const prompt of [laneReviewSystem, laneReviewScopedSystem]) {
+    expect(prompt).toContain(
+      "A note that a behaviour is untested says only that the tests you read do not cover it, unless you looked in the change's other test files and the unchanged lines of the test file you read.",
+    );
+    expect(prompt).toContain(
+      "In your first turn, use defs or uses to find each name defined outside the reading whose behaviour you need to check, so you can read its definition with read_many in your second turn.",
+    );
+  }
   // Assess stays blind to goal and scope.
   for (const word of ["done-when", "goal", "D1", "Counting returns"])
     expect(assessTask(assess)).not.toContain(word);
@@ -1119,7 +1127,7 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([23, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([27, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

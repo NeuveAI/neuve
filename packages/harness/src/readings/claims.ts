@@ -13,7 +13,8 @@ import {
 import type { Anchor, LaneReviewJudgement } from "./answers.ts";
 import type { Claim } from "./decide.ts";
 import type { FoundRow } from "./evidence.ts";
-import { FOUND_LEGEND, foundLines, type Reading } from "./reading.ts";
+import type { LaneReviewGoal } from "./prompts.ts";
+import { FOUND_LEGEND, foundLines, oneLine, type Reading } from "./reading.ts";
 import { withOffered } from "./steps.ts";
 
 /**
@@ -24,7 +25,9 @@ import { withOffered } from "./steps.ts";
 
 type Comment = LaneReviewJudgement["comments"][number];
 type ClaimComment = Anchor &
-  Pick<Comment, "text" | "fails" | "evidenceAnchors">;
+  Pick<Comment, "text" | "fails" | "evidenceAnchors"> &
+  Partial<Pick<Comment, "cites">>;
+type DoneWhen = LaneReviewGoal["doneWhen"][number];
 
 export const claimAnchor = ({ path, side, startLine, endLine }: Anchor) => ({
   path,
@@ -109,14 +112,16 @@ const bounded = (text: string, room: number, marker: string) =>
     : text.slice(0, Math.max(0, room - marker.length)) + marker;
 
 /**
- * The claim, its own section, the pinned source it cites elsewhere and, in a run with hybrid
- * search, the section's excerpts. The excerpts take only the room the rest leaves.
+ * The claim and its done-when condition if available, its own and cited sections, pinned source
+ * and, in a run with hybrid search, the section's excerpts. The excerpts take only the room the
+ * rest leaves.
  */
 export const claimTask = (
   comment: ClaimComment,
   reading: Pick<Reading<"lane-review">, "text">,
   evidence: ReadonlyArray<Evidence> = [],
   found: ReadonlyArray<FoundRow> = [],
+  doneWhen?: DoneWhen,
 ) => {
   const searched =
     found.length === 0
@@ -129,21 +134,25 @@ export const claimTask = (
       fails: comment.fails,
       anchor: claimAnchor(comment),
     })}\n`,
-    `The changed section the claim is about, as the reviewer read it\n${reading.text}\n`,
+    doneWhen === undefined
+      ? ""
+      : `The done-when condition the claim rests on\n${oneLine(doneWhen.id)} ${oneLine(doneWhen.text)}\n`,
+    `The claim's own section and any sections its comment cites\n${reading.text}\n`,
   ].join("");
   const room = VERIFY_INPUT_CHARS - wrap("").length;
   /** The task's text, then the excerpts in what is left of it. */
-  const task = (text: string) =>
-    wrap(
-      text +
-        bounded(
-          searched,
-          room - text.length,
-          "\n[found code truncated]\n",
-        ).slice(0, Math.max(0, room - text.length)),
+  const task = (text: string) => {
+    const primary = bounded(text, room, "\n[evidence truncated]\n");
+    const remaining = room - primary.length;
+    return wrap(
+      primary +
+        bounded(searched, remaining, "\n[found code truncated]\n").slice(
+          0,
+          remaining,
+        ),
     );
-  if (evidence.length === 0)
-    return task(bounded(body, room, "\n[evidence truncated]\n"));
+  };
+  if (evidence.length === 0) return task(body);
 
   const excerpts = evidence.map(({ anchor, source }) => {
     const { path, side, startLine, endLine } = anchor;
@@ -192,9 +201,10 @@ export const claimVerifyStep = (p: {
   readonly evidence?: ReadonlyArray<Evidence> | undefined;
   /** The section's hybrid search excerpts. */
   readonly found?: ReadonlyArray<FoundRow> | undefined;
+  readonly doneWhen?: DoneWhen | undefined;
   readonly turnLimit: number;
 }): AgentStep<VerifySubmission, ClaimStored> => {
-  const task = claimTask(p.comment, p.reading, p.evidence, p.found);
+  const task = claimTask(p.comment, p.reading, p.evidence, p.found, p.doneWhen);
   const fallback = (): VerifySubmission => ({
     decision: "drop",
     reason: "The claim was not checked.",

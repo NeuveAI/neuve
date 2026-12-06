@@ -131,6 +131,8 @@ export interface LaneReviewSources extends CommonSources {
   readonly assessed?: ReadonlyMap<string, AssessText> | undefined;
   /** The claim check reads a Lane review section but writes no comment: its rows are only never cited. */
   readonly check?: boolean | undefined;
+  /** The claim's section, placed before cited sections in a claim check. */
+  readonly firstSection?: string | undefined;
 }
 
 export type ReadingKind = "assess" | "lane-review";
@@ -640,11 +642,12 @@ export const sectionCharacters = (
 
 const byCodeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The group's sections in reading order, each file's together, and its files in the group's order. */
+/** The group's sections in reading order, each file's together, with the claim's section first when given. */
 const layout = (
   plan: ReadingPlan,
   groupId: string,
   only?: ReadonlyArray<string>,
+  firstSection?: string,
 ) => {
   // Looked up here, so this module takes only types from plan.ts and the two modules do not import
   // each other at run time.
@@ -663,13 +666,21 @@ const layout = (
       );
     return section;
   });
-  const files = group.paths
+  const first = members.find(({ key }) => key === firstSection);
+  const paths =
+    first === undefined
+      ? group.paths
+      : [first.path, ...group.paths.filter((path) => path !== first.path)];
+  const files = paths
     .filter((path) => members.some((section) => section.path === path))
     .map((path, at) => ({ index: at + 1, path }));
   const fileOf = new Map(files.map((file) => [file.path, file.index]));
-  const ordered = files.flatMap((file) =>
-    members.filter((section) => section.path === file.path),
-  );
+  const ordered = files.flatMap((file) => {
+    const own = members.filter((section) => section.path === file.path);
+    return first?.path === file.path
+      ? [first, ...own.filter((section) => section !== first)]
+      : own;
+  });
   return {
     files,
     sections: ordered.map((section, at) => ({
@@ -696,8 +707,12 @@ export const readingIndexOf = (
   groupId: string,
   listed: ReadingListed,
   only?: ReadonlyArray<string>,
+): ReadingIndex => indexOfLayout(layout(plan, groupId, only), listed);
+
+const indexOfLayout = (
+  { files, sections }: ReturnType<typeof layout>,
+  listed: ReadingListed,
 ): ReadingIndex => {
-  const { files, sections } = layout(plan, groupId, only);
   const rows = new Map(listed.rows.map((entry) => [entry.file, entry.rows]));
   return readingIndex({
     files: files.map((file) => ({
@@ -738,7 +753,13 @@ export function renderReading(
   groupId: string,
   sources: AssessSources | LaneReviewSources,
 ): Reading<ReadingKind> {
-  const { files, sections } = layout(plan, groupId, sources.only);
+  const readingLayout = layout(
+    plan,
+    groupId,
+    sources.only,
+    sources.for === "lane-review" ? sources.firstSection : undefined,
+  );
+  const { files, sections } = readingLayout;
   const paths = new Set(files.map((file) => file.path));
   const numberOf = new Map(
     sections.map(({ index, section }) => [section.key, index]),
@@ -930,7 +951,7 @@ export function renderReading(
     for: sources.for,
     groupId,
     text: parts.join("\n\n"),
-    index: readingIndexOf(plan, groupId, listed, sources.only),
+    index: indexOfLayout(readingLayout, listed),
     sectionKeys: sections.map(({ section }) => section.key),
     proofIds: proofs.map((proof) => proof.id),
     listed,
