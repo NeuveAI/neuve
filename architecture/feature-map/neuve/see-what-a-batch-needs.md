@@ -9,7 +9,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - **The Reviews list.** The reviews of the repository, with those that wait on the person first to hand. *(Web app)*
 - **The batch digest.** What the batch changes and why it is one batch. *(Web app)*
 - **The lane bar.** The batch's units counted by review lane, and how many wait on the person. *(Web app)*
-- **What waits.** A human-required unit waits on the person while no person has a current decision on it. *(Web app)*
+- **What waits.** A human-required unit waits on the person while no person has a current decision on it and its work is neither merged nor rewritten. *(Web app)*
 - **Live state.** A review still running says whether it is queued, has no worker, is held for a sign-in, or is working. A batch not yet published is counted as pending. *(Web app)*
 
 ## How a person reaches it
@@ -25,7 +25,8 @@ A person opens the batch overview and sees what one batch holds and what waits o
 ## What shows it worked
 
 - The lane bar's counts match the units listed, and its "waiting on you" count falls when the person decides a unit.
-- A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it.
+- A unit an agent's disposition closed does not wait. A human-required unit waits until a person decides it, or until its work is merged or rewritten; then its review asks for nothing more.
+- The Reviews list's tabs and its count of what waits read the same reviews.
 - The header reads "Live" while the page follows changes, and "Reconnecting" when updates have stopped.
 
 ## Gotchas
@@ -33,6 +34,7 @@ A person opens the batch overview and sees what one batch holds and what waits o
 - The overview records no disposition. Decisions are made on the review desk.
 - A decision recorded at an older head does not by itself decide a unit in a new cycle. It decides the new unit only when it carries, as [Review again after changes](review-again-after-changes.md) says.
 - A batch a newer one replaced redirects to the newer one, and a review a later review's range replaced leaves the list.
+- A squash merge leaves the reviewed head off the main branch while its branch may stay pushed. Only the main branch's own commits say it was merged, not whether the branch still exists.
 - A pending batch is never counted as waiting on a person.
 - "Start a review" is on the Reviews list, not on the overview, and the batch's goal is not shown. Both are [open for the owner](../../state-flows/neuve/review-desk.md#open-for-the-owner).
 

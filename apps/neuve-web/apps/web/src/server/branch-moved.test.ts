@@ -3,15 +3,16 @@
 // behind the review must not count. This runs the rule on a real repository in a temporary
 // directory: only a head that descends from the reviewed one, and is not it, counts.
 //
-// Why: "Waiting on you" drops a review whose range is done or that a
+// Why: "Waiting on you" stops counting a review whose work was merged or rewritten, and drops one a
 // later review's range holds, so a wrong answer from git hides work a person still has to decide,
 // or keeps finished work in the way. These run the git reads on real repositories: a merge, a
 // squash merge of a branch tip that holds the reviewed head, a stacked pair squashed as one, a head
 // on no branch (a ref of Neuve's own doesn't count), a head the repository doesn't hold, and a
 // range still open; and which reviewed commits descend from which. A git failure must never read as
 // "gone" (that would empty the list), and a change already on the default branch before a branch
-// forked is not that branch landing. A rebase keeps each commit's patch-id, which is how a rebased
-// review a later one carries counts once.
+// forked is not that branch landing. A branch rebased with a changed commit leaves its older head
+// gone, which is how only the newest review of a rebased branch counts. A rebase keeps each
+// commit's patch-id, which is how a rebased review a later one carries says a newer one replaced it.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -220,6 +221,43 @@ test("a change the default branch had before the branch forked is not the branch
       ])
     )
   ).toEqual({})
+})
+
+test("a branch rebased with a changed commit leaves the older head gone, and the rebased head open", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-rebase-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  const base = commit(at, "base")
+  git(at, "checkout", "--quiet", "-b", "topic")
+  commit(at, "one")
+  const before = commit(at, "two")
+  git(at, "update-ref", "refs/remotes/origin/topic", "topic")
+  // The default branch moves on; the branch is replayed onto it with "two" changed, and pushed.
+  git(at, "checkout", "--quiet", "main")
+  commit(at, "elsewhere")
+  git(at, "checkout", "--quiet", "-B", "topic")
+  git(at, "cherry-pick", "--quiet", `${base}..${before}~1`)
+  writeFileSync(join(at, "two"), "different")
+  git(at, "add", "two")
+  git(at, "commit", "--quiet", "-m", "two, changed")
+  const after = git(at, "rev-parse", "HEAD")
+  git(at, "update-ref", "refs/remotes/origin/topic", "topic")
+  git(at, "checkout", "--quiet", "main")
+  git(at, "update-ref", "refs/remotes/origin/main", "main")
+  git(
+    at,
+    "symbolic-ref",
+    "refs/remotes/origin/HEAD",
+    "refs/remotes/origin/main"
+  )
+  expect(
+    Object.fromEntries(
+      await rangeEnds(at, [
+        { cycleId: "before", baseRef: "main", headOid: before },
+        { cycleId: "after", baseRef: "main", headOid: after },
+      ])
+    )
+  ).toEqual({ before: "gone" })
 })
 
 test("a rebase keeps each commit's patch-id; a changed commit doesn't", async () => {

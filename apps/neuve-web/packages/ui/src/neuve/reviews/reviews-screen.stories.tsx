@@ -163,7 +163,7 @@ export const Running: Story = {
 export const RunningWithBatches: Story = {
   args: { data: linkExpiryClosureReviewsFixture },
   play: async ({ canvas, canvasElement }) => {
-    await visible(canvas.getByText("3 units wait on you"))
+    await visible(canvas.getByText("3 units in 1 review wait on you"))
     await expect(canvas.getByText("Running")).toBeVisible()
     await expect(canvas.getByText("3 to decide")).toBeVisible()
     await expect(
@@ -182,7 +182,7 @@ export const RunningWithBatches: Story = {
 export const RunningSecondBatch: Story = {
   args: { data: linkExpiryClosureArrivedReviewsFixture },
   play: async ({ canvas }) => {
-    await visible(canvas.getByText("4 units wait on you"))
+    await visible(canvas.getByText("4 units in 1 review wait on you"))
     await expect(
       canvas.getByRole("button", { name: "2 of 3 batches" })
     ).toBeVisible()
@@ -196,7 +196,7 @@ export const RunningSecondBatch: Story = {
 export const RunningCarriedDecision: Story = {
   args: { data: linkExpiryClosureCarriedReviewsFixture },
   play: async ({ canvas }) => {
-    await visible(canvas.getByText("2 units wait on you"))
+    await visible(canvas.getByText("2 units in 1 review wait on you"))
     await expect(canvas.getByText("2 to decide")).toBeVisible()
     await expect(
       canvas.getByRole("list", { name: "Human review: 3 of 5 decided" })
@@ -213,8 +213,7 @@ export const RunningCarriedDecision: Story = {
 export const OlderReview: Story = {
   args: { data: linkExpiryOlderReviewsFixture },
   play: async ({ canvas }) => {
-    await visible(canvas.getByText("2 units wait on you"))
-    await expect(canvas.getByText("in 1 review")).toBeVisible()
+    await visible(canvas.getByText("2 units in 1 review wait on you"))
     // Both reviews of the branch share a title; the earlier one's range names it.
     const older = canvas
       .getByText(EARLIER_LINK_EXPIRY_REVIEW.range)
