@@ -26,6 +26,7 @@ case "$1" in
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
+				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
 				*) exec bun "$ROOT/server/$(basename "$2")" ;;
 			esac
@@ -154,5 +155,28 @@ test("a VM made by an earlier build boots with this build's server", async () =>
 		expect((await later.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
 		await later.close();
+	});
+});
+
+test("a reply longer than any the protocol sends ends the link, and the next call opens a new one", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "flood";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		process.env.SERVER = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
+test("a VM whose server died still stops when its turn ends", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		await env.exec("kill $PPID", {}, BACKGROUND_CONTEXT);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+		expect((await readFile(join(root, "..", "vm"), "utf8")).trim()).toBe("stopped");
 	});
 });

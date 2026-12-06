@@ -34,6 +34,8 @@ const SERVER_DIR = "/neuve/server";
  * channel's worker hold. It fits the largest image the host reads (32 MB) as base64.
  */
 const MAX_LINE = 64 * 1024 * 1024;
+/** The most the host keeps of a command's output or of the server's errors. */
+const TAIL = 1024 * 1024;
 /** How long a stopping server has to exit after its input closes. */
 const STOP_WAIT = 2_000;
 
@@ -69,10 +71,18 @@ async function run(argv: string[], cwd?: string): Promise<Run> {
 		env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
 		stdin: "ignore", stdout: "pipe", stderr: "pipe",
 	});
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
-	]);
+	const [stdout, stderr, code] = await Promise.all([tail(child.stdout), tail(child.stderr), child.exited]);
 	return { stdout, stderr, code };
+}
+
+/** The last `max` characters of a stream, which is all the host keeps of output a VM can write. */
+async function tail(stream: ReadableStream, max = TAIL): Promise<string> {
+	let text = "";
+	for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+		text += chunk;
+		if (text.length > 2 * max) text = text.slice(-max);
+	}
+	return text.slice(-max);
 }
 
 async function must(argv: string[], cwd?: string): Promise<string> {
@@ -207,6 +217,10 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				child.stdin.write(`${JSON.stringify(call)}\n`);
 				void child.stdin.flush();
 			});
+			const tooLong = () => {
+				log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
+				child.kill();
+			};
 			void (async () => {
 				// Only a new chunk is searched for a line's end, so a long line is never rescanned.
 				let held: string[] = [];
@@ -215,6 +229,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					const lines = chunk.split("\n");
 					const rest = lines.pop()!;
 					for (const part of lines) {
+						if (length + part.length > MAX_LINE) return tooLong();
 						const line = held.join("") + part;
 						held = [];
 						length = 0;
@@ -229,22 +244,18 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					}
 					held.push(rest);
 					length += rest.length;
-					if (length > MAX_LINE) {
-						log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
-						child.kill();
-						return;
-					}
+					if (length > MAX_LINE) return tooLong();
 				}
 			})();
 			void (async () => {
-				const stderr = (await new Response(child.stderr).text()).trim();
+				const stderr = (await tail(child.stderr, 2000)).trim();
 				const code = await child.exited;
 				if (this.#server !== child) return;
 				this.#server = undefined;
 				this.link.detach();
 				this.#clones.clear();
 				log(this.#stopping ? "info" : "warn", "isolate.server.exit", {
-					chat: this.chat, isolate: this.name, code, ...(stderr ? { stderr: stderr.slice(-2000) } : {}),
+					chat: this.chat, isolate: this.name, code, ...(stderr ? { stderr } : {}),
 				});
 			})();
 		}
@@ -276,14 +287,18 @@ export function isolates({ root, channel, project, shared = [], container = "con
 
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
-				if (!this.#server || (this.calls && !force)) return;
+				if (this.calls && !force) return;
 				this.#stopping = true;
 				const started = performance.now();
 				try {
 					const child = this.#server;
-					child.stdin.end();
-					// The VM is the server's to answer for, so a server that won't exit is cut off.
-					if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
+					if (child) {
+						child.stdin.end();
+						// The VM is the server's to answer for, so a server that won't exit is cut off.
+						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
+					}
+					// A server that died leaves its VM running, so the VM's own state decides.
+					if (await this.#state() !== "running") return;
 					await must([container, "stop", "--time", "1", this.name]);
 					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 				} finally {
