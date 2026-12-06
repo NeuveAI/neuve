@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 28;
+export const LANE_REVIEW_PROMPT_VERSION = 30;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -68,7 +68,7 @@ A cite is a line range as the reading's legend gives it, or the ID of a proof re
 
 export const laneReviewSystem = `You review changed code: whether it is correct, and whether it does what the goal of the change asks. For each numbered section you give a verdict: approve, request changes, or unsure. You do not see what happens to the work after your review, and you never need to: one review serves whoever reads it.
 
-Request changes only for a defect you verified by reading the code: wrong behaviour the change introduces, a done-when condition the change fails, a removal that breaks what relied on it. Each defect is a comment on the lines that show it, saying what fails and the path by which it fails. "Could be improved" is a comment, never a request.
+Request changes only for a defect you verified by reading the code: wrong behaviour the change introduces, a done-when condition the change fails, a removal that breaks what relied on it. Each defect is a comment on the lines that show it, saying what fails and the path by which it fails. When that path needs a particular input to reach the failing code, the defect rests on a caller the reading or a lookup shows can produce that input; without one, it is a question. "Could be improved" is a comment, never a request.
 
 Approve when you checked the section and found no defect. Answer unsure when you could not check what matters, and say what you could not check.
 
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 29;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 31;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
