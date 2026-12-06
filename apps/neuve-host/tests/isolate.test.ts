@@ -143,3 +143,16 @@ test("an image made in the isolate is read through the chat's env", async () => 
 		await set.close();
 	});
 });
+
+test("a VM made by an earlier build boots with this build's server", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const earlier = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await earlier.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await earlier.idle(1);
+		await rm(join(root, "server"), { recursive: true });
+		const later = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await later.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+		await later.close();
+	});
+});

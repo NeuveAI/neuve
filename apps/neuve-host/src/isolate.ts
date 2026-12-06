@@ -29,6 +29,11 @@ const MEMORY = "8G";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
+/**
+ * The longest reply line the host reads from an isolate. The largest legitimate reply is a whole
+ * file read; this bounds what a VM can make the channel's worker hold.
+ */
+const MAX_LINE = 256 * 1024 * 1024;
 /** How long a stopping server has to exit after its input closes. */
 const STOP_WAIT = 2_000;
 
@@ -156,7 +161,11 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				const state = await this.#state();
 				if (state === "missing") await this.#create();
 				else if (state !== "running") await must([container, "start", this.name]);
-				if (!this.link.attached) this.#open();
+				if (!this.link.attached) {
+					// A VM made by an earlier build lacks this build's server script.
+					await prepare();
+					this.#open();
+				}
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd);
 				this.#clones.add(cwd);
 				log("info", "isolate.ready", {
@@ -213,6 +222,11 @@ export function isolates({ root, channel, project, shared = [], container = "con
 							child.kill();
 							return;
 						}
+					}
+					if (buffer.length > MAX_LINE) {
+						log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
+						child.kill();
+						return;
 					}
 				}
 			})();

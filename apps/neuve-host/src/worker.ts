@@ -109,11 +109,9 @@ const channel = await openChannel({
 	onPlans: (plans) => catalog.plans(id, plans),
 	onActivity: (at) => catalog.activity(id, at),
 	onBusy: (busy) => catalog.busy(id, busy),
-	onRun: (ran) => {
-		catalog.ran(id, ran);
-		if (isolated && (ran.outcome === "done" || ran.outcome === "failed" || ran.outcome === "stopped")) {
-			void isolated.idle(ran.chat).catch((error: unknown) => log("warn", "isolate.stop.failed", { chat: ran.chat, ...failure(error) }));
-		}
+	onRun: (ran) => catalog.ran(id, ran),
+	onIdle: (chat) => {
+		void isolated?.idle(chat).catch((error: unknown) => log("warn", "isolate.stop.failed", { chat, ...failure(error) }));
 	},
 	onSaid: (said) => catalog.said(id, said),
 	owner: record.owner,
