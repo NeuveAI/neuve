@@ -2211,6 +2211,118 @@ test("a not-met row is unchanged, with its reading carried and no proof state", 
   });
 });
 
+const tiedDefect = { ...defect, row: "D3" };
+const otherDefect = { ...tiedDefect, text: "The count can be negative." };
+
+const buildWithTiedDefects = (
+  additional?: "unconfirmed" | "confirmed" | "missing",
+) => {
+  const rows: Rows = [
+    { row: "D1", status: "met", cites: ["p1"] },
+    { row: "D2", status: "no-evidence", cites: [] },
+    {
+      row: "D3",
+      status: "not-met",
+      cites: ["src/parse.ts:new:11-11"],
+      reading: "The label reads in the singular.",
+    },
+    { row: "D5", status: "not-met", cites: ["src/parse.ts:new:11-11"] },
+  ];
+  const collected = collectedFor();
+  collected.set(helper.key, {
+    ...collected.get(helper.key)!,
+    review: judgedWith("approve", rows),
+  });
+  const claims: Array<CollectedSection["claims"][number]> = [
+    { id: claimKey(tiedDefect), source: "lane-review", verify: "refuted" },
+  ];
+  if (additional !== undefined && additional !== "missing")
+    claims.push({
+      id: claimKey(otherDefect),
+      source: "lane-review",
+      verify: additional,
+    });
+  collected.set(count.key, {
+    ...collected.get(count.key)!,
+    review: judgedWith("request-changes", rows, {
+      comments:
+        additional === undefined ? [tiedDefect] : [tiedDefect, otherDefect],
+    }),
+    claims,
+  });
+  return build({
+    groups: [group("m1", [count.path], ["D1", "D2", "D3", "D5"])],
+    collected,
+    frame: FRAME,
+  }).out;
+};
+
+// Every unit that reads a file's row must reflect Verify's outcome for the defects tied to it.
+test("a not-met row with only refuted defects reads no evidence across the file and in the digest", async () => {
+  const out = buildWithTiedDefects();
+  const batch = out.batches[0]!;
+  expectPublishable(batch);
+  const unitOf = (key: string) =>
+    batch.units.find((unit) => unit.sectionKeys.includes(key))!;
+  expect(unitOf(helper.key).sectionKeys).toEqual([helper.key]);
+  expect(unitOf(count.key).sectionKeys).toEqual([count.key]);
+  for (const key of [helper.key, count.key]) {
+    const { rows } = unitOf(key).guided;
+    expect(rows.map(({ row, status }) => [row, status])).toEqual([
+      ["D1", "met"],
+      ["D2", "no-evidence"],
+      ["D3", "no-evidence"],
+      ["D5", "not-met"],
+    ]);
+    const cites = key === count.key ? [lineAt(count.path, 11)] : [];
+    expect(rows.find((row) => row.row === "D3")).toMatchObject({
+      does: "The Lane review found no evidence either way, judged for the whole file.",
+      evidence: cites,
+      reading: { text: "The label reads in the singular.", cites },
+    });
+  }
+  expect(
+    batch.sections.find((section) => section.identity.key === count.key)?.entry
+      .undecided,
+  ).toEqual({ cause: "disagreed", reading: "verify" });
+  expect(unitOf(count.key).guided.sectionNotes).toEqual([
+    {
+      section: count.key,
+      note: "The Lane review asked for changes here, but no defect it raised was confirmed, so a person decides it.",
+    },
+  ]);
+
+  const store = scratch();
+  const read = await store.run(
+    Effect.gen(function* () {
+      const ctx = store.ctx();
+      yield* publishSettled(
+        ctx,
+        inputOf(out.batches as never, { ending: true, totals: out.totals }),
+      );
+      return yield* PublishedPackets.readStanding(ctx.cycleId);
+    }),
+  );
+  if (read?.kind !== "packet.published@2") throw new Error("no packet");
+  expect(
+    read.batches[0]!.digest?.obligations?.find((row) => row.row === "D3")
+      ?.overall,
+  ).toBe("no-evidence");
+});
+
+test.each(["unconfirmed", "confirmed", "missing"] as const)(
+  "a not-met row with a refuted defect and a %s outcome for another defect stays not met",
+  (verify) => {
+    const batch = buildWithTiedDefects(verify).batches[0]!;
+    for (const key of [helper.key, count.key]) {
+      const unit = batch.units.find((unit) => unit.sectionKeys.includes(key));
+      expect(unit?.guided.rows.find((row) => row.row === "D3")?.status).toBe(
+        "not-met",
+      );
+    }
+  },
+);
+
 // The desk's bounds: plain text of at most 300 characters with no cite token or local ID inline,
 // and at most 8 cites in evidence's form.
 test("a row's reading is plain, at most 300 characters, and has at most 8 cites", () => {
