@@ -830,8 +830,8 @@ test("the keys that carry the reading's rendering moved, and the listed digest d
     );
   }
   // The pinned prompt and answer versions; the scope-and-tests variants have their own numbers.
-  expect([ASSESS_PROMPT_VERSION, LANE_REVIEW_PROMPT_VERSION]).toEqual([13, 28]);
-  expect([assess.opVersion, review.opVersion]).toEqual([13, 28]);
+  expect([ASSESS_PROMPT_VERSION, LANE_REVIEW_PROMPT_VERSION]).toEqual([13, 26]);
+  expect([assess.opVersion, review.opVersion]).toEqual([13, 26]);
   expect([ASSESS_ANSWER_VERSION, LANE_REVIEW_ANSWER_VERSION]).toEqual([6, 6]);
 });
 

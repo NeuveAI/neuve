@@ -14,7 +14,7 @@ import { oneLine, type Reading } from "./reading.ts";
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
 export const ASSESS_PROMPT_VERSION = 13;
 /** The scope-and-tests variant takes its own numbers, which a bump of this one skips. */
-export const LANE_REVIEW_PROMPT_VERSION = 28;
+export const LANE_REVIEW_PROMPT_VERSION = 26;
 
 /**
  * What a caller row and a test row show, and what they never show (the Graph relations hand-over's
@@ -106,7 +106,7 @@ What code checks, so an answer that breaks it does not stand:
  * never names two prompts.
  */
 export const ASSESS_TESTED_PROMPT_VERSION = 14;
-export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 29;
+export const LANE_REVIEW_SCOPED_PROMPT_VERSION = 27;
 
 /** A base prompt with each of its lines replaced, refusing a line that is not there exactly once. */
 const replaced = (
@@ -157,7 +157,7 @@ export const laneReviewScopedSystem = replaced(laneReviewSystem, [
   ],
   [
     "What code checks, so an answer that breaks it does not stand:",
-    "- crossBatchClaims (at most five, [] if none): for a concrete claim on changed lines outside your assigned sections, report { path, side, startLine, endLine, kind: defect, risk or question, text, fails: the failure path for a defect, else empty, evidenceAnchors }. Give no verdict on those sections.\n- For a defect comment or crossBatchClaim, give up to three evidenceAnchors { path, side: old for base or new for head, startLine, endLine }: the lines outside its cites that its failure path rests on, such as the definition of a function, constant or component it names that you read. Otherwise use [].\nWhat code checks, so an answer that breaks it does not stand:",
+    "- crossBatchClaims (at most five, [] if none): for a concrete claim on changed lines outside your assigned sections, report { path, side, startLine, endLine, kind: defect, risk or question, text, fails: the failure path for a defect, else empty, evidenceAnchors }. Give no verdict on those sections.\n- For a defect comment or crossBatchClaim that depends on code elsewhere, give up to three evidenceAnchors { path, side: old for base or new for head, startLine, endLine } for those lines. Otherwise use [].\nWhat code checks, so an answer that breaks it does not stand:",
   ],
   [
     "Answer unsure when you could not check what matters, and say what you could not check.",
