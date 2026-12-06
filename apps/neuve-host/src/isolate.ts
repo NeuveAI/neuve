@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
+import type { Images } from "@ace/channel/images";
 import { Link, type Reply } from "@ace/channel/workspace";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
@@ -29,6 +30,8 @@ const MEMORY = "8G";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
+/** How long a stopping server has to exit after its input closes. */
+const STOP_WAIT = 2_000;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
@@ -48,6 +51,8 @@ export type IsolateOptions = {
 export type Isolates = {
 	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
 	env(cwd: string, chat: number): ExecutionEnv;
+	/** Reads an image inside the isolate behind `env`, one of this set's envs. */
+	image: Images;
 	/** A turn ended: stop the chat's isolate unless a call is still running. */
 	idle(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
@@ -203,7 +208,14 @@ export function isolates({ root, channel, project, shared = [], container = "con
 					for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
 						const line = buffer.slice(0, end);
 						buffer = buffer.slice(end + 1);
-						if (line) this.link.receive(JSON.parse(line) as Reply);
+						if (!line) continue;
+						try {
+							this.link.receive(JSON.parse(line) as Reply);
+						} catch (error) {
+							log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: String(error) });
+							child.kill();
+							return;
+						}
 					}
 				}
 			})();
@@ -253,7 +265,8 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				try {
 					const child = this.#server;
 					child.stdin.end();
-					await child.exited;
+					// The VM is the server's to answer for, so a server that won't exit is cut off.
+					if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					await must([container, "stop", "--time", "1", this.name]);
 					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 				} finally {
@@ -270,31 +283,50 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		return found;
 	};
 
+	/** The isolate and folder behind each env this set hands out, so an image read finds its VM. */
+	const owners = new WeakMap<ExecutionEnv, { target: Isolate; cwd: string }>();
+
+	/** Runs `work` in `target` once it is up; an isolate that can't come up runs nothing anywhere. */
+	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T) => {
+		target.calls++;
+		try {
+			try {
+				await target.ready(cwd);
+			} catch (error) {
+				const message = `This chat's isolate is unavailable, so nothing ran: ${error instanceof Error ? error.message : String(error)}`;
+				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message });
+				return refused(message);
+			}
+			return await work();
+		} finally {
+			target.calls--;
+		}
+	};
+
 	return {
 		env(cwd, chat) {
 			const target = isolate(chat);
 			const inner = target.link.env(`isolate:${target.name}`, cwd);
-			const call = (method: string) => async (...args: unknown[]) => {
-				target.calls++;
-				try {
-					try {
-						await target.ready(cwd);
-					} catch (error) {
-						const message = `This chat's isolate is unavailable, so nothing ran: ${error instanceof Error ? error.message : String(error)}`;
-						log("error", "isolate.unavailable", { chat, isolate: target.name, method, message });
-						return err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message));
-					}
-					return await (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args);
-				} finally {
-					target.calls--;
-				}
-			};
-			return new Proxy(inner, {
+			const call = (method: string) => (...args: unknown[]) => within(
+				target, cwd, method,
+				() => (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args),
+				(message) => err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message)),
+			);
+			const env = new Proxy(inner, {
 				get(object, property) {
 					const value: unknown = Reflect.get(object, property);
 					if (typeof value !== "function" || property === "cleanup" || typeof property !== "string") return value;
 					return call(property);
 				},
+			});
+			owners.set(env, { target, cwd });
+			return env;
+		},
+		async image(path, context, env) {
+			const owner = env && owners.get(env);
+			if (!owner) throw new Error("Only an isolated chat's images can be read here");
+			return await within(owner.target, owner.cwd, "image", () => owner.target.link.image(path, context), (message) => {
+				throw new Error(message);
 			});
 		},
 		async idle(chat) {

@@ -22,14 +22,20 @@ case "$1" in
 	stop) echo stopped > "$STATE/vm" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift; shift
-		if [ "$1" = bun ]; then exec bun "$ROOT/server/$(basename "$2")"; fi
+		if [ "$1" = bun ]; then
+			case "$SERVER" in
+				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
+				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
+				*) exec bun "$ROOT/server/$(basename "$2")" ;;
+			esac
+		fi
 		exec "$@" ;;
 esac
 `;
 
 async function fixture(run: (paths: { root: string; folder: string; calls: () => Promise<string[]>; container: string }) => Promise<void>) {
 	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-")));
-	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT };
+	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER };
 	try {
 		const root = join(base, "root");
 		const folder = join(base, "folder");
@@ -45,6 +51,7 @@ async function fixture(run: (paths: { root: string; folder: string; calls: () =>
 	} finally {
 		process.env.STATE = previous.STATE;
 		process.env.ROOT = previous.ROOT;
+		process.env.SERVER = previous.SERVER;
 		await rm(base, { recursive: true, force: true });
 	}
 }
@@ -96,5 +103,43 @@ test("a call whose isolate can't start fails and runs nothing on the host", asyn
 		const wrote = await env.writeFile(marker, "x", BACKGROUND_CONTEXT);
 		expect(wrote.ok).toBe(false);
 		expect(await Bun.file(marker).exists()).toBe(false);
+	});
+});
+
+test("a server that won't exit is cut off, so stopping still finishes", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "stubborn";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const started = performance.now();
+		await set.idle(1);
+		expect(performance.now() - started).toBeLessThan(10_000);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a garbled line from the server ends its link and the next call opens a new one", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "garbled";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		process.env.SERVER = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
+test("an image is read by the chat's isolate, and only for its own envs", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
+		const path = join(folder, "dot.png");
+		expect((await env.writeFile(path, png, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const read = await set.image(path, BACKGROUND_CONTEXT, env);
+		expect(read.image.mimeType).toBe("image/png");
+		await expect(set.image(path, BACKGROUND_CONTEXT)).rejects.toThrow();
+		await set.close();
 	});
 });

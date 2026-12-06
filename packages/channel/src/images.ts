@@ -5,8 +5,8 @@ import { createReadTool } from "@earendil-works/pi-durable/tools";
 
 /** `text` describes the image for the model; `image` is already bounded for a pi row. */
 export type ImageFile = { text: string; image: { mimeType: string; data: string } };
-/** Reads and bounds an image at an absolute path on the execution host. */
-export type Images = (path: string, context: Context) => Promise<ImageFile>;
+/** Reads and bounds an image at an absolute path on the execution host; `env` is the chat's, when there is one. */
+export type Images = (path: string, context: Context, env?: ExecutionEnv) => Promise<ImageFile>;
 
 const NARROW_NO_BREAK_SPACE = " ";
 
@@ -22,7 +22,7 @@ export function images(read: Images): Extension {
 				async execute(args, api, context) {
 					const result = await tool.execute(args, api, context);
 					if (!result.diagnostics?.some(({ code }) => code === "unsupported_image")) return result;
-					const { text, image } = await read(await resolve(api.env!, args.path, context), context);
+					const { text, image } = await read(await resolve(api.env!, args.path, context), context, api.env!);
 					return { content: [{ type: "text", text }, { type: "image", ...image }] };
 				},
 			})),
