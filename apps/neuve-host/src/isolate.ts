@@ -16,6 +16,7 @@ import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-wor
 
 import type { Log } from "@ace/channel";
 import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
+import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
@@ -105,14 +106,14 @@ async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise
 	return result.stdout.trim();
 }
 
-/** One promise at a time per key, so concurrent callers share the work in flight. */
-function once<T>(cache: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
-	let found = cache.get(key);
-	if (!found) {
-		cache.set(key, found = work());
-		found.catch(() => cache.delete(key));
-	}
-	return found;
+/** `work`, or its signal's reason as soon as `signal` aborts, whichever comes first. */
+function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+	});
 }
 
 /**
@@ -144,10 +145,23 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
 	const mirror = join(root, "mirrors", `${digest(project)}.git`);
-	const prepared = new Map<string, Promise<void>>();
+	const preparing = new SharedWork<void, unknown>();
 	let fetching = Promise.resolve();
+	/** Aborted when the host closes the isolates, which ends every start still in progress. */
+	const closing = new AbortController();
 
-	const prepare = () => once(prepared, "", async () => {
+	/**
+	 * Makes the image, the server script and the mirror ready: one run shared by every start that
+	 * needs it, which ends when the last start waiting on it leaves.
+	 */
+	const prepare = async (signal: AbortSignal) => {
+		const { outcome } = await preparing.run({ scope: "isolate", key: "prepare", signal, run: async (shared) => {
+			await prepareOnce(shared);
+			return { kind: "succeeded", value: undefined };
+		} });
+		if (outcome.kind === "failed") throw outcome.error;
+	};
+	const prepareOnce = async (signal: AbortSignal) => {
 		const serverFile = join(root, "server", server);
 		if (!existsSync(serverFile)) {
 			await mkdir(join(root, "server"), { recursive: true });
@@ -155,39 +169,44 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			await writeFile(temporary, SERVER);
 			await rename(temporary, serverFile);
 		}
-		if ((await run([container, "image", "inspect", image])).code !== 0) {
+		if ((await run([container, "image", "inspect", image], undefined, signal)).code !== 0) {
 			const recipe = join(root, "image", digest(IMAGE));
 			await mkdir(recipe, { recursive: true });
 			await writeFile(join(recipe, "Containerfile"), IMAGE);
 			const started = performance.now();
-			await must([container, "build", "-t", image, recipe]);
+			await must([container, "build", "-t", image, recipe], undefined, signal);
 			log("info", "isolate.image", { image, ms: Math.round(performance.now() - started) });
 		}
 		if (!existsSync(mirror)) {
 			await mkdir(join(root, "mirrors"), { recursive: true });
-			await must(["git", "init", "--bare", "--quiet", mirror]);
+			await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
 			// Clones borrow the mirror's objects, so it must never drop one.
-			await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"]);
+			await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
 		}
-	});
+	};
 
-	/** Brings `folder`'s commit and the project's branches into the mirror, one fetch at a time. */
-	const fetch = (folder: string, name: string) => {
-		const next = fetching.then(() => must([
+	/**
+	 * Brings `folder`'s commit and the project's branches into the mirror, one fetch at a time. Once
+	 * `signal` aborts, its caller stops waiting and its fetch is killed or never starts.
+	 */
+	const fetch = (folder: string, name: string, signal: AbortSignal) => {
+		const next = fetching.then(() => signal.aborted ? undefined : must([
 			"git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", folder,
 			`+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*",
-		]).then(() => undefined));
+		], undefined, signal).then(() => undefined));
 		fetching = next.catch(() => undefined);
-		return next;
+		return until(next, signal);
 	};
 
 	/**
 	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
 	 *
 	 * A call first waits for the VM to come up. That wait ends when the VM is ready, when a step of
-	 * starting it fails, or when the host cuts the isolate off. Until the server runs, only a stop
-	 * cuts it off: a call the person stopped that is still unsettled two seconds later. A start that
-	 * hangs while no one stops a call waits on.
+	 * starting it fails, when the host closes the isolates, or when the host cuts the isolate off.
+	 * Until the server runs, only a stop cuts it off: a call the person stopped that is still
+	 * unsettled two seconds later. A cut-off or a close kills the start's commands, and leaves the
+	 * shared image build to the other starts still waiting on it, or kills it when none is. A start
+	 * that hangs while no one stops a call waits on until the host closes.
 	 *
 	 * Once the server runs, a call ends when its reply arrives or when the link to the server ends,
 	 * which fails every call in flight in the chat. The link ends when the server exits, or when the
@@ -237,15 +256,16 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			return this.#serial(async () => {
 				if (this.link.attached && this.#clones.has(cwd)) return;
 				const started = performance.now();
-				const state = await this.#state();
-				if (state === "missing") await this.#create();
-				else if (state !== "running") await must([container, "start", this.name], undefined, this.#cut.signal);
+				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
+				const state = await this.#state(signal);
+				if (state === "missing") await this.#create(signal);
+				else if (state !== "running") await must([container, "start", this.name], undefined, signal);
 				if (!this.link.attached) {
 					// A VM made by an earlier build lacks this build's server script.
-					await prepare();
+					await prepare(signal);
 					this.#open();
 				}
-				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd);
+				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
 				this.#clones.add(cwd);
 				log("info", "isolate.ready", {
 					chat: this.chat, isolate: this.name, was: state, cloned, ms: Math.round(performance.now() - started),
@@ -253,8 +273,8 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			});
 		}
 
-		async #state(): Promise<string> {
-			const found = await run([container, "inspect", this.name], undefined, this.#cut.signal);
+		async #state(signal: AbortSignal): Promise<string> {
+			const found = await run([container, "inspect", this.name], undefined, signal);
 			if (found.code !== 0) {
 				if (/not found/i.test(found.stderr)) return "missing";
 				throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
@@ -262,8 +282,8 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			return (JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state;
 		}
 
-		async #create(): Promise<void> {
-			await prepare();
+		async #create(signal: AbortSignal): Promise<void> {
+			await prepare(signal);
 			const mounts = [
 				{ source: mirror, target: MIRROR },
 				{ source: join(root, "server"), target: SERVER_DIR },
@@ -273,7 +293,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				container, "run", "--detach", "--name", this.name, "--memory", MEMORY,
 				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
 				...mounts, image, "sleep", "infinity",
-			], undefined, this.#cut.signal);
+			], undefined, signal);
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image });
 		}
 
@@ -348,17 +368,17 @@ export function isolates({ root, channel, project, shared = [], container = "con
 		}
 
 		/** Clones `cwd` into the isolate from the host folder's commit unless it is already there. */
-		async #clone(cwd: string): Promise<boolean> {
-			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, this.#cut.signal)).code === 0) return false;
+		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
+			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0) return false;
 			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
 			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
 				(await run(["git", "-C", cwd, "config", "--get", key])).stdout.trim()));
-			await prepare();
-			await fetch(cwd, this.name);
+			await prepare(signal);
+			await fetch(cwd, this.name, signal);
 			await must([
 				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, commit, branch, ...author,
-			], undefined, this.#cut.signal);
+			], undefined, signal);
 			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit, branch });
 			return true;
 		}
@@ -376,7 +396,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
-					if (await this.#state() !== "running") return;
+					if (await this.#state(this.#cut.signal) !== "running") return;
 					await must([container, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
 					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 				} finally {
@@ -449,6 +469,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			await chats.get(chat)?.stop();
 		},
 		async close() {
+			closing.abort(new Error("the isolates were closed"));
 			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
 				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
 			})));

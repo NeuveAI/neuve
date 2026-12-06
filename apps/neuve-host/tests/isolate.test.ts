@@ -15,7 +15,7 @@ import { cloneScript, isolates } from "../src/isolate";
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$STATE/calls"
 case "$1" in
-	image|build) [ "$1:$HANG" = build:build ] && exec sleep 30; [ "$HANG" = build ] && exit 1; exit 0 ;;
+	image|build) [ "$1:$HANG" = build:build ] && { echo $$ > "$STATE/build.pid"; exec sleep 30; }; [ "$HANG" = build ] && exit 1; exit 0 ;;
 	inspect)
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
 		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
@@ -317,4 +317,51 @@ test("a clone leaves an agent's folder at the scratch's old fixed name as it was
 	} finally {
 		await rm(base, { recursive: true, force: true });
 	}
+});
+
+/** Whether the process `pid` still runs, read once it has had a moment to be reaped. */
+async function alive(pid: number): Promise<boolean> {
+	await Bun.sleep(200);
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+test("the host's close ends while the shared image build hangs, and kills the build", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const waiting = set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT);
+		await Bun.sleep(300);
+		const build = Number(await readFile(join(process.env.STATE!, "build.pid"), "utf8"));
+		const started = performance.now();
+		await set.close();
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect((await waiting).ok).toBe(false);
+		expect(await alive(build)).toBe(false);
+	});
+});
+
+test("a stopped call that was the last one waiting on the image build cancels it, so the chat's idle stop completes", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const stop = new AbortController();
+		const waiting = env.exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const build = Number(await readFile(join(process.env.STATE!, "build.pid"), "utf8"));
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		const started = performance.now();
+		await set.idle(1);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect(await alive(build)).toBe(false);
+		process.env.HANG = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
 });
