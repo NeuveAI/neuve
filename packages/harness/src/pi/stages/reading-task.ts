@@ -258,8 +258,8 @@ export const readingStepInput = (
 };
 
 /**
- * The step task input of one claim's check, from the Lane review answer the claim is in, shown the
- * relation evidence the review was shown.
+ * The step task input of one claim's check, from the Lane review answer and its Frame and relation
+ * evidence when available.
  */
 export const claimStepInput = (
   input: ReadingTaskInput,
@@ -275,6 +275,7 @@ export const claimStepInput = (
     plan: input.planKey,
     group: input.group,
     manifest: input.manifestKey,
+    ...(input.frameKey === undefined ? {} : { frame: input.frameKey }),
     answer: claim.answer,
     claim: claim.key,
     ...(claim.crossBatch === undefined
@@ -1368,6 +1369,7 @@ export const readingStep = async (
     reading: { readonly text: string },
     found?: ReadonlyArray<FoundRow>,
     cited: ReadonlyArray<Anchor> = [],
+    doneWhen?: Parameters<typeof claimVerifyStep>[0]["doneWhen"],
   ) => {
     const anchors = [
       ...new Map(
@@ -1394,6 +1396,7 @@ export const readingStep = async (
             reading,
             evidence,
             found,
+            doneWhen,
             turnLimit: turnLimitFor(ctx.config, "verify"),
           }),
         ),
@@ -1456,6 +1459,13 @@ export const readingStep = async (
       throw new Error(
         `The Lane review answer ${p.answer} holds no defect claim ${p.claim}`,
       );
+    const row = found.comment.row;
+    const doneWhen =
+      p.frame === undefined || row === null
+        ? undefined
+        : (await run(storedOutput(ctx, p.frame, Frame), signal)).doneWhen.find(
+            ({ id }) => id === row,
+          );
     const keys = new Set(group.keys);
     const sections = plan.sections.filter(({ key }) => keys.has(key));
     const only = new Set([found.key]);
@@ -1502,6 +1512,7 @@ export const readingStep = async (
       reading,
       sectionEvidence(evidence, found.key).found,
       cited,
+      doneWhen,
     );
   }
   const proofs = await proofsFor(ctx, run, group.paths, signal);

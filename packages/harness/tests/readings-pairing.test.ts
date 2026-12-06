@@ -20,6 +20,7 @@ import {
 } from "@neuve/records-core";
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
 import { defaultConfig } from "../src/config.ts";
+import { Frame } from "../src/frame.ts";
 import { captureOutlineSource } from "../src/graph-outline.ts";
 import { revisionViews } from "../src/lookups.ts";
 import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
@@ -27,7 +28,12 @@ import { McpClients, mcpClientsLayer } from "../src/mcp-client.ts";
 import { storedOutput } from "../src/pipeline.ts";
 import { DEFAULT_READING_BOUNDS } from "../src/reading-groups.ts";
 import { erased, type AgentStep } from "../src/pi/stages/agent.ts";
-import { readingStep, structuresOf } from "../src/pi/stages/reading-task.ts";
+import {
+  claimStepInput,
+  readingStep,
+  structuresOf,
+} from "../src/pi/stages/reading-task.ts";
+import { KindParams } from "../src/pi/stages/run.ts";
 import { stageRunner } from "../src/pi/stages/services.ts";
 import { claimKey, claimVerifyStep } from "../src/readings/claims.ts";
 import { storePlan } from "../src/readings/collect.ts";
@@ -53,6 +59,7 @@ import {
 import type { ManifestHunk } from "../src/manifest.ts";
 import type { BlobStructure } from "../src/sections.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
+import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   diff,
   mixedRange,
@@ -608,22 +615,25 @@ test.skipIf(graph.skip).each([
     "preserves the claim section's pairing rows from the stored plan",
     false,
     "",
+    null,
   ],
   // Why: A defect can depend on a cited changed line owned by another section in its group.
   [
     "includes the cited sibling section and pins its committed source",
     true,
     "",
+    "D4",
   ],
   // Why: A long earlier citation must not displace the claim's own section from Verify's input.
   [
     "keeps the claim's own section when an earlier cited section is long",
     true,
     `\n  // ${"x".repeat(100)}`.repeat(300),
+    "D5",
   ],
 ] as const)(
   "the claim check %s",
-  async (_name, citeSibling, extraPadding) => {
+  async (_name, citeSibling, extraPadding, row) => {
     graph.require();
     const root = mkdtempSync(join(directory, "claim-"));
     const { repository, range } = repositoryOf(root, extraPadding);
@@ -702,10 +712,15 @@ test.skipIf(graph.skip).each([
       manifest.value.hunks.map((hunk) => [hunk.hunkId, hunk]),
     );
     const group = groupOf(plan, watch.key);
+    const conditionText =
+      "Stopping removes the listener.\nThe target keeps no handler.";
+    const rows =
+      row === null ? [] : [{ row, text: conditionText, requirements: [] }];
     const review = renderReading(plan, group.id, {
       for: "lane-review",
       hunks,
       structures,
+      rows: new Map([[watch.path, rows]]),
     });
     const shown = pairedLines(review.text);
     expect(shown).toContain(SET_UP);
@@ -721,6 +736,10 @@ test.skipIf(graph.skip).each([
     } else if (citeSibling) {
       cites.push(`${at.file}n2`);
     }
+    const rowAnswer =
+      row === null
+        ? null
+        : [{ row, status: "not-met", reading: "The removal is gone.", cites }];
     const stored = LaneReviewStored.parse({
       group: group.id,
       sections: review.sectionKeys,
@@ -734,7 +753,11 @@ test.skipIf(graph.skip).each([
       answer: {
         files: [
           ...new Set(review.index.sections.map((section) => section.file)),
-        ].map((f) => ({ f, checked: "Read the rows.", rows: null })),
+        ].map((f) => ({
+          f,
+          checked: "Read the rows.",
+          rows: f === at.file ? rowAnswer : null,
+        })),
         sections: {
           a: review.index.sections
             .filter((s) => s.index !== at.index)
@@ -753,22 +776,49 @@ test.skipIf(graph.skip).each([
             t: "The keydown listener is no longer removed.",
             cites,
             fails: "Each stop leaves the listener on the target.",
-            row: null,
+            row,
           },
         ],
         unsure: [],
       },
     });
-    const answerKey = await run(
-      Effect.gen(function* () {
-        const computations = yield* Computations.ComputationStore;
-        return (yield* computations.run(
-          { op: "test.lane-review", opVersion: 1, inputs: { name: "a" } },
-          Effect.succeed({
-            bytes: new TextEncoder().encode(JSON.stringify(stored)),
-            mediaType: "application/json",
-          }),
-        )).computation.key;
+    const store = (op: string, value: Frame | LaneReviewStored) =>
+      run(
+        Effect.gen(function* () {
+          const computations = yield* Computations.ComputationStore;
+          return (yield* computations.run(
+            { op, opVersion: 1, inputs: { name: "a" } },
+            Effect.succeed({
+              bytes: new TextEncoder().encode(JSON.stringify(value)),
+              mediaType: "application/json",
+            }),
+          )).computation.key;
+        }),
+      );
+    const answerKey = await store("test.lane-review", stored);
+    const frameKey = await store(
+      "test.frame",
+      Frame.parse({
+        goal: "Keep the listener lifecycle balanced.",
+        stratum: "commit-or-pr-text",
+        sourceIds: [],
+        doneWhen: [
+          {
+            id: "D5",
+            text: conditionText,
+            basis: "gathered",
+            candidateId: null,
+            sectionId: null,
+          },
+        ],
+        source: "agent",
+        gaps: [],
+        inputs: {
+          sectionsInlined: 0,
+          sectionsListed: 0,
+          commitsShown: 0,
+          commitsTotal: 0,
+        },
       }),
     );
     const comment = laneReviewOutcomes(stored, plan).flatMap(({ outcome }) =>
@@ -776,29 +826,53 @@ test.skipIf(graph.skip).each([
         ? outcome.judgement.comments.filter((c) => c.kind === "defect")
         : [],
     )[0]!;
+    expect(comment.row).toBe(row);
 
-    const claim = await readingStep(
-      ctx,
-      run,
-      async () => ({
-        ...(await run(revisionViews(repository, manifest.value))),
-        manifest: manifest.value,
-        snapshot: undefined,
-        hunks,
-        commits: [],
-        byPath: new Map(),
-      }),
-      {
-        kind: "verify-claim",
-        params: {
-          plan: planKey,
+    const check = (frameKey?: string) => {
+      const step = claimStepInput(
+        {
+          kind: "lane-review",
+          planKey,
           group: group.id,
-          manifest: manifest.key,
-          answer: answerKey,
-          claim: claimKey(comment),
+          rank: group.rank,
+          manifestKey: manifest.key,
+          cutoffAt: 0,
+          frameKey,
         },
-      },
-    );
+        { answer: answerKey, key: claimKey(comment) },
+      );
+      return readingStep(
+        ctx,
+        run,
+        async () => ({
+          ...(await run(revisionViews(repository, manifest.value))),
+          manifest: manifest.value,
+          snapshot: undefined,
+          hunks,
+          commits: [],
+          byPath: new Map(),
+        }),
+        {
+          kind: "verify-claim",
+          params: KindParams["verify-claim"].parse(step.params),
+        },
+      );
+    };
+    const previous = await check();
+    const claim = await check(frameKey);
+    if (row === "D5") {
+      const condition =
+        "The done-when condition the claim rests on\nD5 Stopping removes the listener.⏎The target keeps no handler.\n";
+      const task = claim.spec.task;
+      const body = task.slice(task.indexOf("\n") + 1, task.lastIndexOf("\n"));
+      expect(body.slice(body.indexOf("\n") + 1)).toStartWith(condition);
+      expect(keyOf(claim)).not.toBe(keyOf(previous));
+      expect(previous.spec.task).not.toContain(condition);
+    } else {
+      expect(claim.spec.task).toBe(previous.spec.task);
+      expect(keyOf(claim)).toBe(keyOf(previous));
+    }
+    expect(claim.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
     expect(claim.spec.task).toMatch(/^Section \d+: declaration watch$/m);
     expect(pairedLines(claim.spec.task)).toEqual(shown);
     if (extraPadding !== "") {
