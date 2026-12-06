@@ -30,10 +30,10 @@ const MEMORY = "8G";
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
 /**
- * The longest reply line the host reads from an isolate. The largest legitimate reply is a whole
- * file read; this bounds what a VM can make the channel's worker hold.
+ * The longest reply line the host reads from an isolate, which bounds what a VM can make the
+ * channel's worker hold. It fits the largest image the host reads (32 MB) as base64.
  */
-const MAX_LINE = 256 * 1024 * 1024;
+const MAX_LINE = 64 * 1024 * 1024;
 /** How long a stopping server has to exit after its input closes. */
 const STOP_WAIT = 2_000;
 
@@ -208,12 +208,16 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				void child.stdin.flush();
 			});
 			void (async () => {
-				let buffer = "";
+				// Only a new chunk is searched for a line's end, so a long line is never rescanned.
+				let held: string[] = [];
+				let length = 0;
 				for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
-					buffer += chunk;
-					for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-						const line = buffer.slice(0, end);
-						buffer = buffer.slice(end + 1);
+					const lines = chunk.split("\n");
+					const rest = lines.pop()!;
+					for (const part of lines) {
+						const line = held.join("") + part;
+						held = [];
+						length = 0;
 						if (!line) continue;
 						try {
 							this.link.receive(JSON.parse(line) as Reply);
@@ -223,7 +227,9 @@ export function isolates({ root, channel, project, shared = [], container = "con
 							return;
 						}
 					}
-					if (buffer.length > MAX_LINE) {
+					held.push(rest);
+					length += rest.length;
+					if (length > MAX_LINE) {
 						log("warn", "isolate.server.garbled", { chat: this.chat, isolate: this.name, message: "a reply too long to be one" });
 						child.kill();
 						return;
