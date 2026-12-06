@@ -98,6 +98,11 @@ export const HostConfigSchema = z.strictObject({
 	/** What a chat without a model runs, ahead of the provider's preference. */
 	model: ModelRefSchema.optional(),
 	thinkingLevel: z.enum(["low", "medium", "high"]).optional(),
+	/**
+	 * Where isolates keep their mirrors, image recipe and server: a directory on the APFS image the
+	 * system mounts. When set, every chat's file and shell calls run only in its isolate.
+	 */
+	isolates: directory("isolates").optional(),
 	/** The skills the `neuve` command carries, listed to agents after every installed skill. */
 	skills: directory("skills").optional(),
 	/** Native close, including any injected finalization, before the host reports failure. */

@@ -1,0 +1,100 @@
+import { expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+
+import { isolates } from "../src/isolate";
+
+// CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
+// the real isolate server over real pipes. What these check is the host's side: when an isolate is
+// made, started and stopped, and that a call it can't route fails instead of running anywhere.
+
+const STAND_IN = `#!/bin/sh
+echo "$*" >> "$STATE/calls"
+case "$1" in
+	image|build) exit 0 ;;
+	inspect)
+		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
+		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
+	run|start) echo running > "$STATE/vm" ;;
+	stop) echo stopped > "$STATE/vm" ;;
+	exec)
+		shift; [ "$1" = "--interactive" ] && shift; shift
+		if [ "$1" = bun ]; then exec bun "$ROOT/server/$(basename "$2")"; fi
+		exec "$@" ;;
+esac
+`;
+
+async function fixture(run: (paths: { root: string; folder: string; calls: () => Promise<string[]>; container: string }) => Promise<void>) {
+	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-")));
+	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT };
+	try {
+		const root = join(base, "root");
+		const folder = join(base, "folder");
+		await mkdir(root);
+		await mkdir(join(folder, ".git"), { recursive: true });
+		const container = join(base, "container");
+		await writeFile(container, STAND_IN);
+		await chmod(container, 0o755);
+		process.env.STATE = base;
+		process.env.ROOT = root;
+		const calls = async () => (await readFile(join(base, "calls"), "utf8").catch(() => "")).trim().split("\n").map((line) => line.split(" ")[0]!);
+		await run({ root, folder, calls, container });
+	} finally {
+		process.env.STATE = previous.STATE;
+		process.env.ROOT = previous.ROOT;
+		await rm(base, { recursive: true, force: true });
+	}
+}
+
+const log = () => {};
+
+test("concurrent first calls share one isolate, an idle turn stops it, and the next call boots it with its files", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const [written, listed] = await Promise.all([
+			env.writeFile(join(folder, "note"), "kept", BACKGROUND_CONTEXT),
+			env.exists(folder, BACKGROUND_CONTEXT),
+		]);
+		expect(written.ok && listed.ok).toBe(true);
+		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+
+		const read = await env.readTextFile(join(folder, "note"), BACKGROUND_CONTEXT);
+		expect(read).toEqual({ ok: true, value: "kept" });
+		expect((await calls()).filter((call) => call === "start")).toHaveLength(1);
+		await set.close();
+	});
+});
+
+test("a turn that ends while a call still runs leaves the isolate up", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const running = env.exec("sleep 1", {}, BACKGROUND_CONTEXT);
+		await Bun.sleep(400);
+		await set.idle(1);
+		expect(await calls()).not.toContain("stop");
+		expect((await running).ok).toBe(true);
+		await set.close();
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a call whose isolate can't start fails and runs nothing on the host", async () => {
+	await fixture(async ({ root, folder }) => {
+		const marker = join(folder, "ran-on-host");
+		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log });
+		const env = set.env(folder, 1);
+		const ran = await env.exec(`touch '${marker}'`, {}, BACKGROUND_CONTEXT);
+		expect(ran.ok).toBe(false);
+		const wrote = await env.writeFile(marker, "x", BACKGROUND_CONTEXT);
+		expect(wrote.ok).toBe(false);
+		expect(await Bun.file(marker).exists()).toBe(false);
+	});
+});

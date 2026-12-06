@@ -6,9 +6,12 @@ const parseNativeChannelRequest = (value: unknown) => NativeChannelRequestSchema
 import { openChannel, workerStorage, extensionRequest } from "./worker-runtime";
 import { parseWorkerEnvelope } from "./parse";
 import { existsSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
@@ -26,6 +29,8 @@ import { lines } from "./lines";
 import { failure, log, open } from "./log";
 import type { WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
+import { config } from "./host-config";
+import { isolates } from "./isolate";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -78,6 +83,18 @@ catalog.busy(id, false);
 clearClose(paths.base);
 
 const envs = new Map<string, NodeExecutionEnv>();
+/** With isolates set up, a chat's calls run only in its isolate; the host's own Git calls name no chat. */
+const isolated = config.isolates ? isolates({
+	root: config.isolates,
+	channel: id,
+	project: record.project,
+	shared: [
+		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
+		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
+	],
+	log,
+}) : undefined;
+const isolatedEnvs = new Map<string, ExecutionEnv>();
 const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
@@ -92,7 +109,12 @@ const channel = await openChannel({
 	onPlans: (plans) => catalog.plans(id, plans),
 	onActivity: (at) => catalog.activity(id, at),
 	onBusy: (busy) => catalog.busy(id, busy),
-	onRun: (ran) => catalog.ran(id, ran),
+	onRun: (ran) => {
+		catalog.ran(id, ran);
+		if (isolated && (ran.outcome === "done" || ran.outcome === "failed" || ran.outcome === "stopped")) {
+			void isolated.idle(ran.chat).catch((error: unknown) => log("warn", "isolate.stop.failed", { chat: ran.chat, ...failure(error) }));
+		}
+	},
 	onSaid: (said) => catalog.said(id, said),
 	owner: record.owner,
 	project: record.project,
@@ -108,6 +130,11 @@ const channel = await openChannel({
 	tabs: tabs(id),
 	env(cwd, chat) {
 		const key = JSON.stringify([cwd, chat]);
+		if (isolated && chat !== undefined) {
+			let env = isolatedEnvs.get(key);
+			if (!env) isolatedEnvs.set(key, env = isolated.env(cwd, chat));
+			return env;
+		}
 		let env = envs.get(key);
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
@@ -167,6 +194,7 @@ async function exit(kill: boolean, reason: string) {
 	for (const env of envs.values()) {
 		try { await env.cleanup(BACKGROUND_CONTEXT); } catch (error) { errors.push(error); log("error", "worker.cleanup.failed", failure(error)); }
 	}
+	try { await isolated?.close(); } catch (error) { errors.push(error); log("error", "worker.isolates.close.failed", failure(error)); }
 	try { await closeSession?.(); } catch (error) { errors.push(error); log("error", "worker.session.close.failed", failure(error)); }
 	recordClose(paths.base, errors);
 	server.close();

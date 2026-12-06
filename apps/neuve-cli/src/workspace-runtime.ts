@@ -175,6 +175,9 @@ export function workspaceConfiguration(input: {
       : input.port === 0
         ? { webPort: 0 }
         : {}),
+    ...(input.environment.NEUVE_ISOLATES
+      ? { isolates: input.environment.NEUVE_ISOLATES }
+      : {}),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,
     worker: command,
