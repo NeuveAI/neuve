@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 
 import { images } from "../src/images";
 import { isolates } from "../src/isolate";
@@ -29,6 +29,7 @@ case "$1" in
 				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
+				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
 				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
 				*) exec bun "$ROOT/server/$(basename "$2")" ;;
@@ -199,6 +200,22 @@ test("a reply whose bytes can't be decoded fails that call, and the turn's end s
 		process.env.SERVER = "badbytes";
 		const set = isolates({ root, channel: "c", project: folder, container, log });
 		expect((await set.env(folder, 1).readBinaryFile(join(folder, "x"), BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a stopped call ends even when the server answers pings but never the cancel", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "deaf";
+		const set = isolates({ root, channel: "c", project: folder, container, ping: 50, log });
+		const stop = new AbortController();
+		const running = set.env(folder, 1).exec("sleep 30", {}, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await running).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
 	});

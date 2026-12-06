@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { Context } from "@earendil-works/chord";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
@@ -36,7 +37,7 @@ const SERVER_DIR = "/neuve/server";
 const MAX_LINE = 64 * 1024 * 1024;
 /** The most the host keeps of a command's output or of the server's errors. */
 const TAIL = 1024 * 1024;
-/** How long a stopping server has to exit after its input closes. */
+/** How long a server has to exit after its input closes, or to settle a call the person stopped. */
 const STOP_WAIT = 2_000;
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -159,6 +160,15 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			this.name = `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 		}
 
+		/** Fails every call in flight and ends the host's end of the server, whatever the VM does. */
+		cutOff(reason: string, child = this.#server): void {
+			if (!child || child !== this.#server) return;
+			log("warn", "isolate.server.cut", { chat: this.chat, isolate: this.name, reason });
+			// `container exec` passes a plain kill on to the server, which a frozen server never acts on.
+			child.kill("SIGKILL");
+			this.link.detach();
+		}
+
 		#serial<T>(work: () => Promise<T>): Promise<T> {
 			const next = this.#queue.then(work, work);
 			this.#queue = next.catch(() => undefined);
@@ -223,12 +233,8 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			let missed = 0;
 			const pinger = setInterval(() => {
 				if (missed++ >= STALE / PING_INTERVAL) {
-					log("warn", "isolate.server.unresponsive", { chat: this.chat, isolate: this.name });
 					clearInterval(pinger);
-					// `container exec` passes a plain kill on to the frozen server, so it would never exit.
-					child.kill("SIGKILL");
-					this.link.detach();
-					return;
+					return this.cutOff("it stopped answering pings", child);
 				}
 				try {
 					child.stdin.write(`${PING}\n`);
@@ -339,8 +345,11 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	};
 
 	/** Runs `work` in `target` once it is up; an isolate that can't come up runs nothing anywhere. */
-	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T) => {
+	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T, signal?: AbortSignal) => {
 		target.calls++;
+		// A stop must end the call even when the VM never answers the cancel.
+		let late: ReturnType<typeof setTimeout> | undefined;
+		const stopped = () => late = setTimeout(() => target.cutOff("a stopped call went unsettled"), STOP_WAIT);
 		try {
 			try {
 				await target.ready(cwd);
@@ -349,8 +358,11 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message });
 				return refused(message);
 			}
+			signal?.addEventListener("abort", stopped, { once: true });
 			return await work();
 		} finally {
+			signal?.removeEventListener("abort", stopped);
+			clearTimeout(late);
 			target.calls--;
 		}
 	};
@@ -363,6 +375,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				target, cwd, method,
 				() => (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args),
 				(message) => err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message)),
+				(args.at(-1) as Context | undefined)?.abortSignal,
 			);
 			const env = new Proxy(inner, {
 				get(object, property) {
