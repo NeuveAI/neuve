@@ -3067,6 +3067,26 @@ describe("an agent in an isolate", () => {
     ).toEqual([]);
   });
 
+  test("a server of the person's that can't be switched off refuses the session", async () => {
+    const fake = codex((message) =>
+      message.method === "config/read"
+        ? { config: { mcp_servers: { "dotted.name": { enabled: true } } } }
+        : undefined,
+    );
+    const failure = await run(
+      fake,
+      (session) => startOn(fake, session, write),
+      { policy: isolated },
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toContain("start-failed");
+    expect(
+      fake.processes.flatMap((p) => written(p, "turn/start")),
+    ).toEqual([]);
+  });
+
   test("a resumed or forked thread's turns run in the isolate", async () => {
     const fake = codex();
     await run(

@@ -918,22 +918,20 @@ test("Codex's execution server is reached only with the relay's token, and a com
 		await mkdir(bin);
 		await writeFile(join(bin, "codex"), `#!/bin/sh\nwhile IFS= read -r line; do\n\tcd "${folder}" && ${commit("commit -q --allow-empty -m relayed")}\n\techo '{"method":"process/exited","params":{"processId":"p"}}'\ndone\n`);
 		await chmod(join(bin, "codex"), 0o755);
-		{
-			const arrived: Arrival[] = [];
-			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived(arrival) { arrived.push(arrival); } } });
-			const { url, token } = await set.executor(folder, 1);
-			expect((await fetch(url.replace("ws:", "http:"), { headers: { authorization: "Bearer wrong", upgrade: "websocket" } })).status).toBe(401);
-			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
-			const received: string[] = [];
-			socket.onmessage = (event) => received.push(String(event.data));
-			await new Promise((resolve) => { socket.onopen = resolve; });
-			socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
-			while (arrived.length === 0) await Bun.sleep(10);
-			expect(received).toEqual(['{"method":"process/exited","params":{"processId":"p"}}']);
-			const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
-			expect(arrived[0]!.after).toBe(head);
-			socket.close();
-			await set.close();
-		}
+		const arrived: Arrival[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived(arrival) { arrived.push(arrival); } } });
+		const { url, token } = await set.executor(folder, 1);
+		expect((await fetch(url.replace("ws:", "http:"), { headers: { authorization: "Bearer wrong", upgrade: "websocket" } })).status).toBe(401);
+		const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+		const received: string[] = [];
+		socket.onmessage = (event) => received.push(String(event.data));
+		await new Promise((resolve) => { socket.onopen = resolve; });
+		socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+		while (arrived.length === 0) await Bun.sleep(10);
+		expect(received).toEqual(['{"method":"process/exited","params":{"processId":"p"}}']);
+		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
+		expect(arrived[0]!.after).toBe(head);
+		socket.close();
+		await set.close();
 	});
 });

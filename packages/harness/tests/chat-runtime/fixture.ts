@@ -52,6 +52,7 @@ import {
   accountModels,
   chatRuntimeExtension,
   type AccountStatusSource,
+  type BridgeOptions,
 } from "../../src/chat-runtime/index.ts";
 import {
   planModeExtension,
@@ -411,6 +412,7 @@ export async function fixture(
       signal: AbortSignal | undefined,
       api: ToolExecutionApi,
     ) => Promise<ToolExecutionResult>;
+    executor?: BridgeOptions["executor"];
     registry?: (
       value: RuntimeRegistryShape,
       fake: FakeRuntime,
@@ -459,6 +461,7 @@ export async function fixture(
     ...(options.now ? { now: options.now } : {}),
     log: (event, fields) => fake.logs.push({ event, fields }),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    ...(options.executor === undefined ? {} : { executor: options.executor }),
   });
   const layer = await accountModels(native, {
     registry: runtime,

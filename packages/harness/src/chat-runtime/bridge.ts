@@ -1058,13 +1058,9 @@ export class ChatRuntimeBridge {
         }
         const { executor } = this.options;
         let session: SessionPolicy = launch;
-        if (
-          executor &&
-          route.capabilities.ownTools &&
-          gen.chat !== undefined
-        ) {
-          if (folder === undefined)
-            throw new Error("The agent has no working folder.");
+        if (executor && route.capabilities.ownTools) {
+          if (folder === undefined || gen.chat === undefined)
+            throw new Error("The agent has no isolate to work in.");
           session = { ...launch, executor: await executor(folder, gen.chat) };
           signal.throwIfAborted();
         }
