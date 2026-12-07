@@ -215,9 +215,9 @@ export const SNAPSHOT_SCRIPT = [
 	'git diff --cached --name-only > "$scratch/staged"',
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
-	// Only HEAD leaves through the door; a stash and other branches live in this repository alone.
+	// Only HEAD leaves through the door; a stash, and a branch's commits the host's mirror lacks, live in this repository alone.
 	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
-	'if [ -n "$(git rev-list -1 --branches --not HEAD --remotes)" ]; then echo "has commits on a branch other than the one checked out" >&2; exit 3; fi',
+	`if [ -n "$(git --git-dir=${MIRROR} for-each-ref --format='^%(objectname)' | git rev-list -1 --stdin --branches ^HEAD)" ]; then echo "has commits on a branch other than the one checked out" >&2; exit 3; fi`,
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	// Git warns when it meets a nested repository, which the check below says plainly.

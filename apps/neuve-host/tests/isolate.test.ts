@@ -559,6 +559,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
 		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on a branch other than the one checked out"],
+		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on a branch other than the one checked out"],
 	];
 	for (const [command, why] of cases) {
 		await fixture(async ({ root, folder, container }) => {
