@@ -237,6 +237,7 @@ export type TeardownOptions = {
 export async function teardown({ root, channel, project, chat, limit, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
+	const started = performance.now();
 	const found = await run([container, "inspect", name], undefined, signal);
 	if (found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
 	if (found.code === 0) {
@@ -244,7 +245,7 @@ export async function teardown({ root, channel, project, chat, limit, container 
 			await must([container, "start", name], undefined, signal);
 		}
 		const kept = async (reason: string) => {
-			log("warn", "isolate.kept", { chat, isolate: name, reason });
+			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
 			await must([container, "stop", "--time", "1", name], undefined, signal);
 			return { kept: reason };
 		};
@@ -284,7 +285,7 @@ export async function teardown({ root, channel, project, chat, limit, container 
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	await rm(clonesOf(root, name), { force: true });
-	log("info", "isolate.torn.down", { chat, isolate: name });
+	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
 }
 
