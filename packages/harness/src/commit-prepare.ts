@@ -858,7 +858,10 @@ export const commitPrepareHandler =
         ]);
         return;
       }
-      if (event?.kind !== "commit.recorded@1" && event?.kind !== "commit.recorded@2")
+      if (
+        event?.kind !== "commit.recorded@1" &&
+        event?.kind !== "commit.recorded@2"
+      )
         return yield* new NotACommit({
           message: `job ${job.seq} has no commit.recorded event`,
           retryable: false,

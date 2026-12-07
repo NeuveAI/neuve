@@ -47,9 +47,7 @@ test("a door commit queues its preparation as a hook's commit does, and is left 
       return yield* rows;
     }),
   );
-  expect(before.commits).toEqual([
-    { oid: hook, actorId: actor, link: "none" },
-  ]);
+  expect(before.commits).toEqual([{ oid: hook, actorId: actor, link: "none" }]);
   expect(before.jobs).toEqual([
     { kind: "commit.prepare", dedupeKey: `commit.prepare:${door}` },
     { kind: "commit.prepare", dedupeKey: `commit.prepare:${hook}` },
