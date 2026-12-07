@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 
 import { lanePlace } from "@ace/channel/external-lanes";
 
-import { type Arrival, cloneScript, isolates, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, cloneScript, isolates, teardown, teardownChannel } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -515,6 +515,49 @@ test("teardown keeps an isolate whose submodule or nested repository holds its o
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
 		expect(await readFile(join(folder, "vendor", "notes.txt"), "utf8")).toBe("draft\n");
+		await set.close();
+	});
+});
+
+test("a folder that is not a plan's lane is saved under the chat's own name, so no other chat's clone takes it up, even on a branch named gone", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		git(folder, "checkout", "-q", "-b", "gone");
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		expect((await set.env(folder, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe(`refs/neuve/snapshots/${agentName("c", 1, folder)}`);
+		expect(git(folder, "show", `refs/neuve/snapshots/${agentName("c", 1, folder)}:notes.txt`)).toBe("draft");
+		await set.close();
+	});
+});
+
+test("a VM whose folders the host never listed is kept, not deleted with its work", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		await writeFile(join(root, "..", "vm"), "stopped\n");
+		expect(await teardown({ root, channel: "c", project: folder, chat: 1, limit: 1 << 20, container, log })).toEqual({
+			kept: "The host has no list of the folders cloned into it, so their work can't be saved.",
+		});
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+	});
+});
+
+test("a lane's commits that never landed leave in a snapshot even when nothing is uncommitted", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		expect((await set.env(lane.path, 1).exec("git commit -q --allow-empty -m unlanded", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const head = git(lane.path, "rev-parse", "HEAD");
+
+		expect(await set.teardown(1)).toEqual({});
+		const snapshot = git(folder, "rev-parse", `refs/neuve/snapshots/${lane.branch}`);
+		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
+		expect(git(folder, "rev-parse", `${snapshot}^{tree}`)).toBe(git(folder, "rev-parse", `${head}^{tree}`));
 		await set.close();
 	});
 });

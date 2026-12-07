@@ -202,7 +202,12 @@ export async function archive(
 async function disposeIsolates(record: catalog.Listing): Promise<boolean> {
 	if (!host.isolates) return false;
 	try {
-		const kept = await teardownChannel({ root: host.isolates, channel: record.id, project: record.project, limit: host.isolatePushLimit!, log });
+		const lanes = catalog.paths(record.id).lanes;
+		const kept = await teardownChannel({
+			root: host.isolates, channel: record.id, project: record.project, limit: host.isolatePushLimit!, log,
+			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
+			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
+		});
 		return kept.size > 0;
 	} catch (error) {
 		log("warn", "isolate.retained", { channel: record.id, ...failure(error) });

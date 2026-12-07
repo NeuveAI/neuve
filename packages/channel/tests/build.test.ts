@@ -1783,6 +1783,44 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
 });
 
+test("with isolates, merging a plan tears down its agents' isolates and keeps a lane branch holding commits the merge does not", async () => {
+	const doors = door();
+	const { run, origin, pulls } = await setupPulls({ isolates: doors.isolates });
+	const { fixture, watch, worktrees } = run;
+	const { project } = fixture;
+	git(fixture.root, "clone", "--bare", "-q", project, origin);
+	git(project, "remote", "add", "origin", origin);
+	const { build, chat, agent } = await startBuild(run);
+	const branch = build.branch!;
+	const base = git(project, "rev-parse", `refs/heads/${branch}`).trim();
+	const head = await doors.commit(project, chat, branch, "README.md", "Implemented in the isolate\n");
+	fixture.script(tool("agent_land", {}, "land"), tool("agent_start", { role: "reviewer" }, "review"),
+		fauxAssistantMessage("Started the reviewer."), fauxAssistantMessage("Reviewing."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land your work and start the reviewer.", chat) });
+	expect(await agent.until("result", event => event.call === "review")).toMatchObject({ error: false });
+	const { builds: [started] } = await watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const reviewer = started!.agents[1]!.chat;
+	await until(() => fixture.channel.isIdle());
+	const pull = await until(() => pulls.get(branch));
+	const card: Extract<ReviewCard, { kind: "review" }> = {
+		kind: "review", review: "reviewer-review", source: "lane", label: "Review the plan", recovered: false, notify: false,
+		range: { branch, base, head, commits: 1 }, phase: "finished", stage: null, stages: [],
+		finished: { units: 1, byReviewLane: { humanRequired: 0, humanSuggested: 0, static: 1, agentic: 0 }, needJudgment: 0, complete: true, gaps: 0, undecoded: 0 },
+		links: { batch: "/batch", desk: "/desk" }, stopped: null, newCommits: null, updatedAt: 1,
+	};
+	await run.harness.commit(async tx => { (await tx.doc(ReviewCardsDoc, reviewer as ConversationId)).cards[card.review] = card; }, context);
+	await until(() => !pull.isDraft);
+	// The reviewer's lane holds a commit the merge does not, as a landing whose push failed would leave.
+	const lane = worktrees.find(each => each.branch !== branch && each.branch.startsWith("one/build-"))!;
+	const stray = git(project, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "Not merged").trim();
+	git(project, "update-ref", `refs/heads/${lane.branch}`, stray);
+
+	await fixture.request({ op: "build-merge", author: OWNER, build: build.id, number: pull.number, head });
+	await until(() => git(project, "branch", "--list", branch) === "");
+	expect(doors.torn.toSorted()).toEqual([chat, reviewer].toSorted());
+	expect(git(project, "rev-parse", `refs/heads/${lane.branch}`).trim()).toBe(stray);
+});
+
 test("agent_land refuses to land on or push a branch this channel did not make", async () => {
 	for (const branches of ["main", "other"]) {
 		const doors = door();

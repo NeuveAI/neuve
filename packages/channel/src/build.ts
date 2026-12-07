@@ -614,14 +614,23 @@ export class Builds {
 				await this.options.admit(chat, () => this.options.stop(chat, author, at));
 			}
 			const isolates = this.options.host?.isolates;
+			// Every isolate is torn down before any lane branch goes, so no agent's work is judged against a branch already deleted.
+			const torn = new Set<number>();
+			if (isolates) {
+				for (const { chat } of lanes) if (chat !== undefined && await this.#tearDown(id, chat as ConversationId)) torn.add(chat);
+			}
 			for (const { lane, worktree, chat } of lanes) {
 				if (!worktree) continue;
 				const { path, branch } = worktree;
 				const ref = `refs/heads/${branch}`;
 				const tip = await git(["rev-parse", "--verify", ref]);
 				if (isolates) {
-					// An isolated lane is only a branch, which stays at its base; the agent's work is in its isolate.
-					if (chat === undefined || !await this.#tearDown(id, chat as ConversationId) || tip.status !== 0) continue;
+					// An isolated lane is only a branch; it goes once the merge holds all of it and its isolate left nothing behind.
+					if (chat === undefined || !torn.has(chat) || tip.status !== 0) continue;
+					if ((await git(["merge-base", "--is-ancestor", tip.stdout.trim(), head])).status !== 0) {
+						this.log("warn", "build.lane.kept", { branch, path, reason: "The lane branch holds commits the merge does not." });
+						continue;
+					}
 					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
 						continue;
