@@ -181,19 +181,21 @@ export async function kill(id: string, author?: string): Promise<void> {
 	}
 }
 
+/** Archives or unarchives the channel; an archive also says why any of its isolates was kept. */
 export async function archive(
 	id: string,
 	archived: boolean,
 	stopWorkspaces = stopLaneWorkspaces,
 	author?: string,
-): Promise<catalog.Listing> {
+): Promise<catalog.Listing & { kept?: string }> {
 	if (archived) await kill(id, author);
 	const record = { ...catalog.read(id), archived };
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		await disposeLanes(record);
-		await disposeIsolates(record);
+		const kept = await disposeIsolates(record);
+		if (kept) return { ...record, kept };
 	}
 	return record;
 }

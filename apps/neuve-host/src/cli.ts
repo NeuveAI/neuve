@@ -1001,13 +1001,16 @@ async function main(args: string[]) {
 		case "unarchive": {
 			const archived = command === "archive";
 			const author = archived ? authorFor(record.id) : undefined;
-			if (await isHostRunning()) await local({ op: "archive", channel: record.id, archived, author });
-			else await archive(record.id, archived, undefined, author);
-			return console.log(
+			const kept = await isHostRunning()
+				? await local<string | undefined>({ op: "archive", channel: record.id, archived, author })
+				: (await archive(record.id, archived, undefined, author)).kept;
+			console.log(
 				archived
 					? `Archived ${record.name}. Resume it with: ace unarchive ${record.name}`
 					: `Unarchived ${record.name}.`,
 			);
+			if (kept) console.log(kept);
+			return;
 		}
 		case "delete": {
 			if (record.busy && !flags.yes) {

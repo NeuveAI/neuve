@@ -361,7 +361,7 @@ test("a host without a lanes folder, as the desktop helper runs, gives a channel
 	}
 });
 
-test("deleting a channel whose isolate is kept says why it was kept", async () => {
+test("deleting or archiving a channel whose isolate is kept says why it was kept", async () => {
 	const { record, home } = await local();
 	const bin = join(home, "isolate-bin");
 	await mkdir(bin, { recursive: true });
@@ -373,6 +373,9 @@ test("deleting a channel whose isolate is kept says why it was kept", async () =
 	try {
 		await expect(remove(record.id)).rejects.toThrow("An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat 1 was kept: The host has no list of the folders cloned into it, so their work can't be saved.");
 		expect(catalog.owns(record.id)).toBe(true);
+		const archived = await archive(record.id, true);
+		expect(archived.archived).toBe(true);
+		expect(archived.kept).toBe("The isolate of chat 1 was kept: The host has no list of the folders cloned into it, so their work can't be saved.");
 	} finally {
 		Object.assign(config, { isolates: saved.isolates });
 		process.env.PATH = saved.path;

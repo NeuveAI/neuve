@@ -935,8 +935,9 @@ async function handle(
 			return lifecycle(request.channel, "stopping", () => compute.stop(request.channel));
 		case "archive":
 			if (request.archived) terminals.closeChannel(request.channel);
-			await archive(request.channel, request.archived, undefined, authored(client, request.author));
-			return broadcast();
+			const { kept } = await archive(request.channel, request.archived, undefined, authored(client, request.author));
+			await broadcast();
+			return kept;
 		case "archive-inactive": {
 			const archived = await archiveInactive(request.project);
 			for (const channel of archived) terminals.closeChannel(channel);

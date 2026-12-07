@@ -937,10 +937,15 @@ export function App() {
 
 	async function change(request: HostRequest) {
 		try {
-			await host.request(request);
+			return await host.request<unknown>(request);
 		} catch (error) {
 			toast.error("Could not update channel", { description: (error as Error).message });
 		}
+	}
+
+	async function archived(id: string, name: string) {
+		const kept = await change({ op: "archive", channel: id, archived: true });
+		if (typeof kept === "string") toast(`Archived ${name}`, { description: kept });
 	}
 
 	async function archive(id: string, name: string) {
@@ -952,7 +957,7 @@ export function App() {
 		}
 		const commands = shells.flatMap((shell) => shell.command ? [shell.command] : []);
 		if (commands.length) return setArchiving({ id, name, commands });
-		await change({ op: "archive", channel: id, archived: true });
+		await archived(id, name);
 	}
 
 	async function archiveInactive(project: string) {
@@ -1349,7 +1354,7 @@ export function App() {
 						commands={archiving.commands}
 						onArchive={() => {
 							setArchiving(undefined);
-							void change({ op: "archive", channel: archiving.id, archived: true });
+							void archived(archiving.id, archiving.name);
 						}}
 						onCancel={() => setArchiving(undefined)}
 					/>
