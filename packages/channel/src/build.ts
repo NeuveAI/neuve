@@ -37,12 +37,14 @@ export type BuildHost = {
 	 * the host's `repository`, with no folder on the host, and a chat's commits reach that repository
 	 * only at `ref(chat, path)`. Landing moves the plan's branch there by one compare-and-swap of the
 	 * ref, which checks nothing out and runs nothing; `landed` passes the moved branch on to the
-	 * isolates.
+	 * isolates. `teardown` deletes a done agent's isolate once its work has left as a snapshot, or
+	 * says why it kept it.
 	 */
 	isolates?: {
 		repository: string;
 		ref(chat: ConversationId, path: string): string;
 		landed(planRef: string): Promise<void>;
+		teardown(chat: ConversationId): Promise<{ kept?: string }>;
 	};
 	pulls?: {
 		repo: string;
@@ -150,6 +152,8 @@ export function buildSummary({ build, starts }: StoredBuild): Build {
 
 const firstImplementer = agentKey("implementer");
 const messagePrefix = "neuve.build:message:";
+/** A notice that an agent's isolate was kept, which reaches the planning chat after its plan ends. */
+const keptPrefix = `${messagePrefix}isolate-kept:`;
 const failurePrefix = `${messagePrefix}failure:`;
 const mentionPrefix = "neuve.build:mention:";
 const stopped = "The plan's agents have been stopped.";
@@ -367,6 +371,8 @@ function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: S
 			`If ${AGENT_LAND_TOOL} asks you to merge, merge ${planBranch} into your lane and call it again.`,
 			"Once you land your work, use agent_start to start the plan's reviewer.",
 			"If you land a new head after the plan's Neuve review has published, use agent_message to ask the plan's reviewer to review the new head and request a fresh Neuve review once they approve it.",
+		] : isolated ? [
+			"Your commits reach the host after each shell command, so there is nothing to push. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
 		] : [
 			"Push your work with `git push -u origin <branch>`. The pull request becomes ready only after the plan's reviewer approves the work and their Neuve review publishes. Do not run gh pr create, gh pr ready or gh pr merge yourself.",
 			...(start.role === "implementer" ? ["Once you push your work, use agent_start to start the plan's reviewer."] : []),
@@ -607,18 +613,25 @@ export class Builds {
 				if (chat === undefined) continue;
 				await this.options.admit(chat, () => this.options.stop(chat, author, at));
 			}
+			const isolates = this.options.host?.isolates;
 			for (const { lane, worktree, chat } of lanes) {
 				if (!worktree) continue;
 				const { path, branch } = worktree;
 				const ref = `refs/heads/${branch}`;
 				const tip = await git(["rev-parse", "--verify", ref]);
-				if (tip.status !== 0 || tip.stdout.trim() !== head) {
+				if (isolates) {
+					// An isolated lane is only a branch, which stays at its base; the agent's work is in its isolate.
+					if (chat === undefined || !await this.#tearDown(id, chat as ConversationId) || tip.status !== 0) continue;
+					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
+						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
+						continue;
+					}
+				} else if (tip.status !== 0 || tip.stdout.trim() !== head) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: tip.stderr.trim() || "The lane branch is at a different head." });
 					continue;
 				}
-				// An isolated lane is only a branch on the host; its isolate is left as it is.
-				const removed = this.options.host?.isolates ? { status: 0, stdout: "", stderr: "" } : await git(["worktree", "remove", "--", path]);
-				const result = removed.status === 0 ? await git(["update-ref", "-d", ref, head]) : removed;
+				const removed = isolates ? { status: 0, stdout: "", stderr: "" } : await git(["worktree", "remove", "--", path]);
+				const result = removed.status === 0 ? await git(["update-ref", "-d", ref, tip.stdout.trim()]) : removed;
 				if (result.status !== 0) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: result.stderr.trim() || "Git did not complete the lane cleanup." });
 					continue;
@@ -784,6 +797,8 @@ export class Builds {
 					// Drain admission before aborting, without holding it while tools finish.
 					await this.options.admit(chat, async () => {});
 					await this.options.stop(chat, by, at, running ? `neuve.build:${build.id}:stop:${chat}:${at}` : undefined);
+					// A stopped plan is closed, so its agents are done.
+					if (this.options.host?.isolates) await this.#tearDown(build.id, chat);
 				}));
 				await this.harness.commit(async tx => { delete (await tx.doc(BuildsDoc)).records[build.id]!.stopping; }, context);
 				this.log("info", "build.stopped", { build: build.id });
@@ -1382,12 +1397,39 @@ export class Builds {
 	}) {
 		const existing = await this.harness.commit(tx => tx.submissionByRequest(chat, draft.requestId), context);
 		if (existing) return existing.id;
-		if (!this.#canSend(build)) return;
+		const open = () => draft.requestId.startsWith(keptPrefix) ? !this.#closing : this.#canSend(build);
+		if (!open()) return;
 		const conversation = await this.harness.conversation(chat, context);
 		if (!conversation) throw new Error("The agent's chat could not be found.");
 		const input = typeof draft.content === "function" ? await draft.content() : draft.content;
-		const submission = await this.options.submitInput(conversation, { ...draft, content: input }, context, () => this.#canSend(build));
+		const submission = await this.options.submitInput(conversation, { ...draft, content: input }, context, open);
 		return submission?.id;
+	}
+
+	/**
+	 * Tears down a done agent's isolate; true when nothing of it is left. When it is kept, the
+	 * planning chat is told why, though the plan has ended.
+	 */
+	async #tearDown(build: string, chat: ConversationId): Promise<boolean> {
+		const host = this.options.host!;
+		const kept = await host.isolates!.teardown(chat).then(({ kept }) => kept, (error: unknown) =>
+			`It could not be torn down: ${error instanceof Error ? error.message : String(error)}`);
+		if (kept === undefined) return true;
+		this.log("warn", "build.isolate.kept", { build, chat, reason: kept });
+		const requestId = keptPrefix + JSON.stringify([build, chat, kept]);
+		const planningChat = await this.harness.commit(async tx => {
+			const { records, messages } = await tx.doc(BuildsDoc);
+			const planningChat = records[build]?.build.chat as ConversationId | undefined;
+			if (planningChat === undefined || messages.some(row => row.requestId === requestId)) return planningChat;
+			const text = `The isolate of agent ${chat} was kept, not torn down. ${kept}`;
+			messages.push({ requestId, message: { build, from: chat, to: planningChat, at: Date.now(), text } });
+			return planningChat;
+		}, context);
+		if (planningChat !== undefined) {
+			await this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+				this.#messageFailed(requestId, build, planningChat, error)));
+		}
+		return false;
 	}
 
 	async #deliverMessage(requestId: string): Promise<void> {
