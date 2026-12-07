@@ -199,7 +199,8 @@ export const SNAPSHOT_SCRIPT = [
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
-	"git add -A",
+	// Git warns when it meets a nested repository, which the check below says plainly.
+	'git add -A 2> "$scratch/added" || { cat "$scratch/added" >&2; exit 1; }',
 	'tree="$(git write-tree)"',
 	'git ls-tree -r "$tree" | awk -F "\t" \'/^160000 / { print $2 }\' | while IFS= read -r path; do',
 	'	if [ -e "$path/.git" ]; then echo "holds a submodule or nested repository with its own files at $path" >&2; exit 3; fi',
