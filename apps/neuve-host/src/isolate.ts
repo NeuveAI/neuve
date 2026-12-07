@@ -340,8 +340,8 @@ export type TeardownOptions = {
 
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
- * as a snapshot commit on its HEAD, when it holds uncommitted work or a HEAD no branch in the project
- * holds; once every folder is saved, each snapshot waits at `refs/neuve/snapshots/<key>` in the
+ * as a snapshot commit on its HEAD, when it holds uncommitted work, a HEAD no branch in the project
+ * holds, or a submodule whose HEAD no branch, remote-tracking ref or tag of its repository holds; once every folder is saved, each snapshot waits at `refs/neuve/snapshots/<key>` in the
  * project, keyed as `snapshotKey` says. Each submodule `submodules` gives leaves first, as its own
  * snapshot under the same name in its repository, and the folder's snapshot points at it. Then its
  * VM, the chat's refs in the project and the mirrors, and the host's list of its clones are deleted. When a folder's work can't leave, or a folder holds
@@ -377,7 +377,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				const ref = snapshotRef(snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
 				const links: string[] = [];
-				const inner: Saved[] = [];
+				const inner: (Saved & { held: boolean })[] = [];
 				const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat, isolate: name, cwd, submodule });
 				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
@@ -395,10 +395,12 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 						...(signal ? { signal } : {}),
 					});
 					if (pushed.refused) return await kept(`The work in its clone of ${clone} could not leave through the door:\n${pushed.refused}`);
-					await must(["git", "-C", module.repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", module.mirror, pushed.ref], undefined, signal);
+					await must(["git", "-C", module.repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", module.mirror, pushed.ref], undefined, signal);
 					const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", module.repository, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 					links.push(module.path, tree === base ? head! : snapshot);
-					inner.push({ cwd: clone, branch, ref, snapshot, restored, repository: module.repository });
+					// A commit made in the isolate is held only by refs this teardown deletes, so it leaves with the folder's snapshot.
+					const held = (await must(["git", "-C", module.repository, "for-each-ref", "--count=1", "--contains", head!, "refs/heads", "refs/remotes", "refs/tags"], undefined, signal)) !== "";
+					inner.push({ cwd: clone, branch, ref, snapshot, restored, repository: module.repository, held });
 				}
 				const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd, MIRROR, ...links], undefined, signal);
 				if (saved.code !== 0) return await kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
@@ -420,7 +422,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				}
 				const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 				const held = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", head!, "refs/heads"], undefined, signal);
-				if (tree === base && held) {
+				if (tree === base && held && inner.every((each) => each.held)) {
 					// The work of a snapshot this clone was restored from is in the clone, so its ref goes.
 					for (const each of [{ restored, repository: project }, ...inner]) {
 						if (each.restored) await run(["git", "-C", each.repository, "update-ref", "-d", ref, each.restored], undefined, signal);

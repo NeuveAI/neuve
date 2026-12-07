@@ -529,6 +529,32 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 	});
 });
 
+test("a submodule commit made in the isolate is kept by a snapshot when the lane's commit that points at it has landed", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec("echo done > graph/part.txt && git -C graph add part.txt && git -C graph -c user.name=a -c user.email=a@b commit -q -m inner && git add graph && git -c user.name=a -c user.email=a@b commit -q -m bump", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const inner = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+		git(folder, "fetch", "-q", "--no-recurse-submodules", lane.path, "HEAD");
+		git(folder, "branch", "-f", lane.branch, "FETCH_HEAD");
+
+		expect(await set.teardown(1)).toEqual({});
+		const modules = join(folder, ".git", "modules", "graph");
+		expect(git(modules, "for-each-ref", "--format=%(refname)", "--contains", inner)).toBe(`refs/neuve/snapshots/${lane.branch}`);
+
+		await rm(lane.path, { recursive: true });
+		let output = "";
+		expect((await env.exec("git -C graph log -1 --format=%s", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("inner\n");
+		await set.close();
+	});
+});
+
 test("a clone gets the submodules the person set up from their mirror, and an untouched one leaves nothing behind", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
