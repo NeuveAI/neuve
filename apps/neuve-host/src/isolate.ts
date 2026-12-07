@@ -221,9 +221,10 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 /**
  * The shell script that clones `mirror` into the folder `$1` at commit `$2`, on branch `$3` when
  * given, with `$4` and `$5` as the author, and with the files of the snapshot `$6` when given, which
- * it notes in `.git/neuve-restored`. Each further three arguments name a submodule, its path and its
- * own snapshot, restored the same way: cloned from its mirror under the project mirror's `modules`
- * folder onto the snapshot's parent, with the snapshot's files. The clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
+ * it notes in `.git/neuve-restored`. Each further four arguments name a submodule, its path, the
+ * commit it starts from and its own snapshot when there is one: it is cloned from its mirror under
+ * the project mirror's `modules` folder, borrowing its objects, and its snapshot restored the same
+ * way. The clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
  * place last, so a clone cut off part way leaves only its own scratch, which no call ever ran in. It
  * deletes nothing but that scratch; an empty folder in the way is replaced, and any other refused.
  */
@@ -243,14 +244,13 @@ export function cloneScript(mirror: string): string {
 		"submodules() {",
 		"	[ $# -gt 6 ] || return 0",
 		"	shift 6",
-		"	while [ $# -ge 3 ]; do",
+		"	while [ $# -ge 4 ]; do",
 		'		git submodule init --quiet -- "$2"',
 		`		git clone --quiet --shared --no-checkout "${mirror}/modules/$1" "$2"`,
-		'		git -C "$2" checkout --quiet --detach "$3^1"',
-		'		git -C "$2" restore --quiet --source="$3" --worktree -- .',
-		'		printf "%s" "$3" > "$(git -C "$2" rev-parse --absolute-git-dir)/neuve-restored"',
+		'		git -C "$2" checkout --quiet --detach "$3"',
+		'		if [ -n "$4" ]; then git -C "$2" restore --quiet --source="$4" --worktree -- .; printf "%s" "$4" > "$(git -C "$2" rev-parse --absolute-git-dir)/neuve-restored"; fi',
 		'		git submodule absorbgitdirs -- "$2" > /dev/null',
-		"		shift 3",
+		"		shift 4",
 		"	done",
 		"}",
 		'submodules "$@"',
@@ -349,7 +349,7 @@ export type TeardownOptions = {
 export async function teardown({ root, channel, project, chat, lanes, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
-	/** The submodule mirrors this teardown pushed to, whose chat refs go with the project's. */
+	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
 	const found = await run([container, "inspect", name], undefined, signal);
@@ -377,6 +377,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, signal)) {
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, signal);
+					touched.add(module.mirror);
 					const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
@@ -386,7 +387,6 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 						...(signal ? { signal } : {}),
 					});
 					if (pushed.refused) return await kept(`The work in its clone of ${clone} could not leave through the door:\n${pushed.refused}`);
-					touched.add(module.mirror);
 					await must(["git", "-C", module.repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", module.mirror, pushed.ref], undefined, signal);
 					const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", module.repository, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 					links.push(module.path, tree === base ? head! : snapshot);
@@ -446,7 +446,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	}
 	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
-			`refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`, `refs/neuve/isolates/${name}`], undefined, signal);
+			`refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`, `refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	await rm(clonesOf(root, name), { force: true });
@@ -761,21 +761,28 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await fetch(from, this.name, signal);
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
 			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
-			// A submodule saved beside the folder comes back with it, from its own mirror.
-			const inner: (Submodule & { snapshot: string })[] = [];
-			for (const module of restore ? await submodules(project, mirror, async () => restore.head, signal) : []) {
-				const snapshot = (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore!.ref}^{commit}`], undefined, signal)).stdout.trim();
-				if (!snapshot) continue;
+			// Each submodule the person set up is cloned from its mirror, at the commit the folder's
+			// commit names, or with the snapshot saved beside the folder's; one the person's repository
+			// lacks the commit of is left uncloned.
+			const start = restore?.head ?? commit;
+			const inner: (Submodule & { start: string; snapshot: string })[] = [];
+			for (const module of await submodules(project, mirror, async () => start, signal)) {
 				await seed(module, signal);
-				await must(["git", "-C", module.mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", module.repository, `+${restore!.ref}:refs/neuve/isolates/${this.name}`], undefined, signal);
-				inner.push({ ...module, snapshot });
+				const snapshot = restore ? (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore.ref}^{commit}`], undefined, signal)).stdout.trim() : "";
+				const linked = snapshot ? `${snapshot}^1` : (await must(["git", "-C", project, "rev-parse", `${start}:${module.path}`], undefined, signal));
+				// The isolate's own ref keeps that commit in the mirror while the clone borrows it.
+				const held = `refs/neuve/isolates/${this.name}-${digest(module.path).slice(0, 8)}`;
+				const fetched = await run(["git", "-C", module.mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags",
+					module.repository, `+${snapshot ? restore!.ref : linked}:${held}`], undefined, signal);
+				if (fetched.code !== 0) continue;
+				inner.push({ ...module, start: linked, snapshot });
 			}
 			await must([
 				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
-				...inner.flatMap(({ name, path, snapshot }) => [name, path, snapshot]),
+				...inner.flatMap(({ name, path, start, snapshot }) => [name, path, start, snapshot]),
 			], undefined, signal);
 			if (restore) await must(["git", "-C", project, "update-ref", "-d", restore.ref, restore.snapshot]);
-			for (const module of inner) await must(["git", "-C", module.repository, "update-ref", "-d", restore!.ref, module.snapshot]);
+			for (const module of inner) if (module.snapshot) await must(["git", "-C", module.repository, "update-ref", "-d", restore!.ref, module.snapshot]);
 			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit: restore?.head ?? commit, branch, ...(restore ? { restored: restore.snapshot } : {}) });
 			return true;
 		}

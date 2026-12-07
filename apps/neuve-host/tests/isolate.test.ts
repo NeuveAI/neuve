@@ -499,8 +499,6 @@ function submodule(git: (cwd: string, ...args: string[]) => string, folder: stri
 	return git(folder, "rev-parse", "HEAD:graph");
 }
 
-const INIT = "git -c protocol.file.allow=always submodule update --init -q graph";
-
 test("a submodule's work leaves as its own snapshot that the lane's points at, and the lane's next isolate restores both", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
@@ -510,7 +508,7 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const env = set.env(lane.path, 1);
-		expect((await env.exec(`${INIT} && git -C graph -c user.name=a -c user.email=a@b commit -q --allow-empty -m inner && echo wip > graph/work.txt`, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await env.exec("git -C graph -c user.name=a -c user.email=a@b commit -q --allow-empty -m inner && echo wip > graph/work.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const inner = git(join(lane.path, "graph"), "rev-parse", "HEAD");
 
 		expect(await set.teardown(1)).toEqual({});
@@ -531,15 +529,17 @@ test("a submodule's work leaves as its own snapshot that the lane's points at, a
 	});
 });
 
-test("an untouched submodule leaves nothing behind, so a clean lane is torn down with no snapshot", async () => {
+test("a clone gets the submodules the person set up from their mirror, and an untouched one leaves nothing behind", async () => {
 	await fixture(async ({ root, folder, container }) => {
-		const { git } = await project(root, folder);
-		submodule(git, folder);
+		const { git, mirror } = await project(root, folder);
+		const linked = submodule(git, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
-		expect((await set.env(lane.path, 1).exec(INIT, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await set.env(lane.path, 1).exec("git submodule status", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(git(join(lane.path, "graph"), "rev-parse", "HEAD")).toBe(linked);
+		expect(await readFile(join(lane.path, ".git", "modules", "graph", "objects", "info", "alternates"), "utf8")).toBe(`${join(mirror, "modules", "graph", "objects")}\n`);
 
 		expect(await set.teardown(1)).toEqual({});
 		for (const repository of [folder, join(folder, ".git", "modules", "graph")]) {
