@@ -933,11 +933,12 @@ async function handle(
 			);
 		case "compute-stop":
 			return lifecycle(request.channel, "stopping", () => compute.stop(request.channel));
-		case "archive":
+		case "archive": {
 			if (request.archived) terminals.closeChannel(request.channel);
 			const { kept } = await archive(request.channel, request.archived, undefined, authored(client, request.author));
 			await broadcast();
 			return kept;
+		}
 		case "archive-inactive": {
 			const archived = await archiveInactive(request.project);
 			for (const channel of archived) terminals.closeChannel(channel);
