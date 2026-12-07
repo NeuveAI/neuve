@@ -1194,7 +1194,6 @@ export class Builds {
 				const detail = moved ? moved.stderr.trim() : descends.stderr.trim();
 				return refuse(`${detail || "Git could not move the plan's branch."}\nAsk again.`);
 			}
-			await isolates.landed(planRef);
 		} else if (included.status !== 0) {
 			// Git reads branch merge options before flags. A default squash can leave the ref at its old tip.
 			const merge = await git(path, ["merge", "--ff-only", "--no-autostash", "--no-edit", head], [`branch.${branch}.mergeoptions=`]);
@@ -1205,6 +1204,8 @@ export class Builds {
 				return refuse(`${detail}\nAsk again later.`);
 			}
 		}
+		// Every landing passes the branch on, so one that failed after the swap is passed on when asked again.
+		if (isolates) await isolates.landed(planRef);
 		const { recorded, held } = await api.commit(async tx => {
 			const { build, starts } = (await tx.doc(BuildsDoc)).records[member.build]!;
 			const agent = build.agents[member.index]!;

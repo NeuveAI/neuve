@@ -1585,9 +1585,17 @@ test("a path scope stops and tells the planning chat once when it commits again 
 function door() {
 	const landed: string[] = [];
 	const ref = (chat: number) => `refs/neuve/agents/test-${chat}`;
-	return {
+	const doors = {
 		landed,
-		isolates: { ref: (chat: ConversationId) => ref(chat), async landed(planRef: string) { landed.push(planRef); } },
+		/** When set, the next pass-on fails once. */
+		failNext: false,
+		isolates: {
+			ref: (chat: ConversationId) => ref(chat),
+			async landed(planRef: string) {
+				if (doors.failNext) { doors.failNext = false; throw new Error("The mirror could not take the branch."); }
+				landed.push(planRef);
+			},
+		},
 		/** Commits `content` to `file` in the chat's clone of `branch` and sends it through the door. */
 		async commit(project: string, chat: number, branch: string, file: string, content: string) {
 			const clone = join(dirname(project), `isolate-${chat}`);
@@ -1597,6 +1605,7 @@ function door() {
 			return head;
 		},
 	};
+	return doors;
 }
 
 /** Moves `branch` in `project` to a new commit on top of it, as another landing would. */
@@ -1635,6 +1644,20 @@ test("with isolates, agent_land moves the plan's branch to the agent's ref by co
 	expect(await fs.stat(plan.path).catch(() => undefined)).toBeUndefined();
 	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
 	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
+});
+
+test("with isolates, a landing whose branch was not passed on to the isolates passes it on when asked again", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
+	const { scoped, plan, lane, land } = await startPathScope(run);
+	const head = await doors.commit(project, scoped, lane.branch, "README.md", "Committed inside the isolate\n");
+	doors.failNext = true;
+	expect(await land("land")).toMatchObject({ error: true });
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	expect(doors.landed).toEqual([]);
+	expect(await land("land-again")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
 });
 
 test("with isolates, landing runs nothing the agent's commit names: a filter driver the host has configured never runs", async () => {
