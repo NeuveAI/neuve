@@ -3062,9 +3062,9 @@ describe("an agent in an isolate", () => {
       (error: unknown) => error,
     );
     expect(String(failure)).toContain("start-failed");
-    expect(
-      fake.processes.flatMap((p) => written(p, "thread/start")),
-    ).toEqual([]);
+    expect(fake.processes.flatMap((p) => written(p, "thread/start"))).toEqual(
+      [],
+    );
   });
 
   test("a server or plugin of the person's that can't be switched off refuses the session", async () => {
@@ -3082,9 +3082,7 @@ describe("an agent in an isolate", () => {
       (error: unknown) => error,
     );
     expect(String(failure)).toContain("start-failed");
-    expect(
-      fake.processes.flatMap((p) => written(p, "turn/start")),
-    ).toEqual([]);
+    expect(fake.processes.flatMap((p) => written(p, "turn/start"))).toEqual([]);
   });
 
   test("a resumed or forked thread's turns run in the isolate", async () => {
@@ -3095,7 +3093,9 @@ describe("an agent in an isolate", () => {
         Effect.gen(function* () {
           yield* startOn(fake, session, readOnly);
           expect(written(fake.current(), "thread/fork")).toHaveLength(1);
-          expect(written(fake.current(), "turn/start")[0]!.params).toMatchObject({
+          expect(
+            written(fake.current(), "turn/start")[0]!.params,
+          ).toMatchObject({
             environments,
           });
         }),

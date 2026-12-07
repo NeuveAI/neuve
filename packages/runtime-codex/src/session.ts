@@ -1107,7 +1107,9 @@ export const openCodexSession = Effect.fnUntraced(function* (
         const added = yield* addIsolate(connection, executor).pipe(Effect.exit);
         if (Exit.isFailure(added)) {
           yield* closeScope(scope);
-          yield* Effect.logWarning("codex could not add the isolate's execution server");
+          yield* Effect.logWarning(
+            "codex could not add the isolate's execution server",
+          );
           return yield* unavailable("start-failed");
         }
       }

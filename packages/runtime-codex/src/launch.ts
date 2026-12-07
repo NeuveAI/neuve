@@ -199,7 +199,9 @@ export const launchArguments = (
           ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
           ...(isolated
             ? [
-                ...MACHINE_FEATURES.map((feature) => `features.${feature}=false`),
+                ...MACHINE_FEATURES.map(
+                  (feature) => `features.${feature}=false`,
+                ),
                 ...own.mcpServers.map(
                   (name) => `mcp_servers.${name}.enabled=false`,
                 ),

@@ -147,7 +147,8 @@ export interface SessionPolicy {
    * `folder` as the path there: nothing it does reaches a folder on this machine. The token is the
    * bearer the address takes.
    */
-  readonly executor?: { readonly url: string; readonly token: string } | undefined;
+  readonly executor?:
+    { readonly url: string; readonly token: string } | undefined;
   readonly skillRoots?:
     ReturnType<typeof import("./skills.ts").skillRoots> | undefined;
   readonly claudeSkillPlugin?: {

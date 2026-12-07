@@ -30,9 +30,9 @@ import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
 const SERVER = isolateServer();
 /**
- * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Its
- * protocol is Codex's experimental one, so a newer Codex on the host is checked against it before
- * this changes.
+ * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Nothing
+ * checks it against the host's Codex at run time; its protocol is experimental, so a change to
+ * either is tried live against the other first.
  */
 const CODEX = "0.174.0";
 const IMAGE = [
