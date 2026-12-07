@@ -111,6 +111,62 @@ function snapshotKey(lanes: Lanes | undefined, channel: string, chat: number, cw
 	return name.startsWith("build-") && !name.includes("/") ? lanePlace(lanes!, name).branch : agentName(channel, chat, cwd);
 }
 
+/**
+ * What a clone of `cwd` starts from. A folder on the host gives its own commit; a plan's lane,
+ * which has none, gives its branch's commit in the project's repository, read by object id.
+ */
+async function source(project: string, lanes: Lanes | undefined, cwd: string) {
+	if (existsSync(join(cwd, ".git"))) {
+		const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
+		const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
+		return { from: cwd, commit, branch, config: cwd };
+	}
+	const name = cwd.slice(`${lanes?.lanes}/`.length);
+	if (!lanes || !cwd.startsWith(`${lanes.lanes}/`) || !name || name.includes("/")) {
+		throw new Error(`${cwd} is neither a folder on the host nor one of this channel's lanes.`);
+	}
+	const { branch } = lanePlace(lanes, name);
+	const commit = await must(["git", "-C", project, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+	return { from: project, commit, branch, config: project };
+}
+
+/** A submodule whose work an isolate saves and restores, with the host's repository and mirror for it. */
+type Submodule = { name: string; path: string; repository: string; mirror: string };
+
+/**
+ * The submodules of `project` the host takes work from: those the person initialised in the
+ * project's own config whose repository the project holds, at the path the `.gitmodules` of the
+ * commit `at` gives, when that commit has a submodule there. `at` is read only when there is one.
+ * Their mirrors sit under `mirror`'s `modules` folder, where Git's `submodule.alternateLocation`
+ * looks, so every isolate of the project already sees them.
+ */
+async function submodules(project: string, mirror: string, at: () => Promise<string>, signal?: AbortSignal): Promise<Submodule[]> {
+	const keys = (await run(["git", "-C", project, "config", "--local", "--name-only", "--get-regexp", "^submodule\\..*\\.url$"], undefined, signal)).stdout;
+	const names = keys.split("\n").filter(Boolean).map((key) => key.slice("submodule.".length, -".url".length));
+	if (!names.length) return [];
+	const commit = await at();
+	const found: Submodule[] = [];
+	for (const name of names) {
+		const repository = (await run(["git", "-C", project, "rev-parse", "--path-format=absolute", "--git-path", `modules/${name}`], undefined, signal)).stdout.trim();
+		if (!repository || !existsSync(join(repository, "HEAD"))) continue;
+		const path = (await run(["git", "-C", project, "config", "--blob", `${commit}:.gitmodules`, "--get", `submodule.${name}.path`], undefined, signal)).stdout.trim();
+		if (!path || !(await run(["git", "-C", project, "ls-tree", commit, "--", path], undefined, signal)).stdout.startsWith("160000 ")) continue;
+		found.push({ name, path, repository, mirror: join(mirror, "modules", name) });
+	}
+	return found;
+}
+
+/** Makes a submodule's mirror ready and brings its repository's branches into it. */
+async function seed({ repository, mirror }: Submodule, signal?: AbortSignal): Promise<void> {
+	if (!existsSync(mirror)) {
+		await mkdir(mirror, { recursive: true });
+		await must(["git", "init", "--bare", "--quiet", mirror], undefined, signal);
+		await must(["git", "-C", mirror, "config", "gc.pruneExpire", "never"], undefined, signal);
+	}
+	await must(["git", "-C", mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", repository,
+		"+refs/heads/*:refs/heads/*", "+refs/remotes/*:refs/remotes/*"], undefined, signal);
+}
+
 export type Isolates = {
 	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
 	env(cwd: string, chat: number): ExecutionEnv;
@@ -165,8 +221,9 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 /**
  * The shell script that clones `mirror` into the folder `$1` at commit `$2`, on branch `$3` when
  * given, with `$4` and `$5` as the author, and with the files of the snapshot `$6` when given, which
- * it notes in `.git/neuve-restored`. The
- * clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
+ * it notes in `.git/neuve-restored`. Each further three arguments name a submodule, its path and its
+ * own snapshot, restored the same way: cloned from its mirror under the project mirror's `modules`
+ * folder onto the snapshot's parent, with the snapshot's files. The clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
  * place last, so a clone cut off part way leaves only its own scratch, which no call ever ran in. It
  * deletes nothing but that scratch; an empty folder in the way is replaced, and any other refused.
  */
@@ -183,6 +240,20 @@ export function cloneScript(mirror: string): string {
 		'if [ -n "$5" ]; then git config user.email "$5"; fi',
 		// The clone notes the snapshot it restored, so a teardown knows that snapshot is its own.
 		'if [ -n "$6" ]; then git restore --quiet --source="$6" --worktree -- .; printf "%s" "$6" > .git/neuve-restored; fi',
+		"submodules() {",
+		"	[ $# -gt 6 ] || return 0",
+		"	shift 6",
+		"	while [ $# -ge 3 ]; do",
+		'		git submodule init --quiet -- "$2"',
+		`		git clone --quiet --shared --no-checkout "${mirror}/modules/$1" "$2"`,
+		'		git -C "$2" checkout --quiet --detach "$3^1"',
+		'		git -C "$2" restore --quiet --source="$3" --worktree -- .',
+		'		printf "%s" "$3" > "$(git -C "$2" rev-parse --absolute-git-dir)/neuve-restored"',
+		'		git submodule absorbgitdirs -- "$2" > /dev/null',
+		"		shift 3",
+		"	done",
+		"}",
+		'submodules "$@"',
 		"cd /",
 		// What `mv -T` does, which BSD mv lacks: an empty folder is replaced, any other refused.
 		'if [ -e "$1" ]; then rmdir "$1"; fi',
@@ -191,20 +262,24 @@ export function cloneScript(mirror: string): string {
 }
 
 /**
- * The shell script that saves the clone at `$1` as one commit on top of its HEAD, as archiving a
- * lane does: its tracked and untracked files, without ignored ones, built in a scratch index. It
+ * The shell script that saves the clone at `$1`, whose host mirror is mounted at `$2`, as one commit
+ * on top of its HEAD, as archiving a lane does: its tracked and untracked files, without ignored
+ * ones, built in a scratch index. Each further pair of arguments names a submodule's path and the
+ * commit the snapshot points it at, already saved on its own. It
  * prints the clone's branch (empty when detached), its HEAD, the snapshot and the snapshot the clone
  * was restored from (empty when none), or only `gone` when the folder holds no repository. Its
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
  * state for a merge, rebase, cherry-pick or revert, a file staged at another version than the one on
  * disk or staged for removal while still on disk, a stash, commits of another branch or a tag that
- * no branch of the host's mirror holds, a repository inside an ignored folder, or a submodule or
- * nested repository with its own files.
+ * no branch of the host's mirror holds, a repository inside an ignored folder, or a submodule not
+ * given or another nested repository with its own files.
  */
 export const SNAPSHOT_SCRIPT = [
 	"set -e",
-	'cd "$1" 2>/dev/null && [ -e .git ] || { echo gone; exit 0; }',
+	'place="$1" mirror="$2"',
+	"shift 2",
+	'cd "$place" 2>/dev/null && [ -e .git ] || { echo gone; exit 0; }',
 	'git_dir="$(git rev-parse --git-dir)"',
 	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
 	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
@@ -218,7 +293,7 @@ export const SNAPSHOT_SCRIPT = [
 	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
 	// own, and teardown deletes them.
 	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
-	`if [ -n "$(git --git-dir=${MIRROR} for-each-ref --format='^%(objectname)' refs/heads | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
+	`if [ -n "$(git --git-dir="$mirror" for-each-ref --format='^%(objectname)' refs/heads refs/remotes | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
 	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
 	// Only folders are searched, from "./", so a name starting with "-" is not read as an option.
 	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored"',
@@ -227,14 +302,21 @@ export const SNAPSHOT_SCRIPT = [
 	"git read-tree HEAD",
 	// Git warns when it meets a nested repository, which the check below says plainly.
 	'git add -A 2> "$scratch/added" || { cat "$scratch/added" >&2; exit 1; }',
+	'gitlinks() { while [ $# -ge 2 ]; do "$action" "$1" "$2"; shift 2; done; }',
+	'unlink() { git update-index --force-remove -- "$1"; }',
+	'link() { git update-index --add --cacheinfo "160000,$2,$1"; }',
+	// The submodules given leave as their own snapshots, so only the others are checked.
+	'action=unlink gitlinks "$@"',
 	'tree="$(git write-tree)"',
 	// Paths go NUL-separated, so a name Git would quote is checked as it is on disk.
 	'git ls-tree -r -z "$tree" | xargs -0 -r sh -c \'for entry; do case "$entry" in 160000\\ *) path="${entry#*\t}"; if [ -e "$path/.git" ]; then printf "%s" "$path" > "$0"; exit 0; fi;; esac; done\' "$scratch/nested"',
 	'if [ -s "$scratch/nested" ]; then echo "holds a submodule or nested repository with its own files at $(cat "$scratch/nested")" >&2; exit 3; fi',
+	'action=link gitlinks "$@"',
+	'tree="$(git write-tree)"',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
-	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $1 before its isolate was torn down")"',
+	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $place before its isolate was torn down")"',
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
 ].join("\n");
 
@@ -256,8 +338,9 @@ export type TeardownOptions = {
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
  * as a snapshot commit on its HEAD, when it holds uncommitted work or a HEAD no branch in the project
  * holds; once every folder is saved, each snapshot waits at `refs/neuve/snapshots/<key>` in the
- * project, keyed as `snapshotKey` says. Then its VM, the chat's refs in the project and the mirror,
- * and the host's list of its clones are deleted. When a folder's work can't leave, or a folder holds
+ * project, keyed as `snapshotKey` says. Each submodule `submodules` gives leaves first, as its own
+ * snapshot under the same name in its repository, and the folder's snapshot points at it. Then its
+ * VM, the chat's refs in the project and the mirrors, and the host's list of its clones are deleted. When a folder's work can't leave, or a folder holds
  * work while an earlier snapshot of the same place waits, the isolate is kept and stopped, nothing of
  * it is deleted, and no snapshot ref of this run stays. A VM whose folders the host never listed is kept, since its
  * work can't be found. The VM is stopped on every path that does not delete it. Running it again
@@ -266,6 +349,8 @@ export type TeardownOptions = {
 export async function teardown({ root, channel, project, chat, lanes, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
+	/** The submodule mirrors this teardown pushed to, whose chat refs go with the project's. */
+	const touched = new Set<string>();
 	const started = performance.now();
 	const found = await run([container, "inspect", name], undefined, signal);
 	if (found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
@@ -279,13 +364,35 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			await stop();
 			return { kept: reason };
 		};
-		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string };
+		type Saved = { cwd: string; branch: string; ref: string; snapshot: string; restored: string; repository: string };
 		try {
 			const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
 			for (const cwd of new Set(listed.split("\0").filter(Boolean))) {
-				const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd], undefined, signal);
+				const ref = snapshotRef(snapshotKey(lanes, channel, chat, cwd));
+				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
+				const links: string[] = [];
+				const inner: Saved[] = [];
+				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, signal)) {
+					const clone = `${cwd}/${module.path}`;
+					await seed(module, signal);
+					const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
+					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
+					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
+					if (!head || !snapshot) continue;
+					const pushed = await receiveFromIsolate({
+						isolate: name, clone, container, repository: module.mirror, chat: agentName(channel, chat, clone), revision: snapshot,
+						...(signal ? { signal } : {}),
+					});
+					if (pushed.refused) return await kept(`The work in its clone of ${clone} could not leave through the door:\n${pushed.refused}`);
+					touched.add(module.mirror);
+					await must(["git", "-C", module.repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", module.mirror, pushed.ref], undefined, signal);
+					const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", module.repository, "rev-parse", `${commit}^{tree}`], undefined, signal)));
+					links.push(module.path, tree === base ? head! : snapshot);
+					inner.push({ cwd: clone, branch, ref, snapshot, restored, repository: module.repository });
+				}
+				const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd, MIRROR, ...links], undefined, signal);
 				if (saved.code !== 0) return await kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 				// The first line is empty when the clone is on no branch, so only the last newline goes.
 				const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
@@ -299,24 +406,29 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				});
 				if (pushed.refused) return await kept(`The work in its clone of ${cwd} could not leave through the door:\n${pushed.refused}`);
 				await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, pushed.ref], undefined, signal);
+				for (let index = 0; index < links.length; index += 2) {
+					const linked = await run(["git", "-C", project, "rev-parse", `${snapshot}:${links[index]}`], undefined, signal);
+					if (linked.stdout.trim() !== links[index + 1]) return await kept(`Its clone of ${cwd} gave a snapshot that does not point at the saved work of ${links[index]}.`);
+				}
 				const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 				const held = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", head!, "refs/heads"], undefined, signal);
-				const ref = snapshotRef(snapshotKey(lanes, channel, chat, cwd));
 				if (tree === base && held) {
 					// The work of a snapshot this clone was restored from is in the clone, so its ref goes.
-					if (restored) await run(["git", "-C", project, "update-ref", "-d", ref, restored], undefined, signal);
+					for (const each of [{ restored, repository: project }, ...inner]) {
+						if (each.restored) await run(["git", "-C", each.repository, "update-ref", "-d", ref, each.restored], undefined, signal);
+					}
 					continue;
 				}
-				saves.push({ cwd, branch, ref, snapshot, restored });
+				saves.push({ cwd, branch, ref, snapshot, restored, repository: project }, ...inner);
 			}
 			// Refs are written only once every folder is saved, and a kept isolate leaves none of its own.
 			const written: Saved[] = [];
 			for (const save of saves) {
-				const now = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", save.ref], undefined, signal)).stdout.trim();
+				const now = (await run(["git", "-C", save.repository, "rev-parse", "--verify", "--quiet", save.ref], undefined, signal)).stdout.trim();
 				// A ref this clone was restored from is its own, left by a restore that stopped before deleting it.
 				const old = now && (now === save.snapshot || now === save.restored) ? now : "";
-				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", project, "update-ref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
-					for (const each of written) await run(["git", "-C", project, "update-ref", "-d", each.ref, each.snapshot], undefined, signal);
+				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", save.repository, "update-ref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
+					for (const each of written) await run(["git", "-C", each.repository, "update-ref", "-d", each.ref, each.snapshot], undefined, signal);
 					return await kept(`Its clone of ${save.cwd} holds work, and an earlier snapshot of ${save.branch || "it"} at ${save.ref} was never restored.`);
 				}
 				if (now !== save.snapshot) written.push(save);
@@ -332,7 +444,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
 		}
 	}
-	for (const repository of [project, ...(existsSync(mirror) ? [mirror] : [])]) {
+	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
 			`refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`, `refs/neuve/isolates/${name}`], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
@@ -427,25 +539,6 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	/** Brings `folder`'s commit and the project's branches into the mirror. */
 	const fetch = (folder: string, name: string, signal: AbortSignal) =>
 		fetchInto(folder, signal, `+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*");
-
-	/**
-	 * What a clone of `cwd` starts from. A folder on the host gives its own commit; a plan's lane,
-	 * which has none, gives its branch's commit in the project's repository, read by object id.
-	 */
-	const source = async (cwd: string) => {
-		if (existsSync(join(cwd, ".git"))) {
-			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
-			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
-			return { from: cwd, commit, branch, config: cwd };
-		}
-		const name = cwd.slice(`${lanes?.lanes}/`.length);
-		if (!lanes || !cwd.startsWith(`${lanes.lanes}/`) || !name || name.includes("/")) {
-			throw new Error(`${cwd} is neither a folder on the host nor one of this channel's lanes.`);
-		}
-		const { branch } = lanePlace(lanes, name);
-		const commit = await must(["git", "-C", project, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
-		return { from: project, commit, branch, config: project };
-	};
 
 	/** The snapshot an earlier isolate left under `key`, and the commit it was saved on. */
 	const saved = async (key: string) => {
@@ -654,7 +747,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (there && !found) return false;
 			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
 			if (there && (await run([container, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
-			const { from, commit, branch, config } = await source(cwd);
+			const { from, commit, branch, config } = await source(project, lanes, cwd);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
 				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
@@ -668,10 +761,21 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			await fetch(from, this.name, signal);
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
 			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
+			// A submodule saved beside the folder comes back with it, from its own mirror.
+			const inner: (Submodule & { snapshot: string })[] = [];
+			for (const module of restore ? await submodules(project, mirror, async () => restore.head, signal) : []) {
+				const snapshot = (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore!.ref}^{commit}`], undefined, signal)).stdout.trim();
+				if (!snapshot) continue;
+				await seed(module, signal);
+				await must(["git", "-C", module.mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", module.repository, `+${restore!.ref}:refs/neuve/isolates/${this.name}`], undefined, signal);
+				inner.push({ ...module, snapshot });
+			}
 			await must([
 				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
+				...inner.flatMap(({ name, path, snapshot }) => [name, path, snapshot]),
 			], undefined, signal);
 			if (restore) await must(["git", "-C", project, "update-ref", "-d", restore.ref, restore.snapshot]);
+			for (const module of inner) await must(["git", "-C", module.repository, "update-ref", "-d", restore!.ref, module.snapshot]);
 			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit: restore?.head ?? commit, branch, ...(restore ? { restored: restore.snapshot } : {}) });
 			return true;
 		}

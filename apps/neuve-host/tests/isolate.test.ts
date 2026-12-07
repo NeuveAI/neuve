@@ -45,7 +45,7 @@ case "$1" in
 			esac
 		fi
 		# The VM sees the project's mirror at a fixed path; on the host it is wherever $MIRROR says.
-		if [ "$1" = sh ] && [ "$2" = -c ] && [ -n "$MIRROR" ]; then script="$(printf '%s' "$3" | sed "s#/neuve/mirror#$MIRROR#g")"; shift 3; exec sh -c "$script" "$@"; fi
+		if [ "$1" = sh ] && [ "$2" = -c ] && [ -n "$MIRROR" ]; then script="$(printf '%s' "$3" | sed "s#/neuve/mirror#$MIRROR#g")"; shift 3; for a; do shift; set -- "$@" "$(printf '%s' "$a" | sed "s#^/neuve/mirror#$MIRROR#")"; done; exec sh -c "$script" "$@"; fi
 		exec "$@" ;;
 esac
 `;
@@ -485,6 +485,66 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
 		expect(git(lane.path, "status", "--porcelain")).toBe("?? notes.txt");
 		expect(() => git(folder, "rev-parse", "--verify", ref)).toThrow();
+		await set.close();
+	});
+});
+
+/** Adds to `folder` a submodule at `graph`, from a repository of its own with one commit, the way a person sets one up. */
+function submodule(git: (cwd: string, ...args: string[]) => string, folder: string) {
+	const upstream = join(folder, "..", "graph-upstream");
+	git(join(folder, ".."), "init", "-q", "-b", "main", upstream);
+	git(upstream, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "graph first");
+	git(folder, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "graph");
+	git(folder, "commit", "-q", "-m", "graph");
+	return git(folder, "rev-parse", "HEAD:graph");
+}
+
+const INIT = "git -c protocol.file.allow=always submodule update --init -q graph";
+
+test("a submodule's work leaves as its own snapshot that the lane's points at, and the lane's next isolate restores both", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec(`${INIT} && git -C graph -c user.name=a -c user.email=a@b commit -q --allow-empty -m inner && echo wip > graph/work.txt`, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const inner = git(join(lane.path, "graph"), "rev-parse", "HEAD");
+
+		expect(await set.teardown(1)).toEqual({});
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const modules = join(folder, ".git", "modules", "graph");
+		const saved = git(modules, "rev-parse", ref);
+		expect(git(modules, "rev-parse", `${saved}^`)).toBe(inner);
+		expect(git(modules, "show", `${saved}:work.txt`)).toBe("wip");
+		expect(git(folder, "rev-parse", `${git(folder, "rev-parse", ref)}:graph`)).toBe(saved);
+		expect(git(join(mirror, "modules", "graph"), "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
+
+		await rm(lane.path, { recursive: true });
+		let output = "";
+		expect((await env.exec("cat graph/work.txt && git -C graph log -1 --format=%s", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("wip\ninner\n");
+		for (const repository of [folder, modules]) expect(() => git(repository, "rev-parse", "--verify", ref)).toThrow();
+		await set.close();
+	});
+});
+
+test("an untouched submodule leaves nothing behind, so a clean lane is torn down with no snapshot", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		submodule(git, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		expect((await set.env(lane.path, 1).exec(INIT, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+
+		expect(await set.teardown(1)).toEqual({});
+		for (const repository of [folder, join(folder, ".git", "modules", "graph")]) {
+			expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
+		}
 		await set.close();
 	});
 });
