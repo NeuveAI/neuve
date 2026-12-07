@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentRef, pushCommand, receivePush } from "../src/door";
+import { agentRef, pushCommand, receiveFromIsolate, receivePush } from "../src/door";
 
 // These drive the door with the same push command an isolate runs, from a local clone over pipes,
 // so they hold on Linux CI where no micro-VM exists. Everything the pushing side does is treated
@@ -249,5 +249,37 @@ test("an amended commit replaces the chat's ref", async () => {
 		await git(clone, ["commit", "--quiet", "--amend", "-m", "first, amended"]);
 		const amended = await git(clone, ["rev-parse", "HEAD"]);
 		expect(await push(clone, door, "chat-1", 1 << 20)).toMatchObject({ before: head, after: amended, ended: true });
+	});
+});
+
+test("a push stopped while its objects arrive leaves none of them in the host's repository", async () => {
+	await fixture(async ({ clone, door }) => {
+		// Random bytes don't compress. The stand-in sends the push slowly, and only it holds the
+		// stream's sending end, so killing it ends the stream as killing \`container exec\` does.
+		Bun.spawnSync(["sh", "-c", "head -c 16777216 /dev/urandom > large"], { cwd: clone });
+		await git(clone, ["add", "large"]);
+		await git(clone, ["commit", "--quiet", "-m", "large"]);
+		const container = join(clone, "..", "container");
+		const slowly = "unlink shift; while (sysread STDIN, $b, 65536) { syswrite STDOUT, $b; select undef, undef, undef, 0.02 }";
+		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\nfifo="$(mktemp -u)"\nmkfifo "$fifo"\n"$@" 0<&0 > "$fifo" &\nexec perl -e '${slowly}' "$fifo" < "$fifo"\n`);
+		await chmod(container, 0o755);
+		const stop = new AbortController();
+		const pushing = receiveFromIsolate({ isolate: "isolate-1", clone, repository: door, chat: "chat-1", limit: 1 << 30, container, signal: stop.signal });
+		const incoming = async () => (await readdir(join(door, "objects")).catch(() => [])).filter((name) => name.startsWith("tmp_objdir-incoming-"));
+		while (!(await incoming()).length) await Bun.sleep(5);
+		stop.abort(new Error("stopped"));
+		expect(await pushing.then(() => "received", (error: Error) => error.message)).toBe("stopped");
+		expect(await incoming()).toEqual([]);
+		expect(await git(door, ["for-each-ref", "--format=%(refname)"])).toBe("");
+	});
+}, 60_000);
+
+test("the door pushes a commit other than HEAD when named, and nothing but a commit id", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		const other = await git(clone, ["commit-tree", `${head}^{tree}`, "-p", head, "-m", "other"]);
+		expect(await push(clone, door, "chat-1", 1 << 20, pushCommand("chat-1", other))).toMatchObject({ after: other, ended: true });
+		expect(await git(clone, ["rev-parse", "HEAD"])).toBe(head);
+		expect(() => pushCommand("chat-1", "HEAD; touch owned")).toThrow("The door pushes HEAD or a commit id.");
 	});
 });
