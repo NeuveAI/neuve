@@ -261,7 +261,9 @@ test("a push stopped while its objects arrive leaves none of them in the host's 
 		await git(clone, ["commit", "--quiet", "-m", "large"]);
 		const container = join(clone, "..", "container");
 		const slowly = "unlink shift; while (sysread STDIN, $b, 65536) { syswrite STDOUT, $b; select undef, undef, undef, 0.02 }";
-		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\nfifo="$(mktemp -u)"\nmkfifo "$fifo"\n"$@" 0<&0 > "$fifo" &\nexec perl -e '${slowly}' "$fifo" < "$fifo"\n`);
+		// A background command's input is /dev/null before its redirections in POSIX sh, so the push
+		// reads the stand-in's input through a copy made first.
+		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\nfifo="$(mktemp -u)"\nmkfifo "$fifo"\nexec 3<&0\n"$@" 0<&3 3<&- > "$fifo" &\nexec 3<&- perl -e '${slowly}' "$fifo" < "$fifo"\n`);
 		await chmod(container, 0o755);
 		const stop = new AbortController();
 		const pushing = receiveFromIsolate({ isolate: "isolate-1", clone, repository: door, chat: "chat-1", limit: 1 << 30, container, signal: stop.signal });

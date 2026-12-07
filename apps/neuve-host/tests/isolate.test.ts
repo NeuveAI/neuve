@@ -509,7 +509,7 @@ test("teardown keeps an isolate whose submodule or nested repository holds its o
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
-		expect((await set.env(folder, 1).exec("git init -q -b main vendor-é && git -C vendor-é commit -q --allow-empty -m own && echo draft > vendor-é/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await set.env(folder, 1).exec("git init -q -b main vendor-é && git -C vendor-é -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own && echo draft > vendor-é/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
 		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} holds a submodule or nested repository with its own files at vendor-é.` });
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
