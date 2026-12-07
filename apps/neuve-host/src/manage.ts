@@ -198,9 +198,9 @@ export async function archive(
 	return record;
 }
 
-/** Tears down the channel's isolates; true when one is kept, each logged with why. */
-async function disposeIsolates(record: catalog.Listing): Promise<boolean> {
-	if (!host.isolates) return false;
+/** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
+async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
+	if (!host.isolates) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
@@ -208,10 +208,10 @@ async function disposeIsolates(record: catalog.Listing): Promise<boolean> {
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});
-		return kept.size > 0;
+		return kept.size ? [...kept].map(([chat, reason]) => `The isolate of chat ${chat} was kept: ${reason}`).join("\n") : undefined;
 	} catch (error) {
 		log("warn", "isolate.retained", { channel: record.id, ...failure(error) });
-		return true;
+		return `The channel's isolates could not be torn down: ${error instanceof Error ? error.message : String(error)}`;
 	}
 }
 
@@ -393,7 +393,8 @@ export async function remove(id: string, author?: string): Promise<void> {
 		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
-		if (await disposeIsolates(record)) throw new Error("An isolate holds work that could not be saved, so the channel was kept");
+		const kept = await disposeIsolates(record);
+		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
