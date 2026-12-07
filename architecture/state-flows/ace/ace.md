@@ -123,6 +123,8 @@ stateDiagram-v2
 | Archive and delete remove every lane the host made, saving uncommitted work as a snapshot first, and keep every branch | A snapshot ref for the branch | [`host/chat-lanes.test.ts`]: "archive removes every lane the host made, saving a draft first, and retains refs/history and repeats safely"; "delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches" | `disposeLanes` and `snapshotLane` in [`manage.ts`] |
 | A lane whose state a snapshot cannot hold is kept: a merge in progress, a nested repository, staged changes that differ from its files. A locked lane is kept too | Worker log `lane.retained` with the reason | [`host/chat-lanes.test.ts`]: "archive keeps a lane with a merge in progress, whose state a snapshot can't hold"; "archive keeps a lane holding a nested repository, whose files a snapshot can't hold"; "archive keeps a lane with ${reason}, with a warning" | `disposeLanes` in [`manage.ts`] |
 | A removed lane comes back when its chat runs again, with its saved work. A snapshot is never restored onto a branch that moved on | The work is back, uncommitted | [`channel/chat-lanes.test.ts`]: "a lane the agent started comes back after archive, with the work saved in its snapshot"; "a snapshot isn't restored onto a branch that moved on, and stays for the person" | `buildWorktree` in [`external-lanes.ts`] |
+| With isolates, an isolate is torn down when its plan merges or stops, and when its channel is archived or deleted. Its uncommitted work and unlanded commits leave through the door as a snapshot of its branch, then its VM and the chat's refs go, and the lane's next isolate restores the snapshot | Worker log `isolate.snapshot`, then `isolate.torn.down` | [`isolate.test.ts`]: "teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it"; "archiving tears down a channel's isolates, leaving no snapshot when every commit is on a branch and nothing is uncommitted"; [`build.test.ts`]: "with isolates, stopping a plan tears down each agent's isolate, and the planning chat is told why one was kept" | `teardown` and `teardownChannel` in [`isolate.ts`]; `mergePull` and `finishStops` in [`build.ts`]; `archive` and `remove` in [`manage.ts`] |
+| An isolate whose work can't leave is kept and stopped, and the planning chat is told why: work the door refuses, a snapshot a commit can't hold, or an earlier snapshot of its branch not yet restored | Worker log `isolate.kept` with the reason | [`isolate.test.ts`]: "teardown keeps an isolate whose work the door refuses, and deletes nothing of it"; [`build.test.ts`]: "with isolates, stopping a plan tears down each agent's isolate, and the planning chat is told why one was kept" | `teardown` in [`isolate.ts`]; `#tearDown` in [`build.ts`] |
 
 ## The engine
 
@@ -172,6 +174,8 @@ stateDiagram-v2
 [`catalog.ts`]: ../../../apps/neuve-host/src/catalog.ts
 [`projects.ts`]: ../../../apps/neuve-host/src/projects.ts
 [`manage.ts`]: ../../../apps/neuve-host/src/manage.ts
+[`isolate.ts`]: ../../../apps/neuve-host/src/isolate.ts
+[`isolate.test.ts`]: ../../../apps/neuve-host/tests/isolate.test.ts
 [`transcript.ts`]: ../../../packages/harness/src/chat-runtime/transcript.ts
 [`bridge.ts`]: ../../../packages/harness/src/chat-runtime/bridge.ts
 [`scheduler.ts`]: ../../../packages/harness/src/budget/scheduler.ts
