@@ -398,12 +398,21 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			return true;
 		}
 
+		#pushing = new Map<string, Promise<void>>();
+
 		/**
-		 * Sends the HEAD of the clone at `cwd` through the door. It runs within the shell call that
-		 * preceded it, so it ends by that call's rule; a push the door refuses is said in `say`.
+		 * Sends the HEAD of the clone at `cwd` through the door, then brings it in. It runs within the
+		 * shell call that preceded it, so it ends by that call's rule; a push the door refuses is said
+		 * in `say`. Shell calls run side by side, so each folder's pushes and arrivals run one at a time.
 		 */
-		async push(cwd: string, say: (text: string) => void): Promise<void> {
-			if (!door) return;
+		push(cwd: string, say: (text: string) => void): Promise<void> {
+			if (!door) return Promise.resolve();
+			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {}).then(() => this.#pushOnce(cwd, say, door));
+			this.#pushing.set(cwd, next);
+			return next;
+		}
+
+		async #pushOnce(cwd: string, say: (text: string) => void, door: NonNullable<IsolateOptions["door"]>): Promise<void> {
 			const started = performance.now();
 			const result = await receiveFromIsolate({
 				isolate: this.name, clone: cwd, container, repository: mirror,

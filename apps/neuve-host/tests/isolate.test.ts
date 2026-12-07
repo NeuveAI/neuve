@@ -368,6 +368,36 @@ test("a stopped call that was the last one waiting on the image build cancels it
 	});
 });
 
+test("a folder's pushes run one at a time, so two shell calls that commit side by side both arrive and neither is told it failed", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await rm(join(folder, ".git"), { recursive: true });
+		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
+		Bun.spawnSync(["sh", "-c", `git init -q -b main && ${commit("commit -q --allow-empty -m first")}`], { cwd: folder });
+		const pushes: unknown[] = [];
+		const record = (_level: string, event: string, fields?: object) => { if (event === "isolate.push") pushes.push(fields); };
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		const arrived: Arrival[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: record, door: { limit: 1 << 20, async arrived(arrival) { arrived.push(arrival); await gate; } } });
+		const env = set.env(folder, 1);
+		let output = "";
+		const onOutput = (text: string) => { output += text; };
+
+		const calls = [1, 2].map((n) => env.exec(commit(`commit -q --allow-empty -m call-${n}`), { onOutput }, BACKGROUND_CONTEXT));
+		while (arrived.length === 0) await Bun.sleep(10);
+		await Bun.sleep(500);
+		// The first arrival is held, so the other call's push has not started.
+		expect(pushes).toHaveLength(1);
+		release();
+		for (const call of calls) expect((await call).ok).toBe(true);
+		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
+		expect(pushes).toHaveLength(2);
+		expect(arrived.at(-1)!.after).toBe(head);
+		expect(output).not.toContain("did not reach the host");
+		await set.close();
+	});
+});
+
 test("a commit made in a shell call arrives at the chat's ref, and a push the door refuses is said in the call's output", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await rm(join(folder, ".git"), { recursive: true });
