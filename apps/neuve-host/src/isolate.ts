@@ -70,7 +70,7 @@ export type IsolateOptions = {
 	door?: {
 		/** Most bytes one push may bring, uncompressed. */
 		limit: number;
-		/** Called once new commits have arrived at the chat's ref in the mirror. */
+		/** Called after each push that left the chat's ref in the mirror, so commits a failed call left behind arrive with the next. */
 		arrived(push: Arrival): Promise<void>;
 	};
 	log: Log;
@@ -416,7 +416,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				...(refused ? { refused } : {}),
 			});
 			if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
-			if (after !== undefined && after !== before) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+			if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
 		}
 
 		stop(force = false): Promise<void> {

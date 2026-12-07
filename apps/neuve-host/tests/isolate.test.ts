@@ -387,7 +387,7 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 
 		// Zeros compress to almost nothing, so only the door's own count catches this file.
 		expect((await env.exec(`head -c 4000000 /dev/zero > large && git add large && ${commit("commit -qm large")}`, { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
-		expect(arrived).toHaveLength(1);
+		expect(arrived.map((arrival) => arrival.after)).toEqual([head, head]);
 		expect(output).toContain("Your commits did not reach the host:");
 		expect(output).toContain("over the limit");
 		await set.close();

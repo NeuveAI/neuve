@@ -78,3 +78,14 @@ test("with capture set up, each new commit is spooled as the chat's, keyed as th
 		expect(events.some((event) => event.kind === "actor.registered@1" && event.actor === actorId)).toBe(true);
 	});
 });
+
+test("commits whose arrival failed arrive with the next push of the same head, and are listed once", async () => {
+	await fixture(async ({ project, mirror, clone, sent }) => {
+		const arrival = { chat: 1, cwd: clone, mirror, ref, before: undefined, after: sent.at(-1)! };
+		await expect(bringIn(project, "c", { ...arrival, mirror: join(mirror, "missing") })).rejects.toThrow();
+		// The mirror's ref already moved, so the next push reports it unchanged.
+		expect(await bringIn(project, "c", { ...arrival, before: sent.at(-1)! })).toEqual(sent);
+		expect(git(project, "rev-parse", ref)).toBe(sent.at(-1)!);
+		expect(await bringIn(project, "c", { ...arrival, before: sent.at(-1)! })).toEqual([]);
+	});
+});

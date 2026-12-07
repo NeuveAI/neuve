@@ -39,12 +39,15 @@ async function capture(project: string) {
 }
 
 /**
- * Brings `arrival`'s commits into `project` and records each one that neither the chat's earlier
- * head nor another of the project's refs reaches. The ref is copied first, so preparation finds every commit it is
- * told about.
+ * Brings `arrival`'s commits into `project` and records each one that neither the chat's head the
+ * project last held nor another of the project's refs reaches. The ref is copied first, so
+ * preparation finds every commit it is told about. It compares against the project, not the mirror,
+ * so an arrival that failed is brought in by the next one.
  */
 export async function bringIn(project: string, channel: string, arrival: Arrival): Promise<string[]> {
-	const { ref, mirror, before, after, chat } = arrival;
+	const { ref, mirror, after, chat } = arrival;
+	const before = (await git(project, ["rev-parse", "--verify", "--quiet", ref]).catch(() => "")).trim() || undefined;
+	if (before === after) return [];
 	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", mirror, `+${ref}:${ref}`]);
 	const listed = await git(project, [
 		"log", "--reverse", `--format=%H${FIELD}%T${FIELD}%P${FIELD}%an${FIELD}%ae${FIELD}%cn${FIELD}%ce`,
