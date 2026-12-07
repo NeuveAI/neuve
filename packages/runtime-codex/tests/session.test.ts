@@ -2968,3 +2968,141 @@ describe("the hand-over when a process dies, a resume is refused, or the session
     );
   });
 });
+
+describe("an agent in an isolate", () => {
+  const isolated: SessionPolicy = {
+    ...policy,
+    executor: { url: "ws://127.0.0.1:1", token: "isolate-token" },
+  };
+  const environments = [{ environmentId: "isolate", cwd: "/work" }];
+
+  test("each process adds the isolate's execution server, and every thread and turn runs only there", async () => {
+    const fake = codex();
+    const logs: LogEntry[] = [];
+    await run(
+      fake,
+      (session, read) =>
+        Effect.gen(function* () {
+          yield* startOn(fake, session, readOnly);
+          fake.send("turn/completed", completed("completed"));
+          yield* read.next("turn.finished");
+          yield* startOn(fake, session, write);
+          const [, clean, own] = fake.processes;
+          for (const process of [clean!, own!]) {
+            expect(process.cwd).toBe(tmpdir());
+            expect(written(process, "initialize")[0]!.params).toMatchObject({
+              capabilities: { experimentalApi: true },
+            });
+            expect(written(process, "environment/add")).toMatchObject([
+              {
+                params: {
+                  environmentId: "isolate",
+                  execServerUrl: "ws://127.0.0.1:1",
+                  authBearerToken: "isolate-token",
+                },
+              },
+            ]);
+            expect(written(process, "turn/start")[0]!.params).toMatchObject({
+              environments,
+            });
+          }
+          expect(written(clean!, "thread/start")[0]!.params).toMatchObject({
+            environments,
+          });
+          // A resumed thread keeps this machine too, so the turn is what keeps it in the isolate.
+          expect(written(own!, "thread/resume")).toHaveLength(1);
+          expect(written(own!, "turn/start")[0]!.params).toMatchObject({
+            sandboxPolicy: {
+              type: "workspaceWrite",
+              writableRoots: ["/work", "/work/.git"],
+            },
+          });
+          expect(JSON.stringify(logs)).not.toContain("isolate-token");
+        }),
+      { policy: isolated, log: (entry) => logs.push(entry) },
+    );
+  });
+
+  test("the person's own servers, plugins and this machine's features are off; their connectors stay", () => {
+    const names = {
+      mcpServers: ["own-server"],
+      plugins: ["own-plugin"],
+      apps: ["own-app"],
+      exclude: [],
+      skills: [],
+    };
+    const args = launchArguments(
+      "own",
+      names,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      true,
+    );
+    expect(args).toContain("mcp_servers.own-server.enabled=false");
+    expect(args).toContain("features.computer_use=false");
+    expect(args).toContain("features.browser_use=false");
+    expect(args).toContain("plugins.own-plugin.enabled=false");
+    expect(args.join(" ")).not.toContain("apps.own-app.enabled=false");
+    const host = launchArguments("own", names, undefined);
+    expect(host).not.toContain("mcp_servers.own-server.enabled=false");
+    expect(host).not.toContain("features.computer_use=false");
+  });
+
+  test("a session whose app server can't add the isolate is unavailable", async () => {
+    const fake = codex((message) =>
+      message.method === "environment/add" ? new Error("refused") : undefined,
+    );
+    const failure = await run(fake, () => Effect.void, {
+      policy: isolated,
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toContain("start-failed");
+    expect(fake.processes.flatMap((p) => written(p, "thread/start"))).toEqual(
+      [],
+    );
+  });
+
+  test("a server or plugin of the person's that can't be switched off refuses the session", async () => {
+    const fake = codex((message) =>
+      message.method === "config/read"
+        ? { config: { mcp_servers: { "dotted.name": { enabled: true } } } }
+        : undefined,
+    );
+    const failure = await run(
+      fake,
+      (session) => startOn(fake, session, write),
+      { policy: isolated },
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(String(failure)).toContain("start-failed");
+    expect(fake.processes.flatMap((p) => written(p, "turn/start"))).toEqual([]);
+  });
+
+  test("a resumed or forked thread's turns run in the isolate", async () => {
+    const fake = codex();
+    await run(
+      fake,
+      (session) =>
+        Effect.gen(function* () {
+          yield* startOn(fake, session, readOnly);
+          expect(written(fake.current(), "thread/fork")).toHaveLength(1);
+          expect(
+            written(fake.current(), "turn/start")[0]!.params,
+          ).toMatchObject({
+            environments,
+          });
+        }),
+      {
+        policy: isolated,
+        start: { kind: "resume", session: "thread-1", fork: true },
+      },
+    );
+  });
+});

@@ -381,6 +381,7 @@ export function codingWorkerSetup(
           worker.stateDirectory,
           chatSources,
           worker.sessionId,
+          worker.executor,
         );
         let active = route;
         return {

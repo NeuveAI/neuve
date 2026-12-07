@@ -6,10 +6,11 @@
  * ends with no call running, and boots again on the next call with its disk as it was. A call
  * never runs on the host: when the isolate can't be reached, the call fails. After each shell call,
  * the clone's HEAD leaves through the door into the project's mirror, which is the only way an
- * agent's commits reach the host. When its agent is done, or its channel is archived, the isolate is
+ * agent's commits reach the host. A Codex agent's own tools reach the isolate the same way through
+ * Codex's execution server, which runs in the VM behind a relay on the host's loopback. When its agent is done, or its channel is archived, the isolate is
  * torn down: its work leaves through the door as a snapshot, then nothing of it stays on disk.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,9 +29,16 @@ import { tail } from "./tail";
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
 const SERVER = isolateServer();
+/**
+ * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Nothing
+ * checks it against the host's Codex at run time; its protocol is experimental, so a change to
+ * either is tried live against the other first.
+ */
+const CODEX = "0.174.0";
 const IMAGE = [
 	"FROM oven/bun:1.4.4",
 	"RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*",
+	`RUN bun add --global @openai/codex@${CODEX}`,
 	"",
 ].join("\n");
 /** This repository's test suite needed 8 GiB inside a micro-VM; 4 GiB was killed for memory. */
@@ -188,9 +196,19 @@ export type Isolates = {
 	teardown(chat: number): Promise<Teardown>;
 	/** Stops the VMs of this channel that a host before this one left running. */
 	recover(): Promise<void>;
+	/**
+	 * Where Codex's app server on the host reaches the execution server that runs the chat's commands
+	 * and file edits in its clone of `cwd`: a loopback address that takes only `token`.
+	 */
+	executor(cwd: string, chat: number): Promise<Executor>;
 };
 
+/** A Codex execution server's address, and the bearer token it takes. */
+export type Executor = { url: string; token: string };
+
 type Run = { stdout: string; stderr: string; code: number };
+/** A relay connection: messages that came before the execution server started, and that server. */
+type Relayed = { held: string[]; closed: boolean; started: boolean; child?: Bun.Subprocess<"pipe", "pipe", "pipe"> };
 
 async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<Run> {
 	const child = Bun.spawn(argv, {
@@ -821,6 +839,113 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		forget(): void {
 			this.#clones.clear();
 			this.#pushing.clear();
+			this.closeRelays();
+		}
+
+		#relays = new Map<string, { executor: Executor; server: Bun.Server<Relayed> }>();
+
+		/**
+		 * The relay for the clone of `cwd`. Each connection that brings the token waits for the isolate
+		 * to be up, then runs Codex's execution server in the VM over `container exec`, one message per
+		 * line. A command's end sends the clone's HEAD through the door, as a shell call's does.
+		 */
+		executor(cwd: string): Executor {
+			const found = this.#relays.get(cwd);
+			if (found) return found.executor;
+			const token = randomBytes(32).toString("hex");
+			const relay = (ws: Bun.ServerWebSocket<Relayed>, child: Bun.Subprocess<"pipe", "pipe", "pipe">) => {
+				const tooLong = () => ws.close(1009, "a line too long to be one message");
+				void (async () => {
+					let held = "";
+					for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+						const lines = (held + chunk).split("\n");
+						held = lines.pop()!;
+						if (held.length > MAX_LINE) return tooLong();
+						for (const line of lines) {
+							if (!line) continue;
+							ws.send(line);
+							if (line.includes('"method":"process/exited"')) {
+								void this.push(cwd, (text) => log("warn", "isolate.push.refused", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
+									.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }));
+							}
+						}
+					}
+				})().catch((error: unknown) => log("warn", "isolate.executor.read", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))
+					.finally(() => ws.close());
+				void (async () => {
+					const stderr = (await tail(child.stderr, 2000).catch(() => "")).trim();
+					const code = await child.exited;
+					if (code !== 0 && !ws.data.closed) log("warn", "isolate.executor.exit", { chat: this.chat, isolate: this.name, cwd, code, ...(stderr ? { stderr } : {}) });
+				})();
+			};
+			const start = async (ws: Bun.ServerWebSocket<Relayed>) => {
+				try {
+					await this.ready(cwd);
+				} catch (error) {
+					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
+					return ws.close(1011, "This chat's isolate is unavailable, so nothing ran.");
+				}
+				if (ws.data.closed) return;
+				const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
+					env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+				});
+				ws.data.child = child;
+				for (const message of ws.data.held.splice(0)) child.stdin.write(`${message}\n`);
+				void child.stdin.flush();
+				relay(ws, child);
+			};
+			/**
+			 * Each connection gets a server of its own, so no session outlives its connection. A
+			 * reconnect that asks to resume one is told it is unknown, as that server would say, without
+			 * starting a VM the turn's end stopped; Codex then connects afresh when it next has work.
+			 */
+			const resumed = (text: string) => {
+				try {
+					const message = JSON.parse(text) as { id?: unknown; method?: unknown; params?: { resumeSessionId?: unknown } };
+					const session = message.params?.resumeSessionId;
+					return message.method === "initialize" && typeof session === "string"
+						? JSON.stringify({ id: message.id, error: { code: -32600, message: `unknown session id ${session}` } })
+						: undefined;
+				} catch {
+					return undefined;
+				}
+			};
+			const server = Bun.serve<Relayed>({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch: (request, server) => {
+					if (request.headers.get("authorization") !== `Bearer ${token}`) return new Response(null, { status: 401 });
+					return server.upgrade(request, { data: { held: [], closed: false, started: false } }) ? undefined : new Response(null, { status: 400 });
+				},
+				websocket: {
+					message: (ws, message) => {
+						const text = String(message);
+						if (!ws.data.started) {
+							const refusal = resumed(text);
+							if (refusal) return void ws.send(refusal);
+							ws.data.started = true;
+							void start(ws);
+						}
+						if (!ws.data.child) return void ws.data.held.push(text);
+						ws.data.child.stdin.write(`${text}\n`);
+						void ws.data.child.stdin.flush();
+					},
+					close: (ws) => {
+						ws.data.closed = true;
+						ws.data.child?.kill("SIGKILL");
+					},
+				},
+			});
+			const executor = { url: `ws://127.0.0.1:${server.port}`, token };
+			this.#relays.set(cwd, { executor, server });
+			log("info", "isolate.executor", { chat: this.chat, isolate: this.name, cwd, url: executor.url });
+			return executor;
+		}
+
+		/** Closes every relay and the connections through it. */
+		closeRelays(): void {
+			for (const { server } of this.#relays.values()) void server.stop(true);
+			this.#relays.clear();
 		}
 
 		/**
@@ -947,8 +1072,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async idle(chat) {
 			await chats.get(chat)?.stop();
 		},
+		async executor(cwd, chat) {
+			return isolate(chat).executor(cwd);
+		},
 		async close() {
 			closing.abort(new Error("the isolates were closed"));
+			for (const each of chats.values()) each.closeRelays();
 			await Promise.all([...chats.values()].map((each) => each.stop(true).catch((error: unknown) => {
 				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
 			})));

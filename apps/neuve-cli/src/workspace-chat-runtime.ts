@@ -35,7 +35,10 @@ import {
   type AccountStatusSource,
   type ApprovalStore,
 } from "@neuve/harness/chat-runtime";
-import type { RuntimeRegistryShape } from "@neuve/harness/chat-runtime";
+import type {
+  BridgeOptions,
+  RuntimeRegistryShape,
+} from "@neuve/harness/chat-runtime";
 import {
   codexRuntimeOptions,
   defaultClaudeWorkingFolder,
@@ -330,6 +333,7 @@ export async function workspaceChatRuntime(
   stateDirectory: string,
   sources?: ChatRuntimeSources,
   channel?: string,
+  executor?: BridgeOptions["executor"],
 ): Promise<WorkerChatRuntime> {
   if (!sources)
     return {
@@ -398,6 +402,7 @@ export async function workspaceChatRuntime(
         onQueued,
       }),
     channel,
+    ...(executor === undefined ? {} : { executor }),
     ...(recovery === undefined ? {} : { recovery: recovery.driver }),
     heads,
     ...(sources.skills === undefined ? {} : { skills: sources.skills }),

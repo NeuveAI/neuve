@@ -1226,3 +1226,65 @@ test("a call to a withheld tool is never run by pi, and the turn still completes
     await run.close();
   }
 });
+
+// Why: an isolated chat's commands must run only in its isolate, so a runtime with its own tools is
+// given the chat's execution server, and a chat whose isolate can't be reached runs nothing.
+test.each([
+  { ownTools: true, reachable: true, folder: true },
+  { ownTools: true, reachable: false, folder: true },
+  { ownTools: true, reachable: true, folder: false },
+  { ownTools: false, reachable: true, folder: true },
+])(
+  "a chat in an isolate gives a runtime with its own tools its execution server (own tools: $ownTools, reachable: $reachable, folder: $folder)",
+  async ({ ownTools, reachable, folder }) => {
+    const fake = new FakeRuntime();
+    fake.capabilities = {
+      ...caps,
+      ownTools,
+      toolEndsTurn: !ownTools,
+      resumeInTurn: !ownTools,
+      perMessageUsage: !ownTools,
+    };
+    const asked: unknown[] = [];
+    const runtime = await fixture({
+      fake,
+      channel: "isolated-fixture",
+      executor: async (folder, chat) => {
+        asked.push([folder, chat]);
+        if (!reachable) throw new Error("This chat's isolate is unavailable.");
+        return { url: "ws://127.0.0.1:1", token: "t" };
+      },
+    });
+    try {
+      if (folder)
+        await runtime.conversation.configure({ cwd: "/work/lane" }, context);
+      fake.frames.push({ text: "Turn complete." });
+      const result = await runtime.submit("Inspect the repo");
+      if (!folder) {
+        expect(result.status).not.toBe("done");
+        expect(asked).toEqual([]);
+        expect(fake.opened).toEqual([]);
+        return;
+      }
+      if (!ownTools) {
+        expect(result.status).toBe("done");
+        expect(asked).toEqual([]);
+        expect(fake.opened[0]!.policy.executor).toBeUndefined();
+        return;
+      }
+      expect(asked).toEqual([["/work/lane", runtime.conversation.id]]);
+      if (reachable) {
+        expect(result.status).toBe("done");
+        expect(fake.opened[0]!.policy.executor).toEqual({
+          url: "ws://127.0.0.1:1",
+          token: "t",
+        });
+      } else {
+        expect(result.status).not.toBe("done");
+        expect(fake.opened).toEqual([]);
+      }
+    } finally {
+      await runtime.close();
+    }
+  },
+);

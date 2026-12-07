@@ -31,6 +31,7 @@ case "$1" in
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
 		shift
+		[ "$1" = codex ] && exec "$ROOT/bin/codex"
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
@@ -904,5 +905,50 @@ test("a host that starts stops the VMs of its channel that an earlier host left 
 		expect(await calls()).toEqual(["list", "stop"]);
 		await set.recover();
 		expect(await calls()).toEqual(["list", "stop", "list"]);
+	});
+});
+
+test("Codex's execution server is reached only with the relay's token, and a commit its command made arrives when the command exits", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await rm(join(folder, ".git"), { recursive: true });
+		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
+		Bun.spawnSync(["sh", "-c", `git init -q -b main && ${commit("commit -q --allow-empty -m first")}`], { cwd: folder });
+		// A stand-in execution server: each request runs a command that commits, then says it exited.
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "codex"), `#!/bin/sh\nwhile IFS= read -r line; do\n\tcd "${folder}" && ${commit("commit -q --allow-empty -m relayed")}\n\techo '{"method":"process/exited","params":{"processId":"p"}}'\ndone\n`);
+		await chmod(join(bin, "codex"), 0o755);
+		const arrived: Arrival[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived(arrival) { arrived.push(arrival); } } });
+		const { url, token } = await set.executor(folder, 1);
+		expect((await fetch(url.replace("ws:", "http:"), { headers: { authorization: "Bearer wrong", upgrade: "websocket" } })).status).toBe(401);
+		const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+		const received: string[] = [];
+		socket.onmessage = (event) => received.push(String(event.data));
+		await new Promise((resolve) => { socket.onopen = resolve; });
+		socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+		while (arrived.length === 0) await Bun.sleep(10);
+		expect(received).toEqual(['{"method":"process/exited","params":{"processId":"p"}}']);
+		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
+		expect(arrived[0]!.after).toBe(head);
+		socket.close();
+		await set.close();
+	});
+});
+
+test("a reconnect that asks to resume Codex's earlier session is told it is unknown, and starts no VM", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const { url, token } = await set.executor(folder, 1);
+		const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+		const received: string[] = [];
+		socket.onmessage = (event) => received.push(String(event.data));
+		await new Promise((resolve) => { socket.onopen = resolve; });
+		socket.send(JSON.stringify({ id: 1, method: "initialize", params: { clientName: "codex-environment", resumeSessionId: "s1" } }));
+		while (received.length === 0) await Bun.sleep(10);
+		expect(JSON.parse(received[0]!)).toEqual({ id: 1, error: { code: -32600, message: "unknown session id s1" } });
+		expect(await calls()).not.toContain("run");
+		socket.close();
+		await set.close();
 	});
 });
