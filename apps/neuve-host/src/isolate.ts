@@ -419,7 +419,8 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 					}
 					continue;
 				}
-				saves.push({ cwd, branch, ref, snapshot, restored, repository: project }, ...inner);
+				// A submodule's ref is written before the lane's that points at it.
+				saves.push(...inner, { cwd, branch, ref, snapshot, restored, repository: project });
 			}
 			// Refs are written only once every folder is saved, and a kept isolate leaves none of its own.
 			const written: Saved[] = [];
@@ -771,10 +772,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const snapshot = restore ? (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore.ref}^{commit}`], undefined, signal)).stdout.trim() : "";
 				const linked = snapshot ? `${snapshot}^1` : (await must(["git", "-C", project, "rev-parse", `${start}:${module.path}`], undefined, signal));
 				// The isolate's own ref keeps that commit in the mirror while the clone borrows it.
-				const held = `refs/neuve/isolates/${this.name}-${digest(module.path).slice(0, 8)}`;
+				const held = `refs/neuve/isolates/${this.name}-${digest(`${cwd}\0${module.path}`).slice(0, 8)}`;
 				const fetched = await run(["git", "-C", module.mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags",
 					module.repository, `+${snapshot ? restore!.ref : linked}:${held}`], undefined, signal);
-				if (fetched.code !== 0) continue;
+				if (fetched.code !== 0) {
+					log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, path: module.path, commit: snapshot || linked });
+					continue;
+				}
 				inner.push({ ...module, start: linked, snapshot });
 			}
 			await must([
