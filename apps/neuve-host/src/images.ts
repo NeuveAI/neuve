@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 
 import type { Images } from "@ace/channel/images";
+import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 
 // Matches desktop_inspect screenshots: one result must fit the hosted channel's 2 MB SQLite row.
 const MAX_IMAGE = 900_000;
@@ -11,14 +12,15 @@ const PASSTHROUGH = new Set(["png", "jpeg", "webp", "gif"]);
 
 const megabytes = (size: number) => `${(size / 1_000_000).toFixed(1)} MB`;
 
-export const images: Images = async (path) => {
-	const { size } = await stat(path);
+/** Reads through the chat's env when there is one, so an image is read where its chat's files are. */
+export const images: Images = async (path, context, env?: ExecutionEnv) => {
+	const { size } = env ? getOrThrow(await env.fileInfo(path, context)) : await stat(path);
 	if (size > MAX_FILE) {
 		throw new Error(
 			`${path} is ${megabytes(size)}; images over ${megabytes(MAX_FILE)} can't be read.`,
 		);
 	}
-	const bytes = await Bun.file(path).bytes();
+	const bytes = env ? getOrThrow(await env.readBinaryFile(path, context)) : await Bun.file(path).bytes();
 	const { width, height, format } = await new Bun.Image(bytes).metadata();
 	const original = `${format} image, ${width}x${height}`;
 	if (PASSTHROUGH.has(format) && size <= MAX_IMAGE && Math.max(width, height) <= EDGES[0]!) {

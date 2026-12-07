@@ -217,6 +217,8 @@ export type Options = {
 	onBusy?(busy: boolean): void;
 	/** Publish each run a person invoked as it ends, for their attention. */
 	onRun?(run: RunEnd): void;
+	/** A chat's run ended and none follows it, whoever started the run. */
+	onIdle?(chat: ConversationId): void;
 	/** Publish each message people and other channels' agents write, for teammates' attention. */
 	onSaid?(said: Said): void;
 	log: Log;
@@ -634,6 +636,7 @@ export class Channel {
 				} else if (inputs) {
 					channel.#runs.delete(scope.conversationId);
 					channel.#caption(scope.conversationId);
+					channel.#options.onIdle?.(scope.conversationId);
 				}
 			}
 			if (opened && changes.some(change => change.type === "document" && change.record.kind === LiveDoc.definition.kind

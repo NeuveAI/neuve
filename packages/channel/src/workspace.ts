@@ -218,8 +218,15 @@ export class Link {
 		if (!pending) return;
 		if ("output" in reply) return pending.output?.(reply.output);
 		this.#pending.delete(reply.call);
-		const { result } = reply;
-		pending.resolve(result.ok ? ok(decode(result.value)) : err(rebuild(result.error)));
+		// The call is no longer pending, so a reply that can't be read must still settle it.
+		let settled: Result<unknown, Error>;
+		try {
+			const { result } = reply;
+			settled = result.ok ? ok(decode(result.value)) : err(rebuild(result.error));
+		} catch {
+			settled = err(new FileError("unknown", "The workspace sent a reply that can't be read"));
+		}
+		pending.resolve(settled);
 	}
 
 	request(

@@ -1,0 +1,367 @@
+import { expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+
+import { images } from "../src/images";
+import { cloneScript, isolates } from "../src/isolate";
+
+// CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
+// the real isolate server over real pipes. What these check is the host's side: when an isolate is
+// made, started and stopped, and that a call it can't route fails instead of running anywhere.
+
+const STAND_IN = `#!/bin/sh
+echo "$*" >> "$STATE/calls"
+case "$1" in
+	image|build) [ "$1:$HANG" = build:build ] && { echo $$ > "$STATE/build.pid"; exec sleep 30; }; [ "$HANG" = build ] && exit 1; exit 0 ;;
+	inspect)
+		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
+		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
+	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
+	stop) echo stopped > "$STATE/vm" ;;
+	exec)
+		shift; [ "$1" = "--interactive" ] && shift; shift
+		if [ "$1" = bun ]; then
+			case "$SERVER" in
+				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
+				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
+				frozen) exec sleep 30 ;;
+				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
+				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
+				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
+				callless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) process.stdout.write(l.includes("ping") ? "{\\"pong\\":true}\\n" : l.includes("method") ? "{}\\n" : ""); })' ;;
+				*) exec bun "$ROOT/server/$(basename "$2")" ;;
+			esac
+		fi
+		exec "$@" ;;
+esac
+`;
+
+async function fixture(run: (paths: { root: string; folder: string; calls: () => Promise<string[]>; container: string }) => Promise<void>) {
+	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-")));
+	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER, HANG: process.env.HANG };
+	try {
+		const root = join(base, "root");
+		const folder = join(base, "folder");
+		await mkdir(root);
+		await mkdir(join(folder, ".git"), { recursive: true });
+		const container = join(base, "container");
+		await writeFile(container, STAND_IN);
+		await chmod(container, 0o755);
+		process.env.STATE = base;
+		process.env.ROOT = root;
+		const calls = async () => (await readFile(join(base, "calls"), "utf8").catch(() => "")).trim().split("\n").map((line) => line.split(" ")[0]!);
+		await run({ root, folder, calls, container });
+	} finally {
+		process.env.STATE = previous.STATE;
+		process.env.ROOT = previous.ROOT;
+		process.env.SERVER = previous.SERVER;
+		process.env.HANG = previous.HANG;
+		await rm(base, { recursive: true, force: true });
+	}
+}
+
+const log = () => {};
+
+test("concurrent first calls share one isolate, an idle turn stops it, and the next call boots it with its files", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const [written, listed] = await Promise.all([
+			env.writeFile(join(folder, "note"), "kept", BACKGROUND_CONTEXT),
+			env.exists(folder, BACKGROUND_CONTEXT),
+		]);
+		expect(written.ok && listed.ok).toBe(true);
+		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+
+		const read = await env.readTextFile(join(folder, "note"), BACKGROUND_CONTEXT);
+		expect(read).toEqual({ ok: true, value: "kept" });
+		expect((await calls()).filter((call) => call === "start")).toHaveLength(1);
+		await set.close();
+	});
+});
+
+test("a turn that ends while a call still runs leaves the isolate up", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const running = env.exec("sleep 1", {}, BACKGROUND_CONTEXT);
+		await Bun.sleep(400);
+		await set.idle(1);
+		expect(await calls()).not.toContain("stop");
+		expect((await running).ok).toBe(true);
+		await set.close();
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a call whose isolate can't start fails and runs nothing on the host", async () => {
+	await fixture(async ({ root, folder }) => {
+		const marker = join(folder, "ran-on-host");
+		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log });
+		const env = set.env(folder, 1);
+		const ran = await env.exec(`touch '${marker}'`, {}, BACKGROUND_CONTEXT);
+		expect(ran.ok).toBe(false);
+		const wrote = await env.writeFile(marker, "x", BACKGROUND_CONTEXT);
+		expect(wrote.ok).toBe(false);
+		expect(await Bun.file(marker).exists()).toBe(false);
+	});
+});
+
+test("a server that won't exit is cut off, so stopping still finishes", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "stubborn";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const started = performance.now();
+		await set.idle(1);
+		expect(performance.now() - started).toBeLessThan(10_000);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a garbled line from the server ends its link and the next call opens a new one", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "garbled";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		process.env.SERVER = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
+test("an image made in the isolate is read through the chat's env", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
+		const path = join(folder, "dot.png");
+		expect((await env.writeFile(path, png, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const read = await images(path, BACKGROUND_CONTEXT, env);
+		expect(read.image.mimeType).toBe("image/png");
+		await set.close();
+	});
+});
+
+test("a VM made by an earlier build boots with this build's server", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const earlier = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await earlier.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await earlier.idle(1);
+		await rm(join(root, "server"), { recursive: true });
+		const later = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await later.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+		await later.close();
+	});
+});
+
+test("a reply longer than any the protocol sends ends the link, and the next call opens a new one", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "flood";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		process.env.SERVER = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
+test("a VM whose server died still stops when its turn ends", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		await env.exec("kill $PPID", {}, BACKGROUND_CONTEXT);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+		expect((await readFile(join(root, "..", "vm"), "utf8")).trim()).toBe("stopped");
+	});
+});
+
+test("a reply that names its call but carries no result fails that call, and the turn's end stops the isolate", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "resultless";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a line that names no call cuts the isolate off, so a call with no stop still ends", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "callless";
+		const cuts: unknown[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: (_level, event, fields) => { if (event === "isolate.cut") cuts.push(fields); } });
+		const started = performance.now();
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect(cuts).toMatchObject([{ reason: "a line that names no call" }]);
+		await set.close();
+	});
+});
+
+test("a reply whose bytes can't be decoded fails that call, and the turn's end stops the isolate", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "badbytes";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		expect((await set.env(folder, 1).readBinaryFile(join(folder, "x"), BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a stopped call ends even when the server answers pings but never the cancel", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "deaf";
+		const set = isolates({ root, channel: "c", project: folder, container, ping: 50, log });
+		const stop = new AbortController();
+		const running = set.env(folder, 1).exec("sleep 30", {}, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await running).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a call stopped while its isolate is starting ends, and the start is cut off", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.idle(1);
+		process.env.HANG = "start";
+		const stop = new AbortController();
+		const waiting = env.exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		process.env.HANG = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await calls()).filter((call) => call === "start")).toHaveLength(2);
+		await set.close();
+	});
+});
+
+test("a call stopped while the shared image builds ends without waiting for the build", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const stop = new AbortController();
+		const waiting = set.env(folder, 1).exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const started = performance.now();
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		expect(performance.now() - started).toBeLessThan(5_000);
+	});
+});
+
+test("a server that stops answering is cut off, so its call fails and the turn's end stops the isolate", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		process.env.SERVER = "frozen";
+		const set = isolates({ root, channel: "c", project: folder, container, ping: 50, log });
+		expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+		await set.idle(1);
+		expect((await calls()).at(-1)).toBe("stop");
+	});
+});
+
+test("a clone leaves an agent's folder at the scratch's old fixed name as it was, and leaves no scratch behind", async () => {
+	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-clone-")));
+	try {
+		const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@a.invalid", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@a.invalid" };
+		const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { env, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+		const project = join(base, "project");
+		const mirror = join(base, "mirror.git");
+		git("init", "-q", "-b", "main", project);
+		git("-C", project, "commit", "-q", "--allow-empty", "-m", "first");
+		git("clone", "-q", "--bare", project, mirror);
+		const commit = git("-C", project, "rev-parse", "HEAD");
+		// The folder's parent need not exist yet: the clone makes it.
+		const folder = join(base, "work", "folder");
+		const agents = join(base, "other", "folder.neuve-clone");
+		await mkdir(agents, { recursive: true });
+		await writeFile(join(agents, "notes"), "the agent's own\n");
+
+		const cloned = Bun.spawnSync(["sh", "-c", cloneScript(mirror), "sh", folder, commit, "main", "Agent", "agent@example.invalid"], { env, stdout: "pipe", stderr: "pipe" });
+		expect(cloned.stderr.toString()).toBe("");
+		expect(cloned.exitCode).toBe(0);
+		expect(git("-C", folder, "rev-parse", "HEAD")).toBe(commit);
+		expect(git("-C", folder, "symbolic-ref", "--short", "HEAD")).toBe("main");
+		expect(await readFile(join(agents, "notes"), "utf8")).toBe("the agent's own\n");
+		expect(await readdir(join(base, "work"))).toEqual(["folder"]);
+
+		// And an agent's folder at the old fixed name beside the folder is left as it was.
+		const beside = join(base, "beside", "folder");
+		await mkdir(`${beside}.neuve-clone`, { recursive: true });
+		await writeFile(join(`${beside}.neuve-clone`, "notes"), "the agent's own\n");
+		expect(Bun.spawnSync(["sh", "-c", cloneScript(mirror), "sh", beside, commit, "", "", ""], { env }).exitCode).toBe(0);
+		expect(git("-C", beside, "rev-parse", "HEAD")).toBe(commit);
+		expect(await readFile(join(`${beside}.neuve-clone`, "notes"), "utf8")).toBe("the agent's own\n");
+		expect((await readdir(join(base, "beside"))).sort()).toEqual(["folder", "folder.neuve-clone"]);
+	} finally {
+		await rm(base, { recursive: true, force: true });
+	}
+});
+
+/** Whether the process `pid` still runs, read once it has had a moment to be reaped. */
+async function alive(pid: number): Promise<boolean> {
+	await Bun.sleep(200);
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+test("the host's close ends while the shared image build hangs, and kills the build", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const waiting = set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT);
+		await Bun.sleep(300);
+		const build = Number(await readFile(join(process.env.STATE!, "build.pid"), "utf8"));
+		const started = performance.now();
+		await set.close();
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect((await waiting).ok).toBe(false);
+		expect(await alive(build)).toBe(false);
+	});
+});
+
+test("a stopped call that was the last one waiting on the image build cancels it, so the chat's idle stop completes", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.HANG = "build";
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const env = set.env(folder, 1);
+		const stop = new AbortController();
+		const waiting = env.exists(folder, withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+		await Bun.sleep(300);
+		const build = Number(await readFile(join(process.env.STATE!, "build.pid"), "utf8"));
+		stop.abort();
+		expect((await waiting).ok).toBe(false);
+		const started = performance.now();
+		await set.idle(1);
+		expect(performance.now() - started).toBeLessThan(5_000);
+		expect(await alive(build)).toBe(false);
+		process.env.HANG = "";
+		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
