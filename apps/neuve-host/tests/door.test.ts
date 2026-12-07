@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentRef, pushCommand, receiveFromIsolate, receivePush } from "../src/door";
+import { agentRef, pushCommand, receivePush } from "../src/door";
 
 // These drive the door with the same push command an isolate runs, from a local clone over pipes,
 // so they hold on Linux CI where no micro-VM exists. Everything the pushing side does is treated
@@ -216,17 +216,31 @@ test("when receiving fails, the isolate's push process is stopped and reaped bef
 	});
 });
 
-test("a refused push keeps only the end of what the pushing side wrote to its errors", async () => {
+test("a refused push keeps only the end of what the pushing side wrote to its errors, and the host never holds the rest", async () => {
 	await fixture(async ({ clone, door }) => {
-		// A stand-in `container` runs the push in the clone, then writes 8 MiB to its errors and fails.
+		// A stand-in `container` runs the push in the clone, then writes 256 MiB to its errors and fails.
+		// The door runs in a child Bun that samples its own memory, so only what the door holds counts.
 		const container = join(clone, "..", "container");
-		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\n"$@"\nhead -c 8388608 /dev/zero | tr '\\0' x >&2\necho " the last words" >&2\nexit 1\n`);
+		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\n"$@"\nhead -c 268435456 /dev/zero | tr '\\0' x >&2\necho " the last words" >&2\nexit 1\n`);
 		await chmod(container, 0o755);
-		const result = await receiveFromIsolate({ isolate: "isolate-1", clone, repository: door, chat: "chat-1", limit: 1 << 20, container });
-		expect(result.refused?.length).toBeLessThanOrEqual(4096);
-		expect(result.refused?.endsWith("the last words")).toBe(true);
+		const script = `
+			const { receiveFromIsolate } = await import(${JSON.stringify(join(import.meta.dir, "../src/door.ts"))});
+			const base = process.memoryUsage().rss;
+			let peak = base;
+			const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 5);
+			const result = await receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", limit: 1 << 20, container: ${JSON.stringify(container)} });
+			clearInterval(sampler);
+			console.log(JSON.stringify({ refused: result.refused, grew: Math.max(peak, process.memoryUsage().rss) - base }));
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], { env, stdout: "pipe", stderr: "pipe" });
+		const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+		expect(err).toBe("");
+		const { refused, grew } = JSON.parse(out) as { refused: string; grew: number };
+		expect(refused.length).toBeLessThanOrEqual(4096);
+		expect(refused.endsWith("the last words")).toBe(true);
+		expect(grew).toBeLessThan(64 * 1024 * 1024);
 	});
-});
+}, 60_000);
 
 test("an amended commit replaces the chat's ref", async () => {
 	await fixture(async ({ clone, door }) => {
