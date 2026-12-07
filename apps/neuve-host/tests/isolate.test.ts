@@ -599,8 +599,10 @@ test("teardown leaves nothing of a clone whose other branches the host's reposit
 		const { git } = await project(root, folder);
 		git(folder, "branch", "kept");
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
-		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged";
-		expect((await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
+		let output = "";
+		expect((await set.env(folder, 1).exec(command, { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output.trim().split("\n")).toEqual(["refs/heads/copy", "refs/heads/kept", "refs/heads/main", "refs/heads/merged"]);
 
 		expect(await set.teardown(1)).toEqual({});
 		await set.close();
@@ -627,6 +629,32 @@ test("the notice for a snapshot left behind is said again after the worker resta
 		let output = "";
 		expect((await restarted.env(lane.path, 1).exec("ls", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(output).toContain(`It waits at ${ref} in the project's repository.`);
+		await restarted.close();
+	});
+});
+
+test("after a worker restarts, a clone restored from a snapshot whose ref a stopped restore left is not told the snapshot was left behind, though commits came after it", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const first = make();
+		expect((await first.env(lane.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(await first.teardown(1)).toEqual({});
+		const snapshot = git(folder, "rev-parse", ref);
+		await rm(lane.path, { recursive: true });
+		expect((await first.env(lane.path, 1).exists(lane.path, BACKGROUND_CONTEXT)).ok).toBe(true);
+		git(folder, "update-ref", ref, snapshot, "");
+		git(lane.path, "commit", "-q", "--allow-empty", "-m", "newer");
+		await first.close();
+
+		const restarted = make();
+		let output = "";
+		expect((await restarted.env(lane.path, 1).exec("cat notes.txt", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("draft\n");
 		await restarted.close();
 	});
 });

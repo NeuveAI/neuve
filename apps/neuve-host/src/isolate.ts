@@ -655,6 +655,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const there = (await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
 			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
 			if (there && !found) return false;
+			// A clone restored from that snapshot holds its work, so the snapshot is not left behind.
+			if (there && (await run([container, "exec", this.name, "cat", `${cwd}/.git/neuve-restored`], undefined, signal)).stdout === found!.snapshot) return false;
 			const { from, commit, branch, config } = await source(cwd);
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
