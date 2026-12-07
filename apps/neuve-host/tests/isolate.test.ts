@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 
 import { images } from "../src/images";
-import { type Arrival, cloneScript, isolates } from "../src/isolate";
+import { createHash } from "node:crypto";
+
+import { lanePlace } from "@ace/channel/external-lanes";
+
+import { type Arrival, cloneScript, isolates, teardownChannel } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -21,6 +25,8 @@ case "$1" in
 		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
+	delete) rm -f "$STATE/vm" ;;
+	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
@@ -38,13 +44,15 @@ case "$1" in
 				*) exec bun "$ROOT/server/$(basename "$2")" ;;
 			esac
 		fi
+		# The VM sees the project's mirror at a fixed path; on the host it is wherever $MIRROR says.
+		if [ "$1" = sh ] && [ "$2" = -c ] && [ -n "$MIRROR" ]; then script="$(printf '%s' "$3" | sed "s#/neuve/mirror#$MIRROR#g")"; shift 3; exec sh -c "$script" "$@"; fi
 		exec "$@" ;;
 esac
 `;
 
 async function fixture(run: (paths: { root: string; folder: string; calls: () => Promise<string[]>; container: string }) => Promise<void>) {
 	const base = await realpath(await mkdtemp(join(tmpdir(), "isolate-")));
-	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER, HANG: process.env.HANG };
+	const previous = { STATE: process.env.STATE, ROOT: process.env.ROOT, SERVER: process.env.SERVER, HANG: process.env.HANG, MIRROR: process.env.MIRROR };
 	try {
 		const root = join(base, "root");
 		const folder = join(base, "folder");
@@ -62,6 +70,7 @@ async function fixture(run: (paths: { root: string; folder: string; calls: () =>
 		process.env.ROOT = previous.ROOT;
 		process.env.SERVER = previous.SERVER;
 		process.env.HANG = previous.HANG;
+		process.env.MIRROR = previous.MIRROR;
 		await rm(base, { recursive: true, force: true });
 	}
 }
@@ -421,5 +430,102 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 		expect(output).toContain("Your commits did not reach the host:");
 		expect(output).toContain("over the limit");
 		await set.close();
+	});
+});
+
+/** Makes `folder` a repository with one commit on main, and returns a Git runner and the mirror's path. */
+async function project(root: string, folder: string) {
+	await rm(join(folder, ".git"), { recursive: true });
+	const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+	const git = (cwd: string, ...args: string[]) => {
+		const done = Bun.spawnSync(["git", ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
+		if (done.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`);
+		return done.stdout.toString().trim();
+	};
+	git(folder, "init", "-q", "-b", "main");
+	git(folder, "config", "user.name", "Agent");
+	git(folder, "config", "user.email", "agent@isolate.invalid");
+	git(folder, "commit", "-q", "--allow-empty", "-m", "first");
+	const mirror = join(root, "mirrors", `${createHash("sha256").update(folder).digest("hex").slice(0, 16)}.git`);
+	process.env.MIRROR = mirror;
+	return { git, mirror };
+}
+
+test("teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "part");
+		git(folder, "branch", lane.branch);
+		const base = git(folder, "rev-parse", "HEAD");
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec("git commit -q --allow-empty -m unlanded && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const head = git(lane.path, "rev-parse", "HEAD");
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).not.toBe("");
+
+		expect(await set.teardown(1)).toEqual({});
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const snapshot = git(folder, "rev-parse", ref);
+		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
+		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
+		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(git(folder, "rev-parse", `refs/heads/${lane.branch}`)).toBe(base);
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+
+		// The VM's disk went with it; the next isolate of the lane clones it afresh.
+		await rm(lane.path, { recursive: true });
+		let output = "";
+		expect((await env.exec("cat notes.txt && git log -1 --format=%s", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("draft\nunlanded\n");
+		expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
+		expect(git(lane.path, "status", "--porcelain")).toBe("?? notes.txt");
+		expect(() => git(folder, "rev-parse", "--verify", ref)).toThrow();
+		await set.close();
+	});
+});
+
+test("teardown keeps an isolate whose work the door refuses, and deletes nothing of it", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const env = set.env(folder, 1);
+		expect((await env.exec("git commit -q --allow-empty -m second && head -c 4000000 /dev/zero > large", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const agents = git(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/neuve/agents");
+
+		const { kept } = await set.teardown(1);
+		expect(kept).toStartWith(`The work in its clone of ${folder} could not leave through the door:`);
+		expect(kept).toContain("over the limit");
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(git(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/neuve/agents")).toBe(agents);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
+		expect(await readFile(join(root, "clones", "neuve-" + createHash("sha256").update("c").digest("hex").slice(0, 12) + "-1"), "utf8")).toBe(`${folder}\n`);
+		await set.close();
+	});
+});
+
+test("archiving tears down a channel's isolates, leaving no snapshot when every commit is on a branch and nothing is uncommitted", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		expect((await set.env(folder, 1).exec("git status --porcelain", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+
+		expect(await teardownChannel({ root, channel: "c", project: folder, limit: 1 << 20, container, log })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
+		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+	});
+});
+
+test("a host that starts stops the VMs of its channel that an earlier host left running", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		await writeFile(join(root, "..", "vm"), "running\n");
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		await set.recover();
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+		expect(await calls()).toEqual(["list", "stop"]);
+		await set.recover();
+		expect(await calls()).toEqual(["list", "stop", "list"]);
 	});
 });

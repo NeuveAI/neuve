@@ -15,6 +15,8 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
+import { config as host } from "./host-config";
+import { teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -191,8 +193,21 @@ export async function archive(
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		await disposeLanes(record);
+		await disposeIsolates(record);
 	}
 	return record;
+}
+
+/** Tears down the channel's isolates; true when one is kept, each logged with why. */
+async function disposeIsolates(record: catalog.Listing): Promise<boolean> {
+	if (!host.isolates) return false;
+	try {
+		const kept = await teardownChannel({ root: host.isolates, channel: record.id, project: record.project, limit: host.isolatePushLimit!, log });
+		return kept.size > 0;
+	} catch (error) {
+		log("warn", "isolate.retained", { channel: record.id, ...failure(error) });
+		return true;
+	}
 }
 
 async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLaneWorkspaces): Promise<void> {
@@ -373,6 +388,7 @@ export async function remove(id: string, author?: string): Promise<void> {
 		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
+		if (await disposeIsolates(record)) throw new Error("An isolate holds work that could not be saved, so the channel was kept");
 		catalog.remove(id);
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);

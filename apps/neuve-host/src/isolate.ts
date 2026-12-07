@@ -6,11 +6,12 @@
  * ends with no call running, and boots again on the next call with its disk as it was. A call
  * never runs on the host: when the isolate can't be reached, the call fails. After each shell call,
  * the clone's HEAD leaves through the door into the project's mirror, which is the only way an
- * agent's commits reach the host.
+ * agent's commits reach the host. When its agent is done, or its channel is archived, the isolate is
+ * torn down: its work leaves through the door as a snapshot, then nothing of it stays on disk.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Context } from "@earendil-works/chord";
@@ -90,6 +91,15 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 	return `${digest(channel).slice(0, 12)}-${chat}-${digest(cwd).slice(0, 8)}`;
 }
 
+/** The micro-VM that holds a chat's isolate. */
+const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
+/** The project's mirror, shared read-only by every isolate of every channel on the project. */
+const mirrorOf = (root: string, project: string) => join(root, "mirrors", `${digest(project)}.git`);
+/** Where the host lists the folders it cloned into an isolate, so any process can tear it down. */
+const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
+/** Where an isolate's work on `branch` waits for the next isolate that clones that branch. */
+const snapshotRef = (branch: string) => `refs/neuve/snapshots/${branch}`;
+
 export type Isolates = {
 	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
 	env(cwd: string, chat: number): ExecutionEnv;
@@ -103,6 +113,10 @@ export type Isolates = {
 	ref(chat: number, cwd: string): string;
 	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
 	landed(ref: string): Promise<void>;
+	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
+	teardown(chat: number): Promise<Teardown>;
+	/** Stops the VMs of this channel that a host before this one left running. */
+	recover(): Promise<void>;
 };
 
 type Run = { stdout: string; stderr: string; code: number };
@@ -139,10 +153,10 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /**
  * The shell script that clones `mirror` into the folder `$1` at commit `$2`, on branch `$3` when
- * given, with `$4` and `$5` as the author. The clone is made in a scratch folder of a name no one
- * else holds, beside the folder, and moved into place last, so a clone cut off part way leaves only
- * its own scratch, which no call ever ran in. It deletes nothing but that scratch; an empty folder
- * in the way is replaced, and any other refused.
+ * given, with `$4` and `$5` as the author, and with the files of the snapshot `$6` when given. The
+ * clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
+ * place last, so a clone cut off part way leaves only its own scratch, which no call ever ran in. It
+ * deletes nothing but that scratch; an empty folder in the way is replaced, and any other refused.
  */
 export function cloneScript(mirror: string): string {
 	return [
@@ -155,6 +169,7 @@ export function cloneScript(mirror: string): string {
 		'if [ -n "$3" ]; then git checkout --quiet -B "$3" "$2"; else git checkout --quiet --detach "$2"; fi',
 		'if [ -n "$4" ]; then git config user.name "$4"; fi',
 		'if [ -n "$5" ]; then git config user.email "$5"; fi',
+		'if [ -n "$6" ]; then git restore --quiet --source="$6" --worktree -- .; fi',
 		"cd /",
 		// What `mv -T` does, which BSD mv lacks: an empty folder is replaced, any other refused.
 		'if [ -e "$1" ]; then rmdir "$1"; fi',
@@ -162,11 +177,141 @@ export function cloneScript(mirror: string): string {
 	].join("\n");
 }
 
+/**
+ * The shell script that saves the clone at `$1` as one commit on top of its HEAD, as archiving a
+ * lane does: its tracked and untracked files, without ignored ones, built in a scratch index. It
+ * prints the clone's branch (empty when detached), its HEAD and the snapshot, or only `gone` when
+ * the folder holds no repository. Its commit's author and date are fixed, so saving the same work
+ * again gives the same commit. It exits 3, saying why on its errors, when the clone holds what a
+ * commit can't carry: Git state for a merge, rebase, cherry-pick or revert, a file staged at another
+ * version than the one on disk, or a submodule or nested repository with its own files.
+ */
+export const SNAPSHOT_SCRIPT = [
+	"set -e",
+	'cd "$1" 2>/dev/null && [ -e .git ] || { echo gone; exit 0; }',
+	'git_dir="$(git rev-parse --git-dir)"',
+	"for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer rebase-apply rebase-merge; do",
+	'	if [ -e "$git_dir/$state" ]; then echo "has a merge, rebase, cherry-pick or revert in progress" >&2; exit 3; fi',
+	"done",
+	'scratch="$(mktemp -d)"',
+	'trap \'rm -rf "$scratch"\' EXIT',
+	'git diff --cached --name-only > "$scratch/staged"',
+	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
+	'export GIT_INDEX_FILE="$scratch/index"',
+	"git read-tree HEAD",
+	"git add -A",
+	'tree="$(git write-tree)"',
+	'git ls-tree -r "$tree" | awk -F "\t" \'/^160000 / { print $2 }\' | while IFS= read -r path; do',
+	'	if [ -e "$path/.git" ]; then echo "holds a submodule or nested repository with its own files at $path" >&2; exit 3; fi',
+	"done",
+	'head="$(git rev-parse --verify HEAD)"',
+	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
+	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
+	'snapshot="$(git commit-tree "$tree" -p "$head" -m "Snapshot of $1 before its isolate was torn down")"',
+	'printf "%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot"',
+].join("\n");
+
+/** What a teardown did: nothing is left, or the isolate was kept for the reason given. */
+export type Teardown = { kept?: string };
+
+export type TeardownOptions = {
+	root: string;
+	channel: string;
+	project: string;
+	chat: number;
+	/** Most bytes the snapshot's push may bring, as for any push through the door. */
+	limit: number;
+	container?: string;
+	log: Log;
+	signal?: AbortSignal;
+};
+
+/**
+ * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
+ * as a snapshot commit, which waits at `refs/neuve/snapshots/<branch>` in the project when it holds
+ * uncommitted work or commits no branch there holds. Then its VM, the chat's refs in the project and
+ * the mirror, and the host's list of its clones are deleted. When a folder's work can't leave, the
+ * isolate is kept, stopped, and nothing is deleted. Running it again after it stopped part way does
+ * what was left: the same work gives the same snapshot.
+ */
+export async function teardown({ root, channel, project, chat, limit, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
+	const name = isolateName(channel, chat);
+	const mirror = mirrorOf(root, project);
+	const found = await run([container, "inspect", name], undefined, signal);
+	if (found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
+	if (found.code === 0) {
+		if ((JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state !== "running") {
+			await must([container, "start", name], undefined, signal);
+		}
+		const kept = async (reason: string) => {
+			log("warn", "isolate.kept", { chat, isolate: name, reason });
+			await must([container, "stop", "--time", "1", name], undefined, signal);
+			return { kept: reason };
+		};
+		const listed = await readFile(clonesOf(root, name), "utf8").catch(() => "");
+		for (const cwd of new Set(listed.split("\n").filter(Boolean))) {
+			const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd], undefined, signal);
+			if (saved.code !== 0) return kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
+			// The first line is empty when the clone is on no branch, so only the last newline goes.
+			const [branch = "", head, snapshot] = saved.stdout.replace(/\n$/, "").split("\n");
+			if (branch === "gone" || !head || !snapshot) {
+				log("warn", "isolate.clone.gone", { chat, isolate: name, cwd });
+				continue;
+			}
+			const pushed = await receiveFromIsolate({
+				isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), limit, revision: snapshot,
+				...(signal ? { signal } : {}),
+			});
+			if (pushed.refused) return kept(`The work in its clone of ${cwd} could not leave through the door:\n${pushed.refused}`);
+			await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, pushed.ref], undefined, signal);
+			const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
+			const held = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", head!, "refs/heads"], undefined, signal);
+			if (tree === base && held) continue;
+			if (!branch) return kept(`Its clone of ${cwd} holds work on no branch.`);
+			const ref = snapshotRef(branch);
+			if ((await run(["git", "-C", project, "update-ref", ref, snapshot, ""], undefined, signal)).code !== 0
+				&& (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", ref], undefined, signal)).stdout.trim() !== snapshot) {
+				return kept(`Its clone of ${cwd} holds work, and an earlier snapshot of ${branch} was never restored.`);
+			}
+			log("info", "isolate.snapshot", { chat, isolate: name, cwd, ref, snapshot });
+		}
+		const deleted = await run([container, "delete", "--force", name], undefined, signal);
+		if (deleted.code !== 0 && !/not found/i.test(deleted.stderr)) throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
+	}
+	for (const repository of [project, ...(existsSync(mirror) ? [mirror] : [])]) {
+		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
+			`refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`, `refs/neuve/isolates/${name}`], undefined, signal);
+		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
+	}
+	await rm(clonesOf(root, name), { force: true });
+	log("info", "isolate.torn.down", { chat, isolate: name });
+	return {};
+}
+
+/** Tears down every isolate of `channel`, as an archive or a delete does; returns those kept, by chat. */
+export async function teardownChannel(options: Omit<TeardownOptions, "chat">): Promise<Map<number, string>> {
+	const kept = new Map<number, string>();
+	for (const chat of await channelChats(options.channel, options.container ?? "container", false, options.signal)) {
+		const { kept: reason } = await teardown({ ...options, chat });
+		if (reason) kept.set(chat, reason);
+	}
+	return kept;
+}
+
+/** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
+async function channelChats(channel: string, container: string, running: boolean, signal?: AbortSignal): Promise<number[]> {
+	type Listed = { configuration: { labels?: Record<string, string> }; status: { state: string } };
+	const listed = JSON.parse(await must([container, "list", "--all", "--format", "json"], undefined, signal) || "[]") as Listed[];
+	return listed.flatMap(({ configuration: { labels = {} }, status }) =>
+		labels["neuve.channel"] === channel && labels["neuve.chat"] && (!running || status.state === "running") ? [Number(labels["neuve.chat"])] : []);
+}
+
 export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
-	const mirror = join(root, "mirrors", `${digest(project)}.git`);
+	const mirror = mirrorOf(root, project);
 	const preparing = new SharedWork<void, unknown>();
+	const tearing = new SharedWork<Teardown, unknown>();
 	let fetching = Promise.resolve();
 	/** Aborted when the host closes the isolates, which ends every start still in progress. */
 	const closing = new AbortController();
@@ -241,6 +386,20 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	};
 
 	/**
+	 * The snapshot an earlier isolate left on `branch`, when the commit it was saved on is `commit`
+	 * or comes after it: the next clone starts at that commit, with the snapshot's files.
+	 */
+	const saved = async (branch: string, commit: string) => {
+		if (!branch) return undefined;
+		const ref = snapshotRef(branch);
+		const snapshot = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+		if (!snapshot) return undefined;
+		const head = await must(["git", "-C", project, "rev-parse", "--verify", `${snapshot}^1`]);
+		if ((await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, head])).code !== 0) return undefined;
+		return { ref, snapshot, head };
+	};
+
+	/**
 	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
 	 *
 	 * A call first waits for the VM to come up. That wait ends when the VM is ready, when a step of
@@ -268,7 +427,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#cut = new AbortController();
 
 		constructor(readonly chat: number) {
-			this.name = `neuve-${digest(channel).slice(0, 12)}-${chat}`;
+			this.name = isolateName(channel, chat);
 		}
 
 		/** Aborted when the isolate is cut off. */
@@ -285,6 +444,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			// `container exec` passes a plain kill on to the server, which a frozen server never acts on.
 			child?.kill("SIGKILL");
 			this.link.detach();
+		}
+
+		/** Runs `work` once every start, stop and teardown queued before it has ended. */
+		serial<T>(work: () => Promise<T>): Promise<T> {
+			return this.#serial(work);
 		}
 
 		#serial<T>(work: () => Promise<T>): Promise<T> {
@@ -308,6 +472,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					this.#open();
 				}
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
+				if (!this.#clones.has(cwd)) await this.#remember(cwd);
 				this.#clones.add(cwd);
 				log("info", "isolate.ready", {
 					chat: this.chat, isolate: this.name, was: state, cloned, ms: Math.round(performance.now() - started),
@@ -409,7 +574,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			})();
 		}
 
-		/** Clones `cwd` into the isolate from its source's commit unless it is already there. */
+		/** Lists `cwd` among the isolate's clones, once, so a teardown finds it. */
+		async #remember(cwd: string): Promise<void> {
+			const file = clonesOf(root, this.name);
+			if ((await readFile(file, "utf8").catch(() => "")).split("\n").includes(cwd)) return;
+			await mkdir(join(root, "clones"), { recursive: true });
+			await appendFile(file, `${cwd}\n`);
+		}
+
+		/**
+		 * Clones `cwd` into the isolate from its source's commit unless it is already there. A snapshot
+		 * an earlier isolate left on its branch is restored into the clone, then deleted.
+		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
 			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0) return false;
 			const { from, commit, branch, config } = await source(cwd);
@@ -417,14 +593,29 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			await prepare(signal);
 			await fetch(from, this.name, signal);
+			const restore = await saved(branch, commit);
+			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
+			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
 			await must([
-				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, commit, branch, ...author,
+				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
 			], undefined, signal);
-			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit, branch });
+			if (restore) await must(["git", "-C", project, "update-ref", "-d", restore.ref, restore.snapshot]);
+			log("info", "isolate.clone", { chat: this.chat, isolate: this.name, cwd, commit: restore?.head ?? commit, branch, ...(restore ? { restored: restore.snapshot } : {}) });
 			return true;
 		}
 
 		#pushing = new Map<string, Promise<void>>();
+
+		/** Ends once every push begun so far has ended, whether it succeeded or not. */
+		async settled(): Promise<void> {
+			await Promise.allSettled(this.#pushing.values());
+		}
+
+		/** Forgets the clones of a VM that no longer exists, so the next call makes them again. */
+		forget(): void {
+			this.#clones.clear();
+			this.#pushing.clear();
+		}
 
 		/**
 		 * Sends the HEAD of the clone at `cwd` through the door, then brings it in. It runs within the
@@ -556,6 +747,27 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		},
 		repository: project,
 		ref: (chat, cwd) => agentRef(agentName(channel, chat, cwd)),
+		async teardown(chat) {
+			if (!door) throw new Error("An isolate is torn down only through the door, which this host has not set.");
+			const { limit } = door;
+			const { outcome } = await tearing.run({ scope: "isolate", key: `teardown:${chat}`, signal: closing.signal, run: async (shared) => {
+				const target = isolate(chat);
+				await target.stop(true);
+				// A push still running finishes first, so its commits arrive before the VM goes.
+				await target.settled();
+				const value = await target.serial(() => teardown({ root, channel, project, chat, limit, container, log, signal: shared }));
+				target.forget();
+				return { kind: "succeeded", value };
+			} });
+			if (outcome.kind === "failed") throw outcome.error;
+			return outcome.value;
+		},
+		async recover() {
+			for (const chat of await channelChats(channel, container, true, closing.signal)) {
+				await must([container, "stop", "--time", "1", isolateName(channel, chat)], undefined, closing.signal);
+				log("info", "isolate.recovered", { chat, isolate: isolateName(channel, chat) });
+			}
+		},
 		async landed(ref) {
 			await prepare(closing.signal);
 			await fetchInto(project, closing.signal, `+${ref}:${ref}`);
