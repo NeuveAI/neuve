@@ -505,16 +505,16 @@ test("teardown keeps an isolate whose work the door refuses, and deletes nothing
 	});
 });
 
-test("teardown keeps an isolate whose submodule or nested repository holds its own work, and says where", async () => {
+test("teardown keeps an isolate whose submodule or nested repository holds its own work, and says where, even under a name Git quotes", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
-		expect((await set.env(folder, 1).exec("git init -q -b main vendor && git -C vendor commit -q --allow-empty -m own && echo draft > vendor/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await set.env(folder, 1).exec("git init -q -b main vendor-é && git -C vendor-é commit -q --allow-empty -m own && echo draft > vendor-é/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
-		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} holds a submodule or nested repository with its own files at vendor.` });
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} holds a submodule or nested repository with its own files at vendor-é.` });
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
-		expect(await readFile(join(folder, "vendor", "notes.txt"), "utf8")).toBe("draft\n");
+		expect(await readFile(join(folder, "vendor-é", "notes.txt"), "utf8")).toBe("draft\n");
 		await set.close();
 	});
 });

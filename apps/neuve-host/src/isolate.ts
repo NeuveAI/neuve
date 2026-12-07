@@ -215,9 +215,9 @@ export const SNAPSHOT_SCRIPT = [
 	// Git warns when it meets a nested repository, which the check below says plainly.
 	'git add -A 2> "$scratch/added" || { cat "$scratch/added" >&2; exit 1; }',
 	'tree="$(git write-tree)"',
-	'git ls-tree -r "$tree" | awk -F "\t" \'/^160000 / { print $2 }\' | while IFS= read -r path; do',
-	'	if [ -e "$path/.git" ]; then echo "holds a submodule or nested repository with its own files at $path" >&2; exit 3; fi',
-	"done",
+	// Paths go NUL-separated, so a name Git would quote is checked as it is on disk.
+	'git ls-tree -r -z "$tree" | xargs -0 -r sh -c \'for entry; do case "$entry" in 160000\\ *) path="${entry#*\t}"; if [ -e "$path/.git" ]; then printf "%s" "$path" > "$0"; exit 0; fi;; esac; done\' "$scratch/nested"',
+	'if [ -s "$scratch/nested" ]; then echo "holds a submodule or nested repository with its own files at $(cat "$scratch/nested")" >&2; exit 3; fi',
 	'head="$(git rev-parse --verify HEAD)"',
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
@@ -413,14 +413,19 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 	/**
 	 * The snapshot an earlier isolate left under `key`, when the commit it was saved on is `commit`
-	 * or comes after it: the next clone starts at that commit, with the snapshot's files.
+	 * or comes after it: the next clone starts at that commit, with the snapshot's files. A snapshot
+	 * saved before commits the clone starts from stays where it is, as archiving a lane leaves it,
+	 * since restoring it would undo them; the next teardown of the place keeps its isolate for it.
 	 */
 	const saved = async (key: string, commit: string) => {
 		const ref = snapshotRef(key);
 		const snapshot = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
 		if (!snapshot) return undefined;
 		const head = await must(["git", "-C", project, "rev-parse", "--verify", `${snapshot}^1`]);
-		if ((await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, head])).code !== 0) return undefined;
+		if ((await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, head])).code !== 0) {
+			log("warn", "isolate.snapshot.behind", { ref, snapshot, commit });
+			return undefined;
+		}
 		return { ref, snapshot, head };
 	};
 
