@@ -500,7 +500,7 @@ test("teardown keeps an isolate whose work the door refuses, and deletes nothing
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		expect(git(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/neuve/agents")).toBe(agents);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
-		expect(await readFile(join(root, "clones", "neuve-" + createHash("sha256").update("c").digest("hex").slice(0, 12) + "-1"), "utf8")).toBe(`${folder}\n`);
+		expect(await readFile(join(root, "clones", "neuve-" + createHash("sha256").update("c").digest("hex").slice(0, 12) + "-1"), "utf8")).toBe(`${folder}\0`);
 		await set.close();
 	});
 });

@@ -95,7 +95,7 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 /** The project's mirror, shared read-only by every isolate of every channel on the project. */
 const mirrorOf = (root: string, project: string) => join(root, "mirrors", `${digest(project)}.git`);
-/** Where the host lists the folders it cloned into an isolate, so any process can tear it down. */
+/** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
 const clonesOf = (root: string, isolate: string) => join(root, "clones", isolate);
 /** Where an isolate's work waits for the next isolate that clones the same place. */
 const snapshotRef = (key: string) => `refs/neuve/snapshots/${key}`;
@@ -267,7 +267,7 @@ export async function teardown({ root, channel, project, chat, limit, lanes, con
 		};
 		const listed = await readFile(clonesOf(root, name), "utf8").catch(() => undefined);
 		if (listed === undefined) return kept("The host has no list of the folders cloned into it, so their work can't be saved.");
-		for (const cwd of new Set(listed.split("\n").filter(Boolean))) {
+		for (const cwd of new Set(listed.split("\0").filter(Boolean))) {
 			const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", cwd], undefined, signal);
 			if (saved.code !== 0) return kept(`Its clone of ${cwd} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 			// The first line is empty when the clone is on no branch, so only the last newline goes.
@@ -291,7 +291,7 @@ export async function teardown({ root, channel, project, chat, limit, lanes, con
 				&& (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", ref], undefined, signal)).stdout.trim() !== snapshot) {
 				return kept(`Its clone of ${cwd} holds work, and an earlier snapshot of ${branch || "it"} was never restored.`);
 			}
-			log("info", "isolate.snapshot", { chat, isolate: name, cwd, ref, snapshot });
+			log("info", "isolate.snapshot", { chat, isolate: name, cwd, branch, ref, snapshot });
 		}
 		const deleted = await run([container, "delete", "--force", name], undefined, signal);
 		if (deleted.code !== 0 && !/not found/i.test(deleted.stderr)) throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
@@ -608,9 +608,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/** Lists `cwd` among the isolate's clones, once, so a teardown finds it. */
 		async #remember(cwd: string): Promise<void> {
 			const file = clonesOf(root, this.name);
-			if ((await readFile(file, "utf8").catch(() => "")).split("\n").includes(cwd)) return;
+			if ((await readFile(file, "utf8").catch(() => "")).split("\0").includes(cwd)) return;
 			await mkdir(join(root, "clones"), { recursive: true });
-			await appendFile(file, `${cwd}\n`);
+			await appendFile(file, `${cwd}\0`);
 		}
 
 		/**
