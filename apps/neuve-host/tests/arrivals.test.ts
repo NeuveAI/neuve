@@ -97,3 +97,49 @@ test("when a later push moved the chat's ref before an earlier arrival ran, ever
 		expect(await bringIn(project, "c", { chat: 1, cwd: clone, mirror, ref, before: first, after: second })).toEqual([]);
 	});
 });
+
+test("when recording fails, the chat's ref stays where it was, and the next arrival records the same commits", async () => {
+	await fixture(async ({ project, mirror, clone, sent }) => {
+		const store = join(project, ".git", "neuve");
+		await mkdir(store, { recursive: true });
+		await writeFile(join(store, "capture.json"), JSON.stringify({ version: 1, command: ["true"], hookCommand: ["true"], gitHooks: [], agents: [], sessionTrailer: false }));
+		// A file where the spool folder belongs makes every spool write fail.
+		await writeFile(join(store, "spool"), "");
+		const arrival = { chat: 1, cwd: clone, mirror, ref, before: undefined, after: sent.at(-1)! };
+		await expect(bringIn(project, "c", arrival)).rejects.toThrow();
+		expect(Bun.spawnSync(["git", "-C", project, "rev-parse", "--verify", "--quiet", ref]).exitCode).not.toBe(0);
+
+		await rm(join(store, "spool"));
+		await mkdir(join(store, "spool"));
+		expect(await bringIn(project, "c", { ...arrival, before: sent.at(-1)! })).toEqual(sent);
+		const files = (await readdir(join(store, "spool"))).filter((name) => name.endsWith(".json"));
+		const events = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(store, "spool", name), "utf8")).event));
+		expect(events.filter((event) => event.kind === "commit.recorded@2").map((event) => event.payload.oid).sort()).toEqual([...sent].sort());
+		expect(git(project, "rev-parse", ref)).toBe(sent.at(-1)!);
+	});
+});
+
+test("a pushed submodule bump to a commit the host lacks arrives, and no submodule is fetched", async () => {
+	await fixture(async ({ project, mirror, clone }) => {
+		const base = join(project, "..");
+		const library = join(base, "library");
+		git(base, "init", "-q", "-b", "main", library);
+		git(library, "commit", "-q", "--allow-empty", "-m", "library");
+		git(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "library");
+		git(project, "commit", "-q", "-m", "add library");
+		git(clone, "pull", "-q", "--no-rebase", "--no-edit", project, "main");
+		// Point the submodule at a commit that exists nowhere.
+		git(clone, "update-index", "--cacheinfo", `160000,${"1".repeat(40)},library`);
+		git(clone, "commit", "-q", "-m", "bump library");
+		const bump = git(clone, "rev-parse", "HEAD");
+		git(clone, "push", "-q", "-f", mirror, `HEAD:${ref}`);
+		// The library's own repository moves on: a fetch that recursed would bring this in.
+		git(library, "commit", "-q", "--allow-empty", "-m", "later");
+		const later = git(library, "rev-parse", "HEAD");
+
+		const listed = await bringIn(project, "c", { chat: 1, cwd: clone, mirror, ref, before: undefined, after: bump });
+		expect(listed.at(-1)).toBe(bump);
+		expect(git(project, "rev-parse", ref)).toBe(bump);
+		expect(Bun.spawnSync(["git", "-C", join(project, ".git", "modules", "library"), "cat-file", "-e", later]).exitCode).not.toBe(0);
+	});
+});

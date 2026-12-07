@@ -40,23 +40,30 @@ async function capture(project: string) {
 
 /**
  * Brings `arrival`'s commits into `project` and records each one that neither the chat's head the
- * project last held nor another of the project's refs reaches. The ref is copied first, so
- * preparation finds every commit it is told about. It compares against the project, not the mirror,
- * so an arrival that failed is brought in by the next one.
+ * project last held nor another of the project's refs reaches. The objects come first and the
+ * chat's ref moves last, by compare-and-swap, so a failure at any step leaves the ref where it was
+ * and the next arrival brings the same commits in again.
  */
 export async function bringIn(project: string, channel: string, arrival: Arrival): Promise<string[]> {
-	const { ref, mirror, after, chat } = arrival;
+	const { ref, mirror, chat } = arrival;
+	const tip = (await git(mirror, ["rev-parse", "--verify", `${ref}^{commit}`])).trim();
 	const before = (await git(project, ["rev-parse", "--verify", "--quiet", ref]).catch(() => "")).trim() || undefined;
-	if (before === after) return [];
-	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", mirror, `+${ref}:${ref}`]);
-	// Lists up to what was fetched, which a later push may have moved past `after`.
+	if (before === tip) return [];
+	// No destination: the objects arrive and no ref moves. Submodules are never fetched.
+	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, ref]);
 	const listed = await git(project, [
 		"log", "--reverse", `--format=%H${FIELD}%T${FIELD}%P${FIELD}%an${FIELD}%ae${FIELD}%cn${FIELD}%ce`,
-		ref, "--not", ...(before ? [before] : []), `--exclude=${ref}`, "--all",
+		tip, "--not", ...(before ? [before] : []), "--all",
 	]);
 	const commits = listed.split("\n").filter(Boolean).map((line) => line.split("\0"));
 	const store = commits.length ? await capture(project) : undefined;
-	if (!store) return commits.map(([oid]) => oid!);
+	if (store) await record(project, channel, chat, store, commits);
+	await git(project, ["update-ref", ref, tip, before ?? ""]);
+	return commits.map(([oid]) => oid!);
+}
+
+/** Spools each commit as made by `chat`, then wakes the store's worker. */
+async function record(project: string, channel: string, chat: number, store: NonNullable<Awaited<ReturnType<typeof capture>>>, commits: string[][]) {
 	const identity = Identity.aceChatIdentity(channel, chat);
 	const person = (name = "", email = "") => ({ name: name.slice(0, 256), email: email.slice(0, 320) });
 	const events = [
@@ -83,5 +90,4 @@ export async function bringIn(project: string, channel: string, arrival: Arrival
 	await Effect.runPromise(Effect.ignore(Starter.ensureWorker({ repository: project, command: store.command })).pipe(
 		Effect.provide(BunFileSystem.layer),
 	));
-	return commits.map(([oid]) => oid!);
 }
