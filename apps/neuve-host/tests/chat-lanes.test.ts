@@ -247,7 +247,7 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	// With isolates, the lane's work is in the agent's isolate, so the host refuses to review a folder.
 	Object.assign(config, { isolates: root });
 	try {
-		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).rejects.toThrow("cannot be reviewed yet");
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).rejects.toThrow("no lane review yet for an agent that works in an isolate");
 	} finally {
 		Reflect.deleteProperty(config, "isolates");
 	}
