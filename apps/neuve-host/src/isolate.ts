@@ -138,9 +138,10 @@ type Submodule = { name: string; path: string; repository: string; mirror: strin
  * project's own config whose repository the project holds, at the path the `.gitmodules` of the
  * commit `at` gives, when that commit has a submodule there. `at` is read only when there is one.
  * Their mirrors sit under `mirror`'s `modules` folder, where Git's `submodule.alternateLocation`
- * looks, so every isolate of the project already sees them.
+ * looks, so every isolate of the project already sees them. `missing` is told of each one set up
+ * whose repository the project lacks.
  */
-async function submodules(project: string, mirror: string, at: () => Promise<string>, signal?: AbortSignal): Promise<Submodule[]> {
+async function submodules(project: string, mirror: string, at: () => Promise<string>, missing: (name: string) => void, signal?: AbortSignal): Promise<Submodule[]> {
 	const keys = (await run(["git", "-C", project, "config", "--local", "--name-only", "--get-regexp", "^submodule\\..*\\.url$"], undefined, signal)).stdout;
 	const names = keys.split("\n").filter(Boolean).map((key) => key.slice("submodule.".length, -".url".length));
 	if (!names.length) return [];
@@ -148,7 +149,10 @@ async function submodules(project: string, mirror: string, at: () => Promise<str
 	const found: Submodule[] = [];
 	for (const name of names) {
 		const repository = (await run(["git", "-C", project, "rev-parse", "--path-format=absolute", "--git-path", `modules/${name}`], undefined, signal)).stdout.trim();
-		if (!repository || !existsSync(join(repository, "HEAD"))) continue;
+		if (!repository || !existsSync(join(repository, "HEAD"))) {
+			missing(name);
+			continue;
+		}
 		const path = (await run(["git", "-C", project, "config", "--blob", `${commit}:.gitmodules`, "--get", `submodule.${name}.path`], undefined, signal)).stdout.trim();
 		if (!path || !(await run(["git", "-C", project, "ls-tree", commit, "--", path], undefined, signal)).stdout.startsWith("160000 ")) continue;
 		found.push({ name, path, repository, mirror: join(mirror, "modules", name) });
@@ -374,14 +378,18 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
 				const links: string[] = [];
 				const inner: Saved[] = [];
-				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, signal)) {
+				const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat, isolate: name, cwd, submodule });
+				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, signal);
 					touched.add(module.mirror);
 					const saved = await run([container, "exec", name, "sh", "-c", SNAPSHOT_SCRIPT, "sh", clone, `${MIRROR}/modules/${module.name}`], undefined, signal);
 					if (saved.code !== 0) return await kept(`Its clone of ${clone} ${saved.code === 3 ? saved.stderr.trim() : `could not be saved: ${saved.stderr.trim() || `exit ${saved.code}`}`}.`);
 					const [branch = "", head, snapshot, restored = ""] = saved.stdout.replace(/\n$/, "").split("\n");
-					if (!head || !snapshot) continue;
+					if (!head || !snapshot) {
+						log("warn", "isolate.clone.gone", { chat, isolate: name, cwd: clone });
+						continue;
+					}
 					const pushed = await receiveFromIsolate({
 						isolate: name, clone, container, repository: module.mirror, chat: agentName(channel, chat, clone), revision: snapshot,
 						...(signal ? { signal } : {}),
@@ -767,7 +775,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			// lacks the commit of is left uncloned.
 			const start = restore?.head ?? commit;
 			const inner: (Submodule & { start: string; snapshot: string })[] = [];
-			for (const module of await submodules(project, mirror, async () => start, signal)) {
+			const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, submodule });
+			for (const module of await submodules(project, mirror, async () => start, missing, signal)) {
 				await seed(module, signal);
 				const snapshot = restore ? (await run(["git", "-C", module.repository, "rev-parse", "--verify", "--quiet", `${restore.ref}^{commit}`], undefined, signal)).stdout.trim() : "";
 				const linked = snapshot ? `${snapshot}^1` : (await must(["git", "-C", project, "rev-parse", `${start}:${module.path}`], undefined, signal));
@@ -776,7 +785,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const fetched = await run(["git", "-C", module.mirror, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags",
 					module.repository, `+${snapshot ? restore!.ref : linked}:${held}`], undefined, signal);
 				if (fetched.code !== 0) {
-					log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, path: module.path, commit: snapshot || linked });
+					log("warn", "isolate.submodule.skipped", { chat: this.chat, isolate: this.name, cwd, submodule: module.name, commit: snapshot || linked });
 					continue;
 				}
 				inner.push({ ...module, start: linked, snapshot });
