@@ -89,3 +89,11 @@ test("commits whose arrival failed arrive with the next push of the same head, a
 		expect(await bringIn(project, "c", { ...arrival, before: sent.at(-1)! })).toEqual([]);
 	});
 });
+
+test("when a later push moved the chat's ref before an earlier arrival ran, every commit is still listed once", async () => {
+	await fixture(async ({ project, mirror, clone, sent }) => {
+		const [first, second] = sent as [string, string];
+		expect(await bringIn(project, "c", { chat: 1, cwd: clone, mirror, ref, before: undefined, after: first })).toEqual(sent);
+		expect(await bringIn(project, "c", { chat: 1, cwd: clone, mirror, ref, before: first, after: second })).toEqual([]);
+	});
+});

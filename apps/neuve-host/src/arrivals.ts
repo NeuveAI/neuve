@@ -49,9 +49,10 @@ export async function bringIn(project: string, channel: string, arrival: Arrival
 	const before = (await git(project, ["rev-parse", "--verify", "--quiet", ref]).catch(() => "")).trim() || undefined;
 	if (before === after) return [];
 	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", mirror, `+${ref}:${ref}`]);
+	// Lists up to what was fetched, which a later push may have moved past `after`.
 	const listed = await git(project, [
 		"log", "--reverse", `--format=%H${FIELD}%T${FIELD}%P${FIELD}%an${FIELD}%ae${FIELD}%cn${FIELD}%ce`,
-		after, "--not", ...(before ? [before] : []), `--exclude=${ref}`, "--all",
+		ref, "--not", ...(before ? [before] : []), `--exclude=${ref}`, "--all",
 	]);
 	const commits = listed.split("\n").filter(Boolean).map((line) => line.split("\0"));
 	const store = commits.length ? await capture(project) : undefined;
