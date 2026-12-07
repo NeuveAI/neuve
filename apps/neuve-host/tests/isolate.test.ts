@@ -558,8 +558,10 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 	const cases = [
 		["echo kept > t && git add t && git commit -q -m t && git rm -q --cached t", "has a file staged for removal that is still on disk"],
 		["echo kept > t && git add t && git stash -q", "has a stash"],
-		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on a branch other than the one checked out"],
-		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on a branch other than the one checked out"],
+		["git checkout -q -b side && git commit -q --allow-empty -m side && git checkout -q main", "has commits on another branch or a tag that the host's repository does not hold"],
+		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
+		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
+		["echo tmp/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main tmp/r && git -C tmp/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at tmp/r"],
 	];
 	for (const [command, why] of cases) {
 		await fixture(async ({ root, folder, container }) => {
@@ -573,6 +575,60 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 			await set.close();
 		});
 	}
+});
+
+test("a side branch's commits that only the chat's own ref in the mirror holds, as after a failed last push, keep the isolate", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const env = set.env(folder, 1);
+		expect((await env.exec("git checkout -q -b side && git commit -q --allow-empty -m side", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const ref = `refs/neuve/agents/${agentName("c", 1, folder)}`;
+		const side = git(mirror, "rev-parse", ref);
+		expect((await env.exec("git checkout -q main", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		git(mirror, "update-ref", ref, side);
+
+		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} has commits on another branch or a tag that the host's repository does not hold.` });
+		expect(git(mirror, "rev-parse", ref)).toBe(side);
+		await set.close();
+	});
+});
+
+test("teardown leaves nothing of a clone whose other branches the host's repository holds and whose ignored folders hold no repository", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		git(folder, "branch", "kept");
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged";
+		expect((await set.env(folder, 1).exec(command, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+
+		expect(await set.teardown(1)).toEqual({});
+		await set.close();
+	});
+});
+
+test("the notice for a snapshot left behind is said again after the worker restarts", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const first = make();
+		expect((await first.env(lane.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(await first.teardown(1)).toEqual({});
+		git(folder, "update-ref", `refs/heads/${lane.branch}`, git(folder, "commit-tree", `${lane.branch}^{tree}`, "-p", lane.branch, "-m", "newer"));
+		await rm(lane.path, { recursive: true });
+		expect((await first.env(lane.path, 1).exists(lane.path, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await first.close();
+
+		const restarted = make();
+		let output = "";
+		expect((await restarted.env(lane.path, 1).exec("ls", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toContain(`It waits at ${ref} in the project's repository.`);
+		await restarted.close();
+	});
 });
 
 test("a teardown kept for one folder leaves no snapshot ref of another, so the next teardown saves that folder's newer work", async () => {

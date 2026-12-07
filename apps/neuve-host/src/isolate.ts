@@ -200,8 +200,9 @@ export function cloneScript(mirror: string): string {
  * commit's author and date are fixed, so saving the same work again gives the same commit. It exits
  * 3, saying why on its errors, when the clone holds what one commit on its HEAD can't carry: Git
  * state for a merge, rebase, cherry-pick or revert, a file staged at another version than the one on
- * disk or staged for removal while still on disk, a stash, commits on a branch other than the one
- * checked out, or a submodule or nested repository with its own files.
+ * disk or staged for removal while still on disk, a stash, commits of another branch or a tag that
+ * no branch of the host's mirror holds, a repository inside an ignored folder, or a submodule or
+ * nested repository with its own files.
  */
 export const SNAPSHOT_SCRIPT = [
 	"set -e",
@@ -215,9 +216,14 @@ export const SNAPSHOT_SCRIPT = [
 	'git diff --cached --name-only > "$scratch/staged"',
 	'if [ -s "$scratch/staged" ] && git diff --name-only | grep -qxFf "$scratch/staged"; then echo "has staged changes that differ from its files" >&2; exit 3; fi',
 	'git diff --cached --no-renames --diff-filter=D --name-only -z | xargs -0 -r sh -c \'for path; do if [ -e "$path" ] || [ -L "$path" ]; then exit 1; fi; done\' sh || { echo "has a file staged for removal that is still on disk" >&2; exit 3; }',
-	// Only HEAD leaves through the door; a stash, and a branch's commits the host's mirror lacks, live in this repository alone.
+	// Only HEAD leaves through the door; a stash, and commits of a branch or tag that no branch of
+	// the host's mirror holds, live in this repository alone. The mirror's other refs are the chat's
+	// own, and teardown deletes them.
 	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
-	`if [ -n "$(git --git-dir=${MIRROR} for-each-ref --format='^%(objectname)' | git rev-list -1 --stdin --branches ^HEAD)" ]; then echo "has commits on a branch other than the one checked out" >&2; exit 3; fi`,
+	`if [ -n "$(git --git-dir=${MIRROR} for-each-ref --format='^%(objectname)' refs/heads | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
+	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
+	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do f="$(find "$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then printf "%s" "${f%/.git}" > "$0"; exit 0; fi; done\' "$scratch/ignored"',
+	'if [ -s "$scratch/ignored" ]; then echo "holds a repository in an ignored folder at $(cat "$scratch/ignored")" >&2; exit 3; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
 	// Git warns when it meets a nested repository, which the check below says plainly.
@@ -444,20 +450,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		return { from: project, commit, branch, config: project };
 	};
 
-	/**
-	 * The snapshot an earlier isolate left under `key`. When the commit it was saved on is `commit` or
-	 * comes after it, the next clone starts at that commit, with the snapshot's files. A snapshot
-	 * saved before commits the clone starts from is `behind`: it stays where it is, as archiving a
-	 * lane leaves it, since restoring it would undo them.
-	 */
-	const saved = async (key: string, commit: string) => {
+	/** The snapshot an earlier isolate left under `key`, and the commit it was saved on. */
+	const saved = async (key: string) => {
 		const ref = snapshotRef(key);
 		const snapshot = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
 		if (!snapshot) return undefined;
 		const head = await must(["git", "-C", project, "rev-parse", "--verify", `${snapshot}^1`]);
-		const behind = (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, head])).code !== 0;
-		if (behind) log("warn", "isolate.snapshot.behind", { ref, snapshot, commit });
-		return { ref, snapshot, head, behind };
+		return { ref, snapshot, head };
 	};
 
 	/**
@@ -647,20 +646,27 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/**
 		 * Clones `cwd` into the isolate from its source's commit unless it is already there. A snapshot
 		 * an earlier isolate left for the place is restored into the clone, then deleted; one left
-		 * behind by newer commits stays, and the chat's next shell call in the folder says where.
+		 * behind by newer commits stays, and the chat's next shell call in the folder says where. That
+		 * holds for a clone already there too, so a worker that restarts says it again. A snapshot is
+		 * left behind when it was saved on a commit the clone's starting commit is not an ancestor of,
+		 * since restoring it would undo the newer commits; archiving a lane leaves it the same way.
 		 */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
-			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0) return false;
+			const there = (await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0;
+			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd));
+			if (there && !found) return false;
 			const { from, commit, branch, config } = await source(cwd);
+			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
+			if (found && behind) {
+				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
+				this.#notices.set(cwd, `\nThe work saved when this chat's isolate was last torn down was not restored here, because ${branch || "the commit this folder starts from"} has moved on since. It waits at ${found.ref} in the project's repository.\n`);
+			}
+			if (there) return false;
+			const restore = found && !behind ? found : undefined;
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			await prepare(signal);
 			await fetch(from, this.name, signal);
-			const found = await saved(snapshotKey(lanes, channel, this.chat, cwd), commit);
-			const restore = found && !found.behind ? found : undefined;
-			if (found?.behind) {
-				this.#notices.set(cwd, `\nThe work saved when this chat's isolate was last torn down was not restored here, because ${branch || "the commit this folder starts from"} has moved on since. It waits at ${found.ref} in the project's repository.\n`);
-			}
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
 			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
 			await must([
