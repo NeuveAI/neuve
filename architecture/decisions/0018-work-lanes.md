@@ -28,7 +28,7 @@ A setting applies to channels created after it changes. No new settings system i
 
 `LanesDoc` keeps which chat owns a lane and the base its Diff compares against. The catalog's chat lanes and the build record keep the path and branch they hold. Git is the authority for which worktrees exist and what they have checked out; no wrapper or base tracking sits around it.
 
-**The plan's branch has a worktree for now.** [17.57](../../process/decisions.md) says the plan's branch needs no worktree, because in its design each agent works in an isolate and the host only fast-forwards the plan's ref. Until isolates exist, the plan's branch is the first implementer's lane branch, which has one. The maintainers' reading: 17.57's "needs no worktree" applies once isolates are built.
+**With isolates, the plan's branch has no worktree.** [17.57](../../process/decisions.md) says the plan's branch needs no worktree, because each agent works in an isolate and the host only moves the plan's ref. When the host runs isolates, a plan's lanes are only branches in the host's repository: an agent's isolate clones its lane from the branch's commit, and landing is one compare-and-swap, `git update-ref <plan's branch> <agent's head> <old>`, which checks nothing out and runs nothing. Without isolates, the plan's branch is the first implementer's lane branch, which has a worktree, and landing fast-forwards it. Reading an isolated chat's changes from the host, and reviewing or archiving its lane, are not built yet: the host refuses them rather than read a folder that does not hold the agent's work.
 
 ## Consequences
 

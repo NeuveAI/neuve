@@ -32,6 +32,7 @@ export const jobsFor = (event: RecordEvent): ReadonlyArray<JobRequest> => {
         },
       ];
     case "commit.recorded@1":
+    case "commit.recorded@2":
       return [
         {
           kind: "commit.prepare",

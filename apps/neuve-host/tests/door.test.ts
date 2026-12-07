@@ -215,3 +215,39 @@ test("when receiving fails, the isolate's push process is stopped and reaped bef
 		expect(JSON.parse(out)).toEqual({ message: "Git failed with exit status 128.", running: false });
 	});
 });
+
+test("a refused push keeps only the end of what the pushing side wrote to its errors, and the host never holds the rest", async () => {
+	await fixture(async ({ clone, door }) => {
+		// A stand-in `container` runs the push in the clone, then writes 256 MiB to its errors and fails.
+		// The door runs in a child Bun that samples its own memory, so only what the door holds counts.
+		const container = join(clone, "..", "container");
+		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\n"$@"\nhead -c 268435456 /dev/zero | tr '\\0' x >&2\necho " the last words" >&2\nexit 1\n`);
+		await chmod(container, 0o755);
+		const script = `
+			const { receiveFromIsolate } = await import(${JSON.stringify(join(import.meta.dir, "../src/door.ts"))});
+			const base = process.memoryUsage().rss;
+			let peak = base;
+			const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 5);
+			const result = await receiveFromIsolate({ isolate: "isolate-1", clone: ${JSON.stringify(clone)}, repository: ${JSON.stringify(door)}, chat: "chat-1", limit: 1 << 20, container: ${JSON.stringify(container)} });
+			clearInterval(sampler);
+			console.log(JSON.stringify({ refused: result.refused, grew: Math.max(peak, process.memoryUsage().rss) - base }));
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], { env, stdout: "pipe", stderr: "pipe" });
+		const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+		expect(err).toBe("");
+		const { refused, grew } = JSON.parse(out) as { refused: string; grew: number };
+		expect(refused.length).toBeLessThanOrEqual(4096);
+		expect(refused.endsWith("the last words")).toBe(true);
+		expect(grew).toBeLessThan(64 * 1024 * 1024);
+	});
+}, 60_000);
+
+test("an amended commit replaces the chat's ref", async () => {
+	await fixture(async ({ clone, door }) => {
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		expect((await push(clone, door, "chat-1", 1 << 20)).after).toBe(head);
+		await git(clone, ["commit", "--quiet", "--amend", "-m", "first, amended"]);
+		const amended = await git(clone, ["rev-parse", "HEAD"]);
+		expect(await push(clone, door, "chat-1", 1 << 20)).toMatchObject({ before: head, after: amended, ended: true });
+	});
+});

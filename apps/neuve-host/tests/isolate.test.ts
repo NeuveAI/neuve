@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 
 import { images } from "../src/images";
-import { cloneScript, isolates } from "../src/isolate";
+import { type Arrival, cloneScript, isolates } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -22,7 +22,9 @@ case "$1" in
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
 	exec)
-		shift; [ "$1" = "--interactive" ] && shift; shift
+		shift; [ "$1" = "--interactive" ] && shift
+		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
+		shift
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
@@ -362,6 +364,62 @@ test("a stopped call that was the last one waiting on the image build cancels it
 		expect(await alive(build)).toBe(false);
 		process.env.HANG = "";
 		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+	});
+});
+
+test("a folder's pushes run one at a time, so two shell calls that commit side by side both arrive and neither is told it failed", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await rm(join(folder, ".git"), { recursive: true });
+		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
+		Bun.spawnSync(["sh", "-c", `git init -q -b main && ${commit("commit -q --allow-empty -m first")}`], { cwd: folder });
+		const pushes: unknown[] = [];
+		const record = (_level: string, event: string, fields?: object) => { if (event === "isolate.push") pushes.push(fields); };
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		const arrived: Arrival[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: record, door: { limit: 1 << 20, async arrived(arrival) { arrived.push(arrival); await gate; } } });
+		const env = set.env(folder, 1);
+		let output = "";
+		const onOutput = (text: string) => { output += text; };
+
+		const calls = [1, 2].map((n) => env.exec(commit(`commit -q --allow-empty -m call-${n}`), { onOutput }, BACKGROUND_CONTEXT));
+		while (arrived.length === 0) await Bun.sleep(10);
+		await Bun.sleep(500);
+		// The first arrival is held, so the other call's push has not started.
+		expect(pushes).toHaveLength(1);
+		release();
+		for (const call of calls) expect((await call).ok).toBe(true);
+		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
+		expect(pushes).toHaveLength(2);
+		expect(arrived.at(-1)!.after).toBe(head);
+		expect(output).not.toContain("did not reach the host");
+		await set.close();
+	});
+});
+
+test("a commit made in a shell call arrives at the chat's ref, and a push the door refuses is said in the call's output", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await rm(join(folder, ".git"), { recursive: true });
+		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
+		Bun.spawnSync(["sh", "-c", `git init -q -b main && ${commit("commit -q --allow-empty -m first")}`], { cwd: folder });
+		const arrived: Arrival[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived(arrival) { arrived.push(arrival); } } });
+		const env = set.env(folder, 1);
+		let output = "";
+		const onOutput = (text: string) => { output += text; };
+
+		expect((await env.exec(commit("commit -q --allow-empty -m second"), { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
+		expect(arrived).toMatchObject([{ chat: 1, cwd: folder, before: undefined, after: head }]);
+		const mirrored = Bun.spawnSync(["git", "-C", arrived[0]!.mirror, "rev-parse", arrived[0]!.ref]).stdout.toString().trim();
+		expect(mirrored).toBe(head);
+
+		// Zeros compress to almost nothing, so only the door's own count catches this file.
+		expect((await env.exec(`head -c 4000000 /dev/zero > large && git add large && ${commit("commit -qm large")}`, { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(arrived.map((arrival) => arrival.after)).toEqual([head, head]);
+		expect(output).toContain("Your commits did not reach the host:");
+		expect(output).toContain("over the limit");
 		await set.close();
 	});
 });

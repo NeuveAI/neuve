@@ -15,6 +15,7 @@ import { project as repository } from "./github";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
+import { config } from "./host-config";
 import type { Connection } from "./client";
 import { git, workLanes } from "./projects";
 import type { ReviewHandoff, LaneReviewHandoff, PullReviewHandoff, ReviewReceipt } from "./extension-protocol";
@@ -186,6 +187,9 @@ export async function nativeHandoff(
 	const lane = target.kind === "lane" ? snapshot.lane : null;
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
+	// An agent in an isolate keeps its lane there, not in a folder on the host.
+	if (lane && config.isolates)
+		throw new ReviewRefusalError("no_lane", "There is no lane review yet for an agent that works in an isolate");
 	const cwd = lane ? await lanePath(channel, lane.name, lane.path) : project;
 	const status = await loose(cwd);
 	if (status.paths)

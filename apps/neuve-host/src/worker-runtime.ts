@@ -4,7 +4,7 @@ import * as catalog from "./catalog";
 import { nativeReview, startReviewFeed } from "./native-review";
 import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSourceRequest, type NativeAuthorityReceipt} from "./native-source-protocol";
 import * as privateLog from "./private-log";
-import {buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
+import {buildBranch, buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -158,7 +158,8 @@ export async function runWorker(setup: WorkerSetup): Promise<void> {
 	await import("./worker");
 }
 
-export async function openChannel(options: Options, stateDirectory: string): Promise<Channel> {
+/** `isolates` is present when each chat's work runs in its own isolate, and changes how a plan's work lands. */
+export async function openChannel(options: Options, stateDirectory: string, isolates?: NonNullable<Options["build"]>["isolates"] | false): Promise<Channel> {
 	const setup = runtimeHooks().worker;
 	const plans = resolve(stateDirectory, "plans");
 	const lanes = catalog.paths(options.id).lanes;
@@ -181,13 +182,16 @@ export async function openChannel(options: Options, stateDirectory: string): Pro
 			return outcome.value as T;
 		},
 		git,
+		branches: place.name,
+		...(isolates ? { isolates } : {}),
 		...(repo ? { pulls: {
 			repo, gh: runGh,
 			// Do not let status.showUntrackedFiles=no hide work from a merged plan's lane removal.
 			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
 		async worktree(...[target, source, recorded]) {
-			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source, recorded);
+			// A plan's lane whose agent works in an isolate is only a branch: nothing is checked out on the host.
+			if (typeof target === "string") return (isolates ? buildBranch : buildWorktree)(place, target, BACKGROUND_CONTEXT, source, recorded);
 			const name = `chat-${target.chat}`;
 			const known = catalog.read(options.id).chatLanes?.[name];
 			// The chat can change its Diff base after the host records ownership.

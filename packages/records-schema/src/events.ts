@@ -1576,7 +1576,7 @@ export const LinkSource = z
 
 /** A declared link names its source, and only a declared link has one. */
 const linkSourceMatches = (payload: {
-  readonly link: CommitLink;
+  readonly link: CommitLinkV2;
   readonly linkSource?: string | undefined;
 }) => (payload.link === "declared") === (payload.linkSource !== undefined);
 const LINK_SOURCE_MESSAGE =
@@ -1602,6 +1602,32 @@ export const CommitRecorded = event(
       author: GitIdentity,
       committer: GitIdentity,
       link: CommitLink,
+      linkSource: LinkSource.optional(),
+    })
+    .refine(linkSourceMatches, LINK_SOURCE_MESSAGE),
+  Attribution.optional(),
+);
+
+/**
+ * `CommitLink` and `door`: the host took the commit from an isolate's door, and its actor is the
+ * chat that isolate ran. Only the host writes `door`, so the hooks keep writing `commit.recorded@1`.
+ */
+export const CommitLinkV2 = z.enum([...CommitLink.options, "door"]);
+
+/**
+ * `CommitRecorded` with `CommitLinkV2`. A new version rather than version 1 with a wider link, so
+ * an older build holds or skips it instead of failing to read a link it does not know.
+ */
+export const CommitRecordedV2 = event(
+  "commit.recorded@2",
+  z
+    .strictObject({
+      oid: GitOid,
+      parents: z.array(GitOid).max(64),
+      tree: GitOid,
+      author: GitIdentity,
+      committer: GitIdentity,
+      link: CommitLinkV2,
       linkSource: LinkSource.optional(),
     })
     .refine(linkSourceMatches, LINK_SOURCE_MESSAGE),
@@ -1730,6 +1756,7 @@ export const RecordEvent = z.discriminatedUnion("kind", [
   RunCompleted,
   ProofRecorded,
   CommitRecorded,
+  CommitRecordedV2,
   CommitRewritten,
   SessionStarted,
   SessionEnded,
@@ -1756,6 +1783,7 @@ export type RecordEventKind = RecordEvent["kind"];
 export type StoredEvent = z.infer<typeof StoredEvent>;
 export type Lane = z.infer<typeof Lane>;
 export type CommitLink = z.infer<typeof CommitLink>;
+export type CommitLinkV2 = z.infer<typeof CommitLinkV2>;
 export type VentInput = z.infer<typeof VentInput>;
 export type OwnedRange = z.infer<typeof OwnedRange>;
 export type Citation = z.infer<typeof Citation>;

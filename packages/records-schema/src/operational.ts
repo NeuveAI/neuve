@@ -108,7 +108,7 @@ export const WorkerProbePayload = z.strictObject({
 /** Input of a `retention.prune` job: none. The cutoff is taken when the job runs. */
 export const RetentionPrunePayload = z.strictObject({});
 
-/** Input of a `commit.hybrid` job: the prepared commit, as its `commit.recorded@1` event named it. */
+/** Input of a `commit.hybrid` job: the prepared commit, as its `commit.recorded` event named it. */
 export const CommitHybridPayload = z.strictObject({
   oid: GitOid,
   tree: GitOid,

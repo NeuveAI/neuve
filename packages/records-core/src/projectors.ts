@@ -387,6 +387,11 @@ export const project = (event: RecordEvent) =>
       case "review.requested@1":
         // Its effect is the `review.run` job enqueued with it; a run projects from its receipt.
         return;
+      case "commit.recorded@2":
+        // Read from the log, never projected into the commits or activity tables: an older build
+        // counts those tables' entities by `commit.recorded@1` only, so a row here would read to it
+        // as a state copy. Its preparation job is enqueued all the same.
+        return;
       case "commit.recorded@1": {
         yield* sql`INSERT INTO projection_commits ${sql.insert({
           oid: event.payload.oid,

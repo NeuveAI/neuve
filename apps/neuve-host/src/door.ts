@@ -3,6 +3,8 @@ import { access, mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tail } from "./tail";
+
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
 export type PushStream = {
 	output: ReadableStream<Uint8Array>;
@@ -37,14 +39,15 @@ export function agentRef(chat: string): string {
  * the stream the host opened: Git's ext transport hands them to a relay that ends when the host's
  * end closes, so the push ends by itself once the host's receive-pack has answered. The pack is
  * not thin: the door counts every object in quarantine, and bases Git copies in to complete a thin
- * pack would count against the push.
+ * pack would count against the push. It forces the ref, so a commit the agent amended or reset
+ * arrives too, and runs none of the clone's hooks.
  */
 export function pushCommand(chat: string): string[] {
 	const relay = "exec 5<&0; cat <&5 >&4 & exec cat <&3";
 	const transport = `ext::sh -c ${relay.replaceAll("%", "%%").replaceAll(" ", "% ")}`;
 	return [
 		"sh", "-c",
-		`exec 3<&0 4>&1; git -c protocol.ext.allow=always push --no-thin "$1" "HEAD:$2" 0</dev/null 1>&2`,
+		`exec 3<&0 4>&1; git -c protocol.ext.allow=always -c core.hooksPath=/dev/null push --no-thin "$1" "+HEAD:$2" 0</dev/null 1>&2`,
 		"sh", transport, agentRef(chat),
 	];
 }
@@ -74,7 +77,7 @@ export async function receivePush({ repository, chat, limit, stream, signal }: D
 	], {
 		env: { ...gitEnv(), NEUVE_DOOR_LIMIT: String(limit), NEUVE_DOOR_REF: ref },
 		stdin: stream.output, stdout: "pipe", stderr: "ignore",
-		...(signal ? { signal } : {}),
+		...(signal ? { signal, killSignal: "SIGKILL" as const } : {}),
 	});
 	try {
 		for await (const chunk of child.stdout) {
@@ -89,21 +92,27 @@ export async function receivePush({ repository, chat, limit, stream, signal }: D
 	return { ref, before, after: await resolve(repository, ref, signal) };
 }
 
+/** A push from an isolate as received, with what the pushing Git said when it did not succeed. */
+export type IsolatePush = DoorResult & { refused?: string };
+
 /**
  * Runs the push in `isolate`'s clone at `clone` with Apple's container tool and receives it. When
- * receiving fails, the pushing process is stopped and reaped before the error is thrown.
+ * receiving fails, the pushing process is killed and reaped before the error is thrown.
  */
 export async function receiveFromIsolate(
-	{ isolate, clone, ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string },
-): Promise<DoorResult> {
-	const pusher = Bun.spawn(["container", "exec", "-i", "-w", clone, isolate, ...pushCommand(push.chat)], {
-		stdin: "pipe", stdout: "pipe", stderr: "ignore",
-		...(push.signal ? { signal: push.signal } : {}),
+	{ isolate, clone, container = "container", ...push }: Omit<DoorPush, "stream"> & { isolate: string; clone: string; container?: string },
+): Promise<IsolatePush> {
+	const pusher = Bun.spawn([container, "exec", "-i", "-w", clone, isolate, ...pushCommand(push.chat)], {
+		stdin: "pipe", stdout: "pipe", stderr: "pipe",
+		...(push.signal ? { signal: push.signal, killSignal: "SIGKILL" as const } : {}),
 	});
+	const said = tail(pusher.stderr, 4096).catch(() => "");
 	try {
-		return await receivePush({ ...push, stream: { output: pusher.stdout, input: pusher.stdin } });
+		const result = await receivePush({ ...push, stream: { output: pusher.stdout, input: pusher.stdin } });
+		if (await pusher.exited === 0) return result;
+		return { ...result, refused: (await said).trim() || "The push was refused." };
 	} catch (error) {
-		pusher.kill();
+		pusher.kill("SIGKILL");
 		throw error;
 	} finally {
 		await pusher.exited;

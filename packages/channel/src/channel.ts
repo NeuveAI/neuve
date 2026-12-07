@@ -1311,10 +1311,14 @@ export class Channel {
 		}));
 	}
 
-	/** Where a chat works: its current lane's worktree, or the project checkout before it has one. */
+	/**
+	 * Where a chat works: its current lane's worktree, or the project checkout before it has one.
+	 * Refused when agents work in isolates, whose live work is not in any folder on the host.
+	 */
 	async #place(
 		chat: ChatId | undefined,
 	): Promise<{ cwd: string; lane?: { name: string; base?: string } }> {
+		if (this.#options.build?.isolates) throw new Error("The changes of a chat that works in an isolate cannot be read on the host yet.");
 		const { id } = await this.#conversation(chat);
 		const cwd = (await this.#harness.snapshot(AgentDoc, id, context))?.cwd || this.#options.project;
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};

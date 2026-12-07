@@ -178,6 +178,9 @@ export function workspaceConfiguration(input: {
     ...(input.environment.NEUVE_ISOLATES
       ? { isolates: input.environment.NEUVE_ISOLATES }
       : {}),
+    ...(input.environment.NEUVE_ISOLATE_PUSH_LIMIT
+      ? { isolatePushLimit: Number(input.environment.NEUVE_ISOLATE_PUSH_LIMIT) }
+      : {}),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,
     worker: command,

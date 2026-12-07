@@ -297,6 +297,7 @@ for (const [end, name] of [
             git: async () => {
               throw new Error("Unexpected Git command");
             },
+            branches: "workspace",
           },
           extension: {
             extensions: runtime.extensions,
