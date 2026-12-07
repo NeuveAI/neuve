@@ -1589,11 +1589,19 @@ function door() {
 		landed,
 		/** When set, the next pass-on fails once. */
 		failNext: false,
+		/** The chats whose isolates were torn down, in order. */
+		torn: [] as number[],
+		/** When set, every teardown keeps its isolate for this reason. */
+		keep: undefined as string | undefined,
 		isolates: {
 			ref: (chat: ConversationId) => ref(chat),
 			async landed(planRef: string) {
 				if (doors.failNext) { doors.failNext = false; throw new Error("The mirror could not take the branch."); }
 				landed.push(planRef);
+			},
+			async teardown(chat: ConversationId) {
+				doors.torn.push(chat);
+				return doors.keep === undefined ? {} : { kept: doors.keep };
 			},
 		},
 		/** Commits `content` to `file` in the chat's clone of `branch` and sends it through the door. */
@@ -1739,6 +1747,78 @@ test("with isolates, the first implementer is told to land, lands its own work o
 	expect(result.error).toBe(false);
 	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}.`);
 	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+});
+
+test("with isolates, the plan's reviewer is not told to push, since its commits reach the host by themselves", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
+	const { chat, agent } = await startBuild(run);
+	await doors.commit(project, chat, run.worktrees[0]!.branch, "README.md", "First implementer's work\n");
+	// With an origin the host's push succeeds, so no notice wakes the planning chat.
+	const origin = join(run.fixture.root, "scratch origin");
+	git(run.fixture.root, "clone", "--bare", "-q", project, origin);
+	git(project, "remote", "add", "origin", origin);
+	run.fixture.script(tool("agent_land", {}, "land"), tool("agent_start", { role: "reviewer" }, "review"),
+		fauxAssistantMessage("Started the reviewer."), fauxAssistantMessage("Reviewing."));
+	await run.fixture.request({ op: "wait", submission: await wake(run, "Land your work and start the reviewer.", chat) });
+	expect(await agent.until("result", event => event.call === "review")).toMatchObject({ error: false });
+	const { builds: [build] } = await run.watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const brief = (await (await run.fixture.watch({ op: "watch", chat: build!.agents[1]!.chat })).until("message")).text;
+	expect(brief).toContain("Your commits reach the host after each shell command, so there is nothing to push.");
+	expect(brief).not.toContain("git push");
+});
+
+test("with isolates, stopping a plan tears down each agent's isolate, and the planning chat is told why one was kept", async () => {
+	const doors = door();
+	doors.keep = "Its clone of /lane holds work on no branch.";
+	const run = await setup({ isolates: doors.isolates });
+	const { build, scoped } = await startPathScope(run);
+	const planner = run.watch.of("builds").at(-1)!.builds[0]!.agents[0]!.chat;
+	run.fixture.script(fauxAssistantMessage("Heard."), fauxAssistantMessage("Heard."));
+	await run.fixture.request({ op: "build-stop", author: OWNER, build });
+	const notice = `The isolate of agent ${scoped} was kept, not torn down. ${doors.keep}`;
+	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
+	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
+	expect(doors.torn.toSorted()).toEqual([planner, scoped].toSorted());
+});
+
+test("with isolates, merging a plan tears down its agents' isolates and keeps a lane branch holding commits the merge does not", async () => {
+	const doors = door();
+	const { run, origin, pulls } = await setupPulls({ isolates: doors.isolates });
+	const { fixture, watch, worktrees } = run;
+	const { project } = fixture;
+	git(fixture.root, "clone", "--bare", "-q", project, origin);
+	git(project, "remote", "add", "origin", origin);
+	const { build, chat, agent } = await startBuild(run);
+	const branch = build.branch!;
+	const base = git(project, "rev-parse", `refs/heads/${branch}`).trim();
+	const head = await doors.commit(project, chat, branch, "README.md", "Implemented in the isolate\n");
+	fixture.script(tool("agent_land", {}, "land"), tool("agent_start", { role: "reviewer" }, "review"),
+		fauxAssistantMessage("Started the reviewer."), fauxAssistantMessage("Reviewing."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Land your work and start the reviewer.", chat) });
+	expect(await agent.until("result", event => event.call === "review")).toMatchObject({ error: false });
+	const { builds: [started] } = await watch.until("builds", event => event.builds[0]?.agents.length === 2);
+	const reviewer = started!.agents[1]!.chat;
+	await until(() => fixture.channel.isIdle());
+	const pull = await until(() => pulls.get(branch));
+	const card: Extract<ReviewCard, { kind: "review" }> = {
+		kind: "review", review: "reviewer-review", source: "lane", label: "Review the plan", recovered: false, notify: false,
+		range: { branch, base, head, commits: 1 }, phase: "finished", stage: null, stages: [],
+		finished: { units: 1, byReviewLane: { humanRequired: 0, humanSuggested: 0, static: 1, agentic: 0 }, needJudgment: 0, complete: true, gaps: 0, undecoded: 0 },
+		links: { batch: "/batch", desk: "/desk" }, stopped: null, newCommits: null, updatedAt: 1,
+	};
+	await run.harness.commit(async tx => { (await tx.doc(ReviewCardsDoc, reviewer as ConversationId)).cards[card.review] = card; }, context);
+	await until(() => !pull.isDraft);
+	// The reviewer's lane holds a commit the merge does not, as a landing whose push failed would leave.
+	const lane = worktrees.find(each => each.branch !== branch && each.branch.startsWith("one/build-"))!;
+	const stray = git(project, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "Not merged").trim();
+	git(project, "update-ref", `refs/heads/${lane.branch}`, stray);
+
+	await fixture.request({ op: "build-merge", author: OWNER, build: build.id, number: pull.number, head });
+	await until(() => git(project, "branch", "--list", branch) === "");
+	expect(doors.torn.toSorted()).toEqual([chat, reviewer].toSorted());
+	expect(git(project, "rev-parse", `refs/heads/${lane.branch}`).trim()).toBe(stray);
 });
 
 test("agent_land refuses to land on or push a branch this channel did not make", async () => {

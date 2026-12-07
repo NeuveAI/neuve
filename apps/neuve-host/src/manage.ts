@@ -15,6 +15,8 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
+import { config as host } from "./host-config";
+import { teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -191,8 +193,26 @@ export async function archive(
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
 		await disposeLanes(record);
+		await disposeIsolates(record);
 	}
 	return record;
+}
+
+/** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
+async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
+	if (!host.isolates) return undefined;
+	try {
+		const lanes = catalog.paths(record.id).lanes;
+		const kept = await teardownChannel({
+			root: host.isolates, channel: record.id, project: record.project, log,
+			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
+			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
+		});
+		return kept.size ? [...kept].map(([chat, reason]) => `The isolate of chat ${chat} was kept: ${reason}`).join("\n") : undefined;
+	} catch (error) {
+		log("warn", "isolate.retained", { channel: record.id, ...failure(error) });
+		return `The channel's isolates could not be torn down: ${error instanceof Error ? error.message : String(error)}`;
+	}
 }
 
 async function stopChannelLaneWorkspaces(record: catalog.Listing, stop = stopLaneWorkspaces): Promise<void> {
@@ -373,6 +393,8 @@ export async function remove(id: string, author?: string): Promise<void> {
 		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
+		const kept = await disposeIsolates(record);
+		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
 	} catch (error) {
 		if (!hosted) catalog.unlock(id);
