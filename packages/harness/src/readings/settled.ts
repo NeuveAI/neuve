@@ -15,6 +15,7 @@ import type { ManifestHunk } from "../manifest.ts";
 import type { NamedProof } from "../proof-state.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
+  MET_READING,
   storedLineCite,
   WORDED,
   type AssessJudgement,
@@ -1554,7 +1555,7 @@ export const readerFacts = (
 
 const LEVELS = ["done-when", "scope", "gathered"] as const;
 
-/** Worst first: a row is shown as the worst status any of the unit's sections was given. */
+/** Worst first: a row is shown as the worst settled status across the unit's sections. */
 const WORST: ReadonlyArray<RowStatus> = ["not-met", "no-evidence", "met"];
 
 /** At most this many evidence IDs on one row. */
@@ -1567,6 +1568,8 @@ const DOES = {
     "The Lane review found this condition not met, judged for the whole file.",
   "no-evidence":
     "The Lane review found no evidence either way, judged for the whole file.",
+  refused:
+    "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
   missing:
     "No test run or other proof is recorded for this condition, so it can't be shown met.",
@@ -1834,12 +1837,38 @@ const POINTER_NOTE =
 const undecidedNote = (cause: UndecidedCause, pointer: boolean) =>
   pointer && cause === "unsure" ? POINTER_NOTE : UNDECIDED_NOTES[cause];
 
+const readingFileKey = (
+  step: CollectedSection["steps"]["review"],
+  path: string,
+) => JSON.stringify([step, path]);
+
+/** Whether every comment tied to a row is a refuted defect, by Lane review step and file. */
+const rowRefutationsOf = (collected: SettledInput["collected"]) => {
+  const files = new Map<string, Map<string, boolean>>();
+  for (const { review, steps, claims } of collected.values()) {
+    if (!review.judged) continue;
+    for (const comment of review.judgement.comments) {
+      if (comment.row === null) continue;
+      const file = readingFileKey(steps.review, comment.path);
+      const rows = files.get(file) ?? new Map<string, boolean>();
+      const id = comment.kind === "defect" ? claimKey(comment) : undefined;
+      const refuted =
+        id !== undefined &&
+        claims.find((claim) => claim.id === id)?.verify === "refuted";
+      rows.set(comment.row, rows.get(comment.row) !== false && refuted);
+      files.set(file, rows);
+    }
+  }
+  return files;
+};
+
 /**
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
- * each at the worst status the unit's sections were given (a section with no answer for the row,
- * or no Lane review judgement, gives no-evidence). Review and suggestion where an agent decided:
- * the unit has a verdict and no section is undecided; the suggestion only on human-required work.
+ * each at the worst settled status across the unit's sections. A missing answer or a not-met
+ * answer whose tied comments are all refuted defects gives no-evidence. Review and suggestion
+ * where an agent decided: the unit has a verdict and no section is undecided; the suggestion only
+ * on human-required work.
  * A unit with decided and undecided sections has no verdict; its review sums up the
  * decided sections (their worst verdict, what they checked, what a request rests on), and its
  * suggestion is only a request for changes. Each undecided section's reason is a note, titled in
@@ -1854,6 +1883,7 @@ const guidedOf = (input: {
   readonly entries: ReadonlyArray<SectionEntry>;
   readonly titles: ReadonlyMap<string, string>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
+  readonly rowRefutations: ReturnType<typeof rowRefutationsOf>;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly proofs: ReadonlySet<string>;
   /** Each hunk's owned rows across the review (`heldRowsOf`): where a line cite narrows to. */
@@ -1866,10 +1896,30 @@ const guidedOf = (input: {
   readonly pointers?: ReadonlySet<string> | undefined;
 }): SettledGuided => {
   const { unit } = input;
-  const reviews = unit.sectionKeys.map((key) => {
-    const review = input.collected.get(key)?.review;
-    return review?.judged === true ? review.judgement : undefined;
-  });
+  const downgradedRows = new Set<string>();
+  const reviews = unit.sectionKeys.map<LaneReviewJudgement | undefined>(
+    (key) => {
+      const section = input.collected.get(key);
+      if (section?.review.judged !== true) return undefined;
+      const { judgement } = section.review;
+      const refutations = input.rowRefutations.get(
+        readingFileKey(section.steps.review, unit.path),
+      );
+      if (refutations === undefined) return judgement;
+      return {
+        ...judgement,
+        rows: judgement.rows.map((answer) => {
+          if (
+            answer.status !== "not-met" ||
+            refutations.get(answer.row) !== true
+          )
+            return answer;
+          downgradedRows.add(answer.row);
+          return { ...answer, status: "no-evidence" };
+        }),
+      };
+    },
+  );
   const pool = input.generated ? [] : input.rows;
   const level = LEVELS.find((basis) => pool.some((row) => row.basis === basis));
   const rows = pool
@@ -1892,12 +1942,18 @@ const guidedOf = (input: {
         input.held,
         unit.sectionKeys,
       );
+      const downgraded = downgradedRows.has(row.id);
       // Missing: a no-evidence row, answered or not, whose file the Lane review was listed no proof
-      // record for.
+      // record for, unless it reads no evidence because its not-met finding was refused.
       const missing =
         status === "no-evidence" &&
+        !downgraded &&
         reviews.some((review) => review?.fileProofs === 0);
       const unanswered = status === "no-evidence" && given.length === 0;
+      const refused =
+        status === "no-evidence" &&
+        (downgraded ||
+          given.some((answer) => answer?.reading?.startsWith(MET_READING)));
       // The reading, kept apart from the status: every section's reading of the row, whatever its
       // status, in section order, once each; plain, at most 300 characters (`summaryOf`), and its
       // cites those readings' own, at most 8 (`rowEvidence`).
@@ -1932,7 +1988,7 @@ const guidedOf = (input: {
               ? DOES.missing
               : unanswered
                 ? DOES.unanswered
-                : withoutCodes(DOES[status]),
+                : withoutCodes(DOES[refused ? "refused" : status]),
         evidence,
         ...(missing ? { proofState: "missing" as const } : {}),
         ...(text.length === 0
@@ -2298,6 +2354,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   });
   // Each hunk's rows across the review, for a Guided row's line cites.
   const heldRows = heldRowsOf(input.sections);
+  const rowRefutations = rowRefutationsOf(input.collected);
   const callerRows = new Map<string, ReadonlyArray<EvidenceRow>>();
   for (const evidence of input.evidence ?? [])
     for (const entry of evidence.sections)
@@ -2782,6 +2839,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           ]),
         ),
         collected: input.collected,
+        rowRefutations,
         hunks,
         proofs: input.proofs,
         held: heldRows,
