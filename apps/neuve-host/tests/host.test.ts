@@ -862,6 +862,9 @@ describe("gateway boundary", () => {
 		for (const [value, message] of refused) expect(() => configure(value)).toThrow(message);
 		await mkdir(join(at.home, "lanes"));
 		expect(() => configure({ ...valid, lanes: join(at.home, "lanes") })).toThrow("must be separate");
+		// No commit leaves an isolate without a push limit, so isolates without one are refused.
+		expect(() => configure({ ...valid, isolates: at.root })).toThrow("set NEUVE_ISOLATE_PUSH_LIMIT");
+		expect(configure({ ...valid, isolates: at.root, isolatePushLimit: 1 << 20 }).isolatePushLimit).toBe(1 << 20);
 	});
 
 	test("only a loopback client with the token and no Origin reaches the gateway", async () => {
