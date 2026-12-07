@@ -83,6 +83,8 @@ export interface ConnectOptions {
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  /** Opts into Codex's experimental methods and fields, for an agent that works in an isolate. */
+  readonly experimentalApi?: boolean;
   readonly clientInfo: ClientInfo;
   /** A handler that writes the reply itself returns undefined. */
   readonly answer: (
@@ -509,7 +511,10 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
 
   const answered = yield* request("initialize", {
     clientInfo: options.clientInfo,
-    capabilities: { experimentalApi: false, requestAttestation: false },
+    capabilities: {
+      experimentalApi: options.experimentalApi === true,
+      requestAttestation: false,
+    },
   }).pipe(Effect.timeoutOption(options.handshakeTimeout ?? "30 seconds"));
   if (answered._tag === "None") {
     yield* end(() => CodexExited.of({ exitCode: null, signal: null }, tail()));

@@ -38,7 +38,11 @@ export type WorkerContext = {
 	config: HostConfig;
 	/** The channel's own directory on the state volume, holding its pi SQLite store. */
 	stateDirectory: string;
+	/** Where a chat's own-tools runtime runs its commands and file edits, when chats work in isolates. */
+	executor?: Executor;
 };
+/** The execution server that runs a chat's commands and file edits in its clone of a folder. */
+export type Executor = (folder: string, chat: number) => Promise<{ url: string; token: string }>;
 
 export type WorkerAdmission = Parameters<NonNullable<NonNullable<Options["extension"]>["attach"]>>[1];
 type ReadScope = NonNullable<NonNullable<Options["build"]>["query"]>["read"];
@@ -158,8 +162,11 @@ export async function runWorker(setup: WorkerSetup): Promise<void> {
 	await import("./worker");
 }
 
-/** `isolates` is present when each chat's work runs in its own isolate, and changes how a plan's work lands. */
-export async function openChannel(options: Options, stateDirectory: string, isolates?: NonNullable<Options["build"]>["isolates"] | false): Promise<Channel> {
+/**
+ * `isolates` is present when each chat's work runs in its own isolate, and changes how a plan's work
+ * lands; `executor` then runs a chat's own-tools runtime's commands and file edits there.
+ */
+export async function openChannel(options: Options, stateDirectory: string, isolates?: NonNullable<Options["build"]>["isolates"] | false, executor?: Executor): Promise<Channel> {
 	const setup = runtimeHooks().worker;
 	const plans = resolve(stateDirectory, "plans");
 	const lanes = catalog.paths(options.id).lanes;
@@ -168,7 +175,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	};
 	const laneExtensions = place ? [externalLanes(place)] : [];
 	const files = planFiles(plans);
-	const worker: WorkerContext = {sessionId: options.id, config, stateDirectory};
+	const worker: WorkerContext = {sessionId: options.id, config, stateDirectory, ...(executor ? { executor } : {})};
 	const query = setup?.query;
 	const work = new SharedWork<unknown>();
 	const repo = place && await githubProject(place.project);

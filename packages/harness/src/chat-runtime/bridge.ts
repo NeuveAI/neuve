@@ -232,6 +232,14 @@ export interface BridgeOptions {
     onQueued: () => void;
   }): Promise<Pick<Grant, "release"> | undefined>;
   channel?: string | undefined;
+  /**
+   * Where an own-tools runtime runs the chat's commands and file edits in its clone of `folder`, when
+   * the chat works in an isolate. Its failure fails the session, so nothing runs on this machine.
+   */
+  executor?(
+    folder: string,
+    chat: ConversationId,
+  ): Promise<{ url: string; token: string }>;
   recovery?: TurnRecoveryDriver;
   heads: NativeHeads;
   skills?: { home: string; carried?: string | undefined };
@@ -1048,8 +1056,20 @@ export class ChatRuntimeBridge {
             NEUVE_POOLS_HELD: poolsHeld("agent", process.env.NEUVE_POOLS_HELD),
           };
         }
+        const { executor } = this.options;
+        let session: SessionPolicy = launch;
+        if (
+          executor &&
+          route.capabilities.ownTools &&
+          gen.chat !== undefined
+        ) {
+          if (folder === undefined)
+            throw new Error("The agent has no working folder.");
+          session = { ...launch, executor: await executor(folder, gen.chat) };
+          signal.throwIfAborted();
+        }
         return Effect.runPromise(
-          this.options.registry.openSession(route.name, launch, start).pipe(
+          this.options.registry.openSession(route.name, session, start).pipe(
             Effect.provideService(Scope.Scope, scope),
             Effect.onExit((exit) =>
               Effect.sync(() => {

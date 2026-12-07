@@ -75,6 +75,16 @@ const PERSONAL_FEATURES = [
   "tool_suggest",
 ];
 
+/** Features whose tools drive this machine's own apps, off when the agent works in an isolate. */
+const MACHINE_FEATURES = [
+  "browser_use",
+  "browser_use_external",
+  "browser_use_full_cdp_access",
+  "computer_use",
+  "in_app_browser",
+  "in_app_local_automation",
+];
+
 /**
  * `-c` splits a key on every dot and takes quotes literally, so a name with a dot or a quote cannot
  * be switched off from the command line (the protocol facts). Such a name is returned, and the
@@ -102,6 +112,11 @@ export const launchArguments = (
   environment?: SessionPolicy["environment"],
   mcpServers?: SessionPolicy["mcpServers"],
   tools: SessionPolicy["tools"] = [],
+  /**
+   * The agent works in an isolate: the person's own servers and the features that drive this
+   * machine's apps are off, since they would run here, outside it. Their connectors stay.
+   */
+  isolated = false,
 ): ReadonlyArray<string> => {
   const variables = Object.entries(environment ?? {});
   const includeOnly = own.includeOnly ?? [];
@@ -180,7 +195,17 @@ export const launchArguments = (
             .join(",")}]`,
         ]),
     ...(configuration === "own"
-      ? [...codexApps].map((id) => `apps.${id}.enabled=false`)
+      ? [
+          ...[...codexApps].map((id) => `apps.${id}.enabled=false`),
+          ...(isolated
+            ? [
+                ...MACHINE_FEATURES.map((feature) => `features.${feature}=false`),
+                ...own.mcpServers.map(
+                  (name) => `mcp_servers.${name}.enabled=false`,
+                ),
+              ]
+            : []),
+        ]
       : [
           ...PERSONAL_FEATURES.map((feature) => `features.${feature}=false`),
           'web_search="disabled"',
@@ -252,12 +277,15 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
  * Read-only turns run clean and ask nothing. Write turns can write in the chat's folder and,
  * in a work lane, the Git paths needed to commit and merge on the channel's branch. The sandbox
  * protects hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD,
- * commondir, gitdir, and config.worktree. Attended write turns ask on request. Unattended turns ask nothing.
+ * commondir, gitdir, and config.worktree. In an isolate the folder is the agent's own clone, whose
+ * work leaves only through the host's checks, so its whole Git folder is writable. Attended write
+ * turns ask on request. Unattended turns ask nothing.
  */
 export const turnSettings = (
   workspace: TurnWorkspace,
   approvals: SessionPolicy["approvalPolicy"],
   git?: GitWorktree,
+  isolated = false,
 ): TurnSettings =>
   workspace.access === "read-only"
     ? {
@@ -270,7 +298,12 @@ export const turnSettings = (
         approvalPolicy: approvals === "ask" ? "on-request" : UNATTENDED,
         sandboxPolicy: {
           type: "workspaceWrite",
-          writableRoots: [workspace.folder, ...worktreeWriteRoots(git)],
+          writableRoots: [
+            workspace.folder,
+            ...(isolated
+              ? [join(workspace.folder, ".git")]
+              : worktreeWriteRoots(git)),
+          ],
           networkAccess: false,
           excludeTmpdirEnvVar: true,
           excludeSlashTmp: true,

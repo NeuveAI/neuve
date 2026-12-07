@@ -18,6 +18,8 @@ export interface Process {
   >;
   /** Whether the process was started with the person's own settings off. */
   readonly clean: boolean;
+  /** The folder the process was started in. */
+  readonly cwd: string;
 }
 type Reply = (
   message: Record<string, unknown>,
@@ -170,6 +172,7 @@ const answers: Record<string, (params: any, process: Process) => unknown> = {
   "turn/start": () => ({ turn: { id: "codex-turn" } }),
   "turn/steer": () => ({ turnId: "codex-turn" }),
   "turn/interrupt": () => ({}),
+  "environment/add": () => ({}),
 };
 
 export const codex = (reply: Reply = () => undefined) => {
@@ -209,6 +212,7 @@ export const codex = (reply: Reply = () => undefined) => {
               ),
             ),
           clean: args.includes("features.hooks=false"),
+          cwd: options.cwd,
         };
         processes.push(process);
         return Effect.gen(function* () {

@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import {
   RuntimeUnavailable,
@@ -52,6 +52,7 @@ import {
   type ServerRequest,
 } from "./client.ts";
 import * as Decode from "./decode.ts";
+import { addIsolate, isolateEnvironment } from "./environment.ts";
 import type { CodexFailure, CodexTermination } from "./errors.ts";
 import type { FileUpdateChange } from "./generated/v2/FileUpdateChange";
 import type { UserInput } from "./generated/v2/UserInput";
@@ -334,6 +335,9 @@ export const openCodexSession = Effect.fnUntraced(function* (
     cwd: options.cwd,
     developerInstructions: policy.systemPrompt,
   };
+  const { executor } = policy;
+  /** An agent in an isolate works only there; its folder may not exist on this machine at all. */
+  const processFolder = executor === undefined ? options.cwd : tmpdir();
   if (neuveSignIn !== undefined && options.codexHome === undefined)
     return yield* new RuntimeUnavailable({ account, reason: "start-failed" });
   const events = yield* Queue.unbounded<RuntimeEvent, Cause.Done>();
@@ -344,6 +348,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
   const log = options.log === undefined ? undefined : protocolLog(options.log);
   log?.know(token, "<token>");
   log?.know(options.cwd, "<cwd>");
+  if (executor !== undefined) log?.know(executor.token, "<token>");
   log?.know(codexHome, "<codex-home>");
   log?.know(options.program, "<program>");
   // Signed in by the program the session runs: a bare `codex` on the PATH may be another one.
@@ -1050,7 +1055,10 @@ export const openCodexSession = Effect.fnUntraced(function* (
   ) =>
     Effect.gen(function* () {
       const gen = ++generation;
-      const secrets = toolServers === undefined ? [] : [token];
+      const secrets = [
+        ...(toolServers === undefined ? [] : [token]),
+        ...(executor === undefined ? [] : [executor.token]),
+      ];
       const connected = yield* connect({
         program: options.program,
         args: launchArguments(
@@ -1061,6 +1069,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
           policy.environment,
           mcpServers,
           policy.tools,
+          executor !== undefined,
         ),
         env: codexEnvironment(
           environment,
@@ -1069,6 +1078,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
         ),
         secrets,
         cwd,
+        experimentalApi: executor !== undefined,
         clientInfo: { name: "neuve", title: "Neuve", version: "0.1.0" },
         answer: answerRequest,
         ...(log === undefined ? {} : { onLine: log.onLine }),
@@ -1093,6 +1103,14 @@ export const openCodexSession = Effect.fnUntraced(function* (
         return yield* unavailable("start-failed");
       }
       const connection = connected.value;
+      if (executor !== undefined) {
+        const added = yield* addIsolate(connection, executor).pipe(Effect.exit);
+        if (Exit.isFailure(added)) {
+          yield* closeScope(scope);
+          yield* Effect.logWarning("codex could not add the isolate's execution server");
+          return yield* unavailable("start-failed");
+        }
+      }
       const userAgent = Decode.Initialize.safeParse(connection.initialize).data
         ?.userAgent;
       const verdict = judge(
@@ -1188,7 +1206,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
         roots === undefined ? "clean" : "own",
         EMPTY,
         undefined,
-        options.cwd,
+        processFolder,
       );
       const settings = yield* Effect.gen(function* () {
         yield* addCarried(probe.connection);
@@ -1412,11 +1430,17 @@ export const openCodexSession = Effect.fnUntraced(function* (
         if (unaddressable(settings) !== undefined)
           return yield* unavailable("start-failed");
       }
+      // In an isolate the person's servers must be switched off, so one that can't be is refused.
+      if (
+        executor !== undefined &&
+        unaddressable({ ...settings, plugins: [], apps: [] }) !== undefined
+      )
+        return yield* unavailable("start-failed");
       const next = yield* startProcess(
         configuration,
         settings,
         toolServers,
-        options.cwd,
+        processFolder,
         neuveSignIn?.tokenCommand,
         policy.mcpServers,
       );
@@ -1503,6 +1527,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
           ...threadOptions,
           ...(model === undefined ? {} : { model: model.id }),
           sandbox: "read-only",
+          ...(executor === undefined ? {} : isolateEnvironment(options.cwd)),
         }),
       );
       threadId = started.thread.id;
@@ -1587,9 +1612,10 @@ export const openCodexSession = Effect.fnUntraced(function* (
       const settings = turnSettings(
         input.workspace,
         policy.approvalPolicy,
-        input.workspace.access === "write"
+        input.workspace.access === "write" && executor === undefined
           ? readGitWorktree(input.workspace.folder)
           : undefined,
+        executor !== undefined,
       );
       const active: Turn = {
         id: input.turnId,
@@ -1684,6 +1710,9 @@ export const openCodexSession = Effect.fnUntraced(function* (
           cwd: input.workspace.folder,
           approvalPolicy: settings.approvalPolicy,
           sandboxPolicy: settings.sandboxPolicy,
+          ...(executor === undefined
+            ? {}
+            : isolateEnvironment(input.workspace.folder)),
           ...(model === undefined
             ? {}
             : { model: model.id, effort: model.effort ?? null }),
