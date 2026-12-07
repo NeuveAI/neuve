@@ -13,7 +13,7 @@ import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { policy } from "../../harness/src/chat-runtime/transcript";
 import { ApprovalRequestsDoc } from "../src/approvals";
 import { Builds, BuildsDoc, type BuildHost } from "../src/build";
-import { buildWorktree } from "../src/external-lanes";
+import { buildBranch, buildWorktree } from "../src/external-lanes";
 import { EventSchema } from "../src/frame";
 import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
@@ -49,7 +49,9 @@ async function setup(options: {
 	onSharedWait?(): void;
 	onStep?(step: string, fields?: Record<string, unknown>): void;
 	pulls?: BuildHost["pulls"];
-	isolates?: BuildHost["isolates"];
+	isolates?: Omit<NonNullable<BuildHost["isolates"]>, "repository">;
+	/** Runs before each host Git call, to change the repository between a check and its use. */
+	beforeGit?: (dir: string, args: readonly string[]) => void;
 	branches?: string;
 	onPlans?: Fixture["options"]["onPlans"];
 	nonTurnModels?: Fixture["options"]["nonTurnModels"];
@@ -76,13 +78,17 @@ async function setup(options: {
 			if (outcome.kind === "failed") throw outcome.error;
 			return outcome.value as T;
 		},
-		git: hostGit,
+		async git(dir, args, config) {
+			options.beforeGit?.(dir, args);
+			return hostGit(dir, args, config);
+		},
 		branches: options.branches ?? "one",
 		async worktree(...[target, source, named]) {
 			await options.beforeWorktree?.();
 			const name = typeof target === "string" ? target : `chat-${target.chat}`;
 			const recorded = typeof target === "string" ? named : target.recorded;
-			const result = await buildWorktree({
+			// With isolates, a plan's lane is only a branch; a chat's lane is still a folder.
+			const result = await (options.isolates && typeof target === "string" ? buildBranch : buildWorktree)({
 				name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root),
 			}, name, context, source, recorded);
 			worktrees.push(result);
@@ -90,7 +96,6 @@ async function setup(options: {
 		},
 		...(options.withoutQuery ? {} : { query: { sessionId: "one", read: request => read(request) } }),
 		pulls: options.pulls,
-		...(options.isolates ? { isolates: options.isolates } : {}),
 	};
 	const fixture = await Fixture.create({
 		planFiles: {
@@ -110,6 +115,7 @@ async function setup(options: {
 		onPlans: options.onPlans,
 	});
 	fixtures.push(fixture);
+	if (options.isolates) host.isolates = { ...options.isolates, repository: fixture.project };
 	const plans = join(fixture.root, "plans");
 	read = planScopeRead(fixture.project, plans, options.query ?? (async ({ question }) => ({ query: question })));
 	const watch = await fixture.watch({ op: "watch", plans: true, builds: true, approvals: true });
@@ -1572,68 +1578,144 @@ test("a path scope stops and tells the planning chat once when it commits again 
 		.map(message => message.text)).toEqual([notice]);
 });
 
-/** Stands in for the door: each chat's commits arrive at its own ref in the project, set by `arrive`. */
+/**
+ * Stands in for an isolate and its door: a chat works in its own clone of a branch, and its commits
+ * arrive in the project only at that chat's ref.
+ */
 function door() {
 	const landed: string[] = [];
 	const ref = (chat: number) => `refs/neuve/agents/test-${chat}`;
 	return {
 		landed,
 		isolates: { ref: (chat: ConversationId) => ref(chat), async landed(planRef: string) { landed.push(planRef); } },
-		arrive: (repository: string, chat: number, head: string) => git(repository, "update-ref", ref(chat), head),
+		/** Commits `content` to `file` in the chat's clone of `branch` and sends it through the door. */
+		async commit(project: string, chat: number, branch: string, file: string, content: string) {
+			const clone = join(dirname(project), `isolate-${chat}`);
+			if (!(await fs.stat(clone).catch(() => undefined))) git(dirname(project), "clone", "-q", "-b", branch, project, clone);
+			const head = await commitFile(clone, file, content);
+			git(clone, "push", "-q", "-f", project, `HEAD:${ref(chat)}`);
+			return head;
+		},
 	};
 }
 
-test("with isolates, agent_land fast-forwards the plan's branch and its folder to the agent's ref and pushes it", async () => {
+/** Moves `branch` in `project` to a new commit on top of it, as another landing would. */
+async function advance(project: string, branch: string, file: string) {
+	const clone = join(dirname(project), `advance-${crypto.randomUUID()}`);
+	git(dirname(project), "clone", "-q", "-b", branch, project, clone);
+	const head = await commitFile(clone, file, "Advanced elsewhere\n");
+	git(clone, "push", "-q", project, `HEAD:refs/heads/${branch}`);
+	return head;
+}
+
+test("with isolates, a plan's lanes are only branches: nothing is checked out on the host", async () => {
+	const run = await setup({ isolates: door().isolates });
+	const { plan, lane, scoped } = await startPathScope(run);
+	for (const each of [plan, lane]) {
+		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
+		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim()).toBe(each.base!);
+	}
+	expect(git(run.fixture.project, "worktree", "list", "--porcelain")).not.toContain(plan.branch);
+	// Reading a lane's live work inside its isolate is not built: the host refuses rather than read a folder.
+	await expect(run.fixture.request({ op: "changes", chat: scoped })).rejects.toThrow("cannot be read on the host yet");
+});
+
+test("with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
 	const { scoped, plan, lane, origin, land } = await startPathScope(run);
 	expect(await land("before-arrival", { notice: true })).toMatchObject({
 		error: true, text: "None of your commits has reached the host yet. Commit your work and ask again.",
 	});
-	const head = await commitFile(lane.path, "README.md", "Committed inside the isolate\n");
-	doors.arrive(lane.path, scoped, head);
+	const head = await doors.commit(project, scoped, lane.branch, "README.md", "Committed inside the isolate\n");
 	expect(await land("land")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
-	expect(git(plan.path, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
-	// The plan's folder moved with its branch, so cleanup, review and archive find it clean.
-	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Committed inside the isolate\n");
-	expect(git(plan.path, "status", "--porcelain").trim()).toBe("");
+	expect(await fs.stat(plan.path).catch(() => undefined)).toBeUndefined();
 	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
 	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
+});
+
+test("with isolates, landing runs nothing the agent's commit names: a filter driver the host has configured never runs", async () => {
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
+	const marker = join(dirname(project), "filter-ran");
+	git(project, "config", "filter.agent.smudge", `touch ${quote(marker)}; cat`);
+	git(project, "config", "filter.agent.clean", "cat");
+	const { scoped, plan, lane, land } = await startPathScope(run);
+	await doors.commit(project, scoped, lane.branch, ".gitattributes", "* filter=agent\n");
+	const head = await doors.commit(project, scoped, lane.branch, "README.md", "Chooses the host's filter\n");
+	expect(await land("filtered")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	expect(await fs.stat(marker).catch(() => undefined)).toBeUndefined();
+});
+
+test("with isolates, agent_land leaves the plan's branch alone when it moves between the check and the swap", async () => {
+	const doors = door();
+	let moved: string | undefined;
+	let project!: string;
+	let planBranch!: string;
+	const run = await setup({
+		isolates: doors.isolates,
+		beforeGit(_dir, args) {
+			if (args[0] === "update-ref" && args[1] === `refs/heads/${planBranch}` && !moved) {
+				moved = "pending";
+				const clone = join(dirname(project), "racing-landing");
+				git(dirname(project), "clone", "-q", "-b", planBranch, project, clone);
+				git(clone, "commit", "-q", "--allow-empty", "-m", "Landed by another agent");
+				moved = git(clone, "rev-parse", "HEAD").trim();
+				git(clone, "push", "-q", project, `HEAD:refs/heads/${planBranch}`);
+			}
+		},
+	});
+	project = run.fixture.project;
+	const { scoped, plan, lane, origin, land } = await startPathScope(run);
+	planBranch = plan.branch;
+	const remoteHead = git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim();
+	await doors.commit(project, scoped, lane.branch, "README.md", "Committed inside the isolate\n");
+	const result = await land("raced", { notice: true });
+	expect(result.error).toBe(true);
+	expect(result.text).toEndWith("Ask again.");
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(moved!);
+	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(remoteHead);
+	expect(doors.landed).toEqual([]);
 });
 
 test("with isolates, agent_land refuses an agent's ref that does not descend from the plan's branch", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
 	const { scoped, plan, lane, origin, land } = await startPathScope(run);
 	const ref = `refs/heads/${plan.branch}`;
 	const remoteHead = git(origin, "rev-parse", ref).trim();
-	doors.arrive(lane.path, scoped, await commitFile(lane.path, "README.md", "Child change\n"));
-	const tip = await commitFile(plan.path, "plan.txt", "Parent advanced\n");
+	await doors.commit(project, scoped, lane.branch, "README.md", "Child change\n");
+	const tip = await advance(project, plan.branch, "plan.txt");
 	expect(await land("divergent", { notice: true })).toMatchObject({ error: true, text: `Merge ${plan.branch} into your lane and ask again.` });
-	expect(git(plan.path, "rev-parse", ref).trim()).toBe(tip);
+	expect(git(project, "rev-parse", ref).trim()).toBe(tip);
 	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
 	expect(doors.landed).toEqual([]);
 });
 
-test("with isolates, the first implementer is told to land, and lands its own work on the plan's branch", async () => {
+test("with isolates, the first implementer is told to land, lands its own work on the plan's branch, and reads scope from the host's repository", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
+	const { project } = run.fixture;
 	const { chat, agent } = await startBuild(run);
 	const brief = (await (await run.fixture.watch({ op: "watch", chat })).until("message")).text;
 	expect(brief).toContain("Use agent_land to land it on");
 	expect(brief).not.toContain("git push");
 	const plan = run.worktrees[0]!;
-	const head = await commitFile(plan.path, "README.md", "First implementer's work\n");
-	git(plan.path, "reset", "-q", "--hard", "HEAD~1");
-	doors.arrive(plan.path, chat, head);
+	expect(await askScope(run, chat, "scope-from-host")).toMatchObject({ error: false });
+	const head = await doors.commit(project, chat, plan.branch, "README.md", "First implementer's work\n");
 	run.fixture.script(tool("agent_land", {}, "first-land"), fauxAssistantMessage("Landed."));
 	await run.fixture.request({ op: "wait", submission: await wake(run, "Land your work.", chat) });
 	// The fixture's project has no origin, so the host's push fails after the landing.
 	const result = await agent.until("result", event => event.call === "first-land");
 	expect(result.error).toBe(false);
 	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}.`);
-	expect(git(plan.path, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 });
 
 test("agent_land refuses to land on or push a branch this channel did not make", async () => {
@@ -1642,15 +1724,16 @@ test("agent_land refuses to land on or push a branch this channel did not make",
 		// The plan's branch is named under "one"; a host whose channel names branches under "main" or
 		// "other" holds a plan on the project's main branch or another channel's.
 		const run = await setup({ isolates: doors.isolates, branches });
+		const { project } = run.fixture;
 		const { scoped, plan, lane, origin, land } = await startPathScope(run);
 		const ref = `refs/heads/${plan.branch}`;
-		const before = git(plan.path, "rev-parse", ref).trim();
+		const before = git(project, "rev-parse", ref).trim();
 		const remoteHead = git(origin, "rev-parse", ref).trim();
-		doors.arrive(lane.path, scoped, await commitFile(lane.path, "README.md", "Committed inside the isolate\n"));
+		await doors.commit(project, scoped, lane.branch, "README.md", "Committed inside the isolate\n");
 		expect(await land("foreign", { notice: true })).toMatchObject({
 			error: true, text: `${plan.branch} is not a branch this channel made, so the host does not land on it.`,
 		});
-		expect(git(plan.path, "rev-parse", ref).trim()).toBe(before);
+		expect(git(project, "rev-parse", ref).trim()).toBe(before);
 		expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
 		expect(doors.landed).toEqual([]);
 	}

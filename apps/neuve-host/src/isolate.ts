@@ -17,6 +17,7 @@ import type { Context } from "@earendil-works/chord";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
+import { lanePlace } from "@ace/channel/external-lanes";
 import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
@@ -60,6 +61,11 @@ export type IsolateOptions = {
 	channel: string;
 	/** The project checkout whose objects each clone borrows through the mirror. */
 	project: string;
+	/**
+	 * Where this channel's lanes live and what their branches are named under. A plan's lane there
+	 * has no folder on the host, so its clone comes from its branch in the project's repository.
+	 */
+	lanes?: { lanes: string; name: string };
 	/** Host folders every isolate sees read-only at the given path, such as installed skills. */
 	shared?: { source: string; target: string }[];
 	/** The `container` command. */
@@ -91,6 +97,8 @@ export type Isolates = {
 	idle(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
 	close(): Promise<void>;
+	/** The project's repository, where a chat's commits arrive and a plan's branch moves. */
+	repository: string;
 	/** Where the chat's commits from its clone of `cwd` arrive, in the mirror and in the project. */
 	ref(chat: number, cwd: string): string;
 	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
@@ -154,7 +162,7 @@ export function cloneScript(mirror: string): string {
 	].join("\n");
 }
 
-export function isolates({ root, channel, project, shared = [], container = "container", ping = PING_INTERVAL, door, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER)}.js`;
 	const mirror = join(root, "mirrors", `${digest(project)}.git`);
@@ -212,6 +220,25 @@ export function isolates({ root, channel, project, shared = [], container = "con
 	/** Brings `folder`'s commit and the project's branches into the mirror. */
 	const fetch = (folder: string, name: string, signal: AbortSignal) =>
 		fetchInto(folder, signal, `+HEAD:refs/neuve/isolates/${name}`, "+refs/heads/*:refs/heads/*");
+
+	/**
+	 * What a clone of `cwd` starts from. A folder on the host gives its own commit; a plan's lane,
+	 * which has none, gives its branch's commit in the project's repository, read by object id.
+	 */
+	const source = async (cwd: string) => {
+		if (existsSync(join(cwd, ".git"))) {
+			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
+			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
+			return { from: cwd, commit, branch, config: cwd };
+		}
+		const name = cwd.slice(`${lanes?.lanes}/`.length);
+		if (!lanes || !cwd.startsWith(`${lanes.lanes}/`) || !name || name.includes("/")) {
+			throw new Error(`${cwd} is neither a folder on the host nor one of this channel's lanes.`);
+		}
+		const { branch } = lanePlace(lanes, name);
+		const commit = await must(["git", "-C", project, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+		return { from: project, commit, branch, config: project };
+	};
 
 	/**
 	 * A chat's micro-VM and the host's end of it, which owns how every call into it ends.
@@ -382,15 +409,14 @@ export function isolates({ root, channel, project, shared = [], container = "con
 			})();
 		}
 
-		/** Clones `cwd` into the isolate from the host folder's commit unless it is already there. */
+		/** Clones `cwd` into the isolate from its source's commit unless it is already there. */
 		async #clone(cwd: string, signal: AbortSignal): Promise<boolean> {
 			if ((await run([container, "exec", this.name, "test", "-e", `${cwd}/.git`], undefined, signal)).code === 0) return false;
-			const commit = await must(["git", "-C", cwd, "rev-parse", "--verify", "HEAD^{commit}"]);
-			const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
+			const { from, commit, branch, config } = await source(cwd);
 			const author = await Promise.all(["user.name", "user.email"].map(async (key) =>
-				(await run(["git", "-C", cwd, "config", "--get", key])).stdout.trim()));
+				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			await prepare(signal);
-			await fetch(cwd, this.name, signal);
+			await fetch(from, this.name, signal);
 			await must([
 				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, commit, branch, ...author,
 			], undefined, signal);
@@ -528,6 +554,7 @@ export function isolates({ root, channel, project, shared = [], container = "con
 				log("warn", "isolate.stop.failed", { chat: each.chat, isolate: each.name, message: String(error) });
 			})));
 		},
+		repository: project,
 		ref: (chat, cwd) => agentRef(agentName(channel, chat, cwd)),
 		async landed(ref) {
 			await prepare(closing.signal);

@@ -33,12 +33,14 @@ export type BuildHost = {
 	/** What every branch this channel's lanes make is named under. Landing pushes no other branch. */
 	branches: string;
 	/**
-	 * Present when each chat's work runs in its own isolate. A chat's commits then reach the host's
-	 * repository only at `ref(chat, path)`, which is what landing fast-forwards the plan's branch to;
-	 * no agent writes in the host's folders, the plan's included. `landed` passes the branch on to the
+	 * Present when each chat's work runs in its own isolate. A plan's lanes are then only branches in
+	 * the host's `repository`, with no folder on the host, and a chat's commits reach that repository
+	 * only at `ref(chat, path)`. Landing moves the plan's branch there by one compare-and-swap of the
+	 * ref, which checks nothing out and runs nothing; `landed` passes the moved branch on to the
 	 * isolates.
 	 */
 	isolates?: {
+		repository: string;
 		ref(chat: ConversationId, path: string): string;
 		landed(planRef: string): Promise<void>;
 	};
@@ -158,7 +160,7 @@ const isPendingStart = (state: Start["state"] | undefined) => state?.kind === "s
 const pathScopes = (parts: readonly string[]) => parts.map(part => JSON.stringify(part)).join(", ");
 
 function landingRefs({ build, starts }: StoredBuild, lane: Worktree | undefined, chat: ConversationId | undefined, isolates: BuildHost["isolates"]) {
-	const path = starts[firstImplementer]?.worktree?.path;
+	const path = isolates?.repository ?? starts[firstImplementer]?.worktree?.path;
 	const { branch } = build;
 	if (!path || !branch || !lane) return;
 	const laneRef = isolates && chat !== undefined ? isolates.ref(chat, lane.path) : `refs/heads/${lane.branch}`;
@@ -614,7 +616,8 @@ export class Builds {
 					this.log("warn", "build.lane.kept", { branch, path, reason: tip.stderr.trim() || "The lane branch is at a different head." });
 					continue;
 				}
-				const removed = await git(["worktree", "remove", "--", path]);
+				// An isolated lane is only a branch on the host; its isolate is left as it is.
+				const removed = this.options.host?.isolates ? { status: 0, stdout: "", stderr: "" } : await git(["worktree", "remove", "--", path]);
 				const result = removed.status === 0 ? await git(["update-ref", "-d", ref, head]) : removed;
 				if (result.status !== 0) {
 					this.log("warn", "build.lane.kept", { branch, path, reason: result.stderr.trim() || "Git did not complete the lane cleanup." });
@@ -1032,7 +1035,8 @@ export class Builds {
 			const plans = (await api.snapshot(PlansDoc, context))?.chats[build.chat];
 			const plan = await approvedPlan(plans);
 			const value = await query.read({
-				repository: path, revision: base, scope, plan,
+				// An isolated lane has no folder on the host; its commits are read from the host's repository by id.
+				repository: host.isolates?.repository ?? path, revision: base, scope, plan,
 				question: member.role === "implementer" && member.part !== undefined
 					? `For path scope ${JSON.stringify(member.part)}: ${question}`
 					: question,
@@ -1105,7 +1109,9 @@ export class Builds {
 			};
 			if (request.role === "reviewer") {
 				const implementer = starts[agentKey("implementer", caller?.role === "implementer" ? caller.part : undefined)]!;
-				const { branch, base } = implementer.worktree!;
+				const { base } = implementer.worktree!;
+				// An isolated implementer's work reaches the host only by landing on the plan's branch.
+				const branch = this.options.host?.isolates ? build.branch ?? implementer.worktree!.branch : implementer.worktree!.branch;
 				const settings = await tx.doc(AgentDoc, implementer.brief!.chat);
 				starts[key] = {
 					...start, role: request.role, ...(part === undefined ? {} : { part }),
@@ -1166,15 +1172,30 @@ export class Builds {
 		if (!target) return refuse(denied);
 		const { path, branch, laneRef, planRef } = target;
 		if (!branch.startsWith(`${host.branches}/`)) return refuse(`${branch} is not a branch this channel made, so the host does not land on it.`);
-		const checkout = await git(path, ["symbolic-ref", "-q", "HEAD"]);
-		if (checkout.status !== 0 || checkout.stdout.trim() !== planRef) {
-			return refuse(`The plan's worktree does not have ${branch} checked out.`);
+		if (!isolates) {
+			const checkout = await git(path, ["symbolic-ref", "-q", "HEAD"]);
+			if (checkout.status !== 0 || checkout.stdout.trim() !== planRef) {
+				return refuse(`The plan's worktree does not have ${branch} checked out.`);
+			}
 		}
 		const laneHead = await git(path, ["rev-parse", "--verify", `${laneRef}^{commit}`]);
 		if (laneHead.status !== 0) return refuse(isolates ? "None of your commits has reached the host yet. Commit your work and ask again." : "Git could not read your lane's head.");
 		const head = laneHead.stdout.trim();
 		const included = await git(path, ["merge-base", "--is-ancestor", head, planRef]);
-		if (included.status !== 0) {
+		if (included.status !== 0 && isolates) {
+			// The plan's branch moves only if it is still where this check read it: one compare-and-swap.
+			const tip = await git(path, ["rev-parse", "--verify", `${planRef}^{commit}`]);
+			if (tip.status !== 0) return refuse("Git could not read the plan's branch.");
+			const old = tip.stdout.trim();
+			const descends = await git(path, ["merge-base", "--is-ancestor", old, head]);
+			if (descends.status === 1) return refuse(`Merge ${branch} into your lane and ask again.`);
+			const moved = descends.status === 0 && await git(path, ["update-ref", planRef, head, old]);
+			if (!moved || moved.status !== 0) {
+				const detail = moved ? moved.stderr.trim() : descends.stderr.trim();
+				return refuse(`${detail || "Git could not move the plan's branch."}\nAsk again.`);
+			}
+			await isolates.landed(planRef);
+		} else if (included.status !== 0) {
 			// Git reads branch merge options before flags. A default squash can leave the ref at its old tip.
 			const merge = await git(path, ["merge", "--ff-only", "--no-autostash", "--no-edit", head], [`branch.${branch}.mergeoptions=`]);
 			if (merge.status !== 0) {
@@ -1184,7 +1205,6 @@ export class Builds {
 				return refuse(`${detail}\nAsk again later.`);
 			}
 		}
-		await isolates?.landed(planRef);
 		const { recorded, held } = await api.commit(async tx => {
 			const { build, starts } = (await tx.doc(BuildsDoc)).records[member.build]!;
 			const agent = build.agents[member.index]!;

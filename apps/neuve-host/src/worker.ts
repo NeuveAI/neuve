@@ -89,6 +89,7 @@ const isolated = config.isolates ? isolates({
 	root: config.isolates,
 	channel: id,
 	project: record.project,
+	...(config.lanes && paths.lanes ? { lanes: { lanes: paths.lanes, name: record.prefix || record.name } } : {}),
 	shared: [
 		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
@@ -167,7 +168,7 @@ const channel = await openChannel({
 		},
 	},
 	log,
-}, paths.base, isolated && { ref: (chat, path) => isolated.ref(chat, path), landed: (ref) => isolated.landed(ref) }).catch(async (error: unknown) => {
+}, paths.base, isolated && { repository: isolated.repository, ref: (chat, path) => isolated.ref(chat, path), landed: (ref) => isolated.landed(ref) }).catch(async (error: unknown) => {
 	try { await closeSession?.(); }
 	catch (cleanup) { throw new AggregateError([error, cleanup], "Worker startup and session cleanup failed"); }
 	throw error;

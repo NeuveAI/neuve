@@ -46,10 +46,35 @@ async function addWorktree(env: ExecutionEnv, project: string, branch: string, p
 
 export type WorktreeSource = { branch: string; base?: string };
 
+/** Where lane `name` of a channel lives and which branch it works on. */
+export function lanePlace({ lanes, name: prefix }: Pick<Place, "lanes" | "name">, name: string) {
+	return { path: `${lanes}/${name}`, branch: `${prefix}/${name}` };
+}
+
+/**
+ * A plan's lane when its agent works in an isolate: only the branch, made in the project's
+ * repository; nothing is checked out on the host. The path is where the agent's clone sits inside
+ * its isolate.
+ */
+export async function buildBranch(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string }) {
+	const env = place.env(place.project);
+	const { path, branch } = lanePlace(place, name);
+	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
+	const existing = (await git(env, ["for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`], context, { cwd: place.project })).trim();
+	if (existing && recorded) return { path, branch, base: recorded.base ?? existing };
+	const { commit } = await select(env, place.project, source && `refs/heads/${source.branch}`, context);
+	if (existing) {
+		// A branch made at the source's commit before the channel could record it is this lane's.
+		if (existing !== commit) throw new Error(`Branch ${branch} already exists without a recorded lane; it was not adopted.`);
+		return { path, branch, base: source?.base ?? existing };
+	}
+	await git(env, ["update-ref", `refs/heads/${branch}`, commit, ""], context, { cwd: place.project });
+	return { path, branch, base: source?.base ?? commit };
+}
+
 export async function buildWorktree(place: Place, name: string, context: Context, source?: WorktreeSource, recorded?: { path: string; base?: string }) {
 	const env = place.env(place.project);
-	const path = `${place.lanes}/${name}`;
-	const branch = `${place.name}/${name}`;
+	const { path, branch } = lanePlace(place, name);
 	if (recorded && recorded.path !== path) throw new ForeignLaneError("The recorded work lane is outside its host-owned location.");
 	const exists = await env.exists(path, context);
 	if (!exists.ok) throw exists.error;

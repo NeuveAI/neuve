@@ -4,7 +4,7 @@ import * as catalog from "./catalog";
 import { nativeReview, startReviewFeed } from "./native-review";
 import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSourceRequest, type NativeAuthorityReceipt} from "./native-source-protocol";
 import * as privateLog from "./private-log";
-import {buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
+import {buildBranch, buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -190,7 +190,8 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 			git: args => git(place.project, args, ["protocol.ext.allow=never", "status.showUntrackedFiles=normal"]),
 		} } : {}),
 		async worktree(...[target, source, recorded]) {
-			if (typeof target === "string") return buildWorktree(place, target, BACKGROUND_CONTEXT, source, recorded);
+			// A plan's lane whose agent works in an isolate is only a branch: nothing is checked out on the host.
+			if (typeof target === "string") return (isolates ? buildBranch : buildWorktree)(place, target, BACKGROUND_CONTEXT, source, recorded);
 			const name = `chat-${target.chat}`;
 			const known = catalog.read(options.id).chatLanes?.[name];
 			// The chat can change its Diff base after the host records ownership.
