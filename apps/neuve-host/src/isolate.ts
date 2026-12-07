@@ -261,9 +261,9 @@ export type TeardownOptions = {
  * as a snapshot commit on its HEAD, when it holds uncommitted work or a HEAD no branch in the project
  * holds; once every folder is saved, each snapshot waits at `refs/neuve/snapshots/<key>` in the
  * project, keyed as `snapshotKey` says. Then its VM, the chat's refs in the project and the mirror,
- * and the host's list of its clones are deleted. When a folder's work can't leave, or an earlier
- * snapshot of the same place waits, the isolate is kept and stopped, nothing of it is deleted, and
- * no snapshot ref of this run stays. A VM whose folders the host never listed is kept, since its
+ * and the host's list of its clones are deleted. When a folder's work can't leave, or a folder holds
+ * work while an earlier snapshot of the same place waits, the isolate is kept and stopped, nothing of
+ * it is deleted, and no snapshot ref of this run stays. A VM whose folders the host never listed is kept, since its
  * work can't be found. The VM is stopped on every path that does not delete it. Running it again
  * after it stopped part way does what was left: the same work gives the same snapshot.
  */
