@@ -34,9 +34,9 @@ export type BuildHost = {
 	branches: string;
 	/**
 	 * Present when each chat's work runs in its own isolate. A chat's commits then reach the host's
-	 * repository only at `ref(chat, path)`, and landing moves the plan's branch there as one
-	 * compare-and-swap of the ref, never in a folder an agent writes. `landed` passes the moved
-	 * branch on to the isolates.
+	 * repository only at `ref(chat, path)`, which is what landing fast-forwards the plan's branch to;
+	 * no agent writes in the host's folders, the plan's included. `landed` passes the branch on to the
+	 * isolates.
 	 */
 	isolates?: {
 		ref(chat: ConversationId, path: string): string;
@@ -1166,30 +1166,15 @@ export class Builds {
 		if (!target) return refuse(denied);
 		const { path, branch, laneRef, planRef } = target;
 		if (!branch.startsWith(`${host.branches}/`)) return refuse(`${branch} is not a branch this channel made, so the host does not land on it.`);
-		if (!isolates) {
-			const checkout = await git(path, ["symbolic-ref", "-q", "HEAD"]);
-			if (checkout.status !== 0 || checkout.stdout.trim() !== planRef) {
-				return refuse(`The plan's worktree does not have ${branch} checked out.`);
-			}
+		const checkout = await git(path, ["symbolic-ref", "-q", "HEAD"]);
+		if (checkout.status !== 0 || checkout.stdout.trim() !== planRef) {
+			return refuse(`The plan's worktree does not have ${branch} checked out.`);
 		}
 		const laneHead = await git(path, ["rev-parse", "--verify", `${laneRef}^{commit}`]);
 		if (laneHead.status !== 0) return refuse(isolates ? "None of your commits has reached the host yet. Commit your work and ask again." : "Git could not read your lane's head.");
 		const head = laneHead.stdout.trim();
 		const included = await git(path, ["merge-base", "--is-ancestor", head, planRef]);
-		if (included.status !== 0 && isolates) {
-			// The plan's branch moves only if it is still where this check read it: one compare-and-swap.
-			const tip = await git(path, ["rev-parse", "--verify", `${planRef}^{commit}`]);
-			if (tip.status !== 0) return refuse("Git could not read the plan's branch.");
-			const old = tip.stdout.trim();
-			const descends = await git(path, ["merge-base", "--is-ancestor", old, head]);
-			if (descends.status === 1) return refuse(`Merge ${branch} into your lane and ask again.`);
-			const moved = descends.status === 0 && await git(path, ["update-ref", planRef, head, old]);
-			if (!moved || moved.status !== 0) {
-				const detail = moved ? moved.stderr.trim() : descends.stderr.trim();
-				return refuse(`${detail || "Git could not move the plan's branch."}\nAsk again.`);
-			}
-			await isolates.landed(planRef);
-		} else if (included.status !== 0) {
+		if (included.status !== 0) {
 			// Git reads branch merge options before flags. A default squash can leave the ref at its old tip.
 			const merge = await git(path, ["merge", "--ff-only", "--no-autostash", "--no-edit", head], [`branch.${branch}.mergeoptions=`]);
 			if (merge.status !== 0) {
@@ -1199,6 +1184,7 @@ export class Builds {
 				return refuse(`${detail}\nAsk again later.`);
 			}
 		}
+		await isolates?.landed(planRef);
 		const { recorded, held } = await api.commit(async tx => {
 			const { build, starts } = (await tx.doc(BuildsDoc)).records[member.build]!;
 			const agent = build.agents[member.index]!;

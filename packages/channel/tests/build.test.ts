@@ -1583,7 +1583,7 @@ function door() {
 	};
 }
 
-test("with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it", async () => {
+test("with isolates, agent_land fast-forwards the plan's branch and its folder to the agent's ref and pushes it", async () => {
 	const doors = door();
 	const run = await setup({ isolates: doors.isolates });
 	const { scoped, plan, lane, origin, land } = await startPathScope(run);
@@ -1595,8 +1595,9 @@ test("with isolates, agent_land moves the plan's branch to the agent's ref by co
 	expect(await land("land")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
 	expect(git(plan.path, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
 	expect(git(origin, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(head);
-	// Only the ref moved: no checkout or merge ran in the plan's worktree.
-	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
+	// The plan's folder moved with its branch, so cleanup, review and archive find it clean.
+	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("Committed inside the isolate\n");
+	expect(git(plan.path, "status", "--porcelain").trim()).toBe("");
 	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
 	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
 });

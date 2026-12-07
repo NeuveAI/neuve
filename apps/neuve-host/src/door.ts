@@ -3,6 +3,8 @@ import { access, mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tail } from "./tail";
+
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
 export type PushStream = {
 	output: ReadableStream<Uint8Array>;
@@ -104,7 +106,7 @@ export async function receiveFromIsolate(
 		stdin: "pipe", stdout: "pipe", stderr: "pipe",
 		...(push.signal ? { signal: push.signal, killSignal: "SIGKILL" as const } : {}),
 	});
-	const said = new Response(pusher.stderr).text().then((text) => text.slice(-4096), () => "");
+	const said = tail(pusher.stderr, 4096).catch(() => "");
 	try {
 		const result = await receivePush({ ...push, stream: { output: pusher.stdout, input: pusher.stdin } });
 		if (await pusher.exited === 0) return result;

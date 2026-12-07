@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentRef, pushCommand, receivePush } from "../src/door";
+import { agentRef, pushCommand, receiveFromIsolate, receivePush } from "../src/door";
 
 // These drive the door with the same push command an isolate runs, from a local clone over pipes,
 // so they hold on Linux CI where no micro-VM exists. Everything the pushing side does is treated
@@ -213,6 +213,18 @@ test("when receiving fails, the isolate's push process is stopped and reaped bef
 		const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
 		expect(err).toBe("");
 		expect(JSON.parse(out)).toEqual({ message: "Git failed with exit status 128.", running: false });
+	});
+});
+
+test("a refused push keeps only the end of what the pushing side wrote to its errors", async () => {
+	await fixture(async ({ clone, door }) => {
+		// A stand-in `container` runs the push in the clone, then writes 8 MiB to its errors and fails.
+		const container = join(clone, "..", "container");
+		await Bun.write(container, `#!/bin/sh\ncd "$4" || exit 1\nshift 5\n"$@"\nhead -c 8388608 /dev/zero | tr '\\0' x >&2\necho " the last words" >&2\nexit 1\n`);
+		await chmod(container, 0o755);
+		const result = await receiveFromIsolate({ isolate: "isolate-1", clone, repository: door, chat: "chat-1", limit: 1 << 20, container });
+		expect(result.refused?.length).toBeLessThanOrEqual(4096);
+		expect(result.refused?.endsWith("the last words")).toBe(true);
 	});
 });
 

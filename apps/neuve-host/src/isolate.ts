@@ -21,6 +21,7 @@ import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
+import { tail } from "./tail";
 
 import { isolateServer } from "./isolate-bundle" with { type: "macro" };
 
@@ -40,8 +41,6 @@ const SERVER_DIR = "/neuve/server";
  * channel's worker hold. It fits the largest image the host reads (32 MB) as base64.
  */
 const MAX_LINE = 64 * 1024 * 1024;
-/** The most the host keeps of a command's output or of the server's errors. */
-const TAIL = 1024 * 1024;
 /**
  * How long a server has to exit after its input closes, or to settle a call the person stopped.
  * pi's exec kills a stopped command's process group at once, so a working server answers in
@@ -111,15 +110,6 @@ async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<
 	return { stdout, stderr, code };
 }
 
-/** The last `max` characters of a stream, which is all the host keeps of output a VM can write. */
-async function tail(stream: ReadableStream, max = TAIL): Promise<string> {
-	let text = "";
-	for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
-		text += chunk;
-		if (text.length > 2 * max) text = text.slice(-max);
-	}
-	return text.slice(-max);
-}
 
 async function must(argv: string[], cwd?: string, signal?: AbortSignal): Promise<string> {
 	const result = await run(argv, cwd, signal);
