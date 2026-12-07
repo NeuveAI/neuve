@@ -244,6 +244,13 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	const other = join(root, "other");
 	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");
 	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
+	// With isolates, the lane's work is in the agent's isolate, so the host refuses to review a folder.
+	Object.assign(config, { isolates: root });
+	try {
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).rejects.toThrow("cannot be reviewed yet");
+	} finally {
+		Reflect.deleteProperty(config, "isolates");
+	}
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
