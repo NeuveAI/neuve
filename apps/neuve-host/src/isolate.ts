@@ -103,12 +103,14 @@ const snapshotRef = (key: string) => `refs/neuve/snapshots/${key}`;
 type Lanes = { lanes: string; name: string };
 /**
  * What an isolate's saved work for `cwd` is kept under. A plan's lane is keyed by its branch, so
- * the lane's next isolate, in whichever chat, takes it up. Any other folder is keyed by the chat's
- * own name for it, so its work never reaches another chat's clone.
+ * the lane's next isolate, in whichever chat, takes it up. Any other folder, a chat's own lane
+ * included, is keyed by the chat's own name for it: its work never reaches another chat's clone,
+ * and the host, which restores a chat lane's folder from the snapshot under its branch, leaves it
+ * to the isolate.
  */
 function snapshotKey(lanes: Lanes | undefined, channel: string, chat: number, cwd: string): string {
 	const name = lanes && cwd.startsWith(`${lanes.lanes}/`) ? cwd.slice(lanes.lanes.length + 1) : "";
-	return name && !name.includes("/") ? lanePlace(lanes!, name).branch : agentName(channel, chat, cwd);
+	return name.startsWith("build-") && !name.includes("/") ? lanePlace(lanes!, name).branch : agentName(channel, chat, cwd);
 }
 
 export type Isolates = {

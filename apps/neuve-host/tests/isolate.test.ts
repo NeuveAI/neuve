@@ -455,7 +455,7 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
-		const lane = lanePlace(lanes, "part");
+		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const base = git(folder, "rev-parse", "HEAD");
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
@@ -533,6 +533,27 @@ test("a folder that is not a plan's lane is saved under the chat's own name, so 
 	});
 });
 
+test("a chat's own lane is saved under the chat's name, not the branch the host restores its lane folder from, and the chat's next isolate restores it", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "chat-1");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const env = set.env(lane.path, 1);
+		expect((await env.exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+
+		expect(await set.teardown(1)).toEqual({});
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe(`refs/neuve/snapshots/${agentName("c", 1, lane.path)}`);
+		await rm(lane.path, { recursive: true });
+		let output = "";
+		expect((await env.exec("cat notes.txt", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("draft\n");
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
+		await set.close();
+	});
+});
+
 test("a VM whose folders the host never listed is kept, not deleted with its work", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);
@@ -548,7 +569,7 @@ test("a lane's commits that never landed leave in a snapshot even when nothing i
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
-		const lane = lanePlace(lanes, "part");
+		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("git commit -q --allow-empty -m unlanded", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
