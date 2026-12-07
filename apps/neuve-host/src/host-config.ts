@@ -103,11 +103,6 @@ export const HostConfigSchema = z.strictObject({
 	 * system mounts. When set, every chat's file and shell calls run only in its isolate.
 	 */
 	isolates: directory("isolates").optional(),
-	/**
-	 * Most bytes one push from an isolate may bring, counted uncompressed. Required with `isolates`:
-	 * there is no limit of our own choosing, and without one no commit could leave an isolate.
-	 */
-	isolatePushLimit: z.int().positive().optional(),
 	/** The skills the `neuve` command carries, listed to agents after every installed skill. */
 	skills: directory("skills").optional(),
 	/** Native close, including any injected finalization, before the host reports failure. */
@@ -115,9 +110,6 @@ export const HostConfigSchema = z.strictObject({
 }).refine(
 	({ home, lanes }) => separateDirectories(home, lanes),
 	"The host's home and lanes directories must be separate",
-).refine(
-	({ isolates, isolatePushLimit }) => !isolates || isolatePushLimit !== undefined,
-	"Isolates need a push limit: set NEUVE_ISOLATE_PUSH_LIMIT to the most bytes one push from an isolate may bring",
 );
 
 export type HostConfig = z.output<typeof HostConfigSchema>;

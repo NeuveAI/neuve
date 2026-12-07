@@ -75,8 +75,6 @@ export type IsolateOptions = {
 	ping?: number;
 	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
 	door?: {
-		/** Most bytes one push may bring, uncompressed. */
-		limit: number;
 		/** Called after each push that left the chat's ref in the mirror, so commits a failed call left behind arrive with the next. */
 		arrived(push: Arrival): Promise<void>;
 	};
@@ -248,8 +246,6 @@ export type TeardownOptions = {
 	channel: string;
 	project: string;
 	chat: number;
-	/** Most bytes the snapshot's push may bring, as for any push through the door. */
-	limit: number;
 	lanes?: Lanes;
 	container?: string;
 	log: Log;
@@ -267,7 +263,7 @@ export type TeardownOptions = {
  * work can't be found. The VM is stopped on every path that does not delete it. Running it again
  * after it stopped part way does what was left: the same work gives the same snapshot.
  */
-export async function teardown({ root, channel, project, chat, limit, lanes, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
 	const started = performance.now();
@@ -298,7 +294,7 @@ export async function teardown({ root, channel, project, chat, limit, lanes, con
 					continue;
 				}
 				const pushed = await receiveFromIsolate({
-					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), limit, revision: snapshot,
+					isolate: name, clone: cwd, container, repository: mirror, chat: agentName(channel, chat, cwd), revision: snapshot,
 					...(signal ? { signal } : {}),
 				});
 				if (pushed.refused) return await kept(`The work in its clone of ${cwd} could not leave through the door:\n${pushed.refused}`);
@@ -717,7 +713,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const started = performance.now();
 			const result = await receiveFromIsolate({
 				isolate: this.name, clone: cwd, container, repository: mirror,
-				chat: agentName(channel, this.chat, cwd), limit: door.limit,
+				chat: agentName(channel, this.chat, cwd),
 				signal: this.#cut.signal,
 			});
 			const { before, after, refused } = result;
@@ -835,13 +831,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		ref: (chat, cwd) => agentRef(agentName(channel, chat, cwd)),
 		async teardown(chat) {
 			if (!door) throw new Error("An isolate is torn down only through the door, which this host has not set.");
-			const { limit } = door;
 			const { outcome } = await tearing.run({ scope: "isolate", key: `teardown:${chat}`, signal: closing.signal, run: async (shared) => {
 				const target = isolate(chat);
 				await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, limit, ...(lanes ? { lanes } : {}), container, log, signal: shared }));
+				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(lanes ? { lanes } : {}), container, log, signal: shared }));
 				target.forget();
 				return { kind: "succeeded", value };
 			} });

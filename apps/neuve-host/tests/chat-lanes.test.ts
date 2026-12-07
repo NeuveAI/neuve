@@ -367,14 +367,14 @@ test("deleting a channel whose isolate is kept says why it was kept", async () =
 	await mkdir(bin, { recursive: true });
 	// A VM of the channel that the host never listed folders for, which teardown keeps.
 	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
-	const saved = { isolates: config.isolates, limit: config.isolatePushLimit, path: process.env.PATH };
-	Object.assign(config, { isolates: join(home, "isolates"), isolatePushLimit: 1 << 20 });
+	const saved = { isolates: config.isolates, path: process.env.PATH };
+	Object.assign(config, { isolates: join(home, "isolates") });
 	process.env.PATH = `${bin}:${saved.path}`;
 	try {
 		await expect(remove(record.id)).rejects.toThrow("An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat 1 was kept: The host has no list of the folders cloned into it, so their work can't be saved.");
 		expect(catalog.owns(record.id)).toBe(true);
 	} finally {
-		Object.assign(config, { isolates: saved.isolates, isolatePushLimit: saved.limit });
+		Object.assign(config, { isolates: saved.isolates });
 		process.env.PATH = saved.path;
 	}
 });

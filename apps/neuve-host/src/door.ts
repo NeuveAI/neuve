@@ -16,8 +16,6 @@ export type DoorPush = {
 	repository: string;
 	/** The chat the stream belongs to, as the host knows it, never as the pushing side names it. */
 	chat: string;
-	/** Most bytes the push may bring, counting every received object uncompressed. */
-	limit: number;
 	stream: PushStream;
 	/**
 	 * Stops waiting on the push. It does not stop the receiving Git, which would leave the pushed
@@ -42,10 +40,8 @@ export function agentRef(chat: string): string {
 /**
  * What an isolate runs, in its clone, to push `revision` (its HEAD by default) through the door. Its stdin and stdout are
  * the stream the host opened: Git's ext transport hands them to a relay that ends when the host's
- * end closes, so the push ends by itself once the host's receive-pack has answered. The pack is
- * not thin: the door counts every object in quarantine, and bases Git copies in to complete a thin
- * pack would count against the push. It forces the ref, so a commit the agent amended or reset
- * arrives too, and runs none of the clone's hooks.
+ * end closes, so the push ends by itself once the host's receive-pack has answered. It forces the
+ * ref, so a commit the agent amended or reset arrives too, and runs none of the clone's hooks.
  */
 export function pushCommand(chat: string, revision = "HEAD"): string[] {
 	if (!/^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision)) throw new Error("The door pushes HEAD or a commit id.");
@@ -53,19 +49,18 @@ export function pushCommand(chat: string, revision = "HEAD"): string[] {
 	const transport = `ext::sh -c ${relay.replaceAll("%", "%%").replaceAll(" ", "% ")}`;
 	return [
 		"sh", "-c",
-		`exec 3<&0 4>&1; git -c protocol.ext.allow=always -c core.hooksPath=/dev/null push --no-thin "$1" "+$3:$2" 0</dev/null 1>&2`,
+		`exec 3<&0 4>&1; git -c protocol.ext.allow=always -c core.hooksPath=/dev/null push "$1" "+$3:$2" 0</dev/null 1>&2`,
 		"sh", transport, agentRef(chat), revision,
 	];
 }
 
 /**
- * Receives one push over `stream` into the host's repository. Only the chat's own ref is shown or
- * may change. Git keeps the pushed objects in quarantine until fsck passes them and the checks in
- * door-hooks accept them (only that exact ref, no deletion, the size limit), so a refused push leaves no objects and no
- * ref behind.
+ * Receives one push over `stream` into the host's repository. Only the chat's own ref may change.
+ * Git keeps the pushed objects in quarantine until fsck passes them and the checks in door-hooks
+ * accept them (only that exact ref, no deletion), so a refused push leaves no objects and no ref
+ * behind.
  */
-export async function receivePush({ repository, chat, limit, stream, signal }: DoorPush): Promise<DoorResult> {
-	if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("The door's limit must be a whole number of bytes.");
+export async function receivePush({ repository, chat, stream, signal }: DoorPush): Promise<DoorResult> {
 	const ref = agentRef(chat);
 	await access(join(hooks, "pre-receive"), constants.X_OK).catch(() => {
 		throw new Error("The door's checks are missing, so it takes no push.");
@@ -77,11 +72,9 @@ export async function receivePush({ repository, chat, limit, stream, signal }: D
 		"-c", "core.fsmonitor=false",
 		"-c", `core.hooksPath=${hooks}`,
 		"-c", "receive.fsckObjects=true",
-		"-c", "receive.hideRefs=refs/",
-		"-c", `receive.hideRefs=!${ref}`,
 		"receive-pack", repository,
 	], {
-		env: { ...gitEnv(), NEUVE_DOOR_LIMIT: String(limit), NEUVE_DOOR_REF: ref },
+		env: { ...gitEnv(), NEUVE_DOOR_REF: ref },
 		stdin: stream.output, stdout: "pipe", stderr: "ignore",
 	});
 	try {

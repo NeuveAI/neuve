@@ -387,7 +387,7 @@ test("a folder's pushes run one at a time, so two shell calls that commit side b
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
 		const arrived: Arrival[] = [];
-		const set = isolates({ root, channel: "c", project: folder, container, log: record, door: { limit: 1 << 20, async arrived(arrival) { arrived.push(arrival); await gate; } } });
+		const set = isolates({ root, channel: "c", project: folder, container, log: record, door: { async arrived(arrival) { arrived.push(arrival); await gate; } } });
 		const env = set.env(folder, 1);
 		let output = "";
 		const onOutput = (text: string) => { output += text; };
@@ -413,7 +413,7 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
 		Bun.spawnSync(["sh", "-c", `git init -q -b main && ${commit("commit -q --allow-empty -m first")}`], { cwd: folder });
 		const arrived: Arrival[] = [];
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived(arrival) { arrived.push(arrival); } } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived(arrival) { arrived.push(arrival); } } });
 		const env = set.env(folder, 1);
 		let output = "";
 		const onOutput = (text: string) => { output += text; };
@@ -424,14 +424,17 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 		const mirrored = Bun.spawnSync(["git", "-C", arrived[0]!.mirror, "rev-parse", arrived[0]!.ref]).stdout.toString().trim();
 		expect(mirrored).toBe(head);
 
-		// Zeros compress to almost nothing, so only the door's own count catches this file.
-		expect((await env.exec(`head -c 4000000 /dev/zero > large && git add large && ${commit("commit -qm large")}`, { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		// Git's fsck refuses a submodule url that a client would read as an option.
+		expect((await env.exec(`${HOSTILE} && git add .gitmodules && ${commit("commit -qm hostile")}`, { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(arrived.map((arrival) => arrival.after)).toEqual([head, head]);
 		expect(output).toContain("Your commits did not reach the host:");
-		expect(output).toContain("over the limit");
+		expect(output).toContain("gitmodulesUrl");
 		await set.close();
 	});
 });
+
+/** Writes a .gitmodules whose url Git's fsck refuses, so the door refuses any push carrying it. */
+const HOSTILE = `printf '[submodule "x"]\\n\\turl = --upload-pack=touch\\n' > .gitmodules`;
 
 /** Makes `folder` a repository with one commit on main, and returns a Git runner and the mirror's path. */
 async function project(root: string, folder: string) {
@@ -458,7 +461,7 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const base = git(folder, "rev-parse", "HEAD");
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("git commit -q --allow-empty -m unlanded && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const head = git(lane.path, "rev-parse", "HEAD");
@@ -489,14 +492,14 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 test("teardown keeps an isolate whose work the door refuses, and deletes nothing of it", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const env = set.env(folder, 1);
-		expect((await env.exec("git commit -q --allow-empty -m second && head -c 4000000 /dev/zero > large", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect((await env.exec(`git commit -q --allow-empty -m second && ${HOSTILE}`, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const agents = git(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/neuve/agents");
 
 		const { kept } = await set.teardown(1);
 		expect(kept).toStartWith(`The work in its clone of ${folder} could not leave through the door:`);
-		expect(kept).toContain("over the limit");
+		expect(kept).toContain("gitmodulesUrl");
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		expect(git(mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/neuve/agents")).toBe(agents);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe("");
@@ -508,7 +511,7 @@ test("teardown keeps an isolate whose work the door refuses, and deletes nothing
 test("teardown keeps an isolate whose submodule or nested repository holds its own work, and says where, even under a name Git quotes", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		expect((await set.env(folder, 1).exec("git init -q -b main vendor-é && git -C vendor-é -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own && echo draft > vendor-é/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
 		expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} holds a submodule or nested repository with its own files at vendor-é.` });
@@ -523,7 +526,7 @@ test("a folder that is not a plan's lane is saved under the chat's own name, so 
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		git(folder, "checkout", "-q", "-b", "gone");
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		expect((await set.env(folder, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
 		expect(await set.teardown(1)).toEqual({});
@@ -539,7 +542,7 @@ test("a chat's own lane is saved under the chat's name, not the branch the host 
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "chat-1");
 		git(folder, "branch", lane.branch);
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
@@ -567,7 +570,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 	for (const [command, why] of cases) {
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
-			const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+			const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 			expect((await set.env(folder, 1).exec(command!, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
 			expect(await set.teardown(1)).toEqual({ kept: `Its clone of ${folder} ${why}.` });
@@ -581,7 +584,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 test("a side branch's commits that only the chat's own ref in the mirror holds, as after a failed last push, keep the isolate", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const env = set.env(folder, 1);
 		expect((await env.exec("git checkout -q -b side && git commit -q --allow-empty -m side", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const ref = `refs/neuve/agents/${agentName("c", 1, folder)}`;
@@ -599,7 +602,7 @@ test("teardown leaves nothing of a clone whose other branches the host's reposit
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		git(folder, "branch", "kept");
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		const command = "echo node_modules/ > .gitignore && mkdir -p node_modules/a && echo x > node_modules/a/index.js && git branch -q copy kept && git checkout -q -b merged && git commit -q --allow-empty -m merged && git checkout -q main && git merge -q --ff-only merged && git for-each-ref --format='%(refname)' refs/heads refs/tags";
 		let output = "";
 		expect((await set.env(folder, 1).exec(command, { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
@@ -617,7 +620,7 @@ test("the notice for a snapshot left behind is said again after the worker resta
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
-		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const first = make();
 		expect((await first.env(lane.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(await first.teardown(1)).toEqual({});
@@ -641,7 +644,7 @@ test("after a worker restarts, a clone restored from a snapshot whose ref a stop
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
-		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const first = make();
 		expect((await first.env(lane.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(await first.teardown(1)).toEqual({});
@@ -666,7 +669,7 @@ test("a teardown kept for one folder leaves no snapshot ref of another, so the n
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const [first, second] = [lanePlace(lanes, "build-a"), lanePlace(lanes, "build-b")];
 		for (const lane of [first, second]) git(folder, "branch", lane.branch);
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(first.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect((await set.env(second.path, 1).exec("git init -q -b main vendor && git -C vendor -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own && echo own > vendor/notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
@@ -688,7 +691,7 @@ test("a snapshot ref left by a restore that stopped before deleting it is replac
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(await set.teardown(1)).toEqual({});
@@ -707,13 +710,13 @@ test("a snapshot ref left by a restore that stopped before deleting it is replac
 test("a teardown that fails after starting a stopped VM stops it again", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		expect((await set.env(folder, 1).exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.idle(1);
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		process.env.HANG = "delete";
 
-		await expect(teardown({ root, channel: "c", project: folder, chat: 1, limit: 1 << 20, container, log })).rejects.toThrow("the VM is busy");
+		await expect(teardown({ root, channel: "c", project: folder, chat: 1, container, log })).rejects.toThrow("the VM is busy");
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 		await set.close();
 	});
@@ -726,7 +729,7 @@ test("a snapshot left behind by newer commits on its branch is kept, and the fir
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		const env = set.env(lane.path, 1);
 		expect((await env.exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(await set.teardown(1)).toEqual({});
@@ -755,7 +758,7 @@ test("a folder whose path holds a newline is saved, not taken for two folders th
 		const lanes = { lanes: join(folder, "..", "la\nnes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 
 		expect(await set.teardown(1)).toEqual({});
@@ -768,7 +771,7 @@ test("a VM whose folders the host never listed is kept, not deleted with its wor
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);
 		await writeFile(join(root, "..", "vm"), "stopped\n");
-		expect(await teardown({ root, channel: "c", project: folder, chat: 1, limit: 1 << 20, container, log })).toEqual({
+		expect(await teardown({ root, channel: "c", project: folder, chat: 1, container, log })).toEqual({
 			kept: "The host has no list of the folders cloned into it, so their work can't be saved.",
 		});
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
@@ -781,7 +784,7 @@ test("a lane's commits that never landed leave in a snapshot even when nothing i
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
 		git(folder, "branch", lane.branch);
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
 		expect((await set.env(lane.path, 1).exec("git commit -q --allow-empty -m unlanded", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const head = git(lane.path, "rev-parse", "HEAD");
 
@@ -796,11 +799,11 @@ test("a lane's commits that never landed leave in a snapshot even when nothing i
 test("archiving tears down a channel's isolates, leaving no snapshot when every commit is on a branch and nothing is uncommitted", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { limit: 1 << 20, async arrived() {} } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
 		expect((await set.env(folder, 1).exec("git status --porcelain", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.close();
 
-		expect(await teardownChannel({ root, channel: "c", project: folder, limit: 1 << 20, container, log })).toEqual(new Map());
+		expect(await teardownChannel({ root, channel: "c", project: folder, container, log })).toEqual(new Map());
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
 	});

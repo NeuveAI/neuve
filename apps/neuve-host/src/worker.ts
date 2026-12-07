@@ -95,8 +95,6 @@ const isolated = config.isolates ? isolates({
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
 	],
 	door: {
-		// The host's configuration refuses isolates without a push limit.
-		limit: config.isolatePushLimit!,
 		async arrived(arrival) {
 			const started = performance.now();
 			const commits = await bringIn(record.project, id, arrival);
