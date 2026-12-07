@@ -1430,10 +1430,10 @@ export const openCodexSession = Effect.fnUntraced(function* (
         if (unaddressable(settings) !== undefined)
           return yield* unavailable("start-failed");
       }
-      // In an isolate the person's servers must be switched off, so one that can't be is refused.
+      // In an isolate the person's servers and plugins must be switched off, so one that can't be is refused.
       if (
         executor !== undefined &&
-        unaddressable({ ...settings, plugins: [], apps: [] }) !== undefined
+        unaddressable({ ...settings, apps: [] }) !== undefined
       )
         return yield* unavailable("start-failed");
       const next = yield* startProcess(

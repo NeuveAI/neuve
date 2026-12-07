@@ -113,8 +113,8 @@ export const launchArguments = (
   mcpServers?: SessionPolicy["mcpServers"],
   tools: SessionPolicy["tools"] = [],
   /**
-   * The agent works in an isolate: the person's own servers and the features that drive this
-   * machine's apps are off, since they would run here, outside it. Their connectors stay.
+   * The agent works in an isolate: the person's own servers, plugins and the features that drive
+   * this machine's apps are off, since they would run here, outside it. Their connectors stay.
    */
   isolated = false,
 ): ReadonlyArray<string> => {
@@ -203,6 +203,7 @@ export const launchArguments = (
                 ...own.mcpServers.map(
                   (name) => `mcp_servers.${name}.enabled=false`,
                 ),
+                ...own.plugins.map((name) => `plugins.${name}.enabled=false`),
               ]
             : []),
         ]

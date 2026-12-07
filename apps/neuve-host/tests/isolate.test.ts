@@ -935,3 +935,20 @@ test("Codex's execution server is reached only with the relay's token, and a com
 		await set.close();
 	});
 });
+
+test("a reconnect that asks to resume Codex's earlier session is told it is unknown, and starts no VM", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const { url, token } = await set.executor(folder, 1);
+		const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+		const received: string[] = [];
+		socket.onmessage = (event) => received.push(String(event.data));
+		await new Promise((resolve) => { socket.onopen = resolve; });
+		socket.send(JSON.stringify({ id: 1, method: "initialize", params: { clientName: "codex-environment", resumeSessionId: "s1" } }));
+		while (received.length === 0) await Bun.sleep(10);
+		expect(JSON.parse(received[0]!)).toEqual({ id: 1, error: { code: -32600, message: "unknown session id s1" } });
+		expect(await calls()).not.toContain("run");
+		socket.close();
+		await set.close();
+	});
+});

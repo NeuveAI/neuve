@@ -3023,7 +3023,7 @@ describe("an agent in an isolate", () => {
     );
   });
 
-  test("the person's own servers and this machine's features are off; their plugins and connectors stay", () => {
+  test("the person's own servers, plugins and this machine's features are off; their connectors stay", () => {
     const names = {
       mcpServers: ["own-server"],
       plugins: ["own-plugin"],
@@ -3044,7 +3044,7 @@ describe("an agent in an isolate", () => {
     expect(args).toContain("mcp_servers.own-server.enabled=false");
     expect(args).toContain("features.computer_use=false");
     expect(args).toContain("features.browser_use=false");
-    expect(args.join(" ")).not.toContain("plugins.own-plugin.enabled=false");
+    expect(args).toContain("plugins.own-plugin.enabled=false");
     expect(args.join(" ")).not.toContain("apps.own-app.enabled=false");
     const host = launchArguments("own", names, undefined);
     expect(host).not.toContain("mcp_servers.own-server.enabled=false");
@@ -3067,7 +3067,7 @@ describe("an agent in an isolate", () => {
     ).toEqual([]);
   });
 
-  test("a server of the person's that can't be switched off refuses the session", async () => {
+  test("a server or plugin of the person's that can't be switched off refuses the session", async () => {
     const fake = codex((message) =>
       message.method === "config/read"
         ? { config: { mcp_servers: { "dotted.name": { enabled: true } } } }

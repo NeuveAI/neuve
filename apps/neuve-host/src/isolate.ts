@@ -208,7 +208,7 @@ export type Executor = { url: string; token: string };
 
 type Run = { stdout: string; stderr: string; code: number };
 /** A relay connection: messages that came before the execution server started, and that server. */
-type Relayed = { held: string[]; closed: boolean; child?: Bun.Subprocess<"pipe", "pipe", "pipe"> };
+type Relayed = { held: string[]; closed: boolean; started: boolean; child?: Bun.Subprocess<"pipe", "pipe", "pipe"> };
 
 async function run(argv: string[], cwd?: string, signal?: AbortSignal): Promise<Run> {
 	const child = Bun.spawn(argv, {
@@ -878,32 +878,54 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (code !== 0 && !ws.data.closed) log("warn", "isolate.executor.exit", { chat: this.chat, isolate: this.name, cwd, code, ...(stderr ? { stderr } : {}) });
 				})();
 			};
+			const start = async (ws: Bun.ServerWebSocket<Relayed>) => {
+				try {
+					await this.ready(cwd);
+				} catch (error) {
+					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
+					return ws.close(1011, "This chat's isolate is unavailable, so nothing ran.");
+				}
+				if (ws.data.closed) return;
+				const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
+					env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
+				});
+				ws.data.child = child;
+				for (const message of ws.data.held.splice(0)) child.stdin.write(`${message}\n`);
+				void child.stdin.flush();
+				relay(ws, child);
+			};
+			/**
+			 * Each connection gets a server of its own, so no session outlives its connection. A
+			 * reconnect that asks to resume one is told it is unknown, as that server would say, without
+			 * starting a VM the turn's end stopped; Codex then connects afresh when it next has work.
+			 */
+			const resumed = (text: string) => {
+				try {
+					const message = JSON.parse(text) as { id?: unknown; method?: unknown; params?: { resumeSessionId?: unknown } };
+					const session = message.params?.resumeSessionId;
+					return message.method === "initialize" && typeof session === "string"
+						? JSON.stringify({ id: message.id, error: { code: -32600, message: `unknown session id ${session}` } })
+						: undefined;
+				} catch {
+					return undefined;
+				}
+			};
 			const server = Bun.serve<Relayed>({
 				hostname: "127.0.0.1",
 				port: 0,
 				fetch: (request, server) => {
 					if (request.headers.get("authorization") !== `Bearer ${token}`) return new Response(null, { status: 401 });
-					return server.upgrade(request, { data: { held: [], closed: false } }) ? undefined : new Response(null, { status: 400 });
+					return server.upgrade(request, { data: { held: [], closed: false, started: false } }) ? undefined : new Response(null, { status: 400 });
 				},
 				websocket: {
-					open: async (ws) => {
-						try {
-							await this.ready(cwd);
-						} catch (error) {
-							log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-							return ws.close(1011, "This chat's isolate is unavailable, so nothing ran.");
-						}
-						if (ws.data.closed) return;
-						const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
-							env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
-						});
-						ws.data.child = child;
-						for (const message of ws.data.held.splice(0)) child.stdin.write(`${message}\n`);
-						void child.stdin.flush();
-						relay(ws, child);
-					},
 					message: (ws, message) => {
 						const text = String(message);
+						if (!ws.data.started) {
+							const refusal = resumed(text);
+							if (refusal) return void ws.send(refusal);
+							ws.data.started = true;
+							void start(ws);
+						}
 						if (!ws.data.child) return void ws.data.held.push(text);
 						ws.data.child.stdin.write(`${text}\n`);
 						void ws.data.child.stdin.flush();
