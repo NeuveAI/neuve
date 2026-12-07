@@ -562,6 +562,7 @@ test("teardown keeps an isolate whose work only its own repository holds, and sa
 		["git init -q -b main ../other && git -C ../other -c user.name=Other -c user.email=other@isolate.invalid commit -q --allow-empty -m other && git remote add other ../other && git fetch -q other && git branch -q side other/main", "has commits on another branch or a tag that the host's repository does not hold"],
 		["git tag kept \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m kept)\"", "has commits on another branch or a tag that the host's repository does not hold"],
 		["echo tmp/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main tmp/r && git -C tmp/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at tmp/r"],
+		["printf '%s\\n' -odd/ > .gitignore && git add .gitignore && git commit -qm ignore && git init -q -b main ./-odd/r && git -C ./-odd/r -c user.name=Agent -c user.email=agent@isolate.invalid commit -q --allow-empty -m own", "holds a repository in an ignored folder at -odd/r"],
 	];
 	for (const [command, why] of cases) {
 		await fixture(async ({ root, folder, container }) => {
@@ -718,7 +719,7 @@ test("a teardown that fails after starting a stopped VM stops it again", async (
 	});
 });
 
-test("a snapshot left behind by newer commits on its branch is kept, and the chat's next shell call says where", async () => {
+test("a snapshot left behind by newer commits on its branch is kept, and the first shell call each time the isolate starts says where", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
@@ -735,9 +736,15 @@ test("a snapshot left behind by newer commits on its branch is kept, and the cha
 
 		let output = "";
 		expect((await env.exec("ls", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
-		expect(output).toContain(`was not restored here, because ${lane.branch} has moved on since. It waits at ${ref} in the project's repository.`);
+		expect(output).toContain(`The work saved when an isolate of this folder was last torn down was not restored here, because ${lane.branch} has moved on since. It waits at ${ref} in the project's repository.`);
 		expect(output).not.toContain("notes.txt");
 		expect(git(folder, "rev-parse", ref)).toBe(snapshot);
+		output = "";
+		expect((await env.exec("true", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toBe("");
+		await set.idle(1);
+		expect((await env.exec("true", { onOutput: (text) => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output).toContain(`It waits at ${ref} in the project's repository.`);
 		await set.close();
 	});
 });

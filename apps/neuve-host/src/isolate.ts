@@ -222,7 +222,8 @@ export const SNAPSHOT_SCRIPT = [
 	'if git rev-parse --quiet --verify refs/stash > /dev/null; then echo "has a stash" >&2; exit 3; fi',
 	`if [ -n "$(git --git-dir=${MIRROR} for-each-ref --format='^%(objectname)' refs/heads | git rev-list -1 --stdin --branches --tags ^HEAD)" ]; then echo "has commits on another branch or a tag that the host's repository does not hold" >&2; exit 3; fi`,
 	// The snapshot leaves ignored files out, so a repository inside an ignored folder would be lost.
-	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do f="$(find "$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then printf "%s" "${f%/.git}" > "$0"; exit 0; fi; done\' "$scratch/ignored"',
+	// Only folders are searched, from "./", so a name starting with "-" is not read as an option.
+	'git ls-files -z --others --ignored --exclude-standard --directory | xargs -0 -r sh -c \'for p; do case "$p" in */) f="$(find "./$p" -name .git -print -quit 2>/dev/null)"; if [ -n "$f" ]; then f="${f#./}"; printf "%s" "${f%/.git}" > "$0"; exit 0; fi;; esac; done\' "$scratch/ignored"',
 	'if [ -s "$scratch/ignored" ]; then echo "holds a repository in an ignored folder at $(cat "$scratch/ignored")" >&2; exit 3; fi',
 	'export GIT_INDEX_FILE="$scratch/index"',
 	"git read-tree HEAD",
@@ -646,8 +647,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/**
 		 * Clones `cwd` into the isolate from its source's commit unless it is already there. A snapshot
 		 * an earlier isolate left for the place is restored into the clone, then deleted; one left
-		 * behind by newer commits stays, and the chat's next shell call in the folder says where. That
-		 * holds for a clone already there too, so a worker that restarts says it again. A snapshot is
+		 * behind by newer commits stays, and the first shell call in the folder each time the isolate
+		 * starts says where, since a clone already there is checked too. A snapshot is
 		 * left behind when it was saved on a commit the clone's starting commit is not an ancestor of,
 		 * since restoring it would undo the newer commits; archiving a lane leaves it the same way.
 		 */
@@ -661,7 +662,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const behind = found && (await run(["git", "-C", project, "merge-base", "--is-ancestor", commit, found.head])).code !== 0;
 			if (found && behind) {
 				log("warn", "isolate.snapshot.behind", { ref: found.ref, snapshot: found.snapshot, commit });
-				this.#notices.set(cwd, `\nThe work saved when this chat's isolate was last torn down was not restored here, because ${branch || "the commit this folder starts from"} has moved on since. It waits at ${found.ref} in the project's repository.\n`);
+				this.#notices.set(cwd, `\nThe work saved when an isolate of this folder was last torn down was not restored here, because ${branch || "the commit this folder starts from"} has moved on since. It waits at ${found.ref} in the project's repository.\n`);
 			}
 			if (there) return false;
 			const restore = found && !behind ? found : undefined;
@@ -682,7 +683,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#pushing = new Map<string, Promise<void>>();
 		#notices = new Map<string, string>();
 
-		/** What the chat has yet to be told about its clone of `cwd`, said once. */
+		/** What the chat has yet to be told about its clone of `cwd`; taking it clears it until the isolate next starts. */
 		notice(cwd: string): string | undefined {
 			const text = this.#notices.get(cwd);
 			this.#notices.delete(cwd);
