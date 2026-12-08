@@ -15,6 +15,7 @@ import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
+import { chatRefs } from "../src/isolate";
 import { nativeHandoff } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { setLanePreferences } from "../src/settings";
@@ -244,10 +245,23 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	const other = join(root, "other");
 	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");
 	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
-	// With isolates, the lane's work is in the agent's isolate, so the host refuses to review a folder.
+	// With isolates, the lane's work is in the agent's isolate; the host reviews what reached the
+	// project at the chat's refs, and refuses while its working tree holds uncommitted work.
 	Object.assign(config, { isolates: root });
 	try {
-		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).rejects.toThrow("no lane review yet for an agent that works in an isolate");
+		const place = join(root, "lanes", "build-x");
+		const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, place);
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("None of this chat's commits has reached the host yet");
+		const head = git(path, "rev-parse", "HEAD");
+		git(project, "update-ref", refs.head, head);
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("This chat's working tree has not reached the host since its last commit");
+		const tree = git(path, "rev-parse", "HEAD^{tree}");
+		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work"));
+		expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).toMatchObject({ cwd: project, head, lane: name });
+		await writeFile(join(path, "new.txt"), "uncommitted\n");
+		git(path, "add", "new.txt");
+		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", head, "-m", "work"));
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("The review source has 1 uncommitted or untracked path");
 	} finally {
 		Reflect.deleteProperty(config, "isolates");
 	}

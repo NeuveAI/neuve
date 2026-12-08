@@ -66,7 +66,7 @@ import {
 import { instructions } from "./context";
 import { environment, type HostEnvironment } from "./environment";
 import { capabilities } from "./capabilities";
-import { changes, fetchBase, patch } from "./changes";
+import { changes, fetchBase, patch, type Tip } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
 import { HANDOFF, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
@@ -928,17 +928,18 @@ export class Channel {
 				return;
 			}
 			case "changes": {
-				const { cwd, lane } = await this.#place(request.chat);
-				return changes(this.#options.env(cwd), cwd, this.#options.project, lane, context);
+				const { cwd, lane, tip } = await this.#place(request.chat);
+				return changes(this.#options.env(cwd), cwd, this.#options.project, lane, context, tip);
 			}
 			case "fetch": {
-				const { cwd, lane } = await this.#place(request.chat);
-				return fetchBase(this.#options.env(cwd), cwd, lane?.base, context);
+				const { cwd, lane, tip } = await this.#place(request.chat);
+				const at = tip ? this.#options.project : cwd;
+				return fetchBase(this.#options.env(at), at, lane?.base, context);
 			}
 			case "patch": {
-				const { cwd, lane } = await this.#place(request.chat);
+				const { cwd, lane, tip } = await this.#place(request.chat);
 				const { env, project } = this.#options;
-				return patch(env(cwd), cwd, project, lane?.base, request.file, request.state, context);
+				return patch(env(cwd), cwd, project, lane?.base, request.file, request.state, context, tip);
 			}
 			case "wait": {
 				const submission = await this.#harness.submission(
@@ -1313,19 +1314,21 @@ export class Channel {
 
 	/**
 	 * Where a chat works: its current lane's worktree, or the project checkout before it has one.
-	 * Refused when agents work in isolates, whose live work is not in any folder on the host.
+	 * When agents work in isolates, that folder on the host does not hold the chat's work, so `tip`
+	 * names the refs in the project where its HEAD and working tree arrive.
 	 */
 	async #place(
 		chat: ChatId | undefined,
-	): Promise<{ cwd: string; lane?: { name: string; base?: string } }> {
-		if (this.#options.build?.isolates) throw new Error("The changes of a chat that works in an isolate cannot be read on the host yet.");
+	): Promise<{ cwd: string; lane?: { name: string; base?: string }; tip?: Tip }> {
 		const { id } = await this.#conversation(chat);
 		const cwd = (await this.#harness.snapshot(AgentDoc, id, context))?.cwd || this.#options.project;
+		const isolates = this.#options.build?.isolates;
+		const tip = isolates ? { tip: { head: isolates.ref(id, cwd), work: isolates.work(id, cwd) } } : {};
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
 		const found = Object.entries(lanes).find(([, value]) => value.path === cwd);
-		if (!found) return { cwd };
+		if (!found) return { cwd, ...tip };
 		const [name, { base }] = found;
-		return { cwd, lane: base ? { name, base } : { name } };
+		return { cwd, lane: base ? { name, base } : { name }, ...tip };
 	}
 
 	async #conversation(chat: ChatId | undefined): Promise<Conversation> {

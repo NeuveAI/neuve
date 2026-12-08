@@ -190,6 +190,8 @@ export type Isolates = {
 	repository: string;
 	/** Where the chat's commits from its clone of `cwd` arrive, in the mirror and in the project. */
 	ref(chat: number, cwd: string): string;
+	/** Where that clone's working tree arrives, as one commit on its HEAD, after each of its pushes. */
+	work(chat: number, cwd: string): string;
 	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
@@ -342,6 +344,40 @@ export const SNAPSHOT_SCRIPT = [
 	'printf "%s\\n%s\\n%s\\n%s\\n" "$(git symbolic-ref --short -q HEAD || true)" "$head" "$snapshot" "$(cat "$git_dir/neuve-restored" 2>/dev/null || true)"',
 ].join("\n");
 
+/**
+ * Prints one commit, on the clone's HEAD, of the working tree at "$1": its tracked and untracked
+ * files, without ignored ones. It starts from a copy of the clone's index, so only changed files
+ * are hashed and the clone's own index is never touched. Its author and dates are fixed, so the
+ * same work makes the same commit. It prints nothing when the folder is not a clone with a HEAD.
+ */
+export const WORK_SCRIPT = [
+	"set -e",
+	'cd "$1" 2>/dev/null && [ -e .git ] || exit 0',
+	'head="$(git rev-parse -q --verify HEAD)" || exit 0',
+	'scratch="$(mktemp -d)"',
+	'trap \'rm -rf "$scratch"\' EXIT',
+	'index="$(git rev-parse --git-path index)"',
+	'if [ -f "$index" ]; then cp "$index" "$scratch/index"; fi',
+	'export GIT_INDEX_FILE="$scratch/index"',
+	'[ -f "$scratch/index" ] || git read-tree "$head"',
+	"git add -A 2>/dev/null",
+	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
+	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
+	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
+].join("\n");
+
+/** Where the door keeps the working tree of a chat's clone of `cwd`, beside its commits. */
+const workName = (channel: string, chat: number, cwd: string) => `${agentName(channel, chat, cwd)}-work`;
+
+/** The refs, in the mirror and the project, where a chat's clone of `cwd` sends its commits and its working tree. */
+export const chatRefs = (channel: string, chat: number, cwd: string) => ({
+	head: agentRef(agentName(channel, chat, cwd)),
+	work: agentRef(workName(channel, chat, cwd)),
+});
+
+/** Every ref the door keeps for a chat's clones, as a `for-each-ref` pattern. */
+export const chatRefsPattern = (channel: string, chat: number) => `refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`;
+
 /** What a teardown did: nothing is left, or the isolate was kept for the reason given. */
 export type Teardown = { kept?: string };
 
@@ -475,7 +511,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	}
 	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
-			`refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`, `refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`], undefined, signal);
+			chatRefsPattern(channel, chat), `refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
 	await rm(clonesOf(root, name), { force: true });
@@ -974,6 +1010,38 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			});
 			if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
 			if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+			await this.#pushWork(cwd);
+		}
+
+		/**
+		 * Sends the clone's working tree through the door as one commit and copies it to the same ref
+		 * in the project, where the host reads a chat's uncommitted work. It is never recorded as the
+		 * chat's commit. When it can't be made or sent, the project's copy goes, so no stale work is read.
+		 */
+		async #pushWork(cwd: string): Promise<void> {
+			const signal = this.#cut.signal;
+			const ref = chatRefs(channel, this.chat, cwd).work;
+			const made = await run([container, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
+			const commit = made.stdout.trim();
+			const pushed = made.code === 0 && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)
+				? await receiveFromIsolate({
+					isolate: this.name, clone: cwd, container, repository: mirror, chat: workName(channel, this.chat, cwd), revision: commit, signal,
+				})
+				: undefined;
+			if (!pushed?.after || pushed.refused) {
+				log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
+				await run(["git", "-C", project, "update-ref", "-d", ref]);
+				return;
+			}
+			const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
+			if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);
+		}
+
+		/** Sends every clone's commits and working tree through the door, while the VM still runs. */
+		async pushAll(): Promise<void> {
+			if (!this.link.attached) return;
+			await Promise.all([...this.#clones].map((cwd) => this.push(cwd, (text) => log("warn", "isolate.push.refused", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
+				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
 		}
 
 		stop(force = false): Promise<void> {
@@ -1070,7 +1138,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return env;
 		},
 		async idle(chat) {
-			await chats.get(chat)?.stop();
+			const target = chats.get(chat);
+			// File edits make no shell call, so the turn's last working tree leaves before the VM stops.
+			if (target && !target.calls) await target.pushAll();
+			await target?.stop();
 		},
 		async executor(cwd, chat) {
 			return isolate(chat).executor(cwd);
@@ -1083,7 +1154,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			})));
 		},
 		repository: project,
-		ref: (chat, cwd) => agentRef(agentName(channel, chat, cwd)),
+		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
+		work: (chat, cwd) => chatRefs(channel, chat, cwd).work,
 		async teardown(chat) {
 			if (!door) throw new Error("An isolate is torn down only through the door, which this host has not set.");
 			const { outcome } = await tearing.run({ scope: "isolate", key: `teardown:${chat}`, signal: closing.signal, run: async (shared) => {
