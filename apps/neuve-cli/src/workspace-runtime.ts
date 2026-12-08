@@ -183,8 +183,8 @@ export function workspaceConfiguration(input: {
       : input.port === 0
         ? { webPort: 0 }
         : {}),
-    // Chats run in isolates when Apple's container works here; otherwise in the Mac's folders.
-    ...(containerRuns(input.environment.PATH)
+    // Chats run in isolates when Apple's container works on the host's PATH; otherwise in the Mac's folders.
+    ...(containerRuns(input.environment.PATH ?? "")
       ? { isolates: isolatesDirectory(home) }
       : {}),
     ...routeCodingDefaults(input.route),
