@@ -75,11 +75,14 @@ test("a yes installs Apple's container with Homebrew and starts it with its kern
   ]);
 });
 
-test("an installed container is only started, and a no is recorded so it isn't asked again", async () => {
-  const yes = await surroundings(["container"], "y");
-  expect(await yes.step.run()).toBe("applied");
-  expect(yes.ran).toEqual(["container system start --enable-kernel-install"]);
-  const no = await surroundings(["container", "brew"], "n");
+test("an installed container is started without asking, and a no to the install is recorded so it isn't asked again", async () => {
+  const installed = await surroundings(["container"], "n");
+  expect(await installed.step.run()).toBe("applied");
+  expect(installed.asked).toEqual([]);
+  expect(installed.ran).toEqual([
+    "container system start --enable-kernel-install",
+  ]);
+  const no = await surroundings(["brew"], "n");
   expect(await no.step.run()).toBe("applied");
   expect(no.ran).toEqual([]);
   expect(no.said()).toContain("chats work in this Mac's folders");
