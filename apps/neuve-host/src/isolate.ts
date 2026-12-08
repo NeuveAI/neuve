@@ -399,16 +399,27 @@ export type TeardownOptions = {
 	container?: string;
 	/** Apple's container can't be asked, so only what the host holds of the isolate is cleaned up. */
 	absent?: boolean;
+	/** The channel left its isolates, so no isolate will take up a plan's lane: its snapshot waits under the chat's own name, as any other folder's does. */
+	left?: boolean;
 	log: Log;
 	signal?: AbortSignal;
 };
 
+/** How the message of a snapshot made from what a clone last sent starts. The VM's own snapshot, which holds all of that and anything later, replaces it. */
+const SENT = "Work last sent from ";
+
+/** The snapshot waiting at `ref` when it was made from what a clone last sent, which only a teardown with the VM replaces. */
+async function sentAt(repository: string, ref: string) {
+	const [commit, made] = (await run(["git", "-C", repository, "log", "-1", "--format=%H%n%an %at %s", ref, "--"])).stdout.split("\n");
+	return made?.startsWith(`Neuve 0 ${SENT}`) ? commit! : "";
+}
+
 /**
  * The snapshot of a chat's clone of `cwd` made from what it last sent to `project`, for when its VM
- * can't be asked: the commit SNAPSHOT_SCRIPT makes of the same work, so the VM's own teardown later
- * saves it as the same commit. Without a working tree sent on the commits, `snapshot` is the head
- * itself. Nothing when the clone sent nothing, and `submodule` when its work holds one, whose own
- * work only the VM has.
+ * can't be asked: one commit of the sent working tree on the sent commits, as SNAPSHOT_SCRIPT
+ * shapes it. Without a working tree sent on the commits, `snapshot` is the head itself. Nothing
+ * when the clone sent nothing, and `submodule` when its work holds one, whose own work only the VM
+ * has.
  */
 async function sentSnapshot(project: string, channel: string, chat: number, cwd: string, signal?: AbortSignal) {
 	const refs = chatRefs(channel, chat, cwd);
@@ -420,7 +431,7 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
 	const snapshot = await must([
 		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
 		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
-		"git", "-C", project, "commit-tree", `${refs.work}^{tree}`, "-p", head, "-m", `Snapshot of ${cwd} before its isolate was torn down`,
+		"git", "-C", project, "commit-tree", `${refs.work}^{tree}`, "-p", head, "-m", `${SENT}${cwd}, saved while its isolate could not be torn down`,
 	], undefined, signal);
 	return { head, snapshot };
 }
@@ -440,10 +451,10 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * With `absent`, the VM can't be asked or removed, so the isolate is kept with its list of clones
  * until a teardown with Apple's container back. What needs no container is still done: each
  * folder's snapshot is made from the commits and working tree it last sent, and the chat's refs are
- * deleted. A folder whose unlanded commits came without their working tree, or whose work holds a
+ * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, container = "container", absent = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, container = "container", absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -467,7 +478,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			if (listed === undefined) return await kept("The host has no list of the folders cloned into it, so their work can't be saved.");
 			const saves: Saved[] = [];
 			for (const cwd of new Set(listed.split("\0").filter(Boolean))) {
-				const ref = snapshotRef(snapshotKey(lanes, channel, chat, cwd));
+				const ref = snapshotRef(left ? agentName(channel, chat, cwd) : snapshotKey(lanes, channel, chat, cwd));
 				// Each submodule leaves first, as its own snapshot, and the folder's snapshot points at it.
 				const links: string[] = [];
 				const inner: (Saved & { held: boolean })[] = [];
@@ -531,6 +542,9 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 					for (const each of [{ restored, repository: project }, ...inner]) {
 						if (each.restored) await run(["git", "-C", each.repository, "update-ref", "-d", ref, each.restored], undefined, signal);
 					}
+					// So is what the clone last sent, saved while its VM could not be asked.
+					const stale = await sentAt(project, ref);
+					if (stale) await run(["git", "-C", project, "update-ref", "-d", ref, stale], undefined, signal);
 					continue;
 				}
 				// A submodule's ref is written before the lane's that points at it.
@@ -541,7 +555,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			for (const save of saves) {
 				const now = (await run(["git", "-C", save.repository, "rev-parse", "--verify", "--quiet", save.ref], undefined, signal)).stdout.trim();
 				// A ref this clone was restored from is its own, left by a restore that stopped before deleting it.
-				const old = now && (now === save.snapshot || now === save.restored) ? now : "";
+				const old = now && (now === save.snapshot || now === save.restored || now === await sentAt(save.repository, save.ref)) ? now : "";
 				if (now !== save.snapshot && (now !== old || (await run(["git", "-C", save.repository, "update-ref", save.ref, save.snapshot, old], undefined, signal)).code !== 0)) {
 					for (const each of written) await run(["git", "-C", each.repository, "update-ref", "-d", each.ref, each.snapshot], undefined, signal);
 					return await kept(`Its clone of ${save.cwd} holds work, and an earlier snapshot of ${save.branch || "it"} at ${save.ref} was never restored.`);
@@ -602,7 +616,7 @@ export async function leftBehind({ root, channel, project, key }: { root: string
 		const snapshot = snapshotRef(agentName(channel, chat, cwd));
 		const here = sent && existsSync(join(cwd, ".git")) && (await run(["git", "-C", cwd, "merge-base", "--is-ancestor", sent, "HEAD"])).code === 0;
 		const ref = sent ? (here ? "" : head) : await held(snapshot) ? snapshot : "";
-		if (ref) notices.set(key(cwd, chat), `\nThe commits this chat made in its isolate of this folder were not moved here when the channel left its isolates, because the folder is the person's own or held other work. They wait at ${ref} in the project's repository.\n`);
+		if (ref) notices.set(key(cwd, chat), `\nThe work this chat did in its isolate of this folder was not moved here when the channel left its isolates, because the folder is the person's own or held other work. It waits at ${ref} in the project's repository.\n`);
 	}
 	return notices;
 }

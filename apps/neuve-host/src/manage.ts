@@ -266,7 +266,7 @@ async function disposeIsolates(record: catalog.Listing): Promise<string | undefi
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
-			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, channel: record.id, project: record.project, log,
+			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, left: !record.isolated, channel: record.id, project: record.project, log,
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});

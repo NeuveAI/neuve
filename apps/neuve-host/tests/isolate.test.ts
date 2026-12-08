@@ -938,7 +938,7 @@ test("archiving tears down a channel's isolates, leaving no snapshot when every 
 	});
 });
 
-test("a teardown without Apple's container saves what the chat sent and keeps its VM, and the teardown with it back saves the same snapshot and leaves nothing", async () => {
+test("a teardown without Apple's container saves what the chat sent and keeps its VM, and the teardown with it back replaces that with the VM's own work and leaves nothing", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		const { git, mirror } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
@@ -950,20 +950,30 @@ test("a teardown without Apple's container saves what the chat sent and keeps it
 		const head = git(lane.path, "rev-parse", "HEAD");
 		await set.close();
 		const asked = (await calls()).length;
-		const options = { root, channel: "c", project: folder, lanes, container, log };
+		// The channel left its isolates, so the lane's work waits under the chat's own name, apart from the snapshot that archiving the lane's folder leaves under its branch.
+		const options = { root, channel: "c", project: folder, lanes, left: true, container, log };
+		const ours = `refs/neuve/snapshots/${lane.branch}`;
+		git(folder, "update-ref", ours, git(folder, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "the folder's own work"));
+		const folders = git(folder, "rev-parse", ours);
 
 		expect(await teardownChannel({ ...options, absent: true })).toEqual(new Map([[1, "Its VM can only be removed with Apple's container, which isn't running."]]));
 		expect((await calls()).length).toBe(asked);
-		const ref = `refs/neuve/snapshots/${lane.branch}`;
-		const snapshot = git(folder, "rev-parse", ref);
-		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
-		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
+		const ref = `refs/neuve/snapshots/${agentName("c", 1, lane.path)}`;
+		const sent = git(folder, "rev-parse", ref);
+		expect(git(folder, "rev-parse", `${sent}^`)).toBe(head);
+		expect(git(folder, "show", `${sent}:notes.txt`)).toBe("draft");
 		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).toBe("");
+		// The VM's clones start from its own refs in the mirror, which stay with it.
+		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/isolates")).not.toBe("");
 		expect(await readdir(join(root, "clones"))).toHaveLength(1);
 		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
 
+		// The VM held an edit it never sent, as when the container stopped during a call.
+		await writeFile(join(lane.path, "notes.txt"), "later\n");
 		expect(await teardownChannel(options)).toEqual(new Map());
-		expect(git(folder, "rev-parse", ref)).toBe(snapshot);
+		expect(git(folder, "rev-parse", `${ref}^`)).toBe(head);
+		expect(git(folder, "show", `${ref}:notes.txt`)).toBe("later");
+		expect(git(folder, "rev-parse", ours)).toBe(folders);
 		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");

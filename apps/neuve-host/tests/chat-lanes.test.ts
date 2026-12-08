@@ -446,7 +446,7 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	const snapshot = `refs/neuve/snapshots/${kept.head.slice("refs/neuve/agents/".length)}`;
 	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
 	expect(git(project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted");
-	expect(git(project, "log", "-1", "--format=%an %at %s", snapshot)).toBe(`Neuve 0 Snapshot of ${held.path} before its isolate was torn down`);
+	expect(git(project, "log", "-1", "--format=%an %at %s", snapshot)).toBe(`Neuve 0 Work last sent from ${held.path}, saved while its isolate could not be torn down`);
 	expect(git(project, "show", `refs/neuve/snapshots/${held.branch}:mine.txt`)).toBe("the person's own");
 	// Only the chat whose working tree waits in its VM keeps its refs, in the project and the mirror.
 	expect(refs(project)).toEqual([waits.head]);
@@ -456,8 +456,8 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	// Each chat is told where the commits that did not move wait, and the one whose work moved is told nothing.
 	const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project, key: (cwd, chat) => `${chat} ${cwd}` });
 	expect([...told.keys()].sort()).toEqual([`2 ${held.path}`, `5 ${theirs}`]);
-	expect(told.get(`2 ${held.path}`)).toContain(`They wait at ${snapshot} in the project's repository.`);
-	expect(told.get(`5 ${theirs}`)).toContain(`They wait at ${waits.head} in the project's repository.`);
+	expect(told.get(`2 ${held.path}`)).toContain(`It waits at ${snapshot} in the project's repository.`);
+	expect(told.get(`5 ${theirs}`)).toContain(`It waits at ${waits.head} in the project's repository.`);
 
 	// An archive does the same again, changing nothing, and says why each isolate is kept.
 	const archived = await archive(record.id, true);
@@ -884,7 +884,7 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		expect(JSON.stringify(replay)).toContain("First command done");
 		expect(JSON.stringify(replay)).toContain("Reopened successfully");
 		// The chat's first shell call in the lane after the worker started said where those commits wait.
-		expect(JSON.stringify(replay)).toContain(`They wait at ${waiting} in the project's repository.`);
+		expect(JSON.stringify(replay)).toContain(`It waits at ${waiting} in the project's repository.`);
 		await client.request({ op: "archive", channel: record.id, archived: true });
 	} finally { client.close(); await host.close(); }
 }, 60_000);
