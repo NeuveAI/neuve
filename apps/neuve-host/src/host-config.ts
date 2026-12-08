@@ -99,8 +99,8 @@ export const HostConfigSchema = z.strictObject({
 	model: ModelRefSchema.optional(),
 	thinkingLevel: z.enum(["low", "medium", "high"]).optional(),
 	/**
-	 * Where isolates keep their mirrors, image recipe and server: a directory on the APFS image the
-	 * system mounts. When set, every chat's file and shell calls run only in its isolate.
+	 * Where isolates keep their mirrors, image recipe, server and clone lists. Set when Apple's
+	 * container works on the host, and then every chat's file and shell calls run only in its isolate.
 	 */
 	isolates: directory("isolates").optional(),
 	/** The skills the `neuve` command carries, listed to agents after every installed skill. */

@@ -366,6 +366,12 @@ export const WORK_SCRIPT = [
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
 ].join("\n");
 
+/**
+ * What a chat is told when its isolate can't start. The cause stays in the log: Apple's container
+ * stopping or going away names a command or a service, which says nothing about what to do.
+ */
+const UNAVAILABLE = "This chat's isolate could not start, so nothing ran. Apple's container has to be running: container system start";
+
 /** Where the door keeps the working tree of a chat's clone of `cwd`, beside its commits. */
 const workName = (channel: string, chat: number, cwd: string) => `${agentName(channel, chat, cwd)}-work`;
 
@@ -919,7 +925,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					await this.ready(cwd);
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, "This chat's isolate is unavailable, so nothing ran.");
+					return ws.close(1011, UNAVAILABLE);
 				}
 				if (ws.data.closed) return;
 				const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
@@ -1095,9 +1101,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}),
 				]).finally(() => cut.removeEventListener("abort", severed));
 			} catch (error) {
-				const message = `This chat's isolate is unavailable, so nothing ran: ${error instanceof Error ? error.message : String(error)}`;
-				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message });
-				return refused(message);
+				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
+				return refused(UNAVAILABLE);
 			}
 			return await work();
 		} finally {

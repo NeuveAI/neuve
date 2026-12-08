@@ -215,7 +215,10 @@ test("doctor names capture that isn't set up, a hook calling a program that is g
     machine,
     JSON.stringify({
       schemaVersion: 1,
-      steps: { "agent-programs": { ...stamp, outcome: "checked" } },
+      steps: {
+        "agent-programs": { ...stamp, outcome: "checked" },
+        "apple-container": stamp,
+      },
     }),
   );
   await writeFile(
