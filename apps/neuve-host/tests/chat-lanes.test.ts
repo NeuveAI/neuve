@@ -327,6 +327,14 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(record.project, "update-ref", planRefs.head, commit(plan, "landed.txt", "committed\n"));
 	git(record.project, "worktree", "remove", plan);
 	await listed(3, plan);
+	// A lane already ahead of what its chat sent, and a clone that never sent anything.
+	const ahead = owned(record, "chat-4");
+	const aheadRefs = chatRefs(record.id, 4, ahead.path);
+	git(record.project, "update-ref", aheadRefs.head, ahead.base);
+	git(record.project, "update-ref", aheadRefs.work, commit(ahead.path, "older.txt", "sent before\n"));
+	git(ahead.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "newer on the Mac");
+	const unsent = join(catalog.paths(record).lanes, "never-sent");
+	await listed(4, ahead.path, unsent);
 
 	const left = await leaveIsolates(record.id);
 
@@ -347,6 +355,9 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", planRefs.head));
 	expect(existsSync(join(plan, "old.txt"))).toBe(false);
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left", chat: 3, path: plan, stale: planRefs.work }));
+	expect(existsSync(join(ahead.path, "older.txt"))).toBe(false);
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left", chat: 4, path: ahead.path, stale: aheadRefs.work }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 4, path: unsent, reason: "nothing sent" }));
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 

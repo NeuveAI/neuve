@@ -459,6 +459,11 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.idle(1);
 		expect(tree()).toContain("edited.txt");
+
+		// A copy into the project that fails part way drops the stale one too.
+		git(folder, "config", "protocol.file.allow", "never");
+		await env.exec("echo later > tracked.txt", {}, BACKGROUND_CONTEXT).catch(() => undefined);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.close();
 	});
 });

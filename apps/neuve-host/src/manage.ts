@@ -218,8 +218,8 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 			return found.status === 0 ? found.stdout.trim() : "";
 		};
 		const sent = await commit(head);
-		if (!sent) continue;
 		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
+		if (!sent) { kept("nothing sent"); continue; }
 		if (cwd === record.project) { kept("the person's own checkout"); continue; }
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
 		if (!existsSync(cwd) && name && !name.includes("/")) await git(record.project, ["worktree", "add", "--", cwd, `${record.prefix || record.name}/${name}`]);
@@ -229,7 +229,9 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
 		// A working tree sent before the last commits would undo them.
-		const current = await commit(`${work}^`) === sent;
+		// A folder already ahead of the commits keeps its own; their working tree would undo them.
+		const at = await git(cwd, ["rev-parse", "HEAD"]);
+		const current = at.stdout.trim() === sent && await commit(`${work}^`) === sent;
 		if (current) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
 		// A working tree not sent since the last commits stays in the VM.
 		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });

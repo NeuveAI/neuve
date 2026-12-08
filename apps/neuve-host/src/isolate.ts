@@ -1054,21 +1054,28 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async #pushWork(cwd: string): Promise<void> {
 			const signal = this.#cut.signal;
 			const ref = chatRefs(channel, this.chat, cwd).work;
-			const made = await run([container, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
-			const commit = made.stdout.trim();
-			const pushed = made.code === 0 && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)
-				? await receiveFromIsolate({
-					isolate: this.name, clone: cwd, container, repository: mirror, chat: workName(channel, this.chat, cwd), revision: commit, signal,
-				})
-				: undefined;
-			if (!pushed?.after || pushed.refused) {
-				log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
+			const drop = async () => {
 				const dropped = await run(["git", "-C", project, "update-ref", "-d", ref]);
 				if (dropped.code !== 0) log("warn", "isolate.work.stale", { chat: this.chat, isolate: this.name, cwd, stderr: dropped.stderr.trim() });
-				return;
+			};
+			try {
+				const made = await run([container, "exec", this.name, "sh", "-c", WORK_SCRIPT, "sh", cwd], undefined, signal);
+				const commit = made.stdout.trim();
+				const pushed = made.code === 0 && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)
+					? await receiveFromIsolate({
+						isolate: this.name, clone: cwd, container, repository: mirror, chat: workName(channel, this.chat, cwd), revision: commit, signal,
+					})
+					: undefined;
+				if (!pushed?.after || pushed.refused) {
+					log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
+					return await drop();
+				}
+				const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
+				if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);
+			} catch (error) {
+				await drop();
+				throw error;
 			}
-			const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
-			if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);
 		}
 
 		/** Sends every clone's commits and working tree through the door, while the VM still runs. */
