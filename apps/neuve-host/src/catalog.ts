@@ -306,6 +306,8 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 }
 
 export function create(project: string, model?: ModelRef, name?: string): Listing {
+	// Settling can wait on a stopped container for longer than the names lock is waited for.
+	settleIsolates();
 	return exclusive(() => save(draft(project, model, name)));
 }
 

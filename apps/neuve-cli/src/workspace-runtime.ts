@@ -133,12 +133,17 @@ function isolatesDirectory(home: string) {
  * Mac's folders. A stopped container is started again first, and one that still won't start is
  * reported; `look` only looks, for a command that starts no workspace.
  */
-function isolatesOn(path: string, home: string, look = false) {
+function isolatesOn(
+  path: string,
+  home: string,
+  look = false,
+  again = "Restart the workspace to try again.",
+) {
   const container = look ? containerState(path) : containerRuns(path);
   // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
   if (container === "stopped" && !look)
     process.stderr.write(
-      "Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. Restart the workspace to try again.\n",
+      `Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. ${again}\n`,
     );
   return container === "ready" ? isolatesDirectory(home) : undefined;
 }
@@ -304,8 +309,8 @@ export async function configureWorkspaceCli(
     );
     const environment = spawnEnvironment(storage, process.env);
     // Only `serve` starts a workspace; any other command waits for a stopped container only if it
-    // makes a channel or starts an isolated channel's worker.
-    const look = args[0] !== "serve";
+    // makes a channel, starts an isolated channel's worker or tears its isolates down.
+    const look = command !== "serve";
     const configuration = workspaceConfiguration({
       storage,
       profile,
@@ -330,7 +335,12 @@ export async function configureWorkspaceCli(
       configureRuntime({
         isolates: () =>
           (settled ??= {
-            isolates: isolatesOn(environment.PATH ?? "", configuration.home),
+            isolates: isolatesOn(
+              environment.PATH ?? "",
+              configuration.home,
+              false,
+              "The next command tries again.",
+            ),
           }).isolates,
       });
     }

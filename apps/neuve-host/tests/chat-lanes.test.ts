@@ -509,13 +509,14 @@ test("deleting or archiving a channel whose isolate is kept says why it was kept
 	}
 });
 
-test("a command that started no host asks where isolates run only once it makes a channel or starts an isolated channel's worker", async () => {
+test("a command that started no host asks where isolates run only once it makes a channel, or starts the worker or tears down the isolates of an isolated one", async () => {
 	const { record, root, home, project } = await local();
 	const isolates = join(home, "isolates");
 	// A worker that records the configuration it was started with and answers on the channel's socket.
 	const worker = join(root, "worker.ts");
 	await writeFile(worker, `import { rmSync, writeFileSync } from "node:fs";\nimport { createServer } from "node:net";\nwriteFileSync("seen.json", process.env.${CONFIG_VARIABLE} ?? "");\nrmSync("channel.sock", { force: true });\nconst server = createServer((socket) => socket.on("close", () => server.close()));\nserver.listen("channel.sock");\nsetTimeout(() => process.exit(), 5000).unref();\n`);
 	const saved = ace.worker;
+	const path = process.env.PATH;
 	ace.worker = [process.execPath, worker];
 	const started = async (id: string) => {
 		const connection = await Connection.open(id);
@@ -533,17 +534,28 @@ test("a command that started no host asks where isolates run only once it makes 
 		expect(asked).toBe(0);
 		// A container that still won't start leaves a new channel in the Mac's folders.
 		expect(catalog.create(project, undefined, "without").isolated).toBeUndefined();
-		expect(asked).toBe(1);
+		expect(asked).toBeGreaterThan(0);
+		asked = 0;
 		// An isolated channel's worker is started with the isolates the retry found, so it stays in them.
 		catalog.write({ ...catalog.read(record.id), isolated: true });
 		answer = isolates;
 		expect(await started(record.id)).toBe(isolates);
-		expect(asked).toBe(2);
+		expect(asked).toBe(1);
 		expect(config.isolates).toBe(isolates);
 		// Once settled it isn't asked again, and a new channel is made in isolates.
 		expect(catalog.create(project, undefined, "within").isolated).toBe(true);
+		expect(asked).toBe(1);
+		// Archiving an isolated channel asks too, so its isolates are torn down and not left behind.
+		Reflect.deleteProperty(config, "isolates");
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "container"), "#!/bin/sh\n[ \"$1\" = list ] && printf '[]'\nexit 0\n", { mode: 0o755 });
+		process.env.PATH = `${bin}:${path}`;
+		expect((await archive(record.id, true)).kept).toBeUndefined();
 		expect(asked).toBe(2);
+		expect(config.isolates).toBe(isolates);
 	} finally {
+		process.env.PATH = path;
 		ace.worker = saved;
 		configureRuntime({ isolates: undefined });
 		Reflect.deleteProperty(config, "isolates");

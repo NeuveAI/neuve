@@ -11,7 +11,7 @@ export type RuntimeHooks = {
 	host?: HostOptions;
 	/**
 	 * Where isolates run, for a command that starts no host and so has not yet started a stopped
-	 * container again. Asked once a channel is made or an isolated channel's worker starts.
+	 * container again. Asked once a channel is made, or an isolated channel's worker starts or its isolates are torn down.
 	 */
 	isolates?(): string | undefined;
 	checkAccounts?(): Promise<void>;

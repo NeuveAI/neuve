@@ -15,7 +15,7 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
-import { config as host } from "./host-config";
+import { config as host, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
@@ -247,6 +247,7 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 /** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
 async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
 	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
+	if (record.isolated) settleIsolates();
 	if (!host.isolates) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
