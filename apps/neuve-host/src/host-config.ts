@@ -122,7 +122,7 @@ export const config = {} as HostConfig;
 import { config as ace } from "./config";
 const originalApp = ace.app;
 const originalWebPort = ace.webPort;
-import { configureRuntime } from "./runtime-hooks";
+import { configureRuntime, runtimeHooks } from "./runtime-hooks";
 import { join } from "node:path";
 
 export function workspaceSettingsEnvironment(home: string, environment: NodeJS.ProcessEnv = {}) {
@@ -149,6 +149,20 @@ export function configure(value: unknown): HostConfig {
 	process.env.ACE_USER = parsed.data.user;
 	process.env.ACE_PORT = String(parsed.data.port);
 	return Object.assign(config, {...parsed.data, environment: publicEnvironment(parsed.data.environment)});
+}
+
+/**
+ * Settles whether isolates run before the acts that depend on it for good: making a channel, and
+ * starting the worker or tearing down the isolates of one made in them, left or not. A host settles it when it
+ * starts; a command without one has only looked, and is asked here, so that no other command waits
+ * for a stopped container.
+ */
+export function settleIsolates(): void {
+	if (config.isolates) return;
+	const isolates = runtimeHooks().isolates?.();
+	if (!isolates) return;
+	config.isolates = isolates;
+	process.env[CONFIG_VARIABLE] = JSON.stringify(config);
 }
 
 function publicEnvironment(environment: Record<string, string>): Record<string, string> {

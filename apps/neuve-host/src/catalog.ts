@@ -17,7 +17,7 @@ import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, 
 import { gitArgs } from "@ace/channel/git";
 
 import { config } from "./config";
-import { config as host, GIT_LOCAL, inside } from "./host-config";
+import { config as host, GIT_LOCAL, inside, settleIsolates } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { identity } from "./tailnet";
 
@@ -278,6 +278,8 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 				: "Restart ace serve: it started before Tailscale was running.",
 		);
 	}
+	// Before a name is chosen, since settling can wait on a stopped container.
+	settleIsolates();
 	const channels = records();
 	const names = taken(channels);
 	const random = () => `${pick(WORDS[0])}-${pick(WORDS[1])}`;
@@ -305,6 +307,8 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 }
 
 export function create(project: string, model?: ModelRef, name?: string): Listing {
+	// Settling can wait on a stopped container for longer than the names lock is waited for.
+	settleIsolates();
 	return exclusive(() => save(draft(project, model, name)));
 }
 

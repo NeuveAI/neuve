@@ -10,6 +10,7 @@ import {
   spawnEnvironment,
   type ValidatedStorage,
 } from "../../../scripts/pi-storage.ts";
+import { canRunContainer } from "../src/apple-container.ts";
 import {
   requireWorkspaceBun,
   workspaceConfiguration,
@@ -314,6 +315,79 @@ console.log(JSON.stringify({ unmanaged, nativeHome, nativeSettings, managed, hom
       keychain: "receipt-keychain",
       user: "scratch",
       port: 12345,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Why: a command with no workspace up must not start a stopped container just to run; only
+// `serve`, which starts a host, does that at once, and the others leave it to the host's ask.
+test("with no workspace up only serve starts Apple's container, and any other command only looks", async () => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "workspace-container-")),
+  );
+  try {
+    const source = await realpath(join(import.meta.dirname, "../../.."));
+    const profile = await localStorageProfile(source, root);
+    const bin = join(root, "bin");
+    const starts = join(root, "starts");
+    await mkdir(bin);
+    await writeFile(starts, "");
+    // Its kernel is where the command's home keeps it, so a Mac that can run it finds it stopped.
+    const kernels = join(
+      root,
+      "Library/Application Support/com.apple.container/kernels",
+    );
+    await mkdir(kernels, { recursive: true });
+    await writeFile(join(kernels, "default.kernel-arm64"), "");
+    // A container that never answers and records each start.
+    await writeFile(
+      join(bin, "container"),
+      `#!/bin/sh\n[ "$2" = start ] && printf x >> "${starts}"\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    const configured = (command: string) => {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          "--preload",
+          fileURLToPath(
+            new URL(
+              "../../neuve-host/tests/fixtures/memory-secrets.ts",
+              import.meta.url,
+            ),
+          ),
+          "--eval",
+          `
+import { readFileSync } from "node:fs";
+import { configureWorkspaceCli } from "./src/workspace-runtime.ts";
+import { runtimeHooks } from "@ace/host/runtime-hooks";
+// The secrets fixture names a home of its own; without one the command has no workspace.
+delete process.env.ACE_HOME;
+await configureWorkspaceCli([${JSON.stringify(command)}]);
+console.log(JSON.stringify({ asks: typeof runtimeHooks().isolates, started: readFileSync(${JSON.stringify(starts)}, "utf8").length > 0 }));
+`,
+        ],
+        {
+          cwd: join(source, "apps/neuve-cli"),
+          env: {
+            PATH: `${bin}:/usr/bin:/bin`,
+            HOME: root,
+            USER: "scratch",
+            NEUVE_WORKSPACE_PROFILE: JSON.stringify(profile),
+          },
+          stderr: "pipe",
+        },
+      );
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!);
+    };
+    expect(configured("ls")).toEqual({ asks: "function", started: false });
+    expect(configured("serve")).toEqual({
+      asks: "undefined",
+      started: canRunContainer(),
     });
   } finally {
     await rm(root, { recursive: true, force: true });

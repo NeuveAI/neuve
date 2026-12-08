@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   canRunContainer,
   containerRuns,
+  containerState,
   containerStep,
 } from "../src/apple-container.ts";
 import { plainScreen } from "../src/terminal.ts";
@@ -142,4 +143,38 @@ test("a stopped container is started again until it answers, and a state no retr
   await container(9);
   expect(containerRuns(bin, options)).toBe("stopped");
   expect(await started()).toBe(3);
+  // Looking alone starts nothing.
+  await container(1);
+  expect(containerState(bin, kernel, true)).toBe("stopped");
+  expect(await started()).toBe(0);
+});
+
+test("a start that runs out of time is ended and tried again, and the container is used once it answers", async () => {
+  const bin = await mkdtemp(join(tmpdir(), "apple-container-"));
+  folders.push(bin);
+  const kernel = join(bin, "kernel");
+  await writeFile(kernel, "");
+  const starts = join(bin, "starts");
+  // Every start hangs; the container answers once `needed` starts have begun.
+  const container = async (needed: number) => {
+    await writeFile(starts, "");
+    await writeFile(
+      join(bin, "container"),
+      `#!/bin/sh\nif [ "$2" = start ]; then printf x >> "${starts}"; exec /bin/sleep 30; fi\n[ "$(/usr/bin/wc -c < "${starts}")" -ge ${needed} ]\n`,
+    );
+    await chmod(join(bin, "container"), 0o755);
+  };
+  const started = async () => (await Bun.file(starts).text()).length;
+  const options = { kernel, supported: true, wait: 1, start: 200 };
+
+  await container(2);
+  let began = performance.now();
+  expect(containerRuns(bin, options)).toBe("ready");
+  expect(await started()).toBe(2);
+  expect(performance.now() - began).toBeLessThan(5_000);
+  await container(9);
+  began = performance.now();
+  expect(containerRuns(bin, options)).toBe("stopped");
+  expect(await started()).toBe(3);
+  expect(performance.now() - began).toBeLessThan(5_000);
 });

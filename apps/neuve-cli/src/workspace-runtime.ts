@@ -1,5 +1,5 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
-import { containerRuns } from "./apple-container.ts";
+import { containerRuns, containerState } from "./apple-container.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { CliFailure } from "@neuve/runtime/failure";
 import {
@@ -128,6 +128,26 @@ function isolatesDirectory(home: string) {
   return directory;
 }
 
+/**
+ * The isolates' folder when Apple's container runs on `path`, and nothing when chats work in the
+ * Mac's folders. A stopped container is started again first, and one that still won't start is
+ * reported; `look` only looks, for a command that starts no workspace.
+ */
+function isolatesOn(
+  path: string,
+  home: string,
+  look = false,
+  again = "Restart the workspace to try again.",
+) {
+  const container = look ? containerState(path) : containerRuns(path);
+  // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
+  if (container === "stopped" && !look)
+    process.stderr.write(
+      `Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. ${again}\n`,
+    );
+  return container === "ready" ? isolatesDirectory(home) : undefined;
+}
+
 export function workspaceConfiguration(input: {
   storage: ValidatedStorage;
   environment: Record<string, string>;
@@ -137,6 +157,8 @@ export function workspaceConfiguration(input: {
   port: number;
   route: AnyRouteConfig;
   app?: string;
+  /** Only looks at Apple's container; the caller starts a stopped one again when a channel's place depends on it. */
+  look?: boolean;
 }): HostConfig {
   const { home, lanes } = workspaceDirectories(input.storage);
   const bundled = Bun.main.startsWith("/$bunfs/");
@@ -163,12 +185,7 @@ export function workspaceConfiguration(input: {
     : undefined;
   const environment = { ...input.environment };
   delete environment.NEUVE_WORKSPACE_SOURCE;
-  const container = containerRuns(input.environment.PATH ?? "");
-  // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
-  if (container === "stopped")
-    process.stderr.write(
-      "Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. Restart the workspace to try again.\n",
-    );
+  const isolates = isolatesOn(input.environment.PATH ?? "", home, input.look);
   return HostConfigSchema.parse({
     build: {
       version: CLI_VERSION,
@@ -190,7 +207,7 @@ export function workspaceConfiguration(input: {
         ? { webPort: 0 }
         : {}),
     // Chats run in isolates when Apple's container works on the host's PATH; otherwise in the Mac's folders.
-    ...(container === "ready" ? { isolates: isolatesDirectory(home) } : {}),
+    ...(isolates === undefined ? {} : { isolates }),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,
     worker: command,
@@ -290,15 +307,20 @@ export async function configureWorkspaceCli(
         checkout === undefined ? {} : { checkout },
       ),
     );
+    const environment = spawnEnvironment(storage, process.env);
+    // Only `serve` starts a workspace; any other command waits for a stopped container only if it
+    // makes a channel, starts an isolated channel's worker or tears its isolates down.
+    const look = command !== "serve";
     const configuration = workspaceConfiguration({
       storage,
       profile,
       ...(checkout === undefined ? {} : { source: checkout }),
       ...(app === undefined ? {} : { app }),
-      environment: spawnEnvironment(storage, process.env),
+      environment,
       user: process.env.USER ?? process.env.LOGNAME ?? "",
       port: 4140,
       route: settingsRoute(),
+      look,
     });
     await activateWorkspaceCli(
       profile,
@@ -308,6 +330,20 @@ export async function configureWorkspaceCli(
       true,
       storage,
     );
+    if (look) {
+      let settled: { isolates: string | undefined } | undefined;
+      configureRuntime({
+        isolates: () =>
+          (settled ??= {
+            isolates: isolatesOn(
+              environment.PATH ?? "",
+              configuration.home,
+              false,
+              "The next command tries again.",
+            ),
+          }).isolates,
+      });
+    }
     return true;
   }
   const receipt = RuntimeReceipt.parse(JSON.parse(text));
