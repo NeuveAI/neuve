@@ -254,6 +254,7 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("None of this chat's commits has reached the host yet");
 		const head = git(path, "rev-parse", "HEAD");
 		git(project, "update-ref", refs.head, head);
+		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("This chat's working tree has not reached the host since its last commit");
 		const tree = git(path, "rev-parse", "HEAD^{tree}");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work"));
 		expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).toMatchObject({ cwd: project, head, lane: name });

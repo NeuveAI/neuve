@@ -56,17 +56,23 @@ async function loose(cwd: string): Promise<{ head: string; paths: number }> {
 
 /**
  * An isolated chat's lane as it reached the project: the commit its clone's ref holds, and how many
- * paths its working tree, sent as one commit on that commit, changes. Without that working tree's
- * commit on the same head, its uncommitted work is unknown and counts as none.
+ * paths its working tree, sent as one commit on that commit, changes. A working tree that has not
+ * arrived on that head is unknown, so it is refused rather than counted as clean. A chat that has
+ * sent nothing yet, as a plan's reviewer reviewing another lane's branch before its first command,
+ * has no head of its own and nothing uncommitted, unless `own` says its head is what is reviewed.
  */
-async function arrived(project: string, refs: { head: string; work: string }): Promise<{ head: string; paths: number }> {
+async function arrived(project: string, refs: { head: string; work: string }, own = true): Promise<{ head: string; paths: number }> {
 	const read = async (revision: string) => {
 		const result = await git(project, ["rev-parse", "-q", "--verify", "--end-of-options", revision]);
 		return result.status === 0 ? result.stdout.trim() : "";
 	};
 	const [head, work, parent] = await Promise.all([read(`${refs.head}^{commit}`), read(`${refs.work}^{commit}`), read(`${refs.work}^`)]);
-	if (!head) throw new ReviewRefusalError("nothing_to_review", "None of this chat's commits has reached the host yet");
-	if (!work || parent !== head) return { head, paths: 0 };
+	if (!head) {
+		if (own) throw new ReviewRefusalError("nothing_to_review", "None of this chat's commits has reached the host yet");
+		return { head: "", paths: 0 };
+	}
+	if (!work || parent !== head)
+		throw new ReviewRefusalError("source_moved", "This chat's working tree has not reached the host since its last commit; run a command in its lane and try again");
 	const changed = await git(project, ["diff", "--name-only", "-z", head, work]);
 	if (changed.status !== 0) throw new Error(changed.stderr.trim() || "Could not read the chat's uncommitted work");
 	return { head, paths: changed.stdout.split("\0").filter(Boolean).length };
@@ -212,7 +218,7 @@ export async function nativeHandoff(
 	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
 	const refs = lane && config.isolates ? chatRefs(channel, snapshot.chat, lane.path) : undefined;
 	const cwd = lane && !refs ? await lanePath(channel, lane.name, lane.path) : project;
-	const status = refs ? await arrived(project, refs) : await loose(cwd);
+	const status = refs ? await arrived(project, refs, snapshot.sourceBranch === undefined) : await loose(cwd);
 	if (status.paths)
 		throw new ReviewRefusalError(
 			"uncommitted_changes",
@@ -348,7 +354,8 @@ export async function validateNative(
 	)
 		throw new Error("The pinned review range is unavailable or empty");
 	if (current && prepared.target.kind !== "pull-request") {
-		const status = isolated ? await stillArrived(cwd, channel, h.chat, h.head) : await loose(cwd);
+		// A plan's reviewer reviews another lane's branch, whose head is read below.
+		const status = !isolated ? await loose(cwd) : h.sourceBranch === undefined ? await stillArrived(cwd, channel, h.chat, h.head) : { head: "", paths: 0 };
 		const head = h.sourceBranch === undefined ? status.head : await commit(cwd, `refs/heads/${h.sourceBranch}`);
 		if (head !== h.head)
 			throw new ReviewRefusalError(
