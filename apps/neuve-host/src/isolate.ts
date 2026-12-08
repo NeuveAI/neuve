@@ -528,6 +528,19 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	return {};
 }
 
+/** Every folder a channel's chats cloned into their isolates, by chat, from the host's clone lists under `root`. */
+export async function clonedFolders(root: string, channel: string): Promise<{ chat: number; cwd: string }[]> {
+	const prefix = isolateName(channel, 0).slice(0, -1);
+	const found: { chat: number; cwd: string }[] = [];
+	for (const name of await readdir(join(root, "clones")).catch(() => [] as string[])) {
+		const chat = name.slice(prefix.length);
+		if (!name.startsWith(prefix) || !/^\d+$/.test(chat)) continue;
+		const listed = await readFile(join(root, "clones", name), "utf8");
+		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat: Number(chat), cwd });
+	}
+	return found;
+}
+
 /**
  * Tears down every isolate of `channel`, as an archive or a delete does; returns those kept, by
  * chat. A chat whose VM is gone but whose clone list remains, as a teardown that failed part way

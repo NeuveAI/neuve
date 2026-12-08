@@ -304,6 +304,12 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(lane.path, "checkout", "-q", refs.head);
 	git(record.project, "update-ref", refs.work, commit(lane.path, "draft.txt", "uncommitted\n"));
 	git(lane.path, "checkout", "-q", lane.branch);
+	// The host's lists of the folders each chat's isolate cloned.
+	const clones = join(home, "isolates", "clones");
+	await mkdir(clones, { recursive: true });
+	const listed = (chat: number, ...folders: string[]) => writeFile(join(clones, `neuve-${new Bun.CryptoHasher("sha256").update(record.id).digest("hex").slice(0, 12)}-${chat}`), folders.map(folder => `${folder}\0`).join(""));
+	await listed(ROOT_CONVERSATION_ID, lane.path, record.project);
+	await listed(2, kept.path);
 	const other = chatRefs(record.id, 2, kept.path);
 	git(record.project, "update-ref", other.head, commit(kept.path, "done.txt", "committed\n"));
 	await writeFile(join(kept.path, "mine.txt"), "the person's own\n");
@@ -320,7 +326,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(kept.path, "rev-parse", "HEAD")).toBe(kept.base);
 	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, path: kept.path }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path }));
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
