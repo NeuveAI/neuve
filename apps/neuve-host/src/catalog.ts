@@ -278,6 +278,8 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 				: "Restart ace serve: it started before Tailscale was running.",
 		);
 	}
+	// Before a name is chosen, since settling can wait on a stopped container.
+	settleIsolates();
 	const channels = records();
 	const names = taken(channels);
 	const random = () => `${pick(WORDS[0])}-${pick(WORDS[1])}`;
@@ -286,7 +288,6 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	while (names.has(chosen)) chosen = random();
 	const { lanesFolder, branchPrefix } = lanePreferences();
 	if (lanesFolder && inside(lanesFolder, existsSync(project) ? realpathSync(project) : project)) throw new Error("Choose a lanes folder outside the project checkout");
-	settleIsolates();
 	const record: Listing = {
 		version: 2,
 		id: randomBytes(8).toString("hex"),

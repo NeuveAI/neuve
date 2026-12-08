@@ -153,7 +153,7 @@ export function configure(value: unknown): HostConfig {
 
 /**
  * Settles whether isolates run before the acts that depend on it for good: making a channel, and
- * starting the worker or tearing down the isolates of one made in them. A host settles it when it
+ * starting the worker or tearing down the isolates of one made in them, left or not. A host settles it when it
  * starts; a command without one has only looked, and is asked here, so that no other command waits
  * for a stopped container.
  */

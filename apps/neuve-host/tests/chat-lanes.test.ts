@@ -549,11 +549,33 @@ test("a command that started no host asks where isolates run only once it makes 
 		Reflect.deleteProperty(config, "isolates");
 		const bin = join(root, "bin");
 		await mkdir(bin);
-		await writeFile(join(bin, "container"), "#!/bin/sh\n[ \"$1\" = list ] && printf '[]'\nexit 0\n", { mode: 0o755 });
+		const lists = join(root, "lists");
+		await writeFile(lists, "");
+		await writeFile(join(bin, "container"), `#!/bin/sh\n[ "$1" = list ] && printf x >> "${lists}"\nprintf '[]'\n`, { mode: 0o755 });
+		const toreDown = async () => { const count = (await readFile(lists, "utf8")).length; await writeFile(lists, ""); return count > 0; };
 		process.env.PATH = `${bin}:${path}`;
 		expect((await archive(record.id, true)).kept).toBeUndefined();
 		expect(asked).toBe(2);
 		expect(config.isolates).toBe(isolates);
+		expect(await toreDown()).toBe(true);
+		// Deleting a channel that never ran in isolates asks nothing and looks for none.
+		Reflect.deleteProperty(config, "isolates");
+		const [never, left] = [catalog.create(project, undefined, "never"), catalog.create(project, undefined, "left")];
+		asked = 0;
+		Reflect.deleteProperty(config, "isolates");
+		catalog.write((({ isolated: _, ...record }) => record)(catalog.read(never.id)));
+		catalog.write((({ isolated: _, ...record }) => record)(catalog.read(left.id)));
+		await remove(never.id);
+		expect(asked).toBe(0);
+		expect(await toreDown()).toBe(false);
+		// One that left its isolates still has clones listed, whose VMs wait for this teardown.
+		await mkdir(join(isolates, "clones"), { recursive: true });
+		await writeFile(join(isolates, "clones", `neuve-${new Bun.CryptoHasher("sha256").update(left.id).digest("hex").slice(0, 12)}-1`), `${project}\0`);
+		// With no VM to save that clone from, the teardown keeps the channel, where skipping it would delete it.
+		await expect(remove(left.id)).rejects.toThrow("An isolate holds work that could not be saved, so the channel was kept.");
+		expect(asked).toBe(1);
+		expect(await toreDown()).toBe(true);
+		expect(catalog.owns(left.id)).toBe(true);
 	} finally {
 		process.env.PATH = path;
 		ace.worker = saved;
