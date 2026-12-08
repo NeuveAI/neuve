@@ -109,13 +109,15 @@ export const containerStep = (
   const path = options.path ?? process.env["PATH"] ?? "";
   const run = options.run ?? inherit;
   const start = ["container", "system", "start", "--enable-kernel-install"];
+  const installed = findProgram("container", undefined, path) !== undefined;
   return {
     id: "apple-container",
     scope: "machine",
     label: "Isolates",
     does: "offers to install and start Apple's container, which runs each chat's work in its own isolate",
     command: "neuve setup",
-    asks: true,
+    // Starting one already installed asks nothing, so setup without a terminal does it too.
+    asks: !installed,
     ...((options.supported ?? canRunContainer())
       ? {}
       : {
@@ -123,7 +125,6 @@ export const containerStep = (
         }),
     done: async () => (options.answers ?? (() => containerAnswers(path)))(),
     run: async (): Promise<StepResult> => {
-      const installed = findProgram("container", undefined, path) !== undefined;
       const brew = findProgram("brew", undefined, path);
       if (!installed && brew === undefined) {
         await screen.step(

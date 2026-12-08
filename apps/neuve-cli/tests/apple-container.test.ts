@@ -77,12 +77,15 @@ test("a yes installs Apple's container with Homebrew and starts it with its kern
 
 test("an installed container is started without asking, and a no to the install is recorded so it isn't asked again", async () => {
   const installed = await surroundings(["container"], "n");
+  // It asks nothing, so setup without a terminal starts it too.
+  expect(installed.step.asks).toBe(false);
   expect(await installed.step.run()).toBe("applied");
   expect(installed.asked).toEqual([]);
   expect(installed.ran).toEqual([
     "container system start --enable-kernel-install",
   ]);
   const no = await surroundings(["brew"], "n");
+  expect(no.step.asks).toBe(true);
   expect(await no.step.run()).toBe("applied");
   expect(no.ran).toEqual([]);
   expect(no.said()).toContain("chats work in this Mac's folders");

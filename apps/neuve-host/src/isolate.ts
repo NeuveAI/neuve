@@ -1050,7 +1050,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				: undefined;
 			if (!pushed?.after || pushed.refused) {
 				log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
-				await run(["git", "-C", project, "update-ref", "-d", ref]);
+				const dropped = await run(["git", "-C", project, "update-ref", "-d", ref]);
+				if (dropped.code !== 0) log("warn", "isolate.work.stale", { chat: this.chat, isolate: this.name, cwd, stderr: dropped.stderr.trim() });
 				return;
 			}
 			const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
