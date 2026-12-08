@@ -346,6 +346,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "symbolic-ref", "--short", "HEAD")).toBe(planBranch);
 	expect(git(plan, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", planRefs.head));
 	expect(existsSync(join(plan, "old.txt"))).toBe(false);
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left", chat: 3, path: plan, stale: planRefs.work }));
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
