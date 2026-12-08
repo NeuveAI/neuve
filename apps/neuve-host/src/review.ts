@@ -355,7 +355,7 @@ export async function validateNative(
 		throw new Error("The pinned review range is unavailable or empty");
 	if (current && prepared.target.kind !== "pull-request") {
 		// A plan's reviewer reviews another lane's branch, whose head is read below.
-		const status = !isolated ? await loose(cwd) : h.sourceBranch === undefined ? await stillArrived(cwd, channel, h.chat, h.head) : { head: "", paths: 0 };
+		const status = !isolated ? await loose(cwd) : h.sourceBranch === undefined ? await stillArrived(cwd, channel, h.chat, h.head) : await ownWork(cwd, channel, h.chat);
 		const head = h.sourceBranch === undefined ? status.head : await commit(cwd, `refs/heads/${h.sourceBranch}`);
 		if (head !== h.head)
 			throw new ReviewRefusalError(
@@ -372,13 +372,24 @@ export async function validateNative(
  * at: unchanged when one of its clones' refs still holds that head, moved when none does.
  */
 async function stillArrived(project: string, channel: string, chat: number, head: string): Promise<{ head: string; paths: number }> {
-	const listed = await git(project, ["for-each-ref", "--format=%(refname)", chatRefsPattern(channel, chat)]);
-	const refs = listed.stdout.split("\n").filter((ref) => ref && !ref.endsWith("-work"));
-	for (const ref of refs) {
-		const status = await arrived(project, { head: ref, work: `${ref}-work` }).catch(() => undefined);
+	for (const refs of await sent(project, channel, chat)) {
+		const status = await arrived(project, refs).catch(() => undefined);
 		if (status?.head === head) return status;
 	}
 	return { head: "", paths: 0 };
+}
+
+/** A plan's reviewer's own uncommitted work at admission, in every folder its clones sent from. */
+async function ownWork(project: string, channel: string, chat: number): Promise<{ head: string; paths: number }> {
+	let paths = 0;
+	for (const refs of await sent(project, channel, chat)) paths += (await arrived(project, refs, false)).paths;
+	return { head: "", paths };
+}
+
+/** The refs each of a chat's clones sends its commits and its working tree to. */
+async function sent(project: string, channel: string, chat: number): Promise<{ head: string; work: string }[]> {
+	const listed = await git(project, ["for-each-ref", "--format=%(refname)", chatRefsPattern(channel, chat)]);
+	return listed.stdout.split("\n").filter((ref) => ref && !ref.endsWith("-work")).map((head) => ({ head, work: `${head}-work` }));
 }
 
 export async function projectReviewCard(card: Extract<ReviewCard, { kind: "review" }>, snapshot: ReviewFeedSnapshot, at: number): Promise<Extract<ReviewCard, { kind: "review" }>> {

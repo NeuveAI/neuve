@@ -10,13 +10,13 @@ import * as catalog from "../src/catalog";
 import { assign } from "../src/channel-create";
 import { unready } from "../src/compute";
 import { config, configure, bindConfiguredCatalog } from "../src/host-config";
-import { archive, remove } from "../src/manage";
+import { archive, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
 import { chatRefs } from "../src/isolate";
-import { nativeHandoff } from "../src/review";
+import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { setLanePreferences } from "../src/settings";
 import { startHost } from "./fixture-host";
@@ -262,26 +262,65 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 		git(path, "add", "new.txt");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", head, "-m", "work"));
 		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("The review source has 1 uncommitted or untracked path");
+		// A plan's reviewer reviewing another lane's branch is refused at admission once its own work is uncommitted.
+		const clean = git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work");
+		const dirty = git(project, "rev-parse", refs.work);
+		git(project, "update-ref", refs.work, clean);
+		const handoff = await nativeHandoff(record.id, { kind: "lane" }, { ...snapshot(place), sourceBranch: branch });
+		const prepared = { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "lane" as const }, handoff, config: {} };
+		await validateNative(record.id, prepared, true);
+		git(project, "update-ref", refs.work, dirty);
+		await expect(validateNative(record.id, prepared, true)).rejects.toThrow("The review source has uncommitted or untracked paths");
 	} finally {
 		catalog.write({ ...catalog.read(record.id), isolated: undefined });
 	}
 });
 
-// Why: re-deciding at each start would move a channel's work between its isolates and the Mac's folders.
-test("a channel keeps the place its chats work in from its creation, whether or not Apple's container works later", async () => {
-	const { home } = await local();
-	const folders = catalog.create(home, undefined, "folders");
+// Why: a channel made with the container keeps working once it is gone, so its chats' work has to reach the Mac's folders.
+test("a channel made with Apple's container carries on in the Mac's folders once the container is gone, from where its chats' work reached", async () => {
+	const { home, project } = await local();
+	expect(catalog.create(project, undefined, "folders").isolated).toBeUndefined();
 	Object.assign(config, { isolates: join(home, "isolates") });
+	let record: catalog.Listing;
 	try {
-		const isolated = catalog.create(home, undefined, "isolated");
-		expect(isolated.isolated).toBe(true);
-		expect(catalog.isolatesOf(catalog.read(folders.id))).toBeUndefined();
-		Reflect.deleteProperty(config, "isolates");
-		expect(catalog.isolatesOf(catalog.read(isolated.id))).toBe(join(home, "isolates"));
-		expect(catalog.create(home, undefined, "later").isolated).toBeUndefined();
+		record = catalog.create(project, undefined, "isolated");
 	} finally {
 		Reflect.deleteProperty(config, "isolates");
 	}
+	expect(record.isolated).toBe(true);
+	const lane = owned(record);
+	const kept = owned(record, "chat-2");
+	// What the chats' clones sent: a commit, and the working tree on it.
+	const commit = (folder: string, file: string, text: string) => {
+		writeFileSync(join(folder, file), text);
+		git(folder, "add", file);
+		git(folder, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", file);
+		const id = git(folder, "rev-parse", "HEAD");
+		git(folder, "reset", "-q", "--hard", "HEAD~1");
+		return id;
+	};
+	const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, lane.path);
+	git(record.project, "update-ref", refs.head, commit(lane.path, "done.txt", "committed\n"));
+	git(lane.path, "checkout", "-q", refs.head);
+	git(record.project, "update-ref", refs.work, commit(lane.path, "draft.txt", "uncommitted\n"));
+	git(lane.path, "checkout", "-q", lane.branch);
+	const other = chatRefs(record.id, 2, kept.path);
+	git(record.project, "update-ref", other.head, commit(kept.path, "done.txt", "committed\n"));
+	await writeFile(join(kept.path, "mine.txt"), "the person's own\n");
+
+	const left = await leaveIsolates(record.id);
+
+	expect(left.isolated).toBeUndefined();
+	expect(catalog.read(record.id).isolated).toBeUndefined();
+	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", refs.head));
+	expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
+	expect(await readFile(join(lane.path, "draft.txt"), "utf8")).toBe("uncommitted\n");
+	expect(git(lane.path, "status", "--porcelain")).toBe("?? draft.txt");
+	// A lane holding work of its own keeps it, and the commits wait at the chat's ref.
+	expect(git(kept.path, "rev-parse", "HEAD")).toBe(kept.base);
+	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
+	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, path: kept.path }));
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
