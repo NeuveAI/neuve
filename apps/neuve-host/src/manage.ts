@@ -16,7 +16,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host } from "./host-config";
-import { chatRefs, teardownChannel } from "./isolate";
+import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -202,20 +202,22 @@ export async function archive(
 
 /**
  * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good: each
- * chat's lane takes the commits its clone last sent, then that clone's working tree as last saved
- * beside them. A lane holding work of its own, or one those commits don't follow from, keeps what
- * it has. The clones stay in their stopped VMs until the channel is archived with the container back.
+ * folder a chat's isolate cloned takes the commits that clone last sent, then its working tree as
+ * last sent beside them. The person's own checkout, a folder holding work of its own, and one those
+ * commits don't follow from keep what they have. The clones stay in their stopped VMs until the
+ * channel is archived with the container back.
  */
 export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	const record = catalog.read(id);
-	for (const [name, { path }] of Object.entries(record.chatLanes ?? {})) {
-		const { head, work } = chatRefs(id, Number(name.slice("chat-".length)), path);
-		const sent = async (ref: string) => (await git(path, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).status === 0;
+	for (const { chat, cwd } of await clonedFolders(join(host.home, "isolates"), id)) {
+		if (cwd === record.project || !existsSync(join(cwd, ".git"))) continue;
+		const { head, work } = chatRefs(id, chat, cwd);
+		const sent = async (ref: string) => (await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).status === 0;
 		if (!await sent(head)) continue;
-		const own = (await git(path, ["status", "--porcelain"])).stdout.trim();
-		const moved = !own && (await git(path, ["merge", "--ff-only", "--quiet", head])).status === 0;
-		if (moved && await sent(work)) await git(path, ["restore", `--source=${work}`, "--worktree", "--", "."]);
-		log(moved ? "info" : "warn", moved ? "isolate.left" : "isolate.left.kept", { channel: id, path });
+		const own = (await git(cwd, ["status", "--porcelain"])).stdout.trim();
+		const moved = !own && (await git(cwd, ["merge", "--ff-only", "--quiet", head])).status === 0;
+		if (moved && await sent(work)) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
+		log(moved ? "info" : "warn", moved ? "isolate.left" : "isolate.left.kept", { channel: id, chat, path: cwd });
 	}
 	const { isolated: _, ...left } = catalog.read(id);
 	catalog.write(left);
