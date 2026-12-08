@@ -167,7 +167,7 @@ export function workspaceConfiguration(input: {
   // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
   if (container === "stopped")
     process.stderr.write(
-      "Apple's container is installed but did not start after three tries, so chats work in this Mac's folders. Restart the workspace to try again.\n",
+      "Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. Restart the workspace to try again.\n",
     );
   return HostConfigSchema.parse({
     build: {

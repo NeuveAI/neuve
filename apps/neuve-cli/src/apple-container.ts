@@ -81,8 +81,13 @@ export const containerAnswers = (
   kernel = KERNEL,
 ) => containerState(path, kernel) === "ready";
 
-/** How many times a stopped container is started, and the wait before the second; each later wait doubles. */
+/**
+ * How many times a stopped container is started, how long each start may take, and the wait before
+ * the second; each later wait doubles. Together they stay well inside the time a workspace's start
+ * is given, and a start still running when its time is up is found by the next check.
+ */
 const STARTS = 3;
+const START = 20_000;
 const WAIT = 2_000;
 
 /**
@@ -107,7 +112,7 @@ export const containerRuns = (
     succeeds(
       ["container", "system", "start", "--disable-kernel-install"],
       path,
-      60_000,
+      START,
     );
     found = state();
   }
