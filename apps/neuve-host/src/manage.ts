@@ -202,22 +202,35 @@ export async function archive(
 
 /**
  * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good: each
- * folder a chat's isolate cloned takes the commits that clone last sent, then its working tree as
- * last sent beside them. The person's own checkout, a folder holding work of its own, and one those
- * commits don't follow from keep what they have. The clones stay in their stopped VMs until the
- * channel is archived with the container back.
+ * folder a chat's isolate cloned takes the commits that clone last sent, then its working tree when
+ * it was last sent on those commits. A plan's lane, only a branch while isolated, is checked out
+ * first. The person's own checkout, a folder holding work of its own, and one those commits don't
+ * follow from keep what they have, logged with the ref the commits wait at. The clones stay in
+ * their stopped VMs until the channel is archived with the container back.
  */
 export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	const record = catalog.read(id);
+	const lanes = catalog.paths(record).lanes;
 	for (const { chat, cwd } of await clonedFolders(join(host.home, "isolates"), id)) {
-		if (cwd === record.project || !existsSync(join(cwd, ".git"))) continue;
 		const { head, work } = chatRefs(id, chat, cwd);
-		const sent = async (ref: string) => (await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).status === 0;
-		if (!await sent(head)) continue;
-		const own = (await git(cwd, ["status", "--porcelain"])).stdout.trim();
-		const moved = !own && (await git(cwd, ["merge", "--ff-only", "--quiet", head])).status === 0;
-		if (moved && await sent(work)) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
-		log(moved ? "info" : "warn", moved ? "isolate.left" : "isolate.left.kept", { channel: id, chat, path: cwd });
+		const commit = async (ref: string) => {
+			const found = await git(record.project, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+			return found.status === 0 ? found.stdout.trim() : "";
+		};
+		const sent = await commit(head);
+		if (!sent) continue;
+		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
+		if (cwd === record.project) { kept("the person's own checkout"); continue; }
+		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
+		if (!existsSync(cwd) && name && !name.includes("/")) await git(record.project, ["worktree", "add", "--", cwd, `${record.prefix || record.name}/${name}`]);
+		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
+		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
+		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
+		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
+		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
+		// A working tree sent before the last commits would undo them.
+		if (await commit(`${work}^`) === sent) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
+		log("info", "isolate.left", { channel: id, chat, path: cwd });
 	}
 	const { isolated: _, ...left } = catalog.read(id);
 	catalog.write(left);

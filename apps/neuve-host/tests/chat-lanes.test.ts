@@ -309,10 +309,24 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	await mkdir(clones, { recursive: true });
 	const listed = (chat: number, ...folders: string[]) => writeFile(join(clones, `neuve-${new Bun.CryptoHasher("sha256").update(record.id).digest("hex").slice(0, 12)}-${chat}`), folders.map(folder => `${folder}\0`).join(""));
 	await listed(ROOT_CONVERSATION_ID, lane.path, record.project);
+	git(record.project, "update-ref", chatRefs(record.id, ROOT_CONVERSATION_ID, record.project).head, "HEAD");
 	await listed(2, kept.path);
 	const other = chatRefs(record.id, 2, kept.path);
 	git(record.project, "update-ref", other.head, commit(kept.path, "done.txt", "committed\n"));
+	// The person's own untracked file, hidden from a plain status.
 	await writeFile(join(kept.path, "mine.txt"), "the person's own\n");
+	git(record.project, "config", "status.showUntrackedFiles", "no");
+	// A plan's lane, only a branch while isolated, whose working tree was last sent before its last commit.
+	const plan = join(catalog.paths(record).lanes, "build-x");
+	const planBranch = `${record.prefix}/build-x`;
+	git(record.project, "branch", planBranch, "HEAD");
+	git(record.project, "worktree", "add", "-q", plan, planBranch);
+	const planRefs = chatRefs(record.id, 3, plan);
+	const stale = commit(plan, "old.txt", "sent before the commit\n");
+	git(record.project, "update-ref", planRefs.work, stale);
+	git(record.project, "update-ref", planRefs.head, commit(plan, "landed.txt", "committed\n"));
+	git(record.project, "worktree", "remove", plan);
+	await listed(3, plan);
 
 	const left = await leaveIsolates(record.id);
 
@@ -321,12 +335,18 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", refs.head));
 	expect(git(lane.path, "symbolic-ref", "--short", "HEAD")).toBe(lane.branch);
 	expect(await readFile(join(lane.path, "draft.txt"), "utf8")).toBe("uncommitted\n");
-	expect(git(lane.path, "status", "--porcelain")).toBe("?? draft.txt");
+	expect(git(lane.path, "status", "--porcelain", "--untracked-files=all")).toBe("?? draft.txt");
 	// A lane holding work of its own keeps it, and the commits wait at the chat's ref.
 	expect(git(kept.path, "rev-parse", "HEAD")).toBe(kept.base);
 	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path, ref: other.head }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: ROOT_CONVERSATION_ID, path: record.project }));
+	// The plan's lane is checked out on its branch at the chat's commits, without the older working tree.
+	expect(git(plan, "symbolic-ref", "--short", "HEAD")).toBe(planBranch);
+	expect(git(plan, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", planRefs.head));
+	expect(existsSync(join(plan, "old.txt"))).toBe(false);
+	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
