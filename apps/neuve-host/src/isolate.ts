@@ -387,8 +387,11 @@ export const chatRefs = (channel: string, chat: number, cwd: string) => ({
 /** Every ref the door keeps for a chat's clones, as a `for-each-ref` pattern. */
 export const chatRefsPattern = (channel: string, chat: number) => `refs/neuve/agents/${digest(channel).slice(0, 12)}-${chat}-*`;
 
-/** What a teardown did: nothing is left, or the isolate was kept for the reason given. */
-export type Teardown = { kept?: string };
+/**
+ * What a teardown did: nothing is left, or the isolate was kept for the reason given. With `saved`,
+ * all its work the host holds is saved and its refs are gone, and only its VM waits for Apple's container.
+ */
+export type Teardown = { kept?: string; saved?: true };
 
 export type TeardownOptions = {
 	root: string;
@@ -399,6 +402,8 @@ export type TeardownOptions = {
 	container?: string;
 	/** Apple's container can't be asked, so only what the host holds of the isolate is cleaned up. */
 	absent?: boolean;
+	/** With `absent`, as a delete asks: once every chat's work is saved, the VMs are left to Apple's container's own tooling and the host's lists of their clones go. */
+	abandon?: boolean;
 	/** The channel left its isolates, so no isolate will take up a plan's lane: its snapshot waits under the chat's own name, as any other folder's does. */
 	left?: boolean;
 	log: Log;
@@ -449,7 +454,7 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * after it stopped part way does what was left: the same work gives the same snapshot.
  *
  * With `absent`, the VM can't be asked or removed, so the isolate is kept with its list of clones
- * until a teardown with Apple's container back. What needs no container is still done: each
+ * until a teardown with Apple's container back, and marked `saved` when its VM is all that waits. What needs no container is still done: each
  * folder's snapshot is made from the commits and working tree it last sent, and the chat's refs are
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
@@ -582,11 +587,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
 	}
-	if (absent) {
-		const reason = "Its VM can only be removed with Apple's container, which isn't running.";
-		log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
-		return { kept: reason };
-	}
+	if (absent) return { kept: "Its VM can only be removed with Apple's container, which isn't running.", saved: true };
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
 	return {};
@@ -635,18 +636,32 @@ export async function leftBehind({ root, channel, project }: { root: string; cha
  * Tears down every isolate of `channel`, as an archive or a delete does; returns those kept, by
  * chat. A chat whose VM is gone but whose clone list remains, as a teardown that failed part way
  * leaves it, is finished too. With `absent`, the chats are those with a clone list, and each is kept.
+ * With `abandon` too, none is kept for its VM alone: when every chat's work is saved, the lists of
+ * their clones go and each VM left behind is logged by name; when any chat's work could not be
+ * saved, every list stays and only those chats are returned.
  */
 export async function teardownChannel(options: Omit<TeardownOptions, "chat">): Promise<Map<number, string>> {
 	const kept = new Map<number, string>();
+	/** The chats whose work is saved, each kept only for its VM. */
+	const waiting = new Map<number, string>();
 	const prefix = isolateName(options.channel, 0).slice(0, -1);
 	const listed = (await readdir(join(options.root, "clones")).catch(() => [] as string[]))
 		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))).map((name) => Number(name.slice(prefix.length)));
 	const running = options.absent ? [] : await channelChats(options.channel, options.container ?? "container", false, options.signal);
 	for (const chat of new Set([...running, ...listed])) {
-		const { kept: reason } = await teardown({ ...options, chat });
-		if (reason) kept.set(chat, reason);
+		const { kept: reason, saved } = await teardown({ ...options, chat });
+		if (reason) (saved ? waiting : kept).set(chat, reason);
 	}
-	return kept;
+	if (options.abandon && !kept.size) {
+		for (const chat of waiting.keys()) {
+			const isolate = isolateName(options.channel, chat);
+			await rm(clonesOf(options.root, isolate), { force: true });
+			options.log("warn", "isolate.abandoned", { chat, isolate });
+		}
+		return kept;
+	}
+	for (const [chat, reason] of waiting) options.log("warn", "isolate.kept", { chat, isolate: isolateName(options.channel, chat), reason });
+	return options.abandon ? kept : new Map([...kept, ...waiting]);
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */

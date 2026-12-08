@@ -259,14 +259,15 @@ async function settled(record: catalog.Listing): Promise<catalog.Listing> {
 
 /**
  * Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none
- * was. Without Apple's container every isolate is kept for its return, once its chat's sent work
- * is saved and the chat's refs are gone.
+ * was. Without Apple's container each chat's sent work is saved and its refs go; then an archive
+ * keeps every isolate for the container's return, and a delete, with `abandon`, leaves the VMs to
+ * the container's own tooling and keeps only an isolate whose work could not be saved.
  */
-async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
+async function disposeIsolates(record: catalog.Listing, abandon = false): Promise<string | undefined> {
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
-			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, left: !record.isolated, channel: record.id, project: record.project, log,
+			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});
@@ -456,7 +457,7 @@ export async function remove(id: string, author?: string): Promise<void> {
 		if ((await disposeLanes(left)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
-		const kept = await disposeIsolates(left);
+		const kept = await disposeIsolates(left, true);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
 	} catch (error) {
