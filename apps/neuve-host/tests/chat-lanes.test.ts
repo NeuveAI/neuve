@@ -399,7 +399,8 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	/** What a chat's clone of `folder` sent: a commit, and with `draft` the working tree on it. */
 	const sent = (chat: number, folder: string, draft: boolean) => {
 		const refs = chatRefs(record.id, chat, folder);
-		const head = commit(folder, "done.txt", "committed\n");
+		// Named by chat, so no two chats send the same commit.
+		const head = commit(folder, `done-${chat}.txt`, "committed\n");
 		git(project, "update-ref", refs.head, head);
 		if (draft) {
 			const branch = git(folder, "symbolic-ref", "--short", "HEAD");
@@ -430,7 +431,10 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	const vm = "Its VM can only be removed with Apple's container, which isn't running.";
 	const unsent = `Its clone of ${theirs} holds commits no branch holds, and its working tree waits in its VM for Apple's container.`;
 
-	await expect(remove(record.id)).rejects.toThrow(`An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`);
+	const why = [`The isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`, `The isolate of chat 2 was kept: ${vm}`, `The isolate of chat 5 was kept: ${unsent}`].sort();
+	const refused = await remove(record.id).then(() => "", (error: Error) => error.message);
+	expect(refused.split("\n")[0]).toBe("An isolate holds work that could not be saved, so the channel was kept.");
+	expect(refused.split("\n").slice(1).sort()).toEqual(why);
 
 	// The channel stays, out of its isolates, with every clone list, so nothing of its VMs is orphaned.
 	expect(catalog.read(record.id).isolated).toBeUndefined();
@@ -457,9 +461,7 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 
 	// An archive does the same again, changing nothing, and says why each isolate is kept.
 	const archived = await archive(record.id, true);
-	expect(archived.kept?.split("\n").sort()).toEqual([
-		`The isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`, `The isolate of chat 2 was kept: ${vm}`, `The isolate of chat 5 was kept: ${unsent}`,
-	].sort());
+	expect(archived.kept?.split("\n").sort()).toEqual(why);
 	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
 	expect(refs(project)).toEqual([waits.head]);
 });
@@ -862,6 +864,11 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		expect(git(place.project, "rev-parse", `${snapshot}^`)).toBe(retained);
 		await client.request({ op: "archive", channel: record.id, archived: true });
 		await client.request({ op: "archive", channel: record.id, archived: false });
+		// As for a channel that left its isolates with commits its lane didn't take: the chat's clone of the lane is listed, and they wait at its ref.
+		const waiting = chatRefs(record.id, ROOT_CONVERSATION_ID, lane.path).head;
+		git(place.project, "update-ref", waiting, git(place.project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "made in the isolate"));
+		await mkdir(join(place.home, "isolates", "clones"), { recursive: true });
+		await writeFile(join(place.home, "isolates", "clones", `neuve-${new Bun.CryptoHasher("sha256").update(record.id).digest("hex").slice(0, 12)}-${ROOT_CONVERSATION_ID}`), `${lane.path}\0`);
 		const again = await client.channel<{ submission: number }>(record.id, { op: "ask", author: "owner", text: "Read the retained work" });
 		expect(await client.channel(record.id, { op: "wait", submission: again.submission })).toBe("done");
 		expect(git(lane.path, "rev-parse", "HEAD")).toBe(retained);
@@ -876,6 +883,8 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		await client.channel(record.id, { op: "watch" }, { event: event => replay.push(event) });
 		expect(JSON.stringify(replay)).toContain("First command done");
 		expect(JSON.stringify(replay)).toContain("Reopened successfully");
+		// The chat's first shell call in the lane after the worker started said where those commits wait.
+		expect(JSON.stringify(replay)).toContain(`They wait at ${waiting} in the project's repository.`);
 		await client.request({ op: "archive", channel: record.id, archived: true });
 	} finally { client.close(); await host.close(); }
 }, 60_000);
