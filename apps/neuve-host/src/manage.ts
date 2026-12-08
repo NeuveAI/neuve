@@ -246,9 +246,9 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 
 /** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
 async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
-	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
 	// A channel that left its isolates keeps its clone lists, and its VMs wait for this teardown.
-	if (record.isolated || (await clonedFolders(join(host.home, "isolates"), record.id)).length) settleIsolates();
+	if (record.isolated || (await clonedFolders(join(config.home, "isolates"), record.id)).length) settleIsolates();
+	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
 	if (!host.isolates) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
