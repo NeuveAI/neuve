@@ -434,7 +434,7 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 	});
 });
 
-test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, and its own index is untouched", async () => {
+test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, a file edit drops the stale one, and its own index is untouched", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		await writeFile(join(folder, "tracked.txt"), "before\n");
@@ -453,9 +453,10 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		expect(git(folder, "show", `${ref}:tracked.txt`)).toBe("after");
 		expect(git(folder, "diff", "--cached", "--name-only")).toBe("");
 
-		// A file tool makes no shell call, so its edit leaves when the turn ends.
+		// A file tool makes no shell call: its edit drops the project's stale copy, so a review
+		// can't pass without it, and leaves when the turn ends.
 		expect((await env.writeFile(join(folder, "edited.txt"), "edited\n", BACKGROUND_CONTEXT)).ok).toBe(true);
-		expect(tree()).not.toContain("edited.txt");
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.idle(1);
 		expect(tree()).toContain("edited.txt");
 		await set.close();

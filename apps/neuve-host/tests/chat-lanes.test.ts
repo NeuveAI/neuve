@@ -247,7 +247,7 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
 	// With isolates, the lane's work is in the agent's isolate; the host reviews what reached the
 	// project at the chat's refs, and refuses while its working tree holds uncommitted work.
-	Object.assign(config, { isolates: root });
+	catalog.write({ ...catalog.read(record.id), isolated: true });
 	try {
 		const place = join(root, "lanes", "build-x");
 		const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, place);
@@ -262,6 +262,23 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 		git(path, "add", "new.txt");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", head, "-m", "work"));
 		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("The review source has 1 uncommitted or untracked path");
+	} finally {
+		catalog.write({ ...catalog.read(record.id), isolated: undefined });
+	}
+});
+
+// Why: re-deciding at each start would move a channel's work between its isolates and the Mac's folders.
+test("a channel keeps the place its chats work in from its creation, whether or not Apple's container works later", async () => {
+	const { home } = await local();
+	const folders = catalog.create(home, undefined, "folders");
+	Object.assign(config, { isolates: join(home, "isolates") });
+	try {
+		const isolated = catalog.create(home, undefined, "isolated");
+		expect(isolated.isolated).toBe(true);
+		expect(catalog.isolatesOf(catalog.read(folders.id))).toBeUndefined();
+		Reflect.deleteProperty(config, "isolates");
+		expect(catalog.isolatesOf(catalog.read(isolated.id))).toBe(join(home, "isolates"));
+		expect(catalog.create(home, undefined, "later").isolated).toBeUndefined();
 	} finally {
 		Reflect.deleteProperty(config, "isolates");
 	}
@@ -383,6 +400,7 @@ test("deleting or archiving a channel whose isolate is kept says why it was kept
 	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
 	const saved = { isolates: config.isolates, path: process.env.PATH };
 	Object.assign(config, { isolates: join(home, "isolates") });
+	catalog.write({ ...catalog.read(record.id), isolated: true });
 	process.env.PATH = `${bin}:${saved.path}`;
 	try {
 		await expect(remove(record.id)).rejects.toThrow("An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat 1 was kept: The host has no list of the folders cloned into it, so their work can't be saved.");

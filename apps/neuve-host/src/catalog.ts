@@ -43,6 +43,11 @@ export type Listing = {
 	project: string;
 	/** The lanes root chosen at creation; older channels use the host's configured root. */
 	lanes?: string;
+	/**
+	 * Its chats run in isolates: decided when the channel was created, by whether Apple's container
+	 * worked then, and kept, so a later start without it never moves the channel's work.
+	 */
+	isolated?: true;
 	model?: ModelRef;
 	/** A fork's starting lane, which its root chat records only when its pi state is created. */
 	lane?: { name: string; path: string; base: string };
@@ -291,11 +296,20 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 		...(local ? {local: true as const} : {tailnet}),
 		project,
 		...(lanesFolder ? { lanes: lanesFolder } : {}),
+		...(host.isolates ? { isolated: true as const } : {}),
 		model,
 		created: Date.now(),
 		...(hosted ? { hosted } : {}),
 	};
 	return record;
+}
+
+/**
+ * Where an isolated channel's isolates keep their mirrors and clone lists, also when Apple's
+ * container is gone, so its calls fail in the isolate and never run on the host.
+ */
+export function isolatesOf(record: Pick<Listing, "isolated">): string | undefined {
+	return record.isolated ? host.isolates ?? join(host.home, "isolates") : undefined;
 }
 
 export function create(project: string, model?: ModelRef, name?: string): Listing {

@@ -238,7 +238,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		});
 		const extension = {
 			// A chat outside a lane gets a shell only in its own isolate, never in the person's checkout.
-			environment: (cwd: string) => !!config.isolates || isPlaced(cwd, options.project),
+			environment: (cwd: string) => !!isolates || isPlaced(cwd, options.project),
 			...operations.extension,
 			extensions: [...operations.extension.extensions, ...laneExtensions, ...(additional?.extensions ?? []), planExplore],
 			attach: async (harness: Harness, admission: WorkerAdmission) => {

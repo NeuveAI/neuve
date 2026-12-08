@@ -370,6 +370,9 @@ export const WORK_SCRIPT = [
  * What a chat is told when its isolate can't start. The cause stays in the log: Apple's container
  * stopping or going away names a command or a service, which says nothing about what to do.
  */
+/** The file calls that can change what a clone's working tree holds. */
+const CHANGES = new Set(["writeFile", "appendFile", "truncateFile", "renameFile", "remove"]);
+
 const UNAVAILABLE = "This chat's isolate could not start, so nothing ran. Apple's container has to be running: container system start";
 
 /** Where the door keeps the working tree of a chat's clone of `cwd`, beside its commits. */
@@ -1002,6 +1005,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return next;
 		}
 
+		/** A file call changed the clone, so the project's copy of its working tree is dropped until the next push. */
+		changed(cwd: string): Promise<void> {
+			if (!door) return Promise.resolve();
+			const ref = chatRefs(channel, this.chat, cwd).work;
+			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {}).then(async () => {
+				await run(["git", "-C", project, "update-ref", "-d", ref]);
+			});
+			this.#pushing.set(cwd, next);
+			return next;
+		}
+
 		async #pushOnce(cwd: string, say: (text: string) => void, door: NonNullable<IsolateOptions["door"]>): Promise<void> {
 			const started = performance.now();
 			const result = await receiveFromIsolate({
@@ -1120,6 +1134,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				target, cwd, method,
 				async () => {
 					const result = await (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args);
+					if (CHANGES.has(method)) await target.changed(cwd);
 					if (method === "exec") {
 						const [, options, context] = args as Parameters<ExecutionEnv["exec"]>;
 						const notice = target.notice(cwd);
