@@ -304,14 +304,6 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	return record;
 }
 
-/**
- * Where an isolated channel's isolates keep their mirrors and clone lists, also when Apple's
- * container is gone, so its calls fail in the isolate and never run on the host.
- */
-export function isolatesOf(record: Pick<Listing, "isolated">): string | undefined {
-	return record.isolated ? host.isolates ?? join(host.home, "isolates") : undefined;
-}
-
 export function create(project: string, model?: ModelRef, name?: string): Listing {
 	return exclusive(() => save(draft(project, model, name)));
 }

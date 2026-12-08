@@ -441,7 +441,8 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		await writeFile(join(folder, ".gitignore"), "ignored.txt\n");
 		git(folder, "add", ".");
 		git(folder, "commit", "-qm", "tracked");
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		let broken = false;
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() { if (broken) throw new Error("The door broke"); } } });
 		const ref = set.work(1, folder);
 		const env = set.env(folder, 1);
 		const tree = () => git(folder, "ls-tree", "-r", "--name-only", ref).split("\n");
@@ -459,6 +460,18 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.idle(1);
 		expect(tree()).toContain("edited.txt");
+
+		// A copy into the project that fails part way drops the stale one too.
+		git(folder, "config", "protocol.file.allow", "never");
+		await env.exec("echo later > tracked.txt", {}, BACKGROUND_CONTEXT).catch(() => undefined);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+		// So does a failure in sending the commits, before the working tree is sent.
+		git(folder, "config", "--unset", "protocol.file.allow");
+		await set.idle(1);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).not.toBe("");
+		broken = true;
+		await env.exec("git commit -q --allow-empty -m later", {}, BACKGROUND_CONTEXT).catch(() => undefined);
+		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.close();
 	});
 });

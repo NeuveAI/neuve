@@ -528,6 +528,19 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	return {};
 }
 
+/** Every folder a channel's chats cloned into their isolates, by chat, from the host's clone lists under `root`. */
+export async function clonedFolders(root: string, channel: string): Promise<{ chat: number; cwd: string }[]> {
+	const prefix = isolateName(channel, 0).slice(0, -1);
+	const found: { chat: number; cwd: string }[] = [];
+	for (const name of await readdir(join(root, "clones")).catch(() => [] as string[])) {
+		const chat = name.slice(prefix.length);
+		if (!name.startsWith(prefix) || !/^\d+$/.test(chat)) continue;
+		const listed = await readFile(join(root, "clones", name), "utf8");
+		for (const cwd of new Set(listed.split("\0").filter(Boolean))) found.push({ chat: Number(chat), cwd });
+	}
+	return found;
+}
+
 /**
  * Tears down every isolate of `channel`, as an archive or a delete does; returns those kept, by
  * chat. A chat whose VM is gone but whose clone list remains, as a teardown that failed part way
@@ -1016,21 +1029,33 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return next;
 		}
 
+		/** Sends the clone's commits, then its working tree; any failure drops the project's copy of the working tree, so no stale work is read. */
 		async #pushOnce(cwd: string, say: (text: string) => void, door: NonNullable<IsolateOptions["door"]>): Promise<void> {
-			const started = performance.now();
-			const result = await receiveFromIsolate({
-				isolate: this.name, clone: cwd, container, repository: mirror,
-				chat: agentName(channel, this.chat, cwd),
-				signal: this.#cut.signal,
-			});
-			const { before, after, refused } = result;
-			log(refused ? "warn" : "info", "isolate.push", {
-				chat: this.chat, isolate: this.name, cwd, before, after, ms: Math.round(performance.now() - started),
-				...(refused ? { refused } : {}),
-			});
-			if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
-			if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
-			await this.#pushWork(cwd);
+			try {
+				const started = performance.now();
+				const result = await receiveFromIsolate({
+					isolate: this.name, clone: cwd, container, repository: mirror,
+					chat: agentName(channel, this.chat, cwd),
+					signal: this.#cut.signal,
+				});
+				const { before, after, refused } = result;
+				log(refused ? "warn" : "info", "isolate.push", {
+					chat: this.chat, isolate: this.name, cwd, before, after, ms: Math.round(performance.now() - started),
+					...(refused ? { refused } : {}),
+				});
+				if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
+				if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+				await this.#pushWork(cwd);
+			} catch (error) {
+				await this.#dropWork(cwd);
+				throw error;
+			}
+		}
+
+		/** Drops the project's copy of the clone's working tree, logging when it stays. */
+		async #dropWork(cwd: string): Promise<void> {
+			const dropped = await run(["git", "-C", project, "update-ref", "-d", chatRefs(channel, this.chat, cwd).work]);
+			if (dropped.code !== 0) log("warn", "isolate.work.stale", { chat: this.chat, isolate: this.name, cwd, stderr: dropped.stderr.trim() });
 		}
 
 		/**
@@ -1050,9 +1075,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				: undefined;
 			if (!pushed?.after || pushed.refused) {
 				log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
-				const dropped = await run(["git", "-C", project, "update-ref", "-d", ref]);
-				if (dropped.code !== 0) log("warn", "isolate.work.stale", { chat: this.chat, isolate: this.name, cwd, stderr: dropped.stderr.trim() });
-				return;
+				return this.#dropWork(cwd);
 			}
 			const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
 			if (held !== pushed.after) await must(["git", "-C", project, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, `+${ref}:${ref}`], undefined, signal);

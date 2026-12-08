@@ -24,7 +24,7 @@ import { browser } from "./browser";
 import { desktop, desktopAvailable } from "./desktop";
 import { images } from "./images";
 import { models, seal } from "./keys";
-import { defaultModel } from "./manage";
+import { defaultModel, leaveIsolates } from "./manage";
 import { lines } from "./lines";
 import { failure, log, open } from "./log";
 import type { WorkerInfo, WorkerRequest } from "./protocol";
@@ -58,7 +58,7 @@ if (!existsSync(paths.record)) {
 	log("info", "worker.deleted");
 	process.exit(0);
 }
-const record = catalog.read(id);
+let record = catalog.read(id);
 // A hosted or moving channel's local storage is parked; waking it would fork the channel's history.
 if (record.hosted || record.moving) {
 	rmSync(paths.pid, { force: true });
@@ -66,6 +66,8 @@ if (record.hosted || record.moving) {
 	process.exit(0);
 }
 log("info", "worker.start", { bun: Bun.version });
+// An isolated channel whose Apple's container is gone carries on in the Mac's folders.
+if (record.isolated && !config.isolates) record = await leaveIsolates(id);
 
 // Model SDKs turn a failed request into "Connection error." and pi-ai keeps only that message, so
 // the network error that explains it is logged here before it is wrapped.
@@ -85,7 +87,7 @@ clearClose(paths.base);
 
 const envs = new Map<string, NodeExecutionEnv>();
 /** With isolates set up, a chat's calls run only in its isolate; the host's own Git calls name no chat. */
-const isolatesRoot = catalog.isolatesOf(record);
+const isolatesRoot = record.isolated ? config.isolates : undefined;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
 	channel: id,

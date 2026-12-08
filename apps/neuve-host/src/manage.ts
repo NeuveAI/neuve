@@ -16,7 +16,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host } from "./host-config";
-import { teardownChannel } from "./isolate";
+import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -200,10 +200,51 @@ export async function archive(
 	return record;
 }
 
+/**
+ * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good: each
+ * folder a chat's isolate cloned takes the commits that clone last sent, then its working tree when
+ * it was last sent on those commits. A plan's lane, only a branch while isolated, is checked out
+ * first. The person's own checkout, a folder holding work of its own, and one those commits don't
+ * follow from keep what they have, logged with the ref the commits wait at. The clones stay in
+ * their stopped VMs until the channel is archived with the container back.
+ */
+export async function leaveIsolates(id: string): Promise<catalog.Listing> {
+	const record = catalog.read(id);
+	const lanes = catalog.paths(record).lanes;
+	for (const { chat, cwd } of await clonedFolders(join(host.home, "isolates"), id)) {
+		const { head, work } = chatRefs(id, chat, cwd);
+		const commit = async (ref: string) => {
+			const found = await git(record.project, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+			return found.status === 0 ? found.stdout.trim() : "";
+		};
+		const sent = await commit(head);
+		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
+		if (!sent) { kept("nothing sent"); continue; }
+		if (cwd === record.project) { kept("the person's own checkout"); continue; }
+		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
+		if (!existsSync(cwd) && name && !name.includes("/")) await git(record.project, ["worktree", "add", "--", cwd, `${record.prefix || record.name}/${name}`]);
+		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
+		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
+		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
+		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
+		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
+		// A working tree sent before the last commits would undo them.
+		// A folder already ahead of the commits keeps its own; their working tree would undo them.
+		const at = await git(cwd, ["rev-parse", "HEAD"]);
+		const current = at.stdout.trim() === sent && await commit(`${work}^`) === sent;
+		if (current) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
+		// A working tree not sent since the last commits stays in the VM.
+		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });
+	}
+	const { isolated: _, ...left } = catalog.read(id);
+	catalog.write(left);
+	return left;
+}
+
 /** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
 async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
-	// Without Apple's container an isolated channel's VMs and uncommitted work wait for its return.
-	if (!host.isolates || !record.isolated) return undefined;
+	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
+	if (!host.isolates) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
