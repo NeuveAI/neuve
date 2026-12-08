@@ -379,7 +379,7 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
 });
 
-test("with Apple's container gone, archive and delete save what each chat sent, drop its refs, and keep the channel until its VMs can be removed", async () => {
+test("with Apple's container gone, archive and delete save what each chat sent and drop its refs, and a delete goes through, leaving the VMs, once no chat's work waits in one", async () => {
 	const { home, project } = await local();
 	Object.assign(config, { isolates: join(home, "isolates") });
 	let record: catalog.Listing;
@@ -433,10 +433,10 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 
 	const why = [`The isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`, `The isolate of chat 2 was kept: ${vm}`, `The isolate of chat 5 was kept: ${unsent}`].sort();
 	const refused = await remove(record.id).then(() => "", (error: Error) => error.message);
-	expect(refused.split("\n")[0]).toBe("An isolate holds work that could not be saved, so the channel was kept.");
-	expect(refused.split("\n").slice(1).sort()).toEqual(why);
+	// The delete is refused only for the work it could not save, and names no isolate whose work it did save.
+	expect(refused).toBe(`An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat 5 was kept: ${unsent}`);
 
-	// The channel stays, out of its isolates, with every clone list, so nothing of its VMs is orphaned.
+	// The channel stays, out of its isolates, with every clone list, those of the saved chats too, so the teardown with the container back finds their VMs' folders.
 	expect(catalog.read(record.id).isolated).toBeUndefined();
 	for (const chat of [ROOT_CONVERSATION_ID, 2, 5]) expect(existsSync(list(chat))).toBe(true);
 	// The moved lane took the chat's commits, and its working tree was saved with the lane, where the host restores it from.
@@ -464,8 +464,19 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	expect(archived.kept?.split("\n").sort()).toEqual(why);
 	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
 	expect(refs(project)).toEqual([waits.head]);
-	// Once the VMs are gone their clone lists are too, and the chat is still told of its snapshot.
-	await rm(clones, { recursive: true });
+
+	// Once a branch holds the commits that waited, the delete goes through: the channel, its chats' refs and their clone lists go, and the snapshots stay.
+	git(project, "branch", "landed", waits.sent);
+	await remove(record.id);
+	expect(() => catalog.read(record.id)).toThrow();
+	expect(readdirSync(clones)).toEqual([]);
+	expect(refs(project)).toEqual([]);
+	expect(refs(mirror)).toEqual([]);
+	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
+	expect(git(project, "show", `refs/neuve/snapshots/${lane.branch}:draft.txt`)).toBe("uncommitted");
+	// Each VM left behind is logged once, by name, and none before the delete went through.
+	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+	expect(logs.filter(line => line.event === "isolate.abandoned").map(line => line.isolate).sort()).toEqual([ROOT_CONVERSATION_ID, 2, 5].map(chat => list(chat).slice(clones.length + 1)).sort());
 	expect([...(await told()).keys()]).toEqual([2]);
 });
 
