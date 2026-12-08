@@ -603,22 +603,29 @@ export async function clonedFolders(root: string, channel: string): Promise<{ ch
 }
 
 /**
- * What a chat of a channel that left its isolates is told at its first shell call in a folder its
- * commits did not move to: where they wait, at the chat's own ref or, once an archive saved them,
- * at its snapshot. Keyed by `key(cwd, chat)`.
+ * What each chat of a channel that left its isolates is told at its first shell call: where the
+ * work of its isolates that is not in its folders waits in the project's repository. That is the
+ * chat's ref for a folder its commits did not move to, and every snapshot saved under the chat's
+ * own name, which no isolate will restore; a snapshot's message names its folder.
  */
-export async function leftBehind({ root, channel, project, key }: { root: string; channel: string; project: string; key: (cwd: string, chat: number) => string }): Promise<Map<string, string>> {
-	const notices = new Map<string, string>();
-	const held = async (ref: string) => (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+export async function leftBehind({ root, channel, project }: { root: string; channel: string; project: string }): Promise<Map<number, string>> {
+	const waits = new Map<number, string[]>();
+	const wait = (chat: number, line: string) => waits.set(chat, [...waits.get(chat) ?? [], line]);
 	for (const { chat, cwd } of await clonedFolders(root, channel)) {
 		const { head } = chatRefs(channel, chat, cwd);
-		const sent = await held(head);
-		const snapshot = snapshotRef(agentName(channel, chat, cwd));
-		const here = sent && existsSync(join(cwd, ".git")) && (await run(["git", "-C", cwd, "merge-base", "--is-ancestor", sent, "HEAD"])).code === 0;
-		const ref = sent ? (here ? "" : head) : await held(snapshot) ? snapshot : "";
-		if (ref) notices.set(key(cwd, chat), `\nThe work this chat did in its isolate of this folder was not moved here when the channel left its isolates, because the folder is the person's own or held other work. It waits at ${ref} in the project's repository.\n`);
+		const sent = (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${head}^{commit}`])).stdout.trim();
+		if (!sent) continue;
+		const here = existsSync(join(cwd, ".git")) && (await run(["git", "-C", cwd, "merge-base", "--is-ancestor", sent, "HEAD"])).code === 0;
+		if (!here) wait(chat, `${head} (the commits made in ${cwd})`);
 	}
-	return notices;
+	const prefix = snapshotRef(`${digest(channel).slice(0, 12)}-`);
+	const saved = await run(["git", "-C", project, "for-each-ref", "--format=%(refname)%00%(contents:subject)", `${prefix}*`]);
+	for (const line of saved.stdout.split("\n").filter(Boolean)) {
+		const [ref, subject] = line.split("\0");
+		const chat = Number(ref!.slice(prefix.length).split("-")[0]);
+		if (Number.isSafeInteger(chat)) wait(chat, `${ref} (${subject})`);
+	}
+	return new Map([...waits].map(([chat, lines]) => [chat, `\nWork this chat did in its isolate, before the channel left its isolates, is not in its folders. It waits in the project's repository at:\n${lines.join("\n")}\n`]));
 }
 
 /**

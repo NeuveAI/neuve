@@ -454,16 +454,19 @@ test("with Apple's container gone, archive and delete save what each chat sent, 
 	expect(git(theirs, "rev-parse", "HEAD")).toBe(lane.base);
 
 	// Each chat is told where the commits that did not move wait, and the one whose work moved is told nothing.
-	const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project, key: (cwd, chat) => `${chat} ${cwd}` });
-	expect([...told.keys()].sort()).toEqual([`2 ${held.path}`, `5 ${theirs}`]);
-	expect(told.get(`2 ${held.path}`)).toContain(`It waits at ${snapshot} in the project's repository.`);
-	expect(told.get(`5 ${theirs}`)).toContain(`It waits at ${waits.head} in the project's repository.`);
+	const told = () => leftBehind({ root: join(home, "isolates"), channel: record.id, project });
+	expect([...(await told()).keys()].sort()).toEqual([2, 5]);
+	expect((await told()).get(2)).toContain(`\n${snapshot} (Work last sent from ${held.path}, saved while its isolate could not be torn down)\n`);
+	expect((await told()).get(5)).toContain(`\n${waits.head} (the commits made in ${theirs})\n`);
 
 	// An archive does the same again, changing nothing, and says why each isolate is kept.
 	const archived = await archive(record.id, true);
 	expect(archived.kept?.split("\n").sort()).toEqual(why);
 	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
 	expect(refs(project)).toEqual([waits.head]);
+	// Once the VMs are gone their clone lists are too, and the chat is still told of its snapshot.
+	await rm(clones, { recursive: true });
+	expect([...(await told()).keys()]).toEqual([2]);
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
@@ -884,7 +887,7 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		expect(JSON.stringify(replay)).toContain("First command done");
 		expect(JSON.stringify(replay)).toContain("Reopened successfully");
 		// The chat's first shell call in the lane after the worker started said where those commits wait.
-		expect(JSON.stringify(replay)).toContain(`It waits at ${waiting} in the project's repository.`);
+		expect(JSON.stringify(replay)).toContain(`It waits in the project's repository at:\\n${waiting} (the commits made in ${lane.path})`);
 		await client.request({ op: "archive", channel: record.id, archived: true });
 	} finally { client.close(); await host.close(); }
 }, 60_000);
