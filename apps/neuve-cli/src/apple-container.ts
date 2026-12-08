@@ -48,33 +48,71 @@ const KERNEL = join(
   "Library/Application Support/com.apple.container/kernels/default.kernel-arm64",
 );
 
+/**
+ * Where Apple's container stands on this Mac. `unsupported`, `absent` and `no-kernel` wait for the
+ * person: another Mac, an install, or setup. `stopped` is the only one that can pass by itself: it
+ * is installed and set up but doesn't answer, as after a restart or while it is still starting.
+ */
+export type ContainerState =
+  "ready" | "unsupported" | "absent" | "no-kernel" | "stopped";
+
+export const containerState = (
+  path = process.env["PATH"] ?? "",
+  kernel = KERNEL,
+  supported = canRunContainer(),
+): ContainerState =>
+  !supported
+    ? "unsupported"
+    : findProgram("container", undefined, path) === undefined
+      ? "absent"
+      : !existsSync(kernel)
+        ? "no-kernel"
+        : succeeds(["container", "system", "status"], path)
+          ? "ready"
+          : "stopped";
+
 /** Whether Apple's container can boot a VM on this Mac now: it answers, and its default kernel is there. */
 export const containerAnswers = (
   path = process.env["PATH"] ?? "",
   kernel = KERNEL,
-) =>
-  canRunContainer() &&
-  existsSync(kernel) &&
-  succeeds(["container", "system", "status"], path);
+) => containerState(path, kernel) === "ready";
 
 /**
- * Whether chats run in isolates: Apple's container can boot a VM, after starting it when it is
- * installed but stopped, as after a restart; having installed it is the person's choice. The
- * default kernel is never installed here, since that downloads it; setup does.
+ * How many times a stopped container is started, how long each start may take, and the wait before
+ * the second; each later wait doubles. Together they stay well inside the time a workspace's start
+ * is given, and a start still running when its time is up is found by the next check.
  */
-export const containerRuns = (path = process.env["PATH"] ?? "") => {
-  if (
-    !canRunContainer() ||
-    findProgram("container", undefined, path) === undefined
-  )
-    return false;
-  if (containerAnswers(path)) return true;
-  succeeds(
-    ["container", "system", "start", "--disable-kernel-install"],
-    path,
-    60_000,
-  );
-  return containerAnswers(path);
+const STARTS = 3;
+const START = 20_000;
+const WAIT = 2_000;
+
+/**
+ * Where Apple's container stands once a stopped one has been started: chats run in isolates only
+ * when it is `ready`. A stopped one is started up to three times with a doubling wait between, since
+ * a start can fail or run out of time and pass on the next try; any other state is returned at once,
+ * since no retry changes it. The default kernel is never installed here, since that downloads it;
+ * setup does.
+ */
+export const containerRuns = (
+  path = process.env["PATH"] ?? "",
+  options: {
+    readonly kernel?: string;
+    readonly supported?: boolean;
+    readonly wait?: number;
+  } = {},
+): ContainerState => {
+  const state = () => containerState(path, options.kernel, options.supported);
+  let found = state();
+  for (let tries = 0; found === "stopped" && tries < STARTS; tries++) {
+    if (tries) Bun.sleepSync((options.wait ?? WAIT) * 2 ** (tries - 1));
+    succeeds(
+      ["container", "system", "start", "--disable-kernel-install"],
+      path,
+      START,
+    );
+    found = state();
+  }
+  return found;
 };
 
 /** What the offer runs, with the person's terminal; the exit code. */

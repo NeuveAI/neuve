@@ -201,12 +201,14 @@ export async function archive(
 }
 
 /**
- * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good: each
- * folder a chat's isolate cloned takes the commits that clone last sent, then its working tree when
- * it was last sent on those commits. A plan's lane, only a branch while isolated, is checked out
- * first. The person's own checkout, a folder holding work of its own, and one those commits don't
- * follow from keep what they have, logged with the ref the commits wait at. The clones stay in
- * their stopped VMs until the channel is archived with the container back.
+ * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good. Only
+ * a lane the host made moves, known by its folder and its branch, as archiving knows it: it takes
+ * the commits its chat's clone last sent, then that clone's working tree when it was last sent on
+ * those commits. A plan's lane, only a branch while isolated, is checked out first. Every other
+ * folder is the person's and is never touched; a lane holding work of its own, one on another
+ * branch, and one those commits don't follow from keep what they have. Each folder kept is logged
+ * with the ref its commits wait at. The clones stay in their stopped VMs until the channel is
+ * archived with the container back.
  */
 export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	const record = catalog.read(id);
@@ -220,15 +222,16 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		const sent = await commit(head);
 		const kept = (reason: string) => log("warn", "isolate.left.kept", { channel: id, chat, path: cwd, ref: head, reason });
 		if (!sent) { kept("nothing sent"); continue; }
-		if (cwd === record.project) { kept("the person's own checkout"); continue; }
 		const name = lanes && cwd.startsWith(`${lanes}/`) ? cwd.slice(lanes.length + 1) : "";
-		if (!existsSync(cwd) && name && !name.includes("/")) await git(record.project, ["worktree", "add", "--", cwd, `${record.prefix || record.name}/${name}`]);
+		if (!name || name.includes("/")) { kept("not a lane the host made"); continue; }
+		const branch = `${record.prefix || record.name}/${name}`;
+		if (!existsSync(cwd)) await git(record.project, ["worktree", "add", "--", cwd, branch]);
 		if (!existsSync(join(cwd, ".git"))) { kept("no folder"); continue; }
+		if ((await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).stdout.trim() !== branch) { kept("on another branch"); continue; }
 		// Do not let status.showUntrackedFiles=no hide the person's files from the restore.
 		const own = await git(cwd, ["status", "--porcelain", "--untracked-files=all"], ["status.showUntrackedFiles=normal"]);
 		if (own.status !== 0 || own.stdout.trim()) { kept("work of its own"); continue; }
 		if ((await git(cwd, ["merge", "--ff-only", "--quiet", sent])).status !== 0) { kept("the commits don't follow from it"); continue; }
-		// A working tree sent before the last commits would undo them.
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
 		const current = at.stdout.trim() === sent && await commit(`${work}^`) === sent;

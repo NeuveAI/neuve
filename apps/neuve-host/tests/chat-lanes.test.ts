@@ -335,6 +335,16 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	git(ahead.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "newer on the Mac");
 	const unsent = join(catalog.paths(record).lanes, "never-sent");
 	await listed(4, ahead.path, unsent);
+	// A clean worktree the person made, and a lane switched to another branch: the chat's commits follow from both.
+	const theirs = join(home, "theirs");
+	git(record.project, "worktree", "add", "-q", "-b", "person/theirs", theirs, "HEAD");
+	const theirRefs = chatRefs(record.id, 5, theirs);
+	git(record.project, "update-ref", theirRefs.head, commit(theirs, "agent.txt", "committed\n"));
+	const switched = owned(record, "chat-6");
+	git(record.project, "update-ref", chatRefs(record.id, 6, switched.path).head, commit(switched.path, "agent.txt", "committed\n"));
+	git(switched.path, "checkout", "-q", "-b", "person/elsewhere");
+	await listed(5, theirs);
+	await listed(6, switched.path);
 
 	const left = await leaveIsolates(record.id);
 
@@ -349,7 +359,12 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(await readFile(join(kept.path, "mine.txt"), "utf8")).toBe("the person's own\n");
 	const logs = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: 2, path: kept.path, ref: other.head }));
-	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: ROOT_CONVERSATION_ID, path: record.project }));
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", channel: record.id, chat: ROOT_CONVERSATION_ID, path: record.project, reason: "not a lane the host made" }));
+	// A folder the host didn't make is the person's: its branch stays where it was, and the commits wait at the chat's ref.
+	expect(git(theirs, "rev-parse", "HEAD")).toBe(lane.base);
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 5, path: theirs, ref: theirRefs.head, reason: "not a lane the host made" }));
+	expect(git(switched.path, "rev-parse", "HEAD")).toBe(switched.base);
+	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 6, path: switched.path, reason: "on another branch" }));
 	// The plan's lane is checked out on its branch at the chat's commits, without the older working tree.
 	expect(git(plan, "symbolic-ref", "--short", "HEAD")).toBe(planBranch);
 	expect(git(plan, "rev-parse", "HEAD")).toBe(git(record.project, "rev-parse", planRefs.head));
