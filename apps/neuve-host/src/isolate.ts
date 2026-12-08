@@ -537,7 +537,10 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				}
 				const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 				const held = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", head!, "refs/heads"], undefined, signal);
-				if (tree === base && held && inner.every((each) => each.held)) {
+				// Once the channel left its isolates, archiving the lane's folder saves the work that moved there under its branch.
+				const lane = left && lanes && cwd.startsWith(`${lanes.lanes}/`) && !cwd.slice(lanes.lanes.length + 1).includes("/") ? snapshotRef(lanePlace(lanes, cwd.slice(lanes.lanes.length + 1)).branch) : "";
+				const moved = lane !== "" && (await run(["git", "-C", project, "rev-parse", "--quiet", `${lane}^`, `${lane}^{tree}`], undefined, signal)).stdout.trim() === `${head}\n${tree}`;
+				if (moved || tree === base && held && inner.every((each) => each.held)) {
 					// The work of a snapshot this clone was restored from is in the clone, so its ref goes.
 					for (const each of [{ restored, repository: project }, ...inner]) {
 						if (each.restored) await run(["git", "-C", each.repository, "update-ref", "-d", ref, each.restored], undefined, signal);
@@ -604,7 +607,7 @@ export async function clonedFolders(root: string, channel: string): Promise<{ ch
 
 /**
  * What each chat of a channel that left its isolates is told at its first shell call: where the
- * work of its isolates that is not in its folders waits in the project's repository. That is the
+ * work of its isolates that was saved apart from its folders waits in the project's repository. That is the
  * chat's ref for a folder its commits did not move to, and every snapshot saved under the chat's
  * own name, which no isolate will restore; a snapshot's message names its folder.
  */
@@ -625,7 +628,7 @@ export async function leftBehind({ root, channel, project }: { root: string; cha
 		const chat = Number(ref!.slice(prefix.length).split("-")[0]);
 		if (Number.isSafeInteger(chat)) wait(chat, `${ref} (${subject})`);
 	}
-	return new Map([...waits].map(([chat, lines]) => [chat, `\nWork this chat did in its isolate, before the channel left its isolates, is not in its folders. It waits in the project's repository at:\n${lines.join("\n")}\n`]));
+	return new Map([...waits].map(([chat, lines]) => [chat, `\nWork this chat did in its isolate was saved apart from its folders when the channel left its isolates. It waits in the project's repository at:\n${lines.join("\n")}\n`]));
 }
 
 /**

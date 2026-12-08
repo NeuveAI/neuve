@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 
 import { lanePlace } from "@ace/channel/external-lanes";
 
-import { type Arrival, agentName, cloneScript, isolates, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, cloneScript, isolates, leftBehind, teardown, teardownChannel } from "../src/isolate";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -977,6 +977,29 @@ test("a teardown without Apple's container saves what the chat sent and keeps it
 		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
 		expect(await readdir(join(root, "clones"))).toEqual([]);
 		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+	});
+});
+
+test("once a channel left its isolates, a teardown saves nothing under the chat's name for work its lane's folder was archived with", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "chat-1");
+		git(folder, "branch", lane.branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived() {} } });
+		expect((await set.env(lane.path, 1).exec("git commit -q --allow-empty -m moved && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		await set.close();
+		// As leaving moved the commits and the draft to the lane's folder, and archiving it saved them under its branch.
+		const head = git(lane.path, "rev-parse", "HEAD");
+		git(folder, "fetch", "-q", lane.path, `HEAD:${lane.branch}`);
+		git(lane.path, "add", "notes.txt");
+		const saved = git(folder, "commit-tree", git(lane.path, "write-tree"), "-p", head, "-m", "the lane's own snapshot");
+		git(lane.path, "reset", "-q");
+		git(folder, "update-ref", `refs/neuve/snapshots/${lane.branch}`, saved);
+
+		expect(await teardownChannel({ root, channel: "c", project: folder, lanes, left: true, container, log })).toEqual(new Map());
+		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve/snapshots")).toBe(`refs/neuve/snapshots/${lane.branch}`);
+		expect(await leftBehind({ root, channel: "c", project: folder })).toEqual(new Map());
 	});
 });
 
