@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
-import { fetchBase } from "../src/changes";
+import { changes, fetchBase, patch } from "../src/changes";
 import type { Changes } from "../src/protocol";
-import { Fixture, git, plantNested, scratchEnv } from "./helpers";
+import { Fixture, git, plantNested, project, scratchEnv } from "./helpers";
 
 // An agent writes anything below its lane's own .git, including a nested repository's settings,
 // and Git started by the host must never run them.
@@ -171,5 +172,49 @@ test("status-shaped filenames do not become rename headers for another file's pa
 		expect(patch).not.toContain("unrelated-marker");
 	} finally {
 		await fixture.dispose();
+	}
+});
+
+// An isolated chat's folder on the host does not hold its work: its commits and its working tree
+// reach the project at two refs, and the Diff reads those, wherever the chat's folder is.
+test("an isolated chat's changes are read from its refs in the project, not from a folder", async () => {
+	const root = await mkdtemp(join(tmpdir(), "neuve-isolated-changes-"));
+	const env = scratchEnv(root, root);
+	try {
+		const { project: dir, lane } = await project(root);
+		const place = join(root, "only in the isolate");
+		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work" };
+		const read = () => changes(env, place, dir, lane, BACKGROUND_CONTEXT, tip);
+		const empty = await read();
+		expect(empty).toMatchObject({ cwd: place, lane: "work", files: [] });
+		expect(empty.base).toBe(empty.head);
+
+		await writeFile(join(lane.path, "README.md"), "committed\n");
+		git(lane.path, "commit", "-qam", "agent's commit");
+		const head = git(lane.path, "rev-parse", "HEAD").trim();
+		git(dir, "update-ref", tip.head, head);
+		await writeFile(join(lane.path, "README.md"), "uncommitted\n");
+		await writeFile(join(lane.path, "loose.txt"), "loose\n");
+		git(lane.path, "add", "-A");
+		const work = git(dir, "commit-tree", git(lane.path, "write-tree").trim(), "-p", head, "-m", "work").trim();
+		git(dir, "update-ref", tip.work, work);
+
+		const listed = await read();
+		expect(listed).toMatchObject({ cwd: place, head, against: "refs/heads/main" });
+		expect(listed.files.map(({ file, state }) => [file, state])).toEqual([
+			["README.md", "committed"], ["README.md", "uncommitted"], ["loose.txt", "uncommitted"],
+		]);
+		const patchOf = (file: string, state: "committed" | "uncommitted") =>
+			patch(env, place, dir, lane.base, file, state, BACKGROUND_CONTEXT, tip);
+		expect(await patchOf("README.md", "committed")).toContain("+committed");
+		expect(await patchOf("README.md", "uncommitted")).toContain("+uncommitted");
+		expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+
+		// A working tree sent on another HEAD than the one that arrived is not this head's work.
+		git(dir, "update-ref", tip.head, git(dir, "rev-parse", "refs/heads/main").trim());
+		expect((await read()).files).toEqual([]);
+	} finally {
+		await env.cleanup(BACKGROUND_CONTEXT);
+		await rm(root, { recursive: true, force: true });
 	}
 });

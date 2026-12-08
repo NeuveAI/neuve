@@ -19,7 +19,7 @@ import { quote } from "../src/git";
 import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
-import type { AgentStartArgs, Build, Plan, Request, RunEnd, Said } from "../src/protocol";
+import type { AgentStartArgs, Build, Changes, Plan, Request, RunEnd, Said } from "../src/protocol";
 import { Fixture, git, MODEL, OWNER, scratchEnv, until, type Watch } from "./helpers";
 
 const context = BACKGROUND_CONTEXT;
@@ -1595,6 +1595,7 @@ function door() {
 		keep: undefined as string | undefined,
 		isolates: {
 			ref: (chat: ConversationId) => ref(chat),
+			work: (chat: ConversationId) => `${ref(chat)}-work`,
 			async landed(planRef: string) {
 				if (doors.failNext) { doors.failNext = false; throw new Error("The mirror could not take the branch."); }
 				landed.push(planRef);
@@ -1626,15 +1627,20 @@ async function advance(project: string, branch: string, file: string) {
 }
 
 test("with isolates, a plan's lanes are only branches: nothing is checked out on the host", async () => {
-	const run = await setup({ isolates: door().isolates });
+	const doors = door();
+	const run = await setup({ isolates: doors.isolates });
 	const { plan, lane, scoped } = await startPathScope(run);
 	for (const each of [plan, lane]) {
 		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
 		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim()).toBe(each.base!);
 	}
 	expect(git(run.fixture.project, "worktree", "list", "--porcelain")).not.toContain(plan.branch);
-	// Reading a lane's live work inside its isolate is not built: the host refuses rather than read a folder.
-	await expect(run.fixture.request({ op: "changes", chat: scoped })).rejects.toThrow("cannot be read on the host yet");
+	// The lane's work is read from the chat's ref in the project, not from a folder.
+	expect(await run.fixture.request<Changes>({ op: "changes", chat: scoped })).toMatchObject({ files: [] });
+	await doors.commit(run.fixture.project, scoped, lane.branch, "landed.txt", "From the isolate\n");
+	const read = await run.fixture.request<Changes>({ op: "changes", chat: scoped });
+	expect(read.files.map(({ file, state }) => [file, state])).toEqual([["landed.txt", "committed"]]);
+	expect(await run.fixture.request<string>({ op: "patch", chat: scoped, file: "landed.txt", state: "committed" })).toContain("+From the isolate");
 });
 
 test("with isolates, agent_land moves the plan's branch to the agent's ref by compare-and-swap and pushes it", async () => {

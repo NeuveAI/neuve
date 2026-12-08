@@ -434,6 +434,34 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 	});
 });
 
+test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, and its own index is untouched", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		await writeFile(join(folder, "tracked.txt"), "before\n");
+		await writeFile(join(folder, ".gitignore"), "ignored.txt\n");
+		git(folder, "add", ".");
+		git(folder, "commit", "-qm", "tracked");
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const ref = set.work(1, folder);
+		const env = set.env(folder, 1);
+		const tree = () => git(folder, "ls-tree", "-r", "--name-only", ref).split("\n");
+
+		expect((await env.exec("echo after > tracked.txt && echo new > loose.txt && echo no > ignored.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const head = git(folder, "rev-parse", "HEAD");
+		expect(git(folder, "rev-parse", `${ref}^`)).toBe(head);
+		expect(tree()).toEqual([".gitignore", "loose.txt", "tracked.txt"]);
+		expect(git(folder, "show", `${ref}:tracked.txt`)).toBe("after");
+		expect(git(folder, "diff", "--cached", "--name-only")).toBe("");
+
+		// A file tool makes no shell call, so its edit leaves when the turn ends.
+		expect((await env.writeFile(join(folder, "edited.txt"), "edited\n", BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(tree()).not.toContain("edited.txt");
+		await set.idle(1);
+		expect(tree()).toContain("edited.txt");
+		await set.close();
+	});
+});
+
 /** Writes a .gitmodules whose url Git's fsck refuses, so the door refuses any push carrying it. */
 const HOSTILE = `printf '[submodule "x"]\\n\\turl = --upload-pack=touch\\n' > .gitmodules`;
 

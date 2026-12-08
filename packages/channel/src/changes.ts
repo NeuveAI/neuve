@@ -55,6 +55,45 @@ async function base(
 	return { base: fork.trim(), head, against };
 }
 
+/**
+ * Where an isolated chat's work reaches the project: `head` is the ref its clone's HEAD arrives at
+ * after each shell call, and `work` the ref its working tree arrives at, as one commit on that HEAD
+ * holding its uncommitted and untracked files. Either is absent until the first arrival.
+ */
+export type Tip = { head: string; work: string };
+
+/** A ref's commit in `project`, or undefined when the ref doesn't exist. */
+async function commitOf(env: ExecutionEnv, project: string, ref: string, context: Context) {
+	return (await read(env, project, ["rev-parse", "-q", "--verify", `${ref}^{commit}`], context, [0, 1])).trim()
+		|| undefined;
+}
+
+/**
+ * An isolated chat's range, read from its refs in the project: where its work forked from the
+ * lane's base, or from the project's HEAD for a chat on the checkout, and its working tree's commit
+ * when that commit was made on the same HEAD.
+ */
+async function isolatedRange(
+	env: ExecutionEnv,
+	place: string,
+	project: string,
+	target: string | undefined,
+	tip: Tip,
+	context: Context,
+) {
+	const against = place === project ? undefined : target || await legacy(env, project, project, context);
+	const [head, work] = await Promise.all([commitOf(env, project, tip.head, context), commitOf(env, project, tip.work, context)]);
+	if (!head) {
+		const at = (await read(env, project, ["rev-parse", against ?? "HEAD"], context)).trim();
+		return { base: at, head: at, against, work: undefined };
+	}
+	const fork = await read(env, project, ["merge-base", head, against ?? "HEAD"], context).catch(() => {
+		throw new Error(`Could not find where the chat's work forked from ${against ?? "the project's HEAD"}.`);
+	});
+	const parent = work && (await read(env, project, ["rev-parse", `${work}^`], context)).trim();
+	return { base: fork.trim(), head, against, work: parent === head ? work : undefined };
+}
+
 /** `adds\tdels\tpath\0`, or `adds\tdels\t\0from\0to\0` for a rename; binary files count `-`. */
 function numstat(text: string): Stat[] {
 	const fields = text.split("\0");
@@ -150,7 +189,9 @@ export async function changes(
 	project: string,
 	lane: { name: string; base?: string } | undefined,
 	context: Context,
+	tip?: Tip,
 ): Promise<Changes> {
+	if (tip) return isolatedChanges(env, cwd, project, lane, tip, context);
 	const { against, ...range } = await base(env, cwd, project, lane?.base, context);
 	const stat = async (revisions: string[], state: Stat["state"]) =>
 		numstat(await read(env, cwd, ["diff", "-M", "--numstat", "-z", ...revisions], context))
@@ -188,6 +229,39 @@ export async function changes(
 }
 
 /**
+ * An isolated chat's changes, read from its refs in the project, since its folder on the host does
+ * not hold its work: commits since the fork, then its working tree against its HEAD as of the last
+ * arrival. Untracked files are listed as uncommitted, since the working tree's commit can't tell
+ * them apart. A file's version is the commit it was read from.
+ */
+async function isolatedChanges(
+	env: ExecutionEnv,
+	place: string,
+	project: string,
+	lane: { name: string; base?: string } | undefined,
+	tip: Tip,
+	context: Context,
+): Promise<Changes> {
+	const { against, work, ...range } = await isolatedRange(env, place, project, lane?.base, tip, context);
+	const stat = async (from: string, to: string, state: Stat["state"]) =>
+		numstat(await read(env, project, ["diff", "-M", "--numstat", "-z", from, to], context))
+			.map((change) => ({ ...change, state, version: `${state}:${to}` }));
+	const [behind, committed, uncommitted] = await Promise.all([
+		against && read(env, project, ["rev-list", "--count", `${range.head}..${against}`], context),
+		stat(range.base, range.head, "committed"),
+		work ? stat(range.head, work, "uncommitted") : [],
+	]);
+	return {
+		...(lane ? { lane: lane.name } : {}),
+		cwd: place,
+		...range,
+		...(against ? { against } : {}),
+		...(Number(behind) ? { behind: Number(behind) } : {}),
+		files: [...committed, ...uncommitted].slice(0, FILES),
+	};
+}
+
+/**
  * Fetches a lane's base when it is a remote-tracking branch, so `behind` can count what landed
  * on it. Kept apart from `changes`, which runs every Diff refresh and must stay local.
  */
@@ -216,15 +290,17 @@ export async function patch(
 	file: string,
 	state: Change["state"],
 	context: Context,
+	tip?: Tip,
 ): Promise<string> {
 	if (!file || file.startsWith("/") || file.split("/").includes("..") || file.includes("\0")) {
 		throw new Error(`Invalid path ${file}`);
 	}
 	const untracked = () =>
 		read(env, cwd, ["diff", "--no-index", "--", "/dev/null", file], context, [0, 1]);
+	const dir = tip ? project : cwd;
 	const tracked = async (...revisions: string[]) => {
 		// A renamed file's diff needs its old path in the pathspec too.
-		const status = await read(env, cwd, ["diff", "-M", "--name-status", "-z", ...revisions], context);
+		const status = await read(env, dir, ["diff", "-M", "--name-status", "-z", ...revisions], context);
 		const fields = status.split("\0");
 		const paths = [file];
 		for (let i = 0; i < fields.length - 1;) {
@@ -234,10 +310,18 @@ export async function patch(
 			const after = fields[i++]!;
 			if (after === file) paths.unshift(before);
 		}
-		return read(env, cwd, ["diff", "-M", ...revisions, "--", ...paths], context);
+		return read(env, dir, ["diff", "-M", ...revisions, "--", ...paths], context);
 	};
-	const from = async () => (await base(env, cwd, project, target, context)).base;
 	let text: string;
+	if (tip) {
+		const { base, head, work } = await isolatedRange(env, cwd, project, target, tip, context);
+		if (state === "committed") text = await tracked(base, head);
+		else if (state === "uncommitted") text = work ? await tracked(head, work) : "";
+		else if (state === "untracked") text = "";
+		else text = await tracked(base, work ?? head);
+		return text.length > PATCH ? `${text.slice(0, PATCH)}\n… (diff truncated)` : text;
+	}
+	const from = async () => (await base(env, cwd, project, target, context)).base;
 	if (state === "untracked") text = await untracked();
 	else if (state === "uncommitted") text = await tracked("HEAD");
 	else if (state === "committed") text = await tracked(await from(), "HEAD");

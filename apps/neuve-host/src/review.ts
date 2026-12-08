@@ -18,6 +18,7 @@ import * as catalog from "./catalog";
 import { config } from "./host-config";
 import type { Connection } from "./client";
 import { git, workLanes } from "./projects";
+import { chatRefs, chatRefsPattern } from "./isolate";
 import type { ReviewHandoff, LaneReviewHandoff, PullReviewHandoff, ReviewReceipt } from "./extension-protocol";
 
 export type Review = (handoff: ReviewHandoff) => Promise<ReviewReceipt>;
@@ -54,6 +55,24 @@ async function loose(cwd: string): Promise<{ head: string; paths: number }> {
 }
 
 /**
+ * An isolated chat's lane as it reached the project: the commit its clone's ref holds, and how many
+ * paths its working tree, sent as one commit on that commit, changes. Without that working tree's
+ * commit on the same head, its uncommitted work is unknown and counts as none.
+ */
+async function arrived(project: string, refs: { head: string; work: string }): Promise<{ head: string; paths: number }> {
+	const read = async (revision: string) => {
+		const result = await git(project, ["rev-parse", "-q", "--verify", "--end-of-options", revision]);
+		return result.status === 0 ? result.stdout.trim() : "";
+	};
+	const [head, work, parent] = await Promise.all([read(`${refs.head}^{commit}`), read(`${refs.work}^{commit}`), read(`${refs.work}^`)]);
+	if (!head) throw new ReviewRefusalError("nothing_to_review", "None of this chat's commits has reached the host yet");
+	if (!work || parent !== head) return { head, paths: 0 };
+	const changed = await git(project, ["diff", "--name-only", "-z", head, work]);
+	if (changed.status !== 0) throw new Error(changed.stderr.trim() || "Could not read the chat's uncommitted work");
+	return { head, paths: changed.stdout.split("\0").filter(Boolean).length };
+}
+
+/**
  * What a chat's lane holds for review: its commits from where it forked to its head. Work only on
  * disk is not in that history, so a lane with any is refused instead of reviewed partially; Git's
  * own status decides that, not the Diff's capped file list.
@@ -71,7 +90,10 @@ export async function handoff(
 	}
 	const changes = await connection.request<Changes>({ op: "changes", chat: id });
 	if (!changes.lane) throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
-	const { head, paths: count } = await loose(changes.cwd);
+	const project = catalog.read(channel).project;
+	// An isolated chat's folder on the host does not hold its work; its refs in the project do.
+	const cwd = config.isolates ? project : changes.cwd;
+	const { head, paths: count } = config.isolates ? await arrived(project, chatRefs(channel, id, changes.cwd)) : await loose(cwd);
 	if (head !== changes.head) {
 		throw new ReviewRefusalError("source_moved", `Lane ${changes.lane} moved while its review was prepared; try again`);
 	}
@@ -92,8 +114,8 @@ export async function handoff(
 		externalSources: sources,
 		channel,
 		chat: id,
-		project: catalog.read(channel).project,
-		cwd: changes.cwd,
+		project,
+		cwd,
 		lane: changes.lane,
 		...(changes.branch ? { branch: changes.branch } : {}),
 		...(changes.against ? { against: changes.against } : {}),
@@ -187,18 +209,17 @@ export async function nativeHandoff(
 	const lane = target.kind === "lane" ? snapshot.lane : null;
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
-	// An agent in an isolate keeps its lane there, not in a folder on the host.
-	if (lane && config.isolates)
-		throw new ReviewRefusalError("no_lane", "There is no lane review yet for an agent that works in an isolate");
-	const cwd = lane ? await lanePath(channel, lane.name, lane.path) : project;
-	const status = await loose(cwd);
+	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
+	const refs = lane && config.isolates ? chatRefs(channel, snapshot.chat, lane.path) : undefined;
+	const cwd = lane && !refs ? await lanePath(channel, lane.name, lane.path) : project;
+	const status = refs ? await arrived(project, refs) : await loose(cwd);
 	if (status.paths)
 		throw new ReviewRefusalError(
 			"uncommitted_changes",
 			`The review source has ${status.paths} uncommitted or untracked ${status.paths === 1 ? "path" : "paths"}; commit or remove ${status.paths === 1 ? "it" : "them"} before review`,
 		);
 	const { sourceBranch } = snapshot;
-	const branchRead = sourceBranch === undefined
+	const branchRead = sourceBranch === undefined && !refs
 		? await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])
 		: undefined;
 	const branch = sourceBranch ?? (branchRead?.status === 0 ? branchRead.stdout.trim() : undefined);
@@ -313,8 +334,9 @@ export async function validateNative(
 		throw new Error("The review provenance does not match its caller");
 	if (prepared.target.kind === "lane" && !h.lane)
 		throw new Error("A lane review requires its bound lane");
+	const isolated = prepared.target.kind === "lane" && h.lane !== undefined && config.isolates !== undefined;
 	const cwd =
-		prepared.target.kind === "lane" && h.lane
+		prepared.target.kind === "lane" && h.lane && !isolated
 			? await lanePath(channel, h.lane, h.cwd)
 			: h.project;
 	if (cwd !== h.cwd || (prepared.target.kind !== "lane" && h.lane))
@@ -326,7 +348,7 @@ export async function validateNative(
 	)
 		throw new Error("The pinned review range is unavailable or empty");
 	if (current && prepared.target.kind !== "pull-request") {
-		const status = await loose(cwd);
+		const status = isolated ? await stillArrived(cwd, channel, h.chat, h.head) : await loose(cwd);
 		const head = h.sourceBranch === undefined ? status.head : await commit(cwd, `refs/heads/${h.sourceBranch}`);
 		if (head !== h.head)
 			throw new ReviewRefusalError(
@@ -336,6 +358,20 @@ export async function validateNative(
 		if (status.paths)
 			throw new ReviewRefusalError("uncommitted_changes", "The review source has uncommitted or untracked paths");
 	}
+}
+
+/**
+ * An isolated lane's state at admission, found among the chat's refs by the head it was prepared
+ * at: unchanged when one of its clones' refs still holds that head, moved when none does.
+ */
+async function stillArrived(project: string, channel: string, chat: number, head: string): Promise<{ head: string; paths: number }> {
+	const listed = await git(project, ["for-each-ref", "--format=%(refname)", chatRefsPattern(channel, chat)]);
+	const refs = listed.stdout.split("\n").filter((ref) => ref && !ref.endsWith("-work"));
+	for (const ref of refs) {
+		const status = await arrived(project, { head: ref, work: `${ref}-work` }).catch(() => undefined);
+		if (status?.head === head) return status;
+	}
+	return { head: "", paths: 0 };
 }
 
 export async function projectReviewCard(card: Extract<ReviewCard, { kind: "review" }>, snapshot: ReviewFeedSnapshot, at: number): Promise<Extract<ReviewCard, { kind: "review" }>> {

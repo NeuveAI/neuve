@@ -35,7 +35,8 @@ export type BuildHost = {
 	/**
 	 * Present when each chat's work runs in its own isolate. A plan's lanes are then only branches in
 	 * the host's `repository`, with no folder on the host, and a chat's commits reach that repository
-	 * only at `ref(chat, path)`. Landing moves the plan's branch there by one compare-and-swap of the
+	 * only at `ref(chat, path)`, and its working tree, as one commit on that HEAD, at `work(chat, path)`.
+	 * Landing moves the plan's branch there by one compare-and-swap of the
 	 * ref, which checks nothing out and runs nothing; `landed` passes the moved branch on to the
 	 * isolates. `teardown` deletes a done agent's isolate once its work has left as a snapshot, or
 	 * says why it kept it.
@@ -43,6 +44,7 @@ export type BuildHost = {
 	isolates?: {
 		repository: string;
 		ref(chat: ConversationId, path: string): string;
+		work(chat: ConversationId, path: string): string;
 		landed(planRef: string): Promise<void>;
 		teardown(chat: ConversationId): Promise<{ kept?: string }>;
 	};
