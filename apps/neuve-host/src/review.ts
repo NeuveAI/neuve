@@ -15,7 +15,6 @@ import { project as repository } from "./github";
 import type { Changes, ChannelInfo } from "@ace/channel/protocol";
 
 import * as catalog from "./catalog";
-import { config } from "./host-config";
 import type { Connection } from "./client";
 import { git, workLanes } from "./projects";
 import { chatRefs, chatRefsPattern } from "./isolate";
@@ -96,10 +95,11 @@ export async function handoff(
 	}
 	const changes = await connection.request<Changes>({ op: "changes", chat: id });
 	if (!changes.lane) throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
-	const project = catalog.read(channel).project;
+	const record = catalog.read(channel);
+	const project = record.project;
 	// An isolated chat's folder on the host does not hold its work; its refs in the project do.
-	const cwd = config.isolates ? project : changes.cwd;
-	const { head, paths: count } = config.isolates ? await arrived(project, chatRefs(channel, id, changes.cwd)) : await loose(cwd);
+	const cwd = record.isolated ? project : changes.cwd;
+	const { head, paths: count } = record.isolated ? await arrived(project, chatRefs(channel, id, changes.cwd)) : await loose(cwd);
 	if (head !== changes.head) {
 		throw new ReviewRefusalError("source_moved", `Lane ${changes.lane} moved while its review was prepared; try again`);
 	}
@@ -216,7 +216,7 @@ export async function nativeHandoff(
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
 	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
-	const refs = lane && config.isolates ? chatRefs(channel, snapshot.chat, lane.path) : undefined;
+	const refs = lane && catalog.read(channel).isolated ? chatRefs(channel, snapshot.chat, lane.path) : undefined;
 	const cwd = lane && !refs ? await lanePath(channel, lane.name, lane.path) : project;
 	const status = refs ? await arrived(project, refs, snapshot.sourceBranch === undefined) : await loose(cwd);
 	if (status.paths)
@@ -340,7 +340,7 @@ export async function validateNative(
 		throw new Error("The review provenance does not match its caller");
 	if (prepared.target.kind === "lane" && !h.lane)
 		throw new Error("A lane review requires its bound lane");
-	const isolated = prepared.target.kind === "lane" && h.lane !== undefined && config.isolates !== undefined;
+	const isolated = prepared.target.kind === "lane" && h.lane !== undefined && catalog.read(channel).isolated === true;
 	const cwd =
 		prepared.target.kind === "lane" && h.lane && !isolated
 			? await lanePath(channel, h.lane, h.cwd)

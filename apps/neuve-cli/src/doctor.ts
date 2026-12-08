@@ -1,3 +1,4 @@
+import { containerStep } from "./apple-container.ts";
 import {
   assessLocalGitEnvironment,
   describeGitReadAssessment,
@@ -36,7 +37,7 @@ import {
 } from "./setup-steps.ts";
 import { defaultHookFile, inspectCapture } from "./capture/setup-hooks.ts";
 import { quote } from "./shell-quote.ts";
-import { commandScreen } from "./terminal.ts";
+import { commandScreen, plainScreen } from "./terminal.ts";
 import { inspectSkillForDoctor } from "./skills-cli.ts";
 import {
   findAgentPrograms,
@@ -674,7 +675,10 @@ const stepsCheck = async (
   const nothing = async () => [];
   const scopes = [
     await pendingSteps(
-      machineSteps(async () => "checked"),
+      machineSteps(
+        async () => "checked",
+        containerStep(plainScreen(async () => {})),
+      ),
       machineStepsRecord(home),
     ),
     ...(layout === undefined

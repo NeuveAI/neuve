@@ -48,6 +48,10 @@ Setup changes only `review.route`: every other setting stays as it was. It refus
 
 An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/neuve` and `bin/neuve-graph` to `neuve/` in the working tree and added `/neuve/` to the local Git exclude file. Neuve's own record there still counts, so such a repository stays set up. The next `neuve setup` removes that folder only when every part is provably Neuve's: real folders, its own record naming those links and this repository, links where it names them, an index it wrote, and nothing Git tracks. Otherwise it leaves the folder as it is and says so in one line; a project's own `neuve/` folder never stops setup. The exclude line stays; it is harmless. Files from the removed review stack (`neuve/backend.env`, `neuve/acp-initialize.json`, `neuve/ledger.sqlite`, `neuve/cache/graph/`) are not read, and you may delete them.
 
+## Isolates
+
+On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. When the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
+
 ## Review settings
 
 Your own [review settings](../../packages/harness/src/settings.ts) choose the model a review runs on. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. Without the file, reviews run on the Anthropic route.

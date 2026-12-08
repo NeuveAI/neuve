@@ -1,3 +1,4 @@
+import { containerStep } from "./apple-container.ts";
 import {
   CliFailure,
   unknownOptionRefusal,
@@ -402,7 +403,7 @@ export const runSetup = async (given: readonly string[]): Promise<number> => {
   const steps = { mode: "setup", version: CLI_VERSION, screen } as const;
   await runSteps({
     ...steps,
-    steps: machineSteps(programs.look),
+    steps: machineSteps(programs.look, containerStep(screen)),
     record: machineStepsRecord(homedir()),
     where: "this machine",
   });
@@ -836,7 +837,7 @@ export const runSetupUpgrade = async (
   const programs = agentLooks(AGENT_IDS, "upgrade", false, { screen });
   return upgradeSetup({
     home: homedir(),
-    machine: machineSteps(programs.look),
+    machine: machineSteps(programs.look, containerStep(screen)),
     foundPrograms: programs.found,
     repository: (stateDirectory, repository) =>
       repositorySteps(

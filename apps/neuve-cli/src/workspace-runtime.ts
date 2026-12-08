@@ -1,4 +1,5 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
+import { containerRuns } from "./apple-container.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { CliFailure } from "@neuve/runtime/failure";
 import {
@@ -120,6 +121,13 @@ export function workspaceDirectories(storage: Pick<ValidatedStorage, "paths">) {
   return { home, lanes };
 }
 
+/** Where the host keeps its isolates' mirrors, image recipe, server and clone lists. */
+function isolatesDirectory(home: string) {
+  const directory = join(home, "isolates");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return directory;
+}
+
 export function workspaceConfiguration(input: {
   storage: ValidatedStorage;
   environment: Record<string, string>;
@@ -175,8 +183,9 @@ export function workspaceConfiguration(input: {
       : input.port === 0
         ? { webPort: 0 }
         : {}),
-    ...(input.environment.NEUVE_ISOLATES
-      ? { isolates: input.environment.NEUVE_ISOLATES }
+    // Chats run in isolates when Apple's container works on the host's PATH; otherwise in the Mac's folders.
+    ...(containerRuns(input.environment.PATH ?? "")
+      ? { isolates: isolatesDirectory(home) }
       : {}),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,

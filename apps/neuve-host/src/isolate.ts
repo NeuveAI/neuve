@@ -366,6 +366,15 @@ export const WORK_SCRIPT = [
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
 ].join("\n");
 
+/** The file calls that can change what a clone's working tree holds. */
+const CHANGES = new Set(["writeFile", "appendFile", "truncateFile", "renameFile", "remove"]);
+
+/**
+ * What a chat is told when its isolate can't start. The cause stays in the log: Apple's container
+ * stopping or going away names a command or a service, which says nothing about what to do.
+ */
+const UNAVAILABLE = "This chat's isolate could not start, so nothing ran. Apple's container has to be running: container system start";
+
 /** Where the door keeps the working tree of a chat's clone of `cwd`, beside its commits. */
 const workName = (channel: string, chat: number, cwd: string) => `${agentName(channel, chat, cwd)}-work`;
 
@@ -919,7 +928,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					await this.ready(cwd);
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
-					return ws.close(1011, "This chat's isolate is unavailable, so nothing ran.");
+					return ws.close(1011, UNAVAILABLE);
 				}
 				if (ws.data.closed) return;
 				const child = Bun.spawn([container, "exec", "--interactive", this.name, "codex", "exec-server", "--listen", "stdio"], {
@@ -996,6 +1005,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return next;
 		}
 
+		/** A file call changed the clone, so the project's copy of its working tree is dropped until the next push. */
+		changed(cwd: string): Promise<void> {
+			if (!door) return Promise.resolve();
+			const ref = chatRefs(channel, this.chat, cwd).work;
+			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {}).then(async () => {
+				await must(["git", "-C", project, "update-ref", "-d", ref]);
+			});
+			this.#pushing.set(cwd, next);
+			return next;
+		}
+
 		async #pushOnce(cwd: string, say: (text: string) => void, door: NonNullable<IsolateOptions["door"]>): Promise<void> {
 			const started = performance.now();
 			const result = await receiveFromIsolate({
@@ -1030,7 +1050,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				: undefined;
 			if (!pushed?.after || pushed.refused) {
 				log("warn", "isolate.work.unsent", { chat: this.chat, isolate: this.name, cwd, ...(made.code ? { stderr: made.stderr.trim() } : {}), ...(pushed?.refused ? { refused: pushed.refused } : {}) });
-				await run(["git", "-C", project, "update-ref", "-d", ref]);
+				const dropped = await run(["git", "-C", project, "update-ref", "-d", ref]);
+				if (dropped.code !== 0) log("warn", "isolate.work.stale", { chat: this.chat, isolate: this.name, cwd, stderr: dropped.stderr.trim() });
 				return;
 			}
 			const held = (await run(["git", "-C", project, "rev-parse", "-q", "--verify", ref])).stdout.trim();
@@ -1095,9 +1116,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}),
 				]).finally(() => cut.removeEventListener("abort", severed));
 			} catch (error) {
-				const message = `This chat's isolate is unavailable, so nothing ran: ${error instanceof Error ? error.message : String(error)}`;
-				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message });
-				return refused(message);
+				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
+				return refused(UNAVAILABLE);
 			}
 			return await work();
 		} finally {
@@ -1115,6 +1135,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				target, cwd, method,
 				async () => {
 					const result = await (inner[method as keyof ExecutionEnv] as (...a: unknown[]) => Promise<unknown>)(...args);
+					if (CHANGES.has(method)) await target.changed(cwd).catch((error: unknown) => {
+						log("warn", "isolate.work.stale", { chat, isolate: target.name, cwd, message: String(error) });
+					});
 					if (method === "exec") {
 						const [, options, context] = args as Parameters<ExecutionEnv["exec"]>;
 						const notice = target.notice(cwd);

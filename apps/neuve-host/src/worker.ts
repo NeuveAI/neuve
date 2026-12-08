@@ -85,8 +85,9 @@ clearClose(paths.base);
 
 const envs = new Map<string, NodeExecutionEnv>();
 /** With isolates set up, a chat's calls run only in its isolate; the host's own Git calls name no chat. */
-const isolated = config.isolates ? isolates({
-	root: config.isolates,
+const isolatesRoot = catalog.isolatesOf(record);
+const isolated = isolatesRoot ? isolates({
+	root: isolatesRoot,
 	channel: id,
 	project: record.project,
 	...(config.lanes && paths.lanes ? { lanes: { lanes: paths.lanes, name: record.prefix || record.name } } : {}),

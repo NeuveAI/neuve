@@ -202,7 +202,8 @@ export async function archive(
 
 /** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
 async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
-	if (!host.isolates) return undefined;
+	// Without Apple's container an isolated channel's VMs and uncommitted work wait for its return.
+	if (!host.isolates || !record.isolated) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
