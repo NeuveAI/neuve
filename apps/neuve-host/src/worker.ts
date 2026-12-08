@@ -30,7 +30,8 @@ import { failure, log, open } from "./log";
 import type { WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config } from "./host-config";
-import { isolates } from "./isolate";
+import { config as hostHome } from "./config";
+import { isolates, leftBehind } from "./isolate";
 import { bringIn } from "./arrivals";
 
 const RETIRE_AFTER = 10 * 60_000;
@@ -109,6 +110,10 @@ const isolated = isolatesRoot ? isolates({
 // VMs a worker before this one left running, as one that crashed with calls open does.
 await isolated?.recover().catch((error: unknown) => log("warn", "isolate.recover.failed", failure(error)));
 const isolatedEnvs = new Map<string, ExecutionEnv>();
+const envKey = (cwd: string, chat: number | undefined) => JSON.stringify([cwd, chat]);
+/** What chats of a channel that left its isolates have yet to be told, each said once at the first shell call in its folder. */
+const waiting = isolated ? new Map<string, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project, key: envKey })
+	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<string, string>(); });
 const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
@@ -141,7 +146,7 @@ const channel = await openChannel({
 	images,
 	tabs: tabs(id),
 	env(cwd, chat) {
-		const key = JSON.stringify([cwd, chat]);
+		const key = envKey(cwd, chat);
 		if (isolated && chat !== undefined) {
 			let env = isolatedEnvs.get(key);
 			if (!env) isolatedEnvs.set(key, env = isolated.env(cwd, chat));
@@ -151,6 +156,15 @@ const channel = await openChannel({
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
 			envs.set(key, env = new NodeExecutionEnv({ cwd, shellEnv }));
+			if (waiting.has(key)) {
+				const exec = env.exec.bind(env);
+				env.exec = async (command, options, context) => {
+					const result = await exec(command, options, context);
+					const notice = waiting.get(key);
+					if (notice && waiting.delete(key)) options?.onOutput?.(notice, context);
+					return result;
+				};
+			}
 		}
 		return env;
 	},

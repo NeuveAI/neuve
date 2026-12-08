@@ -397,9 +397,33 @@ export type TeardownOptions = {
 	chat: number;
 	lanes?: Lanes;
 	container?: string;
+	/** Apple's container can't be asked, so only what the host holds of the isolate is cleaned up. */
+	absent?: boolean;
 	log: Log;
 	signal?: AbortSignal;
 };
+
+/**
+ * The snapshot of a chat's clone of `cwd` made from what it last sent to `project`, for when its VM
+ * can't be asked: the commit SNAPSHOT_SCRIPT makes of the same work, so the VM's own teardown later
+ * saves it as the same commit. Without a working tree sent on the commits, `snapshot` is the head
+ * itself. Nothing when the clone sent nothing, and `submodule` when its work holds one, whose own
+ * work only the VM has.
+ */
+async function sentSnapshot(project: string, channel: string, chat: number, cwd: string, signal?: AbortSignal) {
+	const refs = chatRefs(channel, chat, cwd);
+	const commit = async (revision: string) => (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${revision}^{commit}`], undefined, signal)).stdout.trim();
+	const head = await commit(refs.head);
+	if (!head) return undefined;
+	if (await commit(`${refs.work}^`) !== head) return { head, snapshot: head };
+	if (/^160000 /m.test(await must(["git", "-C", project, "ls-tree", "-r", refs.work], undefined, signal))) return "submodule" as const;
+	const snapshot = await must([
+		"env", "GIT_AUTHOR_NAME=Neuve", "GIT_AUTHOR_EMAIL=neuve@localhost", "GIT_COMMITTER_NAME=Neuve", "GIT_COMMITTER_EMAIL=neuve@localhost",
+		"GIT_AUTHOR_DATE=@0 +0000", "GIT_COMMITTER_DATE=@0 +0000",
+		"git", "-C", project, "commit-tree", `${refs.work}^{tree}`, "-p", head, "-m", `Snapshot of ${cwd} before its isolate was torn down`,
+	], undefined, signal);
+	return { head, snapshot };
+}
 
 /**
  * Tears down a chat's isolate. First the work of each folder cloned into it leaves through the door
@@ -412,20 +436,26 @@ export type TeardownOptions = {
  * it is deleted, and no snapshot ref of this run stays. A VM whose folders the host never listed is kept, since its
  * work can't be found. The VM is stopped on every path that does not delete it. Running it again
  * after it stopped part way does what was left: the same work gives the same snapshot.
+ *
+ * With `absent`, the VM can't be asked or removed, so the isolate is kept with its list of clones
+ * until a teardown with Apple's container back. What needs no container is still done: each
+ * folder's snapshot is made from the commits and working tree it last sent, and the chat's refs are
+ * deleted. A folder whose unlanded commits came without their working tree, or whose work holds a
+ * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, container = "container", log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, container = "container", absent = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
 	const touched = new Set<string>();
 	const started = performance.now();
-	const found = await run([container, "inspect", name], undefined, signal);
-	if (found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
-	if (found.code === 0) {
-		if ((JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state !== "running") {
+	const found = absent ? undefined : await run([container, "inspect", name], undefined, signal);
+	if (found && found.code !== 0 && !/not found/i.test(found.stderr)) throw new Error(`container inspect failed: ${found.stderr.trim() || `exit ${found.code}`}`);
+	if (!found || found.code === 0) {
+		if (found && (JSON.parse(found.stdout) as { status: { state: string } }[])[0]!.status.state !== "running") {
 			await must([container, "start", name], undefined, signal);
 		}
-		const stop = () => must([container, "stop", "--time", "1", name], undefined, signal);
+		const stop = async () => { if (found) await must([container, "stop", "--time", "1", name], undefined, signal); };
 		const kept = async (reason: string) => {
 			log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
 			await stop();
@@ -442,6 +472,17 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				const links: string[] = [];
 				const inner: (Saved & { held: boolean })[] = [];
 				const missing = (submodule: string) => log("warn", "isolate.submodule.skipped", { chat, isolate: name, cwd, submodule });
+				if (absent) {
+					const sent = await sentSnapshot(project, channel, chat, cwd, signal);
+					if (sent === "submodule") return await kept(`Its clone of ${cwd} holds a submodule, whose work waits in its VM for Apple's container.`);
+					if (!sent) continue;
+					const landed = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", sent.head, "refs/heads"], undefined, signal);
+					const [tree, base] = await Promise.all([sent.snapshot, sent.head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
+					if (landed && tree === base) continue;
+					if (sent.snapshot === sent.head) return await kept(`Its clone of ${cwd} holds commits no branch holds, and its working tree waits in its VM for Apple's container.`);
+					saves.push({ cwd, branch: "", ref, snapshot: sent.snapshot, restored: "", repository: project });
+					continue;
+				}
 				for (const module of await submodules(project, mirror, async () => (await source(project, lanes, cwd)).commit, missing, signal)) {
 					const clone = `${cwd}/${module.path}`;
 					await seed(module, signal);
@@ -512,7 +553,7 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 			await stop().catch(() => {});
 			throw error;
 		}
-		const deleted = await run([container, "delete", "--force", name], undefined, signal);
+		const deleted = found ? await run([container, "delete", "--force", name], undefined, signal) : { code: 0, stderr: "" };
 		if (deleted.code !== 0 && !/not found/i.test(deleted.stderr)) {
 			await stop().catch(() => {});
 			throw new Error(`container delete failed: ${deleted.stderr.trim() || `exit ${deleted.code}`}`);
@@ -520,8 +561,14 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	}
 	for (const repository of [project, ...[mirror, ...touched].filter((each) => existsSync(each))]) {
 		const refs = await must(["git", "-C", repository, "for-each-ref", "--format=%(refname)",
-			chatRefsPattern(channel, chat), `refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`], undefined, signal);
+			// The VM's clones borrow what its own refs in the mirror hold, so those stay with it.
+			chatRefsPattern(channel, chat), ...(absent ? [] : [`refs/neuve/isolates/${name}`, `refs/neuve/isolates/${name}-*`])], undefined, signal);
 		for (const ref of refs.split("\n").filter(Boolean)) await must(["git", "-C", repository, "update-ref", "-d", ref], undefined, signal);
+	}
+	if (absent) {
+		const reason = "Its VM can only be removed with Apple's container, which isn't running.";
+		log("warn", "isolate.kept", { chat, isolate: name, reason, ms: Math.round(performance.now() - started) });
+		return { kept: reason };
 	}
 	await rm(clonesOf(root, name), { force: true });
 	log("info", "isolate.torn.down", { chat, isolate: name, ms: Math.round(performance.now() - started) });
@@ -542,16 +589,35 @@ export async function clonedFolders(root: string, channel: string): Promise<{ ch
 }
 
 /**
+ * What a chat of a channel that left its isolates is told at its first shell call in a folder its
+ * commits did not move to: where they wait, at the chat's own ref or, once an archive saved them,
+ * at its snapshot. Keyed by `key(cwd, chat)`.
+ */
+export async function leftBehind({ root, channel, project, key }: { root: string; channel: string; project: string; key: (cwd: string, chat: number) => string }): Promise<Map<string, string>> {
+	const notices = new Map<string, string>();
+	const held = async (ref: string) => (await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+	for (const { chat, cwd } of await clonedFolders(root, channel)) {
+		const { head } = chatRefs(channel, chat, cwd);
+		const sent = await held(head);
+		const snapshot = snapshotRef(agentName(channel, chat, cwd));
+		const here = sent && existsSync(join(cwd, ".git")) && (await run(["git", "-C", cwd, "merge-base", "--is-ancestor", sent, "HEAD"])).code === 0;
+		const ref = sent ? (here ? "" : head) : await held(snapshot) ? snapshot : "";
+		if (ref) notices.set(key(cwd, chat), `\nThe commits this chat made in its isolate of this folder were not moved here when the channel left its isolates, because the folder is the person's own or held other work. They wait at ${ref} in the project's repository.\n`);
+	}
+	return notices;
+}
+
+/**
  * Tears down every isolate of `channel`, as an archive or a delete does; returns those kept, by
  * chat. A chat whose VM is gone but whose clone list remains, as a teardown that failed part way
- * leaves it, is finished too.
+ * leaves it, is finished too. With `absent`, the chats are those with a clone list, and each is kept.
  */
 export async function teardownChannel(options: Omit<TeardownOptions, "chat">): Promise<Map<number, string>> {
 	const kept = new Map<number, string>();
 	const prefix = isolateName(options.channel, 0).slice(0, -1);
 	const listed = (await readdir(join(options.root, "clones")).catch(() => [] as string[]))
 		.filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))).map((name) => Number(name.slice(prefix.length)));
-	const running = await channelChats(options.channel, options.container ?? "container", false, options.signal);
+	const running = options.absent ? [] : await channelChats(options.channel, options.container ?? "container", false, options.signal);
 	for (const chat of new Set([...running, ...listed])) {
 		const { kept: reason } = await teardown({ ...options, chat });
 		if (reason) kept.set(chat, reason);
