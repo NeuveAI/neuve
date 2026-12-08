@@ -938,6 +938,38 @@ test("archiving tears down a channel's isolates, leaving no snapshot when every 
 	});
 });
 
+test("a teardown without Apple's container saves what the chat sent and keeps its VM, and the teardown with it back saves the same snapshot and leaves nothing", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
+		const lane = lanePlace(lanes, "build-part");
+		git(folder, "branch", lane.branch);
+		// The door brings each arrival into the project, as the channel's worker does.
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: { async arrived({ ref }) { git(folder, "fetch", "-q", mirror, `+${ref}:${ref}`); } } });
+		expect((await set.env(lane.path, 1).exec("git commit -q --allow-empty -m unlanded && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+		const head = git(lane.path, "rev-parse", "HEAD");
+		await set.close();
+		const asked = (await calls()).length;
+		const options = { root, channel: "c", project: folder, lanes, container, log };
+
+		expect(await teardownChannel({ ...options, absent: true })).toEqual(new Map([[1, "Its VM can only be removed with Apple's container, which isn't running."]]));
+		expect((await calls()).length).toBe(asked);
+		const ref = `refs/neuve/snapshots/${lane.branch}`;
+		const snapshot = git(folder, "rev-parse", ref);
+		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
+		expect(git(folder, "show", `${snapshot}:notes.txt`)).toBe("draft");
+		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).toBe("");
+		expect(await readdir(join(root, "clones"))).toHaveLength(1);
+		expect(await readFile(join(root, "..", "vm"), "utf8")).toBe("stopped\n");
+
+		expect(await teardownChannel(options)).toEqual(new Map());
+		expect(git(folder, "rev-parse", ref)).toBe(snapshot);
+		for (const repository of [folder, mirror]) expect(git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents", "refs/neuve/isolates")).toBe("");
+		expect(await readdir(join(root, "clones"))).toEqual([]);
+		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+	});
+});
+
 test("a host that starts stops the VMs of its channel that an earlier host left running", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
 		await writeFile(join(root, "..", "vm"), "running\n");

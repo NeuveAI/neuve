@@ -17,7 +17,7 @@ import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
-import { chatRefs } from "../src/isolate";
+import { chatRefs, leftBehind } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
@@ -377,6 +377,91 @@ test("a channel made with Apple's container carries on in the Mac's folders once
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left", chat: 4, path: ahead.path, stale: aheadRefs.work }));
 	expect(logs).toContainEqual(expect.objectContaining({ event: "isolate.left.kept", chat: 4, path: unsent, reason: "nothing sent" }));
 	expect(git(plan, "status", "--porcelain", "--untracked-files=all")).toBe("");
+});
+
+test("with Apple's container gone, archive and delete save what each chat sent, drop its refs, and keep the channel until its VMs can be removed", async () => {
+	const { home, project } = await local();
+	Object.assign(config, { isolates: join(home, "isolates") });
+	let record: catalog.Listing;
+	try {
+		record = catalog.create(project, undefined, "isolated");
+	} finally {
+		Reflect.deleteProperty(config, "isolates");
+	}
+	const commit = (folder: string, file: string, text: string) => {
+		writeFileSync(join(folder, file), text);
+		git(folder, "add", file);
+		git(folder, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", file);
+		const id = git(folder, "rev-parse", "HEAD");
+		git(folder, "reset", "-q", "--hard", "HEAD~1");
+		return id;
+	};
+	/** What a chat's clone of `folder` sent: a commit, and with `draft` the working tree on it. */
+	const sent = (chat: number, folder: string, draft: boolean) => {
+		const refs = chatRefs(record.id, chat, folder);
+		const head = commit(folder, "done.txt", "committed\n");
+		git(project, "update-ref", refs.head, head);
+		if (draft) {
+			const branch = git(folder, "symbolic-ref", "--short", "HEAD");
+			git(folder, "checkout", "-q", head);
+			git(project, "update-ref", refs.work, commit(folder, "draft.txt", "uncommitted\n"));
+			git(folder, "checkout", "-q", branch);
+		}
+		return { ...refs, sent: head };
+	};
+	const clones = join(home, "isolates", "clones");
+	await mkdir(clones, { recursive: true });
+	const list = (chat: number) => join(clones, `neuve-${new Bun.CryptoHasher("sha256").update(record.id).digest("hex").slice(0, 12)}-${chat}`);
+	// A lane the chat's work moves to, a lane kept for the person's own file, and the person's own worktree, sent without its working tree.
+	const lane = owned(record);
+	const moved = sent(ROOT_CONVERSATION_ID, lane.path, true);
+	const held = owned(record, "chat-2");
+	const kept = sent(2, held.path, true);
+	await writeFile(join(held.path, "mine.txt"), "the person's own\n");
+	const theirs = join(home, "theirs");
+	git(project, "worktree", "add", "-q", "-b", "person/theirs", theirs, "HEAD");
+	const waits = sent(5, theirs, false);
+	for (const [chat, folder] of [[ROOT_CONVERSATION_ID, lane.path], [2, held.path], [5, theirs]] as const) await writeFile(list(chat), `${folder}\0`);
+	// The door's mirror holds the chats' refs too.
+	const mirror = join(home, "isolates", "mirrors", `${new Bun.CryptoHasher("sha256").update(project).digest("hex").slice(0, 16)}.git`);
+	git(project, "init", "-q", "--bare", mirror);
+	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
+	const refs = (repository: string) => git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents").split("\n").filter(Boolean);
+	const vm = "Its VM can only be removed with Apple's container, which isn't running.";
+	const unsent = `Its clone of ${theirs} holds commits no branch holds, and its working tree waits in its VM for Apple's container.`;
+
+	await expect(remove(record.id)).rejects.toThrow(`An isolate holds work that could not be saved, so the channel was kept.\nThe isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`);
+
+	// The channel stays, out of its isolates, with every clone list, so nothing of its VMs is orphaned.
+	expect(catalog.read(record.id).isolated).toBeUndefined();
+	for (const chat of [ROOT_CONVERSATION_ID, 2, 5]) expect(existsSync(list(chat))).toBe(true);
+	// The moved lane took the chat's commits, and its working tree was saved with the lane, where the host restores it from.
+	expect(git(project, "rev-parse", lane.branch)).toBe(moved.sent);
+	expect(git(project, "show", `refs/neuve/snapshots/${lane.branch}:draft.txt`)).toBe("uncommitted");
+	// The kept lane's commits and working tree are saved as the chat's snapshot, on the commits it sent.
+	const snapshot = `refs/neuve/snapshots/${kept.head.slice("refs/neuve/agents/".length)}`;
+	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
+	expect(git(project, "show", `${snapshot}:draft.txt`)).toBe("uncommitted");
+	expect(git(project, "log", "-1", "--format=%an %at %s", snapshot)).toBe(`Neuve 0 Snapshot of ${held.path} before its isolate was torn down`);
+	expect(git(project, "show", `refs/neuve/snapshots/${held.branch}:mine.txt`)).toBe("the person's own");
+	// Only the chat whose working tree waits in its VM keeps its refs, in the project and the mirror.
+	expect(refs(project)).toEqual([waits.head]);
+	expect(refs(mirror)).toEqual([waits.head]);
+	expect(git(theirs, "rev-parse", "HEAD")).toBe(lane.base);
+
+	// Each chat is told where the commits that did not move wait, and the one whose work moved is told nothing.
+	const told = await leftBehind({ root: join(home, "isolates"), channel: record.id, project, key: (cwd, chat) => `${chat} ${cwd}` });
+	expect([...told.keys()].sort()).toEqual([`2 ${held.path}`, `5 ${theirs}`]);
+	expect(told.get(`2 ${held.path}`)).toContain(`They wait at ${snapshot} in the project's repository.`);
+	expect(told.get(`5 ${theirs}`)).toContain(`They wait at ${waits.head} in the project's repository.`);
+
+	// An archive does the same again, changing nothing, and says why each isolate is kept.
+	const archived = await archive(record.id, true);
+	expect(archived.kept?.split("\n").sort()).toEqual([
+		`The isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`, `The isolate of chat 2 was kept: ${vm}`, `The isolate of chat 5 was kept: ${unsent}`,
+	].sort());
+	expect(git(project, "rev-parse", `${snapshot}^`)).toBe(kept.sent);
+	expect(refs(project)).toEqual([waits.head]);
 });
 
 test("delete removes every lane it made, saving uncommitted work as a snapshot first, and keeps all branches", async () => {
