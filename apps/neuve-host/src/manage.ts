@@ -16,7 +16,7 @@ import { Connection, hostedAuth, request } from "./client";
 import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host } from "./host-config";
-import { teardownChannel } from "./isolate";
+import { chatRefs, teardownChannel } from "./isolate";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -200,10 +200,32 @@ export async function archive(
 	return record;
 }
 
+/**
+ * Moves an isolated channel whose Apple's container is gone onto the Mac's folders, for good: each
+ * chat's lane takes the commits its clone last sent, then that clone's working tree as last saved
+ * beside them. A lane holding work of its own, or one those commits don't follow from, keeps what
+ * it has. The clones stay in their stopped VMs until the channel is archived with the container back.
+ */
+export async function leaveIsolates(id: string): Promise<catalog.Listing> {
+	const record = catalog.read(id);
+	for (const [name, { path }] of Object.entries(record.chatLanes ?? {})) {
+		const { head, work } = chatRefs(id, Number(name.slice("chat-".length)), path);
+		const sent = async (ref: string) => (await git(path, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).status === 0;
+		if (!await sent(head)) continue;
+		const own = (await git(path, ["status", "--porcelain"])).stdout.trim();
+		const moved = !own && (await git(path, ["merge", "--ff-only", "--quiet", head])).status === 0;
+		if (moved && await sent(work)) await git(path, ["restore", `--source=${work}`, "--worktree", "--", "."]);
+		log(moved ? "info" : "warn", moved ? "isolate.left" : "isolate.left.kept", { channel: id, path });
+	}
+	const { isolated: _, ...left } = catalog.read(id);
+	catalog.write(left);
+	return left;
+}
+
 /** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
 async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
-	// Without Apple's container an isolated channel's VMs and uncommitted work wait for its return.
-	if (!host.isolates || !record.isolated) return undefined;
+	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
+	if (!host.isolates) return undefined;
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
