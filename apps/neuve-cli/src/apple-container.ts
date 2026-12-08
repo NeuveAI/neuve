@@ -54,11 +54,7 @@ const KERNEL = join(
  * is installed and set up but doesn't answer, as after a restart or while it is still starting.
  */
 export type ContainerState =
-  | "ready"
-  | "unsupported"
-  | "absent"
-  | "no-kernel"
-  | "stopped";
+  "ready" | "unsupported" | "absent" | "no-kernel" | "stopped";
 
 export const containerState = (
   path = process.env["PATH"] ?? "",
