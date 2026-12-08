@@ -8,8 +8,10 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { Changes, ChannelInfo, Event } from "@ace/channel/protocol";
 import * as catalog from "../src/catalog";
 import { assign } from "../src/channel-create";
+import { Connection } from "../src/client";
 import { unready } from "../src/compute";
-import { config, configure, bindConfiguredCatalog } from "../src/host-config";
+import { config as ace } from "../src/config";
+import { config, configure, bindConfiguredCatalog, CONFIG_VARIABLE } from "../src/host-config";
 import { archive, leaveIsolates, remove } from "../src/manage";
 import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
@@ -18,6 +20,7 @@ import type { Settings } from "../src/protocol";
 import { chatRefs } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
+import { configureRuntime } from "../src/runtime-hooks";
 import { setLanePreferences } from "../src/settings";
 import { startHost } from "./fixture-host";
 import { isAuthor } from "../../../packages/channel/src/room";
@@ -503,6 +506,47 @@ test("deleting or archiving a channel whose isolate is kept says why it was kept
 	} finally {
 		Object.assign(config, { isolates: saved.isolates });
 		process.env.PATH = saved.path;
+	}
+});
+
+test("a command that started no host asks where isolates run only once it makes a channel or starts an isolated channel's worker", async () => {
+	const { record, root, home, project } = await local();
+	const isolates = join(home, "isolates");
+	// A worker that records the configuration it was started with and answers on the channel's socket.
+	const worker = join(root, "worker.ts");
+	await writeFile(worker, `import { rmSync, writeFileSync } from "node:fs";\nimport { createServer } from "node:net";\nwriteFileSync("seen.json", process.env.${CONFIG_VARIABLE} ?? "");\nrmSync("channel.sock", { force: true });\nconst server = createServer((socket) => socket.on("close", () => server.close()));\nserver.listen("channel.sock");\nsetTimeout(() => process.exit(), 5000).unref();\n`);
+	const saved = ace.worker;
+	ace.worker = [process.execPath, worker];
+	const started = async (id: string) => {
+		const connection = await Connection.open(id);
+		connection.close();
+		await connection.closed;
+		return JSON.parse(await readFile(join(catalog.dir(id), "seen.json"), "utf8")).isolates;
+	};
+	let asked = 0;
+	let answer: string | undefined;
+	configureRuntime({ isolates: () => { asked++; return answer; } });
+	try {
+		// Reading the catalog and starting the worker of a channel in the Mac's folders ask nothing.
+		expect(catalog.list().map((listed) => listed.id)).toContain(record.id);
+		expect(await started(record.id)).toBeUndefined();
+		expect(asked).toBe(0);
+		// A container that still won't start leaves a new channel in the Mac's folders.
+		expect(catalog.create(project, undefined, "without").isolated).toBeUndefined();
+		expect(asked).toBe(1);
+		// An isolated channel's worker is started with the isolates the retry found, so it stays in them.
+		catalog.write({ ...catalog.read(record.id), isolated: true });
+		answer = isolates;
+		expect(await started(record.id)).toBe(isolates);
+		expect(asked).toBe(2);
+		expect(config.isolates).toBe(isolates);
+		// Once settled it isn't asked again, and a new channel is made in isolates.
+		expect(catalog.create(project, undefined, "within").isolated).toBe(true);
+		expect(asked).toBe(2);
+	} finally {
+		ace.worker = saved;
+		configureRuntime({ isolates: undefined });
+		Reflect.deleteProperty(config, "isolates");
 	}
 });
 

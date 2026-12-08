@@ -17,7 +17,7 @@ import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, 
 import { gitArgs } from "@ace/channel/git";
 
 import { config } from "./config";
-import { config as host, GIT_LOCAL, inside } from "./host-config";
+import { config as host, GIT_LOCAL, inside, settleIsolates } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { identity } from "./tailnet";
 
@@ -286,6 +286,7 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	while (names.has(chosen)) chosen = random();
 	const { lanesFolder, branchPrefix } = lanePreferences();
 	if (lanesFolder && inside(lanesFolder, existsSync(project) ? realpathSync(project) : project)) throw new Error("Choose a lanes folder outside the project checkout");
+	settleIsolates();
 	const record: Listing = {
 		version: 2,
 		id: randomBytes(8).toString("hex"),

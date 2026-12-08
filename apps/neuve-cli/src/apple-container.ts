@@ -99,6 +99,7 @@ export const containerRuns = (
     readonly kernel?: string;
     readonly supported?: boolean;
     readonly wait?: number;
+    readonly start?: number;
   } = {},
 ): ContainerState => {
   const state = () => containerState(path, options.kernel, options.supported);
@@ -108,7 +109,7 @@ export const containerRuns = (
     succeeds(
       ["container", "system", "start", "--disable-kernel-install"],
       path,
-      START,
+      options.start ?? START,
     );
     found = state();
   }
