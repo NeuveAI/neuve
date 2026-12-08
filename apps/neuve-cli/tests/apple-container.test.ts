@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { canRunContainer, containerStep } from "../src/apple-container.ts";
+import {
+  canRunContainer,
+  containerRuns,
+  containerStep,
+} from "../src/apple-container.ts";
 import { plainScreen } from "../src/terminal.ts";
 
 // Why: the offer runs programs the person installs; these check what it asks, what it runs on each
@@ -101,4 +105,41 @@ test("without Homebrew it names the signed package, and no answer leaves the ste
   const ended = await surroundings(["brew"], null);
   expect(await ended.step.run()).toBe("skipped");
   expect(ended.ran).toEqual([]);
+});
+
+test("a stopped container is started again until it answers, and a state no retry changes is returned at once", async () => {
+  const bin = await mkdtemp(join(tmpdir(), "apple-container-"));
+  folders.push(bin);
+  const kernel = join(bin, "kernel");
+  await writeFile(kernel, "");
+  const starts = join(bin, "starts");
+  // A container that answers only once it has been started `needed` times.
+  const container = async (needed: number) => {
+    await writeFile(starts, "");
+    await writeFile(
+      join(bin, "container"),
+      `#!/bin/sh\nif [ "$2" = start ]; then printf x >> "${starts}"; exit 1; fi\n[ "$(/usr/bin/wc -c < "${starts}")" -ge ${needed} ]\n`,
+    );
+    await chmod(join(bin, "container"), 0o755);
+  };
+  const started = async () => (await Bun.file(starts).text()).length;
+  const options = { kernel, supported: true, wait: 1 };
+
+  expect(containerRuns(bin, { ...options, supported: false })).toBe(
+    "unsupported",
+  );
+  expect(containerRuns(bin, options)).toBe("absent");
+  await container(0);
+  expect(containerRuns(bin, { ...options, kernel: join(bin, "none") })).toBe(
+    "no-kernel",
+  );
+  expect(containerRuns(bin, options)).toBe("ready");
+  expect(await started()).toBe(0);
+  // A start that fails or runs out of time can pass on the next try.
+  await container(2);
+  expect(containerRuns(bin, options)).toBe("ready");
+  expect(await started()).toBe(2);
+  await container(9);
+  expect(containerRuns(bin, options)).toBe("stopped");
+  expect(await started()).toBe(3);
 });

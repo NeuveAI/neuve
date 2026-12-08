@@ -163,6 +163,12 @@ export function workspaceConfiguration(input: {
     : undefined;
   const environment = { ...input.environment };
   delete environment.NEUVE_WORKSPACE_SOURCE;
+  const container = containerRuns(input.environment.PATH ?? "");
+  // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
+  if (container === "stopped")
+    process.stderr.write(
+      "Apple's container is installed but did not start after three tries, so chats work in this Mac's folders. Restart the workspace to try again.\n",
+    );
   return HostConfigSchema.parse({
     build: {
       version: CLI_VERSION,
@@ -184,9 +190,7 @@ export function workspaceConfiguration(input: {
         ? { webPort: 0 }
         : {}),
     // Chats run in isolates when Apple's container works on the host's PATH; otherwise in the Mac's folders.
-    ...(containerRuns(input.environment.PATH ?? "")
-      ? { isolates: isolatesDirectory(home) }
-      : {}),
+    ...(container === "ready" ? { isolates: isolatesDirectory(home) } : {}),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,
     worker: command,
