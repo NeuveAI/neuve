@@ -439,6 +439,9 @@ test("with Apple's container gone, archive and delete save what each chat sent a
 	// The channel stays, out of its isolates, with every clone list, those of the saved chats too, so the teardown with the container back finds their VMs' folders.
 	expect(catalog.read(record.id).isolated).toBeUndefined();
 	for (const chat of [ROOT_CONVERSATION_ID, 2, 5]) expect(existsSync(list(chat))).toBe(true);
+	// The log names each isolate the refused delete kept, the saved ones too.
+	const keptLog = (await readFile(join(home, "logs/host.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(line => line.event === "isolate.kept");
+	expect(keptLog.map(line => line.chat).sort()).toEqual([ROOT_CONVERSATION_ID, 2, 5].sort());
 	// The moved lane took the chat's commits, and its working tree was saved with the lane, where the host restores it from.
 	expect(git(project, "rev-parse", lane.branch)).toBe(moved.sent);
 	expect(git(project, "show", `refs/neuve/snapshots/${lane.branch}:draft.txt`)).toBe("uncommitted");
