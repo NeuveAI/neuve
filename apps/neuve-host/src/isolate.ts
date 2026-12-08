@@ -652,17 +652,16 @@ export async function teardownChannel(options: Omit<TeardownOptions, "chat">): P
 		const { kept: reason, saved } = await teardown({ ...options, chat });
 		if (reason) (saved ? waiting : kept).set(chat, reason);
 	}
-	if (!options.abandon) {
-		for (const [chat, reason] of waiting) options.log("warn", "isolate.kept", { chat, isolate: isolateName(options.channel, chat), reason });
-		return new Map([...kept, ...waiting]);
+	if (options.abandon && !kept.size) {
+		for (const chat of waiting.keys()) {
+			const isolate = isolateName(options.channel, chat);
+			await rm(clonesOf(options.root, isolate), { force: true });
+			options.log("warn", "isolate.abandoned", { chat, isolate });
+		}
+		return kept;
 	}
-	if (kept.size) return kept;
-	for (const chat of waiting.keys()) {
-		const isolate = isolateName(options.channel, chat);
-		await rm(clonesOf(options.root, isolate), { force: true });
-		options.log("warn", "isolate.abandoned", { chat, isolate });
-	}
-	return kept;
+	for (const [chat, reason] of waiting) options.log("warn", "isolate.kept", { chat, isolate: isolateName(options.channel, chat), reason });
+	return options.abandon ? kept : new Map([...kept, ...waiting]);
 }
 
 /** The chats whose isolates `channel` has, by its VMs' labels; with `running`, only those running. */
