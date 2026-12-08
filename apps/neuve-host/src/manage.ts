@@ -193,9 +193,10 @@ export async function archive(
 	catalog.write(record);
 	if (archived && !record.hosted && !record.compute) {
 		await stopChannelLaneWorkspaces(record, stopWorkspaces);
-		await disposeLanes(record);
-		const kept = await disposeIsolates(record);
-		if (kept) return { ...record, kept };
+		const left = await settled(record);
+		await disposeLanes(left);
+		const kept = await disposeIsolates(left);
+		return kept ? { ...left, kept } : left;
 	}
 	return record;
 }
@@ -208,12 +209,12 @@ export async function archive(
  * folder is the person's and is never touched; a lane holding work of its own, one on another
  * branch, and one those commits don't follow from keep what they have. Each folder kept is logged
  * with the ref its commits wait at. The clones stay in their stopped VMs until the channel is
- * archived with the container back.
+ * archived or deleted with the container back.
  */
 export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	const record = catalog.read(id);
 	const lanes = catalog.paths(record).lanes;
-	for (const { chat, cwd } of await clonedFolders(join(host.home, "isolates"), id)) {
+	for (const { chat, cwd } of await clonedFolders(join(config.home, "isolates"), id)) {
 		const { head, work } = chatRefs(id, chat, cwd);
 		const commit = async (ref: string) => {
 			const found = await git(record.project, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
@@ -235,7 +236,8 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 		// A folder already ahead of the commits keeps its own; their working tree would undo them.
 		const at = await git(cwd, ["rev-parse", "HEAD"]);
 		const current = at.stdout.trim() === sent && await commit(`${work}^`) === sent;
-		if (current) await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."]);
+		// The working tree is the folder's from here, so the chat's copy of it goes.
+		if (current && (await git(cwd, ["restore", `--source=${work}`, "--worktree", "--", "."])).status === 0) await git(record.project, ["update-ref", "-d", work]);
 		// A working tree not sent since the last commits stays in the VM.
 		log("info", "isolate.left", { channel: id, chat, path: cwd, ...(current ? {} : { stale: work }) });
 	}
@@ -244,16 +246,27 @@ export async function leaveIsolates(id: string): Promise<catalog.Listing> {
 	return left;
 }
 
-/** Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none was. */
-async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
-	// A channel that left its isolates keeps its clone lists, and its VMs wait for this teardown.
+/**
+ * Finds whether Apple's container runs before a channel's lanes and isolates are cleaned up, and
+ * moves a channel still isolated without it onto the Mac's folders first, so its chats' work is in
+ * its lanes when they are saved.
+ */
+async function settled(record: catalog.Listing): Promise<catalog.Listing> {
+	// A channel that left its isolates keeps its clone lists, and its VMs wait for the teardown.
 	if (record.isolated || (await clonedFolders(join(config.home, "isolates"), record.id)).length) settleIsolates();
-	// Without Apple's container a channel's VMs, one that left them included, wait for its return.
-	if (!host.isolates) return undefined;
+	return record.isolated && !host.isolates ? leaveIsolates(record.id) : record;
+}
+
+/**
+ * Tears down the channel's isolates; why each one kept was kept, logged too, or nothing when none
+ * was. Without Apple's container every isolate is kept for its return, once its chat's sent work
+ * is saved and the chat's refs are gone.
+ */
+async function disposeIsolates(record: catalog.Listing): Promise<string | undefined> {
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
-			root: host.isolates, channel: record.id, project: record.project, log,
+			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, left: !record.isolated, channel: record.id, project: record.project, log,
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),
 		});
@@ -438,11 +451,12 @@ export async function remove(id: string, author?: string): Promise<void> {
 	}
 	try {
 		const base = catalog.dir(id);
+		const left = await settled(record);
 		// Removing the channel's folder would take a kept lane inside it.
-		if ((await disposeLanes(record)).some(path => path === base || path.startsWith(`${base}/`))) {
+		if ((await disposeLanes(left)).some(path => path === base || path.startsWith(`${base}/`))) {
 			throw new Error("A work lane in the channel's folder holds work that could not be saved, so the channel was kept");
 		}
-		const kept = await disposeIsolates(record);
+		const kept = await disposeIsolates(left);
 		if (kept) throw new Error(`An isolate holds work that could not be saved, so the channel was kept.\n${kept}`);
 		catalog.remove(id);
 	} catch (error) {

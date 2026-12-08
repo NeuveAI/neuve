@@ -30,7 +30,8 @@ import { failure, log, open } from "./log";
 import type { WorkerInfo, WorkerRequest } from "./protocol";
 import { tabs } from "./tabs";
 import { config } from "./host-config";
-import { isolates } from "./isolate";
+import { config as hostHome } from "./config";
+import { isolates, leftBehind } from "./isolate";
 import { bringIn } from "./arrivals";
 
 const RETIRE_AFTER = 10 * 60_000;
@@ -109,6 +110,9 @@ const isolated = isolatesRoot ? isolates({
 // VMs a worker before this one left running, as one that crashed with calls open does.
 await isolated?.recover().catch((error: unknown) => log("warn", "isolate.recover.failed", failure(error)));
 const isolatedEnvs = new Map<string, ExecutionEnv>();
+/** What chats of a channel that left its isolates have yet to be told, each said once, at the chat's first shell call. */
+const waiting = isolated ? new Map<number, string>() : await leftBehind({ root: join(hostHome.home, "isolates"), channel: id, project: record.project })
+	.catch((error: unknown) => { log("warn", "isolate.left.unread", failure(error)); return new Map<number, string>(); });
 const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
@@ -151,6 +155,15 @@ const channel = await openChannel({
 		if (!env) {
 			const shellEnv = chat === undefined ? undefined : Identity.aceChatEnvironment(id, chat);
 			envs.set(key, env = new NodeExecutionEnv({ cwd, shellEnv }));
+			if (chat !== undefined && waiting.has(chat)) {
+				const exec = env.exec.bind(env);
+				env.exec = async (command, options, context) => {
+					const result = await exec(command, options, context);
+					const notice = waiting.get(chat);
+					if (notice && waiting.delete(chat)) options?.onOutput?.(notice, context);
+					return result;
+				};
+			}
 		}
 		return env;
 	},
