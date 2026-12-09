@@ -180,7 +180,10 @@ async function seed({ repository, mirror }: Submodule, signal?: AbortSignal): Pr
 }
 
 export type Isolates = {
-	/** The chat's environment for `cwd`. File links may wake an existing isolate. */
+	/**
+	 * The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up; with
+	 * `existingOnly` a call never makes a new one and fails with a 410 read error once it is gone.
+	 */
 	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
 	/** A turn ended: stop the chat's isolate unless a call is still running. */
 	idle(chat: number): Promise<void>;

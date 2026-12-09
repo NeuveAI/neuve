@@ -58,6 +58,7 @@ export const STALE = 3 * PING_INTERVAL;
 /** Fits in an isolate's 64 MiB reply line after base64 encoding. */
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 
+/** A file read refused for a reason the file route answers with its HTTP status. */
 export class FileReadError extends Error {
 	constructor(readonly status: 403 | 404 | 410 | 413, message: string) {
 		super(message);

@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { ChatFileRequestSchema, ChatFileSchema, ToolImageRequestSchema, ToolImageSchema } from "@ace/channel/parse";
 import type { Request as ChannelRequest } from "@ace/channel";
 
+/** Whether the host serves this path from a chat: a tool's image or a file the chat linked. */
 export function isChatAssetPath(pathname: string): boolean {
 	return /^\/(?:files|images)(?:\/|$)/.test(pathname);
 }
@@ -27,6 +28,10 @@ function attachment(path: string) {
 	return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
+/**
+ * Serves a chat's tool image or linked file, read by its channel, sandboxed and never sniffed. A file
+ * is shown as text or as one of the image types when it is one, and is otherwise downloaded.
+ */
 export async function chatAssetResponse(
 	http: Request,
 	pathname: string,
