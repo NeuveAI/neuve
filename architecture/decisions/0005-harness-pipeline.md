@@ -6,10 +6,11 @@ Status: accepted, 16 October 2026. The [owner's decision to give Lane review res
 
 ```mermaid
 flowchart TD
-    P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
-    PL --> G1 & G2 & G3
-    subgraph GROUPS ["Reading groups, side by side"]
+    subgraph FRONT [" "]
         direction LR
+        P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
+    end
+    subgraph GROUPS ["Reading groups, side by side"]
         subgraph G1 ["Group 1"]
             A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
             A1 --> B1["Briefing"]
@@ -23,7 +24,8 @@ flowchart TD
             A3 --> B3["Briefing"]
         end
     end
-    G1 & G2 & G3 --> D["Decide<br/>per batch, code only"]
+    PL --> GROUPS
+    GROUPS --> D["Decide<br/>per batch, code only"]
     D --> PUB["Publish<br/>each batch as ready"]
 
     classDef code fill:#efeee9,stroke:#8a8a8a,color:#222
@@ -32,6 +34,11 @@ flowchart TD
     class P,PL,D,PUB code
     class F,M front
     class A1,L1,V1,B1,A2,L2,V2,B2,A3,L3,V3,B3 reading
+    style FRONT fill:none,stroke:none
+    style GROUPS fill:#ffffff,stroke:#c8c8c8,stroke-dasharray:5 5
+    style G1 fill:none,stroke:none
+    style G2 fill:none,stroke:none
+    style G3 fill:none,stroke:none
 ```
 
 Precompute reads the committed range and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
