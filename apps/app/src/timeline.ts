@@ -19,21 +19,22 @@ export const AGENT = "ace:agent";
  * any `:line`, `:line:col` or `#L12C3` suffix, since the file opens whole.
  */
 export function linkedFile(href: string, channel: string, chat: number, origin = ""): string | undefined {
+	const suffix = /(?:#L\d+(?:C\d+)?|:\d+(?::\d+)?)$/;
+	const bare = href.replace(suffix, "");
 	let path: string;
 	try {
 		if (/^file:/i.test(href)) {
 			const url = new URL(href);
 			if (url.host && url.host !== "localhost") return undefined;
-			path = decodeURIComponent(url.pathname);
-		} else if (!href || href.startsWith("#") || href.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(href)) {
+			path = decodeURIComponent(url.pathname).replace(suffix, "");
+		} else if (!bare || bare.startsWith("#") || bare.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(bare)) {
 			return undefined;
 		} else {
-			path = decodeURIComponent(href);
+			path = decodeURIComponent(bare);
 		}
 	} catch {
 		return undefined;
 	}
-	path = path.replace(/(?:#L\d+(?:C\d+)?|:\d+(?::\d+)?)$/, "");
 	return path ? `${origin}/files/${channel}/${chat}/${encodeURIComponent(path)}` : undefined;
 }
 
