@@ -4,6 +4,53 @@ Status: accepted, 16 October 2026. The [owner's decision to give Lane review res
 
 ## Decision
 
+```mermaid
+flowchart TD
+    subgraph FRONT [" "]
+        direction LR
+        P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
+    end
+    subgraph GROUPS ["Reading groups, side by side"]
+        subgraph G1 ["Group 1"]
+            A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
+            A1 --> B1["Briefing"]
+        end
+        subgraph G2 ["Group 2"]
+            A2["Assess"] --> L2["Lane review"] --> V2["Verify each claim"]
+            A2 --> B2["Briefing"]
+        end
+        subgraph G3 ["Group 3, and so on"]
+            A3["Assess"] --> L3["Lane review"] --> V3["Verify each claim"]
+            A3 --> B3["Briefing"]
+        end
+    end
+    PL --> A1
+    PL --> A2
+    PL --> A3
+    V1 & V2 & V3 --> D["Decide<br/>per batch, code only"]
+    B1 & B2 & B3 --> D
+    M -. "excluded files, read by no model" .-> D
+    D --> PUB["Publish<br/>each batch as ready"]
+    subgraph KEY ["Key"]
+        direction LR
+        K1["Code, no model"] ~~~ K2["Model, reads text only"] ~~~ K3["Model, reads the code"]
+    end
+    PUB ~~~ KEY
+
+    classDef code fill:#efeee9,stroke:#8a8a8a,color:#222
+    classDef front fill:#eeeefc,stroke:#6b63d6,color:#2d2a7a
+    classDef reading fill:#e6f3ee,stroke:#4f8a6e,color:#1d4b36
+    class P,PL,D,PUB,K1 code
+    class F,M,K2 front
+    class A1,L1,V1,B1,A2,L2,V2,B2,A3,L3,V3,B3,K3 reading
+    style FRONT fill:none,stroke:none
+    style GROUPS fill:#ffffff,stroke:#c8c8c8,stroke-dasharray:5 5
+    style G1 fill:none,stroke:none
+    style G2 fill:none,stroke:none
+    style G3 fill:none,stroke:none
+    style KEY fill:#ffffff,stroke:#c8c8c8
+```
+
 Precompute reads the committed range and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
 
 The plan task waits for Frame and Map. If the front task ends without a Map, it gives the run no readings.
