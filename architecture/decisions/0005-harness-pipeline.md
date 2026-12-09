@@ -24,9 +24,9 @@ flowchart TD
             A3 --> B3["Briefing"]
         end
     end
-    PL --> A3
-    PL --> A2
     PL --> A1
+    PL --> A2
+    PL --> A3
     V1 & V2 & V3 --> D["Decide<br/>per batch, code only"]
     B1 & B2 & B3 --> D
     M -. "excluded files, read by no model" .-> D
