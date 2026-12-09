@@ -198,6 +198,16 @@ async function pushFixture(run: (fixture: {
 	});
 }
 
+/**
+ * Moves `ref` on the remote to `commit` as another person's push would, leaving every ref of the
+ * project, its tracking refs included, where it was.
+ */
+function pushedElsewhere(project: string, remote: string, ref: string, commit: string) {
+	git(project, "push", "-q", remote, `${commit}:refs/elsewhere/push`);
+	git(remote, "update-ref", ref, commit);
+	git(remote, "update-ref", "-d", "refs/elsewhere/push");
+}
+
 // The remote and tracking ref must advance while the host's checked-out lane stays put.
 test("an isolated first push sets the upstream and an amended push reaches the remote", async () => {
 	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
@@ -324,7 +334,7 @@ test("a plain push over a branch someone else moved on the remote is refused and
 		send();
 		await forward();
 		const other = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else");
-		git(project, "push", "-q", remote, `${other}:${laneRef}`);
+		pushedElsewhere(project, remote, laneRef, other);
 		git(clone, "commit", "-q", "--allow-empty", "-m", "the chat's own next commit");
 		await arrive();
 		send();
@@ -347,7 +357,7 @@ test("a forwarded forced push is never replayed over a commit pushed to the remo
 		send(laneRef, true);
 		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
 		const other = git(project, "commit-tree", `${rewritten}^{tree}`, "-p", rewritten, "-m", "pushed by someone else");
-		git(project, "push", "-q", remote, `${other}:${laneRef}`);
+		pushedElsewhere(project, remote, laneRef, other);
 		git(project, "fetch", "-q", "origin");
 		expect(await forward()).toEqual([]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(other);
@@ -361,7 +371,7 @@ test("a forced push over a remote branch that moved since the chat last pushed i
 		send();
 		await forward();
 		const other = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else");
-		git(project, "push", "-q", remote, `${other}:${laneRef}`);
+		pushedElsewhere(project, remote, laneRef, other);
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
 		await arrive();
 		send(laneRef, true);
