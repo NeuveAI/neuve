@@ -147,6 +147,7 @@ for (const secure of [false, true]) {
 			if (!endpoint || !authority) throw new Error("Missing native listener");
 			const { base } = at.ready;
 			const path = `${base}cycles/01K90000000000000000000000`;
+			const file = `/files/0123456789abcdef/1/${encodeURIComponent("/tmp/chat.log")}`;
 			const host = new URL(authority).host;
 			const request = (suffix: string, init: RequestInit = {}) => {
 				const headers = new Headers(init.headers);
@@ -156,6 +157,7 @@ for (const secure of [false, true]) {
 			for (const headers of [{ Host: "foreign.invalid" }, { Origin: "https://foreign.invalid" }, { Origin: "null" }]) expect((await request(path, { headers })).status).toBe(403);
 			expect(await at.lines("whois.jsonl")).toHaveLength(0);
 			await at.caller("teammate");
+			expect((await request(file)).status).toBe(403);
 			for (const suffix of ["/review", "/review/", path]) {
 				expect((await request(suffix)).status).toBe(403);
 				expect((await request(suffix, { headers: { Origin: authority } })).status).toBe(403);
@@ -167,6 +169,10 @@ for (const secure of [false, true]) {
 			expect(await at.lines("resolved.jsonl")).toHaveLength(0);
 			expect(await at.lines("upstream.jsonl")).toHaveLength(0);
 			await at.caller("owner");
+			const missing = await request(file);
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("cache-control")).toBe("no-store");
+			expect((await request(file, { method: "HEAD" })).status).toBe(405);
 			for (const headers of [{}, { Origin: authority }]) {
 				const response = await request(path, { headers });
 				expect(response.status).toBe(200);

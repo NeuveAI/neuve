@@ -14,6 +14,31 @@ import type { Item, Tool } from "./transcript";
 export const AGENT = "ace:agent";
 
 /**
+ * Where the host serves a file a chat linked in its reply, or undefined for a web link. A file link
+ * is a `file:` URL on this machine or a path, absolute or relative to the chat's folder, and loses
+ * any `:line`, `:line:col` or `#L12C3` suffix, since the file opens whole.
+ */
+export function linkedFile(href: string, channel: string, chat: number, origin = ""): string | undefined {
+	const suffix = /(?:#L\d+(?:C\d+)?|:\d+(?::\d+)?)$/;
+	const bare = href.replace(suffix, "");
+	let path: string;
+	try {
+		if (/^file:/i.test(href)) {
+			const url = new URL(href);
+			if (url.host && url.host !== "localhost") return undefined;
+			path = decodeURIComponent(url.pathname).replace(suffix, "");
+		} else if (!bare || bare.startsWith("#") || bare.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(bare)) {
+			return undefined;
+		} else {
+			path = decodeURIComponent(bare);
+		}
+	} catch {
+		return undefined;
+	}
+	return path ? `${origin}/files/${channel}/${chat}/${encodeURIComponent(path)}` : undefined;
+}
+
+/**
  * Channels on the viewed channel's host keyed by the author their agent's messages carry. The prefix
  * outlives renames, so messages sent before one still find their channel.
  */

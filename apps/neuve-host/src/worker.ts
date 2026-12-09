@@ -20,6 +20,7 @@ import { Identity, Sessions } from "@neuve/records-core/capture";
 
 import * as catalog from "./catalog";
 import { request } from "./client";
+import { localChatFile } from "./chat-file-path";
 import { browser } from "./browser";
 import { desktop, desktopAvailable } from "./desktop";
 import { images } from "./images";
@@ -144,7 +145,8 @@ const channel = await openChannel({
 	browser,
 	images,
 	tabs: tabs(id),
-	env(cwd, chat) {
+	env(cwd, chat, existingOnly) {
+		if (existingOnly && isolated && chat !== undefined) return isolated.env(cwd, chat, existingOnly);
 		const key = JSON.stringify([cwd, chat]);
 		if (isolated && chat !== undefined) {
 			let env = isolatedEnvs.get(key);
@@ -167,6 +169,7 @@ const channel = await openChannel({
 		}
 		return env;
 	},
+	localChatFile: (cwd, path) => localChatFile({ cwd, path, project: record.project }),
 	directory: {
 		self: catalog.channelSelf(record),
 		list: async () => catalog.list().filter((other) => other.id !== id && !other.archived),

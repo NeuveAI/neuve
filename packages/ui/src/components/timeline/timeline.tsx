@@ -1320,7 +1320,7 @@ type TimelineProps =
 		summary?: string;
 		/** Messages that mention the viewer, which are highlighted. */
 		mentioned?: ReadonlySet<string>;
-		/** Called when the user clicks a rendered message link. */
+		/** Called when the user clicks a rendered message link, with its href as the message wrote it. */
 		onLink?: (href: string) => void;
 		/** How to open a sender whose name links somewhere, such as the channel that sent it. */
 		openSender?: (sender: string) => (() => void) | undefined;
@@ -1611,7 +1611,7 @@ function useTimeline(
 		if (!onLink) return;
 
 		e.preventDefault();
-		onLink(link.href);
+		onLink(link.getAttribute("href") ?? link.href);
 	};
 	let onToolbarAction = (uid: string, action: MessageToolbarAction) => {
 		switch (action.type) {

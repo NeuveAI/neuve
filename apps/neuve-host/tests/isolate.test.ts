@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import { images } from "../src/images";
 import { createHash } from "node:crypto";
 
 import { lanePlace } from "@ace/channel/external-lanes";
+import { readThrough } from "@ace/channel/workspace";
 
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, teardown, teardownChannel } from "../src/isolate";
 
@@ -161,6 +163,22 @@ test("an image made in the isolate is read through the chat's env", async () => 
 		expect(read.image.mimeType).toBe("image/png");
 		await set.close();
 	});
+});
+
+test("the image tool reads a symlink through a local env", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "image-"));
+	try {
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNQTVgARwzEcQDUsxJRYxW2kwAAAABJRU5ErkJggg==";
+		await writeFile(join(cwd, "original.png"), Buffer.from(png, "base64"));
+		await symlink("original.png", join(cwd, "link.png"));
+		const env = new NodeExecutionEnv({ cwd });
+		expect(await images("link.png", BACKGROUND_CONTEXT, env)).toEqual({
+			text: "Read png image, 4x4.",
+			image: { mimeType: "image/png", data: png },
+		});
+	} finally {
+		await rm(cwd, { force: true, recursive: true });
+	}
 });
 
 test("a VM made by an earlier build boots with this build's server", async () => {
@@ -498,7 +516,7 @@ async function project(root: string, folder: string) {
 }
 
 test("teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it", async () => {
-	await fixture(async ({ root, folder, container }) => {
+	await fixture(async ({ root, folder, calls, container }) => {
 		const { git, mirror } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
@@ -509,8 +527,15 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		expect((await env.exec("git commit -q --allow-empty -m unlanded && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const head = git(lane.path, "rev-parse", "HEAD");
 		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).not.toBe("");
+		await set.idle(1);
+		const file = set.env(lane.path, 1, true);
+		const read = () => readThrough(file, join(lane.path, "notes.txt"), BACKGROUND_CONTEXT);
+		expect(Buffer.from(await read()).toString()).toBe("draft\n");
 
 		expect(await set.teardown(1)).toEqual({});
+		const afterTeardown = (await calls()).length;
+		await expect(read()).rejects.toMatchObject({ status: 410 });
+		expect((await calls()).slice(afterTeardown)).toEqual(["inspect"]);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
 		const snapshot = git(folder, "rev-parse", ref);
 		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);
