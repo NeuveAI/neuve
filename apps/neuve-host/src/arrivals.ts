@@ -33,11 +33,16 @@ export const pushedLine = (branch: string) => `The host pushed ${branch} to the 
 
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const zero = /^0+$/;
-type ForwardOutbox = Outbox & { project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log };
+type ForwardOutbox = Outbox & {
+	project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log;
+	/** The chat that holds the lane at `cwd` now; a chat that no longer holds it may not push it. */
+	holder(cwd: string): Promise<number | undefined>;
+};
 
-/** Forwards only the arrived commits of this chat's lane and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, log }: ForwardOutbox): Promise<string[]> {
+/** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
+	const holds = branch !== undefined && await holder(cwd).then(held => held === chat, () => false);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
@@ -62,6 +67,11 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
 		if (tip === forwarded) continue;
+		if (!holds) {
+			report(false, ref, `Push refused. Another chat holds ${branch} now.`);
+			await move(ref, tip, forwarded);
+			continue;
+		}
 		if (!await ancestor(tip, arrived)) {
 			report(false, ref, `Push refused. The commit for ${branch} has not arrived from this chat.`);
 			await move(ref, tip, forwarded);

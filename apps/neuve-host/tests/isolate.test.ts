@@ -529,7 +529,7 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 		const original = git(folder, "rev-parse", branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 			async arrived(arrival) { await bringIn(folder, "c", arrival); },
-			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log }),
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
 		} });
 		try {
 			let output = "";

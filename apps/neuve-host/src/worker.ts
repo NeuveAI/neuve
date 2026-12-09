@@ -106,7 +106,8 @@ const isolated = isolatesRoot ? isolates({
 			const commits = await bringIn(record.project, id, arrival);
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
-		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log }),
+		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log,
+			holder: async cwd => await channel.laneHolder(cwd) }),
 	},
 	log,
 }) : undefined;
