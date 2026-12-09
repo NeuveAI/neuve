@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { lanePlace } from "@ace/channel/external-lanes";
 
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
-import { bringIn, forwardOutbox } from "../src/arrivals";
+import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -519,7 +519,7 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 				onOutput: text => { output += text; },
 			}, BACKGROUND_CONTEXT);
 			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			expect(output).toContain(`Pushed ${branch}.`);
+			expect(output).toContain(pushedLine(branch));
 			const remoteHead = git(remote, "rev-parse", `refs/heads/${branch}`);
 			expect(remoteHead).toBe(git(folder, "rev-parse", set.ref(1, path)));
 			expect(remoteHead).not.toBe(original);

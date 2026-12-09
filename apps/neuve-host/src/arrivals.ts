@@ -28,6 +28,9 @@ async function git(repository: string, args: GitCommand): Promise<string> {
 	return stdout;
 }
 
+/** What the chat is told once its lane branch is on the project's remote. */
+export const pushedLine = (branch: string) => `The host pushed ${branch} to the project's remote (origin), so it is ready for a pull request.`;
+
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const zero = /^0+$/;
 type ForwardOutbox = Outbox & { project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log };
@@ -65,12 +68,12 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		const force = !zero.test(old) && !await ancestor(old, tip);
-		const pushed = await hostGit(project, [
+		const sent = await hostGit(project, [
 			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? ["--force"] : []),
 			"origin", `${tip}:${ref}`,
 		], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"], gitEnv);
-		if (pushed.status !== 0) {
-			report(false, ref, pushed.stderr.trim() || pushed.stdout.trim() || `Git could not push ${branch}.`);
+		if (sent.status !== 0) {
+			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
 			await move(ref, tip, forwarded);
 			continue;
 		}
@@ -79,9 +82,9 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			if (seen !== tip && seen === forwarded) await git(project, ["update-ref", tracking, tip, forwarded ?? ""]);
 			await git(project, ["config", "--replace-all", `branch.${branch}.remote`, "origin"]);
 			await git(project, ["config", "--replace-all", `branch.${branch}.merge`, ref]);
-			report(true, ref, `Pushed ${branch}.`);
+			report(true, ref, pushedLine(branch));
 		} catch (error) {
-			report(true, ref, `Pushed ${branch}. Could not set its upstream: ${error instanceof Error ? error.message : String(error)}`);
+			report(true, ref, `${pushedLine(branch)} Could not set its upstream: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 	return output;

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { Identity } from "@neuve/records-core/capture";
 
-import { bringIn, forwardOutbox } from "../src/arrivals";
+import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { chatRefs, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT } from "../src/isolate";
 
 const env = {
@@ -196,7 +196,7 @@ test("an isolated first push sets the upstream and an amended push reaches the r
 		git(project, "config", "push.followTags", "true");
 		git(project, "tag", "-am", "local tag", "local-tag", head);
 		send();
-		expect(await forward()).toEqual([`Pushed ${branch}.`]);
+		expect(await forward()).toEqual([pushedLine(branch)]);
 		expect(git(remote, "for-each-ref", "--format=%(refname)")).toBe(laneRef);
 		expect(git(remote, "rev-parse", laneRef)).toBe(head);
 		expect(git(project, "rev-parse", `refs/remotes/origin/${branch}`)).toBe(head);
@@ -208,7 +208,7 @@ test("an isolated first push sets the upstream and an amended push reaches the r
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
 		const amended = await arrive();
 		send(laneRef, true);
-		expect(await forward()).toEqual([`Pushed ${branch}.`]);
+		expect(await forward()).toEqual([pushedLine(branch)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(amended);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(amended);
 		expect(git(project, "rev-parse", laneRef)).toBe(local);
