@@ -12,7 +12,9 @@ test("a link in a reply opens through the host only when it names a file", () =>
 		`https://host.example/files/${CHANNEL}/3/src%2Fapp.ts`,
 	);
 	expect(linkedFile("/repo/a.ts#L8C2", CHANNEL, 3)).toBe(`/files/${CHANNEL}/3/${encodeURIComponent("/repo/a.ts")}`);
-	for (const web of ["https://example.com/a", "mailto:a@example.com", "//example.com/a", "#top", "", "%E0%A4%A"]) {
+	expect(linkedFile("file:///tmp/out%20put.log", CHANNEL, 3)).toBe(`/files/${CHANNEL}/3/${encodeURIComponent("/tmp/out put.log")}`);
+	expect(linkedFile("file://localhost/tmp/a.ts#L4", CHANNEL, 3)).toBe(`/files/${CHANNEL}/3/${encodeURIComponent("/tmp/a.ts")}`);
+	for (const web of ["https://example.com/a", "mailto:a@example.com", "//example.com/a", "#top", "", "%E0%A4%A", "file://server/share/a.log"]) {
 		expect(linkedFile(web, CHANNEL, 3)).toBeUndefined();
 	}
 });

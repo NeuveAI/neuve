@@ -15,17 +15,25 @@ export const AGENT = "ace:agent";
 
 /**
  * Where the host serves a file a chat linked in its reply, or undefined for a web link. A file link
- * names an absolute path or one relative to the chat's folder, and loses any `:line`, `:line:col` or
- * `#L12C3` suffix, since the file opens whole.
+ * is a `file:` URL on this machine or a path, absolute or relative to the chat's folder, and loses
+ * any `:line`, `:line:col` or `#L12C3` suffix, since the file opens whole.
  */
 export function linkedFile(href: string, channel: string, chat: number, origin = ""): string | undefined {
-	if (!href || href.startsWith("#") || href.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(href)) return undefined;
 	let path: string;
 	try {
-		path = decodeURIComponent(href).replace(/(?:#L\d+(?:C\d+)?|:\d+(?::\d+)?)$/, "");
+		if (/^file:/i.test(href)) {
+			const url = new URL(href);
+			if (url.host && url.host !== "localhost") return undefined;
+			path = decodeURIComponent(url.pathname);
+		} else if (!href || href.startsWith("#") || href.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(href)) {
+			return undefined;
+		} else {
+			path = decodeURIComponent(href);
+		}
 	} catch {
 		return undefined;
 	}
+	path = path.replace(/(?:#L\d+(?:C\d+)?|:\d+(?::\d+)?)$/, "");
 	return path ? `${origin}/files/${channel}/${chat}/${encodeURIComponent(path)}` : undefined;
 }
 

@@ -105,10 +105,13 @@ function trim<T extends Link>(link: T): T {
 
 // Chat text is not MDC: `{...}` after text is literal, not inline attributes, `[text]`
 // without a link target is literal, not a span, and bare URLs end before sentence punctuation.
+// A `file:` link stays a link, since an agent links the files it wrote that way.
 const chat = defineComarkPlugin(() => ({
 	name: "chat",
 	markdownItPlugins: [md => {
 		md.inline.ruler.disable(["comark_inline_props", "comark_inline_span"]);
+		let validateLink = md.validateLink.bind(md);
+		md.validateLink = url => validateLink(url) || /^file:/i.test(url.trim());
 		let { linkify } = md;
 		let match = linkify.match.bind(linkify);
 		let matchAtStart = linkify.matchAtStart.bind(linkify);
