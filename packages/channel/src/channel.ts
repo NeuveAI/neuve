@@ -1343,6 +1343,12 @@ export class Channel {
 		return Object.values(lanes).find(lane => lane.path === path)?.chat;
 	}
 
+	/** Whether `chat` is a coordinator: the planning chat of an approved plan. */
+	async coordinates(chat: ConversationId): Promise<boolean> {
+		const plans = await this.#harness.snapshot(PlansDoc, context);
+		return plans?.chats[chat]?.some(({ plan }) => plan.state === "approved") ?? false;
+	}
+
 	async #conversation(chat: ChatId | undefined): Promise<Conversation> {
 		const conversation = await this.#harness.conversation(
 			(chat ?? ROOT_CONVERSATION_ID) as ConversationId,

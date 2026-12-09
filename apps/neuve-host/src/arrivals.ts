@@ -37,6 +37,8 @@ type ForwardOutbox = Outbox & {
 	project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log;
 	/** The chat that holds the lane at `cwd` now; a chat that no longer holds it may not push it. */
 	holder(cwd: string): Promise<number | undefined>;
+	/** Whether the pushing chat is a coordinator, the only chat whose forced push is forwarded. */
+	coordinator(): Promise<boolean>;
 };
 
 const remoteConfig = ["protocol.ext.allow=never"];
@@ -58,7 +60,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder, coordinator }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
@@ -69,6 +71,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
 		output.push(message);
 	};
+	let coordinatorCheck: Promise<boolean | undefined> | undefined;
 	for (const line of lines.trimEnd().split("\n")) {
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
@@ -104,6 +107,14 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const force = !zero.test(old) && !await ancestor(old, tip);
 		let lease = forwarded;
 		if (force) {
+			const allowed = await (coordinatorCheck ??= Promise.resolve().then(() => coordinator()).catch(() => undefined));
+			if (!allowed) {
+				report(false, ref, allowed === undefined
+					? `Push refused. The host could not check that this chat may rewrite ${branch}.`
+					: `Push refused. Only the planning chat of an approved plan may rewrite ${branch} on the project's remote. Add a new commit on top of what was pushed instead of amending or rebasing it.`);
+				await move(ref, tip, forwarded);
+				continue;
+			}
 			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
 			// remote now, so only a commit that lands between this read and the push is kept.
 			const current = await remoteTip(project, ref, tracking);

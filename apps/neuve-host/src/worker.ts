@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -107,7 +108,8 @@ const isolated = isolatesRoot ? isolates({
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
 		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log,
-			holder: async (cwd): Promise<number | undefined> => await channel.laneHolder(cwd) }),
+			holder: async (cwd): Promise<number | undefined> => await channel.laneHolder(cwd),
+			coordinator: (): Promise<boolean> => channel.coordinates(outbox.chat as ConversationId) }),
 	},
 	log,
 }) : undefined;

@@ -150,6 +150,8 @@ async function pushFixture(run: (fixture: {
 	arrive(): Promise<string>; send(ref?: string, force?: boolean): void;
 	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
 	hold(chat: number | undefined | "unreadable"): void;
+	coordinate(value: boolean | "unreadable"): void;
+	coordinatorCalls(): number;
 }) => Promise<void>, name = "chat-1") {
 	await fixture(async ({ project, mirror, clone }) => {
 		const root = dirname(project);
@@ -176,6 +178,9 @@ async function pushFixture(run: (fixture: {
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
 		let holder: number | undefined | "unreadable" = 1;
 		const hold = (chat: typeof holder) => { holder = chat; };
+		let coordinator: boolean | "unreadable" = true;
+		let checks = 0;
+		const coordinate = (value: typeof coordinator) => { coordinator = value; };
 		const forward = async (entries?: string, beforeMove?: () => void) => {
 			const scanned = shell(OUTBOX_SCRIPT);
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
@@ -184,6 +189,11 @@ async function pushFixture(run: (fixture: {
 				async holder(path) {
 					if (holder === "unreadable") throw new Error("The lanes could not be read.");
 					return path === cwd ? holder : undefined;
+				},
+				async coordinator() {
+					checks++;
+					if (coordinator === "unreadable") throw new Error("The plans could not be read.");
+					return coordinator;
 				},
 				async mark(ref, tip) {
 					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip).success) throw new Error("The outbox update could not be marked.");
@@ -194,7 +204,7 @@ async function pushFixture(run: (fixture: {
 				},
 			});
 		};
-		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold });
+		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, hold, coordinate, coordinatorCalls: () => checks });
 	});
 }
 
@@ -209,8 +219,8 @@ function pushedElsewhere(project: string, remote: string, ref: string, commit: s
 }
 
 // The remote and tracking ref must advance while the host's checked-out lane stays put.
-test("an isolated first push sets the upstream and an amended push reaches the remote", async () => {
-	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+test("an isolated first push sets the upstream and a coordinator's amended push reaches the remote", async () => {
+	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward, coordinate }) => {
 		const local = git(project, "rev-parse", laneRef);
 		const head = await arrive();
 		git(project, "config", "push.followTags", "true");
@@ -225,6 +235,7 @@ test("an isolated first push sets the upstream and an amended push reaches the r
 		expect(git(project, "rev-parse", laneRef)).toBe(local);
 		expect(await forward()).toEqual([]);
 
+		coordinate(true);
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
 		const amended = await arrive();
 		send(laneRef, true);
@@ -232,6 +243,53 @@ test("an isolated first push sets the upstream and an amended push reaches the r
 		expect(git(remote, "rev-parse", laneRef)).toBe(amended);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(amended);
 		expect(git(project, "rev-parse", laneRef)).toBe(local);
+	});
+});
+
+test("an ordinary chat can add to a pushed branch after its forced push is refused and rolled back", async () => {
+	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward, coordinate, coordinatorCalls }) => {
+		coordinate(false);
+		const accepted = await arrive();
+		send();
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		expect(coordinatorCalls()).toBe(0);
+
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
+		await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([
+			`Push refused. Only the planning chat of an approved plan may rewrite ${branch} on the project's remote. Add a new commit on top of what was pushed instead of amending or rebasing it.`,
+		]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+		expect(coordinatorCalls()).toBe(1);
+
+		git(clone, "reset", "--hard", accepted);
+		git(clone, "commit", "-q", "--allow-empty", "-m", "new work");
+		const added = await arrive();
+		send();
+		expect(await forward()).toEqual([pushedLine(branch)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(added);
+		expect(coordinatorCalls()).toBe(1);
+	});
+});
+
+test("a forced push is refused and rolled back when the coordinator cannot be checked", async () => {
+	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward, coordinate, coordinatorCalls }) => {
+		const accepted = await arrive();
+		send();
+		expect(await forward()).toEqual([pushedLine(branch)]);
+
+		coordinate("unreadable");
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
+		const amended = await arrive();
+		send(laneRef, true);
+		const update = `${laneRef} ${amended} ${accepted}`;
+		const refusal = `Push refused. The host could not check that this chat may rewrite ${branch}.`;
+		expect(await forward(`${update}\n${update}`)).toEqual([refusal, refusal]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+		expect(coordinatorCalls()).toBe(1);
 	});
 });
 
