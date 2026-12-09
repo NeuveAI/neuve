@@ -285,6 +285,15 @@ test("actual Ace client crosses the real private host with watches, verified aut
 			for (const path of ["logs", "missing"]) expect((await read(path)).status).toBe(404);
 			expect((await read("over-limit")).status).toBe(413);
 		}
+		const fileLink = new URL(file(name), coding.url);
+		const navigation = { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate" };
+		const signedIn = { ...navigation, Cookie: `ace-${fileLink.port}=${host.token}` };
+		const openedFile = await fetch(fileLink, { headers: signedIn });
+		expect(openedFile.status).toBe(200);
+		expect(await openedFile.text()).toBe(log);
+		expect((await fetch(fileLink, { headers: { ...signedIn, "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+		expect((await fetch(fileLink, { headers: navigation })).status).toBe(401);
+		expect((await fetch(new URL(path, coding.url), { headers: signedIn })).status).toBe(403);
 	} finally {
 		first.close(); second.close();
 		if (original) Object.defineProperty(globalThis, "WebSocket", original);

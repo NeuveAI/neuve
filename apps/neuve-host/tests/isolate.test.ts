@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import { images } from "../src/images";
 import { createHash } from "node:crypto";
@@ -162,6 +163,22 @@ test("an image made in the isolate is read through the chat's env", async () => 
 		expect(read.image.mimeType).toBe("image/png");
 		await set.close();
 	});
+});
+
+test("the image tool reads a symlink through a local env", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "image-"));
+	try {
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNQTVgARwzEcQDUsxJRYxW2kwAAAABJRU5ErkJggg==";
+		await writeFile(join(cwd, "original.png"), Buffer.from(png, "base64"));
+		await symlink("original.png", join(cwd, "link.png"));
+		const env = new NodeExecutionEnv({ cwd });
+		expect(await images("link.png", BACKGROUND_CONTEXT, env)).toEqual({
+			text: "Read png image, 4x4.",
+			image: { mimeType: "image/png", data: png },
+		});
+	} finally {
+		await rm(cwd, { force: true, recursive: true });
+	}
 });
 
 test("a VM made by an earlier build boots with this build's server", async () => {

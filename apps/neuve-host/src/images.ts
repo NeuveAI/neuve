@@ -1,5 +1,6 @@
 import type { Images } from "@ace/channel/images";
 import { readThrough } from "@ace/channel/workspace";
+import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 // Matches desktop_inspect screenshots: one result must fit the hosted channel's 2 MB SQLite row.
@@ -14,7 +15,7 @@ const megabytes = (size: number) => `${(size / 1_000_000).toFixed(1)} MB`;
 
 /** Reads through the chat's env when there is one, so an image is read where its chat's files are. */
 export const images: Images = async (path, context, env = local) => {
-	const bytes = await readThrough(env, path, context, MAX_FILE);
+	const bytes = await readThrough(env, getOrThrow(await env.canonicalPath(path, context)), context, MAX_FILE);
 	const { width, height, format } = await new Bun.Image(bytes).metadata();
 	const original = `${format} image, ${width}x${height}`;
 	if (PASSTHROUGH.has(format) && bytes.length <= MAX_IMAGE && Math.max(width, height) <= EDGES[0]!) {

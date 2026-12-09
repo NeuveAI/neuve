@@ -168,7 +168,10 @@ export async function serveCodingUi(options: CodingUiOptions): Promise<CodingUi>
 			if (url.pathname === "/ws" || asset) {
 				const suppliedOrigin = request.headers.get("origin");
 				const fetchSite = request.headers.get("sec-fetch-site");
-				if ((suppliedOrigin !== null && suppliedOrigin !== origin) || (fetchSite !== null && fetchSite !== "same-origin")) {
+				const fileNavigation = url.pathname.startsWith("/files/") && fetchSite === "none"
+					&& request.method === "GET" && request.headers.get("sec-fetch-mode") === "navigate";
+				if ((suppliedOrigin !== null && suppliedOrigin !== origin)
+					|| (fetchSite !== null && fetchSite !== "same-origin" && !fileNavigation)) {
 					return new Response("Forbidden", { status: 403 });
 				}
 				if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
