@@ -35,7 +35,7 @@ import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, withCards } from "./review-card";
-import { AGENT, credit, sources, toEvents } from "./timeline";
+import { AGENT, credit, linkedFile, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript, useTyping } from "./transcript";
 import { Usage } from "./usage";
 
@@ -479,6 +479,9 @@ export function Conversation(
 											);
 										}}
 										onDelete={setDeleting}
+										onLink={(href) => {
+											window.open(linkedFile(href, channel.id, id, origin) ?? href, "_blank", "noopener,noreferrer");
+										}}
 										editable={editable}
 										editing={edited?.key}
 										onEdit={setEditing}

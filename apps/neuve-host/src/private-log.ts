@@ -167,6 +167,7 @@ const kinds = new Map<string, readonly string[]>(
 			"stop",
 			"build-stop",
 			"fetch",
+			"chat-file",
 			"rename",
 			"remove",
 		],

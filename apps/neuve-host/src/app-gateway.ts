@@ -9,7 +9,7 @@ import type WebSocket from "ws";
 import { ownerCredential } from "./auth";
 import { config } from "./config";
 import type { Host } from "./host";
-import { isToolImagePath } from "./tool-images";
+import { isChatAssetPath } from "./chat-assets";
 import { Ulid } from "@neuve/records-schema";
 
 const ClientWebSocket: typeof WebSocket = typeof require === "function"
@@ -164,19 +164,23 @@ export async function serveCodingUi(options: CodingUiOptions): Promise<CodingUi>
 				if (review.headers.get("content-type")?.split(";")[0]?.trim() === "text/event-stream") server.timeout(request, 0);
 				return review;
 			}
-			const image = isToolImagePath(url.pathname);
-			if (url.pathname === "/ws" || image) {
+			const asset = isChatAssetPath(url.pathname);
+			if (url.pathname === "/ws" || asset) {
 				const suppliedOrigin = request.headers.get("origin");
 				const fetchSite = request.headers.get("sec-fetch-site");
-				if ((suppliedOrigin !== null && suppliedOrigin !== origin) || (fetchSite !== null && fetchSite !== "same-origin")) {
+				const fileNavigation = url.pathname.startsWith("/files/") && fetchSite === "none"
+					&& request.method === "GET" && request.headers.get("sec-fetch-mode") === "navigate";
+				if ((suppliedOrigin !== null && suppliedOrigin !== origin)
+					|| (fetchSite !== null && fetchSite !== "same-origin" && !fileNavigation)) {
 					return new Response("Forbidden", { status: 403 });
 				}
 				if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
 				const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
 				if (upgrade && (suppliedOrigin !== origin || url.search)) return new Response("Forbidden", { status: 403 });
 				if (!access.authorizes(request)) return new Response(config.command, { status: 401 });
-				if (image) {
+				if (asset) {
 					if (request.headers.has("upgrade")) return new Response(null, { status: 405 });
+					server.timeout(request, 120);
 					try {
 						return await fetch(new URL(url.pathname, `http://${endpoint.host}`), {
 							headers: { Authorization: `Bearer ${options.host.token}` },

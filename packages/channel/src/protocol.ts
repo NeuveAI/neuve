@@ -773,6 +773,7 @@ export type Request =
 	/** Answer one open approval request by its runtime `requestId`. The host stamps the verified author. */
 	| { op: "approval-answer"; chat?: ChatId; author: string; requestId: string; decision: ApprovalDecision }
 	| { op: "tool-image"; chat: ChatId; call: string; index: number }
+	| { op: "chat-file"; chat: ChatId; path: string }
 	/** Read older transcript entries before the supplied entry, then return one HistoryPage. */
 	| ({ op: "history"; chat?: ChatId; before: number; turns: number } & ReplayFlags)
 	/** Replay the chat's transcript, then stream its events until the connection closes. */
