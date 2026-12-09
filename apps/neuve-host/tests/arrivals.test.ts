@@ -364,7 +364,7 @@ test("a forwarded forced push is never replayed over a commit pushed to the remo
 	});
 });
 
-// A forced push is a forced push from a checkout that just fetched the branch, as Git's own --force-with-lease.
+// A forced push replaces whatever the branch holds, someone else's commit included, as one from an ordinary checkout does.
 test("a forced push over a commit someone else pushed reaches the remote, and is not replayed after", async () => {
 	await pushFixture(async ({ project, clone, remote, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
