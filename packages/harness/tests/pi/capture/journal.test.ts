@@ -20,6 +20,7 @@ import {
   OBJECTS_DIRECTORY,
   openCaptureJournal,
   readCaptureLosses,
+  sha256Of,
 } from "../../../src/pi/capture/journal.ts";
 import {
   CAPTURE_LOSS_FILE,
@@ -309,6 +310,79 @@ test("a lost artifact leaves a gap in the dump after journal writes recover", as
     ["journal-interrupted", 1],
   ]);
   expect(run.gaps[0]?.detail).toContain("Lost writes: artifact.");
+});
+
+// A tool's output file the journal can't keep must never stop the run's later capture.
+test("a spill outside the roots is a lost write: later events are kept and the dump names the gap", async () => {
+  const folder = join(directory, "refused-spill");
+  const roots = join(directory, "refused-spill-roots");
+  mkdirSync(roots);
+  const journal = openCaptureJournal(folder, "R", { spillRoots: [roots] });
+  journal.capture(START);
+  const outside = "/tmp/tmp-90xNKY/pi-output-in-a-vm.log";
+  expect(
+    await journal
+      .ingest({
+        scope: { runId: "R" },
+        name: "bash-c1-full-output",
+        mediaType: "text/plain",
+        path: outside,
+      })
+      .catch((error: unknown) => error),
+  ).toMatchObject({
+    kind: "io",
+    event: "artifact",
+    detail: `bash-c1-full-output: ${outside} is outside the tool-generated roots`,
+  });
+  expect(thrown(() => journal.capture(END))).toBe("kept");
+  expect(thrown(() => journal.close())).toMatchObject({
+    kind: "io",
+    event: "artifact",
+  });
+  const { run } = await buildDump({ journal: folder, runId: "R" });
+  expect(run.complete).toBe(false);
+  expect(run.gaps.map(({ code }) => code)).toEqual(["journal-interrupted"]);
+  expect(run.gaps[0]?.detail).toContain("Lost writes: artifact.");
+});
+
+test("a spill read through the environment that wrote it is kept though its path is not on this disk", async () => {
+  const folder = join(directory, "read-through-spill");
+  const journal = openCaptureJournal(folder, "R", { spillRoots: [] });
+  journal.capture(START);
+  const full = Buffer.from("full output written inside the VM\n");
+  const failed = (path: string, read: () => Promise<Uint8Array>) =>
+    journal
+      .ingest({
+        scope: { runId: "R" },
+        name: `bash-${path}`,
+        mediaType: "text/plain",
+        path,
+        read,
+      })
+      .catch((error: unknown) => error);
+  expect(
+    await failed("/tmp/tmp-vm/pi-output-1.log", async () => full),
+  ).toBeUndefined();
+  expect(
+    await failed("/tmp/tmp-vm/pi-output-2.log", async () => {
+      throw new Error(
+        "/tmp/tmp-vm/pi-output-2.log is over the 33554432-byte limit",
+      );
+    }),
+  ).toMatchObject({
+    kind: "io",
+    detail:
+      "bash-/tmp/tmp-vm/pi-output-2.log: /tmp/tmp-vm/pi-output-2.log is over the 33554432-byte limit",
+  });
+  journal.capture(END);
+  expect(thrown(() => journal.close())).toMatchObject({ kind: "io" });
+  const dump = await buildDump({ journal: folder, runId: "R" });
+  const [artifact] = dump.run.artifacts;
+  expect(dump.run.artifacts).toHaveLength(1);
+  expect(artifact).toMatchObject({
+    name: "bash-/tmp/tmp-vm/pi-output-1.log",
+    original: { sha256: sha256Of(full), size: full.byteLength },
+  });
 });
 
 // A close that races an ingest must not mark the session whole while the spill lands after it, or

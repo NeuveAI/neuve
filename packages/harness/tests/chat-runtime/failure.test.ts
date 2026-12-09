@@ -69,3 +69,64 @@ for (const { label, resetsAt, options } of [
     }
   });
 }
+
+// A call stopped by capture must read as a failure with its reason, never as a person's Stop.
+test("a capture failure stays an error, with its detail only when pi would not retry that text", async () => {
+  const { chatRuntimeExtension } =
+    await import("../../src/chat-runtime/extension.ts");
+  const { captureRouteFailure, routeFailureDiagnostic, schedulerText } =
+    await import("../../src/pi/providers/failure.ts");
+  const { extensions } = chatRuntimeExtension(
+    {} as Parameters<typeof chatRuntimeExtension>[0],
+    () => false,
+  );
+  const afterResponse = extensions[0]!.hooks!.flatMap((registration) => {
+    const handlers = registration.handlers as {
+      afterResponse?: (message: unknown) => unknown;
+    };
+    return handlers.afterResponse ? [handlers.afterResponse] : [];
+  })[0]!;
+  const failed = (detail: string) => {
+    const failure = captureRouteFailure(detail, new Error(detail));
+    return {
+      role: "assistant" as const,
+      content: [],
+      api: "openai-responses" as const,
+      provider: "openai",
+      model: "gpt-6.1-sol",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "error" as const,
+      timestamp: now,
+      errorMessage: schedulerText("Model error", failure),
+      diagnostics: [routeFailureDiagnostic(failure, now)],
+    };
+  };
+  const route = schedulerText("Model error", { kind: "capture" });
+  const retryable =
+    "capture failed: credential registration was not recorded: failed: an earlier capture failed (artifact: bash-call_ad4a500e95194d188b7945c4826ca186-full-output)";
+  const plain =
+    "capture failed: credential registration was not recorded: the journal is closed";
+  expect(
+    isRetryableAssistantError({
+      ...failed(retryable),
+      errorMessage: retryable,
+    }),
+  ).toBe(true);
+  for (const [detail, shown] of [
+    [retryable, route],
+    [plain, plain],
+  ] as const) {
+    const message = failed(detail);
+    await afterResponse(message);
+    expect(message).toMatchObject({ stopReason: "error", errorMessage: shown });
+    expect(isRetryableAssistantError(message)).toBe(false);
+    expect(isContextOverflow(message)).toBe(false);
+  }
+});

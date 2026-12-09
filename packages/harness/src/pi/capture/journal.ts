@@ -188,7 +188,13 @@ export interface SpillFile {
   readonly scope: CaptureScope;
   readonly name: string;
   readonly mediaType: string;
+  /** The path in the environment that ran the tool. */
   readonly path: string;
+  /**
+   * Reads the file through that environment, for one whose files this process can't open. Without
+   * it the file is read from this process's disk, inside the spill roots.
+   */
+  readonly read?: (() => Promise<Uint8Array>) | undefined;
 }
 
 export interface JournalOptions {
@@ -209,10 +215,11 @@ export interface CaptureJournal {
   readonly directory: string;
   readonly capture: Capture;
   /**
-   * Streams one tool-generated file into `objects/`, hashing while it copies, and appends its
-   * artifact event. The original is left in place: the model was told its path. Rejects with
-   * `CaptureFailed` as `capture` throws: `invalid` for a path outside the spill roots, a link, or a
-   * file over the limit; `io` when it cannot be read or kept.
+   * Keeps one tool-generated file in `objects/` and appends its artifact event. The original is left
+   * in place: the model was told its path. A file it can't keep (outside the spill roots, a link,
+   * over the limit, unreadable or unwritable) is a lost write, as `capture` treats a failed append:
+   * it rejects with `CaptureFailed` `io`, the session stays open for later events, and its close
+   * records the loss.
    */
   readonly ingest: (file: SpillFile) => Promise<void>;
   /**
@@ -423,8 +430,6 @@ export const fullOutputPath = (
     : undefined;
 };
 
-class SpillRefused extends Error {}
-
 /**
  * The spill's real path, only when it lies inside one of the roots with no link anywhere below the
  * root: the path as given and as resolved must name the same place.
@@ -435,13 +440,13 @@ const ownedSpill = async (path: string, roots: ReadonlyArray<string>) => {
     const base = resolve(root);
     if (!given.startsWith(`${base}${sep}`)) continue;
     const real = await realpath(given).catch(() => {
-      throw new SpillRefused(`${path} does not exist`);
+      throw new Error(`${path} does not exist`);
     });
     if (real !== join(await realpath(base), relative(base, given)))
-      throw new SpillRefused(`${path} goes through a link`);
+      throw new Error(`${path} goes through a link`);
     return real;
   }
-  throw new SpillRefused(`${path} is outside the tool-generated roots`);
+  throw new Error(`${path} is outside the tool-generated roots`);
 };
 
 /**
@@ -454,9 +459,9 @@ const keepFile = async (objects: string, path: string, maxBytes: number) => {
   const staging = join(objects, `${randomUUID()}.partial`);
   try {
     const info = await handle.stat();
-    if (!info.isFile()) throw new SpillRefused(`${path} is not a regular file`);
+    if (!info.isFile()) throw new Error(`${path} is not a regular file`);
     if (info.size > maxBytes)
-      throw new SpillRefused(`${path} is over the ${maxBytes}-byte limit`);
+      throw new Error(`${path} is over the ${maxBytes}-byte limit`);
     const hash = createHash("sha256");
     let size = 0;
     await pipeline(
@@ -465,9 +470,7 @@ const keepFile = async (objects: string, path: string, maxBytes: number) => {
         for await (const chunk of chunks) {
           size += chunk.byteLength;
           if (size > maxBytes)
-            throw new SpillRefused(
-              `${path} grew over the ${maxBytes}-byte limit`,
-            );
+            throw new Error(`${path} grew over the ${maxBytes}-byte limit`);
           hash.update(chunk);
           yield chunk;
         }
@@ -1054,18 +1057,23 @@ export const openCaptureJournal = (
   const keepSpill = async (file: SpillFile) => {
     let kept: { sha256: string; size: number };
     try {
-      kept = await keepFile(
-        objects,
-        await ownedSpill(file.path, roots),
-        maxSpillBytes,
-      );
+      kept =
+        file.read === undefined
+          ? await keepFile(
+              objects,
+              await ownedSpill(file.path, roots),
+              maxSpillBytes,
+            )
+          : keepRead(file.path, await file.read());
     } catch (error) {
       // Another capture may have failed while the file streamed; its failure stands.
       admit("artifact");
-      const detail = `${file.name}: ${message(error)}`;
-      if (error instanceof SpillRefused) return invalid("artifact", detail);
       return rejectWrite(
-        new CaptureFailed({ kind: "io", event: "artifact", detail }),
+        new CaptureFailed({
+          kind: "io",
+          event: "artifact",
+          detail: `${file.name}: ${message(error)}`,
+        }),
       );
     }
     admit("artifact");
@@ -1076,6 +1084,16 @@ export const openCaptureJournal = (
       mediaType: file.mediaType,
       ...kept,
     });
+  };
+
+  const keepRead = (path: string, bytes: Uint8Array) => {
+    if (bytes.byteLength > maxSpillBytes)
+      throw new Error(`${path} is over the ${maxSpillBytes}-byte limit`);
+    const sha256 = sha256Of(bytes);
+    keep(bytes, sha256);
+    syncPath(objects);
+    keptHashes.add(sha256);
+    return { sha256, size: bytes.byteLength };
   };
 
   const close = () => {

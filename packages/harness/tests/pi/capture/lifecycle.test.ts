@@ -359,7 +359,7 @@ test("a coding session with pi's CodingTools and a child is dumped straight to a
   // Alone 0.23-0.38 s; 10x slowest, at least 30 s; SQLite and capture I/O under load.
 }, 30_000);
 
-test("a spill outside the tool-generated roots or through a link is refused, never read", async () => {
+test("a spill outside the tool-generated roots or through a link is a lost write, never read", async () => {
   const { directory } = lab();
   const roots = mkdtempSync(join(directory, "spill-root-"));
   const outside = join(directory, "outside.log");
@@ -384,11 +384,11 @@ test("a spill outside the tool-generated roots or through a link is refused, nev
       );
   };
   expect(await refused(join(roots, "..", "outside.log"))).toEqual([
-    "invalid",
+    "io",
     `x: ${join(roots, "..", "outside.log")} is outside the tool-generated roots`,
   ]);
   expect(await refused(join(roots, "linked.log"))).toEqual([
-    "invalid",
+    "io",
     `x: ${join(roots, "linked.log")} goes through a link`,
   ]);
 });
