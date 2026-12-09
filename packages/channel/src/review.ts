@@ -275,7 +275,7 @@ export function review(adapter?: Review): Extension {
 					notify: notifyExpected,
 				}),
 				description:
-					"Start a native Neuve review when asked to review code, changes or a branch. With against omitted, a chat working in a work lane reviews that lane; otherwise it reviews the connected project's current branch against the default comparison base. Set notify only when the person asks to be told when it finishes. The host updates the review card; do not poll.",
+					"Start a native Neuve review when asked to review code, changes or a branch. A chat working in a work lane reviews that lane when against is omitted; otherwise the review is of the connected project's current branch. Omit against for the default comparison base. Set notify only when the person asks to be told when it finishes. The host updates the review card; do not poll.",
 				replay: "safe",
 				execute: async ({ against, notify }, api, context) => {
 					return start(
