@@ -396,3 +396,19 @@ test("a push is refused when no chat holds the lane or its holder can't be read"
 		});
 	}
 });
+
+// A chat may push, amend and push again before one arrival; the lease is what the host last saw, not the outbox's step before.
+test("a forced push made over the chat's own earlier push in the same call reaches the remote", async () => {
+	await pushFixture(async ({ clone, remote, laneRef, arrive, send, forward }) => {
+		await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--allow-empty", "-m", "first try");
+		send();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "second try");
+		send(laneRef, true);
+		const amended = await arrive();
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(amended);
+	});
+});

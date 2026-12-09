@@ -82,10 +82,10 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await move(ref, tip, forwarded);
 			continue;
 		}
-		// A forced push replaces only the tip the chat pushed over, so a replayed or raced one is refused.
+		// A forced push replaces only the remote tip the host last saw, so it never drops a commit the host hasn't seen.
 		const force = !zero.test(old) && !await ancestor(old, tip);
 		const sent = await hostGit(project, [
-			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${old}`] : []),
+			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${forwarded ?? ""}`] : []),
 			"origin", `${tip}:${ref}`,
 		], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
