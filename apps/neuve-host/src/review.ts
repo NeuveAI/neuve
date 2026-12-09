@@ -181,6 +181,14 @@ async function projectNameFor(project: string): Promise<string> {
 	}
 }
 
+/**
+ * Whether a review is of the chat's own work lane: one asked for as a lane review, or a branch
+ * review asked for by a chat working in a lane that names no comparison base and has no other
+ * branch to review.
+ */
+const ofLane = (target: ReviewTarget, lane: boolean, sourceBranch: string | undefined) =>
+	target.kind === "lane" || (target.kind === "project-branch" && lane && target.against === undefined && sourceBranch === undefined);
+
 /** Native admission never requests a read or write from its calling worker. */
 export async function nativeHandoff(
 	channel: string,
@@ -212,7 +220,7 @@ export async function nativeHandoff(
 			origin: { ...origin, items: value.origin.items, display: value.origin.display },
 		};
 	}
-	const lane = target.kind === "lane" ? snapshot.lane : null;
+	const lane = ofLane(target, snapshot.lane !== null, snapshot.sourceBranch) ? snapshot.lane : null;
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
 	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
@@ -340,12 +348,13 @@ export async function validateNative(
 		throw new Error("The review provenance does not match its caller");
 	if (prepared.target.kind === "lane" && !h.lane)
 		throw new Error("A lane review requires its bound lane");
-	const isolated = prepared.target.kind === "lane" && h.lane !== undefined && catalog.read(channel).isolated === true;
+	const lane = ofLane(prepared.target, h.lane !== undefined, h.sourceBranch);
+	const isolated = lane && h.lane !== undefined && catalog.read(channel).isolated === true;
 	const cwd =
-		prepared.target.kind === "lane" && h.lane && !isolated
+		lane && h.lane && !isolated
 			? await lanePath(channel, h.lane, h.cwd)
 			: h.project;
-	if (cwd !== h.cwd || (prepared.target.kind !== "lane" && h.lane))
+	if (cwd !== h.cwd || (!lane && h.lane))
 		throw new Error("The prepared source path does not match its target");
 	if (
 		(await commit(cwd, h.base)) !== h.base ||
