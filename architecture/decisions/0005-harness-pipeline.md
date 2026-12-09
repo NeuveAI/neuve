@@ -4,6 +4,36 @@ Status: accepted, 16 October 2026. The [owner's decision to give Lane review res
 
 ## Decision
 
+```mermaid
+flowchart TD
+    P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
+    PL --> G1 & G2 & G3
+    subgraph GROUPS ["Reading groups, side by side"]
+        direction LR
+        subgraph G1 ["Group 1"]
+            A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
+            A1 --> B1["Briefing"]
+        end
+        subgraph G2 ["Group 2"]
+            A2["Assess"] --> L2["Lane review"] --> V2["Verify each claim"]
+            A2 --> B2["Briefing"]
+        end
+        subgraph G3 ["Group 3, and so on"]
+            A3["Assess"] --> L3["Lane review"] --> V3["Verify each claim"]
+            A3 --> B3["Briefing"]
+        end
+    end
+    G1 & G2 & G3 --> D["Decide<br/>per batch, code only"]
+    D --> PUB["Publish<br/>each batch as ready"]
+
+    classDef code fill:#efeee9,stroke:#8a8a8a,color:#222
+    classDef front fill:#eeeefc,stroke:#6b63d6,color:#2d2a7a
+    classDef reading fill:#e6f3ee,stroke:#4f8a6e,color:#1d4b36
+    class P,PL,D,PUB code
+    class F,M front
+    class A1,L1,V1,B1,A2,L2,V2,B2,A3,L3,V3,B3 reading
+```
+
 Precompute reads the committed range and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
 
 The plan task waits for Frame and Map. If the front task ends without a Map, it gives the run no readings.
