@@ -245,6 +245,15 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	expect(await unready(given)).toEqual([]);
 	const snapshot = (lanePath: string) => ({ chat: ROOT_CONVERSATION_ID, lane: { name, path: lanePath, base: git(project, "rev-parse", "HEAD") }, items: [] });
 	expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(path))).toMatchObject({ cwd: given.lane!.path, branch });
+	// A branch review asked for in the lane, naming no comparison base, reviews the lane, and is admitted as such.
+	const asked = await nativeHandoff(record.id, { kind: "project-branch" }, snapshot(path));
+	expect(asked).toMatchObject({ cwd: given.lane!.path, branch, lane: name, head: git(path, "rev-parse", "HEAD") });
+	await validateNative(record.id, { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "project-branch" as const }, handoff: asked, config: {} }, true);
+	// One that names a comparison base, or has another branch to review, reviews the project's branch, where the lane's commit is not.
+	await expect(nativeHandoff(record.id, { kind: "project-branch", against: "HEAD" }, snapshot(path))).rejects.toThrow("The selected range has no commits to review");
+	const named = await nativeHandoff(record.id, { kind: "project-branch" }, { ...snapshot(path), sourceBranch: branch });
+	expect(named).toMatchObject({ cwd: project, sourceBranch: branch });
+	expect(named.lane).toBeUndefined();
 	const other = join(root, "other");
 	git(project, "worktree", "add", "-b", "person/other", other, "HEAD");
 	await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(other))).rejects.toThrow("The lane path does not belong to this channel");
@@ -261,6 +270,10 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 		const tree = git(path, "rev-parse", "HEAD^{tree}");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work"));
 		expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).toMatchObject({ cwd: project, head, lane: name });
+		// So does a branch review asked for in the lane, from the commits that reached the project.
+		const arrived = await nativeHandoff(record.id, { kind: "project-branch" }, snapshot(place));
+		expect(arrived).toMatchObject({ cwd: project, head, lane: name });
+		await validateNative(record.id, { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "project-branch" as const }, handoff: arrived, config: {} }, true);
 		await writeFile(join(path, "new.txt"), "uncommitted\n");
 		git(path, "add", "new.txt");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", head, "-m", "work"));

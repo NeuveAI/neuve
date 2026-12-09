@@ -275,7 +275,7 @@ export function review(adapter?: Review): Extension {
 					notify: notifyExpected,
 				}),
 				description:
-					"Start a native Neuve review of the connected project's current branch when asked to review code, changes or a branch. Omit against for the default comparison base. Set notify only when the person asks to be told when it finishes. The host updates the review card; do not poll.",
+					"Start a native Neuve review when asked to review code, changes or a branch. With against omitted, a chat whose work lane holds commits the lane's base does not reviews that lane, and any other chat reviews the connected project's current branch against the default comparison base. With against given, the review is of the connected project's current branch against that base. Set notify only when the person asks to be told when it finishes. The host updates the review card; do not poll.",
 				replay: "safe",
 				execute: async ({ against, notify }, api, context) => {
 					return start(
@@ -313,7 +313,7 @@ export function review(adapter?: Review): Extension {
 			defineTool({
 				...toolArguments("neuve_review_lane", ReviewLaneInputSchema, { notify: notifyExpected }),
 				description:
-					"Start a native Neuve review only when the person explicitly asks to review this chat's work lane. Never start a work lane to request a review. Neuve's responsibility category is always called a review lane. Set notify only when asked to be told when it finishes. The host updates the review card; do not poll.",
+					"Start a native Neuve review of this chat's work lane. Never start a work lane to request a review. Neuve's responsibility category is always called a review lane. Set notify only when asked to be told when it finishes. The host updates the review card; do not poll.",
 				replay: "safe",
 				execute: async ({ notify }, api, context) =>
 					start(
