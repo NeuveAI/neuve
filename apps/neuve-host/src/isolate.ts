@@ -6,7 +6,8 @@
  * ends with no call running, and boots again on the next call with its disk as it was. A call
  * never runs on the host: when the isolate can't be reached, the call fails. After each shell call,
  * the clone's HEAD leaves through the door into the project's mirror, which is the only way an
- * agent's commits reach the host. A Codex agent's own tools reach the isolate the same way through
+ * agent's commits reach the host. The host forwards a push from the clone's outbox after the
+ * commits arrive. A Codex agent's own tools reach the isolate the same way through
  * Codex's execution server, which runs in the VM behind a relay on the host's loopback. When its agent is done, or its channel is archived, the isolate is
  * torn down: its work leaves through the door as a snapshot, then nothing of it stays on disk.
  */
@@ -19,7 +20,8 @@ import type { Context } from "@earendil-works/chord";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
 import type { Log } from "@ace/channel";
-import { lanePlace } from "@ace/channel/external-lanes";
+import { laneAt, pushBranch } from "@ace/channel/external-lanes";
+import { quote } from "@ace/channel/git";
 import { FileReadError, Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
@@ -85,12 +87,24 @@ export type IsolateOptions = {
 	door?: {
 		/** Called after each push that left the chat's ref in the mirror, so commits a failed call left behind arrive with the next. */
 		arrived(push: Arrival): Promise<void>;
+		/** Forwards the outbox after the chat's commits have reached the project. */
+		outbox?(outbox: Outbox): Promise<string[]>;
 	};
 	log: Log;
 };
 
 /** Commits that arrived from a chat's clone of `cwd`: its ref in the mirror moved from `before` to `after`. */
 export type Arrival = DoorResult & { chat: number; cwd: string; mirror: string; after: string };
+
+/** The clone's outbox, with compare-and-swap updates that leave a newer push alone. */
+export type Outbox = {
+	chat: number;
+	cwd: string;
+	lines: string;
+	move(ref: string, expected: string, next?: string): Promise<boolean>;
+	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
+	mark(ref: string, tip: string): Promise<void>;
+};
 
 /** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
 export function agentName(channel: string, chat: number, cwd: string): string {
@@ -115,8 +129,8 @@ type Lanes = { lanes: string; name: string };
  * to the isolate.
  */
 function snapshotKey(lanes: Lanes | undefined, channel: string, chat: number, cwd: string): string {
-	const name = lanes && cwd.startsWith(`${lanes.lanes}/`) ? cwd.slice(lanes.lanes.length + 1) : "";
-	return name.startsWith("build-") && !name.includes("/") ? lanePlace(lanes!, name).branch : agentName(channel, chat, cwd);
+	const lane = laneAt(lanes, cwd);
+	return lane?.name.startsWith("build-") ? lane.branch : agentName(channel, chat, cwd);
 }
 
 /**
@@ -129,11 +143,9 @@ async function source(project: string, lanes: Lanes | undefined, cwd: string) {
 		const branch = (await run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"])).stdout.trim();
 		return { from: cwd, commit, branch, config: cwd };
 	}
-	const name = cwd.slice(`${lanes?.lanes}/`.length);
-	if (!lanes || !cwd.startsWith(`${lanes.lanes}/`) || !name || name.includes("/")) {
-		throw new Error(`${cwd} is neither a folder on the host nor one of this channel's lanes.`);
-	}
-	const { branch } = lanePlace(lanes, name);
+	const lane = laneAt(lanes, cwd);
+	if (!lane) throw new Error(`${cwd} is neither a folder on the host nor one of this channel's lanes.`);
+	const { branch } = lane;
 	const commit = await must(["git", "-C", project, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
 	return { from: project, commit, branch, config: project };
 }
@@ -195,6 +207,8 @@ export type Isolates = {
 	ref(chat: number, cwd: string): string;
 	/** Where that clone's working tree arrives, as one commit on its HEAD, after each of its pushes. */
 	work(chat: number, cwd: string): string;
+	/** The branch whose pushes from this lane can reach the project's remote. */
+	pushBranch(cwd: string): string | undefined;
 	/** Passes a ref the host moved in the project on to the mirror, so every clone can fetch it. */
 	landed(ref: string): Promise<void>;
 	/** Tears the chat's isolate down, as `teardown` says, once its calls are cut off. */
@@ -254,18 +268,37 @@ function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * way. The clone is made in a scratch folder of a name no one else holds, beside the folder, and moved into
  * place last, so a clone cut off part way leaves only its own scratch, which no call ever ran in. It
  * deletes nothing but that scratch; an empty folder in the way is replaced, and any other refused.
+ * When given, the lane's published tip starts the outbox so Git can enforce fast-forward pushes.
  */
-export function cloneScript(mirror: string): string {
+export function cloneScript(mirror: string, published?: { branch: string; tip: string }): string {
 	return [
 		"set -e",
 		'mkdir -p "$(dirname "$1")"',
 		'scratch="$(mktemp -d "$1.neuve-clone.XXXXXX")"',
 		'trap \'rm -rf "$scratch"\' EXIT',
-		`git clone --quiet --shared --no-checkout ${mirror} "$scratch"`,
+		`git clone --quiet --shared --no-checkout ${quote(mirror)} "$scratch"`,
 		'cd "$scratch"',
 		'if [ -n "$3" ]; then git checkout --quiet -B "$3" "$2"; else git checkout --quiet --detach "$2"; fi',
 		'if [ -n "$4" ]; then git config user.name "$4"; fi',
 		'if [ -n "$5" ]; then git config user.email "$5"; fi',
+		'outbox=.git/neuve-outbox',
+		'GIT_DEFAULT_REF_FORMAT=files git init --quiet --bare --object-format="$(git rev-parse --show-object-format)" "$outbox"',
+		'git --git-dir="$outbox" config core.logAllRefUpdates always',
+		'git --git-dir="$outbox" config core.hooksPath hooks',
+		'printf "%s\\n" ../../objects > "$outbox/objects/info/alternates"',
+		...(published ? [
+			`git --git-dir="$outbox" update-ref ${quote(`refs/heads/${published.branch}`)} ${quote(published.tip)}`,
+			`git update-ref ${quote(`refs/remotes/origin/${published.branch}`)} ${quote(published.tip)}`,
+		] : []),
+		`cat > "$outbox/hooks/pre-receive" <<'HOOK'`,
+		"#!/bin/sh",
+		'while read -r old new ref; do',
+		'	case "$new" in *[!0]*) ;; *) echo "The outbox does not accept deletions."; exit 1 ;; esac',
+		'done',
+		'HOOK',
+		'chmod +x "$outbox/hooks/pre-receive"',
+		'git config remote.origin.pushurl "$1/$outbox"',
+		'git config push.autoSetupRemote true',
 		// The clone notes the snapshot it restored, so a teardown knows that snapshot is its own.
 		'if [ -n "$6" ]; then git restore --quiet --source="$6" --worktree -- .; printf "%s" "$6" > .git/neuve-restored; fi',
 		"submodules() {",
@@ -367,6 +400,71 @@ export const WORK_SCRIPT = [
 	"export GIT_AUTHOR_NAME=Neuve GIT_AUTHOR_EMAIL=neuve@localhost GIT_COMMITTER_NAME=Neuve GIT_COMMITTER_EMAIL=neuve@localhost",
 	'export GIT_AUTHOR_DATE="@0 +0000" GIT_COMMITTER_DATE="@0 +0000"',
 	'git commit-tree "$(git write-tree)" -p "$head" -m "Work in $1"',
+].join("\n");
+
+/**
+ * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
+ * when the clone was made or first pushed), so every push since counts, not only the last. A ref
+ * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
+ * the commit sent through the door. An update the host already forwarded, marked by
+ * MARK_OUTBOX_SCRIPT, is never printed again.
+ */
+export const OUTBOX_SCRIPT = [
+	"set -e",
+	'cd "$1" && outbox=.git/neuve-outbox',
+	'[ -d "$outbox" ] || exit 0',
+	"refs=$(git --git-dir=\"$outbox\" for-each-ref --format='%(refname) %(objectname)')",
+	'entries=$(printf "%s\\n" "$refs" | while read -r ref tip; do',
+	'	[ -n "$ref" ] || continue',
+	'	log="$outbox/logs/$ref"',
+	'	if [ -s "$log" ]; then',
+	'		last=$(tail -n 1 "$log") || continue',
+	'		read -r old new rest <<EOF',
+	'$last',
+	'EOF',
+	'		[ "$new" = "$tip" ] || continue',
+	'		mark=$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)',
+	'		[ "$last" != "$mark" ] || continue',
+	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
+	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
+	'		read -r first next rest <<EOF',
+	'$from',
+	'EOF',
+	'		if [ -z "$at" ] && [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
+	'	else',
+	'		old=$(printf "%0*d" "${#tip}" 0)',
+	'	fi',
+	'	printf "%s %s %s\\n" "$ref" "$tip" "$old"',
+	'done)',
+	'[ -z "${2-}" ] || [ "$(git rev-parse --verify HEAD)" = "$2" ] || exit 0',
+	'[ -z "$entries" ] || printf "%s\\n" "$entries"',
+].join("\n");
+
+/** Updates or deletes an unchanged outbox ref. Exit status 2 means the rollback commit is missing. */
+export const MOVE_OUTBOX_SCRIPT = [
+	'set -e',
+	'cd "$1"',
+	'outbox=.git/neuve-outbox',
+	'[ -d "$outbox" ] || exit 1',
+	'if [ -n "$4" ]; then',
+	'	git --git-dir="$outbox" cat-file -e "$4^{commit}" 2>/dev/null || exit 2',
+	'	git --git-dir="$outbox" update-ref --no-deref -- "$2" "$4" "$3"',
+	'else',
+	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
+	'fi',
+].join("\n");
+
+/** Marks the outbox update that set `$2` to `$3` as forwarded, unless a newer push replaced it. */
+export const MARK_OUTBOX_SCRIPT = [
+	'set -e',
+	'cd "$1"',
+	'outbox=.git/neuve-outbox',
+	'last=$(tail -n 1 "$outbox/logs/$2")',
+	'read -r old new rest <<EOF',
+	'$last',
+	'EOF',
+	'[ "$new" = "$3" ] || exit 0',
+	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
 ].join("\n");
 
 /** The file calls that can change what a clone's working tree holds. */
@@ -546,7 +644,8 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 				const [tree, base] = await Promise.all([snapshot, head].map((commit) => must(["git", "-C", project, "rev-parse", `${commit}^{tree}`], undefined, signal)));
 				const held = await must(["git", "-C", project, "for-each-ref", "--count=1", "--contains", head!, "refs/heads"], undefined, signal);
 				// Once the channel left its isolates, archiving the lane's folder saves the work that moved there under its branch.
-				const lane = left && lanes && cwd.startsWith(`${lanes.lanes}/`) && !cwd.slice(lanes.lanes.length + 1).includes("/") ? snapshotRef(lanePlace(lanes, cwd.slice(lanes.lanes.length + 1)).branch) : "";
+				const archived = left && laneAt(lanes, cwd);
+				const lane = archived ? snapshotRef(archived.branch) : "";
 				const moved = lane !== "" && (await run(["git", "-C", project, "rev-parse", "--quiet", `${lane}^`, `${lane}^{tree}`], undefined, signal)).stdout.trim() === `${head}\n${tree}`;
 				if (moved || tree === base && held && inner.every((each) => each.held)) {
 					// The work of a snapshot this clone was restored from is in the clone, so its ref goes.
@@ -957,6 +1056,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				(await run(["git", "-C", config, "config", "--get", key])).stdout.trim()));
 			await prepare(signal);
 			await fetch(from, this.name, signal);
+			let published: Parameters<typeof cloneScript>[1];
+			const push = pushBranch(lanes, cwd);
+			if (push) {
+				const tracking = `refs/remotes/origin/${push}`;
+				const { stdout } = await run(["git", "-C", project, "rev-parse", "--verify", "--quiet", `${tracking}^{commit}`], undefined, signal);
+				const tip = stdout.trim();
+				if (tip) {
+					await fetchInto(project, signal, `+${tip}:${tracking}`);
+					published = { branch: push, tip };
+				}
+			}
 			// The isolate's own ref keeps the snapshot in the mirror while the clone borrows it.
 			if (restore) await fetchInto(project, signal, `+${restore.ref}:refs/neuve/isolates/${this.name}`);
 			// Each submodule the person set up is cloned from its mirror, at the commit the folder's
@@ -980,7 +1090,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				inner.push({ ...module, start: linked, snapshot });
 			}
 			await must([
-				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
+				container, "exec", this.name, "sh", "-c", cloneScript(MIRROR, published), "sh", cwd, restore?.head ?? commit, branch, ...author, restore?.snapshot ?? "",
 				...inner.flatMap(({ name, path, start, snapshot }) => [name, path, start, snapshot]),
 			], undefined, signal);
 			if (restore) await must(["git", "-C", project, "update-ref", "-d", restore.ref, restore.snapshot]);
@@ -1034,7 +1144,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 							if (!line) continue;
 							ws.send(line);
 							if (line.includes('"method":"process/exited"')) {
-								void this.push(cwd, (text) => log("warn", "isolate.push.refused", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
+								void this.push(cwd, (text) => log("info", "isolate.push.output", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
 									.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }));
 							}
 						}
@@ -1155,12 +1265,51 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					...(refused ? { refused } : {}),
 				});
 				if (refused) say(`\nYour commits did not reach the host:\n${refused}\n`);
-				if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+				if (after !== undefined) {
+					await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
+					if (door.outbox) await this.#forwardOutbox(cwd, after, say, door.outbox);
+				}
 				await this.#pushWork(cwd);
 			} catch (error) {
 				await this.#dropWork(cwd);
 				throw error;
 			}
+		}
+
+		async #forwardOutbox(cwd: string, head: string, say: (text: string) => void, forward: (outbox: Outbox) => Promise<string[]>) {
+			const signal = this.#cut.signal;
+			const result = await run([container, "exec", this.name, "sh", "-c", OUTBOX_SCRIPT, "sh", cwd, head], undefined, signal);
+			if (result.code !== 0) {
+				log("warn", "isolate.outbox.unread", { chat: this.chat, cwd, stderr: result.stderr.trim() });
+				say("\nCould not read the push outbox.\n");
+				return;
+			}
+			if (!result.stdout.trim()) return;
+			const lines = await forward({
+				cwd,
+				chat: this.chat,
+				lines: result.stdout,
+				move: async (ref, expected, next) => {
+					const command = [container, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
+					let moved = await run(command, undefined, signal);
+					if (moved.code === 2 && next) {
+						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
+						try {
+							await fetchInto(project, signal, `+${next}:${tracking}`);
+							moved = await run(command, undefined, signal);
+						} catch (error) {
+							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
+						}
+					}
+					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
+					return moved.code === 0;
+				},
+				mark: async (ref, tip) => {
+					const marked = await run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
+				},
+			});
+			if (lines.length) say(`\n${lines.join("\n")}\n`);
 		}
 
 		/** Drops the project's copy of the clone's working tree, logging when it stays. */
@@ -1195,7 +1344,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		/** Sends every clone's commits and working tree through the door, while the VM still runs. */
 		async pushAll(): Promise<void> {
 			if (!this.link.attached) return;
-			await Promise.all([...this.#clones].map((cwd) => this.push(cwd, (text) => log("warn", "isolate.push.refused", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
+			await Promise.all([...this.#clones].map((cwd) => this.push(cwd, (text) => log("info", "isolate.push.output", { chat: this.chat, isolate: this.name, cwd, text: text.trim() }))
 				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
 		}
 
@@ -1315,6 +1464,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		repository: project,
 		ref: (chat, cwd) => chatRefs(channel, chat, cwd).head,
 		work: (chat, cwd) => chatRefs(channel, chat, cwd).work,
+		pushBranch: cwd => pushBranch(lanes, cwd),
 		async teardown(chat) {
 			if (!door) throw new Error("An isolate is torn down only through the door, which this host has not set.");
 			const { outcome } = await tearing.run({ scope: "isolate", key: `teardown:${chat}`, signal: closing.signal, run: async (shared) => {

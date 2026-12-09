@@ -242,6 +242,13 @@ for (const phase of ["finished", "stopped"] as const) test(`notify wakes once fo
 test("new commits set the card and append one durable row; unrelated HEAD changes do not", async () => {
 	const f = await fixture(); const feed = await f.start();
 	git(f.project, "checkout", "-qb", "other");
+	git(f.project, "branch", "-f", "feature", "HEAD^");
+	let preparations = 0;
+	configureReviewPreparation(async () => { preparations++; });
+	await updateReviewBranch(f.harness, chat, "start", f.project);
+	expect(preparations).toBe(0);
+	git(f.project, "branch", "-f", "feature", "HEAD");
+	configureReviewPreparation(undefined);
 	await writeFile(join(f.project, "a"), "other"); git(f.project, "commit", "-qam", "other");
 	await updateReviewBranch(f.harness, chat, "start", f.project);
 	expect(await f.card()).toMatchObject({ newCommits: null });

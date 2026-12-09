@@ -1,5 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
+import { lanePlace } from "@ace/channel/external-lanes";
+import { forkPoint, type GitCommand } from "@ace/channel/git";
 import { ReviewRefusalError } from "@ace/channel/review-protocol";
 import { reviewPaths } from "./app-gateway";
 import type { ReviewCard } from "@ace/channel/review-cards";
@@ -184,22 +186,27 @@ async function projectNameFor(project: string): Promise<string> {
 /**
  * Whether a review is of the chat's own work lane: one asked for as a lane review, or a branch
  * review asked for by a chat working in a lane that names no comparison base and has no other
- * branch to review. Preparing such a branch review keeps the lane only when it holds commits its
- * base does not.
+ * branch to review. Preparing such a branch review keeps the lane when its diff contains work.
  */
 const ofLane = (target: ReviewTarget, lane: boolean, sourceBranch: string | undefined) =>
 	target.kind === "lane" || (target.kind === "project-branch" && lane && target.against === undefined && sourceBranch === undefined);
 
-/**
- * Whether a chat's work lane holds commits its base does not. A lane with none, as the lane a chat
- * is given before it commits anything, leaves a branch review to the project's branch.
- */
-async function worked(channel: string, project: string, chat: number, lane: NonNullable<ReviewSnapshot["lane"]>): Promise<boolean> {
-	const cwd = catalog.read(channel).isolated ? project : await lanePath(channel, lane.name, lane.path).catch(() => undefined);
+/** Reads the comparison range shared by Diff and lane review. */
+function laneFork(cwd: string, head: string, base: string): Promise<string> {
+	return forkPoint(async (args: GitCommand) => {
+		const result = await git(cwd, args);
+		if (result.status !== 0) throw new Error(result.stderr.trim() || "No merge base is available");
+		return result.stdout;
+	}, head, base);
+}
+
+/** Whether the lane changes tracked files from its fork point. */
+async function worked(channel: string, project: string, lane: NonNullable<ReviewSnapshot["lane"]>, headRef: string | undefined): Promise<boolean> {
+	const cwd = headRef ? project : await lanePath(channel, lane.name, lane.path).catch(() => undefined);
 	if (!cwd) return false;
-	const head = cwd === project ? chatRefs(channel, chat, lane.path).head : "HEAD";
-	const ahead = await git(cwd, ["rev-list", "--count", "--end-of-options", `${lane.base}..${head}`]);
-	return ahead.status === 0 && Number(ahead.stdout) > 0;
+	const head = headRef ?? "HEAD";
+	const base = await laneFork(cwd, head, lane.base).catch(() => undefined);
+	return base !== undefined && (await git(cwd, ["diff", "--quiet", "--no-ext-diff", base, head, "--"])).status === 1;
 }
 
 /** Native admission never requests a read or write from its calling worker. */
@@ -210,7 +217,8 @@ export async function nativeHandoff(
 ): Promise<NativeHandoff> {
 	if (!catalog.owns(channel))
 		throw new Error("This channel does not belong to this host");
-	const project = catalog.read(channel).project;
+	const record = catalog.read(channel);
+	const project = record.project;
 	const projectName = await projectNameFor(project);
 	const origin = {
 		kind: "channel" as const,
@@ -233,13 +241,16 @@ export async function nativeHandoff(
 			origin: { ...origin, items: value.origin.items, display: value.origin.display },
 		};
 	}
-	const lane = snapshot.lane && ofLane(target, true, snapshot.sourceBranch) && (target.kind === "lane" || await worked(channel, project, snapshot.chat, snapshot.lane))
-		? snapshot.lane
+	const candidate = ofLane(target, snapshot.lane !== null, snapshot.sourceBranch) ? snapshot.lane : null;
+	const isolated = candidate && record.isolated ? await isolatedLane(record, snapshot.chat, candidate.name) : undefined;
+	if (isolated && candidate?.path !== isolated.path) throw new Error("The lane path does not belong to this channel");
+	const lane = candidate && (target.kind === "lane" || await worked(channel, project, candidate, isolated?.refs.head))
+		? candidate
 		: null;
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
 	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
-	const refs = lane && catalog.read(channel).isolated ? chatRefs(channel, snapshot.chat, lane.path) : undefined;
+	const refs = lane ? isolated?.refs : undefined;
 	const cwd = lane && !refs ? await lanePath(channel, lane.name, lane.path) : project;
 	const status = refs ? await arrived(project, refs, snapshot.sourceBranch === undefined) : await loose(cwd);
 	if (status.paths)
@@ -251,7 +262,7 @@ export async function nativeHandoff(
 	const branchRead = sourceBranch === undefined && !refs
 		? await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])
 		: undefined;
-	const branch = sourceBranch ?? (branchRead?.status === 0 ? branchRead.stdout.trim() : undefined);
+	const branch = sourceBranch ?? (lane ? isolated?.branch : undefined) ?? (branchRead?.status === 0 ? branchRead.stdout.trim() : undefined);
 	const head = sourceBranch === undefined ? status.head : await commit(cwd, `refs/heads/${sourceBranch}`);
 	let against =
 		lane?.base ??
@@ -283,14 +294,12 @@ export async function nativeHandoff(
 			"no_comparison_base",
 			"No local default comparison base is available. Supply target.against explicitly",
 		);
-	const baseCommit = await commit(cwd, against);
-	const baseRead = await git(cwd, ["merge-base", baseCommit, head]);
-	if (baseRead.status !== 0)
+	const base = await laneFork(cwd, head, lane ? against : await commit(cwd, against)).catch(() => {
 		throw new ReviewRefusalError(
 			"no_comparison_base",
 			"The comparison base and review head have no available merge base",
 		);
-	const base = baseRead.stdout.trim();
+	});
 	if (base === head)
 		throw new ReviewRefusalError("nothing_to_review", "The selected range has no commits to review");
 	const externalSources = await Promise.all(
@@ -308,6 +317,7 @@ export async function nativeHandoff(
 		...(lane ? { lane: lane.name } : {}),
 		...(branch ? { branch } : {}),
 		...(sourceBranch === undefined ? {} : { sourceBranch }),
+		...(refs && sourceBranch === undefined ? { headRef: refs.head } : {}),
 		against,
 		base,
 		head,
@@ -315,6 +325,19 @@ export async function nativeHandoff(
 		externalSources,
 	};
 }
+/** Identifies the host's branch and chat refs for a lane, including a branch with no worktree. */
+async function isolatedLane(record: catalog.Listing, chat: number, name: string) {
+	const lanes = catalog.paths(record).lanes;
+	const given = record.lane;
+	const managed = lanes ? lanePlace({ lanes, name: record.prefix || record.name }, name) : undefined;
+	const lane = given?.name === name
+		? (await workLanes(record.project, lanes, given)).find(value => value.path === given.path)
+		: managed;
+	if (!lane?.branch || (await git(record.project, ["show-ref", "--verify", "--quiet", `refs/heads/${lane.branch}`])).status !== 0)
+		throw new Error("The lane branch does not belong to this channel or is missing");
+	return { path: lane.path, branch: lane.branch, refs: chatRefs(record.id, chat, lane.path) };
+}
+
 /** A lane is one Git lists for the channel: in its lanes folder, or the worktree it was given. */
 async function lanePath(
 	channel: string,
@@ -350,7 +373,8 @@ export async function validateNative(
 	if (!catalog.owns(channel))
 		throw new Error("This channel does not belong to this host");
 	const h = prepared.handoff;
-	if (h.channel !== channel || h.project !== catalog.read(channel).project)
+	const record = catalog.read(channel);
+	if (h.channel !== channel || h.project !== record.project)
 		throw new Error(
 			"The prepared review belongs to another project or channel",
 		);
@@ -364,7 +388,10 @@ export async function validateNative(
 	if (prepared.target.kind === "lane" && !h.lane)
 		throw new Error("A lane review requires its bound lane");
 	const lane = ofLane(prepared.target, h.lane !== undefined, h.sourceBranch);
-	const isolated = lane && h.lane !== undefined && catalog.read(channel).isolated === true;
+	const isolated = lane && h.lane && record.isolated ? await isolatedLane(record, h.chat, h.lane) : undefined;
+	const refs = h.sourceBranch === undefined ? isolated?.refs : undefined;
+	if (h.headRef !== refs?.head || (isolated && h.branch !== (h.sourceBranch ?? isolated.branch)))
+		throw new Error("The prepared source does not match its lane");
 	const cwd =
 		lane && h.lane && !isolated
 			? await lanePath(channel, h.lane, h.cwd)
@@ -379,7 +406,7 @@ export async function validateNative(
 		throw new Error("The pinned review range is unavailable or empty");
 	if (current && prepared.target.kind !== "pull-request") {
 		// A plan's reviewer reviews another lane's branch, whose head is read below.
-		const status = !isolated ? await loose(cwd) : h.sourceBranch === undefined ? await stillArrived(cwd, channel, h.chat, h.head) : await ownWork(cwd, channel, h.chat);
+		const status = !isolated ? await loose(cwd) : refs ? await arrived(cwd, refs, false) : await ownWork(cwd, channel, h.chat);
 		const head = h.sourceBranch === undefined ? status.head : await commit(cwd, `refs/heads/${h.sourceBranch}`);
 		if (head !== h.head)
 			throw new ReviewRefusalError(
@@ -389,18 +416,6 @@ export async function validateNative(
 		if (status.paths)
 			throw new ReviewRefusalError("uncommitted_changes", "The review source has uncommitted or untracked paths");
 	}
-}
-
-/**
- * An isolated lane's state at admission, found among the chat's refs by the head it was prepared
- * at: unchanged when one of its clones' refs still holds that head, moved when none does.
- */
-async function stillArrived(project: string, channel: string, chat: number, head: string): Promise<{ head: string; paths: number }> {
-	for (const refs of await sent(project, channel, chat)) {
-		const status = await arrived(project, refs).catch(() => undefined);
-		if (status?.head === head) return status;
-	}
-	return { head: "", paths: 0 };
 }
 
 /** A plan's reviewer's own uncommitted work at admission, in every folder its clones sent from. */

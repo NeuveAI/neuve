@@ -230,7 +230,7 @@ test("a new plan starts from the checkout's HEAD, even when origin's default bra
 	const build = await buildAt(watch, 0, "started");
 	const [worktree] = worktrees;
 	expect(build.branch).toBe(worktree!.branch);
-	expect(worktree!.base).toBe(checkoutHead);
+	expect(worktree!.base).toBe(git(fixture.project, "symbolic-ref", "HEAD").trim());
 	expect(git(worktree!.path, "rev-parse", "HEAD").trim()).toBe(checkoutHead);
 });
 
@@ -814,6 +814,11 @@ async function invoke(fixture: Fixture, text: string, chat?: number) {
 	return submission;
 }
 
+/** The base the channel recorded for the lane at `path`, where its Diff and reviews start. */
+async function recordedBase(run: Awaited<ReturnType<typeof setup>>, path: string) {
+	return Object.values((await run.harness.snapshot(LanesDoc, context))!.lanes).find(lane => lane.path === path)?.base;
+}
+
 async function wake(run: Awaited<ReturnType<typeof setup>>, text: string, chat: number) {
 	const conversation = (await run.harness.conversation(chat as ConversationId, context))!;
 	return (await conversation.submit({ type: "input", content: `${OWNER}: ${text}` }, context)).id;
@@ -893,7 +898,7 @@ test("scope reads reach the host with the worktree, base, plan first and calling
 		expect(dirname(planPath)).toBe(run.plans);
 		expect(await readFile(planPath, "utf8")).toBe(planText);
 		expect(requests[index]).toEqual({
-			repository: worktree.path, revision: worktree.base, question: expectedQuestion,
+			repository: worktree.path, revision: git(worktree.path, "rev-parse", `${worktree.base}^{commit}`).trim(), question: expectedQuestion,
 			...(index === 1 ? { branch: run.worktrees[0]!.branch } : {}),
 			scope: [planPath, join(worktree.path, "README.md")],
 			plan: { path: planPath, sha256: plan.hash },
@@ -1166,7 +1171,7 @@ test("a second implementer starts from the plan's branch with the approved setti
 	expect(worktree.path).not.toBe(run.worktrees[0]!.path);
 	expect(git(worktree.path, "branch", "--show-current").trim()).toBe(worktree.branch);
 	expect(worktree.branch).not.toBe(run.worktrees[0]!.branch);
-	expect(worktree.base).toBe(cut);
+	expect(await recordedBase(run, worktree.path)).toBe(cut);
 	expect(git(worktree.path, "rev-parse", "HEAD").trim()).toBe(cut);
 	expect(await readFile(join(worktree.path, "export.txt"), "utf8")).toBe("export from the first implementer\n");
 	const watch = await fixture.watch({ op: "watch", chat: started.chat });
@@ -1310,7 +1315,7 @@ test("the builds watch shows a path scope held, then started with its needs at t
 	expect((await dependent.until("message")).text).toContain("Update tests.");
 	expect(run.worktrees).toHaveLength(3);
 	const worktree = run.worktrees[2]!;
-	expect(worktree.base).toBe(head);
+	expect(await recordedBase(run, worktree.path)).toBe(head);
 	expect(git(worktree.path, "rev-parse", "HEAD").trim()).toBe(head);
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(head);
 	expect(steps.filter(({ step }) => step.startsWith("build.agent."))).toMatchObject([
@@ -1389,7 +1394,7 @@ test("a failed need holds its dependent while independent work starts and releas
 	});
 	await watch.until("builds", event => event.builds[0]?.agents[3]?.part === "tests");
 	expect(run.worktrees).toHaveLength(4);
-	expect(run.worktrees[3]?.base).toBe(head);
+	expect(await recordedBase(run, run.worktrees[3]!.path)).toBe(head);
 	await until(() => fixture.channel.isIdle());
 });
 
@@ -1632,7 +1637,8 @@ test("with isolates, a plan's lanes are only branches: nothing is checked out on
 	const { plan, lane, scoped } = await startPathScope(run);
 	for (const each of [plan, lane]) {
 		expect(await fs.stat(each.path).catch(() => undefined)).toBeUndefined();
-		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim()).toBe(each.base!);
+		expect(git(run.fixture.project, "rev-parse", "--verify", `refs/heads/${each.branch}`).trim())
+			.toBe(git(run.fixture.project, "rev-parse", "--verify", `${each.base!}^{commit}`).trim());
 	}
 	expect(git(run.fixture.project, "worktree", "list", "--porcelain")).not.toContain(plan.branch);
 	// The lane's work is read from the chat's ref in the project, not from a folder.

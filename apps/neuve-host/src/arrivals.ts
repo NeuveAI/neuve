@@ -5,24 +5,136 @@
  */
 import { join } from "node:path";
 
+import type { Log } from "@ace/channel";
+import { pushBranch, type Place } from "@ace/channel/external-lanes";
+import type { GitCommand } from "@ace/channel/git";
+
 import { Effect } from "effect";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { RecordEvent } from "@neuve/records-schema";
 import { Identity, mintUlid, resolveStoreLocation, Spool, Starter } from "@neuve/records-core/capture";
 
-import type { Arrival } from "./isolate";
+import { chatRefs, type Arrival, type Outbox } from "./isolate";
+import { git as hostGit } from "./projects";
 
 const FIELD = "%x00";
 
-/** Runs host Git with no hooks, monitor or lazy fetch; nothing an isolate wrote is ever opened. */
-async function git(repository: string, args: string[]): Promise<string> {
-	const child = Bun.spawn(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", repository, ...args], {
-		env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
-		stdin: "ignore", stdout: "pipe", stderr: "pipe",
-	});
-	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-	if (code !== 0) throw new Error(`git ${args[0]} failed: ${stderr.trim() || `exit ${code}`}`);
+const gitEnv = { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+
+/** Reads Git data without hooks, a filesystem monitor or lazy fetch. */
+async function git(repository: string, args: GitCommand): Promise<string> {
+	const { stdout, stderr, status } = await hostGit(repository, args, undefined, gitEnv);
+	if (status !== 0) throw new Error(`git ${args[0]} failed: ${stderr.trim() || `exit ${status}`}`);
 	return stdout;
+}
+
+/** What the chat is told once its lane branch is on the project's remote. */
+export const pushedLine = (branch: string) => `The host pushed ${branch} to the project's remote (origin), so it is ready for a pull request.`;
+
+const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const zero = /^0+$/;
+type ForwardOutbox = Outbox & {
+	project: string; channel: string; lanes?: Pick<Place, "lanes" | "name">; log: Log;
+	/** The chat that holds the lane at `cwd` now; a chat that no longer holds it may not push it. */
+	holder(cwd: string): Promise<number | undefined>;
+};
+
+const remoteConfig = ["protocol.ext.allow=never"];
+
+/**
+ * The tip of `ref` on the project's remote, fetched into `tracking` when the remote has it, so the
+ * project holds the commit a lease names. Only that one ref is read: no tags, no submodules.
+ */
+async function remoteTip(project: string, ref: string, tracking: string): Promise<string | undefined | { error: string }> {
+	const listed = await hostGit(project, ["ls-remote", "--", "origin", ref], remoteConfig, gitEnv);
+	if (listed.status !== 0) return { error: listed.stderr.trim() || `exit ${listed.status}` };
+	const tip = listed.stdout.split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0];
+	if (!tip) return undefined;
+	const fetched = await hostGit(project, [
+		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", `+${ref}:${tracking}`,
+	], remoteConfig, gitEnv);
+	if (fetched.status !== 0) return { error: fetched.stderr.trim() || `exit ${fetched.status}` };
+	return (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
+}
+
+/** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder }: ForwardOutbox): Promise<string[]> {
+	const branch = pushBranch(lanes, cwd);
+	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
+	const arrived = chatRefs(channel, chat, cwd).head;
+	const ancestor = async (before: string, after: string) =>
+		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
+	const output: string[] = [];
+	const report = (accepted: boolean, ref: string, message: string) => {
+		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
+		output.push(message);
+	};
+	for (const line of lines.trimEnd().split("\n")) {
+		if (!line) continue;
+		const [ref, tip, old, extra] = line.split(" ");
+		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || !oid.test(old) || tip.length !== old.length) {
+			report(false, "", "Push refused. The outbox returned an invalid ref update.");
+			continue;
+		}
+		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
+			report(false, ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`);
+			await move(ref, tip);
+			continue;
+		}
+		const tracking = `refs/remotes/origin/${branch}`;
+		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
+		const forwarded = await acceptedTip();
+		if (tip === forwarded) {
+			await mark(ref, tip);
+			continue;
+		}
+		if (held?.held !== chat) {
+			report(false, ref, !held
+				? `Push refused. The host could not check that this chat still holds ${branch}.`
+				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`);
+			await move(ref, tip, forwarded);
+			continue;
+		}
+		if (!await ancestor(tip, arrived)) {
+			report(false, ref, `Push refused. The commit for ${branch} has not arrived from this chat.`);
+			await move(ref, tip, forwarded);
+			continue;
+		}
+		// The chat forced when its pushes since the last forwarded one don't amount to a fast-forward.
+		const force = !zero.test(old) && !await ancestor(old, tip);
+		let lease = forwarded;
+		if (force) {
+			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
+			// remote now, so only a commit that lands between this read and the push is kept.
+			const current = await remoteTip(project, ref, tracking);
+			if (typeof current !== "string" && current !== undefined) {
+				report(false, ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
+				await move(ref, tip, forwarded);
+				continue;
+			}
+			lease = current;
+		}
+		const sent = await hostGit(project, [
+			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
+			"origin", `${tip}:${ref}`,
+		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
+		if (sent.status !== 0) {
+			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
+			await move(ref, tip, forwarded);
+			continue;
+		}
+		await mark(ref, tip);
+		try {
+			const seen = await acceptedTip();
+			if (seen !== tip && seen === lease) await git(project, ["update-ref", tracking, tip, lease ?? ""]);
+			await git(project, ["config", "--replace-all", `branch.${branch}.remote`, "origin"]);
+			await git(project, ["config", "--replace-all", `branch.${branch}.merge`, ref]);
+			report(true, ref, pushedLine(branch));
+		} catch (error) {
+			report(true, ref, `${pushedLine(branch)} Could not set its upstream: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	return output;
 }
 
 /** The project's store, when capture is set up for it: its location and the command that starts its worker. */
@@ -50,7 +162,7 @@ export async function bringIn(project: string, channel: string, arrival: Arrival
 	const before = (await git(project, ["rev-parse", "--verify", "--quiet", ref]).catch(() => "")).trim() || undefined;
 	if (before === tip) return [];
 	// No destination: the objects arrive and no ref moves. Submodules are never fetched.
-	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", mirror, ref]);
+	await git(project, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", mirror, ref]);
 	const listed = await git(project, [
 		"log", "--reverse", `--format=%H${FIELD}%T${FIELD}%P${FIELD}%an${FIELD}%ae${FIELD}%cn${FIELD}%ce`,
 		tip, "--not", ...(before ? [before] : []), "--all",

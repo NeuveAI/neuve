@@ -239,7 +239,9 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	const name = "given", branch = "person/given-work", path = join(root, "given");
 	git(project, "worktree", "add", "-b", branch, path, "HEAD");
 	const given = await assign(record, { name, path });
-	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "given work");
+	await writeFile(join(path, "given.txt"), "given work\n");
+	git(path, "add", "given.txt");
+	git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "given work");
 	expect(await unready(given)).toEqual([{ name, path: given.lane!.path, branch, problem: "not pushed" }]);
 	git(path, "push", "-u", "origin", branch);
 	expect(await unready(given)).toEqual([]);
@@ -261,28 +263,36 @@ test("a cloud move and a review count the worktree a channel was given, wherever
 	// project at the chat's refs, and refuses while its working tree holds uncommitted work.
 	catalog.write({ ...catalog.read(record.id), isolated: true });
 	try {
-		const place = join(root, "lanes", "build-x");
+		const buildName = "build-x";
+		const place = join(catalog.paths(record.id).lanes!, buildName);
+		const buildBranch = `${record.prefix}/${buildName}`;
+		git(project, "branch", buildBranch);
+		const isolatedSnapshot = { ...snapshot(place), lane: { ...snapshot(place).lane, name: buildName } };
 		const refs = chatRefs(record.id, ROOT_CONVERSATION_ID, place);
-		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("None of this chat's commits has reached the host yet");
+		await expect(nativeHandoff(record.id, { kind: "lane" }, isolatedSnapshot)).rejects.toThrow("None of this chat's commits has reached the host yet");
 		const head = git(path, "rev-parse", "HEAD");
 		git(project, "update-ref", refs.head, head);
-		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("This chat's working tree has not reached the host since its last commit");
+		await expect(nativeHandoff(record.id, { kind: "lane" }, isolatedSnapshot)).rejects.toThrow("This chat's working tree has not reached the host since its last commit");
 		const tree = git(path, "rev-parse", "HEAD^{tree}");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work"));
-		expect(await nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).toMatchObject({ cwd: project, head, lane: name });
+		expect(await nativeHandoff(record.id, { kind: "lane" }, isolatedSnapshot)).toMatchObject({ cwd: project, head, lane: buildName, branch: buildBranch, headRef: refs.head });
 		// So does a branch review asked for in the lane, from the commits that reached the project.
-		const arrived = await nativeHandoff(record.id, { kind: "project-branch" }, snapshot(place));
-		expect(arrived).toMatchObject({ cwd: project, head, lane: name });
-		await validateNative(record.id, { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "project-branch" as const }, handoff: arrived, config: {} }, true);
+		const arrived = await nativeHandoff(record.id, { kind: "project-branch" }, isolatedSnapshot);
+		expect(arrived).toMatchObject({ cwd: project, head, lane: buildName, branch: buildBranch, headRef: refs.head });
+		const own = { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "project-branch" as const }, handoff: arrived, config: {} };
+		await validateNative(record.id, own, true);
+		for (const change of [{ branch }, { headRef: chatRefs(record.id, ROOT_CONVERSATION_ID, path).head }]) {
+			await expect(validateNative(record.id, { ...own, handoff: { ...arrived, ...change } }, false)).rejects.toThrow("does not match its lane");
+		}
 		await writeFile(join(path, "new.txt"), "uncommitted\n");
 		git(path, "add", "new.txt");
 		git(project, "update-ref", refs.work, git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", git(path, "write-tree"), "-p", head, "-m", "work"));
-		await expect(nativeHandoff(record.id, { kind: "lane" }, snapshot(place))).rejects.toThrow("The review source has 1 uncommitted or untracked path");
+		await expect(nativeHandoff(record.id, { kind: "lane" }, isolatedSnapshot)).rejects.toThrow("The review source has 1 uncommitted or untracked path");
 		// A plan's reviewer reviewing another lane's branch is refused at admission once its own work is uncommitted.
 		const clean = git(project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", head, "-m", "work");
 		const dirty = git(project, "rev-parse", refs.work);
 		git(project, "update-ref", refs.work, clean);
-		const handoff = await nativeHandoff(record.id, { kind: "lane" }, { ...snapshot(place), sourceBranch: branch });
+		const handoff = await nativeHandoff(record.id, { kind: "lane" }, { ...isolatedSnapshot, sourceBranch: branch });
 		const prepared = { requestId: "01M9AA8XXW000DC7RWGWQ9EWJ4", target: { kind: "lane" as const }, handoff, config: {} };
 		await validateNative(record.id, prepared, true);
 		git(project, "update-ref", refs.work, dirty);
@@ -875,7 +885,7 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		const lane = catalog.read(record.id).chatLanes![`chat-${ROOT_CONVERSATION_ID}`]!;
 		expect(lane.path).toBe(join(custom, record.id, `chat-${ROOT_CONVERSATION_ID}`));
 		expect(git(lane.path, "branch", "--show-current")).toBe(`worker.Test/ordinary/chat-${ROOT_CONVERSATION_ID}`);
-		expect(lane.base).toBe(before.head);
+		expect(lane.base).toBe("refs/heads/main");
 		expect((await client.channel<Changes>(record.id, { op: "changes" })).against).toBe("refs/heads/main");
 		expect(JSON.stringify(events.filter(event => event.kind === "result"))).toContain(lane.path);
 		expect(await readFile(join(lane.path, "committed.txt"), "utf8")).toBe("keep me");
@@ -918,3 +928,29 @@ test("native catalog creation reaches shell/files on first worker turn; archive/
 		await client.request({ op: "archive", channel: record.id, archived: true });
 	} finally { client.close(); await host.close(); }
 }, 60_000);
+
+// A main-only merge must leave a plain review on the project. Real lane work must exclude main's commits.
+test("a plain review uses the lane only when its fork-point diff contains work", async () => {
+	const { record, project } = await local();
+	const lane = owned(record);
+	const name = `chat-${ROOT_CONVERSATION_ID}`;
+	const gitCommit = (cwd: string, ...args: string[]) => git(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args);
+	await writeFile(join(project, "main.txt"), "main\n");
+	git(project, "add", ".");
+	gitCommit(project, "commit", "-qm", "advance main");
+	const main = git(project, "rev-parse", "HEAD");
+	const read = () => nativeHandoff(record.id, { kind: "project-branch" }, {
+		chat: ROOT_CONVERSATION_ID, lane: { name, path: lane.path, base: "refs/heads/main" }, items: [],
+	});
+	gitCommit(lane.path, "merge", "--no-ff", "--no-edit", "main");
+	await expect(read()).rejects.toThrow("The selected range has no commits to review");
+
+	git(lane.path, "reset", "--hard", lane.base);
+	await writeFile(join(lane.path, "lane.txt"), "lane\n");
+	git(lane.path, "add", ".");
+	gitCommit(lane.path, "commit", "-qm", "lane work");
+	gitCommit(lane.path, "merge", "--no-edit", "main");
+	const review = await read();
+	expect(review).toMatchObject({ base: main, head: git(lane.path, "rev-parse", "HEAD"), lane: name, branch: lane.branch });
+	expect(git(project, "log", "--format=%s", `${review.base}..${review.head}`).split("\n")).toEqual([expect.stringMatching(/^Merge branch /), "lane work"]);
+});

@@ -282,6 +282,7 @@ export function nativeReviewCallbacks(
               ? undefined
               : (h.sourceBranch ?? h.branch),
             branchCheckout: h.cwd,
+            branchHeadRef: h.headRef,
             frozenConfig: PipelineConfig.parse(prepared.config),
             origin: h.origin,
             externalSources: h.externalSources,

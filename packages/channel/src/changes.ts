@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
-import { git, type GitCommand } from "./git";
+import { forkPoint, git, type GitCommand } from "./git";
 import type { Change, Changes } from "./protocol";
 
 const FILES = 500;
@@ -47,20 +47,21 @@ async function base(
 	const head = (await read(env, cwd, ["rev-parse", "HEAD"], context)).trim();
 	if (cwd === project) return { base: head, head, against: undefined };
 	const against = target || await legacy(env, cwd, project, context);
-	const fork = await read(env, cwd, ["merge-base", "HEAD", against], context).catch(() => {
+	const fork = await forkPoint(args => read(env, cwd, args, context), head, against).catch(() => {
 		throw new Error(
 			`Could not find where the lane forked from ${against}. Switch to the lane with another base.`,
 		);
 	});
-	return { base: fork.trim(), head, against };
+	return { base: fork, head, against };
 }
 
 /**
  * Where an isolated chat's work reaches the project: `head` is the ref its clone's HEAD arrives at
  * after each shell call, and `work` the ref its working tree arrives at, as one commit on that HEAD
- * holding its uncommitted and untracked files. Either is absent until the first arrival.
+ * holding its uncommitted and untracked files. Either is absent until the first arrival. `branch`
+ * names the lane that can push to origin.
  */
-export type Tip = { head: string; work: string };
+export type Tip = { head: string; work: string; branch?: string };
 
 /** A ref's commit in `project`, or undefined when the ref doesn't exist. */
 async function commitOf(env: ExecutionEnv, project: string, ref: string, context: Context) {
@@ -85,13 +86,13 @@ async function isolatedRange(
 	const [head, work] = await Promise.all([commitOf(env, project, tip.head, context), commitOf(env, project, tip.work, context)]);
 	if (!head) {
 		const at = (await read(env, project, ["rev-parse", against ?? "HEAD"], context)).trim();
-		return { base: at, head: at, against, work: undefined };
+		return { base: at, head: at, against, work: undefined, arrived: false };
 	}
-	const fork = await read(env, project, ["merge-base", head, against ?? "HEAD"], context).catch(() => {
+	const fork = await forkPoint(args => read(env, project, args, context), head, against ?? "HEAD").catch(() => {
 		throw new Error(`Could not find where the chat's work forked from ${against ?? "the project's HEAD"}.`);
 	});
 	const parent = work && (await read(env, project, ["rev-parse", `${work}^`], context)).trim();
-	return { base: fork.trim(), head, against, work: parent === head ? work : undefined };
+	return { base: fork, head, against, work: parent === head ? work : undefined, arrived: true };
 }
 
 /** `adds\tdels\tpath\0`, or `adds\tdels\t\0from\0to\0` for a rename; binary files count `-`. */
@@ -173,14 +174,15 @@ async function unpushed(
 	cwd: string,
 	fork: string | undefined,
 	context: Context,
+	{ head, tracking } = { head: "HEAD", tracking: "@{upstream}" },
 ) {
-	const upstream = await read(env, cwd, ["rev-list", "--count", "@{upstream}..HEAD"], context, [
+	const upstream = await read(env, cwd, ["rev-list", "--count", `${tracking}..${head}`], context, [
 		0,
 		128,
 	]);
 	if (upstream) return Number(upstream);
 	if (!fork || !(await read(env, cwd, ["remote"], context)).trim()) return 0;
-	return Number(await read(env, cwd, ["rev-list", "--count", `${fork}..HEAD`], context));
+	return Number(await read(env, cwd, ["rev-list", "--count", `${fork}..${head}`], context));
 }
 
 export async function changes(
@@ -242,12 +244,14 @@ async function isolatedChanges(
 	tip: Tip,
 	context: Context,
 ): Promise<Changes> {
-	const { against, work, ...range } = await isolatedRange(env, place, project, lane?.base, tip, context);
+	const { branch } = tip;
+	const { against, work, arrived, ...range } = await isolatedRange(env, place, project, lane?.base, tip, context);
 	const stat = async (from: string, to: string, state: Stat["state"]) =>
 		numstat(await read(env, project, ["diff", "-M", "--numstat", "-z", from, to], context))
 			.map((change) => ({ ...change, state, version: `${state}:${to}` }));
-	const [behind, committed, uncommitted] = await Promise.all([
+	const [behind, ahead, committed, uncommitted] = await Promise.all([
 		against && read(env, project, ["rev-list", "--count", `${range.head}..${against}`], context),
+		arrived && branch && unpushed(env, project, against && range.base, context, { head: range.head, tracking: `refs/remotes/origin/${branch}` }),
 		stat(range.base, range.head, "committed"),
 		work ? stat(range.head, work, "uncommitted") : [],
 	]);
@@ -257,6 +261,7 @@ async function isolatedChanges(
 		...range,
 		...(against ? { against } : {}),
 		...(Number(behind) ? { behind: Number(behind) } : {}),
+		...(ahead ? { ahead } : {}),
 		files: [...committed, ...uncommitted].slice(0, FILES),
 	};
 }

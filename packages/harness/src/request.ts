@@ -302,6 +302,8 @@ export type ReviewOptions = {
   readonly repository: string;
   readonly branchCheckout?: string | undefined;
   readonly branch?: string | undefined;
+  /** The ref holding the named branch's review head when it lives outside refs/heads. */
+  readonly branchHeadRef?: string | undefined;
   readonly range: string;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
@@ -603,11 +605,31 @@ export const requestReview = (options: ReviewOptions) =>
     const branchSelection =
       Option.isNone(recorded) && contextIdentity === undefined
         ? yield* Effect.gen(function* () {
+            const named = options.branch;
+            if (named !== undefined && options.branchHeadRef !== undefined) {
+              const head = (yield* git(options.repository, [
+                "show-ref",
+                "--verify",
+                "--hash",
+                "--",
+                options.branchHeadRef,
+              ])).trim();
+              if (head !== range.headOid)
+                return yield* Effect.fail(
+                  new Error("The named branch's source ref has moved."),
+                );
+              yield* git(options.repository, [
+                "show-ref",
+                "--verify",
+                "--quiet",
+                `refs/heads/${named}`,
+              ]);
+              return { branch: named, branchTipOid: head };
+            }
             const tips = yield* localBranches(
               options.repository,
               `--points-at=${range.headOid}`,
             );
-            const named = options.branch;
             if (named !== undefined) {
               const accepted =
                 tips.length === 0

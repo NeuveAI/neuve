@@ -43,6 +43,7 @@ export const NativeHandoffSchema = z.strictObject({
 	cwd: z.string().min(1),
 	base: GitOid,
 	head: GitOid,
+	headRef: z.string().min(1).optional(),
 	channel: z.string().min(1),
 	chat: z.int().nonnegative(),
 	lane: z.string().optional(),

@@ -3,6 +3,15 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
 export type GitCommand = readonly [subcommand: string, ...args: string[]];
 
+/** Finds the merge base with a lane's base and, for a local branch, its configured upstream. */
+export async function forkPoint(run: (args: GitCommand) => Promise<string>, head: string, base: string): Promise<string> {
+	const local = "refs/heads/";
+	const upstream = base.startsWith(local)
+		? (await run(["rev-parse", "--verify", "--quiet", "--end-of-options", `${base.slice(local.length)}@{upstream}^{commit}`]).catch(() => "")).trim()
+		: "";
+	return (await run(["merge-base", "--", head, base, ...(upstream ? [upstream] : [])])).trim();
+}
+
 export function isBranchPrefix(value: string): boolean {
 	return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(value)
 		&& value !== "HEAD" && !value.includes("..") && !value.endsWith(".") && !value.endsWith(".lock");
