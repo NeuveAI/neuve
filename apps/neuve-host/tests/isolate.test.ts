@@ -517,7 +517,7 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 });
 
 // A fresh isolate must have the last accepted tip to recognize a force push on a previously pushed lane.
-test("a fresh isolate forwards an amendment to its previously pushed lane and reports it in the shell output", async () => {
+test("a coordinator's fresh isolate forwards an amendment to its previously pushed lane and reports it in the shell output", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
@@ -530,7 +530,7 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 		const original = git(folder, "rev-parse", branch);
 		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 			async arrived(arrival) { await bringIn(folder, "c", arrival); },
-			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat, coordinator: async () => true }),
 		} });
 		try {
 			let output = "";
