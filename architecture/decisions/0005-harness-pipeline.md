@@ -11,17 +11,17 @@ flowchart TD
         P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
     end
     subgraph GROUPS ["Reading groups, side by side"]
-        subgraph G3 ["Group 3, and so on"]
-            A3["Assess"] --> L3["Lane review"] --> V3["Verify each claim"]
-            A3 --> B3["Briefing"]
+        subgraph G1 ["Group 1"]
+            A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
+            A1 --> B1["Briefing"]
         end
         subgraph G2 ["Group 2"]
             A2["Assess"] --> L2["Lane review"] --> V2["Verify each claim"]
             A2 --> B2["Briefing"]
         end
-        subgraph G1 ["Group 1"]
-            A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
-            A1 --> B1["Briefing"]
+        subgraph G3 ["Group 3, and so on"]
+            A3["Assess"] --> L3["Lane review"] --> V3["Verify each claim"]
+            A3 --> B3["Briefing"]
         end
     end
     PL --> A3
