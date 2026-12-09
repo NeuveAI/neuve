@@ -823,3 +823,26 @@ test("racing first reads at different revisions share one cycle", async () => {
     `scope.fetch:${second.cycleId}`,
   ]);
 });
+
+// The isolated head can be ahead of its project branch and share a tip with another branch.
+test("joins the named lane's cycle when its chat ref holds the review head", async () => {
+  const repo = fixture();
+  const headRef = "refs/neuve/agents/chat-1";
+  repo.git("branch", "another-lane", repo.head);
+  repo.git("update-ref", headRef, repo.head);
+  repo.git("reset", "--hard", repo.base);
+  const read = await repo.run(repo.read());
+  await expect(
+    repo.run(
+      repo.request(repo.head, {
+        branch: "feature",
+        branchHeadRef: "refs/heads/feature",
+      }),
+    ),
+  ).rejects.toThrow();
+  const review = await repo.run(
+    repo.request(repo.head, { branch: "feature", branchHeadRef: headRef }),
+  );
+  expect(review.cycleId).toBe(read.cycleId);
+  expect(review.openedCycle).toBe(false);
+});

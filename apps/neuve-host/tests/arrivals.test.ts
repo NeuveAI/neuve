@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Identity } from "@neuve/records-core/capture";
 
-import { bringIn } from "../src/arrivals";
+import { bringIn, forwardOutbox } from "../src/arrivals";
+import { chatRefs, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT } from "../src/isolate";
 
 const env = {
 	PATH: process.env.PATH,
@@ -141,5 +142,143 @@ test("a pushed submodule bump to a commit the host lacks arrives, and no submodu
 		expect(listed.at(-1)).toBe(bump);
 		expect(git(project, "rev-parse", ref)).toBe(bump);
 		expect(Bun.spawnSync(["git", "-C", join(project, ".git", "modules", "library"), "cat-file", "-e", later]).exitCode).not.toBe(0);
+	});
+});
+
+async function pushFixture(run: (fixture: {
+	project: string; clone: string; remote: string; outbox: string; branch: string; laneRef: string;
+	arrive(): Promise<string>; send(ref?: string, force?: boolean): void;
+	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
+}) => Promise<void>, name = "chat-1") {
+	await fixture(async ({ project, mirror, clone }) => {
+		const root = dirname(project);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const cwd = join(lanes.lanes, name);
+		const branch = `channel/${name}`;
+		const laneRef = `refs/heads/${branch}`;
+		const remote = join(root, "origin.git");
+		const outbox = join(clone, ".git", "neuve-outbox");
+		const arrived = chatRefs("c", 1, cwd).head;
+		git(project, "init", "-q", "--bare", remote);
+		git(project, "remote", "add", "origin", remote);
+		git(project, "worktree", "add", "-qb", branch, cwd);
+		git(clone, "init", "-q", "--bare", outbox);
+		git(outbox, "config", "core.logAllRefUpdates", "always");
+		const arrive = async () => {
+			const after = git(clone, "rev-parse", "HEAD");
+			git(clone, "push", "-qf", mirror, `HEAD:${arrived}`);
+			await bringIn(project, "c", { chat: 1, cwd, ref: arrived, mirror, before: undefined, after });
+			return after;
+		};
+		const send = (target = laneRef, force = false) => git(clone, "push", "-q", ...(force ? ["--force"] : []), outbox, `HEAD:${target}`);
+		const shell = (script: string, ...args: string[]) =>
+			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
+		const forward = async (entries?: string, beforeMove?: () => void) => {
+			const scanned = shell(OUTBOX_SCRIPT);
+			if (!scanned.success) throw new Error(scanned.stderr.toString());
+			return forwardOutbox({
+				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
+				async move(ref, expected, next) {
+					beforeMove?.();
+					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
+				},
+			});
+		};
+		await run({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward });
+	});
+}
+
+// The remote and tracking ref must advance while the host's checked-out lane stays put.
+test("an isolated first push sets the upstream and an amended push reaches the remote", async () => {
+	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
+		const local = git(project, "rev-parse", laneRef);
+		const head = await arrive();
+		git(project, "config", "push.followTags", "true");
+		git(project, "tag", "-am", "local tag", "local-tag", head);
+		send();
+		expect(await forward()).toEqual([`Pushed ${branch}.`]);
+		expect(git(remote, "for-each-ref", "--format=%(refname)")).toBe(laneRef);
+		expect(git(remote, "rev-parse", laneRef)).toBe(head);
+		expect(git(project, "rev-parse", `refs/remotes/origin/${branch}`)).toBe(head);
+		expect(git(project, "config", `branch.${branch}.remote`)).toBe("origin");
+		expect(git(project, "config", `branch.${branch}.merge`)).toBe(laneRef);
+		expect(git(project, "rev-parse", laneRef)).toBe(local);
+		expect(await forward()).toEqual([]);
+
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended work");
+		const amended = await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([`Pushed ${branch}.`]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(amended);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(amended);
+		expect(git(project, "rev-parse", laneRef)).toBe(local);
+	});
+});
+
+// Guest output cannot change the destination, delete it, or send an object beyond the chat ref.
+test("the relay removes refused refs and never ships a deletion or a commit that did not arrive", async () => {
+	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		const head = await arrive();
+		for (const ref of ["refs/heads/main", "refs/heads/channel/other", "refs/tags/agent"]) send(ref);
+		expect(await forward()).toHaveLength(3);
+		expect(await forward()).toEqual([]);
+		expect(git(outbox, "for-each-ref")).toBe("");
+		expect(git(remote, "for-each-ref")).toBe("");
+
+		const zeros = "0".repeat(head.length);
+		expect(await forward(`${laneRef} ${zeros} ${head}`)).toEqual([expect.stringMatching(/refused.*delet/i)]);
+		git(clone, "commit", "-q", "--allow-empty", "-m", "not sent through the door");
+		send();
+		expect(await forward()).toEqual([expect.stringMatching(/refused.*arriv/i)]);
+		expect(git(outbox, "for-each-ref")).toBe("");
+		expect(git(remote, "for-each-ref")).toBe("");
+	});
+	await pushFixture(async ({ remote, outbox, arrive, send, forward }) => {
+		await arrive();
+		send();
+		expect(await forward()).toHaveLength(1);
+		expect(git(outbox, "for-each-ref")).toBe("");
+		expect(git(remote, "for-each-ref")).toBe("");
+	}, "build-plan");
+});
+
+// A remote refusal rolls the outbox back so pushing the same commit again actually sends it.
+test("a refused push resets the outbox to the accepted tip and the next push reaches the remote", async () => {
+	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--allow-empty", "-m", "retry me");
+		const updated = await arrive();
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, "#!/bin/sh\necho 'Try again' >&2\nexit 1\n", { mode: 0o755 });
+		send();
+		expect((await forward()).join("\n")).toContain("Try again");
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		await rm(hook);
+
+		send();
+		await forward();
+		expect(git(remote, "rev-parse", laneRef)).toBe(updated);
+	});
+});
+
+// Git's compare-and-swap must preserve a push that arrives during refusal handling.
+test("a refusal leaves a newer outbox tip for the next arrival", async () => {
+	await pushFixture(async ({ clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		await arrive();
+		git(clone, "commit", "-q", "--allow-empty", "-m", "not yet arrived");
+		send();
+		let newer = "";
+		expect(await forward(undefined, () => {
+			git(clone, "commit", "-q", "--allow-empty", "-m", "newer push");
+			newer = git(clone, "rev-parse", "HEAD");
+			send();
+		})).toHaveLength(1);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(newer);
+		await arrive();
+		await forward();
+		expect(git(remote, "rev-parse", laneRef)).toBe(newer);
 	});
 });

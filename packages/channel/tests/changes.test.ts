@@ -183,7 +183,7 @@ test("an isolated chat's changes are read from its refs in the project, not from
 	try {
 		const { project: dir, lane } = await project(root);
 		const place = join(root, "only in the isolate");
-		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work" };
+		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work", branch: "one/work" };
 		const read = () => changes(env, place, dir, lane, BACKGROUND_CONTEXT, tip);
 		const empty = await read();
 		expect(empty).toMatchObject({ cwd: place, lane: "work", files: [] });
@@ -210,11 +210,58 @@ test("an isolated chat's changes are read from its refs in the project, not from
 		expect(await patchOf("README.md", "uncommitted")).toContain("+uncommitted");
 		expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
 
+		// The project has no remote initially. The first push counts from the fork, and later pushes count from the remote tip.
+		expect(listed.ahead).toBeUndefined();
+		git(dir, "remote", "add", "origin", join(root, "remote-not-contacted"));
+		expect((await read()).ahead).toBe(1);
+		const tracking = `refs/remotes/origin/${tip.branch}`;
+		git(dir, "update-ref", tracking, head);
+		expect((await read()).ahead).toBeUndefined();
+		git(dir, "update-ref", tip.head, work);
+		expect((await read()).ahead).toBe(1);
+
 		// A working tree sent on another HEAD than the one that arrived is not this head's work.
 		git(dir, "update-ref", tip.head, git(dir, "rev-parse", "refs/heads/main").trim());
 		expect((await read()).files).toEqual([]);
 	} finally {
 		await env.cleanup(BACKGROUND_CONTEXT);
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+// Both Diff sources must exclude changes that reached the lane from its base branch.
+test("Diff starts at the newer merge base with the local branch or its upstream", async () => {
+	const fixture = await Fixture.create();
+	const { project, lane, root } = fixture;
+	const env = scratchEnv(project, root);
+	try {
+		const initial = git(project, "rev-parse", "HEAD").trim();
+		const origin = join(root, "origin.git");
+		git(project, "init", "--bare", origin);
+		git(project, "remote", "add", "origin", origin);
+		await writeFile(join(project, "upstream.txt"), "from main\n");
+		git(project, "add", ".");
+		git(project, "commit", "-qm", "advance main");
+		const newer = git(project, "rev-parse", "HEAD").trim();
+		git(project, "push", "-u", "origin", "main");
+		await writeFile(join(lane.path, "mine.txt"), "lane work\n");
+		git(lane.path, "add", ".");
+		git(lane.path, "commit", "-qm", "lane work");
+		git(lane.path, "merge", "--no-edit", "main");
+		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work" };
+		git(project, "update-ref", tip.head, git(lane.path, "rev-parse", "HEAD").trim());
+		for (const [main, upstream] of [[initial, newer], [newer, initial], [newer, undefined]] as const) {
+			git(project, "reset", "--hard", main);
+			if (upstream) git(project, "update-ref", "refs/remotes/origin/main", upstream);
+			else git(project, "branch", "--unset-upstream", "main");
+			for (const source of [undefined, tip]) {
+				const diff = await changes(env, lane.path, project, lane, BACKGROUND_CONTEXT, source);
+				expect(diff.base).toBe(newer);
+				expect(diff.files.map(file => file.file)).toEqual(["mine.txt"]);
+			}
+		}
+	} finally {
+		await env.cleanup(BACKGROUND_CONTEXT);
+		await fixture.dispose();
 	}
 });

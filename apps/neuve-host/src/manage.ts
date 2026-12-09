@@ -125,8 +125,8 @@ export async function fork(id: string, author: string): Promise<catalog.Listing>
 		? {
 			name: changes.lane,
 			path,
-			// The source's fork point, so the Diff shows its commits as well as the fork's own.
-			base: changes.base,
+			// The source's comparison base includes its work in the fork's Diff.
+			base: changes.against ?? changes.base,
 		}
 		: undefined;
 	const saved = catalog.save(lane ? { ...record, lane } : record);

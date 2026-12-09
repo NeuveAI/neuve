@@ -1323,9 +1323,10 @@ export class Channel {
 		const { id } = await this.#conversation(chat);
 		const cwd = (await this.#harness.snapshot(AgentDoc, id, context))?.cwd || this.#options.project;
 		const isolates = this.#options.build?.isolates;
-		const tip = isolates ? { tip: { head: isolates.ref(id, cwd), work: isolates.work(id, cwd) } } : {};
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
 		const found = Object.entries(lanes).find(([, value]) => value.path === cwd);
+		const branch = found && isolates?.pushBranch?.(cwd);
+		const tip = isolates ? { tip: { head: isolates.ref(id, cwd), work: isolates.work(id, cwd), ...(branch ? { branch } : {}) } } : {};
 		if (!found) return { cwd, ...tip };
 		const [name, { base }] = found;
 		return { cwd, lane: base ? { name, base } : { name }, ...tip };

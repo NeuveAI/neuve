@@ -8,7 +8,8 @@ import { toolArguments, toolRefusal } from "./tool-arguments";
 
 /**
  * Which chat last took each lane, which only that chat may write to while it is busy, and the
- * base its Diff compares against: a full ref name, or a commit when the base named no ref.
+ * base its range forks from: a full ref name, or a commit for a pinned base. A local branch
+ * also compares against its upstream when it has one.
  * Version 1 lanes have no base.
  */
 export const LanesDoc = defineDoc<

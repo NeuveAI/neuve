@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 
 import { lanePlace } from "@ace/channel/external-lanes";
 
-import { type Arrival, agentName, cloneScript, isolates, leftBehind, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { bringIn, forwardOutbox } from "../src/arrivals";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -315,6 +316,26 @@ test("a clone leaves an agent's folder at the scratch's old fixed name as it was
 		expect(cloned.exitCode).toBe(0);
 		expect(git("-C", folder, "rev-parse", "HEAD")).toBe(commit);
 		expect(git("-C", folder, "symbolic-ref", "--short", "HEAD")).toBe("main");
+		// A normal push writes only the outbox. The clone continues to fetch from the mirror.
+		git("-C", folder, "commit", "-q", "--allow-empty", "-m", "lane work");
+		const pushed = Bun.spawnSync(["git", "-C", folder, "push"], { env, stdout: "pipe", stderr: "pipe" });
+		expect(pushed.exitCode).toBe(0);
+		const outbox = join(folder, ".git", "neuve-outbox");
+		const head = git("-C", folder, "rev-parse", "HEAD");
+		expect(git("-C", outbox, "rev-parse", "refs/heads/main")).toBe(head);
+		expect(git("-C", folder, "remote", "get-url", "origin")).toBe(mirror);
+		expect(git("-C", mirror, "rev-parse", "refs/heads/main")).toBe(commit);
+		const scan = (arrived: string, cwd = folder) => Bun.spawnSync(["sh", "-c", OUTBOX_SCRIPT, "sh", cwd, arrived], { env, stdout: "pipe", stderr: "pipe" });
+		expect(scan(commit).stdout.toString()).toBe("");
+		const update = `refs/heads/main ${head} ${"0".repeat(head.length)}\n`;
+		expect(scan(head).stdout.toString()).toBe(update);
+		expect(scan(head).stdout.toString()).toBe(update);
+		const olderClone = scan(commit, project);
+		expect(olderClone.exitCode).toBe(0);
+		expect(olderClone.stdout.toString()).toBe("");
+		const deletion = Bun.spawnSync(["git", "-C", folder, "push", "origin", ":refs/heads/main"], { env, stdout: "pipe", stderr: "pipe" });
+		expect(deletion.stderr.toString()).toContain("does not accept deletions");
+		expect(git("-C", outbox, "rev-parse", "refs/heads/main")).toBe(head);
 		expect(await readFile(join(agents, "notes"), "utf8")).toBe("the agent's own\n");
 		expect(await readdir(join(base, "work"))).toEqual(["folder"]);
 
@@ -473,6 +494,39 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		await env.exec("git commit -q --allow-empty -m later", {}, BACKGROUND_CONTEXT).catch(() => undefined);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
 		await set.close();
+	});
+});
+
+// A fresh isolate must have the last accepted tip to recognize a force push on a previously pushed lane.
+test("a fresh isolate forwards an amendment to its previously pushed lane and reports it in the shell output", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		git(folder, "push", "-q", "origin", branch);
+		const original = git(folder, "rev-parse", branch);
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log }),
+		} });
+		try {
+			let output = "";
+			const result = await set.env(path, 1).exec("git commit -q --amend --allow-empty -m revised && git push --force", {
+				onOutput: text => { output += text; },
+			}, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toContain(`Pushed ${branch}.`);
+			const remoteHead = git(remote, "rev-parse", `refs/heads/${branch}`);
+			expect(remoteHead).toBe(git(folder, "rev-parse", set.ref(1, path)));
+			expect(remoteHead).not.toBe(original);
+			expect(git(folder, "rev-parse", branch)).toBe(original);
+		} finally {
+			await set.close();
+		}
 	});
 });
 

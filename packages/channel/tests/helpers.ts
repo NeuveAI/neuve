@@ -6,7 +6,7 @@ import type {Review} from "@ace/channel/review";
 import type {Planning} from "@ace/channel/planning";
 import {lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
 type Request = NativeRequest | ExtensionRequest;
-type FixtureOptions = Partial<Options> & Omit<ChannelExtension,"extensions"> & {review?: Review; planning?: Planning; lanes?: string};
+type FixtureOptions = Partial<Options> & Omit<ChannelExtension,"extensions"> & {review?: Review; planning?: Planning; lanes?: string; isolatedLanes?: boolean};
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -216,7 +216,7 @@ export class Fixture {
 				...this.options,
 				...operations.extension,
 				nonTurnModels: this.options.nonTurnModels ?? this.options.extension?.nonTurnModels ?? (() => captions.models),
-				extensions: [...operations.extension.extensions, externalLanes({name: "one", project: this.project, lanes: this.lanes, env: (cwd) => scratchEnv(cwd, this.root)}), ...(this.options.extension?.extensions ?? [])],
+				extensions: [...operations.extension.extensions, externalLanes({name: "one", project: this.project, lanes: this.lanes, isolated: !!this.options.isolatedLanes, env: (cwd) => scratchEnv(cwd, this.root)}), ...(this.options.extension?.extensions ?? [])],
 				attach: async (harness, admission) => {
 					await operations.extension.attach?.(harness);
 					await this.options.extension?.attach?.(harness, admission);

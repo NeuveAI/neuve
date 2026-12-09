@@ -32,7 +32,7 @@ import { tabs } from "./tabs";
 import { config } from "./host-config";
 import { config as hostHome } from "./config";
 import { isolates, leftBehind } from "./isolate";
-import { bringIn } from "./arrivals";
+import { bringIn, forwardOutbox } from "./arrivals";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -89,11 +89,12 @@ clearClose(paths.base);
 const envs = new Map<string, NodeExecutionEnv>();
 /** With isolates set up, a chat's calls run only in its isolate; the host's own Git calls name no chat. */
 const isolatesRoot = record.isolated ? config.isolates : undefined;
+const isolationLanes = config.lanes && paths.lanes ? { lanes: paths.lanes, name: record.prefix || record.name } : undefined;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
 	channel: id,
 	project: record.project,
-	...(config.lanes && paths.lanes ? { lanes: { lanes: paths.lanes, name: record.prefix || record.name } } : {}),
+	...(isolationLanes ? { lanes: isolationLanes } : {}),
 	shared: [
 		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
@@ -104,6 +105,7 @@ const isolated = isolatesRoot ? isolates({
 			const commits = await bringIn(record.project, id, arrival);
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
+		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log }),
 	},
 	log,
 }) : undefined;
@@ -183,7 +185,7 @@ const channel = await openChannel({
 		},
 	},
 	log,
-}, paths.base, isolated && { repository: isolated.repository, ref: (chat, path) => isolated.ref(chat, path), work: (chat, path) => isolated.work(chat, path), landed: (ref) => isolated.landed(ref), teardown: (chat) => isolated.teardown(chat) }, isolated && ((cwd, chat) => isolated.executor(cwd, chat))).catch(async (error: unknown) => {
+}, paths.base, isolated && { repository: isolated.repository, ref: (chat, path) => isolated.ref(chat, path), work: (chat, path) => isolated.work(chat, path), pushBranch: isolated.pushBranch, landed: (ref) => isolated.landed(ref), teardown: (chat) => isolated.teardown(chat) }, isolated && ((cwd, chat) => isolated.executor(cwd, chat))).catch(async (error: unknown) => {
 	try { await closeSession?.(); }
 	catch (cleanup) { throw new AggregateError([error, cleanup], "Worker startup and session cleanup failed"); }
 	throw error;

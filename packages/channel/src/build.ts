@@ -45,6 +45,7 @@ export type BuildHost = {
 		repository: string;
 		ref(chat: ConversationId, path: string): string;
 		work(chat: ConversationId, path: string): string;
+		pushBranch?(path: string): string | undefined;
 		landed(planRef: string): Promise<void>;
 		teardown(chat: ConversationId): Promise<{ kept?: string }>;
 	};

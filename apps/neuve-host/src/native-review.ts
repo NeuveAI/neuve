@@ -474,6 +474,7 @@ export async function updateReviewBranch(harness: Harness, chat: ConversationId,
 	const value = await git(project, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
 	const head = value.stdout.trim();
 	if (value.status !== 0 || head === card.range.head) return;
+	if ((await git(project, ["merge-base", "--is-ancestor", card.range.head, head])).status !== 0) return;
 	const parsed = GitHeadSchema.parse(head);
 	const key = `${project}\0${ref}\0${card.range.base}`;
 	let prepared = preparedHeads.get(harness);
@@ -493,7 +494,6 @@ export async function updateReviewBranch(harness: Harness, chat: ConversationId,
 		}
 	}
 	if (head === card.newCommits?.head) return;
-	if ((await git(project, ["merge-base", "--is-ancestor", card.range.head, head])).status !== 0) return;
 
 	await harness.commit(async tx => {
 		const doc = await tx.doc(ReviewCardsDoc, chat);

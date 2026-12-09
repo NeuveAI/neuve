@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -15,7 +15,7 @@ import { Fixture, git, MODEL, OWNER, scratchEnv } from "./helpers";
 // Admission, pi persistence and real Git must agree: a mocked builder alone cannot prove placement.
 const fixtures: Fixture[] = [];
 afterEach(async () => { for (const fixture of fixtures.splice(0)) await fixture.dispose(); });
-async function setup() {
+async function setup(isolatedLanes = false) {
 	let fixture!: Fixture;
 	let harness!: Harness;
 	let fail = false;
@@ -31,7 +31,7 @@ async function setup() {
 			return buildWorktree({ name: "one", project: fixture.project, lanes: fixture.lanes, env: cwd => scratchEnv(cwd, fixture.root) }, name, context, source, recorded);
 		},
 	};
-	fixture = await Fixture.create({ lane: undefined, build: host, planFileAccess, extension: { extensions: [], attach(value) { harness = value; } } });
+	fixture = await Fixture.create({ lane: undefined, build: host, isolatedLanes, planFileAccess, extension: { extensions: [], attach(value) { harness = value; } } });
 	fixtures.push(fixture);
 	return { fixture, calls, host, get harness() { return harness; }, fail(value: boolean) { fail = value; } };
 }
@@ -100,6 +100,7 @@ test("a chat lane starts from the checkout's HEAD, even when local main is ahead
 	const lane = join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`);
 	expect(await cwd(run)).toBe(lane);
 	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(checkout);
+	expect((await run.harness.snapshot(LanesDoc, context))?.lanes[`chat-${ROOT_CONVERSATION_ID}`]?.base).toBe("refs/heads/main");
 });
 
 test("without origin, a chat lane starts from the project's HEAD", async () => {
@@ -112,7 +113,7 @@ test("without origin, a chat lane starts from the project's HEAD", async () => {
 	expect(git(lane, "rev-parse", "HEAD").trim()).toBe(checkout);
 });
 
-// A lane cut from a branch needs that commit as its Diff base unless the caller supplied one.
+// A lane records the source branch unless its caller supplies a comparison base.
 test("a source branch sets the lane head and defaults its Diff base", async () => {
 	const { fixture: { project, lanes, root, lane } } = await setup();
 	const branch = git(lane.path, "branch", "--show-current").trim();
@@ -124,7 +125,7 @@ test("a source branch sets the lane head and defaults its Diff base", async () =
 	const reviewer = await buildWorktree(place, "reviewer", context, { branch, base });
 	expect(head).not.toBe(base);
 	expect(git(later.path, "rev-parse", "HEAD").trim()).toBe(head);
-	expect(later.base).toBe(head);
+	expect(later.base).toBe(`refs/heads/${branch}`);
 	expect(git(reviewer.path, "rev-parse", "HEAD").trim()).toBe(head);
 	expect(reviewer.base).toBe(base);
 });
@@ -368,4 +369,21 @@ for (const failure of [false, true]) test(`pending legacy work is placed before 
 	expect(await fixture.request({ op: "wait", submission: receipt.submission })).toBe("done");
 	expect(await cwd(run)).toBe(join(fixture.lanes, `chat-${ROOT_CONVERSATION_ID}`));
 	expect(fixture.faux.state.callCount).toBe(2);
+});
+
+// A failed build can leave only its branch. Its lane must be usable from either kind of channel.
+test.each([false, true])("switch finds a lane with no folder (isolated: %s)", async (isolated) => {
+	const run = await setup(isolated), { fixture } = run;
+	const branch = "one/build-failed";
+	const path = join(fixture.lanes, "build-failed");
+	git(fixture.project, "branch", branch);
+	if (!isolated) {
+		git(fixture.project, "worktree", "add", path, branch);
+		await rm(path, { recursive: true });
+	}
+	fixture.script(fauxAssistantMessage(fauxToolCall("lane", { action: "switch", name: "build-failed" }, { id: "recover" }), { stopReason: "toolUse" }), fauxAssistantMessage("Switched"));
+	await ask(fixture);
+	expect(await cwd(run)).toBe(path);
+	if (isolated) expect(await stat(path).catch(() => undefined)).toBeUndefined();
+	else expect(git(path, "branch", "--show-current").trim()).toBe(branch);
 });
