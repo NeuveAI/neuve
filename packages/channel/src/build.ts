@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Channel } from "./channel";
 import type { Admission } from "./extensions";
 import type { WorktreeSource } from "./external-lanes";
-import type { GitCommand } from "./git";
+import { forkPoint, type GitCommand } from "./git";
 import { LanesDoc } from "./lanes";
 import { failure, type Log } from "./log";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
@@ -1058,12 +1058,18 @@ export class Builds {
 				return { text: "The plan's agents were stopped, so there is nothing for you to read or fix.", isError: true } satisfies ScopeReadAnswer;
 			}
 			const start = starts[agentKey(member.role, member.part)]!;
-			const { path, base } = start.worktree!;
+			const { path, branch, base } = start.worktree!;
 			const plans = (await api.snapshot(PlansDoc, context))?.chats[build.chat];
 			const plan = await approvedPlan(plans);
+			// An isolated lane has no folder on the host; its commits are read from the host's repository by id.
+			const repository = host.isolates?.repository ?? path;
+			const revision = await forkPoint(async args => {
+				const { status, stdout, stderr } = await host.git(repository, args);
+				if (status !== 0) throw new Error(stderr.trim() || `git ${args[0]} failed`);
+				return stdout;
+			}, `refs/heads/${branch}`, base);
 			const value = await query.read({
-				// An isolated lane has no folder on the host; its commits are read from the host's repository by id.
-				repository: host.isolates?.repository ?? path, revision: base, scope, plan,
+				repository, revision, scope, plan,
 				question: member.role === "implementer" && member.part !== undefined
 					? `For path scope ${JSON.stringify(member.part)}: ${question}`
 					: question,
@@ -1631,7 +1637,14 @@ export class Builds {
 			if (!first && role === "implementer" && !planBranch) throw new Error("The plan's branch could not be found.");
 			let worktree = start.worktree;
 			if (!worktree) {
-				worktree = await host.worktree(lane, role === "reviewer" ? start.source : !first && planBranch ? { branch: planBranch } : undefined);
+				const fromPlan = !first && role === "implementer" && planBranch ? { branch: planBranch } : undefined;
+				worktree = await host.worktree(lane, role === "reviewer" ? start.source : fromPlan);
+				if (fromPlan) {
+					// The plan's branch takes the part's work back, so the part is read from where it was cut.
+					const cut = await host.git(host.isolates?.repository ?? worktree.path, ["rev-parse", "--verify", `refs/heads/${worktree.branch}^{commit}`]);
+					if (cut.status !== 0) throw new Error(cut.stderr.trim() || "The part's branch could not be read.");
+					worktree = { ...worktree, base: cut.stdout.trim() };
+				}
 				const created = worktree;
 				await update((saved, build) => {
 					saved.worktree = created;
