@@ -11,6 +11,7 @@ flowchart TD
         P["Precompute"] --> F["Frame"] --> M["Map"] --> PL["Plan"]
     end
     subgraph GROUPS ["Reading groups, side by side"]
+        direction LR
         subgraph G1 ["Group 1"]
             A1["Assess"] --> L1["Lane review"] --> V1["Verify each claim"]
             A1 --> B1["Briefing"]
@@ -24,6 +25,7 @@ flowchart TD
             A3 --> B3["Briefing"]
         end
     end
+    G1 ~~~ G2 ~~~ G3
     PL --> GROUPS
     GROUPS --> D["Decide<br/>per batch, code only"]
     D --> PUB["Publish<br/>each batch as ready"]
