@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Identity } from "@neuve/records-core/capture";
 
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
-import { chatRefs, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT } from "../src/isolate";
+import { chatRefs, MARK_OUTBOX_SCRIPT, MOVE_OUTBOX_SCRIPT, OUTBOX_SCRIPT } from "../src/isolate";
 
 const env = {
 	PATH: process.env.PATH,
@@ -149,7 +149,7 @@ async function pushFixture(run: (fixture: {
 	project: string; clone: string; remote: string; outbox: string; branch: string; laneRef: string;
 	arrive(): Promise<string>; send(ref?: string, force?: boolean): void;
 	forward(entries?: string, beforeMove?: () => void): Promise<string[]>;
-	hold(chat: number | undefined): void;
+	hold(chat: number | undefined | "unreadable"): void;
 }) => Promise<void>, name = "chat-1") {
 	await fixture(async ({ project, mirror, clone }) => {
 		const root = dirname(project);
@@ -174,14 +174,20 @@ async function pushFixture(run: (fixture: {
 		const send = (target = laneRef, force = false) => git(clone, "push", "-q", ...(force ? ["--force"] : []), outbox, `HEAD:${target}`);
 		const shell = (script: string, ...args: string[]) =>
 			Bun.spawnSync(["sh", "-c", script, "sh", clone, ...args], { env, stdout: "pipe", stderr: "pipe" });
-		let holder: number | undefined = 1;
-		const hold = (chat: number | undefined) => { holder = chat; };
+		let holder: number | undefined | "unreadable" = 1;
+		const hold = (chat: typeof holder) => { holder = chat; };
 		const forward = async (entries?: string, beforeMove?: () => void) => {
 			const scanned = shell(OUTBOX_SCRIPT);
 			if (!scanned.success) throw new Error(scanned.stderr.toString());
 			return forwardOutbox({
 				project, channel: "c", lanes, chat: 1, cwd, lines: entries ?? scanned.stdout.toString(), log: () => {},
-				holder: async path => path === cwd ? holder : undefined,
+				async holder(path) {
+					if (holder === "unreadable") throw new Error("The lanes could not be read.");
+					return path === cwd ? holder : undefined;
+				},
+				async mark(ref, tip) {
+					if (!shell(MARK_OUTBOX_SCRIPT, ref, tip).success) throw new Error("The outbox update could not be marked.");
+				},
 				async move(ref, expected, next) {
 					beforeMove?.();
 					return shell(MOVE_OUTBOX_SCRIPT, ref, expected, next ?? "").success;
@@ -293,7 +299,7 @@ test("a chat that no longer holds the lane cannot push it, plainly or forced", a
 		const accepted = await arrive();
 		hold(2);
 		send();
-		expect(await forward()).toEqual([expect.stringMatching(/refused.*holds/i)]);
+		expect(await forward()).toEqual([expect.stringMatching(/refused\. Another chat holds/i)]);
 		expect(git(outbox, "for-each-ref")).toBe("");
 		expect(git(remote, "for-each-ref")).toBe("");
 
@@ -305,7 +311,7 @@ test("a chat that no longer holds the lane cannot push it, plainly or forced", a
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the former holder");
 		await arrive();
 		send(laneRef, true);
-		expect(await forward()).toEqual([expect.stringMatching(/refused.*holds/i)]);
+		expect(await forward()).toEqual([expect.stringMatching(/refused\. Another chat holds/i)]);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
 	});
@@ -328,4 +334,55 @@ test("a plain push over a branch someone else moved on the remote is refused and
 		expect(git(remote, "rev-parse", laneRef)).toBe(other);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 	});
+});
+
+// A no-op shell call after the remote moved must not send an already forwarded forced push again.
+test("a forwarded forced push is never replayed over a commit pushed to the remote since", async () => {
+	await pushFixture(async ({ project, clone, remote, laneRef, arrive, send, forward }) => {
+		await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
+		const rewritten = await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		const other = git(project, "commit-tree", `${rewritten}^{tree}`, "-p", rewritten, "-m", "pushed by someone else");
+		git(project, "push", "-q", remote, `${other}:${laneRef}`);
+		git(project, "fetch", "-q", "origin");
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(other);
+	});
+});
+
+// The lease is the tip the chat pushed over, so a remote that moved unseen by the host is not overwritten.
+test("a forced push over a remote branch that moved since the chat last pushed is refused", async () => {
+	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		const other = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else");
+		git(project, "push", "-q", remote, `${other}:${laneRef}`);
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
+		await arrive();
+		send(laneRef, true);
+		const said = await forward();
+		expect(said).toHaveLength(1);
+		expect(said[0]).toStartWith("The host could not push");
+		expect(git(remote, "rev-parse", laneRef)).toBe(other);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+	});
+});
+
+// When the host can't tell the chat holds the lane, nothing is pushed.
+test("a push is refused when no chat holds the lane or its holder can't be read", async () => {
+	for (const [holder, message] of [[undefined, /^Push refused\. No chat holds/], ["unreadable", /^Push refused\. The host could not check/]] as const) {
+		await pushFixture(async ({ remote, outbox, arrive, send, forward, hold }) => {
+			await arrive();
+			hold(holder);
+			send();
+			expect(await forward()).toEqual([expect.stringMatching(message)]);
+			expect(git(outbox, "for-each-ref")).toBe("");
+			expect(git(remote, "for-each-ref")).toBe("");
+		});
+	}
 });

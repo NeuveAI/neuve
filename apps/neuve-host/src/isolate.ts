@@ -102,6 +102,8 @@ export type Outbox = {
 	cwd: string;
 	lines: string;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
+	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
+	mark(ref: string, tip: string): Promise<void>;
 };
 
 /** The name the door gives a chat's clone of `cwd`, unique across the project's channels. */
@@ -402,7 +404,8 @@ export const WORK_SCRIPT = [
 
 /**
  * Prints each outbox ref, tip and previous tip. A ref that moved during the read waits for the
- * next call, as does a clone whose HEAD no longer matches the commit sent through the door.
+ * next call, as does a clone whose HEAD no longer matches the commit sent through the door. An
+ * update the host already forwarded, marked by MARK_OUTBOX_SCRIPT, is never printed again.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
@@ -418,6 +421,7 @@ export const OUTBOX_SCRIPT = [
 	'$last',
 	'EOF',
 	'		[ "$new" = "$tip" ] || continue',
+	'		[ "$last" != "$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)" ] || continue',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',
@@ -439,6 +443,19 @@ export const MOVE_OUTBOX_SCRIPT = [
 	'else',
 	'	git --git-dir="$outbox" update-ref --no-deref -d -- "$2" "$3"',
 	'fi',
+].join("\n");
+
+/** Marks the outbox update that set `$2` to `$3` as forwarded, unless a newer push replaced it. */
+export const MARK_OUTBOX_SCRIPT = [
+	'set -e',
+	'cd "$1"',
+	'outbox=.git/neuve-outbox',
+	'last=$(tail -n 1 "$outbox/logs/$2")',
+	'read -r old new rest <<EOF',
+	'$last',
+	'EOF',
+	'[ "$new" = "$3" ] || exit 0',
+	'git --git-dir="$outbox" config "neuve.$2.forwarded" "$last"',
 ].join("\n");
 
 /** The file calls that can change what a clone's working tree holds. */
@@ -1277,6 +1294,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					}
 					if (moved.code !== 0) log("debug", "isolate.outbox.not-moved", { cwd, ref, stderr: moved.stderr.trim() });
 					return moved.code === 0;
+				},
+				mark: async (ref, tip) => {
+					const marked = await run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
 			});
 			if (lines.length) say(`\n${lines.join("\n")}\n`);

@@ -40,9 +40,9 @@ type ForwardOutbox = Outbox & {
 };
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, log, holder }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
-	const holds = branch !== undefined && await holder(cwd).then(held => held === chat, () => false);
+	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
@@ -66,9 +66,14 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		const tracking = `refs/remotes/origin/${branch}`;
 		const acceptedTip = async () => (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 		const forwarded = await acceptedTip();
-		if (tip === forwarded) continue;
-		if (!holds) {
-			report(false, ref, `Push refused. Another chat holds ${branch} now.`);
+		if (tip === forwarded) {
+			await mark(ref, tip);
+			continue;
+		}
+		if (held?.held !== chat) {
+			report(false, ref, !held
+				? `Push refused. The host could not check that this chat still holds ${branch}.`
+				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`);
 			await move(ref, tip, forwarded);
 			continue;
 		}
@@ -77,9 +82,10 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await move(ref, tip, forwarded);
 			continue;
 		}
+		// A forced push replaces only the tip the chat pushed over, so a replayed or raced one is refused.
 		const force = !zero.test(old) && !await ancestor(old, tip);
 		const sent = await hostGit(project, [
-			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? ["--force"] : []),
+			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${old}`] : []),
 			"origin", `${tip}:${ref}`,
 		], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
@@ -87,6 +93,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await move(ref, tip, forwarded);
 			continue;
 		}
+		await mark(ref, tip);
 		try {
 			const seen = await acceptedTip();
 			if (seen !== tip && seen === forwarded) await git(project, ["update-ref", tracking, tip, forwarded ?? ""]);
