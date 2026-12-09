@@ -184,10 +184,23 @@ async function projectNameFor(project: string): Promise<string> {
 /**
  * Whether a review is of the chat's own work lane: one asked for as a lane review, or a branch
  * review asked for by a chat working in a lane that names no comparison base and has no other
- * branch to review.
+ * branch to review. Preparing such a branch review keeps the lane only when it holds commits of
+ * its own.
  */
 const ofLane = (target: ReviewTarget, lane: boolean, sourceBranch: string | undefined) =>
 	target.kind === "lane" || (target.kind === "project-branch" && lane && target.against === undefined && sourceBranch === undefined);
+
+/**
+ * Whether a chat's work lane holds commits its base does not. A lane with none, as the lane a chat
+ * is given before it commits anything, leaves a branch review to the project's branch.
+ */
+async function worked(channel: string, project: string, chat: number, lane: NonNullable<ReviewSnapshot["lane"]>): Promise<boolean> {
+	const cwd = catalog.read(channel).isolated ? project : await lanePath(channel, lane.name, lane.path).catch(() => undefined);
+	if (!cwd) return false;
+	const head = cwd === project ? chatRefs(channel, chat, lane.path).head : "HEAD";
+	const ahead = await git(cwd, ["rev-list", "--count", "--end-of-options", `${lane.base}..${head}`]);
+	return ahead.status === 0 && Number(ahead.stdout) > 0;
+}
 
 /** Native admission never requests a read or write from its calling worker. */
 export async function nativeHandoff(
@@ -220,7 +233,9 @@ export async function nativeHandoff(
 			origin: { ...origin, items: value.origin.items, display: value.origin.display },
 		};
 	}
-	const lane = ofLane(target, snapshot.lane !== null, snapshot.sourceBranch) ? snapshot.lane : null;
+	const lane = snapshot.lane && ofLane(target, true, snapshot.sourceBranch) && (target.kind === "lane" || await worked(channel, project, snapshot.chat, snapshot.lane))
+		? snapshot.lane
+		: null;
 	if (target.kind === "lane" && !lane)
 		throw new ReviewRefusalError("no_lane", "This chat has no lane to review");
 	// An agent in an isolate keeps its lane there; its commits and working tree reach the project at its refs.
