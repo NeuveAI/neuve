@@ -364,22 +364,67 @@ test("a forwarded forced push is never replayed over a commit pushed to the remo
 	});
 });
 
-// The lease is the tip the chat pushed over, so a remote that moved unseen by the host is not overwritten.
-test("a forced push over a remote branch that moved since the chat last pushed is refused", async () => {
+// A forced push is a forced push from a checkout that just fetched the branch, as Git's own --force-with-lease.
+test("a forced push over a commit someone else pushed reaches the remote, and is not replayed after", async () => {
+	await pushFixture(async ({ project, clone, remote, laneRef, arrive, send, forward }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		pushedElsewhere(project, remote, laneRef, git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else"));
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
+		const rewritten = await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(rewritten);
+		const later = git(project, "commit-tree", `${rewritten}^{tree}`, "-p", rewritten, "-m", "pushed by someone else again");
+		pushedElsewhere(project, remote, laneRef, later);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(later);
+	});
+});
+
+// The lease keeps a commit that lands between the host's read of the remote and its push.
+test("a forced push is refused when the remote moves between the host's fetch and its push", async () => {
 	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
 		send();
 		await forward();
-		const other = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else");
-		pushedElsewhere(project, remote, laneRef, other);
+		const racing = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "landed during the push");
+		git(project, "push", "-q", remote, `${racing}:refs/elsewhere/racing`);
+		const count = join(dirname(remote), "upload-pack-calls");
+		const wrapper = join(dirname(remote), "upload-pack");
+		await writeFile(wrapper, [
+			"#!/bin/sh",
+			'git upload-pack "$@"; code=$?',
+			`n=$(($(cat '${count}' 2>/dev/null || echo 0) + 1)); echo $n > '${count}'`,
+			`[ $n -ne 2 ] || git --git-dir='${remote}' update-ref ${laneRef} ${racing}`,
+			"exit $code",
+		].join("\n"), { mode: 0o755 });
+		git(project, "config", "remote.origin.uploadpack", wrapper);
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
 		await arrive();
 		send(laneRef, true);
 		const said = await forward();
 		expect(said).toHaveLength(1);
 		expect(said[0]).toStartWith("The host could not push");
-		expect(git(remote, "rev-parse", laneRef)).toBe(other);
+		expect(git(remote, "rev-parse", laneRef)).toBe(racing);
 		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
+	});
+});
+
+// Only the last outbox update is a fast-forward here; the chat's pushes since the last forwarded one are not.
+test("a forced push followed by a plain one in the same call is forwarded forced", async () => {
+	await pushFixture(async ({ clone, remote, laneRef, arrive, send, forward }) => {
+		await arrive();
+		send();
+		await forward();
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
+		send(laneRef, true);
+		git(clone, "commit", "-q", "--allow-empty", "-m", "then one more commit");
+		send();
+		const head = await arrive();
+		expect(await forward()).toEqual([expect.stringMatching(/pushed/)]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(head);
 	});
 });
 

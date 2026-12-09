@@ -403,9 +403,11 @@ export const WORK_SCRIPT = [
 ].join("\n");
 
 /**
- * Prints each outbox ref, tip and previous tip. A ref that moved during the read waits for the
- * next call, as does a clone whose HEAD no longer matches the commit sent through the door. An
- * update the host already forwarded, marked by MARK_OUTBOX_SCRIPT, is never printed again.
+ * Prints each outbox ref, its tip, and its tip when the host last forwarded it (or, before that,
+ * when the clone was made or first pushed), so every push since counts, not only the last. A ref
+ * that moved during the read waits for the next call, as does a clone whose HEAD no longer matches
+ * the commit sent through the door. An update the host already forwarded, marked by
+ * MARK_OUTBOX_SCRIPT, is never printed again.
  */
 export const OUTBOX_SCRIPT = [
 	"set -e",
@@ -421,7 +423,14 @@ export const OUTBOX_SCRIPT = [
 	'$last',
 	'EOF',
 	'		[ "$new" = "$tip" ] || continue',
-	'		[ "$last" != "$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)" ] || continue',
+	'		mark=$(git --git-dir="$outbox" config --get "neuve.$ref.forwarded" || true)',
+	'		[ "$last" != "$mark" ] || continue',
+	'		at=$([ -n "$mark" ] && grep -nxF -- "$mark" "$log" | tail -n 1 | cut -d: -f1 || true)',
+	'		if [ -n "$at" ]; then from=$(sed -n "${at}p" "$log"); else from=$(head -n 1 "$log"); fi',
+	'		read -r first next rest <<EOF',
+	'$from',
+	'EOF',
+	'		if [ -z "$at" ] && [ -n "$(printf %s "$first" | tr -d 0)" ]; then old=$first; else old=$next; fi',
 	'	else',
 	'		old=$(printf "%0*d" "${#tip}" 0)',
 	'	fi',

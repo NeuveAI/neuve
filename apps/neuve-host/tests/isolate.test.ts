@@ -345,7 +345,8 @@ test("a clone leaves an agent's folder at the scratch's old fixed name as it was
 		expect(git("-C", mirror, "rev-parse", "refs/heads/main")).toBe(commit);
 		const scan = (arrived: string, cwd = folder) => Bun.spawnSync(["sh", "-c", OUTBOX_SCRIPT, "sh", cwd, arrived], { env, stdout: "pipe", stderr: "pipe" });
 		expect(scan(commit).stdout.toString()).toBe("");
-		const update = `refs/heads/main ${head} ${"0".repeat(head.length)}\n`;
+		// A first push is its own base: nothing was forwarded before it.
+		const update = `refs/heads/main ${head} ${head}\n`;
 		expect(scan(head).stdout.toString()).toBe(update);
 		expect(scan(head).stdout.toString()).toBe(update);
 		const olderClone = scan(commit, project);

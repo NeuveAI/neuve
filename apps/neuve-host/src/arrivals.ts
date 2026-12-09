@@ -39,6 +39,24 @@ type ForwardOutbox = Outbox & {
 	holder(cwd: string): Promise<number | undefined>;
 };
 
+const remoteConfig = ["protocol.ext.allow=never"];
+
+/**
+ * The tip of `ref` on the project's remote, fetched into `tracking` when the remote has it, so the
+ * project holds the commit a lease names. Only that one ref is read: no tags, no submodules.
+ */
+async function remoteTip(project: string, ref: string, tracking: string): Promise<string | undefined | { error: string }> {
+	const listed = await hostGit(project, ["ls-remote", "--", "origin", ref], remoteConfig, gitEnv);
+	if (listed.status !== 0) return { error: listed.stderr.trim() || `exit ${listed.status}` };
+	const tip = listed.stdout.split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0];
+	if (!tip) return undefined;
+	const fetched = await hostGit(project, [
+		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", `+${ref}:${tracking}`,
+	], remoteConfig, gitEnv);
+	if (fetched.status !== 0) return { error: fetched.stderr.trim() || `exit ${fetched.status}` };
+	return (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
+}
+
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
 export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
@@ -82,12 +100,24 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			await move(ref, tip, forwarded);
 			continue;
 		}
-		// A forced push replaces only the remote tip the host last saw, so it never drops a commit the host hasn't seen.
+		// The chat forced when its pushes since the last forwarded one don't amount to a fast-forward.
 		const force = !zero.test(old) && !await ancestor(old, tip);
+		let lease = forwarded;
+		if (force) {
+			// As a forced push from a checkout that just fetched: the lease is the branch's tip on the
+			// remote now, so only a commit that lands between this read and the push is kept.
+			const current = await remoteTip(project, ref, tracking);
+			if (typeof current !== "string" && current !== undefined) {
+				report(false, ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
+				await move(ref, tip, forwarded);
+				continue;
+			}
+			lease = current;
+		}
 		const sent = await hostGit(project, [
-			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${forwarded ?? ""}`] : []),
+			"push", "--no-follow-tags", "--no-recurse-submodules", ...(force ? [`--force-with-lease=${ref}:${lease ?? ""}`] : []),
 			"origin", `${tip}:${ref}`,
-		], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"], gitEnv);
+		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
 			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
 			await move(ref, tip, forwarded);
@@ -96,7 +126,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		await mark(ref, tip);
 		try {
 			const seen = await acceptedTip();
-			if (seen !== tip && seen === forwarded) await git(project, ["update-ref", tracking, tip, forwarded ?? ""]);
+			if (seen !== tip && seen === lease) await git(project, ["update-ref", tracking, tip, lease ?? ""]);
 			await git(project, ["config", "--replace-all", `branch.${branch}.remote`, "origin"]);
 			await git(project, ["config", "--replace-all", `branch.${branch}.merge`, ref]);
 			report(true, ref, pushedLine(branch));
