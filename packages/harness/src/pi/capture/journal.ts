@@ -216,10 +216,10 @@ export interface CaptureJournal {
   readonly capture: Capture;
   /**
    * Keeps one tool-generated file in `objects/` and appends its artifact event. The original is left
-   * in place: the model was told its path. A file it can't keep (outside the spill roots, a link,
-   * over the limit, unreadable or unwritable) is a lost write, as `capture` treats a failed append:
-   * it rejects with `CaptureFailed` `io`, the session stays open for later events, and its close
-   * records the loss.
+   * in place, because the model was told its path. A file it can't keep is a lost write, as a failed
+   * append is: it rejects with `CaptureFailed` `io`, the session stays open for later events, and
+   * its close records the loss. That covers a file outside the spill roots, one through a link, one
+   * over the limit, and one that can't be read or written.
    */
   readonly ingest: (file: SpillFile) => Promise<void>;
   /**

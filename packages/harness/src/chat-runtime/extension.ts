@@ -111,8 +111,8 @@ export function chatRuntimeExtension(
           )
             return;
           const shown = { ...message, errorMessage: failure.detail };
-          // pi retries or compacts by the text's wording, and only an abort stops that, which a
-          // chat reads as a person's Stop. Such a detail keeps the route's text, already safe.
+          // pi retries or compacts a failure by its text. Only an abort stops that, and a chat
+          // shows an abort as a person's Stop. A detail pi would act on keeps the route's text.
           if (isRetryableAssistantError(shown) || isContextOverflow(shown))
             return;
           message.errorMessage = failure.detail;
