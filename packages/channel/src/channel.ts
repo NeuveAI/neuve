@@ -47,7 +47,8 @@ import {
 	type UsageState,
 	watchEvents,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-durable/env";
+import { FileReadError, readThrough } from "./workspace";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { AccountStatus } from "@neuve/runtime/status";
 
@@ -180,7 +181,9 @@ export type Options = {
 	/** Resolve model limits before work starts. History and model display use the current limits. */
 	prepareModels?(): Promise<void>;
 	ownTools?(provider: string): boolean;
-	env(cwd: string, chat?: ChatId): ExecutionEnv;
+	env(cwd: string, chat?: ChatId, existingOnly?: true): ExecutionEnv;
+	/** The canonical path of a file under the chat folder or project on this host. */
+	localChatFile?(cwd: string, path: string): Promise<string>;
 	/** Wrap shared file access for one chat. Check its mode when the file is opened. */
 	planFileAccess?(env: ExecutionEnv, isPlanning: (context: Context) => Promise<boolean>): ExecutionEnv;
 	/** The channel's Markdown files, in storage the host owns outside the project. */
@@ -764,7 +767,7 @@ export class Channel {
 		};
 		const quiet = request.op === "watch" || request.op === "info" || request.op === "models" || request.op === "history";
 		try {
-			if (this.#resuming && !quiet && request.op !== "tool-image") {
+			if (this.#resuming && !quiet && request.op !== "tool-image" && request.op !== "chat-file") {
 				await this.#resuming;
 				if (this.#closed) throw new Error("The channel is shutting down");
 			}
@@ -913,6 +916,8 @@ export class Channel {
 				return this.#history(request);
 			case "tool-image":
 				return this.#toolImage(request);
+			case "chat-file":
+				return this.#chatFile(request);
 			case "typing": {
 				this.#author(request.author);
 				const { id } = await this.#conversation(request.chat);
@@ -2133,6 +2138,25 @@ export class Channel {
 			cursor = page.next;
 		} while (cursor !== undefined);
 		throw new Error("No such tool image");
+	}
+
+	async #chatFile({ chat, path }: Extract<Request, { op: "chat-file" }>) {
+		const { cwd } = await this.#place(chat);
+		const env = this.#options.env(cwd, chat, true);
+		try {
+			const file = this.#options.build?.isolates
+				? getOrThrow(await env.canonicalPath(path, context))
+				: await this.#options.localChatFile?.(cwd, path);
+			if (file === undefined) return { status: 404 };
+			return { status: 200, data: (await readThrough(env, file, context)).toBase64() };
+		} catch (error) {
+			if (error instanceof FileReadError) return { status: error.status };
+			if (error instanceof FileError) {
+				if (error.code === "permission_denied") return { status: 403 };
+				if (["not_found", "not_directory", "is_directory", "invalid"].includes(error.code)) return { status: 404 };
+			}
+			throw error;
+		}
 	}
 
 	async #readNotices(chat: ConversationId): Promise<NoticeIndex> {

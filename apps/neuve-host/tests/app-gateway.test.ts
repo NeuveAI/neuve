@@ -1,13 +1,13 @@
 import "./fixtures/memory-secrets";
 import { afterEach, expect, test } from "bun:test";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { testTemporaryDirectory as tmpdir } from "./fixtures/temporary.ts";
 import type WebSocket from "ws";
 
 import { serveCodingUi, type CodingUi } from "../src/app-gateway";
-import { toolImageResponse } from "../src/tool-images";
+import { chatAssetResponse } from "../src/chat-assets";
 import { GatewayClient } from "../src/gateway-client";
 import { startHost, type Host } from "./fixture-host";
 import type { ChannelInfo, Listing, TerminalOpened, TerminalShell } from "../src/protocol";
@@ -169,7 +169,7 @@ async function git(cwd: string, ...args: string[]) {
 	if (code !== 0) throw new Error(stderr);
 }
 
-test("actual Ace client crosses the real private host with watches, verified authors, terminals and images", async () => {
+test("actual Ace client crosses the real private host with watches, verified authors, terminals, images and files", async () => {
 	const { root, app } = await place();
 	const home = join(root, "s"), lanes = join(root, "l"), project = join(root, "p"), script = join(root, "script.json");
 	await Promise.all([mkdir(home), mkdir(lanes), mkdir(project)]);
@@ -250,6 +250,41 @@ test("actual Ace client crosses the real private host with watches, verified aut
 			expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
 			expect((await fetch(new URL(path.replace(/\/0$/, "/1"), url), { headers: { Cookie: cookie } })).status).toBe(404);
 		}
+
+		const chat = (await second.channel<ChannelInfo>(channel.id, { op: "info" })).chats[0];
+		if (!chat?.cwd || chat.cwd === project) throw new Error("Missing chat lane");
+		const cwd = chat.cwd;
+		const log = "<output>hello from the work lane</output>\n".repeat(100_000);
+		const name = "logs/long #1?.log";
+		await mkdir(join(cwd, "logs"));
+		await writeFile(join(cwd, name), log);
+		const outside = join(dirname(cwd), "outside.txt");
+		await writeFile(outside, "outside");
+		await symlink(outside, join(cwd, "escape.txt"));
+		await writeFile(join(cwd, "over-limit"), "");
+		await truncate(join(cwd, "over-limit"), 32 * 1024 * 1024 + 1);
+		const file = (path: string) => `/files/${channel.id}/${chat.id}/${encodeURIComponent(path)}`;
+		for (const url of [host.url.replace("ws:", "http:"), coding.url]) {
+			const address = new URL(file(name), url);
+			const headers = { Cookie: `ace-${address.port}=${host.token}` };
+			expect((await fetch(address)).status).toBe(401);
+			expect((await fetch(address, { headers: { ...headers, Origin: "https://foreign.invalid" } })).status).toBe(403);
+			expect((await fetch(address, { method: "HEAD", headers })).status).toBe(405);
+			const response = await fetch(address, { headers });
+			expect(response.status).toBe(200);
+			expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+			expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+			expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+			expect(response.headers.get("vary")).toBe("Cookie, Authorization, Sec-WebSocket-Protocol, Origin");
+			expect(await response.text()).toBe(log);
+			const read = (path: string) => fetch(new URL(file(path), url), { headers });
+			expect(await (await read(join(project, "README.md"))).text()).toBe("hello\n");
+			for (const path of ["../outside.txt", "escape.txt", outside]) expect((await read(path)).status).toBe(403);
+			for (const path of ["logs", "missing"]) expect((await read(path)).status).toBe(404);
+			expect((await read("over-limit")).status).toBe(413);
+		}
 	} finally {
 		first.close(); second.close();
 		if (original) Object.defineProperty(globalThis, "WebSocket", original);
@@ -258,13 +293,13 @@ test("actual Ace client crosses the real private host with watches, verified aut
 
 test("the image response serves PNG bytes and refuses an active document type", async () => {
 	const url = new URL("http://localhost/images/0123456789abcdef/1/call%2Fimage/0");
-	const response = await toolImageResponse(new Request(url), url.pathname, async () => ({
+	const response = await chatAssetResponse(new Request(url), url.pathname, async () => ({
 		mimeType: "text/html",
 		data: btoa("<html>not an image</html>"),
 	}));
 	expect(response.status).toBe(415);
 	expect(await response.text()).toBe("");
-	const image = await toolImageResponse(new Request(url), url.pathname, async (channel, request) => {
+	const image = await chatAssetResponse(new Request(url), url.pathname, async (channel, request) => {
 		expect(channel).toBe("0123456789abcdef");
 		expect(request).toEqual({ op: "tool-image", chat: 1, call: "call/image", index: 0 });
 		return { mimeType: "image/png", data: pngData };
@@ -284,7 +319,7 @@ test.each([
 ])("the image response uses only the origin admitted by the listener ($source)", async ({ origin, corsOrigin }) => {
 	const url = new URL("https://host.example.test/images/0123456789abcdef/1/call/0");
 	const headers = origin ? { Origin: origin } : undefined;
-	const response = await toolImageResponse(new Request(url, { headers }), url.pathname, async () => ({
+	const response = await chatAssetResponse(new Request(url, { headers }), url.pathname, async () => ({
 		mimeType: "image/png",
 		data: pngData,
 	}), corsOrigin);
@@ -292,4 +327,27 @@ test.each([
 	expect(response.headers.get("access-control-allow-origin")).toBe(corsOrigin ?? null);
 	expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
 	expect(response.headers.get("vary")).toBe("Cookie, Authorization, Sec-WebSocket-Protocol, Origin");
+});
+
+test("a linked file uses the safe image types or downloads binary bytes with its filename", async () => {
+	const path = "/tmp/note ü\".bin";
+	const url = new URL(`https://host.example.test/files/0123456789abcdef/1/${encodeURIComponent(path)}`);
+	const origin = "https://host.example.test";
+	const http = new Request(url, { headers: { Origin: origin } });
+	const binary = await chatAssetResponse(http, url.pathname, async (channel, request) => {
+		expect(channel).toBe("0123456789abcdef");
+		expect(request).toEqual({ op: "chat-file", chat: 1, path });
+		return { status: 200, data: "AP8=" };
+	}, origin);
+	expect(binary.status).toBe(200);
+	expect(binary.headers.get("content-type")).toBe("application/octet-stream");
+	expect(binary.headers.get("content-disposition")).toBe("attachment; filename=\"note __.bin\"; filename*=UTF-8''note%20%C3%BC%22.bin");
+	expect(binary.headers.get("access-control-allow-origin")).toBe(origin);
+	expect(await binary.bytes()).toEqual(new Uint8Array([0, 255]));
+	const image = await chatAssetResponse(http, url.pathname, async () => ({ status: 200, data: pngData }));
+	expect(image.headers.get("content-type")).toBe("image/png");
+	expect(await image.bytes()).toEqual(Uint8Array.fromBase64(pngData));
+	const gone = await chatAssetResponse(http, url.pathname, async () => ({ status: 410 }));
+	expect(gone.status).toBe(410);
+	expect(await gone.text()).toBe("File is gone");
 });

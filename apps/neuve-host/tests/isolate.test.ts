@@ -9,6 +9,7 @@ import { images } from "../src/images";
 import { createHash } from "node:crypto";
 
 import { lanePlace } from "@ace/channel/external-lanes";
+import { readThrough } from "@ace/channel/workspace";
 
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, teardown, teardownChannel } from "../src/isolate";
 
@@ -498,7 +499,7 @@ async function project(root: string, folder: string) {
 }
 
 test("teardown sends a lane's uncommitted work and unlanded commits through the door as a snapshot, leaves nothing of the isolate, and the lane's next isolate restores it", async () => {
-	await fixture(async ({ root, folder, container }) => {
+	await fixture(async ({ root, folder, calls, container }) => {
 		const { git, mirror } = await project(root, folder);
 		const lanes = { lanes: join(folder, "..", "lanes"), name: "one" };
 		const lane = lanePlace(lanes, "build-part");
@@ -509,8 +510,15 @@ test("teardown sends a lane's uncommitted work and unlanded commits through the 
 		expect((await env.exec("git commit -q --allow-empty -m unlanded && echo draft > notes.txt", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		const head = git(lane.path, "rev-parse", "HEAD");
 		expect(git(mirror, "for-each-ref", "--format=%(refname)", "refs/neuve/agents")).not.toBe("");
+		await set.idle(1);
+		const file = set.env(lane.path, 1, true);
+		const read = () => readThrough(file, join(lane.path, "notes.txt"), BACKGROUND_CONTEXT);
+		expect(Buffer.from(await read()).toString()).toBe("draft\n");
 
 		expect(await set.teardown(1)).toEqual({});
+		const afterTeardown = (await calls()).length;
+		await expect(read()).rejects.toMatchObject({ status: 410 });
+		expect((await calls()).slice(afterTeardown)).toEqual(["inspect"]);
 		const ref = `refs/neuve/snapshots/${lane.branch}`;
 		const snapshot = git(folder, "rev-parse", ref);
 		expect(git(folder, "rev-parse", `${snapshot}^`)).toBe(head);

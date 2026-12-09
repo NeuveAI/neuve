@@ -20,7 +20,7 @@ import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-wor
 
 import type { Log } from "@ace/channel";
 import { lanePlace } from "@ace/channel/external-lanes";
-import { Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
+import { FileReadError, Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
@@ -180,8 +180,8 @@ async function seed({ repository, mirror }: Submodule, signal?: AbortSignal): Pr
 }
 
 export type Isolates = {
-	/** The chat's environment for `cwd`. Every call first makes sure the chat's isolate is up. */
-	env(cwd: string, chat: number): ExecutionEnv;
+	/** The chat's environment for `cwd`. File links may wake an existing isolate. */
+	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
 	/** A turn ended: stop the chat's isolate unless a call is still running. */
 	idle(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
@@ -799,20 +799,23 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return next;
 		}
 
-		ready(cwd: string): Promise<void> {
-			if (!this.#stopping && this.link.attached && this.#clones.has(cwd)) return Promise.resolve();
+		ready(cwd: string, existingOnly?: true): Promise<void> {
+			if (!existingOnly && !this.#stopping && this.link.attached && this.#clones.has(cwd)) return Promise.resolve();
 			return this.#serial(async () => {
-				if (this.link.attached && this.#clones.has(cwd)) return;
+				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
 				const state = await this.#state(signal);
-				if (state === "missing") await this.#create(signal);
-				else if (state !== "running") await must([container, "start", this.name], undefined, signal);
+				if (state === "missing") {
+					if (existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
+					await this.#create(signal);
+				} else if (state !== "running") await must([container, "start", this.name], undefined, signal);
 				if (!this.link.attached) {
 					// A VM made by an earlier build lacks this build's server script.
 					await prepare(signal);
 					this.#open();
 				}
+				if (existingOnly) return;
 				// Listed before cloning, so a teardown never deletes a clone it can't find.
 				if (!this.#clones.has(cwd)) await this.#remember(cwd);
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
@@ -1224,7 +1227,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	};
 
 	/** Runs `work` in `target` once it is up; an isolate that can't come up runs nothing anywhere. */
-	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T, signal?: AbortSignal) => {
+	const within = async <T>(target: Isolate, cwd: string, method: string, work: () => Promise<T>, refused: (message: string) => T, signal?: AbortSignal, existingOnly?: true) => {
 		target.calls++;
 		// A stop must end the call even when the VM never answers the cancel.
 		let late: ReturnType<typeof setTimeout> | undefined;
@@ -1237,13 +1240,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const cut = target.cut;
 				let severed = () => {};
 				await Promise.race([
-					target.ready(cwd),
+					target.ready(cwd, existingOnly),
 					new Promise<never>((_, reject) => {
 						severed = () => reject(new Error("it was cut off while starting"));
 						cut.addEventListener("abort", severed, { once: true });
 					}),
 				]).finally(() => cut.removeEventListener("abort", severed));
 			} catch (error) {
+				if (error instanceof FileReadError) throw error;
 				log("error", "isolate.unavailable", { chat: target.chat, isolate: target.name, method, message: error instanceof Error ? error.message : String(error) });
 				return refused(UNAVAILABLE);
 			}
@@ -1256,7 +1260,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	};
 
 	return {
-		env(cwd, chat) {
+		env(cwd, chat, existingOnly) {
 			const target = isolate(chat);
 			const inner = target.link.env(`isolate:${target.name}`, cwd);
 			const call = (method: string) => (...args: unknown[]) => within(
@@ -1278,6 +1282,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				},
 				(message) => err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message)),
 				(args.at(-1) as Context | undefined)?.abortSignal,
+				existingOnly,
 			);
 			const env = new Proxy(inner, {
 				get(object, property) {

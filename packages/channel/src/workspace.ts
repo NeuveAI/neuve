@@ -9,6 +9,7 @@ import {
 	type ExecutionEnv,
 	ExecutionError,
 	FileError,
+	getOrThrow,
 	ok,
 	type Result,
 	type TextLineReader,
@@ -53,6 +54,26 @@ export const PONG = '{"pong":true}';
 export const PING_INTERVAL = 5_000;
 /** Missing three pings means the workspace stopped answering, on either side of the socket. */
 export const STALE = 3 * PING_INTERVAL;
+
+/** Fits in an isolate's 64 MiB reply line after base64 encoding. */
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+
+export class FileReadError extends Error {
+	constructor(readonly status: 403 | 404 | 410 | 413, message: string) {
+		super(message);
+	}
+}
+
+/** Reads a regular file through the environment that holds it, within the reply size limit. */
+export async function readThrough(env: ExecutionEnv, path: string, context: Context, maxBytes = MAX_FILE_BYTES) {
+	const info = getOrThrow(await env.fileInfo(path, context));
+	if (info.kind !== "file") throw new FileReadError(404, `${path} is not a regular file`);
+	const tooLarge = () => new FileReadError(413, `${path} is over the ${maxBytes}-byte limit`);
+	if (info.size > maxBytes) throw tooLarge();
+	const bytes = getOrThrow(await env.readBinaryFile(path, context));
+	if (bytes.length > maxBytes) throw tooLarge();
+	return bytes;
+}
 
 type Failure = {
 	name: "FileError" | "ExecutionError";

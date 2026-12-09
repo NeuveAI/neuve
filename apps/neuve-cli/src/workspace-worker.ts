@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { createModels } from "@earendil-works/pi-ai";
-import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
+import { readThrough } from "@ace/channel/workspace";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect } from "effect";
 import { CONFIG_VARIABLE, HostConfigSchema } from "@ace/host/host-config";
@@ -60,24 +60,6 @@ import { routeModelRef } from "./workspace-models.ts";
 
 /** pi's id for the file namespace every local Node environment shares: this process's own disk. */
 const LOCAL_FILES = "node:local";
-/**
- * The largest tool output file read through another environment. Its reply carries it as base64 in
- * one line, and the host cuts off an isolate whose reply line passes 64 MiB.
- */
-const MAX_READ_THROUGH_BYTES = 32 * 1024 * 1024;
-
-/** Reads a tool's output file through the environment that wrote it, never one over the limit. */
-const readThrough = async (
-  env: ExecutionEnv,
-  path: string,
-  context: Context,
-) => {
-  const info = getOrThrow(await env.fileInfo(path, context));
-  if (info.kind !== "file") throw new Error(`${path} is not a regular file`);
-  if (info.size > MAX_READ_THROUGH_BYTES)
-    throw new Error(`${path} is over the ${MAX_READ_THROUGH_BYTES}-byte limit`);
-  return getOrThrow(await env.readBinaryFile(path, context));
-};
 
 /** Raw storage closes only after this hook returns, including when capture fails. */
 export function codingWorkerSetup(

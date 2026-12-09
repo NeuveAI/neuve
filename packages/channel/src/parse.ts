@@ -21,6 +21,11 @@ export const ToolImageRequestSchema = z.strictObject({
 	index: id,
 });
 export const ToolImageSchema = z.strictObject({ mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string() });
+export const ChatFileRequestSchema = z.strictObject({ op: z.literal("chat-file"), chat: id, path: z.string().min(1) });
+export const ChatFileSchema = z.discriminatedUnion("status", [
+	z.strictObject({ status: z.literal(200), data: z.string() }),
+	z.strictObject({ status: z.literal([403, 404, 410, 413]) }),
+]);
 export const ModelRefSchema = z.strictObject({ provider: z.string().min(1), modelId: z.string().min(1) });
 export const ChatModeSchema = z.enum(["ace", "plan"]);
 const images = z.array(z.strictObject({ mimeType: z.string(), data: z.string() })).optional();
@@ -101,6 +106,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 	answerOp,
 	z.strictObject({ op: z.literal("skip"), chat, call: z.string(), author }),
 	ToolImageRequestSchema,
+	ChatFileRequestSchema,
 	z.strictObject({ op: z.literal("plan"), chat, plan: z.string().min(1) }),
 	z.strictObject({
 		op: z.literal("plan-approve"),
