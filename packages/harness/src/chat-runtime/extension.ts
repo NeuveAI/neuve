@@ -29,7 +29,8 @@ import {
   RUNTIME_WORK_TOOL,
 } from "./transcript.ts";
 import { CAPTURE_FULL, routeFailureOf } from "../pi/providers/failure.ts";
-import { markTerminal } from "./failure.ts";
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 
 const TurnRetryStatusDoc = defineDoc<TurnRetryStatusState>(
   TurnRetryStatusDefinition,
@@ -109,8 +110,12 @@ export function chatRuntimeExtension(
             !failure.detail
           )
             return;
+          const shown = { ...message, errorMessage: failure.detail };
+          // pi retries or compacts a failure by its text. Only an abort stops that, and a chat
+          // shows an abort as a person's Stop. A detail pi would act on keeps the route's text.
+          if (isRetryableAssistantError(shown) || isContextOverflow(shown))
+            return;
           message.errorMessage = failure.detail;
-          markTerminal(message);
         },
         async beforeRequest(request, api, context) {
           const agent = await api.snapshot(

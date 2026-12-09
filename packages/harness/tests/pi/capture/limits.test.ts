@@ -100,7 +100,7 @@ test("an artifact or a spill over the object limit is refused at capture", async
       }),
     ),
   ).toEqual([
-    "invalid",
+    "io",
     `out: ${join(roots, "out.log")} is over the 200-byte limit`,
   ]);
 });
