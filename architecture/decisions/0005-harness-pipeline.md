@@ -24,23 +24,29 @@ flowchart TD
             A3 --> B3["Briefing"]
         end
     end
-    PL --> A1
-    PL --> A2
     PL --> A3
+    PL --> A2
+    PL --> A1
     V1 & V2 & V3 --> D["Decide<br/>per batch, code only"]
     D --> PUB["Publish<br/>each batch as ready"]
+    subgraph KEY ["Key"]
+        direction LR
+        K1["Code, no model"] ~~~ K2["Model, reads text only"] ~~~ K3["Model, reads the code"]
+    end
+    PUB ~~~ KEY
 
     classDef code fill:#efeee9,stroke:#8a8a8a,color:#222
     classDef front fill:#eeeefc,stroke:#6b63d6,color:#2d2a7a
     classDef reading fill:#e6f3ee,stroke:#4f8a6e,color:#1d4b36
-    class P,PL,D,PUB code
-    class F,M front
-    class A1,L1,V1,B1,A2,L2,V2,B2,A3,L3,V3,B3 reading
+    class P,PL,D,PUB,K1 code
+    class F,M,K2 front
+    class A1,L1,V1,B1,A2,L2,V2,B2,A3,L3,V3,B3,K3 reading
     style FRONT fill:none,stroke:none
     style GROUPS fill:#ffffff,stroke:#c8c8c8,stroke-dasharray:5 5
     style G1 fill:none,stroke:none
     style G2 fill:none,stroke:none
     style G3 fill:none,stroke:none
+    style KEY fill:#ffffff,stroke:#c8c8c8
 ```
 
 Precompute reads the committed range and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
