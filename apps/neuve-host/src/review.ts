@@ -184,8 +184,8 @@ async function projectNameFor(project: string): Promise<string> {
 /**
  * Whether a review is of the chat's own work lane: one asked for as a lane review, or a branch
  * review asked for by a chat working in a lane that names no comparison base and has no other
- * branch to review. Preparing such a branch review keeps the lane only when it holds commits of
- * its own.
+ * branch to review. Preparing such a branch review keeps the lane only when it holds commits its
+ * base does not.
  */
 const ofLane = (target: ReviewTarget, lane: boolean, sourceBranch: string | undefined) =>
 	target.kind === "lane" || (target.kind === "project-branch" && lane && target.against === undefined && sourceBranch === undefined);
