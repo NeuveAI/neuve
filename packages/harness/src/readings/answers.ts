@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { ProofKind } from "@neuve/records-schema";
 import { MAX_ROWS, overlaps } from "../disposition.ts";
-import { metProblem, type RowBasis, type RowProof } from "../proof-state.ts";
+import {
+  metProblem,
+  rowProofState,
+  type RowBasis,
+  type RowProof,
+} from "../proof-state.ts";
 import type { CodeFactor, CodeFacts } from "./code-facts.ts";
 
 /**
@@ -500,6 +505,8 @@ export interface ReadingProof {
   readonly id: string;
   readonly kind: RowProof["kind"];
   readonly requirement: string;
+  /** The condition id its recorder named as what it serves, when it named one. */
+  readonly scopeItem?: string | null | undefined;
   readonly currency: Readonly<Record<string, string>>;
 }
 
@@ -1564,6 +1571,7 @@ const fileProofs = (index: ReadingIndex, path: string) =>
         id: proof.id,
         kind: proof.kind,
         requirement: proof.requirement,
+        scopeItem: proof.scopeItem,
         currency: proof.currency[path],
       },
     ]),
@@ -2196,6 +2204,18 @@ export interface LaneReviewJudgement {
    * under "for file N". Absent where the judgement was built without the reading's index.
    */
   readonly fileProofs?: number | undefined;
+  /**
+   * For each done-when row of this section's file that a listed proof record serves: the row's
+   * proof state by code's rule (`rowProofState`) and the records behind it. A row no record serves
+   * is absent. Absent where the judgement was built without the reading's index.
+   */
+  readonly rowProofs?:
+    | ReadonlyArray<{
+        readonly row: string;
+        readonly state: "out-of-date" | "thin" | "proven";
+        readonly proofIds: ReadonlyArray<string>;
+      }>
+    | undefined;
   /** Why the reading was unsure of this section, where it said. */
   readonly unsure: ReadonlyArray<string>;
   /**
@@ -2286,6 +2306,15 @@ export const laneReviewExpand = (
           fileProofs: index.proofs.filter(
             (proof) => proof.currency[path] !== undefined,
           ).length,
+          rowProofs: (files.get(section.file)?.rows ?? []).flatMap((row) => {
+            const { state, proofIds } = rowProofState(
+              row,
+              fileProofs(index, path),
+            );
+            return state === "missing"
+              ? []
+              : [{ row: row.row, state, proofIds }];
+          }),
           unsure: answer.unsure
             .filter((entry) => entry.s === s)
             .map((entry) => entry.t),

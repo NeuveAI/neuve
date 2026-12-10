@@ -2,7 +2,14 @@
 // Conflicting, Proven, Thin), and static automation rests on it: only a Proven requirement is solid
 // coverage, which is what lets a low, easy section close on its checks.
 import { expect, test } from "bun:test";
-import { coverageOf, type NamedProof } from "../src/proof-state.ts";
+import {
+  coverageOf,
+  metProblem,
+  rowProofState,
+  servesRow,
+  type NamedProof,
+  type RowProof,
+} from "../src/proof-state.ts";
 
 const records: ReadonlyMap<string, NamedProof> = new Map([
   ["run", { kind: "test-run", currency: "current" }],
@@ -89,4 +96,93 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
       ]),
     ).proofState,
   ).toBe("proven");
+});
+
+// Why: a row is met only on proof that serves it, and a proof record now names the condition it
+// serves by id. If the id were one signal among others, two records for another condition whose
+// wording happens to repeat would make a row met; if the row's shown state and the met rule were
+// computed apart, a row could read Thin and met at once.
+test("a record that names a condition serves that condition's row alone, and the row's state agrees with the met rule", () => {
+  const row = {
+    row: "D1",
+    text: "The greeting names the caller.",
+    conditionId: "c1",
+    requirements: [],
+  };
+  const proof = (
+    id: string,
+    kind: RowProof["kind"],
+    scopeItem: string | null,
+    currency = "current",
+    requirement = "anything",
+  ) => [id, { id, kind, requirement, scopeItem, currency }] as const;
+  expect(servesRow(proof("a", "test-run", "c1")[1], row)).toBe(true);
+  // The same words as the row, recorded for another condition: not this row's.
+  expect(
+    servesRow(proof("a", "test-run", "c2", "current", row.text)[1], row),
+  ).toBe(false);
+  // A record that names none is matched by its words, as before.
+  expect(
+    servesRow(proof("a", "test-run", null, "current", row.text)[1], row),
+  ).toBe(true);
+  // A row whose cycle recorded no condition matches by words whatever the record names.
+  expect(
+    servesRow(proof("a", "test-run", "c9", "current", row.text)[1], {
+      ...row,
+      conditionId: undefined,
+    }),
+  ).toBe(true);
+
+  const states = (proofs: ReadonlyArray<readonly [string, RowProof]>) => {
+    const held = new Map(proofs);
+    const { state, proofIds } = rowProofState(row, held);
+    const met = metProblem({ row: "D1", cites: proofIds }, row, held);
+    return [state, met === undefined] as const;
+  };
+  expect(states([])).toEqual(["missing", false]);
+  expect(states([proof("a", "test-run", "c1")])).toEqual(["thin", false]);
+  expect(
+    states([proof("a", "test-run", "c1"), proof("b", "test-run", "c1")]),
+  ).toEqual(["thin", false]);
+  expect(
+    states([proof("a", "test-run", "c1"), proof("b", "static-analysis", "c1")]),
+  ).toEqual(["proven", true]);
+  // One kind current and one gone stale: the current one is what stands, and it is one kind.
+  expect(
+    states([
+      proof("a", "test-run", "c1"),
+      proof("b", "static-analysis", "c1", "stale: its commit moved"),
+    ]),
+  ).toEqual(["thin", false]);
+  // Every serving record went stale when the file changed: Out of date.
+  expect(
+    states([
+      proof("a", "test-run", "c1", "stale: src/greet.ts changed after it"),
+      proof(
+        "b",
+        "static-analysis",
+        "c1",
+        "stale: src/greet.ts changed after it",
+      ),
+    ]),
+  ).toEqual(["out-of-date", false]);
+  // Proof recorded after the fix, naming the same condition, counts beside the stale proof from
+  // before it: the row is Proven and can read met.
+  expect(
+    states([
+      proof("a", "test-run", "c1", "stale: src/greet.ts changed after it"),
+      proof(
+        "b",
+        "static-analysis",
+        "c1",
+        "stale: src/greet.ts changed after it",
+      ),
+      proof("c", "test-run", "c1"),
+      proof("d", "static-analysis", "c1"),
+    ]),
+  ).toEqual(["proven", true]);
+  // Two kinds recorded for another condition leave this one with nothing.
+  expect(
+    states([proof("a", "test-run", "c2"), proof("b", "static-analysis", "c2")]),
+  ).toEqual(["missing", false]);
 });

@@ -229,18 +229,29 @@ export interface SettledGuidedRow {
   readonly required: true;
   readonly status: RowStatus;
   /**
-   * Code's sentence for the status, saying in words that it was judged for the whole file; on a row
-   * whose proof is missing, that none is recorded (`DOES.missing`).
+   * Code's sentence for the status, saying in words that it was judged for the whole file; on a
+   * no-evidence row with one kind recorded, that one kind is not enough (`DOES.thin`). It never
+   * says that proof is absent: a row no record serves reads as the Lane review found it.
    */
   readonly does: string;
   /** Hunk IDs a line cite falls in, and proof record IDs as cited; at most 8. */
   readonly evidence: ReadonlyArray<string>;
   /**
-   * Present on a no-evidence row, answered or not, whose file the Lane review was listed no proof
-   * record for (`LaneReviewJudgement.fileProofs` is 0): the row cannot be shown met, whatever the
-   * code reads as.
+   * What is recorded as proof for the row, never whether the change meets it. From the records
+   * that serve the row for this file (`rowProofState`), the current ones when any: Thin with one
+   * kind alone, Proven with two or more current kinds, Out of date when every one is stale; the
+   * weakest across the unit's sections.
+   * Absent when no record serves the row: a reader is shown a state only where a record stands
+   * behind it. `missing` is read from a stored decision that holds it and is never written.
    */
-  readonly proofState?: "missing";
+  readonly proofState?: "missing" | "out-of-date" | "thin" | "proven";
+  /**
+   * The row's condition in the list in force for its cycle, which a proof record names to serve
+   * it. Absent where no condition in force has the row's words.
+   */
+  readonly conditionId?: string;
+  /** The listed proof records that serve the row for this file, by ID; absent with none. */
+  readonly proofIds?: ReadonlyArray<string>;
   /**
    * What the Lane review read the changed code as doing about the row, never a status: every
    * section's reading, whatever its status, in section order and once each; plain, at most 300
@@ -425,7 +436,10 @@ const SettledGuidedRowSchema = z.strictObject({
   does: z.string(),
   evidence: z.array(z.string()).max(8),
   /** Absent on a decision stored before rows had a proof state. */
-  proofState: z.literal("missing").optional(),
+  proofState: z.enum(["missing", "out-of-date", "thin", "proven"]).optional(),
+  /** Absent on a decision stored before rows named their condition, and on a row with none. */
+  conditionId: z.string().optional(),
+  proofIds: z.array(z.string()).optional(),
   /** Absent on a decision stored before rows had a reading, and on a row with none. */
   reading: z
     .strictObject({
@@ -1385,6 +1399,20 @@ export interface FormedBatch {
     readonly suggestion: boolean;
     readonly notes: number;
   }>;
+  /**
+   * Each unit's Guided rows as judged, with the unit's key and file, in IDs and labels only, for
+   * the `conditions.judged` row.
+   */
+  readonly conditions: ReadonlyArray<
+    ReadonlyArray<{
+      readonly row: string;
+      readonly unitKey: string;
+      readonly path: string;
+      readonly status: RowStatus;
+      readonly proofState: NonNullable<SettledGuidedRow["proofState"]> | null;
+      readonly proofIds: ReadonlyArray<string>;
+    }>
+  >;
 }
 
 export interface SettledOutput {
@@ -1436,6 +1464,13 @@ export interface SettledInput {
   readonly base?: string | undefined;
   /** Each reading group's stored relation evidence: its confirmed caller rows link sections. */
   readonly evidence?: ReadonlyArray<GroupEvidence> | undefined;
+  /** Each Frame row's condition id in the cycle's recorded list (`conditionIdsOf`). */
+  readonly conditionIds?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The in-force conditions an earlier review attached on each file, by path (`attachedByPath`):
+   * every unit of the file shows their rows whatever its Map group links.
+   */
+  readonly attached?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 }
 
 /**
@@ -1558,6 +1593,9 @@ const LEVELS = ["done-when", "scope", "gathered"] as const;
 /** Worst first: a row is shown as the worst settled status across the unit's sections. */
 const WORST: ReadonlyArray<RowStatus> = ["not-met", "no-evidence", "met"];
 
+/** Weakest first: a row's proof state is the weakest across the unit's sections. */
+const PROOF_WEAKEST = ["out-of-date", "thin", "proven"] as const;
+
 /** At most this many evidence IDs on one row. */
 const ROW_EVIDENCE = 8;
 
@@ -1571,14 +1609,12 @@ const DOES = {
   refused:
     "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
-  missing:
-    "No test run or other proof is recorded for this condition, so it can't be shown met.",
-  unansweredMissing:
-    "No reading of this file established this condition's outcome, and no test run or other proof is recorded for it.",
+  thin: "One kind of proof is recorded for this condition; it is shown met only on two or more kinds that agree.",
 } as const;
 
 /**
- * The done-when rows a unit may show: only those its own Map group (its batch) links, in the
+ * The done-when rows a unit may show: those its own Map group (its batch) links, and those of the
+ * in-force conditions an earlier review attached on its file (`kept`, by condition id), in the
  * Frame's order. A file whose hunks fall in two groups was given both groups' rows to judge
  * (`rowsOf` in `pi/stages/reading-task.ts`), but each unit shows its own group's alone:
  * the other group's rows are about other hunks.
@@ -1586,8 +1622,18 @@ const DOES = {
 const groupRows = (
   group: Pick<MapGroup, "doneWhen">,
   frame: GuidedFrame,
+  kept?: {
+    readonly conditions: ReadonlySet<string> | undefined;
+    readonly ids: ReadonlyMap<string, string> | undefined;
+  },
 ): ReadonlyArray<GuidedFrame["doneWhen"][number]> =>
-  frame.doneWhen.filter((row) => group.doneWhen.includes(row.id));
+  frame.doneWhen.filter((row) => {
+    const conditionId = kept?.ids?.get(row.id);
+    return (
+      group.doneWhen.includes(row.id) ||
+      (conditionId !== undefined && kept?.conditions?.has(conditionId) === true)
+    );
+  });
 
 const LINES_STABLE = /^(.+):(old|new):(\d+)-(\d+)$/;
 
@@ -1894,6 +1940,20 @@ const guidedOf = (input: {
   readonly citedComment: boolean;
   /** The unit's sections that are submodule pointers, whose note says no caller is read for one. */
   readonly pointers?: ReadonlySet<string> | undefined;
+  readonly conditionIds?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The conditions an earlier review attached on the unit's file, and those it attached on any file.
+   * A condition's row on a file it is not attached to, while it is attached elsewhere, and that this
+   * review does not find met or not met there, shows no proof state: proof is judged where the
+   * condition is attached. A condition attached nowhere yet is judged on the file showing its row.
+   */
+  readonly attachedHere?: ReadonlySet<string> | undefined;
+  readonly attachedAnywhere?: ReadonlySet<string> | undefined;
+  /**
+   * Receives each row that reads no evidence and that no proof record serves, for the run log.
+   * The row itself says nothing of it.
+   */
+  readonly unserved?: Set<string> | undefined;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
@@ -1943,13 +2003,44 @@ const guidedOf = (input: {
         unit.sectionKeys,
       );
       const downgraded = downgradedRows.has(row.id);
-      // Missing: a no-evidence row, answered or not, whose file the Lane review was listed no proof
-      // record for, unless it reads no evidence because its not-met finding was refused.
+      // What serves the row, across the unit's sections: the weakest state and every record.
+      const serving = reviews.flatMap(
+        (review) => review?.rowProofs?.filter((p) => p.row === row.id) ?? [],
+      );
+      const conditionId = input.conditionIds?.get(row.id);
+      // No record serves the row, whatever its status, a refused finding's included: its file the
+      // Lane review was listed no proof record for, or its recorded condition none of the listed
+      // records serves. Noted for the run log only: the row shows no state and no sentence for what
+      // is not recorded.
       const missing =
+        serving.length === 0 &&
+        (reviews.some((review) => review?.fileProofs === 0) ||
+          (conditionId !== undefined &&
+            reviews.some((review) => review?.rowProofs !== undefined)));
+      // A met row passed the met rule on the records it cites, so it is Proven whatever else
+      // names its condition; otherwise the weakest state among what serves it.
+      if (missing) input.unserved?.add(row.id);
+      const unattached =
+        conditionId !== undefined &&
         status === "no-evidence" &&
-        !downgraded &&
-        reviews.some((review) => review?.fileProofs === 0);
+        input.attachedHere?.has(conditionId) !== true &&
+        input.attachedAnywhere?.has(conditionId) === true;
+      const proofState =
+        missing || unattached
+          ? undefined
+          : status === "met" && serving.length > 0
+            ? ("proven" as const)
+            : PROOF_WEAKEST.find((state) =>
+                serving.some((proof) => proof.state === state),
+              );
+      const proofIds = unattached
+        ? []
+        : [...new Set(serving.flatMap((proof) => proof.proofIds))].sort();
       const unanswered = status === "no-evidence" && given.length === 0;
+      // Answered no-evidence with one kind recorded: the sentence says what is short, not that
+      // nothing was found.
+      const thin =
+        status === "no-evidence" && !downgraded && proofState === "thin";
       const refused =
         status === "no-evidence" &&
         (downgraded ||
@@ -1981,16 +2072,15 @@ const guidedOf = (input: {
         scope: "this file",
         required: true,
         status,
-        does:
-          missing && unanswered
-            ? DOES.unansweredMissing
-            : missing
-              ? DOES.missing
-              : unanswered
-                ? DOES.unanswered
-                : withoutCodes(DOES[refused ? "refused" : status]),
+        does: unanswered
+          ? DOES.unanswered
+          : thin
+            ? DOES.thin
+            : withoutCodes(DOES[refused ? "refused" : status]),
         evidence,
-        ...(missing ? { proofState: "missing" as const } : {}),
+        ...(proofState === undefined ? {} : { proofState }),
+        ...(conditionId === undefined ? {} : { conditionId }),
+        ...(proofIds.length === 0 ? {} : { proofIds }),
         ...(text.length === 0
           ? {}
           : { reading: { text: withoutCodes(text), cites: readingCites } }),
@@ -2560,6 +2650,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     > = [];
     const unitsOut: Array<SettledUnit> = [];
     const guidedCounts: Array<FormedBatch["guided"][number]> = [];
+    const guidedConditions: Array<FormedBatch["conditions"][number]> = [];
     for (const [at, unit] of units.entries()) {
       const unitRanges = unit.sectionKeys.flatMap(
         (key) => rangesOf.get(key) ?? [],
@@ -2823,10 +2914,17 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       }
       withheld.push(...held);
       const restsOnNote = `This request for changes rests on ${plural(rests.length, "confirmed defect")}.`;
+      const unserved = new Set<string>();
+      const attachedAnywhere = new Set(
+        [...(input.attached?.values() ?? [])].flatMap((ids) => [...ids]),
+      );
       const guided = guidedOf({
         unit,
         generated: group.id === GENERATED_GROUP.id,
-        rows: groupRows(group, input.frame),
+        rows: groupRows(group, input.frame, {
+          conditions: input.attached?.get(unit.path),
+          ids: input.conditionIds,
+        }),
         stratum: input.frame.stratum,
         entries: unit.sectionKeys.flatMap((key) => {
           const decision = byKey.get(key)?.decision;
@@ -2857,7 +2955,24 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
             ),
           ),
         ),
+        conditionIds: input.conditionIds,
+        attachedHere: input.attached?.get(unit.path),
+        attachedAnywhere,
+        unserved,
       });
+      const unitKey = unitKeyOf({ sectionKeys: [...unit.sectionKeys] });
+      guidedConditions.push(
+        guided.rows.map((row) => ({
+          row: row.row,
+          unitKey,
+          path: unit.path,
+          status: row.status,
+          proofState: unserved.has(row.row)
+            ? ("missing" as const)
+            : (row.proofState ?? null),
+          proofIds: row.proofIds ?? [],
+        })),
+      );
       guidedCounts.push({
         basis: guided.basis,
         rows: {
@@ -3052,6 +3167,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       units,
       comments: ranked,
       guided: guidedCounts,
+      conditions: guidedConditions,
     });
     if (!ready) continue;
     batches.push({

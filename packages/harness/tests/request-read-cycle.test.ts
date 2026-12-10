@@ -427,6 +427,7 @@ test("opens and reuses a range cycle without recording an unknown branch", async
   expect(first.openedCycle).toBe(true);
   expect(openings.map(({ event }) => event.kind)).toEqual([
     "cycle.opened@1",
+    "cycle.conditions-recorded@1",
     "review.requested@1",
     "review.requested@1",
   ]);
@@ -457,6 +458,7 @@ test("a review-opened branch cycle queues one range scope fetch and the next rea
   expect(events.map(({ event }) => event.kind)).toEqual([
     "cycle.opened@1",
     "cycle.opened@2",
+    "cycle.conditions-recorded@1",
     "review.requested@1",
   ]);
   expect(events[1]?.event).toMatchObject({

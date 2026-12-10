@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import {
   Blobs,
   Computations,
+  Conditions,
   Dispositions,
   Lineage,
   Log,
@@ -2372,7 +2373,63 @@ const callSignature = (input: SettledInput) =>
  * (`SettledInputRefused`) and writes nothing.
  */
 export const publishSettled = (ctx: PublishContext, input: SettledInput) =>
-  publishCall(ctx, input, undefined);
+  Effect.tap(publishCall(ctx, input, undefined), (summary) =>
+    attachConditions(ctx, input, summary),
+  );
+
+/**
+ * Attaches to each unit of the batches this call published the done-when conditions its review
+ * cited evidence about (`unit.conditions-attached@1`): a Guided row that reads met or not met. A
+ * row that reads no evidence attaches nothing, so a unit the condition was shown on but not found
+ * on holds nothing of it. A unit of a refused batch attaches nothing, since no reader was given
+ * it. What a unit already holds is not written again (`Conditions.attach`), so a replay or a later
+ * call of the run adds nothing.
+ */
+const attachConditions = (
+  ctx: PublishContext,
+  input: SettledInput,
+  summary: Pick<SectionsPublishSummary, "refused">,
+) =>
+  Effect.gen(function* () {
+    const refused = new Set(summary.refused.map((entry) => entry.batch));
+    const units = input.batches
+      .filter((batch) => {
+        const key = batchKeyOf(batch.paths);
+        return !refused.has(key) && !refused.has(batchHandle(key));
+      })
+      .flatMap((batch) =>
+        batch.units.flatMap((unit) => {
+          const rows = (unit.guided as { rows?: unknown } | undefined)?.rows;
+          const conditions = (Array.isArray(rows) ? rows : []).flatMap(
+            (row: unknown) => {
+              const { conditionId, status } =
+                (row as { conditionId?: unknown; status?: unknown } | null) ??
+                {};
+              return typeof conditionId === "string" &&
+                (status === "met" || status === "not-met")
+                ? [conditionId]
+                : [];
+            },
+          );
+          return conditions.length === 0
+            ? []
+            : [{ unitKey: unitKeyOf(unit), path: unit.path, conditions }];
+        }),
+      );
+    if (units.length === 0) return;
+    const written = yield* Conditions.attach({
+      cycleId: ctx.cycleId,
+      actor: harnessActor(`review:${ctx.cycleId}:${ctx.runKey}`, "publish"),
+      range: ctx.range,
+      units,
+    });
+    ctx.log.write({
+      type: "conditions.attached",
+      cycleId: ctx.cycleId,
+      units: units.length,
+      events: written,
+    });
+  });
 
 /**
  * `publishSettled` stopped at one point inside a publication, as a crash there would leave it: for

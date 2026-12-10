@@ -363,7 +363,7 @@ test("a requirement nothing proves is not hidden by a sibling section's proof", 
   });
   expect(proofs[0]).toEqual({
     proof: ["p1"],
-    text: 'Proof: "Parsing an empty list returns no rows.": proof is not recorded. "Parsing an empty list returns no rows." rests on 1 proof record(s) (shallow).',
+    text: 'Proof: Requirement "Parsing an empty list returns no rows.". "Parsing an empty list returns no rows." rests on 1 proof record(s) (shallow).',
   });
   expect(proofs[1]).toEqual(proofs[0]);
 });

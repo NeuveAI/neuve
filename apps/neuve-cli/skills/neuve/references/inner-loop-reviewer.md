@@ -39,7 +39,7 @@ Short and plain:
 2. **Scope basis**: which scope you judged against, and any gap.
 3. **Rows**: each scope item met, not met, no evidence or outside, with its evidence ([review-against-scope.md](review-against-scope.md#criteria-rows)).
 4. **Findings**: defects first, each cited and verified, with why it is a defect; then risks, questions and pattern notes.
-5. **Proof**: what agrees, what is missing, whether the proof present was enough to go on, and plainly whether proof is recorded.
+5. **Proof**: what agrees, what is missing, and why what is there was enough to go on. Name what is missing by requirement: an approval cites the records each requirement rests on, and a requirement with none is named without a sentence about proof.
 6. **What you inspected or ran yourself**, including any problem you planted and what it showed.
 
 A request for changes names the defects it rests on. An approval with no findings is a valid report. Give one sentence on why the change is fine, with its citations.

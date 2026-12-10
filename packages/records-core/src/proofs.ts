@@ -9,6 +9,7 @@ import {
   ProofPayload,
   mediaTypeFits,
   type BlobRetention,
+  type CycleCondition,
   type ProofInput,
   type ProofKind,
   type ProofWorktree,
@@ -18,6 +19,7 @@ import { BlobStore, type PromoteResult } from "./blobs.ts";
 import { resolveCaller, type CallerResolution } from "./caller.ts";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
 import { decodeEnvelope } from "./codec.ts";
+import * as Conditions from "./conditions.ts";
 import { CorruptRecord } from "./errors.ts";
 import {
   ACE_CHANNEL_HARNESS,
@@ -803,6 +805,92 @@ const storeProof = (
     } satisfies RecordResult;
   });
 
+const describeConditions = (conditions: ReadonlyArray<CycleCondition>) =>
+  conditions
+    .map(
+      (condition) =>
+        `${condition.conditionId}  ${condition.text.replace(/\s+/g, " ").slice(0, 160)}`,
+    )
+    .join("\n");
+
+/**
+ * The branch whose conditions a proof for `range` may name: the local branch the range's head
+ * names (`main..feature`), else the checked-out branch when the range's head is in its history.
+ * Fails with the reason when neither holds, as on a detached HEAD with a head that names no branch.
+ */
+const branchOfRange = (
+  repository: string,
+  rangeText: string,
+  headOid: string,
+) =>
+  Effect.gen(function* () {
+    const head = rangeText.slice(rangeText.indexOf("..") + 2);
+    if (head !== "HEAD") {
+      // The exact ref, so a head such as `feature~1` names a commit, not a branch of that name.
+      const named = yield* git(repository, [
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/${head}`,
+      ]);
+      if (named.exitCode === 0) return head;
+    }
+    const checkedOut = yield* git(repository, [
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "HEAD",
+    ]);
+    if (checkedOut.exitCode !== 0)
+      return yield* new ProofRefused({
+        message: `HEAD is detached and the range's head names no local branch, and done-when conditions are recorded for a branch. Name the branch as the range's head (<base>..<branch>), check out the branch the work is on, or record the proof without --scope-item.`,
+      });
+    const branch = checkedOut.stdout.trim();
+    const onBranch = yield* git(repository, [
+      "merge-base",
+      "--is-ancestor",
+      headOid,
+      "HEAD",
+    ]);
+    if (onBranch.exitCode !== 0)
+      return yield* new ProofRefused({
+        message: `The range's head is not on the checked-out branch ${branch}, so its done-when conditions can't be read for this proof. Name the branch as the range's head (<base>..<branch>), or record the proof without --scope-item.`,
+      });
+    return branch;
+  });
+
+/**
+ * Refuses a scope item that names no done-when condition in force on the proof's branch, listing
+ * the ones it may name. In force are the conditions of the latest list the branch's cycles
+ * recorded (`Conditions.inForceOnBranch`): a plan's lines while the plan keeps their words, or, on
+ * a branch no plan has stated any for, what the latest review inferred. The proof's branch is read
+ * from its range (`branchOfRange`). A scope item is a condition's id and never the caller's own
+ * label: where no branch can be found, and on a branch with none in force, any scope item is
+ * refused, each with its own reason.
+ */
+const assertNamedCondition = (
+  repository: string,
+  scopeItem: string | undefined,
+  range: {
+    readonly text: string;
+    readonly headOid: string;
+  },
+) =>
+  Effect.gen(function* () {
+    if (scopeItem === undefined) return;
+    const branch = yield* branchOfRange(repository, range.text, range.headOid);
+    const conditions =
+      (yield* Conditions.inForceOnBranch(branch))?.conditions ?? [];
+    if (conditions.length === 0)
+      return yield* new ProofRefused({
+        message: `Scope item ${scopeItem} names no done-when condition: none is in force for branch ${branch}. Conditions are recorded when a read names a plan, ticket or request digest that states them, or at a review where none has, and a plan's stay in force while the plan keeps their words. Record the proof without --scope-item, or read scope first.`,
+      });
+    if (conditions.some((entry) => entry.conditionId === scopeItem)) return;
+    return yield* new ProofRefused({
+      message: `Scope item ${scopeItem} names no done-when condition in force for branch ${branch}: a line the plan has since reworded, or an id the branch never recorded. The conditions in force are:\n${describeConditions(conditions)}`,
+    });
+  });
+
 /**
  * What `neuve proof record` and the MCP `record_proof` tool do: tie the call to its agent session
  * (as vents do), then record. With no session, or more than one, nothing is recorded.
@@ -851,6 +939,10 @@ export const recordAsCaller = (
       } satisfies CallerRecordResult;
     }
     const ready = yield* Effect.fromResult(prepared);
+    yield* assertNamedCondition(options.repository, options.input.scopeItem, {
+      text: options.input.range,
+      headOid: ready.range.headOid,
+    });
     const open =
       caller.subagentId === undefined
         ? yield* readSession(location, caller.harness, caller.sessionId)

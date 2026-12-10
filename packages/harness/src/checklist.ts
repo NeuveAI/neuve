@@ -1,0 +1,100 @@
+/**
+ * The checklist lines a plan or ticket states under its "Done when" and out-of-scope headings, read
+ * from its text alone. A cycle's opening records them word for word, and a review's Frame is given
+ * the same lines as candidates.
+ */
+
+const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
+/** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
+const DONE_WHEN = /\bdone when\b|\bacceptance\b|\bdefinition of done\b/i;
+const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
+
+/** A request digest's title: the implementer's short written account of what the person asked for. */
+const DIGEST_TITLE = /^request digest$/i;
+
+/**
+ * Whether a document is a request digest: its first heading is "Request digest". A digest stands
+ * in for a plan where the work has none, and its lines are recorded as the digest's, not a plan's.
+ */
+export const isRequestDigest = (text: string) => {
+  for (const line of text.split(/\r?\n/)) {
+    const heading = HEADING.exec(line);
+    if (heading !== null) return DIGEST_TITLE.test(heading[2]!.trim());
+  }
+  return false;
+};
+
+/** What a plan or ticket says is left out. */
+const OUT_OF_SCOPE = /\bout of scope\b|\bnot in scope\b|\bnon-goals?\b/i;
+
+/** A checklist line as its document wrote it: the text after the list marker, its 1-based line and its heading. */
+export interface ChecklistItem {
+  readonly text: string;
+  readonly line: number;
+  readonly heading: string;
+}
+
+/** A fenced code block's opening or closing line. */
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+/** A line's indent, a tab counted as four spaces. */
+const indentOf = (line: string) =>
+  (/^[ \t]*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+
+/**
+ * The list items under the headings `wanted` matches, to the next heading of the same or a higher
+ * level. Only the section's outermost items are items: one indented deeper than the section's first
+ * item is a detail of the item above it, never one of its own. A deeper heading that `unwanted`
+ * matches takes its own section out, so a list of what is left out, written under "Done when", is
+ * no part of it. Lines inside a fenced code block are text, never items. Either line ending is read.
+ */
+const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
+  const out: Array<ChecklistItem> = [];
+  let open: { level: number; heading: string; indent?: number } | undefined;
+  let excluded: number | undefined;
+  let fence: string | undefined;
+  text.split(/\r?\n/).forEach((line, index) => {
+    const mark = FENCE.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (
+        mark !== undefined &&
+        mark[0] === fence[0] &&
+        mark.length >= fence.length
+      )
+        fence = undefined;
+      return;
+    }
+    if (mark !== undefined) {
+      fence = mark;
+      return;
+    }
+    const heading = HEADING.exec(line);
+    if (heading !== null) {
+      const depth = heading[1]!.length;
+      if (excluded !== undefined && depth <= excluded) excluded = undefined;
+      if (open !== undefined && depth <= open.level) open = undefined;
+      if (open !== undefined && unwanted?.test(heading[2]!) === true)
+        excluded = Math.min(excluded ?? depth, depth);
+      else if (excluded === undefined && wanted.test(heading[2]!))
+        open = { level: depth, heading: heading[2]! };
+      return;
+    }
+    if (open === undefined || excluded !== undefined) return;
+    const item = ITEM.exec(line);
+    if (item === null) return;
+    const indent = indentOf(line);
+    open.indent ??= indent;
+    if (indent > open.indent) return;
+    const words = item[1]!.trim();
+    if (words !== "")
+      out.push({ text: words, line: index + 1, heading: open.heading });
+  });
+  return out;
+};
+
+/** The checklist items under a document's "Done when" or acceptance headings, word for word. */
+export const doneWhenItems = (text: string) =>
+  itemsUnder(text, DONE_WHEN, OUT_OF_SCOPE);
+
+/** The checklist items under a document's out-of-scope headings, word for word. */
+export const outOfScopeItems = (text: string) => itemsUnder(text, OUT_OF_SCOPE);

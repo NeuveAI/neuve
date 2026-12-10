@@ -2,14 +2,18 @@ import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
+  DONE_WHEN_LIMIT,
   FRAME_PROMPT_VERSION,
   Frame,
+  FrameGoal,
   FrameSubmission,
   composeFrame,
   fallbackFrame,
+  frameGoalSystem,
   frameProblems,
   frameSystem,
   frameTask,
+  recordedRows,
   repairFrame,
   topAreas,
 } from "../../frame.ts";
@@ -38,50 +42,90 @@ import {
   type RunContext,
 } from "../../pipeline.ts";
 import type { RangeManifest } from "../../manifest.ts";
-import type { AgentStep } from "./agent.ts";
+import { erased, type AgentResult, type AgentStep } from "./agent.ts";
+import {
+  inferredEarlier,
+  inferredHere,
+  type ReviewConditions,
+} from "../../conditions.ts";
 
 const sha256 = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+/**
+ * The Frame step. Stated conditions in force (recorded at this cycle's opening or a later read of
+ * it, or by an earlier cycle of the branch) are given to Frame as its rows, word for word, and the
+ * model states only the goal. A cycle whose own first review recorded them keeps the same task, so
+ * an unchanged Frame is reused, and its rows are the recorded ones whatever a new answer says. A
+ * list an earlier cycle's review inferred is provisional: Frame states its rows again, offered those
+ * lines to keep in the same words where they still hold, and `settleConditions` records its answer.
+ * A cycle with none infers them, and `settleConditions` records the result.
+ */
 export const frameStep = (
   ctx: RunContext["Service"],
   precompute: string,
   view: RangeView,
   candidates: ChangeMap["candidates"],
+  recorded?: ReviewConditions | undefined,
 ) =>
   Effect.gen(function* () {
     const lookups = lookupContext(ctx, view);
-    const task = yield* frameTask({ ctx: lookups, candidates });
+    const provisional =
+      recorded !== undefined && inferredEarlier(ctx.cycleId, recorded);
+    const earlier = recorded?.offered ?? [];
+    const held = (provisional ? [] : (recorded?.conditions ?? [])).map(
+      (condition) => ({
+        text: condition.text,
+        sectionId: condition.sourceRef?.sectionId ?? null,
+        stated:
+          condition.source === "checklist" ||
+          condition.source === "request-digest",
+      }),
+    );
+    // Given to Frame in its task: every list in force but the one this cycle's own first review
+    // inferred, so that review's Frame is reused.
+    const atOpening =
+      held.length > 0 &&
+      (recorded === undefined || !inferredHere(ctx.cycleId, recorded));
+    const task = yield* frameTask({
+      ctx: lookups,
+      candidates,
+      conditions: atOpening
+        ? held.slice(0, DONE_WHEN_LIMIT).map((row) => row.text)
+        : undefined,
+      earlier,
+    });
     const checks = {
       candidates,
       snapshot: view.snapshot,
       sections: new Set(task.sectionIds),
     };
+    const rows = held.length === 0 ? undefined : recordedRows(held, checks);
+    /** The recorded rows in place of a Frame's own, each stated line on the done-when basis. */
+    const withRecorded = (frame: Frame): Frame =>
+      rows === undefined
+        ? frame
+        : {
+            ...frame,
+            doneWhen: composeFrame(
+              { ...frame, doneWhen: rows },
+              frame.inputs,
+            ).doneWhen.map((row, index) =>
+              held[index]?.stated === true
+                ? { ...row, basis: "done-when" as const }
+                : row,
+            ),
+          };
     const fallback = () =>
-      fallbackFrame(
-        checks,
-        topAreas(lookups),
-        view.commits.length,
-        task.figures,
+      withRecorded(
+        fallbackFrame(
+          checks,
+          topAreas(lookups),
+          view.commits.length,
+          task.figures,
+        ),
       );
     ctx.log.write({ type: "frame.inputs", ...task.figures });
-    const step: AgentStep<FrameSubmission, Frame> = {
-      spec: {
-        stage: "frame",
-        agent: "frame",
-        turnLimit: turnLimitFor(ctx.config, "frame"),
-        retries: 1,
-        system: frameSystem,
-        task: task.text,
-        tools: [],
-        submit: {
-          schema: FrameSubmission,
-          description:
-            "Submit the goal and done-when conditions. sourceIds takes source ids such as S1, not section ids. Each doneWhen item takes a sectionId such as S1.1 and, when quoting a candidate, its candidateId such as O1. Use null for uncited condition fields.",
-        },
-        check: (o) => frameProblems(o, checks),
-        repair: (o) => repairFrame(o, checks),
-        backstop: () => fallback(),
-      },
+    const shared = {
       op: "harness.frame",
       opVersion: FRAME_PROMPT_VERSION,
       inputs: {
@@ -93,30 +137,93 @@ export const frameStep = (
           : { scope: `computation:${view.scopeRefresh}` }),
       },
       schema: Frame,
-      compose: (result) => {
-        const frame =
-          result.output === undefined || result.status === "backstop"
-            ? fallback()
-            : composeFrame(
-                result.output,
+      partial: () => fallback(),
+    };
+    const composed = (
+      output: FrameSubmission | undefined,
+      result: Pick<AgentResult<unknown>, "status" | "repairedFrom">,
+    ) => {
+      const frame =
+        output === undefined || result.status === "backstop"
+          ? fallback()
+          : withRecorded(
+              composeFrame(
+                output,
                 task.figures,
                 result.repairedFrom === undefined ? "agent" : "repaired",
                 result.repairedFrom === undefined
                   ? []
                   : ["Frame citations were repaired by code."],
-              );
-        ctx.log.write({
-          type: "frame.result",
-          conditions: frame.doneWhen.length,
-          doneWhen: frame.doneWhen.map((row) => row.text),
-          gaps: frame.gaps.length,
-          source: frame.source,
-        });
-        return frame;
-      },
-      partial: () => fallback(),
+              ),
+            );
+      ctx.log.write({
+        type: "frame.result",
+        conditions: frame.doneWhen.length,
+        doneWhen: frame.doneWhen.map((row) => row.text),
+        gaps: frame.gaps.length,
+        source: frame.source,
+        ...(rows === undefined ? {} : { recorded: recorded?.writtenAt }),
+      });
+      return frame;
     };
-    return step;
+    const spec = {
+      stage: "frame" as const,
+      agent: "frame",
+      turnLimit: turnLimitFor(ctx.config, "frame"),
+      retries: 1,
+      task: task.text,
+      tools: [],
+    };
+    if (atOpening && rows !== undefined) {
+      const whole = (goal: FrameGoal): FrameSubmission => ({
+        ...goal,
+        doneWhen: rows,
+      });
+      const step: AgentStep<FrameGoal, Frame> = {
+        ...shared,
+        spec: {
+          ...spec,
+          system: frameGoalSystem,
+          submit: {
+            schema: FrameGoal,
+            description:
+              "Submit the goal. sourceIds takes source ids such as S1, not section ids.",
+          },
+          check: (o) => frameProblems(whole(o), checks),
+          repair: (o) => {
+            const { doneWhen: _rows, ...goal } = repairFrame(whole(o), checks);
+            return goal;
+          },
+          backstop: () => {
+            const { goal, stratum, sourceIds } = fallback();
+            return { goal, stratum, sourceIds };
+          },
+        },
+        compose: (result) =>
+          composed(
+            result.output === undefined ? undefined : whole(result.output),
+            result,
+          ),
+      };
+      return erased(step);
+    }
+    const step: AgentStep<FrameSubmission, Frame> = {
+      ...shared,
+      spec: {
+        ...spec,
+        system: frameSystem,
+        submit: {
+          schema: FrameSubmission,
+          description:
+            "Submit the goal and done-when conditions. sourceIds takes source ids such as S1, not section ids. Each doneWhen item takes a sectionId such as S1.1 and, when quoting a candidate, its candidateId such as O1. Use null for uncited condition fields.",
+        },
+        check: (o) => frameProblems(o, checks),
+        repair: (o) => repairFrame(o, checks),
+        backstop: () => fallback(),
+      },
+      compose: (result) => composed(result.output, result),
+    };
+    return erased(step);
   });
 export const mapManifestStage = (
   ctx: RunContext["Service"],

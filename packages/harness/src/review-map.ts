@@ -3,7 +3,7 @@ import { z } from "zod";
 import { estimateTokens } from "./budget.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
 import { proximityUnits } from "./units.ts";
-import { DoneWhenId, type Frame } from "./frame.ts";
+import { DONE_WHEN_LIMIT, DoneWhenId, type Frame } from "./frame.ts";
 
 export const HunkRole = z.enum([
   "core",
@@ -155,7 +155,7 @@ export const MapSubmission = z.strictObject({
         label: z.string().min(1).max(40),
         why: z.string().min(1).max(400),
         tier: Tier,
-        doneWhen: z.array(DoneWhenId).max(5),
+        doneWhen: z.array(DoneWhenId).max(DONE_WHEN_LIMIT),
         entries: z.array(z.string().max(8)).min(1).max(1_000),
       }),
     )

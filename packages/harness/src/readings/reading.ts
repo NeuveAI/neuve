@@ -140,6 +140,7 @@ export type ReadingKind = "assess" | "lane-review";
 const RowBasisSchema = z.strictObject({
   row: z.string().min(1),
   text: z.string(),
+  conditionId: z.string().optional(),
   requirements: z.array(
     z.strictObject({
       requirement: z.string(),
@@ -160,6 +161,7 @@ export const ReadingListed = z.strictObject({
       id: z.string().min(1),
       kind: ProofKind,
       requirement: z.string(),
+      scopeItem: z.string().nullable().optional(),
       currency: z.record(z.string(), z.string()),
     }),
   ),
@@ -904,8 +906,22 @@ export function renderReading(
     );
   }
   if (proofs.length > 0) {
+    // The rows a record's recorder named it for, by their handles in this reading.
+    const named = (proof: ReadingProof) => [
+      ...new Set(
+        files.flatMap((file) =>
+          rowsOf(file.path)
+            .filter(
+              (row) =>
+                row.conditionId !== undefined &&
+                row.conditionId === proof.scopeItem,
+            )
+            .map((row) => row.row),
+        ),
+      ),
+    ];
     const lines = proofs.flatMap((proof) => [
-      `${oneLine(proof.id)} ${oneLine(proof.kind)}: ${oneLine(proof.requirement)}`,
+      `${oneLine(proof.id)} ${oneLine(proof.kind)}: ${oneLine(proof.requirement)}${named(proof).length === 0 ? "" : ` (recorded for row ${named(proof).map(oneLine).join(", ")})`}`,
       ...files.flatMap((file) => {
         const currency = proof.currency[file.path];
         return currency === undefined
@@ -925,6 +941,9 @@ export function renderReading(
       id: proof.id,
       kind: proof.kind as ReadingListed["proofs"][number]["kind"],
       requirement: proof.requirement,
+      ...(proof.scopeItem === undefined || proof.scopeItem === null
+        ? {}
+        : { scopeItem: proof.scopeItem }),
       currency: { ...proof.currency },
     })),
     rows: files.flatMap((file) => {
@@ -937,6 +956,9 @@ export function renderReading(
               rows: rows.map((row) => ({
                 row: row.row,
                 text: row.text,
+                ...(row.conditionId === undefined
+                  ? {}
+                  : { conditionId: row.conditionId }),
                 requirements: row.requirements.map((r) => ({
                   requirement: r.requirement,
                   kinds: [...r.kinds],

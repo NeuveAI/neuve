@@ -1,0 +1,326 @@
+import { Effect } from "effect";
+import { Conditions } from "@neuve/records-core";
+import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
+import type { RunLogRecord } from "./run-log.ts";
+import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
+import type { ScopeSnapshot } from "./scope.ts";
+
+/**
+ * A review's side of the done-when conditions in force for its cycle (`Conditions` in
+ * records-core): reading the list before Frame, recording what the first review inferred, naming
+ * each Frame row's condition, and saying which conditions an earlier review attached on a file.
+ * `D1` to `D5` are handles inside one review; the condition id is what a proof record names and
+ * what a review publishes and logs.
+ */
+
+/** The conditions in force for a review, and the attachments its files' units are shown. */
+export interface ReviewConditions extends Conditions.InForce {
+  /**
+   * What the branch's earlier cycles attached to units, for conditions in force: a unit of the
+   * same file is shown the condition's row to judge, whatever this review's Map links and whether
+   * or not the file changed since. A retired condition is never among them.
+   */
+  readonly attached: ReadonlyArray<Conditions.Attachment>;
+  /**
+   * The lines an earlier cycle's review inferred, when they were in force as this cycle opened:
+   * offered to this cycle's Frame, which states its rows again. Empty where a stated list was in
+   * force, or none.
+   */
+  readonly offered: ReadonlyArray<string>;
+}
+
+/**
+ * The conditions in force for this review: those its cycle records, or else the latest list an
+ * earlier cycle of its branch recorded (`Conditions.inForce`), with what those cycles attached for
+ * them. The same for every step of the review
+ * once its first review has settled the list, since only earlier cycles' attachments count.
+ */
+export const cycleConditions = (ctx: RunContext["Service"]) =>
+  withRecords(
+    ctx,
+    Effect.gen(function* () {
+      const held = yield* Conditions.inForce(ctx.cycleId);
+      const ids = new Set(held.conditions.map((entry) => entry.conditionId));
+      const attached = (yield* Conditions.attachedFor(ctx.cycleId)).filter(
+        (entry) => entry.cycleId < ctx.cycleId && ids.has(entry.conditionId),
+      );
+      // What was in force as the cycle opened, read again once this cycle's review has inferred its
+      // own, so every Frame task of the cycle is offered the same lines.
+      const opened = inferredHere(ctx.cycleId, held)
+        ? yield* Conditions.inForce(ctx.cycleId, true)
+        : held;
+      const offered = inferredEarlier(ctx.cycleId, opened)
+        ? opened.conditions.map((entry) => entry.text)
+        : [];
+      return { ...held, attached, offered } satisfies ReviewConditions;
+    }),
+  );
+
+/**
+ * The in-force conditions an earlier review attached on each file, by path: a reading of that
+ * file is given their rows, and its units show them, whatever this review's Map links.
+ */
+export const attachedByPath = (
+  conditions: Pick<ReviewConditions, "attached">,
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  const held = new Map<string, Set<string>>();
+  for (const attachment of conditions.attached)
+    held.set(
+      attachment.path,
+      (held.get(attachment.path) ?? new Set()).add(attachment.conditionId),
+    );
+  return held;
+};
+
+/** Whether this cycle's own first review wrote the list in force: then it is Frame's own answer. */
+export const inferredHere = (
+  cycleId: string,
+  conditions: Pick<Conditions.InForce, "statedIn" | "writtenAt">,
+) => conditions.statedIn === cycleId && conditions.writtenAt === "first-review";
+
+/**
+ * Whether the list in force was inferred by an earlier cycle's review: it is provisional, so this
+ * review's Frame is asked for rows again, offered those lines, and its answer replaces them.
+ */
+export const inferredEarlier = (
+  cycleId: string,
+  conditions: Pick<Conditions.InForce, "statedIn" | "writtenAt">,
+) =>
+  conditions.statedIn !== null &&
+  conditions.statedIn !== cycleId &&
+  Conditions.isProvisional(conditions);
+
+const draftsOf = (
+  frame: Frame,
+  snapshot: ScopeSnapshot | undefined,
+): ReadonlyArray<Conditions.ConditionDraft> =>
+  frame.doneWhen.map((row) => {
+    const source = snapshot?.sources.find((entry) =>
+      entry.sections.some((section) => section.id === row.sectionId),
+    );
+    return {
+      text: row.text,
+      // A row that quotes a checklist line is stated; every other row is the review's inference.
+      source: row.basis === "done-when" ? "checklist" : "commit-text",
+      sourceRef:
+        source === undefined || row.sectionId === null
+          ? null
+          : {
+              path: source.ref.path ?? source.title,
+              section:
+                source.sections.find((section) => section.id === row.sectionId)
+                  ?.title ?? null,
+              sectionId: row.sectionId,
+            },
+    };
+  });
+
+/**
+ * The list in force once this review's Frame is known. A cycle with none in force, or whose list in
+ * force an earlier cycle's review inferred (`inferredEarlier`), records what the model's Frame
+ * inferred, once: a line inferred again in the same words keeps its id, and one not inferred again
+ * is retired. The code fallback's rows are never recorded, since they state no condition, and a
+ * Frame that states none leaves the earlier list in force. A stated list in force from an earlier
+ * cycle is never inferred over: it stays until a read records another.
+ */
+export const settleConditions = (
+  ctx: RunContext["Service"],
+  frame: Frame,
+  snapshot: ScopeSnapshot | undefined,
+) =>
+  Effect.gen(function* () {
+    const held = yield* cycleConditions(ctx);
+    if (
+      (held.conditions.length > 0 && !inferredEarlier(ctx.cycleId, held)) ||
+      frame.source === "fallback"
+    )
+      return held;
+    const recorded = yield* withRecords(
+      ctx,
+      Conditions.recordFirstReview({
+        cycleId: ctx.cycleId,
+        actor: harnessActor(ctx.runId, "frame"),
+        conditions: draftsOf(frame, snapshot),
+      }),
+    );
+    if (recorded.conditions.length === 0) return held;
+    const ids = new Set(recorded.conditions.map((entry) => entry.conditionId));
+    return {
+      ...recorded,
+      statedIn: ctx.cycleId,
+      attached: held.attached.filter((entry) => ids.has(entry.conditionId)),
+      offered: held.offered,
+    } satisfies ReviewConditions;
+  }).pipe(
+    Effect.tap((recorded) =>
+      Effect.sync(() => {
+        // Once a run: every task that reads the Frame settles the list, and the answer is one.
+        if (ctx.log.read().some((row) => row.type === "conditions.recorded"))
+          return;
+        ctx.log.write({
+          type: "conditions.recorded",
+          cycleId: ctx.cycleId,
+          branchCycle: recorded.branchCycle,
+          writtenAt: recorded.writtenAt ?? null,
+          statedIn: recorded.statedIn,
+          conditions: recorded.conditions.length,
+          attachedEarlier: new Set(
+            recorded.attached.map((entry) => entry.conditionId),
+          ).size,
+          judged: conditionIdsOf(frame, recorded).size,
+        });
+      }),
+    ),
+  );
+
+/** Each Frame row's condition id, by its wording; a row the cycle's list does not hold has none. */
+export const conditionIdsOf = (
+  frame: Pick<Frame, "doneWhen">,
+  recorded: Pick<Conditions.Recorded, "conditions">,
+): ReadonlyMap<string, string> =>
+  new Map(
+    frame.doneWhen.flatMap((row) => {
+      const condition = recorded.conditions.find(
+        (entry) => entry.text === row.text,
+      );
+      return condition === undefined
+        ? []
+        : [[row.id, condition.conditionId] as const];
+    }),
+  );
+
+/** The statuses a unit's row takes, and the proof states weakest first, for the overall figure. */
+const STATUS_WORST = ["not-met", "no-evidence", "met"] as const;
+const PROOF_WEAKEST = ["missing", "out-of-date", "thin", "proven"] as const;
+
+/** One unit's published row for a condition, in IDs and labels only. */
+export interface JudgedOnUnit {
+  readonly row: string;
+  readonly unitKey: string;
+  readonly path: string;
+  readonly status: (typeof STATUS_WORST)[number];
+  readonly proofState: (typeof PROOF_WEAKEST)[number] | null;
+  readonly proofIds: ReadonlyArray<string>;
+}
+
+/**
+ * A condition's overall figure across the units that showed it (`overall`). Status: not met when any
+ * unit reads not met, otherwise met when any reads met, otherwise no evidence. Proof state: the
+ * weakest across the units the condition is attached to, now (its row there read met or not met)
+ * or by an earlier review (on the unit's file). A unit where the row read no evidence and that holds
+ * no attachment does not count while any of them does. Where none does, the condition is attached
+ * nowhere yet, and every unit that showed it counts.
+ */
+export const overallFigure = (
+  shown: ReadonlyArray<Pick<JudgedOnUnit, "path" | "status" | "proofState">>,
+  attachedPaths: ReadonlySet<string>,
+) => {
+  const status = shown.some((unit) => unit.status === "not-met")
+    ? ("not-met" as const)
+    : shown.some((unit) => unit.status === "met")
+      ? ("met" as const)
+      : ("no-evidence" as const);
+  const found = shown.filter(
+    (unit) => unit.status !== "no-evidence" || attachedPaths.has(unit.path),
+  );
+  const attached = found.length === 0 ? shown : found;
+  return {
+    status,
+    proofState:
+      PROOF_WEAKEST.find((state) =>
+        attached.some((unit) => unit.proofState === state),
+      ) ?? null,
+  };
+};
+
+/**
+ * The run log's `conditions.judged` row: `rows`, one for every condition in force for the cycle, by
+ * its id. A judged condition lists each unit that showed it with that unit's own status, proof
+ * state and proof records (`units`), and `overall`, the condition's overall figure across them
+ * (`overallFigure`), which is only a summary. A condition this review did not judge has
+ * `judged: false` and says why: it lies past the rows one review judges (`past-the-limit`), this
+ * review's Frame holds no row with its words (`no-frame-row`), or no unit showed its row
+ * (`shown-on-no-unit`). A Frame row the cycle's list does not hold, as the code fallback's, has a
+ * row with a null id. `statedIn` is the cycle whose record states the list. IDs and labels only,
+ * never a condition's words.
+ */
+export const conditionsJudged = (input: {
+  readonly decision: string;
+  readonly cycleId: string;
+  readonly recorded: Conditions.Recorded & {
+    readonly statedIn?: string | null | undefined;
+    /** What earlier reviews attached, for the overall figure's proof state. */
+    readonly attached?: ReadonlyArray<Conditions.Attachment> | undefined;
+  };
+  readonly frame: Pick<Frame, "doneWhen">;
+  readonly judged: ReadonlyArray<JudgedOnUnit>;
+  readonly judgedBy: { readonly step: string; readonly model: string };
+}): RunLogRecord => {
+  const handles = conditionIdsOf(input.frame, input.recorded);
+  const handleOf = new Map([...handles].map(([row, id]) => [id, row]));
+  const entry = (
+    conditionId: string | null,
+    row: string | undefined,
+    position: number,
+  ) => {
+    const shown = input.judged.filter((judged) => judged.row === row);
+    if (shown.length === 0)
+      return {
+        conditionId,
+        row: row ?? null,
+        judged: false,
+        why:
+          row !== undefined
+            ? "shown-on-no-unit"
+            : position >= DONE_WHEN_LIMIT
+              ? "past-the-limit"
+              : "no-frame-row",
+        units: [],
+        overall: null,
+        judgedBy: null,
+      };
+    return {
+      conditionId,
+      row: row ?? null,
+      judged: true,
+      units: shown.map((judged) => ({
+        unitKey: judged.unitKey,
+        path: judged.path,
+        status: judged.status,
+        proofState: judged.proofState,
+        proofIds: [...judged.proofIds].sort(),
+      })),
+      overall: overallFigure(
+        shown,
+        new Set(
+          (input.recorded.attached ?? [])
+            .filter((attachment) => attachment.conditionId === conditionId)
+            .map((attachment) => attachment.path),
+        ),
+      ),
+      judgedBy: input.judgedBy,
+    };
+  };
+  return {
+    type: "conditions.judged",
+    decision: input.decision,
+    cycleId: input.cycleId,
+    statedIn: input.recorded.statedIn ?? null,
+    branchCycle: input.recorded.branchCycle,
+    writtenAt: input.recorded.writtenAt ?? null,
+    limit: DONE_WHEN_LIMIT,
+    omitted: input.recorded.omitted.conditions,
+    rows: [
+      ...input.recorded.conditions.map((condition, position) =>
+        entry(
+          condition.conditionId,
+          handleOf.get(condition.conditionId),
+          position,
+        ),
+      ),
+      ...input.frame.doneWhen
+        .filter((row) => !handles.has(row.id))
+        .map((row) => entry(null, row.id, 0)),
+    ],
+  };
+};
