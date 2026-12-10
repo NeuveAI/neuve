@@ -8,18 +8,27 @@ import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunStdio from "@effect/platform-bun/BunStdio";
 import { z } from "zod";
 import { ProofInput, VENT_TEXT_MAX, VentInput } from "@neuve/records-schema";
-import { Blobs, Proofs, Vents } from "@neuve/records-core";
+import { Blobs, Disagreements, Proofs, Vents } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
 import { parseQueryInvocation } from "./boundary.ts";
 import type { PublicQueryEvent } from "./domain.ts";
 import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
 import { describeFailure, withStore } from "./records-cli.ts";
+import {
+  JustifyInput,
+  ReplyInput,
+  SettleInput,
+  describeAgentResult,
+  justify,
+  reply,
+  settle,
+} from "./loop-cli.ts";
 
 export const MCP_HELP = `Usage:
   neuve mcp [--repo <path>]
               Serve Neuve's MCP tools over stdio for the agent session that starts it: a
               harness launches it as a subprocess, and it exits when the harness closes its
-              input. Tools: vent, record_proof, query. Calls are tied to the session through process
+              input. Tools: vent, record_proof, loop_justify, loop_reply, loop_settle, query. Calls are tied to the session through process
               ancestry, or the session ID the harness sets when ancestry cannot be read, in the
               repository at --repo or the server's working directory.`;
 
@@ -99,7 +108,109 @@ const QueryTool = Tool.dynamic("query", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false);
 
-const NeuveTools = Toolkit.make(VentTool, RecordProofTool, QueryTool);
+/** The loop tools: the same calls as `neuve loop justify`, `reply` and `settle`. */
+const loopTool = (
+  name: string,
+  title: string,
+  description: string,
+  input: z.ZodType,
+) => {
+  const { $schema: _loopDialect, ...parameters } = z.toJSONSchema(input, {
+    io: "input",
+  });
+  return Tool.dynamic(name, {
+    description,
+    parameters,
+    failure: Schema.Unknown,
+  })
+    .annotate(Tool.Title, title)
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.OpenWorld, false);
+};
+
+const LoopJustifyTool = loopTool(
+  "loop_justify",
+  "Justify your position on a finding",
+  "As the implementer, when a finding of the inner-loop reviewer looks wrong to you: quote it as the reviewer gave it and say what the code, the scope or a recorded decision shows, citing it. Otherwise fix what was found; a fix needs no record. The same as neuve loop justify.",
+  JustifyInput,
+);
+const LoopReplyTool = loopTool(
+  "loop_reply",
+  "Reply on a disagreement",
+  "A later turn of a recorded disagreement, as the reviewer or the implementer, citing what it brings. The same as neuve loop reply.",
+  ReplyInput,
+);
+const LoopSettleTool = loopTool(
+  "loop_settle",
+  "Settle a disagreement",
+  "As the reviewer: hold the finding, withdraw it citing what showed you wrong, or send it to a person where the scope or a recorded decision does not say which reading wins, and go on with the rest. The same as neuve loop settle.",
+  SettleInput,
+);
+
+const NeuveTools = Toolkit.make(
+  VentTool,
+  RecordProofTool,
+  LoopJustifyTool,
+  LoopReplyTool,
+  LoopSettleTool,
+  QueryTool,
+);
+
+/**
+ * A loop tool's handler: input that does not parse and refusals are replies the agent can correct;
+ * a store or unexpected failure is an `isError` result.
+ */
+const loopHandler =
+  <T extends z.ZodType>(
+    what: string,
+    schema: T,
+    run: (
+      repository: string,
+      input: z.infer<T>,
+    ) => Effect.Effect<Disagreements.AgentResult, unknown, never>,
+  ) =>
+  (repository: string) =>
+  (input: unknown) =>
+    Effect.gen(function* () {
+      const parsed = schema.safeParse(input);
+      if (!parsed.success)
+        return {
+          status: "invalid",
+          message: `Not recorded: ${z.prettifyError(parsed.error)}`,
+        };
+      const outcome = yield* Effect.result(
+        Effect.flatten(
+          Effect.try({
+            try: () => run(repository, parsed.data),
+            catch: (error) => error,
+          }),
+        ),
+      );
+      if (outcome._tag === "Failure") {
+        const failure = outcome.failure;
+        const message = describeFailure(failure);
+        if (
+          typeof failure === "object" &&
+          failure !== null &&
+          "_tag" in failure &&
+          (failure._tag === "DisagreementRefused" ||
+            failure._tag === "CliFailure")
+        )
+          return { status: "refused", message: `Not recorded: ${message}` };
+        return yield* new ProofNotRecorded({
+          message: `Not recorded: ${message}`,
+        });
+      }
+      return {
+        status: outcome.success.status,
+        message: describeAgentResult(what, outcome.success),
+        ...(outcome.success.status === "unlinked"
+          ? {}
+          : { id: outcome.success.id }),
+      };
+    });
 
 export interface VentReply {
   readonly status: Vents.CallerVentResult["status"] | "invalid";
@@ -291,6 +402,17 @@ export const serverLayer = (repository: string) =>
         NeuveTools.toLayer({
           vent: ventHandler(repository),
           record_proof: recordProofHandler(repository),
+          loop_justify: loopHandler(
+            "Disagreement",
+            JustifyInput,
+            justify,
+          )(repository),
+          loop_reply: loopHandler("Reply", ReplyInput, reply)(repository),
+          loop_settle: loopHandler(
+            "Settlement",
+            SettleInput,
+            settle,
+          )(repository),
           query: queryHandler(repository),
         }),
       ),

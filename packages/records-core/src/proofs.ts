@@ -63,7 +63,7 @@ export const LIST_MAX = 1_000;
  * Runs git against object IDs only, never the working tree, at nice 10. Returns the exit
  * code with the output, so callers read "no" answers (`merge-base --is-ancestor`) as data.
  */
-const git = (repository: string, args: ReadonlyArray<string>) =>
+export const git = (repository: string, args: ReadonlyArray<string>) =>
   Effect.tryPromise({
     try: async (signal) => {
       const child = Bun.spawn(["git", "-C", repository, ...args], {
@@ -818,7 +818,7 @@ const describeConditions = (conditions: ReadonlyArray<CycleCondition>) =>
  * names (`main..feature`), else the checked-out branch when the range's head is in its history.
  * Fails with the reason when neither holds, as on a detached HEAD with a head that names no branch.
  */
-const branchOfRange = (
+export const branchOfRange = (
   repository: string,
   rangeText: string,
   headOid: string,

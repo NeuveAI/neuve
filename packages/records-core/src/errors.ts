@@ -145,7 +145,14 @@ export class WorkflowRuleViolation extends Data.TaggedError(
     | "feedback-unknown-target"
     | "feedback-attribution-mismatch"
     | "feedback-supersedes-other"
-    | "feedback-not-superseding";
+    | "feedback-not-superseding"
+    | "disagreement-already-open"
+    | "disagreement-unknown"
+    | "disagreement-by-person"
+    | "disagreement-own-settlement"
+    | "disagreement-turn-not-before"
+    | "disagreement-settlement-not-current"
+    | "disagreement-not-sent-to-person";
   readonly message: string;
 }> {}
 
