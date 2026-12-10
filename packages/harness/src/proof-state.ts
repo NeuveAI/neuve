@@ -101,16 +101,22 @@ export const coverageOf = (
   };
 };
 
-/** A proof record as a row's check reads it: its kind, what its recorder says it serves, and its currency for the file. */
+/**
+ * A proof record as a row's check reads it: its kind, what its recorder says it serves (in words,
+ * and as the condition id it names when it names one), and its currency for the file.
+ */
 export interface RowProof extends NamedProof {
   readonly id: string;
   readonly requirement: string;
+  readonly scopeItem?: string | null | undefined;
 }
 
 /** A done-when row a file is judged on, and the requirements tied to it with the records they name. */
 export interface RowBasis {
   readonly row: string;
   readonly text: string;
+  /** The row's condition in its cycle's recorded list; absent where the cycle recorded none. */
+  readonly conditionId?: string | undefined;
   readonly requirements: ReadonlyArray<{
     readonly requirement: string;
     readonly kinds: ReadonlyArray<string>;
@@ -122,15 +128,23 @@ const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
 
 /**
  * Whether a proof record serves a row: one of the row's requirements names it, or its recorder
- * named the row or one of its requirements as what it serves. Two current records that serve
- * something else never make a row met.
+ * named the row as what it serves. A record that names a condition id serves the row with that id
+ * and no other. A record that names none serves the row whose wording, or whose requirement's
+ * wording, its own requirement repeats. Two current records that serve something else never make a
+ * row met.
  */
 export const servesRow = (
-  proof: Pick<RowProof, "id" | "requirement">,
+  proof: Pick<RowProof, "id" | "requirement" | "scopeItem">,
   row: RowBasis | undefined,
 ) => {
   if (row === undefined) return false;
   if (row.requirements.some((r) => r.proof.includes(proof.id))) return true;
+  if (
+    row.conditionId !== undefined &&
+    proof.scopeItem !== undefined &&
+    proof.scopeItem !== null
+  )
+    return proof.scopeItem === row.conditionId;
   const served = plain(proof.requirement);
   return [row.text, ...row.requirements.map((r) => r.requirement)].some(
     (text) => plain(text) === served,
@@ -157,7 +171,7 @@ export const metProblem = (
   const stale = cited.filter((proof) => proof.currency !== "current");
   const elsewhere = cited.filter((proof) => !servesRow(proof, row));
   if (elsewhere.length > 0)
-    return `${criterion.row} cites ${elsewhere.map((p) => p.id).join(", ")}, which serve${elsewhere.length === 1 ? "s" : ""} another requirement (${elsewhere.map((p) => `"${p.requirement.slice(0, 80)}"`).join("; ")}); a row is met only on proof that serves it. The records that serve ${criterion.row} are ${[...new Set(row?.requirements.flatMap((r) => r.proof))].join(", ") || "none"}`;
+    return `${criterion.row} cites ${elsewhere.map((p) => p.id).join(", ")}, which serve${elsewhere.length === 1 ? "s" : ""} another requirement (${elsewhere.map((p) => `"${p.requirement.slice(0, 80)}"`).join("; ")}); a row is met only on proof that serves it. The records that serve ${criterion.row} are ${servingIds(row, proofs).join(", ") || "none"}`;
   if (stale.length > 0)
     return `${criterion.row} cites ${stale.map((p) => p.id).join(", ")}, not current for this file (${stale.map((p) => p.currency ?? "unknown").join("; ")}); stale proof leaves a row at no-evidence`;
   if (kinds.length < 2)
@@ -167,4 +181,47 @@ export const metProblem = (
   if (absent.length > 0)
     return `${criterion.row}'s requirements name ${absent.join(", ")} proof, which it does not cite current; mark it no-evidence unless that kind is recorded`;
   return undefined;
+};
+
+const servingIds = (
+  row: RowBasis | undefined,
+  proofs: ReadonlyMap<string, RowProof>,
+) =>
+  [...proofs.values()]
+    .filter((proof) => servesRow(proof, row))
+    .map((proof) => proof.id)
+    .sort();
+
+/**
+ * A row's proof state from the records that serve it, by the rule `metProblem` holds a met row to:
+ * Missing with none; Out of date when none of them is current for the file; otherwise, from the
+ * current ones alone, Proven when citing them would let the row read met and Thin when not, as with
+ * one kind alone. A record that went stale when the file changed does not weaken proof recorded
+ * after the change for the same row. `proofIds` lists the records the state rests on: the current
+ * ones when any serve the row, else the stale ones. It says what is recorded for the row, never
+ * whether the change meets it.
+ */
+export const rowProofState = (
+  row: RowBasis,
+  proofs: ReadonlyMap<string, RowProof>,
+): {
+  readonly state: Extract<
+    CheckpointState,
+    "missing" | "out-of-date" | "thin" | "proven"
+  >;
+  readonly proofIds: ReadonlyArray<string>;
+} => {
+  const proofIds = servingIds(row, proofs);
+  if (proofIds.length === 0) return { state: "missing", proofIds };
+  const current = proofIds.filter(
+    (id) => proofs.get(id)?.currency === "current",
+  );
+  if (current.length === 0) return { state: "out-of-date", proofIds };
+  return {
+    state:
+      metProblem({ row: row.row, cites: current }, row, proofs) === undefined
+        ? "proven"
+        : "thin",
+    proofIds: current,
+  };
 };

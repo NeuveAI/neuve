@@ -76,10 +76,11 @@ export const openQueryCycle = (
   actor: string,
   onFailure: (error: unknown) => void,
   selectScope?: Parameters<typeof Cycles.openOrJoinCycle<never, never>>[2],
+  stated?: Parameters<typeof Cycles.openOrJoinCycle<never, never>>[3],
 ) =>
   Effect.gen(function* () {
     const result = yield* Effect.result(
-      Cycles.openOrJoinCycle(payload, actor, selectScope),
+      Cycles.openOrJoinCycle(payload, actor, selectScope, stated),
     );
     if (result._tag === "Failure") {
       onFailure(result.failure);

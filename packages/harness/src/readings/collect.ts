@@ -15,6 +15,12 @@ import { z } from "zod";
 import { cpuWork } from "../budget/cpu.ts";
 import type { ReadingsConfig } from "../config.ts";
 import type { Freshness } from "../freshness.ts";
+import {
+  attachedByPath,
+  conditionIdsOf,
+  conditionsJudged,
+  cycleConditions,
+} from "../conditions.ts";
 import { Frame } from "../frame.ts";
 import { readBlobs } from "../git-objects.ts";
 import { captureOutlineSource, type OutlineSource } from "../graph-outline.ts";
@@ -1369,6 +1375,8 @@ export const readingsPort = (
     const manifest = await readManifest(ctx, run, input.manifestKey, signal);
     const map = await run(storedOutput(ctx, input.mapKey, ReviewMap), signal);
     const frame = await run(storedOutput(ctx, input.frameKey, Frame), signal);
+    const recorded = await run(cycleConditions(ctx), signal);
+    const conditionIds = conditionIdsOf(frame, recorded);
     const hunks = new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk]));
     const sectionByKey = new Map(plan.sections.map((s) => [s.key, s]));
     const ended = new Map(input.readings.map((r) => [r.name, r.outcome]));
@@ -1949,6 +1957,8 @@ export const readingsPort = (
       head: manifest.range.headOid,
       base: manifest.range.mergeBase,
       evidence: groupEvidence,
+      conditionIds,
+      attached: attachedByPath(recorded),
     });
     const units = settled.formed;
     // Each section's Lane review comments by fate, as ranked on its unit.
@@ -1976,6 +1986,7 @@ export const readingsPort = (
       calls,
       carried,
       collected,
+      conditions: { recorded, frame },
       commentFates,
       endedBy,
       entries,
@@ -2016,6 +2027,7 @@ export const readingsPort = (
       calls,
       carried,
       collected,
+      conditions,
       commentFates,
       endedBy,
       entries,
@@ -2360,6 +2372,15 @@ export const readingsPort = (
         savedMs,
       });
     }
+    rows.push(
+      conditionsJudged({
+        decision: decisionKey,
+        cycleId: ctx.cycleId,
+        ...conditions,
+        judged: units.flatMap((group) => group.conditions.flat()),
+        judgedBy: { step: "lane-review", model: ctx.config.route.model },
+      }),
+    );
     rows.push({
       type: "readings.decision",
       key: decisionKey,

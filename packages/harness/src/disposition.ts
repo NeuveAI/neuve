@@ -185,9 +185,9 @@ export const applyLane = (
 };
 
 /**
- * The proof an approval cites: for each validation requirement, the proof records it rests
- * on with their coverage, or a plain statement that proof is not recorded. Written by code from the
- * assessment, after the lane-blind review, so the reviewer never saw the coverage grades.
+ * The proof an approval cites: for each validation requirement, the proof records it rests on with
+ * their coverage. Written by code from the assessment, after the lane-blind review, so the reviewer
+ * never saw the coverage grades.
  */
 export const approvalProof = (unit: AssembledUnit) =>
   requirementsProof(unit.assessment.validation.requirements);
@@ -210,14 +210,14 @@ export const requirementsProof = (
         .flatMap((r) => r.proof),
     ),
   ];
+  // A requirement no record serves is named with nothing said about its proof: a reader is told
+  // only what a record stands behind.
   const lines =
     requirements.length === 0
-      ? [
-          "No validation requirement is stated for this unit; proof is not recorded.",
-        ]
+      ? ["No validation requirement is stated for this unit."]
       : requirements.map((r) =>
           r.coverage === "missing" || r.proof.length === 0
-            ? `"${r.requirement.slice(0, 120)}": proof is not recorded.`
+            ? `Requirement "${r.requirement.slice(0, 120)}".`
             : `"${r.requirement.slice(0, 120)}" rests on ${r.proof.length} proof record(s) (${r.coverage}).`,
         );
   // The records themselves are the disposition's `proof` citations.

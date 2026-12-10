@@ -350,6 +350,120 @@ export const CycleLocalScopeSelected = event(
 );
 export type CycleLocalScopeSelected = z.infer<typeof CycleLocalScopeSelected>;
 
+/** Most done-when conditions one cycle records; a plan's lines past it are left out. */
+export const MAX_CYCLE_CONDITIONS = 60;
+/**
+ * The most bytes a cycle's conditions event spends on its conditions and out-of-scope items,
+ * measured as the event stores them, so it stays inside the log's payload limit whatever a plan's
+ * lines hold.
+ */
+export const MAX_CYCLE_CONDITIONS_BYTES = 40_000;
+
+/** Where a recorded line was read: the scope document, its heading and its section there. */
+const ConditionSourceRef = z.strictObject({
+  path: z.string().min(1),
+  section: z.string().nullable(),
+  sectionId: z.string().nullable(),
+});
+
+/** An identifier a proof record's `requirement.scopeItem` can hold. */
+const ScopeItemId = z.string().regex(/^[\x21-\x7e]{1,128}$/);
+
+/**
+ * One done-when condition of a cycle. `conditionId` is minted when the wording is first written on
+ * its branch and is what a proof record names in `requirement.scopeItem`. `source` says whether
+ * the wording was stated (`checklist`, a line of a named plan or ticket, word for word;
+ * `request-digest`, a line of a digest the implementer wrote of the person's request, word for
+ * word; `question`, the first read's question) or inferred by a review from the change's own text
+ * (`commit-text`).
+ */
+export const CycleCondition = z.strictObject({
+  conditionId: ScopeItemId,
+  text: z.string().min(1),
+  source: z.enum(["checklist", "request-digest", "question", "commit-text"]),
+  sourceRef: ConditionSourceRef.nullable(),
+  /**
+   * Always null as written: a condition in force for a later cycle is read from the cycle that
+   * recorded it, never copied into another cycle's record.
+   */
+  carriedFrom: z
+    .strictObject({ cycleId: Ulid, match: z.enum(["exact", "declared"]) })
+    .nullable(),
+  /** The proof kinds that suit the condition; empty until conditions are typed. */
+  applicableKinds: z.array(ProofKind).max(6),
+});
+export type CycleCondition = z.infer<typeof CycleCondition>;
+
+/**
+ * A cycle's done-when conditions, each list written once. Every cycle that opens holds one written
+ * at its opening (`cycle-open`): the "Done when" lines of the files its first read named, word for
+ * word, and none when it named no such line. A cycle whose opening holds none gets at most one
+ * written by a later read of the cycle that names such a file (`later-read`), and at most one at
+ * its first review (`first-review`): the conditions that review inferred from the change's own
+ * text, on a branch where nothing stated is in force. A reader takes the opening's conditions when
+ * it holds any, otherwise the later read's, otherwise the first review's. A stated list stays in
+ * force for the branch's later cycles that record none, so a line keeps its id while the plan keeps
+ * its words; an inferred one is provisional, and the next cycle's first review infers again.
+ */
+export const CycleConditionsRecorded = event(
+  "cycle.conditions-recorded@1",
+  z.strictObject({
+    /** The cycle's position among its branch's cycles, 1 for the first; null with no branch. */
+    branchCycle: z.int().positive().nullable(),
+    writtenAt: z.enum(["cycle-open", "later-read", "first-review"]),
+    /** The first read's question; null where it is not kept beyond its capture. */
+    intent: z.string().nullable(),
+    conditions: z.array(CycleCondition).max(MAX_CYCLE_CONDITIONS),
+    /** What the named plan or ticket says is out of scope, read when the cycle opens. */
+    outOfScope: z
+      .array(
+        z.strictObject({
+          itemId: ScopeItemId,
+          text: z.string().min(1),
+          sourceRef: ConditionSourceRef.nullable(),
+        }),
+      )
+      .max(MAX_CYCLE_CONDITIONS),
+    /**
+     * How many stated lines the event leaves out, each kind counted apart: lines past
+     * `MAX_CYCLE_CONDITIONS`, and lines that would take the lists past
+     * `MAX_CYCLE_CONDITIONS_BYTES`. A line is kept whole or left out, never cut.
+     */
+    omitted: z.strictObject({
+      conditions: z.int().min(0),
+      outOfScope: z.int().min(0),
+    }),
+  }),
+  Attribution.omit({ range: true }).extend({ cycleId: Ulid }),
+);
+export type CycleConditionsRecorded = z.infer<typeof CycleConditionsRecorded>;
+
+/**
+ * A done-when condition attached to a review unit: a published unit whose review cited evidence
+ * about the condition, met or not met. The unit is named by its key (the hash of its section keys);
+ * a unit that changed has another key, gets attachments of its own to the same condition ids, and
+ * nothing of this one carries to it. A condition is one record with one id and may be attached to
+ * many units. An attachment is written once for a unit and a condition and never rewritten. The
+ * range is the one the attaching review read.
+ */
+export const UnitConditionsAttached = event(
+  "unit.conditions-attached@1",
+  z.strictObject({
+    unitKey: Sha256,
+    path: z.string().min(1).max(4_096),
+    conditions: z
+      .array(ScopeItemId)
+      .min(1)
+      .max(MAX_CYCLE_CONDITIONS)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "conditions must not repeat",
+      ),
+  }),
+  Attribution.extend({ cycleId: Ulid, range: Range }),
+);
+export type UnitConditionsAttached = z.infer<typeof UnitConditionsAttached>;
+
 export const ReviewOriginRecorded = event(
   "review.origin-recorded@1",
   z.strictObject({ identity: Sha256, origin: ReviewOriginSchema }),
@@ -1730,6 +1844,8 @@ export const RecordEvent = z.discriminatedUnion("kind", [
   CycleScopeSelected,
   CycleExternalContextSelected,
   CycleLocalScopeSelected,
+  CycleConditionsRecorded,
+  UnitConditionsAttached,
   ReviewOriginRecorded,
   ReviewRequested,
   JudgementCounted,

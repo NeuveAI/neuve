@@ -5,6 +5,7 @@ import { isSqlError } from "effect/sql/SqlError";
 import {
   Blobs,
   Computations,
+  Conditions,
   Log,
   mintUlid,
   Queries,
@@ -27,6 +28,7 @@ import {
   queryUnheldLocalScope,
   readLocalScope,
   scopeStratum,
+  statedScope,
   type LocalScopeRead,
 } from "../../../packages/harness/src/scope.ts";
 import {
@@ -613,6 +615,12 @@ export const collectPublicQueryResult = (
       ? {}
       : { scope, scope_gaps: complete.scope_gaps }),
     ...(complete.cycle_id === undefined ? {} : { cycle_id: complete.cycle_id }),
+    ...(complete.conditions === undefined
+      ? {}
+      : { conditions: complete.conditions }),
+    ...(complete.conditions_omitted === undefined
+      ? {}
+      : { conditions_omitted: complete.conditions_omitted }),
   };
 };
 
@@ -645,6 +653,8 @@ type RecordedQuery =
       cycle?: { cycleId: string; opened: boolean };
       scope?: QueryScopeAnswer;
       scopeGap?: string;
+      /** The conditions in force for the cycle: its own, or the latest an earlier cycle recorded. */
+      conditions?: Conditions.InForce;
       reason?: never;
     }
   | {
@@ -652,6 +662,7 @@ type RecordedQuery =
       cycle?: never;
       scope?: never;
       scopeGap?: never;
+      conditions?: never;
       reason: string;
     };
 
@@ -728,6 +739,7 @@ const recordQuery = async (
                 actor,
                 cycle.onFailure,
                 selectScope,
+                local === undefined ? undefined : statedScope(local),
               )
             : undefined;
         const cycleId = readCycle?.cycleId;
@@ -746,7 +758,11 @@ const recordQuery = async (
         });
         diagnostics.eventId = eventId;
         if (readCycle === undefined) return { eventId };
-        const recorded = { eventId, cycle: readCycle };
+        const recorded = {
+          eventId,
+          cycle: readCycle,
+          conditions: yield* Conditions.inForce(readCycle.cycleId),
+        };
         if (local === undefined) return recorded;
         const scope = yield* Effect.exit(
           queryLocalScope(request.repository, local, {
@@ -1060,7 +1076,15 @@ export const runQueryGraph = async (
     const gaps =
       scope?.gaps ?? (gap !== undefined && mightHaveScope ? [gap] : []);
     const sources = scope?.sources ?? [];
-    if (sources.length === 0 && gaps.length === 0) await input.emit(complete);
+    const conditions = recorded.conditions?.conditions ?? [];
+    const omitted = recorded.conditions?.omitted.conditions ?? 0;
+    if (
+      sources.length === 0 &&
+      gaps.length === 0 &&
+      conditions.length === 0 &&
+      omitted === 0
+    )
+      await input.emit(complete);
     else {
       let sequence = complete.sequence;
       let remaining = request.maxContextBytes;
@@ -1093,6 +1117,16 @@ export const runQueryGraph = async (
         ...(recorded.cycle === undefined
           ? {}
           : { cycle_id: recorded.cycle.cycleId }),
+        ...(conditions.length === 0
+          ? {}
+          : {
+              conditions: conditions.map((condition) => ({
+                condition_id: condition.conditionId,
+                text: condition.text,
+                source: condition.source,
+              })),
+            }),
+        ...(omitted === 0 ? {} : { conditions_omitted: omitted }),
       });
     }
   }

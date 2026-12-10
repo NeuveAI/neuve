@@ -109,8 +109,9 @@ test("equivalence: the class form expands to exactly the stored row-form expansi
   expect(listForm.sections).toEqual({ a: [1, 2], r: [0], u: [3] });
   expect(laneReviewIssues(listForm, four)).toEqual([]);
   const reviewed = laneReviewExpand(listForm, four);
-  // The row form's judgements, with each row's reading (empty for an answer that gave none) and the
-  // number of proof records the reading listed for the file.
+  // The row form's judgements, with each row's reading (empty for an answer that gave none), the
+  // number of proof records the reading listed for the file, and what serves each row there: the
+  // one listed record serves row r1 and is one kind alone.
   const goldenReview = ROW_FORM_EXPANDED.review.map((entry) => ({
     ...entry,
     judgement: {
@@ -119,6 +120,7 @@ test("equivalence: the class form expands to exactly the stored row-form expansi
       fileProofs: four.proofs.filter(
         (proof) => proof.currency["src/a.ts"] !== undefined,
       ).length,
+      rowProofs: [{ row: "r1", state: "thin", proofIds: ["p1"] }],
     },
   }));
   expect(reviewed as unknown).toEqual(goldenReview);

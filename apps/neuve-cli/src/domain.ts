@@ -340,9 +340,24 @@ export type PublicQueryScopeSource = Omit<ScopeSource, "stratum"> &
     text_omitted?: "max-context-bytes";
   }>;
 
+/**
+ * A done-when condition in force for the cycle, with the id a proof record names it by: one the
+ * cycle recorded, or, where it recorded none, one of the latest list an earlier cycle of the branch
+ * recorded.
+ */
+export type PublicQueryCondition = Readonly<{
+  condition_id: string;
+  text: string;
+  source: "checklist" | "request-digest" | "question" | "commit-text";
+}>;
+
 type PublicQueryScope = Readonly<{
   cycle_id?: string;
   scope_gaps?: readonly string[];
+  /** The conditions in force for the cycle; absent while none is. */
+  conditions?: readonly PublicQueryCondition[];
+  /** How many stated lines the cycle's record leaves out for its bounds; absent when none. */
+  conditions_omitted?: number;
 }>;
 
 export type PublicQueryResult = Readonly<{

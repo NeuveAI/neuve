@@ -17,6 +17,7 @@ import {
   Blobs,
   Computations,
   Cycles,
+  Conditions,
   Log,
   STORE_DIRECTORY_MODE,
   STORE_FILE_MODE,
@@ -32,6 +33,11 @@ import {
   type CycleOpenedV2,
   type Range,
 } from "@neuve/records-schema";
+import {
+  doneWhenItems,
+  isRequestDigest,
+  outOfScopeItems,
+} from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
 import {
   commitTexts,
@@ -770,6 +776,43 @@ export const readLocalScope = (
   }).pipe(Effect.timeout(SCOPE_FETCH_BOUND_MS));
 
 export type LocalScopeRead = Effect.Success<ReturnType<typeof readLocalScope>>;
+
+/**
+ * What the files a first read named state, for the cycle's opening to record: their "Done when"
+ * lines as conditions and their out-of-scope lines, each word for word with the file and heading it
+ * stands under. A file whose first heading is "Request digest" is the implementer's digest of the
+ * person's request, and its lines are recorded as `request-digest`; any other is `checklist`. A named
+ * file that could not be read as text states nothing.
+ */
+export const statedScope = (read: LocalScopeRead): Conditions.StatedScope => {
+  const conditions: Array<Conditions.ConditionDraft> = [];
+  const outOfScope: Array<Conditions.StatedScope["outOfScope"][number]> = [];
+  for (const source of read.sources) {
+    const bytes =
+      source.kind === "working-file"
+        ? source.bytes
+        : source.kind === "repository-document"
+          ? read.contents.get(source.blob)
+          : undefined;
+    const text = bytes === undefined ? undefined : blobText(bytes);
+    if (text === undefined) continue;
+    const ref = (heading: string) => ({
+      path: source.path,
+      section: heading,
+      sectionId: null,
+    });
+    const kind = isRequestDigest(text) ? "request-digest" : "checklist";
+    for (const item of doneWhenItems(text))
+      conditions.push({
+        text: item.text,
+        source: kind,
+        sourceRef: ref(item.heading),
+      });
+    for (const item of outOfScopeItems(text))
+      outOfScope.push({ text: item.text, sourceRef: ref(item.heading) });
+  }
+  return { conditions, outOfScope };
+};
 type ScopeCopy = { location: StoreLocation; cycleId: string };
 
 const localSourceId = (index: number) => `S${index + 1}`;

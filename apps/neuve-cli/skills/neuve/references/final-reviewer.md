@@ -39,7 +39,7 @@ A review after new comments or new commits runs in a fresh context over the same
 ## When the review can't finish, or proof is missing
 
 - If you can't finish the review, say what is missing; never invent a verdict.
-- When proof is missing, [review-against-scope.md](review-against-scope.md#when-proof-is-missing) says how rows and approvals read. On agentic and human-suggested units you may still approve on a reading of the code, saying plainly that proof is not recorded.
+- When proof is missing, [review-against-scope.md](review-against-scope.md#when-proof-is-missing) says how rows and approvals read. On agentic and human-suggested units you may still approve on a reading of the code: an approval cites the records each requirement rests on, and a requirement with none is named without a sentence about proof.
 
 ## Worked example
 

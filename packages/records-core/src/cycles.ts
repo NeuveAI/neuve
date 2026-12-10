@@ -2,6 +2,7 @@ import { Clock, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { Range, RecordEvent } from "@neuve/records-schema";
 import { canonicalJson, sha256Hex } from "./canonical.ts";
+import { opening, recordLaterRead, type StatedScope } from "./conditions.ts";
 import { CorruptRecord } from "./errors.ts";
 import { mintUlid } from "./ids.ts";
 import { append, get } from "./log.ts";
@@ -10,6 +11,10 @@ type ReadOpening = Extract<RecordEvent, { kind: "cycle.opened@2" }>;
 type LocalScopeSelection = Extract<
   RecordEvent,
   { kind: "cycle.local-scope-selected@1" }
+>;
+type ConditionsRecorded = Extract<
+  RecordEvent,
+  { kind: "cycle.conditions-recorded@1" }
 >;
 
 const SCOPE_COPY_IDLE_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -71,16 +76,33 @@ export const boundToRange = (range: Pick<Range, "baseOid" | "headOid">) =>
     return rows.map(({ cycleId }) => cycleId);
   });
 
+/**
+ * Joins the branch's open read cycle, or opens the next one. An opening appends, in one write, the
+ * cycle's named files (`selectScope`), its opening event and its done-when conditions: what the
+ * named files state (`stated`), or none. A read that joins a cycle whose opening stated nothing
+ * records what its own named files state (`recordLaterRead`), once a cycle. Any other scope a read
+ * names takes effect at the next cycle's opening, whose list then replaces the one in force.
+ */
 export const openOrJoinCycle = <E = never, R = never>(
   payload: ReadOpening["payload"],
   actor: string,
   selectScope?: (
     cycleId: string,
   ) => Effect.Effect<LocalScopeSelection["payload"] | undefined, E, R>,
+  stated?: StatedScope,
 ) =>
   Effect.gen(function* () {
     const latest = yield* branchReadCycle(payload.branch);
-    if (latest?.open) return { cycleId: latest.cycleId, opened: false };
+    if (latest?.open) {
+      if (stated !== undefined && stated.conditions.length > 0)
+        yield* recordLaterRead({
+          cycleId: latest.cycleId,
+          actor,
+          occurredAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          stated,
+        });
+      return { cycleId: latest.cycleId, opened: false };
+    }
 
     const cycleId = mintUlid();
     const id = mintUlid();
@@ -98,7 +120,9 @@ export const openOrJoinCycle = <E = never, R = never>(
     };
     const selection =
       selectScope === undefined ? undefined : yield* selectScope(cycleId);
-    const events: Array<ReadOpening | LocalScopeSelection> = [];
+    const events: Array<
+      ReadOpening | LocalScopeSelection | ConditionsRecorded
+    > = [];
     if (selection !== undefined)
       events.push({
         id: mintUlid(),
@@ -110,6 +134,15 @@ export const openOrJoinCycle = <E = never, R = never>(
         payload: selection,
       });
     events.push(event);
+    events.push(
+      yield* opening({
+        cycleId,
+        branch: payload.branch,
+        actor,
+        occurredAt: event.occurredAt,
+        stated,
+      }),
+    );
     return yield* append(events).pipe(
       Effect.as({ cycleId, opened: true }),
       Effect.catchTag("IdempotencyConflict", (conflict) =>

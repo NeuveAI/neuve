@@ -16,6 +16,7 @@ import {
   Blobs,
   Caller,
   Computations,
+  Conditions,
   Cycles,
   Identity,
   JobQueue,
@@ -865,6 +866,18 @@ export const requestReview = (options: ReviewOptions) =>
               branchTipOid: branchSelection.branchTipOid,
             },
           });
+        // A cycle a request opens records no condition at its opening, also when the request pins
+        // a ticket: nothing is read here. The first review's are recorded when it has them. A cycle
+        // a read opened already holds its opening.
+        if (cycle === undefined)
+          events.push(
+            yield* Conditions.opening({
+              cycleId,
+              branch: branchSelection?.branch,
+              actor,
+              occurredAt,
+            }),
+          );
         let association: string | undefined;
         if (origin !== undefined) {
           const identity = sha256Hex(

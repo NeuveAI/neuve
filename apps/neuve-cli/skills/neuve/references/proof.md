@@ -20,12 +20,13 @@ Run `neuve proof list` before handing over. A video requirement without a video 
 ## Record it
 
 ```sh
-neuve proof record <base>..<head> --kind test-run --claim "<what the output shows>" --requirement "<what must be observed>" --file <path>
+neuve proof record <base>..<head> --kind test-run --claim "<what the output shows>" --requirement "<what must be observed>" --scope-item <condition id> --file <path>
 ```
 
 - For `neuve proof record`, `--kind` is one of `test-run`, `static-analysis`, `log`, `telemetry`, `screenshot`, `video`.
 - The artefact of `neuve proof record` is `--file <path>` (inside the working tree, not ignored by Git, not under `.git` and not a `.env` file; or in a temporary folder), `--text <text>`, or `--stdin`.
 - For `neuve proof record`, `--revision <commit>` names the commit the artefact observed (the range's head by default; it must be in the head's history), and `--path <owned path>`, repeated, names the files it covers.
+- For `neuve proof record`, `--scope-item <id>` names the done-when condition the proof serves, by the `condition_id` the scope read printed for it ([inner-loop-scope.md](inner-loop-scope.md)). Leave it out only when the read printed no conditions. A review counts a proof that names a condition for that condition and no other, and a proof that names none only where its requirement repeats the condition's words. The id must be in force on the branch the range's head names (or, when the head is a commit, the checked-out branch that holds it): a line of the plan or request digest the branch's latest read recorded, while it keeps its words, or, where none was read, a line the latest review inferred. A branch name keeps its lines until a read names another plan, ticket or request digest; then only the new lines may be named. A proof recorded before a file changed reads out of date for that file; record it again after the change, naming the same id. Any other id, one the branch never recorded or a line the plan has since reworded, is refused with the ids in force. A scope item is always a condition's id, never your own label: on a branch with no condition in force, or where no branch can be found (a detached HEAD with a range whose head is a commit), `--scope-item` is refused and the message says which, so leave it out there.
 - Credential shapes and email addresses in the text, claim and requirement are masked. The artefact is kept 30 days unless a published review cites it.
 - The record is tied to your agent session, which Neuve learns from the agent hooks ([setup.md](setup.md)). Without them it exits 1 and records nothing. Say so to the person rather than working around it: don't pass `--session` to `neuve proof record` or set `NEUVE_SESSION` to name a session yourself.
 
@@ -41,11 +42,11 @@ neuve proof record <base>..<head> --kind test-run --claim "<what the output show
 
 ## Worked example
 
-You fixed the cart total and ran its tests in the repository.
+You fixed the cart total and ran its tests in the repository. Your scope read printed the plan's line "A negative quantity never lowers the order total" with `condition_id` `c7m2k9x4q1b3t`.
 
 ```sh
 bun test cart.test.ts > /tmp/cart-test.txt 2>&1
-neuve proof record main..HEAD --kind test-run --claim "cart.test.ts: 6 pass, 0 fail, including a negative quantity clamped to 0" --requirement "A negative quantity never lowers the order total" --file /tmp/cart-test.txt --path cart.ts
+neuve proof record main..HEAD --kind test-run --claim "cart.test.ts: 6 pass, 0 fail, including a negative quantity clamped to 0" --requirement "A negative quantity never lowers the order total" --scope-item c7m2k9x4q1b3t --file /tmp/cart-test.txt --path cart.ts
 neuve proof list main..HEAD --path cart.ts
 ```
 

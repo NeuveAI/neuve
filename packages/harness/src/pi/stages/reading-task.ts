@@ -59,6 +59,11 @@ import {
   type RunContext,
   type StageRecord,
 } from "../../pipeline.ts";
+import {
+  attachedByPath,
+  conditionIdsOf,
+  cycleConditions,
+} from "../../conditions.ts";
 import type { RowBasis } from "../../proof-state.ts";
 import {
   isRelationsGap,
@@ -1204,7 +1209,10 @@ export const readEvidence = (
 
 /**
  * The range's proof records as a reading lists them, with each one's currency for every given path
- * (`Proofs.describeCurrency`), as `fill` reads them. None when the list cannot be read.
+ * (`Proofs.describeCurrency`), as `fill` reads them. A record that names a condition in force is
+ * measured, on every path, against that path and every file the condition is attached to: if any
+ * of them changed after the record's commit, the record is out of date for that condition
+ * wherever its row is shown. None when the list cannot be read.
  */
 const proofsFor = async (
   ctx: Ctx,
@@ -1239,18 +1247,65 @@ const proofsFor = async (
       }),
     signal,
   );
+  // A scope item that names no condition in force (one the plan has since reworded, or a free
+  // label) is its recorder's own label: the record then serves by its words, as one that names
+  // nothing does. The run log says which records were read so, once a run.
+  const inForce = await remembered(
+    ctx,
+    "conditions",
+    (shared) => run(cycleConditions(ctx), shared),
+    signal,
+  );
+  const conditions = new Set(
+    inForce.conditions.map((condition) => condition.conditionId),
+  );
+  // The files each condition in force is attached to, by an earlier review.
+  const attachedPaths = new Map<string, Set<string>>();
+  for (const attachment of inForce.attached)
+    attachedPaths.set(
+      attachment.conditionId,
+      (attachedPaths.get(attachment.conditionId) ?? new Set()).add(
+        attachment.path,
+      ),
+    );
+  const setAside = listed
+    .filter(
+      (proof) =>
+        proof.requirement.scopeItem != null &&
+        !conditions.has(proof.requirement.scopeItem),
+    )
+    .map((proof) => proof.id)
+    .sort();
+  const logged = new Set(
+    ctx.log
+      .read()
+      .filter((row) => row.type === "conditions.set-aside")
+      .flatMap((row) => row["proofIds"] as ReadonlyArray<string>),
+  );
+  if (setAside.some((id) => !logged.has(id)))
+    ctx.log.write({
+      type: "conditions.set-aside",
+      cycleId: ctx.cycleId,
+      why: "names-no-condition-in-force",
+      proofIds: setAside.filter((id) => !logged.has(id)),
+    });
   const out: Array<ReadingProof> = [];
   for (const proof of listed) {
     const byPath: Record<string, string> = {};
-    for (const path of paths)
+    const scopeItem = proof.requirement.scopeItem;
+    const alsoAttached = [
+      ...(scopeItem == null ? [] : (attachedPaths.get(scopeItem) ?? [])),
+    ];
+    for (const path of paths) {
+      const measured = [...new Set([path, ...alsoAttached])].sort();
       byPath[path] = await remembered(
         ctx,
-        `currency:${proof.id}:${path}`,
+        `currency:${proof.id}:${measured.join("\u0000")}`,
         (shared) =>
           run(
             withRecords(
               ctx,
-              Effect.map(currency(proof.revision, [path]), (found) =>
+              Effect.map(currency(proof.revision, measured), (found) =>
                 Proofs.describeCurrency(found),
               ),
             ),
@@ -1258,10 +1313,16 @@ const proofsFor = async (
           ),
         signal,
       );
+    }
     out.push({
       id: proof.id,
       kind: proof.kind,
       requirement: proof.requirement.text,
+      scopeItem:
+        proof.requirement.scopeItem != null &&
+        conditions.has(proof.requirement.scopeItem)
+          ? proof.requirement.scopeItem
+          : null,
       currency: byPath,
     });
   }
@@ -1269,22 +1330,47 @@ const proofsFor = async (
 };
 
 /**
- * The done-when rows each file of the range may be judged on: a Map group's done-when links, with
- * each row's id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
+ * The done-when rows each file of the range may be judged on: a Map group's done-when links, then
+ * the in-force conditions an earlier review attached on the file (`attached`, by path) that no
+ * group of the file links, in the Frame's order, whether or not the file changed since. Each row
+ * has its id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
  * answer ever reaches it.
  */
-const rowsOf = (frame: Frame, map: ReviewMap) => {
+const rowsOf = (
+  frame: Frame,
+  map: ReviewMap,
+  conditionIds: ReadonlyMap<string, string>,
+  attached: ReadonlyMap<string, ReadonlySet<string>>,
+) => {
   const rows = new Map<string, Array<RowBasis>>();
+  const add = (path: string, row: Frame["doneWhen"][number]) => {
+    const held = rows.get(path) ?? [];
+    const conditionId = conditionIds.get(row.id);
+    if (!held.some((entry) => entry.row === row.id))
+      held.push({
+        row: row.id,
+        text: row.text,
+        ...(conditionId === undefined ? {} : { conditionId }),
+        requirements: [],
+      });
+    rows.set(path, held);
+  };
   for (const group of map.groups)
     for (const file of group.files)
       for (const row of frame.doneWhen.filter((d) =>
         group.doneWhen.includes(d.id),
-      )) {
-        const held = rows.get(file.path) ?? [];
-        if (!held.some((entry) => entry.row === row.id))
-          held.push({ row: row.id, text: row.text, requirements: [] });
-        rows.set(file.path, held);
+      ))
+        add(file.path, row);
+  for (const group of map.groups)
+    for (const file of group.files) {
+      const kept = attached.get(file.path);
+      if (kept === undefined) continue;
+      for (const row of frame.doneWhen) {
+        const conditionId = conditionIds.get(row.id);
+        if (conditionId !== undefined && kept.has(conditionId))
+          add(file.path, row);
       }
+    }
   return rows;
 };
 
@@ -1565,6 +1651,12 @@ export const readingStep = async (
   const p = input.params;
   const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
+  const inForce = await remembered(
+    ctx,
+    "conditions",
+    (shared) => run(cycleConditions(ctx), shared),
+    signal,
+  );
   const lookups = lookupContext(ctx, await view());
   const assessed = await assessedOf(
     ctx,
@@ -1596,7 +1688,12 @@ export const readingStep = async (
             hunks,
             structures,
             proofs,
-            rows: rowsOf(frame, map),
+            rows: rowsOf(
+              frame,
+              map,
+              conditionIdsOf(frame, inForce),
+              attachedByPath(inForce),
+            ),
             assessed,
             only,
             evidence,

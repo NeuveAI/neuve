@@ -111,6 +111,12 @@ export const runReview = async (options: {
   readonly cycleId?: string;
   /** A range an earlier run of `directory` committed, reviewed again with nothing committed. */
   readonly range?: { readonly baseOid: string; readonly headOid: string };
+  /**
+   * The file of the run's own durable state under `directory`. A review of another cycle is
+   * another run with its own session, so it names another file; by default every review of
+   * `directory` shares one, as the reviews of one run do.
+   */
+  readonly session?: string;
   readonly cutoffAfterMs?: number;
   /** Changes the run's configuration once the range is committed and the store is open. */
   readonly configure?: (input: {
@@ -414,7 +420,9 @@ export const runReview = async (options: {
   registry.install(stages.extension);
   registry.install(reviewExtension(task));
   harness = await Harness.open(
-    await openNodeSqliteStorage(join(options.directory, "pi.sqlite")),
+    await openNodeSqliteStorage(
+      join(options.directory, options.session ?? "pi.sqlite"),
+    ),
     {
       models,
       registry,

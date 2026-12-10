@@ -58,7 +58,7 @@ A comment is information until a disposition (an approval or a request for chang
 
 ## When proof is missing
 
-The implementer records proof with `neuve proof record`, and you read it with `neuve proof list <base>..<head>` ([proof.md](proof.md)). A row that needs observed proof reads no evidence when no current record serves it, never met on the strength of a test's existence. An approval cites the records each requirement rests on, with its coverage, solid or shallow. Where none exists it says plainly that proof is not recorded, so the approval is visibly a judgement of the code, not a verified one. A unit is placed in static automation only when every one of its requirements has solid coverage.
+The implementer records proof with `neuve proof record`, and you read it with `neuve proof list <base>..<head>` ([proof.md](proof.md)). A row that needs observed proof reads no evidence when no current record serves it, never met on the strength of a test's existence. An approval cites the records each requirement rests on, with its coverage, solid or shallow, and a requirement with none is named without a sentence about proof. A unit is placed in static automation only when every one of its requirements has solid coverage.
 
 ## Worked example
 
@@ -66,7 +66,7 @@ A unit titled "Index writes retry when the database is busy", human-required. `C
 
 | Done when | Status | What the change does | Evidence |
 | --- | --- | --- | --- |
-| Index writes retry when the database is busy | no evidence | Tries up to three times with growing waits, then returns `ErrIndexBusy` instead of the raw error. Proof is not recorded | Source, lines 29–36 |
+| Index writes retry when the database is busy | no evidence | Tries up to three times with growing waits, then returns `ErrIndexBusy` instead of the raw error | Source, lines 29–36 |
 | Cancelling a request stops index work | not met | Between attempts `time.Sleep` ignores `ctx`, so a cancelled request still waits up to 350 ms | Source, line 34; the index README says writers return when `ctx` is done |
 | The busy path is covered by a test | no evidence | No test makes the database report busy, so the retry and the final `ErrIndexBusy` have never run under test | Gap |
 | Callers see a new error | outside | Three functions call `Commit`; `sync.go` treats any error as fatal and will stop a sync on a busy index | The three callers |

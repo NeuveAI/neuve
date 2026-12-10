@@ -31,6 +31,7 @@ import { stepInput, type RunSetup, type StageRun } from "./run.ts";
 import { wireTool } from "./tools.ts";
 import type { ToolSpec } from "../../toolkit.ts";
 import type { StageServices } from "./services.ts";
+import { cycleConditions, settleConditions } from "../../conditions.ts";
 import { frameStep, mapStep, mapManifestStage } from "./front-steps.ts";
 
 export const FRONT_TASK = "neuve.front";
@@ -282,6 +283,7 @@ export const frontTask = (
             input.precompute,
             view,
             await run.candidates(view, runtime.signal),
+            await services.run(cycleConditions(ctx), runtime.signal),
           ),
           runtime.signal,
         ),
@@ -289,16 +291,16 @@ export const frontTask = (
       ));
     if (record.key === undefined)
       throw new Error("Frame did not store an output");
-    return {
-      setup,
-      view,
-      record,
-      key: record.key,
-      value: await services.run(
-        storedOutput(ctx, record.key, Frame),
-        runtime.signal,
-      ),
-    };
+    const value = await services.run(
+      storedOutput(ctx, record.key, Frame),
+      runtime.signal,
+    );
+    // The cycle's conditions are settled here, before anything reads the Frame's rows.
+    await services.run(
+      settleConditions(ctx, value, view.snapshot),
+      runtime.signal,
+    );
+    return { setup, view, record, key: record.key, value };
   };
   const manifestOf = async (
     input: FrontInput,

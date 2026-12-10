@@ -30,6 +30,7 @@ import { type AgentStepInput } from "./agent-step.ts";
 import { RunSetupDoc, type AgentKind } from "./docs.ts";
 import type { StageServices } from "./services.ts";
 import { scopeChangeStep } from "./scope-change-step.ts";
+import { cycleConditions } from "../../conditions.ts";
 import { frameStep, mapStep } from "./front-steps.ts";
 import { Frame } from "../../frame.ts";
 import { MapManifest } from "../../review-map.ts";
@@ -357,16 +358,11 @@ export const stageRun = (
             setup.precompute,
             view,
             await candidatesOf(view, signal),
+            await run(cycleConditions(ctx), signal),
           ),
           signal,
         );
-        return {
-          step: erased({
-            ...step,
-            spec: { ...step.spec, retries: step.spec.retries ?? 1 },
-          }),
-          vent,
-        };
+        return { step, vent };
       }
       case "map": {
         const params = readData(KindParams.map, input.params);

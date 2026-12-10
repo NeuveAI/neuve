@@ -2070,10 +2070,11 @@ test("through the real publisher: every unit has Guided, and a section is Facts 
   );
 });
 
-// A row with no proof recorded says Missing, and keeps the agent's reading.
+// A row no proof record serves shows no proof state and no sentence about proof, and keeps the
+// agent's reading.
 
-const MISSING =
-  "No test run or other proof is recorded for this condition, so it can't be shown met.";
+const NO_EVIDENCE =
+  "The Lane review found no evidence either way, judged for the whole file.";
 const NOT_CONFIRMED =
   "The Lane review's finding on this condition was not confirmed, judged for the whole file.";
 
@@ -2150,25 +2151,11 @@ const parseRows = (
   };
 };
 
-// A file the Lane review was listed no proof record for cannot have a row met; its no-evidence rows
-// say so in code's sentence, never that no evidence was found, and nothing is "judged for the whole
-// file".
-test("a no-evidence row whose file was listed no proof record is Missing, in the exact sentence", () => {
-  const { rows } = parseRows(proofCollected(0));
-  const [d1, d2] = rows;
-  for (const row of [d1!, d2!]) {
-    expect(row.status).toBe("no-evidence");
-    expect(row.proofState).toBe("missing");
-    expect(row.does).toBe(MISSING);
-    expect(row.does).not.toContain("judged for the whole file");
-    expect(row.does).not.toContain("no evidence either way");
-  }
-  // A row with no reading carries none.
-  expect("reading" in d2!).toBe(false);
-});
-
-test("without Missing, a refused met says the finding was not confirmed and plain no-evidence keeps its words", () => {
-  for (const fileProofs of [1, undefined]) {
+// A reader is shown only what a record stands behind. A file the Lane review was listed no proof
+// record for still cannot have a row met, but its rows carry no state and no sentence saying proof
+// is absent: they read as the Lane review found them, with or without records for the file.
+test("a no-evidence row says what the Lane review found and nothing about proof, whether or not its file has proof records", () => {
+  for (const fileProofs of [0, 1, undefined]) {
     const { rows } = parseRows(proofCollected(fileProofs));
     const [d1, d2] = rows;
     for (const row of [d1!, d2!]) {
@@ -2176,19 +2163,20 @@ test("without Missing, a refused met says the finding was not confirmed and plai
       expect("proofState" in row).toBe(false);
     }
     expect(d1!.does).toBe(NOT_CONFIRMED);
-    expect(d2!.does).toBe(
-      "The Lane review found no evidence either way, judged for the whole file.",
-    );
+    expect(d2!.does).toBe(NO_EVIDENCE);
+    expect(d2!.does).not.toContain("proof");
+    // A row with no reading carries none.
+    expect("reading" in d2!).toBe(false);
   }
 });
 
-// A met code refused keeps the agent's reading under Missing, as plain words with its cites in
-// evidence's local-ID form, never as a status.
-test("a repaired met keeps its reading text and cites under Missing", () => {
+// A met code refused keeps the agent's reading, as plain words with its cites in evidence's
+// local-ID form, never as a status.
+test("a repaired met keeps its reading text and cites, with no proof state", () => {
   const { rows } = parseRows(proofCollected(0));
   const d1 = rows[0]!;
   expect(d1.status).toBe("no-evidence");
-  expect(d1.proofState).toBe("missing");
+  expect("proofState" in d1).toBe(false);
   expect(d1.reading).toEqual({
     text: "The code reads as meeting this: helper splits on commas.",
     cites: [lineAt("src/parse.ts", 4), "p1"],
@@ -2362,7 +2350,8 @@ test("a not-met row with only refuted defects reads no evidence across the file 
 });
 
 test("a downgraded not-met row gives the refusal on a file with no proof records", () => {
-  const batch = buildWithTiedDefects({ fileProofs: 0 }).batches[0]!;
+  const out = buildWithTiedDefects({ fileProofs: 0 });
+  const batch = out.batches[0]!;
   const rows = batch.units
     .filter((unit) => unit.path === count.path)
     .map((unit) => unit.guided.rows.find((row) => row.row === tiedDefect.row)!);
@@ -2372,6 +2361,15 @@ test("a downgraded not-met row gives the refusal on a file with no proof records
     expect(row.does).toBe(NOT_CONFIRMED);
     expect(row).not.toHaveProperty("proofState");
   }
+  // The run log still measures it as Missing: a refused finding that no record serves is counted,
+  // though the row shows no state.
+  const measured = out.formed
+    .flatMap((formed) => formed.conditions.flat())
+    .filter(
+      (entry) => entry.path === count.path && entry.row === tiedDefect.row,
+    );
+  expect(measured).toHaveLength(2);
+  for (const entry of measured) expect(entry.proofState).toBe("missing");
 });
 
 test.each(["unconfirmed", "confirmed", "missing"] as const)(
@@ -2519,8 +2517,8 @@ test("through the real publisher: a Missing row's proof state and reading reach 
       row["does"],
     ]),
   ).toEqual([
-    ["D1", "no-evidence", "missing", MISSING],
-    ["D2", "no-evidence", "missing", MISSING],
+    ["D1", "no-evidence", undefined, NOT_CONFIRMED],
+    ["D2", "no-evidence", undefined, NO_EVIDENCE],
     [
       "D3",
       "not-met",
@@ -2589,40 +2587,28 @@ const twoSections = (
     ],
   ]);
 
-const UNANSWERED_MISSING =
-  "No reading of this file established this condition's outcome, and no test run or other proof is recorded for it.";
-
-// A row on a file with no proof record shows Missing, answered or not; a row no section answered
-// says both, in one sentence, and keeps its status.
-test("a 0-proof file with an unanswered row gets Missing, and says no reading established it", () => {
-  const d1: Rows = [
-    { row: "D1", status: "no-evidence", cites: [], reading: "" },
-  ];
-  const { rows } = parseRows(twoSections(d1, d1, { helper: 0, count: 0 }));
-  const [first, d2, d3] = rows;
-  expect(first!.does).toBe(MISSING);
-  for (const row of [d2!, d3!]) {
-    expect(row.status).toBe("no-evidence");
-    expect(row.proofState).toBe("missing");
-    expect(row.does).toBe(UNANSWERED_MISSING);
-  }
-});
-
-// A file the Lane review was listed proof records for keeps the standard words for a row no section
-// answered.
-test("a file with proof records and an unanswered row keeps the standard words", () => {
-  const d1: Rows = [
-    { row: "D1", status: "no-evidence", cites: [], reading: "" },
-  ];
-  const { rows } = parseRows(twoSections(d1, d1, { helper: 1, count: 1 }));
-  for (const row of rows.slice(1)) {
-    expect(row.status).toBe("no-evidence");
-    expect(row.does).toBe(
-      "No reading of this file established this condition's outcome.",
+// A row no section answered keeps the standard words, whether or not the Lane review was listed
+// proof records for its file: the sentence never adds that proof is absent.
+test.each([0, 1])(
+  "an unanswered row keeps the standard words on a file with %i proof record(s)",
+  (listed) => {
+    const d1: Rows = [
+      { row: "D1", status: "no-evidence", cites: [], reading: "" },
+    ];
+    const { rows } = parseRows(
+      twoSections(d1, d1, { helper: listed, count: listed }),
     );
-    expect("proofState" in row).toBe(false);
-  }
-});
+    expect(rows[0]!.does).toBe(NO_EVIDENCE);
+    expect("proofState" in rows[0]!).toBe(false);
+    for (const row of rows.slice(1)) {
+      expect(row.status).toBe("no-evidence");
+      expect(row.does).toBe(
+        "No reading of this file established this condition's outcome.",
+      );
+      expect("proofState" in row).toBe(false);
+    }
+  },
+);
 
 // A refused met's reading is the agent's, kept apart from the status: another section that answered
 // the row with no evidence, or not at all, never drops it.
@@ -2642,7 +2628,7 @@ test("two sections, one with a met-refused reading and one with no evidence or n
     const { rows } = parseRows(
       twoSections(refused, other, { helper: 0, count: 0 }),
     );
-    expect(rows[0]!.proofState).toBe("missing");
+    expect("proofState" in rows[0]!).toBe(false);
     expect(rows[0]!.reading).toEqual({
       text: "The code reads as meeting this: helper splits on commas.",
       cites: [lineAt("src/parse.ts", 4)],
@@ -2685,7 +2671,7 @@ test("two sections read apart, met and not-met: both readings are kept within bo
 
 // The stored decision is read back through a strict schema before anything is published; a row
 // field the schema lacks fails every read of a decision that holds it.
-test("a stored decision whose rows carry a proof state and a reading reads back through settledOf equal, and one without them still reads", async () => {
+test("a stored decision whose rows carry a reading reads back through settledOf equal, and so does one without it and one that holds the Missing state", async () => {
   const { out } = build({
     groups: [linked],
     collected: proofCollected(0),
@@ -2695,7 +2681,6 @@ test("a stored decision whose rows carry a proof state and a reading reads back 
   const rows = out.batches.flatMap((batch) =>
     batch.units.flatMap((unit) => unit.guided.rows),
   );
-  expect(rows.some((row) => row.proofState === "missing")).toBe(true);
   expect(rows.some((row) => row.reading !== undefined)).toBe(true);
   // The same batches as a decision stored before rows had either field.
   const old = plain(out.batches).map((batch) => ({
@@ -2716,7 +2701,21 @@ test("a stored decision whose rows carry a proof state and a reading reads back 
     run: (<A, E>(effect: Effect.Effect<A, E, never>) =>
       store.run(effect)) as never,
   };
-  for (const batches of [plain(out.batches), old]) {
+  // A decision stored while rows still said Missing: it must go on reading.
+  const missing = plain(out.batches).map((batch) => ({
+    ...batch,
+    units: batch.units.map((unit) => ({
+      ...unit,
+      guided: {
+        ...unit.guided,
+        rows: unit.guided.rows.map((row) => ({
+          ...row,
+          proofState: "missing" as const,
+        })),
+      },
+    })),
+  }));
+  for (const batches of [plain(out.batches), old, missing]) {
     const decision = { settled: batches, totals: out.totals, gaps: [] };
     const text = JSON.stringify(decision);
     const bytes = new TextEncoder().encode(text);

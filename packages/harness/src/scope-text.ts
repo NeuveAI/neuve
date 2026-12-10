@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { estimateTokens } from "./budget.ts";
+import { doneWhenItems } from "./checklist.ts";
 import {
   dataBlock,
   sectionBody,
@@ -11,11 +12,6 @@ import type { ChangeMap } from "./review-map.ts";
 import { scopeStratum } from "./scope.ts";
 
 // Candidate obligations
-
-const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
-/** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
-const DONE_WHEN = /\bdone when\b|\bacceptance\b|\bdefinition of done\b/i;
-const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 
 /**
  * Checklist items under "Done when" or acceptance headings of fetched scope, with their exact text,
@@ -33,30 +29,19 @@ export const candidateObligations = (ctx: LookupContext) =>
         continue;
       const read = yield* sourceText(ctx, source);
       if (read.text === undefined) continue;
-      const lines = read.text.split("\n");
-      let level: number | undefined;
-      lines.forEach((line, index) => {
-        const heading = HEADING.exec(line);
-        if (heading !== null) {
-          const depth = heading[1]!.length;
-          if (level !== undefined && depth <= level) level = undefined;
-          if (DONE_WHEN.test(heading[2]!)) level = depth;
-          return;
-        }
-        if (level === undefined) return;
-        const item = ITEM.exec(line);
-        if (item === null || out.length >= 60) return;
+      for (const item of doneWhenItems(read.text)) {
+        if (out.length >= 60) break;
         const section = source.sections.find(
-          (entry) => entry.startLine <= index + 1 && entry.endLine >= index + 1,
+          (entry) => entry.startLine <= item.line && entry.endLine >= item.line,
         );
-        if (section === undefined) return;
+        if (section === undefined) continue;
         out.push({
           id: `O${out.length + 1}`,
           sourceId: source.id,
           sectionId: section.id,
-          text: item[1]!.trim().slice(0, 400),
+          text: item.text.slice(0, 400),
         });
-      });
+      }
     }
     return out;
   });
