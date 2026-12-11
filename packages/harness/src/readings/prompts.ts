@@ -34,7 +34,7 @@ export const CALLER_ROWS =
  */
 export const ROW_READING = {
   sentence:
-    "For every row, also give its reading: what the changed code, and any test the reading shows, does of what the row asks, in one or two short sentences, citing the lines that show it; the reading is never a status. For a met row, name the cited record that observed what the row asks. A claim about run-time behaviour from reading alone leaves the row at no-evidence. Keep the claim in the row's reading.",
+    "For every row, also give its reading: whether the changed code, and any test the reading shows, does what the row asks, in one or two short sentences, citing the lines that show it; the reading is never a status. For a met row, name the cited record that observed what the row asks. A claim about run-time behaviour from reading alone leaves the row at no-evidence. Keep the claim in the row's reading.",
   key: "reading: whether the changed code, and any test the reading shows, does what the row asks, in at most 240 characters",
 } as const;
 
