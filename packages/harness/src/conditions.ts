@@ -3,6 +3,7 @@ import { Conditions } from "@neuve/records-core";
 import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
+import { conditionOverall } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
 
 /**
@@ -204,9 +205,9 @@ export interface JudgedOnUnit {
 }
 
 /**
- * A condition's overall figure across the units that showed it (`overall`). Status: not met when any
- * unit reads not met, otherwise met when any reads met, otherwise no evidence. Proof state: the
- * weakest across the units the condition is attached to, now (its row there read met or not met)
+ * A condition reads not met if any unit showing it reads not met, met if at least one unit shows it
+ * and all read met, and no evidence otherwise. The proof state is the weakest across the units
+ * the condition is attached to, now (its row there read met or not met)
  * or by an earlier review (on the unit's file). A unit where the row read no evidence and that holds
  * no attachment does not count while any of them does. Where none does, the condition is attached
  * nowhere yet, and every unit that showed it counts.
@@ -215,17 +216,12 @@ export const overallFigure = (
   shown: ReadonlyArray<Pick<JudgedOnUnit, "path" | "status" | "proofState">>,
   attachedPaths: ReadonlySet<string>,
 ) => {
-  const status = shown.some((unit) => unit.status === "not-met")
-    ? ("not-met" as const)
-    : shown.some((unit) => unit.status === "met")
-      ? ("met" as const)
-      : ("no-evidence" as const);
   const found = shown.filter(
     (unit) => unit.status !== "no-evidence" || attachedPaths.has(unit.path),
   );
   const attached = found.length === 0 ? shown : found;
   return {
-    status,
+    status: conditionOverall(shown).status,
     proofState:
       PROOF_WEAKEST.find((state) =>
         attached.some((unit) => unit.proofState === state),
