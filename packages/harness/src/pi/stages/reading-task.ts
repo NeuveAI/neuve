@@ -84,6 +84,10 @@ import {
   claimKey,
   claimVerifyStep,
   commentKey,
+  metEvidence,
+  reviewClaims,
+  type ClaimEvidence,
+  type DefectEvidence,
 } from "../../readings/claims.ts";
 import { withFound, type HybridSearch } from "../../readings/found.ts";
 import {
@@ -134,7 +138,7 @@ import { repositoryOwner } from "../../budget/owner.ts";
 /**
  * The section readings inside a review: one durable task per reading group and
  * kind, which runs the kind's step, re-reads once what the step left unanswered, checks each
- * distinct defect claim of a Lane review, and always ends `completed` (or `aborted` at the
+ * distinct claim of a Lane review, and always ends `completed` (or `aborted` at the
  * cut-off), never failed: a reading that failed is "not judged", never the review's failure. Its
  * result names stored computations and sections only; it carries no model text.
  *
@@ -320,7 +324,7 @@ export type ReadingTaskResult = {
   /** The step computations that hold the answers (the read, then the re-read). */
   readonly steps: ReadonlyArray<string>;
   /**
-   * Lane review: each distinct defect claim, checked once (one check per claim key),
+   * Lane review: each distinct claim, checked once (one check per claim key),
    * the first section it was found on and its check's computation. The same claim may sit on more
    * than one section: the collector gives its check's outcome to every section whose final
    * judgement holds the key (`readings/collect.ts`), never to `section` alone.
@@ -383,6 +387,19 @@ export const failureLabel = (
         ? detail["tag"]
         : undefined;
   return label !== undefined && LABEL.test(label) ? label : "unknown";
+};
+
+/** The claims on answered sections, in the order the Lane review read them. */
+const claimsIn = (stored: LaneReviewStored, plan: ReadingPlan) => {
+  const paths = new Map(plan.sections.map(({ key, path }) => [key, path]));
+  return laneReviewOutcomes(stored, plan).flatMap(({ key, outcome }) =>
+    outcome.judged
+      ? reviewClaims(paths.get(key)!, outcome.judgement).map((claim) => ({
+          section: key,
+          claim,
+        }))
+      : [],
+  );
 };
 
 type Claimed = {
@@ -1207,20 +1224,8 @@ export const readEvidence = (
     signal,
   );
 
-/**
- * The range's proof records as a reading lists them, with each one's currency for every given path
- * (`Proofs.describeCurrency`), as `fill` reads them. A record that names a condition in force is
- * measured, on every path, against that path and every file the condition is attached to: if any
- * of them changed after the record's commit, the record is out of date for that condition
- * wherever its row is shown. None when the list cannot be read.
- */
-const proofsFor = async (
-  ctx: Ctx,
-  run: Run,
-  paths: ReadonlyArray<string>,
-  signal?: AbortSignal,
-): Promise<ReadonlyArray<ReadingProof>> => {
-  const listed = await remembered(
+const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
+  remembered(
     ctx,
     "proofs",
     (shared) =>
@@ -1236,6 +1241,21 @@ const proofsFor = async (
       ),
     signal,
   );
+
+/**
+ * The range's proof records as a reading lists them, with each one's currency for every given path
+ * (`Proofs.describeCurrency`), as `fill` reads them. A record that names a condition in force is
+ * measured, on every path, against that path and every file the condition is attached to: if any
+ * of them changed after the record's commit, the record is out of date for that condition
+ * wherever its row is shown. None when the list cannot be read.
+ */
+const proofsFor = async (
+  ctx: Ctx,
+  run: Run,
+  paths: ReadonlyArray<string>,
+  signal?: AbortSignal,
+): Promise<ReadonlyArray<ReadingProof>> => {
+  const listed = await listedProofs(ctx, run, signal);
   if (listed.length === 0) return [];
   const currency = await remembered(
     ctx,
@@ -1427,7 +1447,7 @@ export const assessedOf = async (
 /**
  * The agent of one reading step, from its durable parameters (run.ts): the stored plan rendered
  * for the group (only the `only` sections for a re-read), the Assess or Lane review step over it,
- * or the check of one defect claim.
+ * or the check of one claim.
  */
 export const readingStep = async (
   ctx: Ctx,
@@ -1448,14 +1468,32 @@ export const readingStep = async (
     const inputs = { ...step.inputs, search: ctx.config.hybridSearch.rows };
     return { ...step, inputs };
   };
+  const check = (
+    p: KindParams<"verify-claim">,
+    section: string,
+    inputs: ClaimEvidence,
+  ) =>
+    withStepEffort(
+      erased(
+        keyedSearch(
+          claimVerifyStep({
+            key: p.claim,
+            section,
+            ...inputs,
+            turnLimit: turnLimitFor(ctx.config, "verify"),
+          }),
+        ),
+      ),
+      p.effort,
+    );
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,
-    comment: Parameters<typeof claimVerifyStep>[0]["comment"],
+    comment: DefectEvidence["comment"],
     reading: { readonly text: string },
     found?: ReadonlyArray<FoundRow>,
     cited: ReadonlyArray<Anchor> = [],
-    doneWhen?: Parameters<typeof claimVerifyStep>[0]["doneWhen"],
+    doneWhen?: DefectEvidence["doneWhen"],
   ) => {
     const anchors = [
       ...new Map(
@@ -1472,23 +1510,7 @@ export const readingStep = async (
             claimEvidence(ctx.repository, anchors, await view()),
             signal,
           );
-    return withStepEffort(
-      erased(
-        keyedSearch(
-          claimVerifyStep({
-            key: p.claim,
-            section,
-            comment,
-            reading,
-            evidence,
-            found,
-            doneWhen,
-            turnLimit: turnLimitFor(ctx.config, "verify"),
-          }),
-        ),
-      ),
-      p.effort,
-    );
+    return check(p, section, { comment, reading, evidence, found, doneWhen });
   };
   if (input.kind === "verify-claim" && input.params.crossBatch !== undefined) {
     const { comment, section } = input.params.crossBatch;
@@ -1530,22 +1552,30 @@ export const readingStep = async (
       storedOutput(ctx, p.answer, LaneReviewStored),
       signal,
     );
-    const found = laneReviewOutcomes(stored, plan).flatMap(
-      ({ key, outcome }) =>
-        outcome.judged
-          ? outcome.judgement.comments
-              .filter(
-                (comment) =>
-                  comment.kind === "defect" && claimKey(comment) === p.claim,
-              )
-              .map((comment) => ({ key, comment }))
-          : [],
-    )[0];
+    const found = claimsIn(stored, plan).find(
+      ({ claim }) => claim.key === p.claim,
+    );
     if (found === undefined)
       throw new Error(
-        `The Lane review answer ${p.answer} holds no defect claim ${p.claim}`,
+        `The Lane review answer ${p.answer} holds no claim ${p.claim}`,
       );
-    const row = found.comment.row;
+    const { claim, section } = found;
+    if ("answer" in claim) {
+      const row = stored.listed.rows
+        .flatMap((file) => file.rows)
+        .find((row) => row.row === claim.answer.row);
+      if (row === undefined) throw new Error("Missing done-when condition");
+      const records = await listedProofs(ctx, run, signal);
+      const excerpts = await run(
+        withRecords(
+          ctx,
+          Effect.forEach(claim.proofIds, (id) => metEvidence(id, records)),
+        ),
+        signal,
+      );
+      return check(p, section, { met: claim, condition: row.text, excerpts });
+    }
+    const row = claim.comment.row;
     const doneWhen =
       p.frame === undefined || row === null
         ? undefined
@@ -1554,8 +1584,8 @@ export const readingStep = async (
           );
     const keys = new Set(group.keys);
     const sections = plan.sections.filter(({ key }) => keys.has(key));
-    const only = new Set([found.key]);
-    const cited = found.comment.cites.flatMap((cite) => {
+    const only = new Set([section]);
+    const cited = claim.comment.cites.flatMap((cite) => {
       const anchor = storedLineCite(cite);
       if (anchor === undefined) return [];
       let path = anchor.path;
@@ -1577,7 +1607,7 @@ export const readingStep = async (
     const reading = renderReading(plan, params.group, {
       for: "lane-review",
       check: true,
-      firstSection: found.key,
+      firstSection: section,
       hunks,
       structures,
       only: [...only],
@@ -1587,16 +1617,16 @@ export const readingStep = async (
           : {
               ...evidence,
               sections: evidence.sections
-                .filter(({ key }) => key === found.key)
+                .filter(({ key }) => key === section)
                 .map(({ found: _found, ...section }) => section),
             },
     });
     return verifyClaim(
       p,
-      found.key,
-      found.comment,
+      section,
+      claim.comment,
       reading,
-      sectionEvidence(evidence, found.key).found,
+      sectionEvidence(evidence, section).found,
       cited,
       doneWhen,
     );
@@ -2240,7 +2270,7 @@ export const readingTask = (
     };
   };
 
-  /** A Lane review's distinct defect claims on the sections it judged, from its stored answers. */
+  /** A Lane review's distinct claims on the sections it judged, from its stored answers. */
   const claimsOf = async (
     input: ReadingTaskInput,
     runtime: Runtime,
@@ -2267,17 +2297,12 @@ export const readingTask = (
       );
       for (const comment of stored.answer.crossBatchClaims ?? [])
         cross.push({ answer: key, comment });
-      const answered = new Set(
-        stored.sections.filter((s) => !stored.unanswered.includes(s)),
-      );
-      for (const { key: section, outcome } of laneReviewOutcomes(stored, plan))
-        if (outcome.judged && answered.has(section) && !notJudged.has(section))
-          for (const comment of outcome.judgement.comments) {
-            if (comment.kind !== "defect") continue;
-            const claim = claimKey(comment);
-            if (!claims.some((held) => held.key === claim))
-              claims.push({ key: claim, section, answer: key });
-          }
+      for (const { section, claim } of claimsIn(stored, plan))
+        if (
+          !notJudged.has(section) &&
+          !claims.some((held) => held.key === claim.key)
+        )
+          claims.push({ key: claim.key, section, answer: key });
     }
     if (cross.length === 0) return claims;
     // A stored reading task may carry the front task in place of its Map key.

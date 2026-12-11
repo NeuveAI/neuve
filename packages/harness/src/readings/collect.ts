@@ -62,7 +62,7 @@ import type {
   SettledBriefings,
 } from "./briefing-settle.ts";
 import type { LaneReviewJudgement } from "./answers.ts";
-import { ClaimStored, claimKey, claimVerdict } from "./claims.ts";
+import { ClaimStored, claimKey, claimVerdict, reviewClaims } from "./claims.ts";
 import {
   gapKindOf,
   type CarriedFrom,
@@ -785,7 +785,9 @@ export const settledBriefingsOf = async (input: {
 type SectionCause = NotJudgedCause;
 
 /** One planned section's outcomes from both readings, the claims on it, and the steps they came from. */
-type Collected = CollectedSection & { readonly claims: Array<Claim> };
+type Collected = CollectedSection & {
+  readonly claims: Array<CollectedSection["claims"][number]>;
+};
 
 const lines = (section: PlanSection) =>
   section.owned.map(
@@ -1708,7 +1710,7 @@ export const readingsPort = (
           set(entry.section, { judged: false, cause: entry.cause });
         // Each claim is checked once, however many sections it sits on (one check per claim key).
         // Its outcome goes to every section of the group whose final Lane review judgement holds a
-        // defect comment with that key: read from the judgement each section ends with, so a
+        // claim with that key: read from the judgement each section ends with, so a
         // resumed run, and a re-read that drops or adds the comment, leave each section exactly the
         // claims its judgement holds.
         const checked = new Map<
@@ -1741,9 +1743,11 @@ export const readingsPort = (
         for (const section of group.keys) {
           const held = collected.get(section);
           if (held === undefined || !held.review.judged) continue;
-          for (const comment of held.review.judgement.comments) {
-            if (comment.kind !== "defect") continue;
-            const id = claimKey(comment);
+          for (const claim of reviewClaims(
+            sectionByKey.get(section)!.path,
+            held.review.judgement,
+          )) {
+            const id = claim.key;
             const check = checked.get(id);
             if (check === undefined || held.claims.some((c) => c.id === id))
               continue;
@@ -1752,6 +1756,7 @@ export const readingsPort = (
               id,
               source: "lane-review",
               verify: check.verify,
+              ...("answer" in claim ? { met: true as const } : {}),
             });
           }
         }

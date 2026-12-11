@@ -38,6 +38,7 @@ import {
 import { ChangeMap } from "./review-map.ts";
 import { snapshotByKey, type ScopeSnapshot } from "./scope.ts";
 import { RangeManifest } from "./manifest.ts";
+import { conditionOverall } from "./proof-state.ts";
 import { qualificationWords } from "./reader-text.ts";
 import type { StageRecord } from "./pipeline.ts";
 import {
@@ -1441,25 +1442,13 @@ export const publishPacket = (ctx: PublishContext, inputs: PublishInputs) =>
         }
         // The batch digest, with each obligation's overall status across its units, then
         // the comments before the dispositions that rest on them (the append rule checks it).
-        const obligations = [...acrossUnits].map(([row, entry]) => {
-          const required = entry.units.filter((u) => u.required);
-          // In the Guided statuses' own words: met, not met or no evidence, or met on n of m units.
-          const met = required.filter((u) => u.status === "met").length;
-          const overall = required.some((u) => u.status === "not-met")
-            ? "not-met"
-            : required.length > 0 && met === required.length
-              ? "met"
-              : met > 0
-                ? `met on ${met} of ${required.length} units`
-                : "no-evidence";
-          return {
-            row,
-            text: entry.text,
-            basis: entry.basis,
-            overall,
-            units: entry.units,
-          };
-        });
+        const obligations = [...acrossUnits].map(([row, entry]) => ({
+          row,
+          text: entry.text,
+          basis: entry.basis,
+          overall: conditionOverall(entry.units).digest,
+          units: entry.units,
+        }));
         const digestValue = { ...batch.digest, obligations };
         const digestKey = yield* content(
           {
