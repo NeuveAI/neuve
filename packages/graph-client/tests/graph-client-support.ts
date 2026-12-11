@@ -140,6 +140,10 @@ const stableCalls = parallelMode && (command === "query" || command === "neighbo
 const diagnostic = { code: "W_FIXTURE", severity: "warning", file_path: "source.custom", language: "FixtureLanguage", effect_on_semantic_completeness: "fixture warning", detail: "preserved" };
 const declared = mode === "language-neutral" ? ["FixtureLanguageA", "FixtureLanguageB"] : ["FixtureLanguage"];
 if (command === "version") {
+  if (mode === "version-blocked") {
+    writeFileSync(controlRoot + "/version-started", "started");
+    await Bun.sleep(60_000);
+  }
   console.log(JSON.stringify(mode === "malformed-version" ? {} : { identity_revision: "2", provider: mode === "wrong-version-provider" ? "other-graph" : "entire-graph", version: "fixture", ...(mode === "bad-build-identity" ? { build_identity: "a".repeat(64) } : mode === "malformed-build-identity" ? { build_identity: 42 } : mode === "reported-build-identity" ? { build_identity: createHash("sha256").update(readFileSync(import.meta.path)).digest("hex") } : {}) }));
 } else if (command === "capabilities") {
   console.log(JSON.stringify(mode === "malformed-capabilities" ? { schema_version: "2.0", provider: "entire-graph" } : {

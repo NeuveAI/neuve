@@ -11,7 +11,11 @@ import {
   QUERY_DEFAULTS,
   assumedRepositoryLine,
 } from "./boundary.ts";
-import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
+import {
+  collectPublicQueryResult,
+  runQueryGraph,
+  scopeReadUnavailable,
+} from "./graph-query.ts";
 import type { PublicQueryEvent } from "./domain.ts";
 import { execute, runRecordsCli } from "./records-cli.ts";
 import {
@@ -208,7 +212,7 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
         ? new CliFailure(
             "failed",
             "graph_engine_unavailable",
-            `No scope or code was read. ${error.message}`,
+            scopeReadUnavailable(error),
           )
         : error;
     if (assumedRepository === undefined) throw queryError;
