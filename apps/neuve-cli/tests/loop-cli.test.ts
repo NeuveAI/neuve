@@ -34,6 +34,7 @@ const ENV = {
   NEUVE_SESSION: "",
   CLAUDE_CODE_SESSION_ID: "",
   CODEX_THREAD_ID: "",
+  NEUVE_ACE_CHAT: "",
 };
 
 const git = (root: string, ...args: Array<string>) => {
@@ -261,6 +262,47 @@ test("neuve loop decide is refused when its process owns agent sessions, even tw
       ),
     );
   const refused = decide();
+  expect(refused.code).not.toBe(0);
+  expect(refused.err).toContain("runs inside an agent session");
+  expect(await execute(withStore(root, "read", Log.history({})))).toHaveLength(
+    before.length,
+  );
+});
+
+test("neuve loop decide is refused inside an Ace channel even when its chat is not named", async () => {
+  const root = await fixture();
+  const row = Ancestry.snapshotProcesses()?.get(process.pid);
+  if (row === undefined)
+    throw new Error("the process table can't be read here");
+  await execute(
+    withStore(
+      root,
+      "write",
+      Sessions.writeSession(storeLocationIn(join(root, ".git")), {
+        version: 1,
+        harness: Identity.ACE_CHANNEL_HARNESS,
+        sessionId: "channel",
+        actorId: Identity.agentFingerprint({
+          harness: Identity.ACE_CHANNEL_HARNESS,
+          sessionId: "channel",
+        }),
+        owner: Ancestry.identityOf(row),
+      }),
+    ),
+  );
+  const before = await execute(withStore(root, "read", Log.history({})));
+  // ENV leaves the chat variable unset, so no chat of the channel is named.
+  const refused = neuve(
+    root,
+    "loop",
+    "decide",
+    "main..work",
+    mintUlid(),
+    "--resolution",
+    "held",
+    "--reason",
+    "It stands.",
+  );
   expect(refused.code).not.toBe(0);
   expect(refused.err).toContain("runs inside an agent session");
   expect(await execute(withStore(root, "read", Log.history({})))).toHaveLength(

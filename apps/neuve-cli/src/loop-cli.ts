@@ -485,9 +485,9 @@ export const runLoopCli = async (args: readonly string[]): Promise<number> => {
         withStore(repository, "write", (location) =>
           Effect.gen(function* () {
             const caller = yield* Caller.resolveCaller(location, {});
-            // Only a call with no agent session around it is a person's: one session, several, or
-            // a process table that could not be read all refuse.
-            if (caller._tag !== "None")
+            // Only a call with no agent session around it is a person's: one session, several, an
+            // Ace channel whose chat is not named, or a process table that could not be read all refuse.
+            if (caller._tag !== "None" || caller.aceChannel !== undefined)
               return yield* new Disagreements.DisagreementRefused({
                 message:
                   caller._tag === "Unavailable"
