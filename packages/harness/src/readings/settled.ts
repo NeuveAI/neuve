@@ -13,6 +13,7 @@ import { overlaps, requirementsProof } from "../disposition.ts";
 import { addedLines, LANE_RULE_VERSION } from "../lane-rule.ts";
 import type { ManifestHunk } from "../manifest.ts";
 import type { NamedProof } from "../proof-state.ts";
+import { clipText } from "../publish.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
   MET_READING,
@@ -22,7 +23,13 @@ import {
   type Effect as ImpactEffect,
   type LaneReviewJudgement,
 } from "./answers.ts";
-import { COMMENT_ID, claimAnchor, claimKey, commentKey } from "./claims.ts";
+import {
+  COMMENT_ID,
+  claimAnchor,
+  claimKey,
+  commentKey,
+  metClaim,
+} from "./claims.ts";
 import {
   decideSection,
   type UndecidedCause,
@@ -62,6 +69,7 @@ import {
   citeSide,
   narrowedCite,
   unitLeadOf,
+  unitTag,
   unitTitleOf,
   wholeSentences,
   type HunkRange,
@@ -651,8 +659,8 @@ export type PlannedSection = PlanSection & { readonly cause?: UnreadCause };
 export interface CollectedSection {
   readonly assess: ReadingOutcome<AssessJudgement>;
   readonly review: ReadingOutcome<LaneReviewJudgement>;
-  /** The Lane review's defect claims on it, with their Verify outcomes. */
-  readonly claims: ReadonlyArray<Claim>;
+  /** Met claims settle Guided rows only. Only defects may support a request for changes. */
+  readonly claims: ReadonlyArray<Claim & { readonly met?: true }>;
   /** The stored step whose judgement it holds, per reading: what a line cite of it names. */
   readonly steps: {
     readonly assess: string | null;
@@ -1088,7 +1096,7 @@ export interface DecidedSection {
    * excluded list does not name (no reason is guessed for it). It is in no batch and counts as pending.
    */
   readonly decision: DecideOutput | null;
-  /** Every claim on it: the Lane review's and confirmed incoming claims. */
+  /** Defect claims from its Lane review and confirmed incoming defects. */
   readonly claims: ReadonlyArray<Claim>;
 }
 
@@ -1213,10 +1221,9 @@ export const decideSections = (input: {
   };
   const claimsOf = (key: string): ReadonlyArray<Claim> => {
     const claims = new Map(
-      (input.collected.get(key)?.claims ?? []).map((claim) => [
-        claim.id,
-        claim,
-      ]),
+      (input.collected.get(key)?.claims ?? [])
+        .filter((claim) => !claim.met)
+        .map((claim) => [claim.id, claim]),
     );
     for (const report of input.incoming?.get(key) ?? [])
       if (report.comment.kind === "defect")
@@ -1908,6 +1915,7 @@ const rowsWithDefectsOf = (collected: SettledInput["collected"]) => {
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
  * each at the worst settled status across the unit's sections. A missing answer gives no-evidence.
+ * A met answer needs a confirmed claim about its proof records.
  * A not-met answer needs a tied defect on that file from the same Lane review step that Verify
  * did not refute. Otherwise it reads no-evidence and keeps its reading. Review and suggestion
  * where an agent decided: the unit has a verdict and no section is undecided; the suggestion only
@@ -1946,11 +1954,10 @@ const guidedOf = (input: {
    */
   readonly attachedHere?: ReadonlySet<string> | undefined;
   readonly attachedAnywhere?: ReadonlySet<string> | undefined;
-  /**
-   * Receives each row that reads no evidence and that no proof record serves, for the run log.
-   * The row itself says nothing of it.
-   */
-  readonly unserved?: Set<string> | undefined;
+  /** Rows no proof record serves, for the run log. */
+  readonly unserved: Set<string>;
+  /** Rows that need a note on this unit's briefing. */
+  readonly uncovered: Set<string>;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
@@ -1962,7 +1969,16 @@ const guidedOf = (input: {
       return {
         ...judgement,
         rows: judgement.rows.map((answer) => {
-          if (
+          if (answer.status === "met") {
+            const { key } = metClaim(unit.path, answer, judgement);
+            if (
+              section.claims.some(
+                (claim) => claim.id === key && claim.verify === "confirmed",
+              )
+            )
+              return answer;
+            input.uncovered.add(answer.row);
+          } else if (
             answer.status !== "not-met" ||
             input.rowsWithDefects.has(
               reviewRowKey(section.steps.review, unit.path, answer.row),
@@ -2005,8 +2021,7 @@ const guidedOf = (input: {
       const conditionId = input.conditionIds?.get(row.id);
       // No record serves the row, whatever its status, a refused finding's included: its file the
       // Lane review was listed no proof record for, or its recorded condition none of the listed
-      // records serves. Noted for the run log only: the row shows no state and no sentence for what
-      // is not recorded.
+      // records serves.
       const missing =
         serving.length === 0 &&
         (reviews.some((review) => review?.fileProofs === 0) ||
@@ -2014,12 +2029,13 @@ const guidedOf = (input: {
             reviews.some((review) => review?.rowProofs !== undefined)));
       // A met row passed the met rule on the records it cites, so it is Proven whatever else
       // names its condition; otherwise the weakest state among what serves it.
-      if (missing) input.unserved?.add(row.id);
+      if (missing) input.unserved.add(row.id);
       const unattached =
         conditionId !== undefined &&
         status === "no-evidence" &&
         input.attachedHere?.has(conditionId) !== true &&
         input.attachedAnywhere?.has(conditionId) === true;
+      if (missing && !unattached) input.uncovered.add(row.id);
       const proofState =
         missing || unattached
           ? undefined
@@ -2910,6 +2926,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       withheld.push(...held);
       const restsOnNote = `This request for changes rests on ${plural(rests.length, "confirmed defect")}.`;
       const unserved = new Set<string>();
+      const uncovered = new Set<string>();
       const attachedAnywhere = new Set(
         [...(input.attached?.values() ?? [])].flatMap((ids) => [...ids]),
       );
@@ -2954,7 +2971,21 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         attachedHere: input.attached?.get(unit.path),
         attachedAnywhere,
         unserved,
+        uncovered,
       });
+      const disclosed = new Set<string>();
+      for (const row of guided.rows) {
+        if (!uncovered.has(row.row)) continue;
+        const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
+        if (disclosed.has(id)) continue;
+        disclosed.add(id);
+        gaps.push({
+          key: `review-gap:${unitTag(unit)}:${id}`,
+          kind: "review-gap",
+          unit: at,
+          detail: `No recorded proof covers the condition "${clipText(row.text, 120)}".`,
+        });
+      }
       const unitKey = unitKeyOf({ sectionKeys: [...unit.sectionKeys] });
       guidedConditions.push(
         guided.rows.map((row) => ({

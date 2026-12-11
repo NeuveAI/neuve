@@ -18,7 +18,12 @@ import {
   type LaneReviewJudgement,
 } from "../src/readings/answers.ts";
 import { readingIndexOf } from "../src/readings/reading.ts";
-import { COMMENT_ID, claimKey, commentKey } from "../src/readings/claims.ts";
+import {
+  COMMENT_ID,
+  claimKey,
+  commentKey,
+  metClaim,
+} from "../src/readings/claims.ts";
 import { REMOVED_TEXT, codeFactsOf } from "../src/readings/code-facts.ts";
 import { planReadings, type ReadingPlan } from "../src/readings/plan.ts";
 import { noStructure } from "../src/sections.ts";
@@ -211,6 +216,8 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly conditionIds?: ReadonlyMap<string, string>;
+  readonly attached?: ReadonlyMap<string, ReadonlySet<string>>;
 }) => {
   const collected = options.collected ?? collectedFor();
   const decided = decideSections({
@@ -234,7 +241,8 @@ const build = (options: {
       frame: options.frame ?? NO_ROWS,
       sections: decided.sections,
       collected,
-
+      conditionIds: options.conditionIds,
+      attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
     }),
   };
@@ -1281,6 +1289,15 @@ const judgedWith = (
   },
 });
 
+const confirmedMet = (row: string, reading = "") =>
+  ({
+    id: metClaim(count.path, { row, reading, status: "met", cites: [] }, {})
+      .key,
+    source: "lane-review",
+    verify: "confirmed",
+    met: true,
+  }) as const;
+
 /**
  * helper and count are both human-required, so they are one unit of src/parse.ts. helper finds D1
  * met (citing a proof record) and D2 met; count finds D1 met and D2 not met (each citing its own
@@ -1306,7 +1323,7 @@ const guidedCollected = (
             { row: "D2", status: "met", cites: ["src/parse.ts:new:4-4"] },
             { row: "D3", status: "no-evidence", cites: [] },
           ]),
-        claims: [],
+        claims: [confirmedMet("D1"), confirmedMet("D2")],
         steps: STEP,
       },
     ],
@@ -1318,7 +1335,7 @@ const guidedCollected = (
             review: judgedWith("approve", [
               { row: "D1", status: "met", cites: ["src/parse.ts:new:11-11"] },
             ]),
-            claims: [],
+            claims: [confirmedMet("D1")],
             steps: STEP,
           }
         : {
@@ -1336,6 +1353,7 @@ const guidedCollected = (
               { comments: [{ ...defect, row: "D2" }] },
             ),
             claims: [
+              confirmedMet("D1"),
               {
                 id: claimKey(defect),
                 source: "lane-review",
@@ -2165,6 +2183,136 @@ const parseRows = (
   };
 };
 
+/** Two sections share one file reading. The second row has one record and the third has none. */
+const checkedRows = (
+  verify: CollectedSection["claims"][number]["verify"] | undefined,
+) => {
+  const collected = proofCollected(3);
+  const met = {
+    row: "D1",
+    status: "met",
+    cites: ["p1", "p2"],
+    reading: "Both checks counted the items.",
+  } as const;
+  const rows: Rows = [
+    met,
+    { row: "D2", status: "no-evidence", cites: ["p3"] },
+    { row: "D3", status: "no-evidence", cites: [] },
+  ];
+  const rowProofs = [
+    { row: "D1", state: "proven", proofIds: met.cites },
+    { row: "D2", state: "thin", proofIds: ["p3"] },
+  ] as const;
+  const id = metClaim(count.path, met, { rowProofs }).key;
+  for (const section of [helper, count])
+    collected.set(section.key, {
+      ...collected.get(section.key)!,
+      review: judgedWith("approve", rows, { fileProofs: 3, rowProofs }),
+      claims:
+        verify === undefined
+          ? []
+          : [{ id, source: "lane-review", verify, met: true }],
+    });
+  return collected;
+};
+
+// A proof check settles the row without turning a confirmed observation into a defect.
+test.each([
+  "confirmed",
+  "refuted",
+  "unconfirmed",
+  "not-reached",
+  "missing",
+] as const)(
+  "a met claim with outcome %s keeps its reading and needs confirmation",
+  (verify) => {
+    const { rows, out } = parseRows(
+      checkedRows(verify === "missing" ? undefined : verify),
+    );
+    expect(rows[0]!.status).toBe(
+      verify === "confirmed" ? "met" : "no-evidence",
+    );
+    expect(rows[0]!.reading).toEqual({
+      text: "Both checks counted the items.",
+      cites: ["p1", "p2"],
+    });
+    if (verify !== "confirmed") expect(rows[0]!.does).toBe(NOT_CONFIRMED);
+    expect(
+      out.batches[0]!.units.find((u) => u.path === count.path)?.verdict,
+    ).toBe("approve");
+  },
+);
+
+// A repeated section must not repeat a note, and the same condition belongs only where proof is judged.
+test("unserved conditions and refused met claims give one stable briefing gap per unit", () => {
+  const conditionIds = new Map([
+    ["D1", "count-items"],
+    ["D2", "empty-strings"],
+    ["D3", "plural"],
+  ]);
+  const gaps = (
+    verify: "confirmed" | "refuted" | "unconfirmed",
+    elsewhere = false,
+  ) => {
+    const batch = build({
+      groups: [group("m1", [count.path], linked.doneWhen)],
+      frame: FRAME,
+      collected: checkedRows(verify),
+      conditionIds,
+      attached: new Map([
+        [elsewhere ? drop.path : count.path, new Set(["plural"])],
+      ]),
+    }).out.batches[0]!;
+    return batch.gaps?.filter((g) => g.kind === "review-gap") ?? [];
+  };
+  const tag = sha256Hex([helper.key, count.key].join("\n")).slice(0, 16);
+  const missing = {
+    key: `review-gap:${tag}:plural`,
+    kind: "review-gap",
+    unit: 0,
+    detail:
+      'No recorded proof covers the condition "Labels read in the plural.".',
+  };
+  const refused = {
+    key: `review-gap:${tag}:count-items`,
+    kind: "review-gap",
+    unit: 0,
+    detail:
+      'No recorded proof covers the condition "Count returns the number of parsed items.".',
+  };
+  const first = gaps("refuted");
+  expect(first).toEqual([refused, missing]);
+  expect(gaps("refuted")).toEqual(first);
+  expect(gaps("unconfirmed")).toEqual([refused, missing]);
+  expect(gaps("confirmed")).toEqual([missing]);
+  expect(gaps("confirmed", true)).toEqual([]);
+});
+
+// A condition with no recorded id needs a stable key even when its visible words are clipped.
+test("a briefing gap uses the full row text for identity and clips the words without codes", () => {
+  const text = "Items ".repeat(24) + "count.";
+  const frame = {
+    ...FRAME,
+    doneWhen: FRAME.doneWhen
+      .slice(0, 2)
+      .map((row) => ({ ...row, text: "(ADR 123) " + text })),
+  };
+  const batch = build({
+    groups: [group("m1", [count.path], linked.doneWhen)],
+    frame,
+    collected: proofCollected(0),
+  }).out.batches[0]!;
+  const tag = sha256Hex([helper.key, count.key].join("\n")).slice(0, 16);
+  expect(batch.gaps?.filter((gap) => gap.kind === "review-gap")).toEqual([
+    {
+      kind: "review-gap",
+      key: `review-gap:${tag}:${sha256Hex(text).slice(0, 16)}`,
+      unit: 0,
+      detail: `No recorded proof covers the condition "${text.slice(0, 120).trim()}".`,
+    },
+  ]);
+});
+
 // A reader is shown only what a record stands behind. A file the Lane review was listed no proof
 // record for still cannot have a row met, but its rows carry no state and no sentence saying proof
 // is absent: they read as the Lane review found them, with or without records for the file.
@@ -2251,8 +2399,11 @@ const buildWithTiedDefects = ({
   collected.set(helper.key, {
     ...collected.get(helper.key)!,
     review: judgedWith("approve", rows, proofIndex),
+    claims: [confirmedMet("D1")],
   });
-  const claims: Array<CollectedSection["claims"][number]> = [];
+  const claims: Array<CollectedSection["claims"][number]> = [
+    confirmedMet("D1"),
+  ];
   const comments: Array<LaneReviewJudgement["comments"][number]> = [];
   if (refuted) {
     comments.push(tiedDefect);
@@ -2532,6 +2683,20 @@ test("through the real publisher: a Missing row's proof state and reading reach 
   const parse = read.batches
     .flatMap((batch) => batch.units)
     .find((unit) => unit.sections.some((s) => s.key === count.key))!;
+  // The desk selects briefing notes by the unit named on each published gap.
+  expect(
+    read.batches[0]!.gaps.filter((gap) => gap.payload.kind === "review-gap"),
+  ).toContainEqual(
+    expect.objectContaining({
+      kind: "gap.disclosed@1",
+      attribution: expect.objectContaining({ unitIds: [parse.unitId] }),
+      payload: {
+        kind: "review-gap",
+        detail:
+          'No recorded proof covers the condition "Labels read in the plural.".',
+      },
+    }),
+  );
   const rows = parse.content.guided!.rows! as unknown as ReadonlyArray<
     Record<string, unknown>
   >;
@@ -2677,6 +2842,10 @@ test("two sections read apart, met and not-met: both readings are kept within bo
     },
   ];
   const collected = twoSections(met, notMet, { helper: 2, count: 2 });
+  collected.set(helper.key, {
+    ...collected.get(helper.key)!,
+    claims: [confirmedMet("D1", met[0]!.reading)],
+  });
   collected.set(count.key, {
     ...collected.get(count.key)!,
     review: judgedWith("request-changes", notMet, {

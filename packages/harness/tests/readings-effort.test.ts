@@ -225,7 +225,7 @@ const keyOf = (
 };
 
 /**
- * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version fourteen
+ * The Lane review's inputs as `PARENT_KEYS` and `PARENT_TABLE` key them: its prompt version sixteen
  * lower, its answer version 4 and its turn limit 3.
  */
 const beforeRowReading = <
@@ -240,7 +240,7 @@ const beforeRowReading = <
     ? [
         {
           ...step,
-          opVersion: step.opVersion - 14,
+          opVersion: step.opVersion - 16,
           spec: { ...step.spec, turnLimit: 3 },
         },
         { ...inputs, answer: 4 },
@@ -326,9 +326,13 @@ test("with default effort settings, the changed reading inputs move their keys a
     expect(keyOf(config, steps.claim, steps.claim.inputs)).not.toBe(
       parent.claim,
     );
-    expect(keyOf(config, steps.claim, beforeClaimHeading(steps.claim))).toBe(
-      parent.claim,
-    );
+    expect(
+      keyOf(
+        config,
+        { ...steps.claim, opVersion: 1 },
+        beforeClaimHeading(steps.claim),
+      ),
+    ).toBe(parent.claim);
     for (const kind of ["assess", "laneReview", "claim"] as const)
       expect(fullKeyOf(config, steps[kind], steps[kind].inputs)).not.toBe(
         keyOf(config, steps[kind], steps[kind].inputs),
@@ -541,7 +545,7 @@ const keyTable = (before9 = false) => {
               laneReview: keyed(config, steps.laneReview, "laneReview"),
               claim: keyOf(
                 config,
-                steps.claim,
+                before9 ? { ...steps.claim, opVersion: 1 } : steps.claim,
                 beforeClaimHeading(steps.claim),
               ),
             };
@@ -578,15 +582,13 @@ const PARENT_MOVED = {
 // Stored answers at high are never served for a medium reading, or the reverse; and only the
 // readings whose effort moved key apart.
 test("on a high route, the medium default moves only the keys of readings whose effort changes", () => {
-  // `PARENT_TABLE` predates rows saying what their line shows and the Lane review's further inputs
-  // (`beforeRowReading`), which move every Assess and Lane review key and no claim check's: the
-  // comparisons with it are made with those set back (`keyTable(true)`).
+  // The parent table uses the earlier prompt versions of all three steps.
   const now = keyTable();
   const table = keyTable(true);
   for (const [at, keys] of Object.entries(now)) {
     expect(keys.assess).not.toBe(table[at]!.assess);
     expect(keys.laneReview).not.toBe(table[at]!.laneReview);
-    expect(keys.claim).toBe(table[at]!.claim);
+    expect(keys.claim).not.toBe(table[at]!.claim);
   }
   for (const [at, moved] of Object.entries(PARENT_MOVED)) {
     const medium = table[at.replace(".high.", ".medium.")]!;

@@ -416,6 +416,11 @@ export const digestFrom = (input: {
   };
 };
 
+/** The stable part of a gap key shared by notes about the same unit. */
+export const unitTag = (unit: {
+  readonly sectionKeys: ReadonlyArray<string>;
+}) => sha256Hex(unit.sectionKeys.join("\n")).slice(0, 16);
+
 /**
  * A unit's gaps for its sections' briefing: one `briefing-failed` when any section's failed or was
  * left unanswered, one `briefing-cut` when any was cut at the cut-off, each saying how many.
@@ -437,7 +442,7 @@ export const briefingGaps = (
   }> = [];
   const failed = of("failed");
   const cut = of("cut");
-  const tag = sha256Hex(unit.sectionKeys.join("\n")).slice(0, 16);
+  const tag = unitTag(unit);
   if (failed > 0)
     out.push({
       key: `briefing-failed:${tag}`,
