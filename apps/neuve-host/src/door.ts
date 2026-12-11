@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
-import { access, mkdir, stat } from "node:fs/promises";
+import { access, chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import preReceive from "./door-hooks/pre-receive" with { type: "text" };
 import { tail } from "./tail";
 
 /** The ends of a byte stream to the pushing Git, as a spawned process's stdout and stdin give them. */
@@ -28,7 +28,6 @@ export type DoorPush = {
 /** The agent's ref before and after the push. Equal values mean nothing landed. */
 export type DoorResult = { ref: string; before: string | undefined; after: string | undefined };
 
-const hooks = fileURLToPath(new URL("./door-hooks", import.meta.url));
 const chatName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 /** Where the door keeps an agent's commits in the host's repository. */
@@ -56,16 +55,27 @@ export function pushCommand(chat: string, revision = "HEAD"): string[] {
 
 /**
  * Receives one push over `stream` into the host's repository. Only the chat's own ref may change.
- * Git keeps the pushed objects in quarantine until fsck passes them and the checks in door-hooks
- * accept them (only that exact ref, no deletion), so a refused push leaves no objects and no ref
- * behind.
+ * Git keeps the pushed objects in quarantine until fsck and the repository's pre-receive hook
+ * accept them (only that exact ref, no deletion), so a refused push leaves no objects or ref behind.
  */
 export async function receivePush({ repository, chat, stream, signal }: DoorPush): Promise<DoorResult> {
 	const ref = agentRef(chat);
-	await access(join(hooks, "pre-receive"), constants.X_OK).catch(() => {
-		throw new Error("The door's checks are missing, so it takes no push.");
-	});
 	await ensureBare(repository, signal);
+	const hooks = join(repository, "hooks");
+	const hook = join(hooks, "pre-receive");
+	try {
+		await mkdir(hooks, { recursive: true });
+		const current = await readFile(hook, "utf8").catch(() => undefined);
+		if (current !== preReceive) {
+			const temporary = `${hook}.${crypto.randomUUID()}.tmp`;
+			await writeFile(temporary, preReceive);
+			await chmod(temporary, 0o755);
+			await rename(temporary, hook);
+		}
+		await access(hook, constants.X_OK);
+	} catch (cause) {
+		throw new Error("The door's checks are missing, so it takes no push.", { cause });
+	}
 	const before = await resolve(repository, ref, signal);
 	const child = Bun.spawn([
 		"git",
