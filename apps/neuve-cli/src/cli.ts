@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { homedir } from "node:os";
+import { GraphEngineUnavailable } from "@neuve/graph-client";
 import { publicCloseReason } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
 import { resolveStoreLocation } from "@neuve/records-core";
@@ -10,7 +11,11 @@ import {
   QUERY_DEFAULTS,
   assumedRepositoryLine,
 } from "./boundary.ts";
-import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
+import {
+  collectPublicQueryResult,
+  runQueryGraph,
+  scopeReadUnavailable,
+} from "./graph-query.ts";
 import type { PublicQueryEvent } from "./domain.ts";
 import { execute, runRecordsCli } from "./records-cli.ts";
 import {
@@ -202,8 +207,16 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
         `interrupted by ${interrupted}`,
       );
     }
-    if (assumedRepository === undefined) throw error;
-    const failure = asCliFailure(error);
+    const queryError =
+      error instanceof GraphEngineUnavailable
+        ? new CliFailure(
+            "failed",
+            "graph_engine_unavailable",
+            scopeReadUnavailable(error),
+          )
+        : error;
+    if (assumedRepository === undefined) throw queryError;
+    const failure = asCliFailure(queryError);
     throw new CliFailure(
       failure.kind,
       failure.reason,

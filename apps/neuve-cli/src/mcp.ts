@@ -7,12 +7,17 @@ import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import * as BunRuntime from "@effect/platform-bun/BunRuntime";
 import * as BunStdio from "@effect/platform-bun/BunStdio";
 import { z } from "zod";
+import { GraphEngineUnavailable } from "@neuve/graph-client";
 import { ProofInput, VENT_TEXT_MAX, VentInput } from "@neuve/records-schema";
 import { Blobs, Proofs, Vents } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
 import { parseQueryInvocation } from "./boundary.ts";
 import type { PublicQueryEvent } from "./domain.ts";
-import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
+import {
+  collectPublicQueryResult,
+  runQueryGraph,
+  scopeReadUnavailable,
+} from "./graph-query.ts";
 import { describeFailure, withStore } from "./records-cli.ts";
 
 export const MCP_HELP = `Usage:
@@ -252,8 +257,11 @@ const queryHandler = (repository: string) => (input: unknown) =>
             : { assumed_options: assumedOptions }),
         };
       },
-      catch: (error) =>
-        error instanceof Error ? error : new Error(String(error)),
+      catch: (error) => {
+        if (error instanceof GraphEngineUnavailable)
+          return new Error(scopeReadUnavailable(error));
+        return error instanceof Error ? error : new Error(String(error));
+      },
     });
   });
 
