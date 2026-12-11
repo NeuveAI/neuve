@@ -18,7 +18,7 @@ import { WorkflowRuleViolation } from "./errors.ts";
  * - A disagreement (`checkDisagreementRules`) is opened once per finding and reviewed commit, is
  *   answered on the reviewer's side only after a turn of its own that ended before the opening, is
  *   never settled by whoever opened it, and has one current settlement. A person decides only one
- *   sent to a person, or changes a person's decision; no agent changes a person's decision.
+ *   sent to a person; only that person changes their decision.
  * - Feedback (`checkFeedbackRules`) is recorded only by a registered human, on a target of the kind
  *   it names with the target's own attribution, and corrects only that person's current answer on
  *   the same target, so it can never supersede a disposition, a packet or another person's answer.
@@ -255,9 +255,10 @@ export const currentSettlement = (disagreementId: string) =>
     const sql = yield* SqlClient;
     const [row] = yield* sql<{
       id: string;
+      actorId: string;
       settledBy: string;
       resolution: string;
-    }>`SELECT e.id, json_extract(e.envelope, '$.payload.settledBy') AS settled_by,
+    }>`SELECT e.id, e.actor_id, json_extract(e.envelope, '$.payload.settledBy') AS settled_by,
         json_extract(e.envelope, '$.payload.resolution') AS resolution
       FROM events e
       WHERE e.kind = 'review.disagreement-settled@1'
@@ -384,9 +385,9 @@ const checkDisagreementRules = (
         "disagreement-not-sent-to-person",
         `${disagreementId} was not sent to a person; its reviewer settles it`,
       );
-    if (!person && current?.settledBy === "person")
+    if (current?.settledBy === "person" && current.actorId !== event.actor)
       return yield* violation(
         "disagreement-not-sent-to-person",
-        `A person decided ${disagreementId}; only a person changes that`,
+        `A person decided ${disagreementId}; only that person changes their decision`,
       );
   });

@@ -14,7 +14,7 @@ import {
   FindingAbout,
   FindingKindV3,
 } from "@neuve/records-schema";
-import { Caller, Disagreements } from "@neuve/records-core";
+import { Disagreements } from "@neuve/records-core";
 import { ProofTools, commentKey } from "@neuve/harness";
 import { execute, withStore, write } from "./records-cli.ts";
 
@@ -483,27 +483,15 @@ export const runLoopCli = async (args: readonly string[]): Promise<number> => {
         .trim();
       const result = await execute(
         withStore(repository, "write", (location) =>
-          Effect.gen(function* () {
-            const caller = yield* Caller.resolveCaller(location, {});
-            // Only a call with no agent session around it is a person's: one session, several, an
-            // Ace channel whose chat is not named, or a process table that could not be read all refuse.
-            if (caller._tag !== "None" || caller.aceChannel !== undefined)
-              return yield* new Disagreements.DisagreementRefused({
-                message:
-                  caller._tag === "Unavailable"
-                    ? "A person decides, and Neuve could not check that this call runs outside an agent session. Run it from your own terminal."
-                    : "A person decides; this call runs inside an agent session. Tell the person it waits on them and the command to run.",
-              });
-            return yield* Disagreements.decide({
-              repository,
-              range: input.range,
-              disagreementId: input.disagreementId,
-              person: { email, ...(name === "" ? {} : { displayName: name }) },
-              resolution: input.resolution,
-              reason: input.reason,
-              mask: ProofTools.maskText,
-            });
-          }),
+          Disagreements.decide(location, {
+            repository,
+            range: input.range,
+            disagreementId: input.disagreementId,
+            person: { email, ...(name === "" ? {} : { displayName: name }) },
+            resolution: input.resolution,
+            reason: input.reason,
+            mask: ProofTools.maskText,
+          }).pipe(Effect.provide(BunFileSystem.layer)),
         ),
       );
       await write(

@@ -11,6 +11,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { RecordEvent } from "@neuve/records-schema";
 import {
+  Ancestry,
   Cycles,
   Disagreements,
   Identity,
@@ -184,7 +185,7 @@ test("a disputed finding, its turns and a person's decision are recorded with se
         override: REVIEWER,
       });
       expect(sent.status).toBe("recorded");
-      const decided = yield* Disagreements.decide({
+      const decided = yield* Disagreements.decide(location, {
         repository: repo,
         range: "main..work",
         disagreementId: opened.id,
@@ -296,7 +297,7 @@ test("the reviewer's side is refused without a turn of its own ended before the 
       );
       // A person decides only what was sent to a person.
       const undecidable = yield* Effect.flip(
-        Disagreements.decide({
+        Disagreements.decide(location, {
           repository: repo,
           range: "main..work",
           disagreementId: opened.id,
@@ -591,7 +592,7 @@ test("the event shapes refuse a bug with no citation, a reviewer turn with no ve
 
 // Writers that skip the commands meet the same rules at append: each case below is one the commands
 // already refuse before writing, so only a direct append can show the rule itself holds.
-test("at append: the reviewer's turn is its own and ended before the opening, a finding is opened once per commit, only a person decides as one and never opens, and only a person changes a person's decision", async () => {
+test("at append: the reviewer's turn is its own and ended before the opening, a finding is opened once per commit, only a person decides as one and never opens, and only the person who decided changes that decision", async () => {
   const repo = repository();
   const location = freshLocation();
   const result = await runOn(
@@ -676,7 +677,7 @@ test("at append: the reviewer's turn is its own and ended before the opening, a 
         { resolution: "held", settledBy: "person" },
         sent.id!,
       );
-      const decided = yield* Disagreements.decide({
+      const decided = yield* Disagreements.decide(location, {
         repository: repo,
         range: "main..work",
         disagreementId: opened.id,
@@ -711,8 +712,20 @@ test("at append: the reviewer's turn is its own and ended before the opening, a 
         },
         decided.id,
       );
+      // Another registered person cannot change it.
+      const otherPerson = yield* Effect.flip(
+        Disagreements.decide(location, {
+          repository: repo,
+          range: "main..work",
+          disagreementId: opened.id,
+          person: { email: "someone-else@example.com" },
+          resolution: "withdrawn",
+          reason: "I disagree with the owner.",
+          mask,
+        }),
+      ).pipe(Effect.map(message));
       // The person corrects their own decision.
-      const corrected = yield* Disagreements.decide({
+      const corrected = yield* Disagreements.decide(location, {
         repository: repo,
         range: "main..work",
         disagreementId: opened.id,
@@ -729,6 +742,7 @@ test("at append: the reviewer's turn is its own and ended before the opening, a 
         agentAsPerson,
         personOpening,
         reviewerOverPerson,
+        otherPerson,
         corrected,
         listed,
       };
@@ -745,11 +759,69 @@ test("at append: the reviewer's turn is its own and ended before the opening, a 
     "Only a registered person decides as a person",
   );
   expect(result.personOpening).toContain("not by a person");
-  expect(result.reviewerOverPerson).toContain("only a person changes that");
+  expect(result.reviewerOverPerson).toContain(
+    "only that person changes their decision",
+  );
+  expect(result.otherPerson).toContain(
+    "only that person changes their decision",
+  );
   expect(result.corrected.status).toBe("recorded");
   expect(result.listed[0]).toMatchObject({
     resolution: "withdrawn",
     settledBy: "person",
   });
   expect(result.listed[0]!.settlements).toHaveLength(3);
+});
+
+test("the library's decide is refused when its process owns an agent session, and writes nothing", async () => {
+  const repo = repository();
+  const location = freshLocation();
+  const row = Ancestry.snapshotProcesses()?.get(process.pid);
+  if (row === undefined)
+    throw new Error("the process table can't be read here");
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      yield* Log.append([verdictTurn(REVIEWER, "2026-01-01T00:00:00.000Z")]);
+      const opened = yield* Disagreements.justifyAsCaller(
+        location,
+        justifyRequest(repo),
+      );
+      if (opened.status !== "recorded") throw new Error(opened.status);
+      yield* Disagreements.settleAsCaller(location, {
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        resolution: "sent-to-person",
+        reason: "Neither the code nor a decision says which wins.",
+        evidence: [],
+        mask,
+        override: REVIEWER,
+      });
+      // This process now owns a live agent session, as an agent calling the library would.
+      yield* Sessions.writeSession(location, {
+        version: 1,
+        harness: "claude-code",
+        sessionId: "agent",
+        actorId: actorOf("claude-code:agent"),
+        owner: Ancestry.identityOf(row),
+      });
+      const before = (yield* Log.history({})).length;
+      const refused = yield* Effect.flip(
+        Disagreements.decide(location, {
+          repository: repo,
+          range: "main..work",
+          disagreementId: opened.id,
+          person: { email: "owner@example.com" },
+          resolution: "held",
+          reason: "It stands.",
+          mask,
+        }),
+      );
+      const after = (yield* Log.history({})).length;
+      return { refused: String(refused.message), before, after };
+    }),
+  );
+  expect(result.refused).toContain("runs inside an agent session");
+  expect(result.after).toBe(result.before);
 });

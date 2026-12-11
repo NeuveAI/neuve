@@ -107,6 +107,44 @@ const fixture = async () => {
 
 const idOf = (out: string) => /\(([0-9A-HJKMNP-TV-Z]{26})\)/.exec(out)?.[1];
 
+/** A disagreement opened by the implementer and sent to a person by the reviewer; its id. */
+const sentToPerson = (root: string) => {
+  const opened = neuve(
+    root,
+    "loop",
+    "justify",
+    "main..work",
+    "--finding",
+    "Nothing checks the link is refused after revoke.",
+    "--anchor",
+    "share.ts:3",
+    "--subject",
+    "bug",
+    "--text",
+    "find() reads the same table the delete writes.",
+    "--evidence",
+    "share.ts:2-3",
+    "--session",
+    "claude-code:implementer",
+  );
+  const id = idOf(opened.out)!;
+  const sent = neuve(
+    root,
+    "loop",
+    "settle",
+    "main..work",
+    id,
+    "--resolution",
+    "sent-to-person",
+    "--reason",
+    "The scope does not say whether a test must try the old link.",
+    "--session",
+    "claude-code:reviewer",
+  );
+  expect(sent.out).toContain("Settlement recorded (");
+  return id;
+};
+
 test("neuve loop records a disagreement through to a person's decision, and shows and exports it", async () => {
   const root = await fixture();
   const bare = neuve(
@@ -227,13 +265,14 @@ test("neuve loop records a disagreement through to a person's decision, and show
 
 test("neuve loop decide is refused when its process owns agent sessions, even two it cannot choose between", async () => {
   const root = await fixture();
+  const id = sentToPerson(root);
   const decide = () =>
     neuve(
       root,
       "loop",
       "decide",
       "main..work",
-      mintUlid(),
+      id,
       "--resolution",
       "held",
       "--reason",
@@ -271,6 +310,7 @@ test("neuve loop decide is refused when its process owns agent sessions, even tw
 
 test("neuve loop decide is refused inside an Ace channel even when its chat is not named", async () => {
   const root = await fixture();
+  const id = sentToPerson(root);
   const row = Ancestry.snapshotProcesses()?.get(process.pid);
   if (row === undefined)
     throw new Error("the process table can't be read here");
@@ -297,7 +337,7 @@ test("neuve loop decide is refused inside an Ace channel even when its chat is n
     "loop",
     "decide",
     "main..work",
-    mintUlid(),
+    id,
     "--resolution",
     "held",
     "--reason",

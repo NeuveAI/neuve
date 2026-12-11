@@ -505,16 +505,29 @@ export const settleAsCaller = (
  * A person decides a disagreement sent to them, as git names them; the decision supersedes the
  * settlement that sent it. The range is the one the person read it on.
  */
-export const decide = (request: {
-  readonly repository: string;
-  readonly range: string;
-  readonly disagreementId: string;
-  readonly person: Person;
-  readonly resolution: "held" | "withdrawn";
-  readonly reason: string;
-  readonly mask: (text: string) => string;
-}) =>
+export const decide = (
+  location: StoreLocation,
+  request: {
+    readonly repository: string;
+    readonly range: string;
+    readonly disagreementId: string;
+    readonly person: Person;
+    readonly resolution: "held" | "withdrawn";
+    readonly reason: string;
+    readonly mask: (text: string) => string;
+  },
+) =>
   Effect.gen(function* () {
+    // Only a call with no agent session around it is a person's: one session, several, an Ace
+    // channel whose chat is not named, or a process table that could not be read all refuse.
+    const caller = yield* resolveCaller(location, {});
+    if (caller._tag !== "None" || caller.aceChannel !== undefined)
+      return yield* new DisagreementRefused({
+        message:
+          caller._tag === "Unavailable"
+            ? "A person decides, and Neuve could not check that this call runs outside an agent session. Run it from your own terminal."
+            : "A person decides; this call runs inside an agent session. Tell the person it waits on them and the command to run.",
+      });
     yield* openingOf(request.disagreementId);
     const place = yield* placeOf(request.repository, request.range);
     const person = yield* registration(request.person).pipe(
