@@ -1333,7 +1333,7 @@ const guidedCollected = (
                   cites: ["src/parse.ts:new:11-11", "f9"],
                 },
               ],
-              { comments: [defect] },
+              { comments: [{ ...defect, row: "D2" }] },
             ),
             claims: [
               {
@@ -1443,6 +1443,20 @@ test("Guided rows: the linked rows on the strongest basis, the worst status of t
       "No reading of this file established this condition's outcome.",
     ]),
   );
+
+  // Only the two source files carry these rows in this batch. The digest counts both.
+  const sourceBatch = build({
+    groups: [group("m1", [parse.path, old.path], linked.doneWhen)],
+    collected: guidedCollected(),
+    frame: FRAME,
+  }).out.batches[0]!;
+  expect(
+    sourceBatch.digest.obligations?.map(({ row, overall }) => [row, overall]),
+  ).toEqual([
+    ["D1", "met on 1 of 2 units"],
+    ["D2", "not-met"],
+    ["D3", "no-evidence"],
+  ]);
 
   // The generated batch: no rows and no basis, and not called unlinked.
   for (const unit of out.batches[1]!.units)
@@ -2184,15 +2198,12 @@ test("a repaired met keeps its reading text and cites, with no proof state", () 
   expect(d1.reading!.cites).toEqual(d1.evidence);
 });
 
-// Not met keeps its status and words; its reading is carried for the desk to show under `does`, and
-// it is never Missing.
-test("a not-met row is unchanged, with its reading carried and no proof state", () => {
+// Even a file with no tied comments must keep the reading when its finding lacks a defect.
+test("a not-met row with no tied comment reads no evidence and keeps its reading", () => {
   const { rows } = parseRows(proofCollected(0));
   const d3 = rows[2]!;
-  expect(d3.status).toBe("not-met");
-  expect(d3.does).toBe(
-    "The Lane review found this condition not met, judged for the whole file.",
-  );
+  expect(d3.status).toBe("no-evidence");
+  expect(d3.does).toBe(NOT_CONFIRMED);
   expect("proofState" in d3).toBe(false);
   expect(d3.reading).toEqual({
     text: "The label reads in the singular.",
@@ -2209,11 +2220,13 @@ const tiedQuestion = {
 } satisfies LaneReviewJudgement["comments"][number];
 
 const buildWithTiedDefects = ({
+  refuted = true,
   additional,
   confirmedIn,
   fileProofs,
   groups,
 }: {
+  readonly refuted?: boolean;
   readonly additional?: "unconfirmed" | "confirmed" | "missing" | "question";
   readonly confirmedIn?: {
     readonly section: typeof count;
@@ -2239,26 +2252,34 @@ const buildWithTiedDefects = ({
     ...collected.get(helper.key)!,
     review: judgedWith("approve", rows, proofIndex),
   });
-  const claims: Array<CollectedSection["claims"][number]> = [
-    { id: claimKey(tiedDefect), source: "lane-review", verify: "refuted" },
-  ];
+  const claims: Array<CollectedSection["claims"][number]> = [];
+  const comments: Array<LaneReviewJudgement["comments"][number]> = [];
+  if (refuted) {
+    comments.push(tiedDefect);
+    claims.push({
+      id: claimKey(tiedDefect),
+      source: "lane-review",
+      verify: "refuted",
+    });
+  }
   if (additional === "unconfirmed" || additional === "confirmed")
     claims.push({
       id: claimKey(otherDefect),
       source: "lane-review",
       verify: additional,
     });
-  const additionalComment =
-    additional === "question" ? tiedQuestion : otherDefect;
+  if (additional !== undefined)
+    comments.push(additional === "question" ? tiedQuestion : otherDefect);
   collected.set(count.key, {
     ...collected.get(count.key)!,
-    review: judgedWith("request-changes", rows, {
-      ...proofIndex,
-      comments:
-        additional === undefined
-          ? [tiedDefect]
-          : [tiedDefect, additionalComment],
-    }),
+    review: judgedWith(
+      refuted || additional !== "question" ? "request-changes" : "unsure",
+      rows,
+      {
+        ...proofIndex,
+        comments,
+      },
+    ),
     claims,
   });
   const paths = new Set([count.path]);
@@ -2311,7 +2332,7 @@ test("a not-met row with only refuted defects reads no evidence across the file 
       ["D1", "met"],
       ["D2", "no-evidence"],
       ["D3", "no-evidence"],
-      ["D5", "not-met"],
+      ["D5", "no-evidence"],
     ]);
     const cites = key === count.key ? [lineAt(count.path, 11)] : [];
     expect(rows.find((row) => row.row === "D3")).toMatchObject({
@@ -2344,9 +2365,16 @@ test("a not-met row with only refuted defects reads no evidence across the file 
   );
   if (read?.kind !== "packet.published@2") throw new Error("no packet");
   expect(
-    read.batches[0]!.digest?.obligations?.find((row) => row.row === "D3")
-      ?.overall,
-  ).toBe("no-evidence");
+    read.batches[0]!.digest?.obligations?.map(({ row, overall }) => [
+      row,
+      overall,
+    ]),
+  ).toEqual([
+    ["D1", "met"],
+    ["D2", "no-evidence"],
+    ["D3", "no-evidence"],
+    ["D5", "no-evidence"],
+  ]);
 });
 
 test("a downgraded not-met row gives the refusal on a file with no proof records", () => {
@@ -2372,31 +2400,29 @@ test("a downgraded not-met row gives the refusal on a file with no proof records
   for (const entry of measured) expect(entry.proofState).toBe("missing");
 });
 
-test.each(["unconfirmed", "confirmed", "missing"] as const)(
-  "a not-met row with a refuted defect and a %s outcome for another defect stays not met",
-  (verify) => {
-    const batch = buildWithTiedDefects({ additional: verify }).batches[0]!;
-    for (const key of [helper.key, count.key]) {
-      const unit = batch.units.find((unit) => unit.sectionKeys.includes(key));
-      expect(unit?.guided.rows.find((row) => row.row === "D3")?.status).toBe(
-        "not-met",
-      );
+// A question cannot establish failure. A surviving defect can, even beside a refuted one.
+test.each([
+  ["question", "no-evidence"],
+  ["unconfirmed", "not-met"],
+  ["confirmed", "not-met"],
+  ["missing", "not-met"],
+] as const)(
+  "a not-met row with a tied %s outcome reads %s across the file",
+  (additional, expected) => {
+    for (const refuted of [false, true]) {
+      const batch = buildWithTiedDefects({ additional, refuted }).batches[0]!;
+      for (const key of [helper.key, count.key]) {
+        const unit = batch.units.find((unit) => unit.sectionKeys.includes(key));
+        expect(unit?.guided.rows.find((row) => row.row === "D3")).toMatchObject(
+          {
+            status: expected,
+            reading: { text: "The label reads in the singular." },
+          },
+        );
+      }
     }
   },
 );
-
-// A defect moved onto owned lines as a question keeps its row without going to the claim check.
-test("a not-met row with a refuted defect and a tied question stays not met across the file", () => {
-  const batch = buildWithTiedDefects({ additional: "question" }).batches[0]!;
-  expect(
-    batch.units
-      .filter((unit) => unit.path === count.path)
-      .map(
-        (unit) =>
-          unit.guided.rows.find((row) => row.row === tiedDefect.row)?.status,
-      ),
-  ).toEqual(["not-met", "not-met"]);
-});
 
 // Settled rows use only comments from the same Lane review step and file.
 test("a shared row settles separately for each file read by one Lane review step", () => {
@@ -2519,12 +2545,7 @@ test("through the real publisher: a Missing row's proof state and reading reach 
   ).toEqual([
     ["D1", "no-evidence", undefined, NOT_CONFIRMED],
     ["D2", "no-evidence", undefined, NO_EVIDENCE],
-    [
-      "D3",
-      "not-met",
-      undefined,
-      "The Lane review found this condition not met, judged for the whole file.",
-    ],
+    ["D3", "no-evidence", undefined, NOT_CONFIRMED],
   ]);
   expect(rows[0]!["reading"]).toEqual({
     text: "The code reads as meeting this: helper splits on commas.",
@@ -2655,7 +2676,18 @@ test("two sections read apart, met and not-met: both readings are kept within bo
       reading: "count drops the last item, so the row fails [0n11].",
     },
   ];
-  const { rows } = parseRows(twoSections(met, notMet, { helper: 2, count: 2 }));
+  const collected = twoSections(met, notMet, { helper: 2, count: 2 });
+  collected.set(count.key, {
+    ...collected.get(count.key)!,
+    review: judgedWith("request-changes", notMet, {
+      fileProofs: 2,
+      comments: [{ ...defect, row: "D1" }],
+    }),
+    claims: [
+      { id: claimKey(defect), source: "lane-review", verify: "confirmed" },
+    ],
+  });
+  const { rows } = parseRows(collected);
   const d1 = rows[0]!;
   // The status is the worst, with its evidence from the not-met section alone.
   expect(d1.status).toBe("not-met");

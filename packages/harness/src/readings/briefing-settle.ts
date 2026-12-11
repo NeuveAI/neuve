@@ -1,5 +1,6 @@
 import { PHRASE_LINK, type ExplainedContent } from "@neuve/records-schema";
 import { sha256Hex } from "@neuve/records-core";
+import { conditionOverall } from "../proof-state.ts";
 import { unitHandle, unitKeyOf } from "../publish-sections-input.ts";
 import type { DigestText } from "./briefing.ts";
 
@@ -291,9 +292,7 @@ export interface SettledObligation {
 
 /**
  * Each done-when row's status across the batch's units, from their Guided rows, in the
- * order rows first appear; each unit once per row, by its index. `overall` in the Guided statuses'
- * own words: not met when any required unit is, met when all are, met on n of m units, else no
- * evidence, as the old publisher wrote it.
+ * order rows first appear, each unit once per row by its index.
  */
 export const obligationsOf = (
   units: ReadonlyArray<{
@@ -327,24 +326,13 @@ export const obligationsOf = (
         entry.units.push({ unit, status: row.status, required: row.required });
       rows.set(row.row, entry);
     }
-  return [...rows].map(([row, entry]) => {
-    const required = entry.units.filter((u) => u.required);
-    const met = required.filter((u) => u.status === "met").length;
-    const overall = required.some((u) => u.status === "not-met")
-      ? "not-met"
-      : required.length > 0 && met === required.length
-        ? "met"
-        : met > 0
-          ? `met on ${met} of ${required.length} units`
-          : "no-evidence";
-    return {
-      row,
-      text: entry.text,
-      basis: entry.basis,
-      overall,
-      units: entry.units,
-    };
-  });
+  return [...rows].map(([row, entry]) => ({
+    row,
+    text: entry.text,
+    basis: entry.basis,
+    overall: conditionOverall(entry.units).digest,
+    units: entry.units,
+  }));
 };
 
 const STATE_WORDS = [

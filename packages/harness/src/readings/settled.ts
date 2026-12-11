@@ -1883,36 +1883,33 @@ const POINTER_NOTE =
 const undecidedNote = (cause: UndecidedCause, pointer: boolean) =>
   pointer && cause === "unsure" ? POINTER_NOTE : UNDECIDED_NOTES[cause];
 
-const readingFileKey = (
+const reviewRowKey = (
   step: CollectedSection["steps"]["review"],
   path: string,
-) => JSON.stringify([step, path]);
+  row: string,
+) => JSON.stringify([step, path, row]);
 
-/** Whether every comment tied to a row is a refuted defect, by Lane review step and file. */
-const rowRefutationsOf = (collected: SettledInput["collected"]) => {
-  const files = new Map<string, Map<string, boolean>>();
+/** Rows with at least one tied defect Verify did not refute, by Lane review step and file. */
+const rowsWithDefectsOf = (collected: SettledInput["collected"]) => {
+  const rows = new Set<string>();
   for (const { review, steps, claims } of collected.values()) {
     if (!review.judged) continue;
     for (const comment of review.judgement.comments) {
-      if (comment.row === null) continue;
-      const file = readingFileKey(steps.review, comment.path);
-      const rows = files.get(file) ?? new Map<string, boolean>();
-      const id = comment.kind === "defect" ? claimKey(comment) : undefined;
-      const refuted =
-        id !== undefined &&
-        claims.find((claim) => claim.id === id)?.verify === "refuted";
-      rows.set(comment.row, rows.get(comment.row) !== false && refuted);
-      files.set(file, rows);
+      if (comment.kind !== "defect" || comment.row === null) continue;
+      const id = claimKey(comment);
+      if (claims.find((claim) => claim.id === id)?.verify !== "refuted")
+        rows.add(reviewRowKey(steps.review, comment.path, comment.row));
     }
   }
-  return files;
+  return rows;
 };
 
 /**
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
- * each at the worst settled status across the unit's sections. A missing answer or a not-met
- * answer whose tied comments are all refuted defects gives no-evidence. Review and suggestion
+ * each at the worst settled status across the unit's sections. A missing answer gives no-evidence.
+ * A not-met answer needs a tied defect on that file from the same Lane review step that Verify
+ * did not refute. Otherwise it reads no-evidence and keeps its reading. Review and suggestion
  * where an agent decided: the unit has a verdict and no section is undecided; the suggestion only
  * on human-required work.
  * A unit with decided and undecided sections has no verdict; its review sums up the
@@ -1929,7 +1926,7 @@ const guidedOf = (input: {
   readonly entries: ReadonlyArray<SectionEntry>;
   readonly titles: ReadonlyMap<string, string>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
-  readonly rowRefutations: ReturnType<typeof rowRefutationsOf>;
+  readonly rowsWithDefects: ReadonlySet<string>;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
   readonly proofs: ReadonlySet<string>;
   /** Each hunk's owned rows across the review (`heldRowsOf`): where a line cite narrows to. */
@@ -1962,16 +1959,14 @@ const guidedOf = (input: {
       const section = input.collected.get(key);
       if (section?.review.judged !== true) return undefined;
       const { judgement } = section.review;
-      const refutations = input.rowRefutations.get(
-        readingFileKey(section.steps.review, unit.path),
-      );
-      if (refutations === undefined) return judgement;
       return {
         ...judgement,
         rows: judgement.rows.map((answer) => {
           if (
             answer.status !== "not-met" ||
-            refutations.get(answer.row) !== true
+            input.rowsWithDefects.has(
+              reviewRowKey(section.steps.review, unit.path, answer.row),
+            )
           )
             return answer;
           downgradedRows.add(answer.row);
@@ -2444,7 +2439,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   });
   // Each hunk's rows across the review, for a Guided row's line cites.
   const heldRows = heldRowsOf(input.sections);
-  const rowRefutations = rowRefutationsOf(input.collected);
+  const rowsWithDefects = rowsWithDefectsOf(input.collected);
   const callerRows = new Map<string, ReadonlyArray<EvidenceRow>>();
   for (const evidence of input.evidence ?? [])
     for (const entry of evidence.sections)
@@ -2937,7 +2932,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           ]),
         ),
         collected: input.collected,
-        rowRefutations,
+        rowsWithDefects,
         hunks,
         proofs: input.proofs,
         held: heldRows,
