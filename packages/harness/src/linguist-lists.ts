@@ -106,8 +106,9 @@ export type ListName = "generated" | "vendored";
  * these paths, and its generated rules can mark a workflow (`vcr_cassette?` on a `.yml`) or a
  * TeamCity file (a content rule on an `.xml`, or any rule on a file under `.teamcity/`).
  *
- * The source entries apply the owner's rule by path alone. They match an exact, case-sensitive
- * `src` directory segment or a file name ending in `.tsx`.
+ * The source entries match by path alone. They match an exact, case-sensitive `src` directory
+ * segment at any depth or a file name ending in `.tsx`. The suffix match is case-sensitive, so
+ * `.TSX` does not qualify by suffix.
  */
 export const KEPT_FILES = Object.freeze([
   {
