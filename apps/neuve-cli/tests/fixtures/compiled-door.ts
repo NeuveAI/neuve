@@ -32,7 +32,9 @@ assert.equal(accepted.status, 0, accepted.stderr);
 const refused = await push(pushCommand("chat-2"));
 assert.notEqual(refused.status, 0);
 assert.ok(
-  refused.stderr.includes("The door takes no push to refs/neuve/agents/chat-2."),
+  refused.stderr.includes(
+    "The door takes no push to refs/neuve/agents/chat-2.",
+  ),
   refused.stderr,
 );
 const refs = await $`git -C ${repository} show-ref`.text();

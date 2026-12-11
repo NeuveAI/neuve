@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { access, chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, chmod, mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import preReceive from "./door-hooks/pre-receive" with { type: "text" };
 import { tail } from "./tail";
@@ -55,28 +55,25 @@ export function pushCommand(chat: string, revision = "HEAD"): string[] {
 
 /**
  * Receives one push over `stream` into the host's repository. Only the chat's own ref may change.
- * Git keeps the pushed objects in quarantine until fsck and the repository's pre-receive hook
+ * Git keeps the pushed objects in quarantine until fsck and the door's pre-receive hook
  * accept them (only that exact ref, no deletion), so a refused push leaves no objects or ref behind.
  */
 export async function receivePush({ repository, chat, stream, signal }: DoorPush): Promise<DoorResult> {
 	const ref = agentRef(chat);
 	await ensureBare(repository, signal);
-	const hooks = join(repository, "hooks");
+	const hooks = join(resolve(repository), "door-hooks");
 	const hook = join(hooks, "pre-receive");
 	try {
 		await mkdir(hooks, { recursive: true });
-		const current = await readFile(hook, "utf8").catch(() => undefined);
-		if (current !== preReceive) {
-			const temporary = `${hook}.${crypto.randomUUID()}.tmp`;
-			await writeFile(temporary, preReceive);
-			await chmod(temporary, 0o755);
-			await rename(temporary, hook);
-		}
+		const temporary = `${hook}.${crypto.randomUUID()}.tmp`;
+		await writeFile(temporary, preReceive);
+		await chmod(temporary, 0o755);
+		await rename(temporary, hook);
 		await access(hook, constants.X_OK);
 	} catch (cause) {
 		throw new Error("The door's checks are missing, so it takes no push.", { cause });
 	}
-	const before = await resolve(repository, ref, signal);
+	const before = await resolveRef(repository, ref, signal);
 	const child = Bun.spawn([
 		"git",
 		"-c", "core.fsmonitor=false",
@@ -97,7 +94,7 @@ export async function receivePush({ repository, chat, stream, signal }: DoorPush
 		await child.exited;
 	}
 	signal?.throwIfAborted();
-	return { ref, before, after: await resolve(repository, ref, signal) };
+	return { ref, before, after: await resolveRef(repository, ref, signal) };
 }
 
 /** A push from an isolate as received, with what the pushing Git said when it did not succeed. */
@@ -160,7 +157,7 @@ async function ensureBare(repository: string, signal: AbortSignal | undefined) {
 	await run(["init", "--quiet", "--bare", repository], signal);
 }
 
-async function resolve(repository: string, ref: string, signal: AbortSignal | undefined) {
+async function resolveRef(repository: string, ref: string, signal: AbortSignal | undefined) {
 	const { text, status } = await run(["-C", repository, "rev-parse", "--verify", "--quiet", ref], signal, [0, 1]);
 	return status === 0 ? text.trim() : undefined;
 }
