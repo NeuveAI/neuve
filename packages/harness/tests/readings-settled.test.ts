@@ -2186,23 +2186,25 @@ const parseRows = (
 /** Two sections share one file reading. The second row has one record and the third has none. */
 const checkedRows = (
   verify: CollectedSection["claims"][number]["verify"] | undefined,
+  { served = true, reading = "Both checks counted the items." } = {},
 ) => {
   const collected = proofCollected(3);
   const met = {
     row: "D1",
     status: "met",
     cites: ["p1", "p2"],
-    reading: "Both checks counted the items.",
+    reading,
   } as const;
   const rows: Rows = [
     met,
     { row: "D2", status: "no-evidence", cites: ["p3"] },
     { row: "D3", status: "no-evidence", cites: [] },
   ];
-  const rowProofs = [
+  const records = [
     { row: "D1", state: "proven", proofIds: met.cites },
     { row: "D2", state: "thin", proofIds: ["p3"] },
   ] as const;
+  const rowProofs = served ? records : records.slice(1);
   const id = metClaim(count.path, met, { rowProofs }).key;
   for (const section of [helper, count])
     collected.set(section.key, {
@@ -2243,49 +2245,128 @@ test.each([
   },
 );
 
-// A repeated section must not repeat a note, and the same condition belongs only where proof is judged.
-test("unserved conditions and refused met claims give one stable briefing gap per unit", () => {
-  const conditionIds = new Map([
-    ["D1", "count-items"],
-    ["D2", "empty-strings"],
-    ["D3", "plural"],
+const conditionGaps = (
+  collected: ReadonlyMap<string, CollectedSection>,
+  pluralPath = drop.path,
+) => {
+  const batch = build({
+    groups: [group("m1", [count.path], linked.doneWhen)],
+    frame: FRAME,
+    collected,
+    conditionIds: new Map([
+      ["D1", "count-items"],
+      ["D2", "empty-strings"],
+      ["D3", "plural"],
+    ]),
+    attached: new Map([[pluralPath, new Set(["plural"])]]),
+  }).out.batches[0]!;
+  return {
+    gaps: batch.gaps?.filter((g) => g.kind === "review-gap") ?? [],
+    row: batch.units[0]!.guided.rows[0]!,
+  };
+};
+
+const gapTag = sha256Hex([helper.key, count.key].join("\n")).slice(0, 16);
+const countGap = (detail: string) => ({
+  key: `review-gap:${gapTag}:count-items`,
+  kind: "review-gap",
+  unit: 0,
+  detail,
+});
+const refutedGap = countGap(
+  'The claim check found that the recorded proof does not show the condition "Count returns the number of parsed items.", so it reads no evidence.',
+);
+
+test("an unserved condition gives one stable gap unless attached elsewhere", () => {
+  const collected = checkedRows("confirmed");
+  const { gaps } = conditionGaps(collected, count.path);
+  expect(gaps).toEqual([
+    {
+      key: `review-gap:${gapTag}:plural`,
+      kind: "review-gap",
+      unit: 0,
+      detail:
+        'No recorded proof covers the condition "Labels read in the plural.".',
+    },
   ]);
-  const gaps = (
-    verify: "confirmed" | "refuted" | "unconfirmed",
-    elsewhere = false,
-  ) => {
-    const batch = build({
-      groups: [group("m1", [count.path], linked.doneWhen)],
-      frame: FRAME,
-      collected: checkedRows(verify),
-      conditionIds,
-      attached: new Map([
-        [elsewhere ? drop.path : count.path, new Set(["plural"])],
-      ]),
-    }).out.batches[0]!;
-    return batch.gaps?.filter((g) => g.kind === "review-gap") ?? [];
-  };
-  const tag = sha256Hex([helper.key, count.key].join("\n")).slice(0, 16);
-  const missing = {
-    key: `review-gap:${tag}:plural`,
-    kind: "review-gap",
-    unit: 0,
-    detail:
-      'No recorded proof covers the condition "Labels read in the plural.".',
-  };
-  const refused = {
-    key: `review-gap:${tag}:count-items`,
-    kind: "review-gap",
-    unit: 0,
-    detail:
+  expect(conditionGaps(collected, count.path).gaps).toEqual(gaps);
+  expect(conditionGaps(checkedRows("refuted"), count.path).gaps).toEqual([
+    refutedGap,
+    ...gaps,
+  ]);
+  expect(conditionGaps(collected).gaps).toEqual([]);
+});
+
+test("a refuted met gives one gap saying what the claim check found", () => {
+  const { gaps, row } = conditionGaps(checkedRows("refuted"));
+  expect(row).toMatchObject({
+    status: "no-evidence",
+    proofState: "proven",
+    proofIds: ["p1", "p2"],
+  });
+  expect(gaps).toEqual([refutedGap]);
+});
+
+test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
+  "a met claim with outcome %s gives one gap saying the proof was not checked",
+  (verify) => {
+    const collected = checkedRows(
+      verify === "no stored claim" ? undefined : verify,
+    );
+    const { gaps, row } = conditionGaps(collected);
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "proven",
+      proofIds: ["p1", "p2"],
+    });
+    expect(gaps).toEqual([
+      countGap(
+        'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
+      ),
+    ]);
+  },
+);
+
+test("an unserved condition takes precedence over an unconfirmed met", () => {
+  const collected = checkedRows("unconfirmed", { served: false });
+  const { gaps } = conditionGaps(collected);
+  expect(gaps).toEqual([
+    countGap(
       'No recorded proof covers the condition "Count returns the number of parsed items.".',
-  };
-  const first = gaps("refuted");
-  expect(first).toEqual([refused, missing]);
-  expect(gaps("refuted")).toEqual(first);
-  expect(gaps("unconfirmed")).toEqual([refused, missing]);
-  expect(gaps("confirmed")).toEqual([missing]);
-  expect(gaps("confirmed", true)).toEqual([]);
+    ),
+  ]);
+});
+
+test("a refuted met takes precedence over an unchecked met in either section", () => {
+  const refuted = checkedRows("refuted", { reading: "The count was checked." });
+  for (const section of [helper, count]) {
+    const collected = checkedRows("unconfirmed");
+    collected.set(section.key, {
+      ...refuted.get(section.key)!,
+      steps: { ...STEP, review: "f".repeat(64) },
+    });
+    expect(conditionGaps(collected).gaps).toEqual([refutedGap]);
+  }
+});
+
+test("a surviving not-met beside an unconfirmed met settles not met without a gap", () => {
+  const collected = checkedRows("unconfirmed");
+  const comment = { ...defect, row: "D1" };
+  collected.set(count.key, {
+    ...collected.get(count.key)!,
+    review: judgedWith(
+      "request-changes",
+      [{ row: comment.row, status: "not-met", cites: comment.cites }],
+      { comments: [comment] },
+    ),
+    claims: [
+      { id: claimKey(comment), source: "lane-review", verify: "confirmed" },
+    ],
+    steps: { ...STEP, review: "f".repeat(64) },
+  });
+  const { gaps, row } = conditionGaps(collected);
+  expect(row.status).toBe("not-met");
+  expect(gaps).toEqual([]);
 });
 
 test("a briefing gap uses the full condition without codes for both identity and detail", () => {

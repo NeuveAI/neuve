@@ -1890,6 +1890,19 @@ const POINTER_NOTE =
 const undecidedNote = (cause: UndecidedCause, pointer: boolean) =>
   pointer && cause === "unsure" ? POINTER_NOTE : UNDECIDED_NOTES[cause];
 
+/** The words around the condition, kept whole when its text needs clipping. */
+const CONDITION_GAP = {
+  missing: ['No recorded proof covers the condition "', '".'],
+  refuted: [
+    'The claim check found that the recorded proof does not show the condition "',
+    '", so it reads no evidence.',
+  ],
+  unconfirmed: [
+    'The recorded proof for the condition "',
+    '" was not checked, so it reads no evidence.',
+  ],
+} as const;
+
 const reviewRowKey = (
   step: CollectedSection["steps"]["review"],
   path: string,
@@ -1956,8 +1969,8 @@ const guidedOf = (input: {
   readonly attachedAnywhere?: ReadonlySet<string> | undefined;
   /** Rows no proof record serves, for the run log. */
   readonly unserved: Set<string>;
-  /** Rows that need a note on this unit's briefing. */
-  readonly uncovered: Set<string>;
+  /** Why each row needs a note on this unit's briefing. */
+  readonly uncovered: Map<string, keyof typeof CONDITION_GAP>;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
@@ -1971,13 +1984,12 @@ const guidedOf = (input: {
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
             const { key } = metClaim(unit.path, answer, judgement);
-            if (
-              section.claims.some(
-                (claim) => claim.id === key && claim.verify === "confirmed",
-              )
-            )
-              return answer;
-            input.uncovered.add(answer.row);
+            const verify = shownVerify(
+              section.claims.find((claim) => claim.id === key)?.verify,
+            );
+            if (verify === "confirmed") return answer;
+            if (verify === "refuted" || !input.uncovered.has(answer.row))
+              input.uncovered.set(answer.row, verify);
           } else if (
             answer.status !== "not-met" ||
             input.rowsWithDefects.has(
@@ -2035,7 +2047,8 @@ const guidedOf = (input: {
         status === "no-evidence" &&
         input.attachedHere?.has(conditionId) !== true &&
         input.attachedAnywhere?.has(conditionId) === true;
-      if (missing && !unattached) input.uncovered.add(row.id);
+      if (missing && !unattached) input.uncovered.set(row.id, "missing");
+      else if (status === "not-met") input.uncovered.delete(row.id);
       const proofState =
         missing || unattached
           ? undefined
@@ -2926,7 +2939,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       withheld.push(...held);
       const restsOnNote = `This request for changes rests on ${plural(rests.length, "confirmed defect")}.`;
       const unserved = new Set<string>();
-      const uncovered = new Set<string>();
+      const uncovered = new Map<string, keyof typeof CONDITION_GAP>();
       const attachedAnywhere = new Set(
         [...(input.attached?.values() ?? [])].flatMap((ids) => [...ids]),
       );
@@ -2975,12 +2988,12 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       });
       const disclosed = new Set<string>();
       for (const row of guided.rows) {
-        if (!uncovered.has(row.row)) continue;
+        const reason = uncovered.get(row.row);
+        if (reason === undefined) continue;
         const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
         if (disclosed.has(id)) continue;
         disclosed.add(id);
-        const prefix = 'No recorded proof covers the condition "';
-        const suffix = '".';
+        const [prefix, suffix] = CONDITION_GAP[reason];
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,
