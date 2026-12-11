@@ -205,7 +205,11 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
     }
     const queryError =
       error instanceof GraphEngineUnavailable
-        ? new CliFailure("failed", "graph_engine_unavailable", error.message)
+        ? new CliFailure(
+            "failed",
+            "graph_engine_unavailable",
+            `No scope or code was read. ${error.message}`,
+          )
         : error;
     if (assumedRepository === undefined) throw queryError;
     const failure = asCliFailure(queryError);

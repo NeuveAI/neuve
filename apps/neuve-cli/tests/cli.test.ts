@@ -3938,6 +3938,7 @@ describe("neuve CLI boundary", () => {
     },
   );
 
+  // A failure before the first Graph event is reported as an unavailable engine, with exit 1.
   test("does not fall back when the explicit graph binary is unavailable", async () => {
     const repository = await fixtureRepository();
     await createRecords(repository.root);
@@ -3949,7 +3950,7 @@ describe("neuve CLI boundary", () => {
     expect(result).toEqual({
       stdout: "",
       stderr:
-        "neuve: NEUVE_GRAPH_BINARY must name an executable Neuve Graph file, so no scope or code was read. Run neuve doctor to see how to fix it.\n",
+        "neuve: No scope or code was read. NEUVE_GRAPH_BINARY must name an executable Neuve Graph file. Run neuve doctor to see how to fix it.\n",
       exitCode: 1,
     });
     expect(await queryHistory(repository.root)).toEqual([
@@ -3984,9 +3985,8 @@ describe("neuve CLI boundary", () => {
       status: "error",
       class: "failed",
       reason: "graph_engine_unavailable",
-      message: expect.stringMatching(
-        /could not run.*broken\. Run neuve doctor/,
-      ),
+      message:
+        "No scope or code was read. The Graph engine could not run: Neuve Graph version exited with 1. broken. Run neuve doctor to see how to fix it.",
     });
   });
 });

@@ -102,6 +102,7 @@ for (const scenario of [
     const directory = join(root, `bad-${scenario}`);
     const cli = file(join(directory, "bin/neuve"));
     const installed = join(directory, "lib/neuve/entire-graph");
+    const sibling = join(directory, "../neuve-graph/entire-graph");
     if (scenario !== "missing") file(installed);
     if (scenario === "non-executable") chmodSync(installed, 0o644);
     const missing = join(directory, "missing");
@@ -130,8 +131,8 @@ for (const scenario of [
       scenario === "explicit"
         ? "no Graph engine at"
         : scenario === "environment"
-          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file, so no scope or code was read. Run neuve doctor to see how to fix it."
-          : "The Graph engine is missing, so no scope or code was read.",
+          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file. Run neuve doctor to see how to fix it."
+          : `The Graph engine is missing. Neuve looked at ${installed}, ${sibling} and, from source, ${source}. Run neuve doctor to see how to fix it.`,
     );
     // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
     if (scenario === "environment") expect(problem).not.toContain(missing);

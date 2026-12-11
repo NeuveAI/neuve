@@ -887,6 +887,8 @@ const streamCommand = async (
   return { exitCode, stderr, bytes };
 };
 
+class CommandExited extends Error {}
+
 const successfulOutput = (
   receipt: GraphCommandReceipt,
   label: string,
@@ -897,7 +899,7 @@ const successfulOutput = (
       .split(/\r?\n/)
       .at(-1)
       ?.slice(-1024);
-    throw new Error(
+    throw new CommandExited(
       `${label} exited with ${receipt.exitCode}.${lastLine ? ` ${lastLine}` : ""}`,
     );
   }
@@ -1073,7 +1075,7 @@ const stableExecutableCopy = async (
   return { executable, sha256 };
 };
 
-/** The Graph engine is missing or could not run, so no scope or code was read. */
+/** The Graph engine is missing or could not run. */
 export class GraphEngineUnavailable extends Data.TaggedError(
   "GraphEngineUnavailable",
 )<{
@@ -3349,7 +3351,7 @@ const runInspection = async (
     if (configuredExecutable === null) {
       throw new GraphEngineUnavailable({
         message:
-          "The Graph engine could not be found, so no scope or code was read. Run neuve doctor to see how to fix it.",
+          "The Graph engine could not be found. Run neuve doctor to see how to fix it.",
       });
     }
     // The engine runs from a private, read-only copy whose bytes are hashed before it runs, so the
@@ -3448,12 +3450,17 @@ const runInspection = async (
       ).catch((cause: unknown) => {
         if (
           factsRecorder.signal?.aborted ||
-          (cause instanceof Error && cause.name === "AbortError")
+          !(cause instanceof Error) ||
+          cause.name === "AbortError"
         )
           throw cause;
-        const message = cause instanceof Error ? cause.message : String(cause);
+        const spawnFailed =
+          factsRecorder.evidence.spawnProcess === undefined &&
+          "code" in cause &&
+          ["ENOENT", "EACCES", "ENOEXEC", "EPERM"].includes(String(cause.code));
+        if (!(cause instanceof CommandExited) && !spawnFailed) throw cause;
         throw new GraphEngineUnavailable({
-          message: `The Graph engine could not run, so no scope or code was read: ${message.replace(/\.$/, "")}. Run neuve doctor to see how to fix it.`,
+          message: `The Graph engine could not run: ${cause.message.replace(/\.$/, "")}. Run neuve doctor to see how to fix it.`,
           cause,
         });
       });

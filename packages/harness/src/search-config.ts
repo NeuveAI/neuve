@@ -107,7 +107,7 @@ export const discoverSearchGraphBinary = (
     if (!executable(input.override))
       throw new GraphEngineUnavailable({
         message:
-          "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file, so no scope or code was read. Run neuve doctor to see how to fix it.",
+          "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file. Run neuve doctor to see how to fix it.",
       });
     return resolve(input.override);
   }
@@ -122,7 +122,7 @@ export const discoverSearchGraphBinary = (
   );
   if (!Bun.main.startsWith("/$bunfs/") && executable(source)) return source;
   throw new GraphEngineUnavailable({
-    message: `The Graph engine is missing, so no scope or code was read. Neuve looked at ${installed}, ${sibling} and, from source, ${source}. Run neuve doctor to see how to fix it.`,
+    message: `The Graph engine is missing. Neuve looked at ${installed}, ${sibling} and, from source, ${source}. Run neuve doctor to see how to fix it.`,
   });
 };
 
