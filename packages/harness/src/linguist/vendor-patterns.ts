@@ -1,6 +1,9 @@
 // The patterns of Linguist's `lib/linguist/vendor.yml` (v9.7.0), carried beside it in this folder,
-// in the file's order. `pattern` is the line exactly as Linguist wrote it; `line` is where it sits
-// in `vendor.yml`.
+// in the file's order. `line` is the row's line number in `vendor.yml`. `pattern` is the line as
+// Linguist wrote it unless the row carries `linguist`, which holds the published line while
+// `pattern` holds the narrower one this port matches with. On line 227, React's `[^.]*` crosses
+// `/`, so it marked every `.js` file under a `react-…` folder when the path had no dots between
+// `react-` and `.js`, while the narrower `[^./]*` still marks a `react.js` or `react-dom.js` bundle.
 //
 // How Linguist uses them: `BlobHelper#vendored?` joins every pattern with `|` into one Ruby regexp
 // and matches it against the blob's path (`path =~ VendoredRegexp`). No pattern has a
@@ -29,7 +32,10 @@
 
 export type VendorPattern = {
   readonly line: number;
+  /** The pattern this port matches with. */
   readonly pattern: string;
+  /** The published pattern, present only where this port changes it. */
+  readonly linguist?: string;
   readonly js?: string;
   readonly why?: readonly ("^" | "$" | "." | "\\s" | "\\-")[];
 };
@@ -596,8 +602,9 @@ export const VENDOR_PATTERNS: readonly VendorPattern[] = [
   },
   {
     line: 227,
-    pattern: String.raw`(^|/)react(-[^.]*)?\.js$`,
-    js: String.raw`((?:(?<![\s\S])|(?<=\n)(?=[\s\S]))|/)react(-[^.]*)?\.js(?![^\n])`,
+    pattern: String.raw`(^|/)react(-[^./]*)?\.js$`,
+    linguist: String.raw`(^|/)react(-[^.]*)?\.js$`,
+    js: String.raw`((?:(?<![\s\S])|(?<=\n)(?=[\s\S]))|/)react(-[^./]*)?\.js(?![^\n])`,
     why: ["^", "$"],
   },
   {

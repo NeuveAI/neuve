@@ -8,7 +8,7 @@ import {
   allUnspecified,
   ambiguousAttributes,
   AttributesUnreadable,
-  CONTROL_FILES_RECIPE,
+  KEPT_FILES_RECIPE,
   linguistBlobReadable,
   linguistListMarks,
   linguistMarkOf,
@@ -42,10 +42,9 @@ import {
  *   131,072 bytes a content rule marks only when both of Linguist's readers' views agree); a
  *   larger blob, a symbolic link or a submodule is marked by path rules only, and its content
  *   rules give no mark, so the file is read. `by` names the version, the list and the rule, the
- *   pattern or the attribute that fired. A well-known control file (`CONTROL_FILES`: a GitHub
- *   Actions workflow, a root `Jenkinsfile`, `.teamcity/`, `.gitmodules`, any `.gitignore` or
- *   `.gitattributes`) that only the lists mark is kept: no suggestion, so it is read. The
- *   repository's attribute set still marks it. A mark is never an approval, and it is disclosed;
+ *   pattern or the attribute that fired. A list match alone gives no suggestion for a path in
+ *   `KEPT_FILES`, which covers well-known control files, `.tsx` files, and files under a `src/`
+ *   folder. A set attribute still marks those paths. Marks are disclosed and never give approval;
  * - `package-scripts-bun-test`: where a package manifest's scripts run Bun's test runner, with
  *   Bun's own documented discovery rule for which files there are tests. The rule is the tool's,
  *   applied only where the repository declares that the tool runs. Each script is read as a shell
@@ -192,7 +191,7 @@ export const LINGUIST_READER_RECIPE = {
     views: LINGUIST_STANDARD.reader,
   },
   readBytes: READ_BOUND_BYTES,
-  controlFiles: CONTROL_FILES_RECIPE,
+  keptFiles: KEPT_FILES_RECIPE,
 } as const;
 
 /** Part of every key that depends on declarations. */
@@ -329,7 +328,7 @@ const linguist = (
         `linguist: ${missing} blob(s) could not be read; Linguist's content rules were not checked for them, so only its path rules could mark them`,
       );
     for (const path of asked)
-      // A well-known control file the lists marked is kept (`kept`): it gets no suggestion.
+      // A path in `KEPT_FILES` that only the lists mark gets no suggestion (`kept`).
       for (const { standard, by } of linguistListMarks(
         {
           attributes: read.values.get(path) ?? allUnspecified(),

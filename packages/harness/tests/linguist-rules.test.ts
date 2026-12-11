@@ -1009,7 +1009,7 @@ test("an input two rules match reports Linguist's first", () => {
   ).toEqual({ rule: "minified_files?" });
 });
 
-test("the vendored pattern is the first that matches, as Linguist wrote it", () => {
+test("the vendored pattern is the first that matches", () => {
   expect(mark("node_modules/x/index.js").vendored).toEqual({
     pattern: "(^|/)node_modules/",
   });
@@ -1027,6 +1027,21 @@ test("the vendored pattern is the first that matches, as Linguist wrote it", () 
   });
   expect(mark("src/index.ts").vendored).toBeNull();
   expect(mark("mydeps/x.c").vendored).toBeNull();
+});
+
+test("the React vendor pattern marks bundles in place and leaves source in React package folders", () => {
+  // Why: the React pattern must stop at a path separator while bundles stay marked.
+  expect(mark("packages/react-dom/index.js").vendored).toBeNull();
+  expect(
+    mark("packages/react-reconciler/src/ReactFiberLane.js").vendored,
+  ).toBeNull();
+  for (const path of ["static/react.js", "static/react-dom.js"])
+    expect(mark(path).vendored).toEqual({
+      pattern: String.raw`(^|/)react(-[^./]*)?\.js$`,
+    });
+  expect(mark("static/react-dom.min.js").vendored).toEqual({
+    pattern: String.raw`(\.|-)min\.(js|css)$`,
+  });
 });
 
 test("the same input gives the same mark, and letter case follows Linguist's own case rules", () => {
