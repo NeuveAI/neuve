@@ -1073,6 +1073,14 @@ const stableExecutableCopy = async (
   return { executable, sha256 };
 };
 
+/** The Graph engine is missing or could not run, so no scope or code was read. */
+export class GraphEngineUnavailable extends Data.TaggedError(
+  "GraphEngineUnavailable",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
 const preparationFailures = [
   "unsupported-preparation",
   "invalid-target",
@@ -3339,7 +3347,10 @@ const runInspection = async (
       ? resolve(cwd, request.executable)
       : Bun.which(request.executable);
     if (configuredExecutable === null) {
-      throw new Error("Neuve Graph executable could not be resolved.");
+      throw new GraphEngineUnavailable({
+        message:
+          "The Graph engine could not be found, so no scope or code was read. Run neuve doctor to see how to fix it.",
+      });
     }
     // The engine runs from a private, read-only copy whose bytes are hashed before it runs, so the
     // identity reported is the one that ran. The copy lives at one place per engine build, under
@@ -3427,16 +3438,26 @@ const runInspection = async (
     const readFacts = async (
       factsRecorder: Recorder,
     ): Promise<ProviderFacts> => {
-      const version = parseVersion(
-        await graphCommand(
-          executable,
-          ["version", "--json"],
-          cwd,
-          "version",
-          factsRecorder,
-          "Neuve Graph version",
-        ),
-      );
+      const versionOutput = await graphCommand(
+        executable,
+        ["version", "--json"],
+        cwd,
+        "version",
+        factsRecorder,
+        "Neuve Graph version",
+      ).catch((cause: unknown) => {
+        if (
+          factsRecorder.signal?.aborted ||
+          (cause instanceof Error && cause.name === "AbortError")
+        )
+          throw cause;
+        const message = cause instanceof Error ? cause.message : String(cause);
+        throw new GraphEngineUnavailable({
+          message: `The Graph engine could not run, so no scope or code was read: ${message.replace(/\.$/, "")}. Run neuve doctor to see how to fix it.`,
+          cause,
+        });
+      });
+      const version = parseVersion(versionOutput);
       checkBuildIdentity(version);
       const declared = await graphCommand(
         executable,

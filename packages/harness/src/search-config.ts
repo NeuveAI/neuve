@@ -10,7 +10,10 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { Effect, Option } from "effect";
-import { observeGraphProvider } from "@neuve/graph-client";
+import {
+  GraphEngineUnavailable,
+  observeGraphProvider,
+} from "@neuve/graph-client";
 import {
   BASE_REVISION,
   BASE_WEIGHTS_SHA256,
@@ -93,7 +96,7 @@ const executable = (path: string) => {
   }
 };
 
-// The one rule for finding the Graph engine; the command line uses it too.
+/** Finds the Graph executable for the harness and CLI, or throws `GraphEngineUnavailable`. */
 export const discoverSearchGraphBinary = (
   input: Readonly<{ override: string | undefined; executable: string }> = {
     override: process.env.NEUVE_GRAPH_BINARY,
@@ -102,9 +105,10 @@ export const discoverSearchGraphBinary = (
 ): string => {
   if (input.override !== undefined) {
     if (!executable(input.override))
-      throw new Error(
-        "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file.",
-      );
+      throw new GraphEngineUnavailable({
+        message:
+          "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file, so no scope or code was read. Run neuve doctor to see how to fix it.",
+      });
     return resolve(input.override);
   }
   const directory = dirname(realpathSync(input.executable));
@@ -117,9 +121,9 @@ export const discoverSearchGraphBinary = (
     "../../../apps/neuve-graph/entire-graph",
   );
   if (!Bun.main.startsWith("/$bunfs/") && executable(source)) return source;
-  throw new Error(
-    `Neuve Graph binary is unavailable at ${installed}, ${sibling}, or ${source} (when running from source). Run bun run install:cli, build it, or set NEUVE_GRAPH_BINARY.`,
-  );
+  throw new GraphEngineUnavailable({
+    message: `The Graph engine is missing, so no scope or code was read. Neuve looked at ${installed}, ${sibling} and, from source, ${source}. Run neuve doctor to see how to fix it.`,
+  });
 };
 
 /**

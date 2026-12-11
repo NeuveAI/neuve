@@ -130,8 +130,8 @@ for (const scenario of [
       scenario === "explicit"
         ? "no Graph engine at"
         : scenario === "environment"
-          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file."
-          : "Neuve Graph binary is unavailable",
+          ? "NEUVE_GRAPH_BINARY must name an executable Neuve Graph file, so no scope or code was read. Run neuve doctor to see how to fix it."
+          : "The Graph engine is missing, so no scope or code was read.",
     );
     // The value of NEUVE_GRAPH_BINARY is the person's, so it is never shown.
     if (scenario === "environment") expect(problem).not.toContain(missing);

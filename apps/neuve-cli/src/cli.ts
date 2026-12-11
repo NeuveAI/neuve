@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { homedir } from "node:os";
+import { GraphEngineUnavailable } from "@neuve/graph-client";
 import { publicCloseReason } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
 import { resolveStoreLocation } from "@neuve/records-core";
@@ -202,8 +203,12 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
         `interrupted by ${interrupted}`,
       );
     }
-    if (assumedRepository === undefined) throw error;
-    const failure = asCliFailure(error);
+    const queryError =
+      error instanceof GraphEngineUnavailable
+        ? new CliFailure("failed", "graph_engine_unavailable", error.message)
+        : error;
+    if (assumedRepository === undefined) throw queryError;
+    const failure = asCliFailure(queryError);
     throw new CliFailure(
       failure.kind,
       failure.reason,
