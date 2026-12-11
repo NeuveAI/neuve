@@ -2288,9 +2288,9 @@ test("unserved conditions and refused met claims give one stable briefing gap pe
   expect(gaps("confirmed", true)).toEqual([]);
 });
 
-// A condition with no recorded id needs a stable key even when its visible words are clipped.
-test("a briefing gap uses the full row text for identity and clips the words without codes", () => {
-  const text = "Items ".repeat(24) + "count.";
+test("a briefing gap uses the full condition without codes for both identity and detail", () => {
+  const text =
+    "Count returns the number of parsed items even when the input contains blank lines, trailing spaces and repeated separators between items.";
   const frame = {
     ...FRAME,
     doneWhen: FRAME.doneWhen
@@ -2308,7 +2308,7 @@ test("a briefing gap uses the full row text for identity and clips the words wit
       kind: "review-gap",
       key: `review-gap:${tag}:${sha256Hex(text).slice(0, 16)}`,
       unit: 0,
-      detail: `No recorded proof covers the condition "${text.slice(0, 120).trim()}".`,
+      detail: `No recorded proof covers the condition "${text}".`,
     },
   ]);
 });

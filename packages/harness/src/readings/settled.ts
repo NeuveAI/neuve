@@ -2979,11 +2979,14 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
         if (disclosed.has(id)) continue;
         disclosed.add(id);
+        const prefix = 'No recorded proof covers the condition "';
+        const suffix = '".';
+        const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,
           kind: "review-gap",
           unit: at,
-          detail: `No recorded proof covers the condition "${clipText(row.text, 120)}".`,
+          detail: prefix + text + suffix,
         });
       }
       const unitKey = unitKeyOf({ sectionKeys: [...unit.sectionKeys] });
