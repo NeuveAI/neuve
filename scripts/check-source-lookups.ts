@@ -5,12 +5,14 @@ import { join, relative, resolve, sep } from "node:path";
 /**
  * Fails when first-party code compiled into the `neuve` binary finds a file beside its source.
  * Shipped code is read from the release build's own module graph (`build.ts --metafile`). Inside
- * the binary such a path points into Bun's embedded filesystem (`/$bunfs/...`), so every lookup
- * must be listed in `LISTED`, once per occurrence, with how it behaves in the compiled build.
+ * the binary such a path can point into Bun's embedded filesystem (`/$bunfs/...`) or back to the
+ * build machine. List each occurrence in `LISTED` with how it behaves in the compiled build.
+ * The line pattern can miss `import.meta` held in a variable, a lookup split across lines,
+ * `process.argv[1]` or `Bun.main`, and reads relative to the working folder.
  * Usage: `bun scripts/check-source-lookups.ts [checkout]`, defaulting to this checkout.
  */
 const LOOKUP =
-  /\bimport\.meta\.(url|dir|dirname|path|filename|resolve)\b|\bcreateRequire\s*\(|\b__dirname\b|\b__filename\b/;
+  /\bimport\.meta\.(url|dir|dirname|path|filename|resolve|require)\b|\brequire\.resolve\s*\(|\bcreateRequire\s*\(|\b__dirname\b|\b__filename\b/;
 
 const LISTED: { file: string; code: string; compiled: string }[] = [
   {
@@ -99,7 +101,7 @@ const LISTED: { file: string; code: string; compiled: string }[] = [
     file: "packages/harness/src/parent-guard.ts",
     code: 'import.meta.url.endsWith(".ts")',
     compiled:
-      "The URL ends in .js, so the guard selects parent-guard-worker.js.",
+      "The URL does not end in .ts, so the guard selects parent-guard-worker.js, which the build embeds as its own entrypoint.",
   },
   {
     file: "packages/harness/src/parent-guard.ts",
@@ -111,7 +113,7 @@ const LISTED: { file: string; code: string; compiled: string }[] = [
     file: "packages/harness/src/pi/capture/inspection-pool.ts",
     code: 'import.meta.url.endsWith(".ts")',
     compiled:
-      "The URL ends in .js, so the pool selects retained-sdk-worker.js.",
+      "The URL does not end in .ts, so the pool selects retained-sdk-worker.js, which the build embeds as its own entrypoint.",
   },
   {
     file: "packages/harness/src/pi/capture/inspection-pool.ts",
@@ -122,7 +124,8 @@ const LISTED: { file: string; code: string; compiled: string }[] = [
   {
     file: "packages/harness/src/pi/capture/retained-sdk.ts",
     code: 'import.meta.url.endsWith(".ts")',
-    compiled: "The URL ends in .js, so the SDK selects retained-sdk-worker.js.",
+    compiled:
+      "The URL does not end in .ts, so the SDK selects retained-sdk-worker.js, which the build embeds as its own entrypoint.",
   },
   {
     file: "packages/harness/src/pi/capture/retained-sdk.ts",
@@ -140,6 +143,12 @@ const LISTED: { file: string; code: string; compiled: string }[] = [
     code: "const require = createRequire(import.meta.url);",
     compiled:
       "The binary finds no worker beside the module and falls back to the installed copy.",
+  },
+  {
+    file: "packages/harness/src/search-config.ts",
+    code: 'dirname(require.resolve("@neuve/semantic-client")),',
+    compiled:
+      "In the binary this require, made by createRequire from a /$bunfs URL, throws Cannot find module; the catch falls back to the installed copy beside the executable.",
   },
   {
     file: "packages/records-core/src/compatibility-capture.ts",
@@ -210,9 +219,10 @@ const check = async (root: string) => {
 
   if (failures.length)
     failures.push(
-      "In the compiled neuve binary this path is inside Bun's embedded filesystem (/$bunfs/...), where the file does not exist.",
-      'Embed the file instead — import it with { type: "text" } or with { type: "file" }, or make it an entrypoint in apps/neuve-cli/scripts/build.ts —',
-      "or, if this code never runs in the compiled build or handles it, list it in scripts/check-source-lookups.ts with how it behaves there.",
+      "In the compiled neuve binary this path is inside Bun's embedded filesystem (/$bunfs/...) or is the build machine's path, so the file is not on the user's disk.",
+      'A file another process must run or read (a hook, a script, a config) is imported with { type: "text" } and written out to disk at run time.',
+      'A file only this process reads may be imported with { type: "file" }, or made an entrypoint in apps/neuve-cli/scripts/build.ts.',
+      "Or, if this code never runs in the compiled build or handles it, list it in scripts/check-source-lookups.ts with how it behaves there.",
     );
   for (const { file, code } of unused)
     failures.push(
