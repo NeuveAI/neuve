@@ -133,7 +133,9 @@ From a work lane with its dependencies installed, run:
 bun workspace lane
 ```
 
-The command builds Ace and Neuve from the lane and opens a signed-in tab in the caller's dedicated development browser. It returns once the tab has loaded and cleared the sign-in fragment. Its JSON record gives the addresses, ports, process IDs, build log, and environment for `neuve` and `bun ace`. Apply the record's `environment` when running those commands from the lane.
+The command compiles `neuve` from the lane. The second workspace's host, its channel workers, and the `neuve` command that chats use all run from that binary. Ace's browser app and the review web are built from the lane's source.
+
+The command opens a signed-in tab in the caller's dedicated development browser and returns once the tab has loaded and cleared the sign-in fragment. Its JSON record gives the addresses, ports, process IDs, build log, and environment for `neuve` and `bun ace`. Apply the record's `environment` when running those commands from the lane.
 
 Each run uses a separate scratch folder under `/Volumes/LaCie Blu/neuve-validation/` and has its own Ace settings folder and keychain service. Ace opens a local clone at the lane's HEAD so the build has its own Records store. Mount LaCie before starting.
 
