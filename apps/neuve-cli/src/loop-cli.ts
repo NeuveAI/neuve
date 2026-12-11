@@ -485,10 +485,14 @@ export const runLoopCli = async (args: readonly string[]): Promise<number> => {
         withStore(repository, "write", (location) =>
           Effect.gen(function* () {
             const caller = yield* Caller.resolveCaller(location, {});
-            if (caller._tag === "Linked")
+            // Only a call with no agent session around it is a person's: one session, several, or
+            // a process table that could not be read all refuse.
+            if (caller._tag !== "None")
               return yield* new Disagreements.DisagreementRefused({
                 message:
-                  "A person decides; this call runs inside an agent session. Tell the person it waits on them and the command to run.",
+                  caller._tag === "Unavailable"
+                    ? "A person decides, and Neuve could not check that this call runs outside an agent session. Run it from your own terminal."
+                    : "A person decides; this call runs inside an agent session. Tell the person it waits on them and the command to run.",
               });
             return yield* Disagreements.decide({
               repository,

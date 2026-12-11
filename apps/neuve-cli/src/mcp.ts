@@ -133,7 +133,7 @@ const loopTool = (
 const LoopJustifyTool = loopTool(
   "loop_justify",
   "Justify your position on a finding",
-  "As the implementer, when a finding of the inner-loop reviewer looks wrong to you: quote it as the reviewer gave it and say what the code, the scope or a recorded decision shows, citing it. Otherwise fix what was found; a fix needs no record. The same as neuve loop justify.",
+  "Only where the repository's instructions ask for disagreements to be recorded. As the implementer, when a finding of the inner-loop reviewer looks wrong to you: quote it as the reviewer gave it and say what the code, the scope or a recorded decision shows, citing it. Otherwise fix what was found; a fix needs no record. The same as neuve loop justify.",
   JustifyInput,
 );
 const LoopReplyTool = loopTool(

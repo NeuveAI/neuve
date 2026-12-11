@@ -588,3 +588,168 @@ test("the event shapes refuse a bug with no citation, a reviewer turn with no ve
     false,
   );
 });
+
+// Writers that skip the commands meet the same rules at append: each case below is one the commands
+// already refuse before writing, so only a direct append can show the rule itself holds.
+test("at append: the reviewer's turn is its own and ended before the opening, a finding is opened once per commit, only a person decides as one and never opens, and only a person changes a person's decision", async () => {
+  const repo = repository();
+  const location = freshLocation();
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      const verdict = verdictTurn(REVIEWER, "2026-01-01T00:00:00.000Z");
+      const implementerTurn = verdictTurn(
+        IMPLEMENTER,
+        "2026-01-01T00:00:00.000Z",
+      );
+      const lateTurn = verdictTurn(REVIEWER, "2999-01-01T00:00:00.000Z");
+      yield* Log.append([verdict, implementerTurn, lateTurn]);
+      const opened = yield* Disagreements.justifyAsCaller(
+        location,
+        justifyRequest(repo),
+      );
+      if (opened.status !== "recorded") throw new Error(opened.status);
+      const opening = (yield* Log.history({
+        kind: "review.disagreement-recorded@1",
+      }))[0]?.event;
+      if (opening?.kind !== "review.disagreement-recorded@1")
+        throw new Error("no opening");
+      const range = opening.attribution.range;
+      const message = (failure: unknown) =>
+        String((failure as { message?: unknown }).message);
+      const direct = (event: Record<string, unknown>) =>
+        Effect.flip(
+          Log.append([
+            RecordEvent.parse({
+              id: mintUlid(),
+              idempotencyKey: `direct:${mintUlid()}`,
+              occurredAt: new Date().toISOString(),
+              ...event,
+            }),
+          ]),
+        ).pipe(Effect.map(message));
+      const reviewerReply = (statedIn: string) =>
+        direct({
+          kind: "review.disagreement-replied@1",
+          actor: actorOf(REVIEWER),
+          attribution: { range, sessionId: "reviewer" },
+          causation: { causedBy: opened.id },
+          payload: {
+            by: "reviewer",
+            text: "It stands.",
+            evidence: [],
+            statedIn,
+          },
+        });
+      const othersTurn = yield* reviewerReply(implementerTurn.id);
+      const laterTurn = yield* reviewerReply(lateTurn.id);
+      const reopened = yield* direct({
+        kind: opening.kind,
+        actor: opening.actor,
+        attribution: opening.attribution,
+        payload: opening.payload,
+      });
+      const sent = yield* Disagreements.settleAsCaller(location, {
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        resolution: "sent-to-person",
+        reason: "Neither the code nor a decision says which wins.",
+        evidence: [],
+        mask,
+        override: REVIEWER,
+      });
+      const settled = (
+        actor: string,
+        payload: Record<string, unknown>,
+        supersedes: string,
+      ) =>
+        direct({
+          kind: "review.disagreement-settled@1",
+          actor,
+          attribution: { range },
+          causation: { causedBy: opened.id, supersedes },
+          payload: { evidence: [], reason: "Decided.", ...payload },
+        });
+      const agentAsPerson = yield* settled(
+        actorOf(REVIEWER),
+        { resolution: "held", settledBy: "person" },
+        sent.id!,
+      );
+      const decided = yield* Disagreements.decide({
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        person: { email: "owner@example.com" },
+        resolution: "held",
+        reason: "The finding stands.",
+        mask,
+      });
+      const person = Identity.humanFingerprint("owner@example.com");
+      const personOpening = yield* direct({
+        kind: opening.kind,
+        actor: person,
+        attribution: opening.attribution,
+        payload: {
+          ...opening.payload,
+          positions: {
+            ...opening.payload.positions,
+            raised: {
+              ...opening.payload.positions.raised,
+              findingId: "f".repeat(64),
+            },
+          },
+        },
+      });
+      const reviewerOverPerson = yield* settled(
+        actorOf(REVIEWER),
+        {
+          resolution: "withdrawn",
+          settledBy: "reviewer",
+          statedIn: verdict.id,
+          evidence: finding.evidence,
+        },
+        decided.id,
+      );
+      // The person corrects their own decision.
+      const corrected = yield* Disagreements.decide({
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        person: { email: "owner@example.com" },
+        resolution: "withdrawn",
+        reason: "On a second read, find() is the table.",
+        mask,
+      });
+      const listed = yield* Disagreements.list(repo, "main..work");
+      return {
+        othersTurn,
+        laterTurn,
+        reopened,
+        agentAsPerson,
+        personOpening,
+        reviewerOverPerson,
+        corrected,
+        listed,
+      };
+    }),
+  );
+  expect(result.othersTurn).toContain(
+    "is not a turn of this session that ended before",
+  );
+  expect(result.laterTurn).toContain(
+    "is not a turn of this session that ended before",
+  );
+  expect(result.reopened).toContain("already disputed at this commit");
+  expect(result.agentAsPerson).toContain(
+    "Only a registered person decides as a person",
+  );
+  expect(result.personOpening).toContain("not by a person");
+  expect(result.reviewerOverPerson).toContain("only a person changes that");
+  expect(result.corrected.status).toBe("recorded");
+  expect(result.listed[0]).toMatchObject({
+    resolution: "withdrawn",
+    settledBy: "person",
+  });
+  expect(result.listed[0]!.settlements).toHaveLength(3);
+});

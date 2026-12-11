@@ -17,7 +17,8 @@ import { WorkflowRuleViolation } from "./errors.ts";
  *   already in the log on the same unit and cycle. Publish appends comments before dispositions.
  * - A disagreement (`checkDisagreementRules`) is opened once per finding and reviewed commit, is
  *   answered on the reviewer's side only after a turn of its own that ended before the opening, is
- *   never settled by whoever opened it, and has one current settlement.
+ *   never settled by whoever opened it, and has one current settlement. A person decides only one
+ *   sent to a person, or changes a person's decision; no agent changes a person's decision.
  * - Feedback (`checkFeedbackRules`) is recorded only by a registered human, on a target of the kind
  *   it names with the target's own attribution, and corrects only that person's current answer on
  *   the same target, so it can never supersede a disposition, a packet or another person's answer.
@@ -374,7 +375,11 @@ const checkDisagreementRules = (
           ? `${disagreementId} has no settlement yet; the first supersedes nothing`
           : `${disagreementId} is settled by ${current.id}; a later settlement supersedes that one`,
       );
-    if (person && current?.resolution !== "sent-to-person")
+    if (
+      person &&
+      current?.resolution !== "sent-to-person" &&
+      current?.settledBy !== "person"
+    )
       return yield* violation(
         "disagreement-not-sent-to-person",
         `${disagreementId} was not sent to a person; its reviewer settles it`,

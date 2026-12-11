@@ -1,7 +1,7 @@
 // Why: `neuve loop` is how agents and a person record a disagreement, and the MCP tools are how a
 // sandboxed agent does. This runs the real command entry in a Git repository with its own store:
 // the conversation through to a person's decision, what `show` and `export` print from it, that a
-// bug disputed without a citation and a decision from inside an agent session are refused, and that
+// bug disputed without a citation and a decision from a process owning agent sessions are refused, and that
 // the MCP server offers the three agent tools and answers them as the commands do.
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
-import { Identity, Log, mintUlid } from "@neuve/records-core";
+import {
+  Ancestry,
+  Identity,
+  Log,
+  Sessions,
+  mintUlid,
+  storeLocationIn,
+} from "@neuve/records-core";
 import { execute, withStore } from "../src/records-cli";
 
 const roots: Array<string> = [];
@@ -216,6 +223,50 @@ test("neuve loop records a disagreement through to a person's decision, and show
   expect(exported).not.toContain("The finding stands.");
   expect(exported).not.toContain("sessionId");
 }, 60_000);
+
+test("neuve loop decide is refused when its process owns agent sessions, even two it cannot choose between", async () => {
+  const root = await fixture();
+  const decide = () =>
+    neuve(
+      root,
+      "loop",
+      "decide",
+      "main..work",
+      mintUlid(),
+      "--resolution",
+      "held",
+      "--reason",
+      "It stands.",
+    );
+  const before = await execute(withStore(root, "read", Log.history({})));
+  // This test's process is the command's parent: two live sessions owned by it are ambiguous.
+  const row = Ancestry.snapshotProcesses()?.get(process.pid);
+  if (row === undefined)
+    throw new Error("the process table can't be read here");
+  for (const sessionId of ["first", "second"])
+    await execute(
+      withStore(
+        root,
+        "write",
+        Sessions.writeSession(storeLocationIn(join(root, ".git")), {
+          version: 1,
+          harness: "claude-code",
+          sessionId,
+          actorId: Identity.agentFingerprint({
+            harness: "claude-code",
+            sessionId,
+          }),
+          owner: Ancestry.identityOf(row),
+        }),
+      ),
+    );
+  const refused = decide();
+  expect(refused.code).not.toBe(0);
+  expect(refused.err).toContain("runs inside an agent session");
+  expect(await execute(withStore(root, "read", Log.history({})))).toHaveLength(
+    before.length,
+  );
+});
 
 test("the MCP server offers the loop tools and answers them as the commands do", async () => {
   const root = await fixture();
