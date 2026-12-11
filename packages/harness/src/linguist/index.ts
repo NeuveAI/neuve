@@ -4,7 +4,8 @@
 // judgement and anything that decides a lane are not here.
 //
 // Linguist treats every path alike and so does this: no language, folder or file is special
-// beyond what a Linguist rule itself reads. The tables are `./generated-rules.ts` and
+// beyond what a Linguist rule itself reads, though one vendor row is narrowed from the published
+// line (see `./vendor-patterns.ts`). The tables are `./generated-rules.ts` and
 // `./vendor-patterns.ts`; the Ruby behaviour they lean on is `./ruby.ts`.
 //
 // Two readers. Linguist runs the same `generated.rb` behind two readers. The Git reader
@@ -62,7 +63,7 @@ export type LinguistMark = {
   // (`generated_mysql_view_definition_format?`, on an empty file whose path a later rule matches,
   // for instance one holding a line feed), Linguist might give no answer at all.
   readonly generated: { readonly rule: GeneratedRuleName } | null;
-  // The first pattern of `vendor.yml` that matches the path, as Linguist wrote it.
+  // The first vendor pattern that matches the path, as this port carries it.
   readonly vendored: { readonly pattern: string } | null;
   // The rules, in order, that this mark could not answer: they need the bytes and none were
   // given; or the blob is longer than the Git reader's cap and the two views disagree; or the

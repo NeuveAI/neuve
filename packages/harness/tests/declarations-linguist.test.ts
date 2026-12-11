@@ -1,8 +1,8 @@
 // Why: files GitHub Linguist's generated or vendored list marks skip the model readings, with the
 // repository's own attributes winning in both directions (the map's exclusion is fed by the
-// `linguist` reader). These tests hold the reader to each list's rule and pattern kinds, to the
-// attributes in both directions, to the unsure read and the read bound (the safe direction: no
-// mark, so the file is read) and to its `by` text.
+// `linguist` reader). These tests hold the reader to each list's rule and pattern kinds, to
+// kept files, to the attributes in both directions, to the unsure read and the read bound (the
+// safe direction: no mark, so the file is read) and to its `by` text.
 import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -28,8 +28,8 @@ import {
 } from "../src/declarations.ts";
 import { lsTree } from "../src/git-objects.ts";
 import {
-  CONTROL_FILES,
-  CONTROL_FILES_RECIPE,
+  KEPT_FILES,
+  KEPT_FILES_RECIPE,
   READ_BOUND_BYTES,
   linguistListMarks,
   linguistMarkOf,
@@ -326,6 +326,9 @@ const KEPT = {
   ".gitignore": "git-ignore",
   "sub/.gitignore": "git-ignore",
   "sub/.gitattributes": "git-attributes",
+  "vendor/ui/Button.tsx": "tsx-file",
+  "src/dist/index.js": "src-folder",
+  "vendor/src/recorded.yml": "src-folder",
 } as const;
 const NEAR_MISSES = {
   ".github/workflows/sub/x.yml": "linguist v9.7.0 vendored: (^|/)\\.github/",
@@ -335,53 +338,64 @@ const NEAR_MISSES = {
   "ci/Jenkinsfile": "linguist v9.7.0 vendored: (^|/)Jenkinsfile$",
   "sub/.gitmodules": "linguist v9.7.0 vendored: (^|/)\\.gitmodules$",
   "sub/.teamcity/x.kts": "linguist v9.7.0 vendored: (^|/)\\.teamcity/",
+  "vendor/srcs/x.js": "linguist v9.7.0 vendored: (^|/)vendors?/",
+  "vendor/x.tsx.js": "linguist v9.7.0 vendored: (^|/)vendors?/",
+  "vendor/SRC/x.js": "linguist v9.7.0 vendored: (^|/)vendors?/",
 } as const;
-const CONTROL_TEXT = "one\n";
-const controlFiles = (): Record<string, string> =>
+const keptFiles = (): Record<string, string> =>
   Object.fromEntries(
     [...Object.keys(KEPT), ...Object.keys(NEAR_MISSES), ".teamcity2/x.kts"].map(
-      (path) => [
-        path,
-        path === ".github/workflows/recorded.yml" ? VCR : CONTROL_TEXT,
-      ],
+      (path) => [path, path.endsWith("/recorded.yml") ? VCR : "one\n"],
     ),
   );
 
-test("control files: the list is the six pinned entries and its recipe, which the manifest's Linguist recipe carries", () => {
+test("kept files: the entries and recipe are pinned in the manifest's Linguist recipe", () => {
   // Why: a change to the list must change every key that rests on it.
-  expect(CONTROL_FILES.map((entry) => entry.id)).toEqual([
+  expect(KEPT_FILES.map((entry) => entry.id)).toEqual([
     "github-actions-workflow",
     "jenkins-pipeline",
     "teamcity-versioned-settings",
     "git-submodules",
     "git-ignore",
     "git-attributes",
+    "tsx-file",
+    "src-folder",
   ]);
-  expect(CONTROL_FILES_RECIPE).toBe(
-    "neuve-control-files:sha256:5a04c6eefa35741f7f4f33904dd6d41b9b194da46b6ed22234b23018372022b6",
+  expect(KEPT_FILES_RECIPE).toBe(
+    "neuve-kept-files:sha256:a483399beb890119b1424075ce5d21bf2525b286fea7a8704b56b9e0bfb0daa9",
   );
-  expect(LINGUIST_READER_RECIPE.controlFiles).toBe(CONTROL_FILES_RECIPE);
+  expect(LINGUIST_READER_RECIPE.keptFiles).toBe(KEPT_FILES_RECIPE);
 });
 
-test("control files: the generated list can mark one (a VCR cassette as a workflow), and the keep covers both lists; the decision's result carries the entry", () => {
-  // Why: the keep applies whatever rule marks the file, and the record says why per file.
-  const path = ".github/workflows/recorded.yml";
-  const mark = linguistMarkOf(path, new TextEncoder().encode(VCR));
-  expect(mark?.generated?.rule).toBe("vcr_cassette?");
-  expect(mark?.vendored?.pattern).toBe("(^|/)\\.github/");
-  expect(
-    linguistListMarks({ attributes: allUnspecified(), mark }, path),
-  ).toEqual({
-    marks: [],
-    kept: {
-      entry: "github-actions-workflow",
+test("kept files: both lists can mark a control or source file, and the result records why it is kept", () => {
+  // Why: both kinds of kept file need a reason that identifies the entry and both matches.
+  for (const { path, by, pattern } of [
+    {
+      path: ".github/workflows/recorded.yml",
       by: "kept: control file (github-actions-workflow)",
-      lists: [
-        { standard: "linguist-generated", match: "vcr_cassette?" },
-        { standard: "linguist-vendored", match: "(^|/)\\.github/" },
-      ],
+      pattern: "(^|/)\\.github/",
     },
-  });
+    {
+      path: "vendor/src/recorded.yml",
+      by: "kept: source (src-folder)",
+      pattern: "(^|/)vendors?/",
+    },
+  ] as const) {
+    const mark = linguistMarkOf(path, new TextEncoder().encode(VCR));
+    expect(
+      linguistListMarks({ attributes: allUnspecified(), mark }, path),
+    ).toEqual({
+      marks: [],
+      kept: {
+        entry: KEPT[path],
+        by,
+        lists: [
+          { standard: "linguist-generated", match: "vcr_cassette?" },
+          { standard: "linguist-vendored", match: pattern },
+        ],
+      },
+    });
+  }
   // A near miss is marked and not kept.
   const near = linguistListMarks(
     {
@@ -393,14 +407,10 @@ test("control files: the generated list can mark one (a VCR cassette as a workfl
   expect([near.marks.length, near.kept]).toEqual([1, null]);
 });
 
-test("control files: each entry keeps a file the lists mark, and each near miss stays excluded", async () => {
-  // Why: the owner's list must be exactly what is kept.
-  const repo = scratchRepository("control-files");
-  const files = controlFiles();
-  const before = Object.fromEntries(
-    Object.keys(files).map((path) => [path, "zero\n"]),
-  );
-  repo.commit({ ...before, ".gitattributes": "# none\n" });
+test("kept files: each entry keeps a file the lists mark, and each near miss stays excluded", async () => {
+  // Why: the declarations reader must keep the requested paths and still mark near misses.
+  const repo = scratchRepository("kept-files");
+  const files = keptFiles();
   const revision = repo.commit({ ...files, ".gitattributes": "# none\n" });
   const paths = Object.keys(files);
   const declarations = await declarationsAt(repo.repository, revision, paths);
@@ -412,19 +422,26 @@ test("control files: each entry keeps a file the lists mark, and each near miss 
     expect(marked[path]).toEqual([["linguist-vendored", by]]);
 }, 240_000);
 
-test("control files: the repository still wins: an attribute set marks a control file; one that unmarks it changes nothing (it stays read)", async () => {
-  // Why: the repository's own declaration is not the lists, so the keep never overrides it.
-  const repo = scratchRepository("control-attributes");
-  const before = { ".gitignore": "zero\n", ".gitmodules": "zero\n" };
-  repo.commit({ ...before, ".gitattributes": "# none\n" });
-  const revision = repo.commit({
-    ".gitignore": CONTROL_TEXT,
-    ".gitmodules": CONTROL_TEXT,
-    ".gitattributes":
-      ".gitignore linguist-vendored\n.gitmodules -linguist-vendored\n",
+test("kept files: the repository still wins when it sets or unsets an attribute", async () => {
+  // Why: the keep must respect explicit attributes on control files and source files.
+  const repo = scratchRepository("kept-attributes");
+  const paths = [
+    ".gitignore",
+    ".gitmodules",
+    "src/dist/index.js",
+    "vendor/ui/Button.tsx",
+  ];
+  const marked = repo.commit({
+    ...filesOf(paths),
+    ".gitattributes": [
+      ".gitignore linguist-vendored",
+      ".gitmodules -linguist-vendored",
+      "src/dist/index.js linguist-vendored",
+      "vendor/ui/Button.tsx linguist-generated",
+      "",
+    ].join("\n"),
   });
-  const paths = [".gitignore", ".gitmodules"];
-  const declarations = await declarationsAt(repo.repository, revision, paths);
+  const declarations = await declarationsAt(repo.repository, marked, paths);
   expect(linguistOf(declarations.byPath)).toEqual({
     ".gitignore": [
       [
@@ -432,7 +449,31 @@ test("control files: the repository still wins: an attribute set marks a control
         "linguist v9.7.0 vendored: gitattributes: linguist-vendored=set",
       ],
     ],
+    "src/dist/index.js": [
+      [
+        "linguist-vendored",
+        "linguist v9.7.0 vendored: gitattributes: linguist-vendored=set",
+      ],
+    ],
+    "vendor/ui/Button.tsx": [
+      [
+        "linguist-generated",
+        "linguist v9.7.0 generated: gitattributes: linguist-generated=set",
+      ],
+    ],
   });
+  const unmarked = repo.commit({
+    ".gitattributes": [
+      ".gitignore -linguist-vendored",
+      ".gitmodules -linguist-vendored",
+      "src/dist/index.js -linguist-vendored",
+      "vendor/ui/Button.tsx -linguist-generated",
+      "",
+    ].join("\n"),
+  });
+  expect(
+    (await declarationsAt(repo.repository, unmarked, paths)).byPath.size,
+  ).toBe(0);
 }, 240_000);
 
 // The isolated attribute read: what the commit declares, and nothing of the machine's.
