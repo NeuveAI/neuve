@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readdir, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
+  GraphEngineUnavailable,
   inspectGraph,
   runGraphInspection,
   type GraphCommandReceipt,
@@ -455,6 +456,38 @@ describe("inspectGraph", () => {
     ).rejects.toThrow("Graph inspection evidence recording or cleanup failed");
     expect(events).toEqual(["retrieval", "relationship"]);
     expect(await pathExists(view)).toBe(false);
+  });
+
+  test("an engine file that is not a runnable program is GraphEngineUnavailable", async () => {
+    const repository = await fixtureRepository();
+    const root = await mkdtemp(join(tmpdir(), "neuve-fake-graph-"));
+    roots.push(root);
+    const executable = join(root, "graph");
+    await Bun.write(executable, "not a program");
+    await chmod(executable, 0o755);
+    const running = runGraphInspection(
+      request(executable, repository.root, repository.first),
+      { emit: async () => {} },
+    );
+    await expect(running).rejects.toBeInstanceOf(GraphEngineUnavailable);
+    await expect(running).rejects.toMatchObject({
+      message: expect.stringContaining("could not run"),
+      cause: { code: "ENOEXEC" },
+    });
+  });
+
+  test("a cancellation during version stays a cancellation", async () => {
+    const repository = await fixtureRepository();
+    const executable = await fakeExecutable("version-blocked");
+    const controller = new AbortController();
+    const running = runGraphInspection(
+      request(executable, repository.root, repository.first),
+      { signal: controller.signal, emit: async () => {} },
+    );
+    await waitForFile(join(dirname(executable), "version-started"));
+    controller.abort();
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    await expect(running).rejects.not.toBeInstanceOf(GraphEngineUnavailable);
   });
 
   test("cancellation kills a blocked neighbor, skips later work, and cleans the view", async () => {

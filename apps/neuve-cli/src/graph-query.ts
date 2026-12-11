@@ -61,6 +61,7 @@ import {
   type GraphContainedCallable,
   type GraphDiagnostic,
   type GraphEndpoint,
+  type GraphEngineUnavailable,
   type GraphEvidence,
   type GraphFrontierSummary,
   type GraphFocus,
@@ -103,6 +104,10 @@ import type {
   PublicReadQualification,
   QueryRequest,
 } from "./domain.ts";
+
+/** What a scope read says when the Graph engine is unavailable. */
+export const scopeReadUnavailable = (error: GraphEngineUnavailable) =>
+  `No scope or code was read. ${error.message}`;
 
 const publicPreparedRead = (value: GraphPreparedRead) => {
   const base = {
