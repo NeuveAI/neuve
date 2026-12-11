@@ -20,6 +20,7 @@ import { installManifestSchema } from "../../apps/neuve-cli/src/install-manifest
 import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
 import { readDeskMetadata } from "../../apps/neuve-cli/src/review-desk-config.ts";
 import { readSharedSkill } from "../../apps/neuve-cli/src/skill-bundle.ts";
+import { pushCommand } from "../../apps/neuve-host/src/door.ts";
 import { buildArchive } from "../../scripts/release/build.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
 import { relativeLinks } from "../../scripts/release/notices.ts";
@@ -332,7 +333,7 @@ describe.skipIf(!available)("the native release archive", () => {
     ).toBe(false);
   });
 
-  test("installs into a scratch home and runs neuve setup with neither Bun nor Go on PATH", async () => {
+  async function installInScratchHome() {
     const context: Scratch = await scratch();
     const home = context.home;
     context.env = {
@@ -376,6 +377,76 @@ describe.skipIf(!available)("the native release archive", () => {
       version: VERSION,
     });
     expect(installed.code, installed.output).toBe(0);
+    return { context, cli: join(await realpath(context.prefix), "bin/neuve") };
+  }
+
+  // Why: source tests have the door's check on disk, so only the installed release shows whether its door takes a push.
+  test("the installed door takes a push only to the chat's own ref", async () => {
+    const { context, cli } = await installInScratchHome();
+    const clone = join(context.directory, "clone");
+    const repository = join(context.directory, "door.git");
+    const env = {
+      ...context.env,
+      GIT_AUTHOR_NAME: "agent",
+      GIT_AUTHOR_EMAIL: "agent@isolate.invalid",
+      GIT_COMMITTER_NAME: "agent",
+      GIT_COMMITTER_EMAIL: "agent@isolate.invalid",
+    };
+    async function git(...args: string[]) {
+      const result = await run(["git", ...args], env, {
+        cwd: context.directory,
+      });
+      expect(result.code, result.output).toBe(0);
+      return result.stdout.trim();
+    }
+    await git("init", "--quiet", "--initial-branch=main", clone);
+    await git("-C", clone, "commit", "--quiet", "--allow-empty", "-m", "first");
+    const head = await git("-C", clone, "rev-parse", "HEAD");
+
+    async function push(chat: string) {
+      const pusher = Bun.spawn(pushCommand(chat), {
+        cwd: clone,
+        env,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const door = Bun.spawn([cli, "workspace", "door", repository, "chat-1"], {
+        cwd: context.directory,
+        env,
+        stdin: pusher.stdout,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const doorError = new Response(door.stderr).text();
+      const pushError = new Response(pusher.stderr).text();
+      for await (const chunk of door.stdout) {
+        pusher.stdin.write(chunk);
+        await pusher.stdin.flush();
+      }
+      await pusher.stdin.end();
+      const stderr = await pushError;
+      const message = `Door: ${await doorError}\nPusher: ${stderr}`;
+      expect(await door.exited, message).toBe(0);
+      return { code: await pusher.exited, stderr, message };
+    }
+
+    const accepted = await push("chat-1");
+    expect(accepted.code, accepted.message).toBe(0);
+    const refused = await push("chat-2");
+    expect(refused.code, refused.message).not.toBe(0);
+    expect(refused.stderr, refused.message).toContain(
+      "The door takes no push to refs/neuve/agents/chat-2.",
+    );
+    const refs = await run(["git", "show-ref"], env, { cwd: repository });
+    expect(refs, `${accepted.message}\n${refused.message}`).toMatchObject({
+      code: 0,
+      stdout: `${head} refs/neuve/agents/chat-1\n`,
+    });
+  }, 180_000);
+
+  test("installs into a scratch home and runs neuve setup with neither Bun nor Go on PATH", async () => {
+    const { context, cli } = await installInScratchHome();
     const repository = join(context.directory, "repository");
     await mkdir(repository);
     for (const argv of [
@@ -398,7 +469,6 @@ describe.skipIf(!available)("the native release archive", () => {
         })
       ).code,
     ).toBe(0);
-    const cli = join(await realpath(context.prefix), "bin/neuve");
     const refused = await run([cli, "workspace"], context.env, {
       cwd: repository,
     });
