@@ -1431,10 +1431,10 @@ const carriedGapsOf = (
 ]
 
 /**
- * Every note Records writes about one unit, for that unit's page: each gap
- * of the batch that names it, in Records' words, each once. Why no agent
- * decided a section (the `undecided-` kinds) is never shown: the
- * unit's "No agent decision in this run" says all a reader needs.
+ * The gaps listed on one unit's page: each gap of the batch that names it,
+ * in Records' words, each once. Why no agent decided a section (the
+ * `undecided-` kinds) is never shown: the unit's "No agent decision in this
+ * run" says all a reader needs.
  */
 const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
   ...new Set(
@@ -3422,16 +3422,14 @@ export const deskData = (
       ? { ...section, briefing: rowBriefings[i] ?? section.briefing }
       : section
   )
-  // A unit whose lines did not read in full says so first, then every note
-  // Records wrote about it (what it could not carry, withheld or cut).
-  const notes = [
-    linesNote(context.packet, batch, unit),
-    // A `packet.published@1` review shows only what Records could not carry
-    // onto the unit.
-    ...(isChain(context.packet)
-      ? unitGapsOf(context.packet, batch, unit.unitId)
-      : carriedGapsOf(context.packet, batch, [unit.unitId])),
-  ].filter((text): text is string => text !== undefined)
+  // A unit whose lines did not read in full says so first.
+  const lines = linesNote(context.packet, batch, unit)
+  const notes = lines === undefined ? [] : [lines]
+  // A `packet.published@1` review shows only what Records could not carry
+  // onto the unit.
+  const gaps = isChain(context.packet)
+    ? unitGapsOf(context.packet, batch, unit.unitId)
+    : carriedGapsOf(context.packet, batch, [unit.unitId])
   const briefing: Array<BriefingSegment> =
     notes.length === 0
       ? told
@@ -3533,6 +3531,7 @@ export const deskData = (
       // The same notes apart, for the stops that don't show the briefing
       // as text (Facts, and Explained without rows).
       ...(notes.length > 0 ? { briefingNotes: notes } : {}),
+      ...(gaps.length > 0 ? { gaps } : {}),
       // Each change in its row: its claim, and its Facts and Explained
       // where the packet keeps them.
       ...(shownSections ? { sections: shownSections } : {}),

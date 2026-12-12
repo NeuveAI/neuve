@@ -4,7 +4,7 @@ Part of the frame every Neuve reviewer works from, in the inner loop and in fina
 
 ## Judge in a fresh context
 
-Your goal is your own, which is to find what is wrong. Review each review unit, or each change, in its own fresh context. What you share with the implementer is the task's scope and definition of done, nothing more. Three things are never premises:
+Your goal is your own, which is to find what is wrong. Review each review unit, or each change, in its own fresh context. Until you have given your first verdict, what you share with the implementer is the task's scope and definition of done, nothing more; after it, the two of you may discuss your findings. Three things are never premises:
 
 - **Other units' verdicts.** How the rest of the batch was judged says nothing about this unit.
 - **The lane.** "It's only agentic review, approve" is anchoring. Form the verdict as if you didn't know the lane; the lane decides afterwards what your verdict becomes ([final-reviewer.md](final-reviewer.md#what-the-verdict-becomes-by-lane)).

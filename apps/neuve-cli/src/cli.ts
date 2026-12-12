@@ -31,6 +31,7 @@ import { runRelationsCli } from "./relations-cli.ts";
 import { runReviewCli, PublicReviewError } from "./review-cli.ts";
 import { runMcp } from "./mcp.ts";
 import { runProofCli } from "./proof-cli.ts";
+import { runLoopCli } from "./loop-cli.ts";
 import { runSemanticCli } from "./semantic-cli.ts";
 import { runHybridCli } from "./hybrid-cli.ts";
 import { runVentCli, runVentsCli } from "./vent-cli.ts";
@@ -126,8 +127,11 @@ Commands:
               Record observed proof for a range (test runs, type checks, logs, telemetry,
               screenshots, video) and list it with each record's currency. Run neuve proof
               --help for the options.
+  loop justify|reply|settle|decide|show|export <base>..<head> [--repo <path>]
+              Record a disagreement between an implementer and the inner-loop reviewer, its
+              turns and how it ended, and read them. Run neuve loop --help for the options.
   mcp [--repo <path>]
-              Serve the vent, record_proof and query tools over MCP on stdio, for the agent session
+              Serve the vent, record_proof, loop and query tools over MCP on stdio, for the agent session
               that starts it.
   semantic --input <json> --python <absolute-path> --snapshot <absolute-path>
     --worker <absolute-path> --variant BASE|TUNED [--artifact-reference <ref>]
@@ -345,6 +349,7 @@ const main = async (args: readonly string[]): Promise<number> => {
   if (command === "vent") return runVentCli(args.slice(1));
   if (command === "vents") return runVentsCli(args.slice(1));
   if (command === "proof") return runProofCli(args.slice(1));
+  if (command === "loop") return runLoopCli(args.slice(1));
   if (command === "mcp") return runMcp(args.slice(1));
   if (command === "semantic") return runSemanticCli(args.slice(1));
   if (command === "hybrid") return runHybridCli(args.slice(1));

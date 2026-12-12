@@ -34,7 +34,19 @@ neuve proof record <base>..<head> --kind test-run --claim "<what the output show
 
 ## The MCP tools
 
-`neuve mcp` serves three tools over stdio for the agent session that starts it. They are `record_proof`, `vent` and `query`. `record_proof` records what `neuve proof record` does. Use it when your session has it and `neuve proof record` can't tie the call to your session, as inside a sandbox. Ace offers it to its Codex chats. Elsewhere the person adds it to their agent as a stdio MCP server whose command is `neuve mcp`. Don't change their agent settings yourself unless they ask.
+`neuve mcp` serves its tools over stdio for the agent session that starts it: `record_proof`, `vent`, `query` and the loop tools (`loop_justify`, `loop_reply`, `loop_settle`). `record_proof` records what `neuve proof record` does. Use it when your session has it and `neuve proof record` can't tie the call to your session, as inside a sandbox. Ace offers it to its Codex chats. Elsewhere the person adds it to their agent as a stdio MCP server whose command is `neuve mcp`. Don't change their agent settings yourself unless they ask.
+
+## Justify your position when need be
+
+Where the repository's instructions ask for disagreements with the inner-loop reviewer to be recorded: when a finding looks wrong to you, or the reviewer asks why you did something, say what the code, the scope or a recorded decision shows, and cite it. Record it against the commit the reviewer reviewed, quoting the finding as the reviewer gave it:
+
+```bash
+neuve loop justify <base>..<reviewed commit> --finding "<the finding, word for word>" --anchor <path>:<lines> --subject <bug|scope|decision> --text "<what shows it>" --evidence <path>:<lines>
+```
+
+In `neuve loop justify`, a scope disagreement names the condition with `--condition <id>`, a decision disagreement the decision's line with `--decision <path>:<line>`.
+
+Answer a reply with `neuve loop reply <base>..<head> <id> --as implementer --text "<words>"`. Otherwise fix what was found: a fix needs no record. `loop_justify` and `loop_reply` are the same as MCP tools.
 
 ## Say what is hard
 

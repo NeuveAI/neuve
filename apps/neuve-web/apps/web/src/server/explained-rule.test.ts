@@ -239,7 +239,7 @@ describe("Explained per section: the stops and the desk agree", () => {
 })
 
 describe("a briefing gap on the unit page", () => {
-  test("Records' words lead the briefing and are kept apart for Facts and Explained", () => {
+  test("Records' words are the unit's gaps, apart from its briefing", () => {
     const detail =
       "The briefing of one.ts couldn't be written in this run, so it shows what code wrote."
     const desk = deskOf(unit("one", [section("imports", 1)]), [
@@ -250,14 +250,15 @@ describe("a briefing gap on the unit page", () => {
         payload: { kind: "briefing-failed", detail },
       },
     ])
-    expect(desk.unit.briefingNotes).toEqual([detail])
-    expect(desk.unit.briefing[0]).toEqual({ kind: "text", text: detail })
+    expect(desk.unit.gaps).toEqual([detail])
+    expect(desk.unit).not.toHaveProperty("briefingNotes")
+    expect(JSON.stringify(desk.unit.briefing)).not.toContain(detail)
   })
 
-  test("a unit with no gap carries no notes apart", () => {
-    expect(
-      deskOf(unit("one", [section("imports", 1)])).unit
-    ).not.toHaveProperty("briefingNotes")
+  test("a unit with no gap carries no gaps and no notes apart", () => {
+    const shown = deskOf(unit("one", [section("imports", 1)])).unit
+    expect(shown).not.toHaveProperty("gaps")
+    expect(shown).not.toHaveProperty("briefingNotes")
   })
 })
 
