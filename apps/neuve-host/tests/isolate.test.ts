@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { ROOT_CONVERSATION_ID, type Harness, type Submission } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import { images } from "../src/images";
@@ -14,6 +15,7 @@ import { readThrough } from "@ace/channel/workspace";
 
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
+import { pushNotes } from "../src/push-notes";
 
 // CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
 // the real isolate server over real pipes. What these check is the host's side: when an isolate is
@@ -1254,15 +1256,17 @@ done
 	});
 });
 
-test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle"] as const)(
+test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress"] as const)(
 	"the Codex relay keeps push output after its deadline (%s)",
 	async (outcome) => {
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
 			const forwarding = outcome.startsWith("late forward");
 			const repeats = outcome === "consecutive late refusals";
+			const previouslyReported = outcome === "previously reported refusal after progress";
+			const matchingFailures = outcome === "matching full failures after progress";
 			const recovering = outcome === "refusal then success" || repeats;
-			const stalled = repeats ? 3 : 1;
+			const stalled = repeats || matchingFailures ? 3 : 1;
 			const stall = join(root, "stall");
 			await writeFile(container, STAND_IN.replace('\t\t[ "$1" = codex ]', `		if [ "$7" = HEAD ]; then
 			while [ -f "${stall}" ]; do sleep 0.02; done
@@ -1275,7 +1279,7 @@ cd "${folder}"
 p=0
 while IFS= read -r line; do
 	p=$((p + 1))
-	${forwarding ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
+	${forwarding || previouslyReported || matchingFailures ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
 	printf '{"method":"process/output","params":{"processId":"%s","seq":1,"stream":"stdout","chunk":"aGkK"}}\\n' "$p"
 	printf '{"method":"process/exited","params":{"processId":"%s","seq":2,"exitCode":0,"sandboxDenied":false}}\\n' "$p"
 done
@@ -1285,11 +1289,16 @@ done
 			let refusals = 0;
 			const remoteFailed = outcome.startsWith("late forward failure");
 			const forwardLine = remoteFailed ? "The host could not push main to the project's remote." : pushedLine("main");
+			const arrivalReasons = ["The project rejected the fetch.", "The project could not update its ref."];
+			let arrivals = 0;
 			let forwarded = false;
 			const set = isolates({ root, channel: "c", project: folder, container, log: (_, event, fields) => {
 				if (event === "isolate.push" && fields?.refused) refusals++;
 			}, door: {
-				async arrived(arrival) { await bringIn(folder, "c", arrival); },
+				async arrived(arrival) {
+					if (matchingFailures) throw new Error(arrivalReasons[++arrivals === 2 ? 1 : 0]);
+					await bringIn(folder, "c", arrival);
+				},
 				async outbox({ remoteFailure }) {
 					if (forwarded) return [];
 					forwarded = true;
@@ -1299,9 +1308,20 @@ done
 					return [forwardLine];
 				},
 			} });
+			let closeFeed: (() => Promise<void>) | undefined;
 			try {
 				const env = set.env(folder, 1);
-				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect((await (matchingFailures ? env.exists(folder, BACKGROUND_CONTEXT) : env.exec("true", {}, BACKGROUND_CONTEXT))).ok).toBe(true);
+				let firstRefusal = "";
+				if (previouslyReported) {
+					await env.exec(`${HOSTILE} && git add .gitmodules && git commit -qm hostile`, {
+						onOutput: text => { firstRefusal += text; },
+					}, BACKGROUND_CONTEXT);
+					expect(firstRefusal).toContain("gitmodulesUrl");
+					let repeat = "";
+					await env.exec("true", { onOutput: text => { repeat += text; } }, BACKGROUND_CONTEXT);
+					expect(repeat.trim()).toBe("The commit push failed again.");
+				}
 				if (forwarding) {
 					const outbox = join(folder, ".git", "neuve-outbox");
 					git(folder, "init", "-q", "--bare", outbox);
@@ -1330,11 +1350,32 @@ done
 
 				const retainedSuccess = outcome === "late forward success";
 				const takeAfterIdle = outcome === "untold after idle" || outcome === "late forward failure through idle";
-				const idle = takeAfterIdle || retainedSuccess ? set.idle(1) : undefined;
+				const submitted: unknown[] = [];
+				const expectedFailures = matchingFailures
+					? arrivalReasons.map((reason) => `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`)
+					: [firstRefusal];
+				let idle: Promise<void> | undefined;
+				if (previouslyReported || matchingFailures) {
+					const notes = pushNotes(set, () => true, log);
+					const feed = await notes.feed({
+						subscribeCommits: () => () => {},
+						conversation: async () => ({ id: ROOT_CONVERSATION_ID }),
+						snapshot: async () => undefined,
+						commit: async () => undefined,
+					} as unknown as Harness, async (_conversation, input) => {
+						expect(set.untold(ROOT_CONVERSATION_ID, () => false).map(({ text }) => text)).toEqual(expectedFailures);
+						submitted.push(input.content);
+						return {} as Submission;
+					});
+					closeFeed = feed.close;
+					idle = notes.onIdle(ROOT_CONVERSATION_ID);
+				} else if (takeAfterIdle || retainedSuccess) idle = set.idle(1);
 				await rm(stall, { force: true });
 				release.resolve();
 				await idle;
-				if (takeAfterIdle) {
+				if (previouslyReported || matchingFailures) {
+					expect(submitted).toEqual([`[Neuve system note] ${expectedFailures.map((text) => text.trim()).join("\n\n")} Tell the person what failed.`]);
+				} else if (takeAfterIdle) {
 					expect(set.untold(1)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
 				} else if (outcome === "late refusal") {
 					let output = "";
@@ -1364,6 +1405,7 @@ done
 			} finally {
 				release.resolve();
 				await rm(stall, { force: true });
+				await closeFeed?.();
 				await set.close();
 			}
 		});

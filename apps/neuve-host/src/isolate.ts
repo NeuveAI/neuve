@@ -1434,7 +1434,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			let timer = send && setTimeout(() => {
 				timer = undefined;
 				const untold = this.#untoldPushes.get(cwd)?.lines.map(({ text }) => text).join("") ?? "";
-				if (send(untold + "\nYour commits are still being sent to the host.\n")) this.#untoldPushes.set(cwd, { lines: [], failed: false });
+				if (send(untold + "\nYour commits are still being sent to the host.\n")) {
+					this.#untoldPushes.set(cwd, { lines: [], failed: false });
+					const failures = this.#pushFailures.get(cwd);
+					if (failures) failures.reported = undefined;
+				}
 			}, RECEIVE_WAIT);
 			const received = send && ((failure: string | undefined, output: PushLine[]) => {
 				const carrier = timer ? send : undefined;
@@ -1450,8 +1454,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#keepPushText(cwd: string, lines: PushLine[], failed?: boolean): void {
 			if (!lines.length) return;
 			const kept = this.#untoldPushes.get(cwd);
-			const added = lines.map(({ text, notify }) => notify ? { text, id: randomUUID() } : { text });
-			this.#untoldPushes.set(cwd, { lines: [...(kept?.lines ?? []), ...added], failed: failed ?? kept?.failed ?? false });
+			const distinct = new Map(kept?.lines.map((line) => [line.text, line]));
+			for (const { text, notify } of lines) {
+				const prior = distinct.get(text);
+				if (!prior || (notify && prior.id === undefined)) distinct.set(text, notify ? { text, id: randomUUID() } : { text });
+			}
+			this.#untoldPushes.set(cwd, { lines: [...distinct.values()], failed: failed ?? kept?.failed ?? false });
 		}
 
 		untold(take: (failure: PushFailure) => boolean = () => true): PushFailure[] {
@@ -1486,13 +1494,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const lines: PushLine[] = [];
 			if (failure !== undefined) {
 				if (earlier !== undefined) lines.push({ text: tell(earlier, reported).text });
-				const notice = tell(failure, earlier ?? reported);
-				if (notice.text !== PUSH_FAILED_AGAIN || kept?.lines.at(-1)?.text !== PUSH_FAILED_AGAIN) lines.push(notice);
+				lines.push(tell(failure, earlier ?? reported));
 			}
 			lines.push(...output);
 			const reached = failure === undefined && (say ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
 			if (reached) lines.push({ text: "\nYour commits reached the host.\n" });
-			if (say && say([...(kept?.lines ?? []), ...lines].map(({ text }) => text).join("")) !== false) this.#untoldPushes.delete(cwd);
+			const text = [...new Set([...(kept?.lines ?? []), ...lines].map((line) => line.text))].join("");
+			if (say && say(text) !== false) this.#untoldPushes.delete(cwd);
 			else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
 			if (failure !== undefined) this.#pushFailures.set(cwd, { reported: failure, pending: undefined });
 		}

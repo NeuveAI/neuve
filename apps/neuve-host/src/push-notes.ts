@@ -59,9 +59,10 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available
 				}
 				const canSubmit = () => binding === current && available() && !stopped.has(chat)
 					&& turns.get(chat) === turn && peek(chat).filter(matches).length === ids.size;
+				const text = [...new Set(failures.map((failure) => failure.text.trim()))].join("\n\n");
 				const submission = await submitInput(conversation, {
 					type: "input", whenBusy: "reject", requestId: key,
-					content: `[Neuve system note] ${failures.map(({ text }) => text.trim()).join("\n\n")} Tell the person what failed.`,
+					content: `[Neuve system note] ${text} Tell the person what failed.`,
 				}, context, canSubmit);
 				if (!submission) return skip(chat, "no longer eligible");
 				isolates.untold(chat, matches);

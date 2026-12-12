@@ -129,11 +129,11 @@ test("idle reports two separate lost outcomes with identical failure text", asyn
 	await feed.close();
 });
 
-test("idle puts three late failures in one note and its turn ends without another note", async () => {
+test("idle puts distinct late failure texts in one note and its turn ends without another note", async () => {
 	const f = fixture();
 	const feed = await f.open();
 	const rejected = { ...refused, id: "rejected", text: "\nYour commits did not reach the host:\nGit rejected the objects.\n" };
-	f.late.push(refused, remote, rejected);
+	f.late.push(refused, remote, rejected, { ...refused, cwd: "/other-clone", id: "same-text" });
 	await feed.idle();
 	expect([...f.submissions.values()].map(({ content }) => content)).toEqual([
 		`[Neuve system note] ${[refused, remote, rejected].map(({ text }) => text.trim()).join("\n\n")} Tell the person what failed.`,
