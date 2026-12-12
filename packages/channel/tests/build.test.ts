@@ -2378,9 +2378,36 @@ async function startReviewer(run: Awaited<ReturnType<typeof setup>>, implementer
 		fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."));
 	await fixture.request({ op: "wait", submission: await wake(run, "Start the exports reviewer.", implementer) });
 	await until(() => fixture.channel.isIdle());
-	const event = await run.watch.until("builds", event => event.builds[0]?.agents.some(agent => agent.role === "reviewer") ?? false);
-	return event.builds[0]!.agents.find(agent => agent.role === "reviewer")!.chat;
+	const reviewer = (builds: readonly Build[]) => builds.find(build => build.agents.some(agent => agent.chat === implementer))
+		?.agents.find(agent => agent.role === "reviewer");
+	const event = await run.watch.until("builds", event => !!reviewer(event.builds));
+	return reviewer(event.builds)!.chat;
 }
+
+test("only reviewers list the implementers of their own build", async () => {
+	const run = await setup();
+	const { fixture } = run;
+	const { chat, scoped } = await startPathScope(run);
+	const reviewer = await startReviewer(run, chat);
+	const other = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
+	const watch = await fixture.watch({ op: "watch", chat: other.chat, plans: true });
+	fixture.script(tool("plan_write", { text: "# Another plan" }, "other-plan"));
+	const draft = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, chat: other.chat, mode: "plan", text: "Draft." });
+	await fixture.request({ op: "wait", submission: draft.submission });
+	const { plans } = await watch.until("plans", event => event.plans.length === 1);
+	fixture.script(fauxAssistantMessage("Ready."));
+	const plan = plans[0]!;
+	await fixture.request({ op: "plan-approve", author: OWNER, chat: other.chat, plan: plan.id, hash: plan.hash });
+	const second = await buildAt(run.watch, 1, "started");
+	await until(() => fixture.channel.isIdle());
+	const implementer = second.agents[0]!.chat;
+	const otherReviewer = await startReviewer(run, implementer);
+	expect(fixture.channel.reviewed(reviewer)).toEqual([chat, scoped]);
+	expect(fixture.channel.reviewed(chat)).toEqual([]);
+	expect(fixture.channel.reviewed(scoped)).toEqual([]);
+	expect(fixture.channel.reviewed(other.chat)).toEqual([]);
+	expect(fixture.channel.reviewed(otherReviewer)).toEqual([implementer]);
+});
 
 async function startPair(run: Awaited<ReturnType<typeof setup>>) {
 	const first = await startBuild(run);

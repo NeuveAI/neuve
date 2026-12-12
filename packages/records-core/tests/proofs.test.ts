@@ -217,15 +217,17 @@ const history = () => {
   return { repository, a, b, c, s };
 };
 
-test("the actor filters both same-base and in-range proof across channels", async () => {
+test("only the requested actors' same-base and in-range proof is listed across channels", async () => {
   const { repository, a, b, c, s } = history();
   const location = freshLocation();
   const own = Identity.aceChatIdentity("first", 1);
+  const implementer = Identity.aceChatIdentity("first", 2);
   const other = Identity.aceChatIdentity("second", 1);
-  const { scoped, all } = await runOn(
+  const actorIds = [own.actorId, implementer.actorId];
+  const { scoped, none, all } = await runOn(
     location,
     Effect.gen(function* () {
-      for (const { actorId, sessionId } of [own, other]) {
+      for (const { actorId, sessionId } of [own, implementer, other]) {
         for (const range of [`${b}..${s}`, `${a}..${c}`]) {
           yield* Proofs.record({
             repository,
@@ -244,19 +246,19 @@ test("the actor filters both same-base and in-range proof across channels", asyn
       }
       const range = yield* Proofs.resolveRange(repository, `${b}..${c}`);
       return {
-        scoped: yield* Proofs.list({ repository, range, actorId: own.actorId }),
+        scoped: yield* Proofs.list({ repository, range, actorIds }),
+        none: yield* Proofs.list({ repository, range, actorIds: [] }),
         all: yield* Proofs.list({ repository, range }),
       };
     }).pipe(Effect.provide(Blobs.layer(location))),
   );
-  expect(scoped.records.map((record) => record.recorder.actorId)).toEqual([
-    own.actorId,
-    own.actorId,
-  ]);
-  expect(scoped.records.map((record) => record.revision).sort()).toEqual(
-    [s, c].sort(),
-  );
-  expect(all.records).toHaveLength(4);
+  for (const id of actorIds) {
+    const records = scoped.records.filter((row) => row.recorder.actorId === id);
+    expect(records.map((row) => row.revision).sort()).toEqual([s, c].sort());
+  }
+  expect(scoped.records).toHaveLength(4);
+  expect(none.records).toEqual([]);
+  expect(all.records).toHaveLength(6);
 });
 
 test("a record is current for a unit only if none of its owned files changed after its commit", async () => {

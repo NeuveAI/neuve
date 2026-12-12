@@ -1336,6 +1336,9 @@ export class Channel {
 		return { cwd, lane: base ? { name, base } : { name }, ...tip };
 	}
 
+	/** The implementers whose proof this chat may list as their build's reviewer. */
+	reviewed(chat: number) { return this.#builds.reviewed(chat); }
+
 	/** The lane, its holder and its comparison base from the same channel snapshot. */
 	async laneAt(path: string) {
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};

@@ -46,6 +46,8 @@ case "$1" in
 				stdin) echo '{"neuve":1,"request":{"argv":["--version"],"cwd":"/","stdin":"x"}}'; exec sleep 30 ;;
 				argv) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["vent","é".repeat(40000)],cwd:"/"}}))'; exec sleep 30 ;;
 				oversized) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["proof","record","a..b","--stdin"],cwd:"/",stdin:"x".repeat(1048577)}}))'; exec sleep 30 ;;
+				workspace) printf '{"call":1,"result":"'; head -c 67108864 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				disguised) printf '{"call":1,"neuve":1,"request":"'; head -c 6356992 /dev/zero | tr '\\0' a; echo '"}'; exec sleep 30 ;;
 				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 8000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
@@ -203,29 +205,29 @@ test("a VM made by an earlier build boots with this build's server", async () =>
 	});
 });
 
-test.each(["forged", "stdin", "argv", "oversized", "flood"])("a %s neuve request cuts the link and the next call reconnects", async server => {
+test.each([
+	["forged", "invalid neuve request"],
+	["stdin", "invalid neuve request"],
+	["argv", "invalid neuve request"],
+	["oversized", "invalid neuve request"],
+	["flood", "a reply line too long to be one"],
+	["workspace", "a reply line too long to be one"],
+	["disguised", "a reply line too long to be one"],
+	["double", "a second neuve request before the first reply"],
+] as const)("%s cuts the link for the reported reason and the next call reconnects", async (server, reason) => {
 	await fixture(async ({ root, folder, container }) => {
 		process.env.SERVER = server;
-		const set = isolates({ root, channel: "c", project: folder, container, log });
-		const env = set.env(folder, 1);
-		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
-		process.env.SERVER = "";
-		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
-		await set.close();
-	});
-});
-
-test("a second neuve request before the host replies cuts the link", async () => {
-	await fixture(async ({ root, folder, container }) => {
-		process.env.SERVER = "double";
 		const cuts: unknown[] = [];
 		const set = isolates({
 			root, channel: "c", project: folder, container,
 			log: (_level, event, fields) => { if (event === "isolate.cut") cuts.push(fields); },
 		});
 		try {
-			expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
-			expect(cuts).toMatchObject([{ reason: "a second neuve request before the first reply" }]);
+			const env = set.env(folder, 1);
+			expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+			expect(cuts).toMatchObject([{ reason }]);
+			process.env.SERVER = "";
+			expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
 		} finally {
 			await set.close();
 		}
@@ -1148,6 +1150,25 @@ test("Codex's execution server is reached only with the relay's token, and a com
 	});
 });
 
+test("the Codex relay closes an oversized execution server message with its reason", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		await mkdir(join(root, "bin"));
+		await writeFile(join(root, "bin", "codex"), "#!/bin/sh\nhead -c 67108865 /dev/zero\n", { mode: 0o755 });
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		try {
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const closed = new Promise<CloseEvent>(resolve => { socket.onclose = resolve; });
+			socket.onopen = () => socket.send('{"method":"initialize"}');
+			const { code, reason } = await closed;
+			expect({ code, reason }).toEqual({ code: 1009, reason: "a line too long to be one message" });
+		} finally {
+			await set.close();
+		}
+	});
+}, 20_000);
+
 test("a reconnect that asks to resume Codex's earlier session is told it is unknown, and starts no VM", async () => {
 	await fixture(async ({ root, folder, container, calls }) => {
 		const set = isolates({ root, channel: "c", project: folder, container, log });
@@ -1210,6 +1231,7 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			neuve: {
 				command: [process.execPath, cli],
 				async admit() { admissions++; return undefined; },
+				reviews: chat => chat === 1 ? [2, 3] : [],
 				async lane(chat, cwd) {
 					if (chat === 1 && cwd === path) return { branch, base: "refs/heads/trunk", refs: { head: set.ref(1, path) } };
 				},
@@ -1243,7 +1265,7 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			[...proof, "--session=someone"], [...proof, "--repo", folder], ["worker", "start"], ["review", "desk"],
 			["review", "recompose"], ["jobs", "inspect", "1", "--store", folder],
 			["review", "trunk..HEAD", "--branch", "channel/chat-2"], [...query, "--branch=channel/chat-2"],
-			["proof", "list", "refs/neuve/agents/another..HEAD"], ["query", "--question=--repo", "--revision", "HEAD"], ["query", "--revision", "channel/chat-2", "--question", "read"],
+			["proof", "list", "trunk..HEAD", "--reviews=99"], ["proof", "list", "refs/neuve/agents/another..HEAD"], ["query", "--question=--repo", "--revision", "HEAD"], ["query", "--revision", "channel/chat-2", "--question", "read"],
 			["review", "trunk..HEAD~1"], ["review", "trunk..HEAD", "--branch", "other", "--branch", branch],
 			...["../other", "/etc/hosts", "link", ".git/config", ".env", ".env.local", "ignored"].flatMap(file =>
 				[[...proof, "--file", file], [...query, "--scope", file]]),
@@ -1253,7 +1275,7 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			git(mirror, "fetch", "--quiet", "--no-tags", folder, otherRef + ":" + otherRef);
 			let output = "";
 			const commands = [
-				"set -e", "export ONLY_IN_VM=private NEUVE_ACE_CHAT=forged",
+				"set -e", "export ONLY_IN_VM=private NEUVE_ACE_CHAT=forged NEUVE_ISOLATE_LANE='{\"reviews\":[99]}'",
 				"git fetch -q origin " + quote(otherRef), 'test "$(git rev-parse FETCH_HEAD)" = ' + other,
 				"printf data > file", "git add file", "git commit -qm change",
 				"printf changed > file", "printf log > proof.log", "printf plan > plan.md",
@@ -1297,6 +1319,8 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			expect(records[0].args[2]).toBe(base + ".." + head);
 			expect(records[1].stdin).toBe("observation");
 			expect(records[3].args[2]).toBe(base + ".." + head);
+			expect(records[3].lane.reviews).toEqual([2, 3]);
+			expect(records[0].lane.reviews).toBeUndefined();
 			expect(records[4].contents).toEqual(["706c616e"]);
 			expect(records[4].lane.scope).toEqual(["plan.md"]);
 			expect(records[4].args).toContain(head);
@@ -1329,6 +1353,7 @@ test("neuve inherits its own chat's slot, waits for another chat's slot and retu
 			root, channel: "c", project: folder, container, log,
 			neuve: {
 				command: [process.execPath],
+				reviews: () => [],
 				async lane() { return undefined; },
 				admit: neuveAdmission(chat => chat === holder, input => {
 					admission = input;
@@ -1362,22 +1387,48 @@ test("neuve inherits its own chat's slot, waits for another chat's slot and retu
 	});
 }, 20_000);
 
-test("oversized proof stdin is refused on the socket and the same shell can still run neuve", async () => {
+test("the socket names the oversized field and the same shell can still run neuve", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);
 		const set = isolates({
 			root, channel: "c", project: folder, container, log,
-			neuve: { command: [process.execPath], async admit() { return undefined; }, async lane() { throw new Error("Proof reached the host"); } },
+			neuve: {
+				command: [process.execPath],
+				reviews: () => [],
+				async admit() { return undefined; },
+				async lane() { throw new Error("Proof reached the host"); },
+			},
 		});
 		try {
+			const socketRequests = `
+				import { connect } from "node:net";
+				import { tmpdir } from "node:os";
+				import { join } from "node:path";
+				for (const [text, padding] of [["x".repeat(8388608), 0], ["é".repeat(20000), 6330000]]) {
+					const socket = connect(join(tmpdir(), "neuve.sock"));
+					socket.write(JSON.stringify({ argv: ["vent", text], cwd: process.cwd() }) + " ".repeat(padding) + "\\n");
+					let reply = "";
+					for await (const chunk of socket) reply += chunk;
+					const { stdout, stderr, code } = JSON.parse(reply);
+					if (code !== 1 || stdout) process.exit(99);
+					process.stderr.write(stderr);
+				}
+			`;
 			let output = "";
 			const result = await set.env(folder, 1).exec([
 				"head -c 8388608 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --stdin",
 				'test "$?" = 1 || exit 99',
+				"head -c 1048577 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --stdin",
+				'test "$?" = 1 || exit 99',
+				'neuve vent "$(head -c 65536 /dev/zero | tr \'\\000\' x)"',
+				'test "$?" = 1 || exit 99',
+				"bun -e " + quote(socketRequests) + " || exit 99",
 				"neuve --version",
 			].join("\n"), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
 			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			expect(output).toBe(`neuve: The request is too large. Proof text can be at most 1 MiB.\n${Bun.version}\n`);
+			const proof = "neuve: Proof text can be at most 1 MiB.\n";
+			const command = "neuve: The command is too large. It can be at most 64 KiB.\n";
+			expect(output).toBe(proof.repeat(2) + command.repeat(3) + Bun.version + "\n");
 		} finally {
 			await set.close();
 		}

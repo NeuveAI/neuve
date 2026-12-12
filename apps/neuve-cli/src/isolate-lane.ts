@@ -10,6 +10,7 @@ const lane = z.strictObject({
   headRef: z.string().regex(/^refs\/neuve\/agents\/[\w-]+$/),
   head: GitOid,
   scope: z.array(z.string()),
+  reviews: z.array(z.int().nonnegative()).optional(),
   worktree: ProofWorktree.optional(),
 });
 

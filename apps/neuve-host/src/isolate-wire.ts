@@ -13,4 +13,10 @@ export const MAX_COMMAND_BYTES = 64 * 1024;
 export const PROOF_TEXT_MAX: typeof import("@neuve/records-schema").PROOF_TEXT_MAX = 1_048_576;
 export const MAX_NEUVE_LINE = MAX_COMMAND_BYTES + 6 * PROOF_TEXT_MAX;
 
+/** The command includes its wire envelope. Only proof text has a separate allowance. */
+export function commandBytes(neuve: number, request: { argv: string[]; cwd: string; stdin?: string | undefined }) {
+	const command = request.stdin === undefined ? request : { ...request, stdin: "" };
+	return Buffer.byteLength(JSON.stringify({ neuve, request: command }));
+}
+
 export const neuveSocket = join(tmpdir(), "neuve.sock");

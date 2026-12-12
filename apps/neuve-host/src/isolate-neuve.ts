@@ -18,7 +18,7 @@ import { maskCredentials } from "../../../packages/harness/src/masking.ts";
 import { workerEnv } from "./keys";
 import { secretName } from "./plugin-manifest";
 import { tail } from "./tail";
-import { MAX_COMMAND_BYTES, MAX_LINE, PROOF_TEXT_MAX } from "./isolate-wire";
+import { commandBytes, MAX_COMMAND_BYTES, MAX_LINE, PROOF_TEXT_MAX } from "./isolate-wire";
 
 const argument = (value: unknown): value is string => typeof value === "string" && !value.includes("\0");
 export const NeuveCall = z.strictObject({
@@ -29,10 +29,10 @@ export const NeuveCall = z.strictObject({
 		cwd: z.custom<string>(path => argument(path) && path.startsWith("/")),
 		stdin: z.string().max(PROOF_TEXT_MAX).optional(),
 	}),
-}).refine(({ neuve, request: { argv, cwd, stdin } }) => {
+}).refine(({ neuve, request }) => {
+	const { argv, stdin } = request;
 	if (stdin !== undefined && !(argv[0] === "proof" && argv[1] === "record" && argv.includes("--stdin"))) return false;
-	const command = { neuve, request: { argv, cwd, stdin: stdin === undefined ? undefined : "" } };
-	return Buffer.byteLength(JSON.stringify(command)) <= MAX_COMMAND_BYTES;
+	return commandBytes(neuve, request) <= MAX_COMMAND_BYTES;
 });
 
 export type NeuveCall = z.infer<typeof NeuveCall>;
@@ -47,6 +47,7 @@ export function neuveAdmission(holdsAgent: (chat: number) => boolean, acquire = 
 export type NeuveHost = {
 	command: readonly string[];
 	admit: ReturnType<typeof neuveAdmission>;
+	reviews(chat: number): number[];
 	lane(chat: number, cwd: string): Promise<Lane | undefined>;
 };
 
@@ -241,6 +242,7 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 				}
 				env.NEUVE_ISOLATE_LANE = JSON.stringify({
 					branch: lane.branch, headRef: lane.refs.head, scope,
+					...(name === "proof list" && { reviews: host.reviews(chat) }),
 					...await bindCommits({ command: parsed, clone, lane, git, source, say: text => { notices += text; } }),
 				});
 			}

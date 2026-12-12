@@ -10,13 +10,11 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 
 import { type Call, PING, PONG, serve } from "@ace/channel/workspace";
 
-import { MAX_NEUVE_LINE, neuveSocket, PROOF_TEXT_MAX } from "./isolate-wire";
+import { commandBytes, MAX_COMMAND_BYTES, MAX_NEUVE_LINE, neuveSocket, PROOF_TEXT_MAX } from "./isolate-wire";
 
-const tooLarge = JSON.stringify({
-	stdout: "",
-	stderr: "neuve: The request is too large. Proof text can be at most 1 MiB.\n",
-	code: 1,
-});
+const refusal = (reason: string) => JSON.stringify({ stdout: "", stderr: `neuve: ${reason}\n`, code: 1 });
+const largeProof = refusal("Proof text can be at most 1 MiB.");
+const largeCommand = refusal("The command is too large. It can be at most 64 KiB.");
 
 rmSync(neuveSocket, { force: true });
 const waiting = new Map<Socket, { neuve: number; line: string }>();
@@ -41,20 +39,29 @@ const server = createServer(socket => {
 	socket.setEncoding("utf8");
 	let request = "";
 	let bytes = 0;
+	let oversized: string | undefined;
 	const receive = (chunk: string) => {
 		const end = chunk.indexOf("\n");
-		const part = end < 0 ? chunk : chunk.slice(0, end);
-		bytes += Buffer.byteLength(part);
+		if (!oversized) {
+			const part = end < 0 ? chunk : chunk.slice(0, end);
+			bytes += Buffer.byteLength(part);
+			if (bytes > MAX_NEUVE_LINE) {
+				// The shim writes stdin last. Its key fits in the command allowance even when its value is truncated.
+				const prefix = (request + part).slice(0, MAX_COMMAND_BYTES);
+				oversized = prefix.includes(',"stdin":"') ? largeProof : largeCommand;
+				request = "";
+			} else request += part;
+		}
 		// The shim must finish writing before the socket closes or it can lose the refusal to EPIPE.
-		if (bytes <= MAX_NEUVE_LINE) request += part;
 		if (end < 0) return;
 		socket.off("data", receive);
-		if (bytes > MAX_NEUVE_LINE) return socket.end(tooLarge);
+		if (oversized) return socket.end(oversized);
 		try {
 			const parsed = JSON.parse(request);
-			if (parsed.stdin?.length > PROOF_TEXT_MAX) return socket.end(tooLarge);
+			if (parsed.stdin !== undefined && typeof parsed.stdin !== "string") return socket.destroy();
+			if (parsed.stdin?.length > PROOF_TEXT_MAX) return socket.end(largeProof);
+			if (commandBytes(neuve, parsed) > MAX_COMMAND_BYTES) return socket.end(largeCommand);
 			const line = JSON.stringify({ neuve, request: parsed });
-			if (Buffer.byteLength(line) > MAX_NEUVE_LINE) return socket.end(tooLarge);
 			waiting.set(socket, { neuve, line });
 			forward();
 		} catch {

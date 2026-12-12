@@ -158,7 +158,7 @@ const listCommand = async (args: ReadonlyArray<string>) => {
           repository,
           positionals[0] ?? "",
         );
-        let actorId: string | undefined;
+        let actorIds: string[] | undefined;
         if (isolated) {
           const caller = yield* Caller.resolveCaller(location);
           if (
@@ -168,12 +168,18 @@ const listCommand = async (args: ReadonlyArray<string>) => {
             return yield* Effect.fail(
               usageFailure("Records could not identify this chat."),
             );
-          actorId = caller.actorId;
+          actorIds = [
+            caller.actorId,
+            ...(isolateLane?.reviews ?? []).map(
+              (chat) =>
+                Identity.aceChatIdentity(caller.sessionId, chat).actorId,
+            ),
+          ];
         }
         return yield* Proofs.list({
           repository,
           range,
-          actorId,
+          actorIds,
           ownedPaths: values.path,
         });
       }).pipe(Effect.provide(Blobs.layer(location))),

@@ -103,6 +103,7 @@ const isolated = isolatesRoot ? isolates({
 	...(neuve ? { neuve: {
 		command: neuve.command,
 		admit: neuveAdmission(chat => neuve.holdsAgent(id, chat)),
+		reviews: chat => channel.reviewed(chat),
 		async lane(chat: number, cwd: string) {
 			const held = await channel.laneAt(cwd);
 			if (held?.chat !== chat) return;

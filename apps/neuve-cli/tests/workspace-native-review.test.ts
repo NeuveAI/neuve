@@ -1765,7 +1765,7 @@ test("a run's newest cumulative packet is its card's own: exact, its lanes count
   expect((await snapshot()).progress).toEqual(finished);
 }, 30000);
 
-test("a shared base and a fetched commit do not share another chat’s proof", async () => {
+test("only a build's reviewer can list its implementers' proof across chats sharing a base and commits", async () => {
   const channel = "proof-fixture";
   await execute(withStore(root, "create", Effect.void));
   const restore =
@@ -1818,13 +1818,18 @@ test("a shared base and a fetched commit do not share another chat’s proof", a
       stderr: result.stderr.toString(),
     };
   };
-  const lanes = [1, 2].map((chat) => {
+  const landed = git(
+    "commit-tree",
+    `${head}^{tree}`,
+    "-p",
+    other,
+    "-m",
+    "Land",
+  );
+  const lanes = [1, 2, 4].map((chat) => {
     const branch = `proof/chat-${chat}`;
     const headRef = `refs/neuve/agents/proof-${chat}`;
-    const tip =
-      chat === 2
-        ? other
-        : git("commit-tree", `${head}^{tree}`, "-p", other, "-m", branch);
+    const tip = chat === 2 ? other : landed;
     git("update-ref", `refs/heads/${branch}`, head);
     git("update-ref", headRef, tip);
     const range = `${head}..${tip}`;
@@ -1835,6 +1840,7 @@ test("a shared base and a fetched commit do not share another chat’s proof", a
         headRef,
         head: tip,
         scope: [],
+        ...(chat === 4 && { reviews: [1, 2] }),
         worktree: { head: tip, dirty: false, scope: "tracked-tree" },
       }),
     };
@@ -1878,7 +1884,7 @@ test("a shared base and a fetched commit do not share another chat’s proof", a
         stdout: expect.stringContaining("Proof recorded"),
       });
     }
-    for (const { branch, range, tip, run } of lanes) {
+    for (const { branch, range, tip, run } of lanes.slice(0, 2)) {
       const listed = run(
         "proof",
         "list",
@@ -1892,13 +1898,21 @@ test("a shared base and a fetched commit do not share another chat’s proof", a
         expect.objectContaining({ claim: branch, revision: tip }),
       ]);
     }
+    const reviewer = lanes[2]!;
+    const reviewed = reviewer.run("proof", "list", reviewer.range, "--json");
+    expect(reviewed.code).toBe(0);
+    expect(
+      JSON.parse(reviewed.stdout)
+        .records.map((row: { claim: string }) => row.claim)
+        .sort(),
+    ).toEqual(["proof/chat-1", "proof/chat-2", "proof/chat-4"]);
     const all = cli({}, "proof", "list", first.range, "--json");
     expect(all.code).toBe(0);
     expect(
       JSON.parse(all.stdout)
         .records.map((row: { claim: string }) => row.claim)
         .sort(),
-    ).toEqual(["host", "proof/chat-1", "proof/chat-2"]);
+    ).toEqual(["host", "proof/chat-1", "proof/chat-2", "proof/chat-4"]);
     const missing = cli(
       { NEUVE_ISOLATE_LANE: "", NEUVE_ACE_CHAT: "missing/1" },
       "proof",
