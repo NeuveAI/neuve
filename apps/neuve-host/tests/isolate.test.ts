@@ -474,6 +474,63 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 	});
 });
 
+test("shell output gives the full reason when the door refuses a different check", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() {} } });
+		const env = set.env(folder, 1);
+		let output = "";
+		const onOutput = (text: string) => { output += text; };
+		try {
+			await env.exec(`${HOSTILE} && git add .gitmodules && git commit -qm hostile`, { onOutput }, BACKGROUND_CONTEXT);
+			expect(output).toContain("gitmodulesUrl");
+			output = "";
+			await env.exec("printf '[submodule \"x\"]\\n\\tpath = --escape\\n' > .gitmodules && git add .gitmodules && git commit -q --amend --no-edit", { onOutput }, BACKGROUND_CONTEXT);
+			expect(output).toContain("Your commits did not reach the host:");
+			expect(output).toContain("gitmodulesPath");
+		} finally {
+			await set.close();
+		}
+	});
+});
+
+test("shell output explains a receive failure, shortens a repeat, and stays quiet when an idle failure recovers", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+		} });
+		const env = set.env(folder, 1);
+		const exec = async (command: string) => {
+			let output = "";
+			const result = await env.exec(command, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			return output.trim();
+		};
+		try {
+			expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const hooks = join(mirror, "door-hooks");
+			const failure = "Your commits did not reach the host:\nThe door's checks are missing, so it takes no push.";
+			await writeFile(hooks, "");
+			expect(await exec("git commit -q --allow-empty -m second")).toBe(failure);
+			expect(await exec("true")).toBe("The commit push failed again.");
+			await rm(hooks);
+			expect(await exec("true")).toBe("");
+			expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(git(folder, "rev-parse", "HEAD"));
+
+			await rm(hooks, { recursive: true });
+			await writeFile(hooks, "");
+			git(folder, "commit", "-q", "--allow-empty", "-m", "third");
+			await set.idle(1);
+			await rm(hooks);
+			expect(await exec("true")).toBe("");
+			expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(git(folder, "rev-parse", "HEAD"));
+		} finally {
+			await set.close();
+		}
+	});
+});
+
 test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, a file edit drops the stale one, and its own index is untouched", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -482,7 +539,12 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		git(folder, "add", ".");
 		git(folder, "commit", "-qm", "tracked");
 		let broken = false;
-		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived() { if (broken) throw new Error("The door broke"); } } });
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived(arrival) {
+				if (broken) throw new Error("The project rejected the fetch.");
+				await bringIn(folder, "c", arrival);
+			},
+		} });
 		const ref = set.work(1, folder);
 		const env = set.env(folder, 1);
 		const tree = () => git(folder, "ls-tree", "-r", "--name-only", ref).split("\n");
@@ -505,13 +567,20 @@ test("a clone's working tree arrives in the project as one commit on its HEAD af
 		git(folder, "config", "protocol.file.allow", "never");
 		await env.exec("echo later > tracked.txt", {}, BACKGROUND_CONTEXT).catch(() => undefined);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
-		// So does a failure in sending the commits, before the working tree is sent.
 		git(folder, "config", "--unset", "protocol.file.allow");
 		await set.idle(1);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).not.toBe("");
+		const projectHead = git(folder, "rev-parse", set.ref(1, folder));
 		broken = true;
-		await env.exec("git commit -q --allow-empty -m later", {}, BACKGROUND_CONTEXT).catch(() => undefined);
+		let output = "";
+		const onOutput = (text: string) => { output += text; };
+		expect((await env.exec("git commit -q --allow-empty -m later", { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
 		expect(git(folder, "for-each-ref", "--format=%(refname)", ref)).toBe("");
+		expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(projectHead);
+		expect(output.trim()).toBe("Your commits reached the door but were not brought into the host's project:\nThe project rejected the fetch.");
+		output = "";
+		expect((await env.exec("true", { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+		expect(output.trim()).toBe("The commit push failed again.");
 		await set.close();
 	});
 });
@@ -1095,7 +1164,7 @@ test("a host that starts stops the VMs of its channel that an earlier host left 
 	});
 });
 
-test("Codex's execution server is reached only with the relay's token, and a commit its command made arrives when the command exits", async () => {
+test("Codex's relay requires its token and sends commits when a command exits", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await rm(join(folder, ".git"), { recursive: true });
 		const commit = (args: string) => `git -c user.name=agent -c user.email=agent@isolate.invalid ${args}`;
@@ -1103,7 +1172,7 @@ test("Codex's execution server is reached only with the relay's token, and a com
 		// A stand-in execution server: each request runs a command that commits, then says it exited.
 		const bin = join(root, "bin");
 		await mkdir(bin);
-		await writeFile(join(bin, "codex"), `#!/bin/sh\nwhile IFS= read -r line; do\n\tcd "${folder}" && ${commit("commit -q --allow-empty -m relayed")}\n\techo '{"method":"process/exited","params":{"processId":"p"}}'\ndone\n`);
+		await writeFile(join(bin, "codex"), `#!/bin/sh\nwhile IFS= read -r line; do\n\tcd "${folder}" && ${commit("commit -q --allow-empty -m relayed")}\n\techo '{"method":"process/exited","params":{"processId":"p","seq":1,"exitCode":0,"sandboxDenied":false}}'\ndone\n`);
 		await chmod(join(bin, "codex"), 0o755);
 		const arrived: Arrival[] = [];
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: { async arrived(arrival) { arrived.push(arrival); } } });
@@ -1114,12 +1183,282 @@ test("Codex's execution server is reached only with the relay's token, and a com
 		socket.onmessage = (event) => received.push(String(event.data));
 		await new Promise((resolve) => { socket.onopen = resolve; });
 		socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+		while (received.length === 0) await Bun.sleep(10);
+		expect(received).toEqual(['{"method":"process/exited","params":{"processId":"p","seq":1,"exitCode":0,"sandboxDenied":false}}']);
 		while (arrived.length === 0) await Bun.sleep(10);
-		expect(received).toEqual(['{"method":"process/exited","params":{"processId":"p"}}']);
 		const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: folder }).stdout.toString().trim();
 		expect(arrived[0]!.after).toBe(head);
 		socket.close();
 		await set.close();
+	});
+});
+
+test.each(["receive", "arrival"] as const)("the Codex relay reports and replays a failed %s in the same command", async (stage) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { mirror } = await project(root, folder);
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "codex"), `#!/bin/sh
+cd "${folder}"
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"process/read"'*)
+			echo '{"id":2,"result":{"chunks":[{"seq":1,"stream":"stdout","chunk":"aGkK"}],"nextSeq":4,"exited":true,"exitCode":0,"closed":true,"failure":null,"sandboxDenied":false}}' ;;
+		*)
+			git commit -q --allow-empty -m relayed
+			echo '{"method":"process/output","params":{"processId":"p","seq":1,"stream":"stdout","chunk":"aGkK"}}'
+			echo '{"method":"process/closed","params":{"processId":"p","seq":3}}'
+			echo '{"method":"process/exited","params":{"processId":"p","seq":2,"exitCode":0,"sandboxDenied":false}}' ;;
+	esac
+done
+`);
+		await chmod(join(bin, "codex"), 0o755);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() { throw new Error("The project rejected the fetch."); },
+		} });
+		try {
+			expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+			if (stage === "receive") await writeFile(join(mirror, "door-hooks"), "");
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const received: string[] = [];
+			socket.onmessage = (event) => received.push(String(event.data));
+			await new Promise((resolve) => { socket.onopen = resolve; });
+			socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+			while (received.length < 3) await Bun.sleep(10);
+			const inserted = JSON.parse(received[1]!);
+			expect(inserted).toMatchObject({ method: "process/output", params: { processId: "p", seq: 2, stream: "stdout" } });
+			expect(Buffer.from(inserted.params.chunk, "base64").toString()).toBe(stage === "receive"
+				? "\nYour commits did not reach the host:\nThe door's checks are missing, so it takes no push.\n"
+				: "\nYour commits reached the door but were not brought into the host's project:\nThe project rejected the fetch.\n");
+			while (received.length < 4) await Bun.sleep(10);
+			const first = { seq: 1, stream: "stdout", chunk: "aGkK" };
+			expect(received.map((line) => JSON.parse(line))).toEqual([
+				{ method: "process/output", params: { processId: "p", ...first } },
+				inserted,
+				{ method: "process/exited", params: { processId: "p", seq: 3, exitCode: 0, sandboxDenied: false } },
+				{ method: "process/closed", params: { processId: "p", seq: 4 } },
+			]);
+			socket.send(JSON.stringify({ id: 2, method: "process/read", params: { processId: "p", afterSeq: 0 } }));
+			while (received.length < 5) await Bun.sleep(10);
+			expect(JSON.parse(received[4]!)).toEqual({
+				id: 2, result: {
+					chunks: [first, { seq: 2, stream: "stdout", chunk: inserted.params.chunk }],
+					nextSeq: 5, exited: true, exitCode: 0, closed: true, failure: null, sandboxDenied: false,
+				},
+			});
+			socket.close();
+		} finally {
+			await set.close();
+		}
+	});
+});
+
+test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle"] as const)(
+	"the Codex relay keeps push output after its deadline (%s)",
+	async (outcome) => {
+		await fixture(async ({ root, folder, container }) => {
+			const { git } = await project(root, folder);
+			const forwarding = outcome.startsWith("late forward");
+			const repeats = outcome === "consecutive late refusals";
+			const recovering = outcome === "refusal then success" || repeats;
+			const stalled = repeats ? 3 : 1;
+			const stall = join(root, "stall");
+			await writeFile(container, STAND_IN.replace('\t\t[ "$1" = codex ]', `		if [ "$7" = HEAD ]; then
+			while [ -f "${stall}" ]; do sleep 0.02; done
+		fi
+		[ "$1" = codex ]`));
+			const bin = join(root, "bin");
+			await mkdir(bin);
+			await writeFile(join(bin, "codex"), `#!/bin/sh
+cd "${folder}"
+p=0
+while IFS= read -r line; do
+	p=$((p + 1))
+	${forwarding ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
+	printf '{"method":"process/output","params":{"processId":"%s","seq":1,"stream":"stdout","chunk":"aGkK"}}\\n' "$p"
+	printf '{"method":"process/exited","params":{"processId":"%s","seq":2,"exitCode":0,"sandboxDenied":false}}\\n' "$p"
+done
+`, { mode: 0o755 });
+			const release = Promise.withResolvers<void>();
+			const forwardingStarted = Promise.withResolvers<void>();
+			let refusals = 0;
+			const remoteFailed = outcome.startsWith("late forward failure");
+			const forwardLine = remoteFailed ? "The host could not push main to the project's remote." : pushedLine("main");
+			let forwarded = false;
+			const set = isolates({ root, channel: "c", project: folder, container, log: (_, event, fields) => {
+				if (event === "isolate.push" && fields?.refused) refusals++;
+			}, door: {
+				async arrived(arrival) { await bringIn(folder, "c", arrival); },
+				async outbox({ remoteFailure }) {
+					if (forwarded) return [];
+					forwarded = true;
+					forwardingStarted.resolve();
+					await release.promise;
+					if (remoteFailed) remoteFailure?.(forwardLine);
+					return [forwardLine];
+				},
+			} });
+			try {
+				const env = set.env(folder, 1);
+				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				if (forwarding) {
+					const outbox = join(folder, ".git", "neuve-outbox");
+					git(folder, "init", "-q", "--bare", outbox);
+					git(folder, "push", "-q", outbox, "HEAD:refs/heads/main");
+				} else await writeFile(stall, "");
+				const { url, token } = await set.executor(folder, 1);
+				const received: string[] = [];
+				const connect = async () => {
+					const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+					socket.onmessage = (event) => received.push(String(event.data));
+					await new Promise((resolve) => { socket.onopen = resolve; });
+					return socket;
+				};
+				let socket = await connect();
+				const started = performance.now();
+				for (let id = 1; id <= stalled; id++) socket.send(JSON.stringify({ id, method: "process/start", params: {} }));
+				if (forwarding) await forwardingStarted.promise;
+				while (received.length < stalled * 3 && performance.now() - started < 3500) await Bun.sleep(10);
+				expect(performance.now() - started).toBeGreaterThanOrEqual(1900);
+				expect(performance.now() - started).toBeLessThan(3500);
+				expect(received).toHaveLength(stalled * 3);
+				const [stdout, progress, exit] = received.map((line) => JSON.parse(line)).filter((event) => event.params.processId === "1");
+				expect(Buffer.from(stdout.params.chunk, "base64").toString()).toBe("hi\n");
+				expect(Buffer.from(progress.params.chunk, "base64").toString()).toBe("\nYour commits are still being sent to the host.\n");
+				expect(exit).toMatchObject({ method: "process/exited", params: { processId: "1", seq: 3, exitCode: 0 } });
+
+				const retainedSuccess = outcome === "late forward success";
+				const takeAfterIdle = outcome === "untold after idle" || outcome === "late forward failure through idle";
+				const idle = takeAfterIdle || retainedSuccess ? set.idle(1) : undefined;
+				await rm(stall, { force: true });
+				release.resolve();
+				await idle;
+				if (takeAfterIdle) {
+					expect(set.untold(1)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
+				} else if (outcome === "late refusal") {
+					let output = "";
+					await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+					expect(output).toContain("gitmodulesUrl");
+					expect(output.trimEnd()).toEndWith("The commit push failed again.");
+				} else {
+					if (retainedSuccess) {
+						expect([...set.untold(1)]).toEqual([]);
+						socket = await connect();
+					}
+					while (recovering && refusals < stalled) await Bun.sleep(10);
+					if (repeats) expect(set.untold(1, () => false).map(({ text }) => text)).toEqual([expect.stringContaining("gitmodulesUrl")]);
+					const offset = received.length;
+					socket.send(JSON.stringify({ id: stalled + 1, method: "process/start", params: {} }));
+					while (received.length < offset + 3) await Bun.sleep(10);
+					const output = Buffer.from(JSON.parse(received[offset + 1]!).params.chunk, "base64").toString();
+					if (recovering) {
+						expect(output).toContain("gitmodulesUrl");
+						expect(output.trimEnd()).toEndWith("Your commits reached the host.");
+					} else expect(output.trim()).toBe(forwardLine);
+					if (repeats) expect(output.match(/The commit push failed again\./g)).toHaveLength(1);
+					expect(JSON.parse(received[offset + 2]!)).toMatchObject({ method: "process/exited", params: { processId: retainedSuccess ? "1" : String(stalled + 1), seq: 3, exitCode: 0 } });
+				}
+				expect(set.untold(1)).toEqual([]);
+				socket.close();
+			} finally {
+				release.resolve();
+				await rm(stall, { force: true });
+				await set.close();
+			}
+		});
+	},
+);
+
+test("idle leaves the VM running when a new relay connects while its push is pending", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		await project(root, folder);
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "codex"), `#!/bin/sh
+while IFS= read -r line; do
+	echo '{"method":"process/output","params":{"processId":"p","seq":1,"stream":"stdout","chunk":"aGkK"}}'
+done
+`, { mode: 0o755 });
+		const arriving = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() { arriving.resolve(); await release.promise; },
+		} });
+		try {
+			expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const ended = set.idle(1);
+			await arriving.promise;
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const output = new Promise((resolve) => { socket.onmessage = (event) => resolve(event.data); });
+			await new Promise((resolve) => { socket.onopen = resolve; });
+			socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+			expect(await output).toContain('"process/output"');
+			release.resolve();
+			await ended;
+			expect(await calls()).not.toContain("stop");
+			expect(socket.readyState).toBe(WebSocket.OPEN);
+			const closed = new Promise((resolve) => { socket.onclose = resolve; });
+			socket.close();
+			await closed;
+			await set.idle(1);
+			expect((await calls()).at(-1)).toBe("stop");
+		} finally {
+			release.resolve();
+			await set.close();
+		}
+	});
+});
+
+test("an unreadable Codex exit still pushes and its terminal read is forwarded", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		const exit = '{"method":"process/exited","params":{"processId":"p","exitCode":0}}';
+		const read = '{"id":2,"result":{"chunks":[],"nextSeq":2,"exited":true,"exitCode":0,"closed":true,"failure":null,"sandboxDenied":false}}';
+		await writeFile(join(bin, "codex"), `#!/bin/sh
+cd "${folder}"
+p=p
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"process/read"'*) echo '${read}' ;;
+		*) if [ "$p" = p ]; then
+				git commit -q --allow-empty -m relayed
+				echo '${exit}'
+				p=q
+			else
+				echo '{"method":"process/exited","params":{"processId":"q","seq":1,"exitCode":0,"sandboxDenied":false}}'
+			fi ;;
+	esac
+done
+`, { mode: 0o755 });
+		const arrived = Promise.withResolvers<void>();
+		const logged: string[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: (_, event) => { logged.push(event); }, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); arrived.resolve(); },
+		} });
+		try {
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const received: string[] = [];
+			socket.onmessage = (event) => received.push(String(event.data));
+			await new Promise((resolve) => { socket.onopen = resolve; });
+			socket.send(JSON.stringify({ id: 1, method: "process/start", params: {} }));
+			socket.send(JSON.stringify({ id: 2, method: "process/read", params: { processId: "p", afterSeq: 0 } }));
+			while (received.length < 2) await Bun.sleep(10);
+			expect(received).toEqual([exit, read]);
+			await arrived.promise;
+			expect(logged).toContain("isolate.executor.exit.unreadable");
+			expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(git(folder, "rev-parse", "HEAD"));
+			socket.send(JSON.stringify({ id: 3, method: "process/start", params: {} }));
+			while (received.length < 3) await Bun.sleep(10);
+			expect(received[2]).toBe('{"method":"process/exited","params":{"processId":"q","seq":1,"exitCode":0,"sandboxDenied":false}}');
+			socket.close();
+		} finally {
+			await set.close();
+		}
 	});
 });
 
