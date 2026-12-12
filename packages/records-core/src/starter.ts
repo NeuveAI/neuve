@@ -42,6 +42,14 @@ export const GIT_LOCAL: ReadonlySet<string> = new Set([
   "GIT_COMMON_DIR",
 ]);
 
+/** Re-execs the CLI without Git's repository-local variables, closing inherited descriptors beyond stdio, so callers passing a readiness pipe must clear those variables before spawning. */
+export const reexecWithoutGitLocal = (args: readonly string[]): void => {
+  if (![...GIT_LOCAL].some((name) => process.env[name] !== undefined)) return;
+  const env = { ...process.env };
+  for (const name of GIT_LOCAL) delete env[name];
+  process.execve!(process.execPath, [...currentCliCommand(), ...args], env);
+};
+
 /** The worker's output goes here when a starter spawns it. */
 export const workerLogPath = (location: StoreLocation) =>
   join(location.directory, "worker.log");

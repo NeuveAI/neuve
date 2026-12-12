@@ -1008,6 +1008,7 @@ export const runWorkerCli = async (
   args: readonly string[],
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
+  if (subcommand === "run") Starter.reexecWithoutGitLocal(["worker", ...args]);
   if (
     subcommand === undefined ||
     subcommand === "--help" ||

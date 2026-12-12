@@ -1,7 +1,13 @@
 // A linked worktree can disappear while the shared worker is still serving its repository.
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -15,17 +21,14 @@ import {
 } from "@neuve/records-core";
 import { execute, withStore } from "../src/records-cli.ts";
 
-// A worker started by a Git hook must pass none of the hook's repository variables to Git.
-test("worker startup clears the repository-local environment seen by Git", async () => {
-  const root = mkdtempSync(join(tmpdir(), "neuve-git-env-"));
-  try {
-    const init = Bun.spawnSync(["git", "init", "-q", root]);
-    expect(init.exitCode, init.stderr.toString()).toBe(0);
-    const probe = join(root, "probe");
-    writeFileSync(
-      join(root, "git"),
-      `#!/bin/sh
-if [ "$NEUVE_WORKER_READY_FD" != 3 ]; then
+const probeGitEnvironment = (root: string) => {
+  const init = Bun.spawnSync(["git", "init", "-q", root]);
+  expect(init.exitCode, init.stderr.toString()).toBe(0);
+  const probe = join(root, "probe");
+  writeFileSync(
+    join(root, "git"),
+    `#!/bin/sh
+if [ -z "$NEUVE_TEST_GIT_PROBE" ]; then
   PATH="\${PATH#*:}" exec git "$@"
 fi
 {
@@ -33,11 +36,28 @@ fi
   for name in GIT_DIR GIT_INDEX_FILE; do
     if printenv "$name" >/dev/null; then echo "$name"; fi
   done
-} > "$NEUVE_TEST_GIT_ENV"
+} > "$NEUVE_TEST_GIT_PROBE.tmp"
+mv "$NEUVE_TEST_GIT_PROBE.tmp" "$NEUVE_TEST_GIT_PROBE"
 exit 1
 `,
-      { mode: 0o700 },
-    );
+    { mode: 0o700 },
+  );
+  return {
+    probe,
+    env: {
+      ...process.env,
+      GIT_DIR: join(root, ".git"),
+      GIT_INDEX_FILE: join(root, "hook-index"),
+      PATH: `${root}:${process.env.PATH}`,
+    },
+  };
+};
+
+// A worker started by a Git hook must pass none of the hook's repository variables to Git.
+test("worker startup clears the repository-local environment seen by Git", async () => {
+  const root = mkdtempSync(join(tmpdir(), "neuve-git-env-"));
+  try {
+    const { probe, env } = probeGitEnvironment(root);
     const started = Bun.spawnSync(
       [
         process.execPath,
@@ -46,30 +66,76 @@ exit 1
         `
 import { Starter } from "@neuve/records-core/capture";
 import { Effect } from "effect";
-const [repository, entry] = process.argv.slice(1);
+const [repository, entry, probe] = process.argv.slice(1);
 await Effect.runPromise(Starter.ensureWorker({
   repository,
-  command: Starter.currentCliCommand(entry),
+  command: [
+    "/bin/sh", "-c",
+    'test -z "\${GIT_DIR+x}\${GIT_INDEX_FILE+x}" && NEUVE_TEST_GIT_PROBE="$0" exec "$@"',
+    probe,
+    ...Starter.currentCliCommand(entry),
+  ],
   waitForReady: true,
 }).pipe(Effect.catchTag("WorkerSpawnFailed", () => Effect.void)));
 `,
         root,
         join(import.meta.dir, "../src/cli.ts"),
+        probe,
       ],
       {
         cwd: import.meta.dir,
-        env: {
-          ...process.env,
-          GIT_DIR: join(root, ".git"),
-          GIT_INDEX_FILE: join(root, "hook-index"),
-          PATH: `${root}:${process.env.PATH}`,
-          NEUVE_TEST_GIT_ENV: probe,
-        },
+        env,
         timeout: 15_000,
       },
     );
     expect(started.exitCode, started.stderr.toString()).toBe(0);
     expect(await Bun.file(probe).text()).toBe("Git started\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test("a directly started worker clears the repository-local environment seen by Git", async () => {
+  const root = mkdtempSync(join(tmpdir(), "neuve-git-env-"));
+  try {
+    const { probe, env } = probeGitEnvironment(root);
+    const worker = Bun.spawn(
+      [
+        ...Starter.currentCliCommand(join(import.meta.dir, "../src/cli.ts")),
+        "worker",
+        "run",
+        "--repo",
+        root,
+      ],
+      {
+        cwd: import.meta.dir,
+        env: { ...env, NEUVE_TEST_GIT_PROBE: probe },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    try {
+      const observation = Bun.file(probe);
+      const deadline = Date.now() + 15_000;
+      while (
+        !(await observation.exists()) &&
+        worker.exitCode === null &&
+        Date.now() < deadline
+      )
+        await Bun.sleep(25);
+      expect(await observation.exists(), "worker did not invoke Git").toBe(
+        true,
+      );
+      expect(readFileSync(probe, "utf8")).toBe("Git started\n");
+    } finally {
+      try {
+        if (worker.exitCode === null && worker.signalCode === null)
+          process.kill(worker.pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+      await worker.exited;
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
