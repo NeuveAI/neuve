@@ -369,8 +369,10 @@ export type Build = {
 	/** Its agents, in the order the host started them. */
 	agents: BuildAgent[];
 	held?: { part: string; needs: string[] }[];
-	/** The plan's branch: the first implementer's lane branch, set once its worktree exists. */
+	/** The plan's local branch. In a builds event, this is the branch on GitHub. */
 	branch?: string;
+	/** The GitHub branch name when it differs from the local name. */
+	githubBranch?: string;
 	/** The plan's newest Neuve review, from the review cards of its agents' chats. */
 	review?: BuildReview;
 	/** The host merged the plan's pull request at `at`, in ms, at the person's click. */

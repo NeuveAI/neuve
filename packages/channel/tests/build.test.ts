@@ -595,6 +595,7 @@ async function setupPulls(options?: Parameters<typeof setup>[0]) {
 	const pulls = new Map<string, Pull>();
 	const created: string[] = [];
 	const mergeHeads: string[] = [];
+	let viewError: Error | undefined;
 	let views = 0;
 	const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
 	const run = await setup({
@@ -613,6 +614,7 @@ async function setupPulls(options?: Parameters<typeof setup>[0]) {
 				}
 				expect(flag(args, "--repo")).toBe(repo);
 				const branch = command === "create" ? flag(args, "--head")! : selector!;
+				if (group === "pr" && command === "view" && viewError) throw viewError;
 				if (group === "pr" && command === "create") {
 					created.push(branch);
 					expect(args).toContain("--draft");
@@ -652,7 +654,11 @@ async function setupPulls(options?: Parameters<typeof setup>[0]) {
 	});
 	const { project, root } = run.fixture;
 	const origin = join(root, "scratch origin");
-	return { run, origin, pulls, created, mergeHeads, get views() { return views; } };
+	return {
+		run, origin, pulls, created, mergeHeads,
+		get views() { return views; },
+		set viewError(error: Error | undefined) { viewError = error; },
+	};
 }
 
 test("a plan's pull request follows its pushed and reviewed head through merge", async () => {
@@ -1574,6 +1580,96 @@ test.each(["CLOSED", "MERGED"] as const)("an agent turn leaves the deleted branc
 	expect(created).toEqual([plan.branch]);
 });
 
+test.each(["CLOSED", "MERGED"] as const)("a landing after a %s pull request publishes on a new branch", async state => {
+	let plans: Parameters<NonNullable<Fixture["options"]["onPlans"]>>[0];
+	const { run, pulls } = await setupPulls({ onPlans: value => { plans = value; } });
+	const { plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const branch = `${plan.branch}-2`;
+	const previous = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	expect((await land("land-first")).error).toBe(false);
+	const pull = (await until(() => pulls.get(plan.branch)))!;
+	pull.state = state;
+	git(origin, "update-ref", "-d", ref, previous);
+
+	const head = await commitFile(lane.path, "README.md", "Added a retry example\n");
+	expect(await land("land-after-close")).toMatchObject({ error: false, text: `Landed ${head} on ${plan.branch}.` });
+	expect(git(plan.path, "branch", "--show-current").trim()).toBe(plan.branch);
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	expect(pulls.get(branch)).toMatchObject({ branch, isDraft: true, headRefOid: head, state: "OPEN" });
+	expect(plans?.branches).toEqual([branch]);
+	const event = await run.watch.until("builds", event => event.builds[0]?.branch === branch);
+	expect(EventSchema.parse(event)).toEqual(event);
+});
+
+test("agent_land keeps a landing when the pull request read fails and publishes it on the next turn", async () => {
+	const github = await setupPulls();
+	const { run, pulls } = github;
+	const { fixture, watch } = run;
+	const { chat, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const branch = `${plan.branch}-2`;
+	const previous = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	expect((await land("land-first")).error).toBe(false);
+	const pull = (await until(() => pulls.get(plan.branch)))!;
+	pull.state = "CLOSED";
+	git(origin, "update-ref", "-d", ref, previous);
+
+	const head = await commitFile(lane.path, "README.md", "Added a retry example\n");
+	const detail = "GitHub could not read the pull request.";
+	github.viewError = new Error(detail);
+	const result = await land("land-before-read-recovers", { notice: true });
+	expect(result.error).toBe(false);
+	expect(result.text).toStartWith(`Landed ${head} on ${plan.branch}. The push failed.\n`);
+	expect(result.text).toContain(detail);
+	const notice = `The host could not push branch ${plan.branch} after landing ${head}.\n`;
+	const delivered = await watch.until("message", message => message.text.startsWith(notice));
+	expect(delivered.text).toContain(detail);
+	expect(git(plan.path, "rev-parse", ref).trim()).toBe(head);
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref, `refs/heads/${branch}`)).toBe("");
+
+	github.viewError = undefined;
+	fixture.script(fauxAssistantMessage("Checked the plan branch."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Check the plan branch.", chat) });
+	await until(() => fixture.channel.isIdle());
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	expect(pulls.get(branch)).toMatchObject({ isDraft: true, headRefOid: head, state: "OPEN" });
+	expect(watch.of("message").filter(message => message.text.startsWith(notice))).toEqual([delivered]);
+});
+
+test("a failed replacement push retries the first branch with no pull request", async () => {
+	let plans: Parameters<NonNullable<Fixture["options"]["onPlans"]>>[0];
+	const { run, pulls, created } = await setupPulls({ onPlans: value => { plans = value; } });
+	const { fixture } = run;
+	const { chat, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const previous = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	expect((await land("land-first")).error).toBe(false);
+	const pull = (await until(() => pulls.get(plan.branch)))!;
+	pull.state = "CLOSED";
+	git(origin, "update-ref", "-d", ref, previous);
+	const taken = `${plan.branch}-2`;
+	pulls.set(taken, { ...pull, branch: taken, number: pull.number + 1, state: "MERGED" });
+
+	git(fixture.project, "remote", "set-url", "origin", join(fixture.root, "missing origin"));
+	const head = await commitFile(lane.path, "README.md", "Added a retry example\n");
+	expect((await land("land-before-origin-recovers", { notice: true })).text).toStartWith(`Landed ${head} on ${plan.branch}. The push failed.\n`);
+	const branch = `${plan.branch}-3`;
+	expect(plans?.branches).toEqual([branch]);
+	expect(created).toEqual([plan.branch]);
+
+	git(fixture.project, "remote", "set-url", "origin", origin);
+	fixture.script(fauxAssistantMessage("Checked the plan branch."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Check the plan branch.", chat) });
+	await until(() => fixture.channel.isIdle());
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref, `refs/heads/${taken}`)).toBe("");
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	expect(pulls.get(branch)).toMatchObject({ isDraft: true, headRefOid: head, state: "OPEN" });
+	expect(created).toEqual([plan.branch, branch]);
+});
+
 // A retry can hit the same remote refusal after the host records the landing.
 test("agent_land keeps a landing when origin refuses the push and tells the planning chat once", async () => {
 	const run = await setup();
@@ -1589,7 +1685,7 @@ test("agent_land keeps a landing when origin refuses the push and tells the plan
 	expect(result.text).toContain("(fetch first)");
 	expect(result.text).not.toContain("git pull");
 	expect(result.text).toEndWith("The planning chat was told.");
-	const notice = `Git could not push branch ${plan.branch} after landing ${head}.\n`;
+	const notice = `The host could not push branch ${plan.branch} after landing ${head}.\n`;
 	const delivered = await watch.until("message", message => message.text.startsWith(notice));
 	expect(delivered.text).toContain("(fetch first)");
 	expect(delivered.text).not.toContain("git pull");
