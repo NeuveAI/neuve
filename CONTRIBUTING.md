@@ -90,4 +90,4 @@ A green CI run or a passing `bun run check` is not approval; only review is.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as the [security policy](SECURITY.md) describes, never in a public issue.
 
-Questions are always welcome in GitHub Discussions.
+Questions are always welcome in GitHub Discussions, and so are ideas.
