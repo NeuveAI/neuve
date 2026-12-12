@@ -100,9 +100,26 @@ process.stdin.on("data", (chunk: string) => {
 			const message: Call | { neuve: number; reply: unknown } = JSON.parse(line);
 			if (!("neuve" in message)) void handle(message);
 			else if (active && active.neuve === message.neuve) {
-				active.socket.end(JSON.stringify(message.reply));
-				active = undefined;
-				forward();
+				const request = active;
+				const { socket, neuve } = request;
+				const report = (written: boolean) => {
+					if (active !== request) return;
+					socket.off("close", closed);
+					process.stdout.write(JSON.stringify({ neuve, written }) + "\n");
+					active = undefined;
+					forward();
+				};
+				const closed = () => report(false);
+				if (socket.destroyed || !socket.writable) closed();
+				else {
+					socket.once("close", closed);
+					try {
+						socket.end(JSON.stringify(message.reply), (error?: Error | null) => report(!error && !socket.destroyed));
+					} catch {
+						socket.destroy();
+						closed();
+					}
+				}
 			}
 		}
 	}

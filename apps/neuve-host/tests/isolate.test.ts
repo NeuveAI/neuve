@@ -46,6 +46,7 @@ case "$1" in
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 				double) printf '{"neuve":1,"request":{"argv":["--version"],"cwd":"/"}}\n{"neuve":2,"request":{"argv":["--version"],"cwd":"/"}}\n'; exec sleep 30 ;;
+				unsolicited) echo '{"neuve":1,"written":true}'; exec sleep 30 ;;
 				forged) echo '{"neuve":1,"request":{"argv":["jobs"],"cwd":"/","chat":2},"call":1}'; exec sleep 30 ;;
 				stdin) echo '{"neuve":1,"request":{"argv":["--version"],"cwd":"/","stdin":"x"}}'; exec sleep 30 ;;
 				argv) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["vent","é".repeat(40000)],cwd:"/"}}))'; exec sleep 30 ;;
@@ -218,6 +219,7 @@ test.each([
 	["workspace", "a reply line too long to be one"],
 	["disguised", "a reply line too long to be one"],
 	["double", "a second neuve request before the first reply"],
+	["unsolicited", "invalid neuve delivery report"],
 ] as const)("%s cuts the link for the reported reason and the next call reconnects", async (server, reason) => {
 	await fixture(async ({ root, folder, container }) => {
 		process.env.SERVER = server;
@@ -556,6 +558,35 @@ test("shell output explains a receive failure, shortens a repeat, and stays quie
 			await rm(hooks);
 			expect(await exec("true")).toBe("");
 			expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(git(folder, "rev-parse", "HEAD"));
+		} finally {
+			await set.close();
+		}
+	});
+});
+
+test("an aborted shell call leaves its push notice owed", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		let reject = true;
+		const reason = "The project rejected the fetch.";
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() { if (reject) throw new Error(reason); },
+		} });
+		const env = set.env(folder, 1);
+		try {
+			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const owed = set.untold(1, () => false);
+			expect(owed).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(reason) }]);
+			reject = false;
+			const stop = new AbortController();
+			await env.exec("true", { onOutput: text => { if (text.includes(reason)) stop.abort(); } },
+				withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+			expect(stop.signal.aborted).toBe(true);
+			expect(set.untold(1, () => false)).toEqual(owed);
+			let output = "";
+			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(output).toContain(owed[0]!.text);
+			expect(set.untold(1)).toEqual([]);
 		} finally {
 			await set.close();
 		}
@@ -1255,6 +1286,60 @@ test("Codex's relay requires its token and sends commits when a command exits", 
 	});
 });
 
+test("terminating a Codex process before its exit leaves the push notice owed", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		await writeFile(join(bin, "codex"), `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in
+		*process/start*) echo '{"method":"process/exited","params":{"processId":"p","seq":1,"exitCode":0}}' ;;
+		*process/terminate*) echo '{"id":2,"result":{"running":true}}' ;;
+	esac
+done
+`, { mode: 0o755 });
+		const arriving = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let reject = true;
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() {
+				if (reject) throw new Error("The project rejected the fetch.");
+				arriving.resolve();
+				await release.promise;
+			},
+		} });
+		try {
+			const env = set.env(folder, 1);
+			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const owed = set.untold(1, () => false);
+			expect(owed).toHaveLength(1);
+			reject = false;
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const received: string[] = [];
+			socket.onmessage = event => received.push(String(event.data));
+			await new Promise(resolve => { socket.onopen = resolve; });
+			socket.send(JSON.stringify({ id: 1, method: "process/start", params: { processId: "p" } }));
+			await arriving.promise;
+			socket.send(JSON.stringify({ id: 2, method: "process/terminate", params: { processId: "p" } }));
+			while (!received.length) await Bun.sleep(10);
+			expect(JSON.parse(received[0]!)).toEqual({ id: 2, result: { running: true } });
+			release.resolve();
+			while (received.length < 2) await Bun.sleep(10);
+			expect(JSON.parse(received[1]!)).toMatchObject({ method: "process/exited", params: { processId: "p", seq: 1 } });
+			expect(set.untold(1, () => false)).toEqual(owed);
+			let output = "";
+			await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(output).toContain(owed[0]!.text);
+			expect(set.untold(1)).toEqual([]);
+		} finally {
+			release.resolve();
+			await set.close();
+		}
+	});
+});
+
 test.each(["receive", "arrival"] as const)("the Codex relay reports and replays a failed %s in the same command", async (stage) => {
 	await fixture(async ({ root, folder, container }) => {
 		const { mirror } = await project(root, folder);
@@ -1844,6 +1929,90 @@ test("neuve answers only for the calling clone and its commits, including a comm
 		}
 	});
 }, 60_000);
+
+test.each(["disconnected", "aborted"] as const)("the %s neuve proxy leaves its push notice for one delivered reply", async (mode) => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const entered = Promise.withResolvers<AbortSignal>();
+		const release = Promise.withResolvers<void>();
+		const answered = Promise.withResolvers<void>();
+		const refs = chatRefs("c", 1, folder);
+		let reject = true;
+		const set = isolates({ root, channel: "c", project: folder, container, log: (_, event) => {
+			if (event === "isolate.neuve") answered.resolve();
+		}, door: {
+			async arrived(arrival) {
+				await bringIn(folder, "c", arrival);
+				if (reject) throw new Error("The project rejected the fetch.");
+			},
+		}, neuve: {
+			command: ["true"],
+			async admit(_, { signal }) { entered.resolve(signal!); await release.promise; return undefined; },
+			reviews: () => [],
+			async lane() { return { branch: "main", base: undefined, refs }; },
+		} });
+		const env = set.env(folder, 1);
+		const command = ["neuve", "query", "--revision", "HEAD", "--question", "status"];
+		try {
+			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const owed = set.untold(1, () => false);
+			expect(owed).toHaveLength(1);
+			reject = false;
+			const shim = Bun.spawn([join(root, "shims", "neuve"), ...command.slice(1)], {
+				cwd: folder, env: { ...process.env, TMPDIR: join(root, "..") }, stdin: "ignore", stdout: "ignore", stderr: "ignore",
+			});
+			const signal = await entered.promise;
+			if (mode === "disconnected") shim.kill("SIGKILL");
+			else {
+				await set.idle(1);
+				expect(signal.aborted).toBe(true);
+			}
+			await shim.exited;
+			release.resolve();
+			await answered.promise;
+			expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(set.untold(1, () => false)).toEqual(owed);
+
+			let output = "";
+			expect(await env.exec(command.join(" "), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT))
+				.toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output.split(owed[0]!.text)).toHaveLength(2);
+			await set.idle(1);
+			expect(set.untold(1)).toEqual([]);
+		} finally {
+			release.resolve();
+			await set.close();
+		}
+	});
+});
+
+test("a shell command with a neuve proxy says the repeat line once", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() {},
+		}, neuve: {
+			command: ["true"],
+			admit: () => undefined,
+			reviews: () => [],
+			async lane() { return { branch: "main", base: undefined, refs: chatRefs("c", 1, folder) }; },
+		} });
+		const env = set.env(folder, 1);
+		try {
+			let output = "";
+			const onOutput = (text: string) => { output += text; };
+			await env.exec(`${HOSTILE} && git add .gitmodules && git commit -qm hostile`, { onOutput }, BACKGROUND_CONTEXT);
+			expect(output).toContain("gitmodulesUrl");
+			output = "";
+			expect(await env.exec("neuve query --revision HEAD --question status", { onOutput }, BACKGROUND_CONTEXT))
+				.toMatchObject({ ok: true, value: { exitCode: 1 } });
+			expect(output).toContain("neuve: This chat's HEAD has not reached the host.");
+			expect(output.match(/The commit push failed again\./g)).toHaveLength(1);
+		} finally {
+			await set.close();
+		}
+	});
+});
 
 test.each(["commit binding", "admission", "oversized output"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {
 	await fixture(async ({ root, folder }) => {

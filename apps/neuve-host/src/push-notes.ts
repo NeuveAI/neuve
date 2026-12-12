@@ -7,19 +7,17 @@ type Feed = NonNullable<Options["feed"]>;
 
 function quoteFailures(failures: PushFailure[]): string {
 	const text = [...new Set(failures.map((failure) => failure.text.trim()))].join("\n\n");
-	const lines = text.split(/\r\n|[\n\r\u2028\u2029]/);
-	const quoted: string[] = [];
-	let remaining = 2000;
-	for (const [i, line] of lines.entries()) {
-		const cost = line.length + 2 + (i ? 1 : 0);
-		if (cost + (i < lines.length - 1 ? "\n> …".length : 0) > remaining) {
-			quoted.push("> …");
-			break;
-		}
-		quoted.push("> " + line);
-		remaining -= cost;
-	}
-	return quoted.join("\n");
+	const lines = text.split(/\r\n|[\n\r\u2028\u2029]/).map(line => "> " + line);
+	const quoted = lines.join("\n");
+	if (quoted.length <= 2000) return quoted;
+	const omitted = "> …";
+	let remaining = 2000 - omitted.length;
+	let head = 0;
+	let tail = lines.length;
+	const headBudget = Math.floor(remaining / 2);
+	while (lines[head]!.length + 1 <= remaining - headBudget) remaining -= lines[head++]!.length + 1;
+	while (lines[tail - 1]!.length + 1 <= remaining) remaining -= lines[--tail]!.length + 1;
+	return [...lines.slice(0, head), omitted, ...lines.slice(tail)].join("\n");
 }
 
 /** After an idle push, submits all untold failures in one note to an available, unstopped chat. */
