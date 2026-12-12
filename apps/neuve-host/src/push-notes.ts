@@ -6,7 +6,7 @@ import type { Isolates, PushFailure } from "./isolate";
 type Feed = NonNullable<Options["feed"]>;
 
 /** After an idle push, submits all untold failures in one note to an available, unstopped chat. */
-export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available: () => boolean, log: Log) {
+export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available: () => boolean, log: Log): { feed: Feed; onIdle(chat: ConversationId): Promise<void> } {
 	let binding: Parameters<Feed> | undefined;
 	let pending = 0;
 	const turns = new Map<ConversationId, SubmissionId>();
