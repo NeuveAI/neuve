@@ -160,3 +160,4 @@ Coding agents read Linear through the planning tools and the Linear plugin; a re
 
 The native planning boundary reports an absent configured connection explicitly. Independent review keeps its existing scope discovery, permissions, and failure behavior. Configure authentication through the external bridge's operator workflow; the workspace does not request OAuth consent.
 To stop a lane workspace, run `bun workspace lane stop`.
+To stop a lane workspace, run `bun workspace lane stop`. Stopping it removes the workspace’s scratch folder.
