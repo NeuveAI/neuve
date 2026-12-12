@@ -378,7 +378,7 @@ export async function keep(
     });
     const environment = {
       ...laneWorkspaceEnvironment(scratch, env.PATH),
-      // The source host runs scope reads with Bun as its executable, so it needs the path too.
+      // `bun ace` runs from source and needs an explicit path to Graph.
       NEUVE_GRAPH_BINARY: graph,
     };
     const childEnvironment = {
@@ -413,11 +413,17 @@ export async function keep(
       );
 
     // Only commands run from the lane change into the clone; the build's own channels keep their lanes.
-    const { NEUVE_WORKSPACE_PROJECT: _, ...launcherEnvironment } =
-      childEnvironment;
+    const {
+      NEUVE_WORKSPACE_PROJECT: _project,
+      NEUVE_GRAPH_BINARY: _graph,
+      ...launcherEnvironment
+    } = childEnvironment;
     const ready = Promise.withResolvers<z.infer<typeof HostReady>>();
     launcher = spawnLogged(
-      sourceCommand(
+      [
+        neuve,
+        "workspace",
+        "--source",
         lane,
         "--profile",
         profileFile,
@@ -428,7 +434,7 @@ export async function keep(
         "--port",
         "0",
         "--loopback",
-      ),
+      ],
       {
         cwd: lane,
         env: launcherEnvironment,
