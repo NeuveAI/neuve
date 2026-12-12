@@ -1708,7 +1708,8 @@ test("a sync during a branch move shares the landing's push at the same head", a
 test("agent_land keeps a landing when the pull request read fails and publishes it on the next turn", async () => {
 	const github = await setupPulls();
 	const { run, pulls } = github;
-	const { chat, plan, lane, origin, land, ref, pull, head: previous } = await landedDraft(github);
+	const { chat, scoped, plan, lane, origin, land, ref, pull, head: previous } = await landedDraft(github);
+	const lander = await run.fixture.watch({ op: "watch", chat: scoped });
 	const branch = `${plan.branch}-2`;
 	pull.state = "CLOSED";
 	git(origin, "update-ref", "-d", ref, previous);
@@ -1725,11 +1726,47 @@ test("agent_land keeps a landing when the pull request read fails and publishes 
 	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref, `refs/heads/${branch}`)).toBe("");
 
 	github.viewError = undefined;
-	await checkPlanBranch(run, chat, fauxAssistantMessage("Branch noted."));
+	await checkPlanBranch(run, chat, fauxAssistantMessage("Branch noted."), fauxAssistantMessage("Branch noted."));
+	expect(lander.of("message").filter(message => message.text.includes(branch))).toHaveLength(1);
 	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
 	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
 	expect(pulls.get(branch)).toMatchObject({ isDraft: true, headRefOid: head, state: "OPEN" });
 	expect(run.watch.of("message").filter(message => message.text.includes("could not push"))).toEqual([]);
+});
+
+test.each(["with", "without"] as const)("a failed plan write undoes the Git move %s isolates so sync can retry", async mode => {
+	const doors = mode === "with" ? door() : undefined;
+	const github = await setupPulls({ isolates: doors?.isolates });
+	const { run, pulls } = github;
+	const { project } = run.fixture;
+	const { build, chat, plan, lane, scoped, origin, land } = await startPathScope(run);
+	const commit = (text: string) => doors
+		? doors.commit(project, scoped, lane.branch, "README.md", text)
+		: commitFile(lane.path, "README.md", text);
+	const previous = await commit("First landing\n");
+	expect((await land("first")).error).toBe(false);
+	pulls.get(plan.branch)!.state = "CLOSED";
+	const ref = `refs/heads/${plan.branch}`;
+	git(origin, "update-ref", "-d", ref, previous);
+	const head = await commit("Second landing\n");
+	const write = run.harness.commit.bind(run.harness);
+	const fail = spyOn(run.harness, "commit").mockImplementation((change, scope) => write(async tx => {
+		const result = await change(tx);
+		if ((await tx.doc(BuildsDoc)).records[build]!.build.branch !== plan.branch) {
+			fail.mockRestore();
+			github.viewError = new Error("GitHub offline until the next turn.");
+			throw new Error("Could not save the plan.");
+		}
+		return result;
+	}, scope));
+	expect((await land("second")).error).toBe(true);
+	expect(git(project, "rev-parse", ref).trim()).toBe(head);
+	expect(git(project, "for-each-ref", "--format=%(objectname)", `${ref}-2`)).toBe("");
+	if (!doors) expect(git(plan.path, "branch", "--show-current").trim()).toBe(plan.branch);
+
+	github.viewError = undefined;
+	await checkPlanBranch(run, chat, fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	expect(pulls.get(`${plan.branch}-2`)).toMatchObject({ isDraft: true, headRefOid: head });
 });
 
 test("a failed replacement push retries the first branch with no pull request", async () => {
@@ -1899,7 +1936,7 @@ test("with isolates, agent_land moves the plan's branch to the agent's ref by co
 	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
 });
 
-test.each(["with", "without"] as const)("with isolates, a renamed plan reaches the agents and merges %s a lane snapshot", async saved => {
+test.each(["with", "without"] as const)("with isolates, a moved plan keeps the original lane and merges %s a lane snapshot", async saved => {
 	const doors = door();
 	let reviewed: string | undefined;
 	const { run, pulls } = await setupPulls({
@@ -1922,8 +1959,11 @@ test.each(["with", "without"] as const)("with isolates, a renamed plan reaches t
 	const landed = await land("second", {}, fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
 	expect(landed.text).toBe(`Landed ${head} on ${branch}.`);
 	expect(doors.landed.at(-1)).toBe(`refs/heads/${branch}`);
-	expect(git(fixture.project, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+	expect(git(fixture.project, "rev-parse", ref).trim()).toBe(head);
 	expect(git(fixture.project, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(head);
+	await run.watch.until("builds", event => event.builds[0]?.branch === branch);
 	expect(pulls.get(branch)).toMatchObject({ isDraft: true, state: "OPEN", headRefOid: head });
 	for (const watch of [agent, review]) {
 		const notices = watch.of("message").filter(message => message.text.includes(branch));
@@ -1940,7 +1980,7 @@ test.each(["with", "without"] as const)("with isolates, a renamed plan reaches t
 	if (saved === "with") git(fixture.project, "update-ref", snapshot, head);
 	await fixture.request({ op: "build-merge", author: OWNER, build, number: draft.number, head });
 	expect(draft.state).toBe("MERGED");
-	expect(git(fixture.project, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`).trim())
+	expect(git(fixture.project, "for-each-ref", "--format=%(objectname)", ref).trim())
 		.toBe(saved === "with" ? head : "");
 	if (saved === "with") expect(git(fixture.project, "rev-parse", snapshot).trim()).toBe(head);
 });

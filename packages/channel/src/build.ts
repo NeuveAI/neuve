@@ -549,7 +549,7 @@ export class Builds {
 			const landed = current.agents.find(agent => agent.landed);
 			let pull: Pull | undefined;
 			if (landed) {
-				const result = await this.#pushPlan(host, record, landed.chat);
+				const result = await this.#pushPlan(host, record, { from: landed.chat });
 				branch = result.branch;
 				if ("readError" in result) throw new Error(result.readError);
 				if ("failed" in result) return;
@@ -683,8 +683,7 @@ export class Builds {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "The lane branch holds commits the merge does not." });
 						continue;
 					}
-					const snapshot = `refs/neuve/snapshots/${host.branches}/${lane}`;
-					if ((await git(["rev-parse", "--verify", "--quiet", snapshot])).status === 0) {
+					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
 						continue;
 					}
@@ -1307,7 +1306,7 @@ export class Builds {
 				error => this.log("error", "build.resume.failed", { build, ...failure(error) }),
 			));
 		}
-		const result = await this.#pushPlan(host, record, chat);
+		const result = await this.#pushPlan(host, record, { from: chat, lander: chat });
 		const landed = `Landed ${head} on ${result.branch}.`;
 		if ("readError" in result) {
 			return answer(`${landed} GitHub could not be read, so the branch was not pushed. The host will try again after the next turn.\n${result.readError}`);
@@ -1326,7 +1325,7 @@ export class Builds {
 	 * New work after a closed or merged pull request moves to the next free branch.
 	 * Only a failed push notifies the planning chat. Sync holds that chat and must not await delivery.
 	 */
-	async #pushPlan(host: BuildHost, record: StoredBuild, from: number): Promise<PlanPush> {
+	async #pushPlan(host: BuildHost, record: StoredBuild, { from, lander }: { from: number; lander?: number }): Promise<PlanPush> {
 		const { git, pulls } = host;
 		const { id: build, chat } = record.build;
 		const target = landingRefs(record, host.isolates)!;
@@ -1350,7 +1349,7 @@ export class Builds {
 				return { branch, readError: error instanceof Error ? error.message : String(error) };
 			}
 			if (move) {
-				branch = await this.#movePlan(host, build, from, target, head, move);
+				branch = await this.#movePlan(host, build, target, head, { ...move, from, lander });
 				pull = undefined;
 			}
 			const ref = `refs/heads/${branch}`;
@@ -1378,31 +1377,41 @@ export class Builds {
 		});
 	}
 
-	async #movePlan(host: BuildHost, build: string, from: number, { path, branch: previous }: Pick<Worktree, "path" | "branch">,
-		head: string, { branch, pull }: { branch: string; pull: Pull }) {
+	async #movePlan(host: BuildHost, build: string, { path, branch: previous }: Pick<Worktree, "path" | "branch">,
+		head: string, { branch, pull, from, lander }: { branch: string; pull: Pull; from: number; lander?: number }) {
+		const ref = `refs/heads/${branch}`;
+		let undo: GitCommand | undefined;
 		const move = await this.harness.commit(async tx => {
 			const { records, messages } = await tx.doc(BuildsDoc);
 			const { build: plan, starts } = records[build]!;
 			if (plan.branch !== previous) return { branch: plan.branch! };
-			const renamed = await host.git(path, ["branch", "-m", previous, branch]);
-			if (renamed.status !== 0) throw new Error(renamed.stderr.trim() || "Git could not rename the plan's branch.");
+			// A fresh isolate clones the first implementer's lane by its original branch name.
+			const moved = await host.git(path, host.isolates ? ["update-ref", ref, head, ""] : ["branch", "-m", previous, branch]);
+			if (moved.status !== 0) throw new Error(moved.stderr.trim() || "Git could not move the plan's branch.");
+			undo = host.isolates ? ["update-ref", "-d", ref, head] : ["branch", "-m", branch, previous];
 			plan.branch = branch;
 			const notices: { requestId: string; to: ConversationId }[] = [];
 			const text = `The plan's pull request ${pull.number} was ${pull.state.toLowerCase()}, so the plan's branch is now ${branch} at ${head}. Later work lands there.`;
 			for (const start of Object.values(starts)) {
-				if (start.worktree?.branch === previous) start.worktree.branch = branch;
+				if (!host.isolates && start.worktree?.branch === previous) start.worktree.branch = branch;
 				if (start.role === "reviewer" && start.source.branch === previous) start.source.branch = branch;
 				const to = start.brief?.chat;
-				if (to === undefined || to === from || start.state.kind !== "started") continue;
+				if (to === undefined || to === lander || start.state.kind !== "started") continue;
 				const requestId = `${messagePrefix}branch:${JSON.stringify([build, branch, to])}`;
 				messages.push({ requestId, message: { build, from, to, at: Date.now(), text } });
 				notices.push({ requestId, to });
 			}
 			return { branch, notices };
-		}, context);
+		}, context).catch(async error => {
+			if (undo) {
+				const result = await host.git(path, undo);
+				if (result.status !== 0) this.log("error", "build.plan.undo.failed", { build, previous, branch, head, error: result.stderr.trim() });
+			}
+			throw error;
+		});
 		if (!move.notices) return move.branch;
 		this.log("info", "build.plan.branch", { build, previous, branch, head, number: pull.number, state: pull.state });
-		await host.isolates?.landed(`refs/heads/${branch}`);
+		await host.isolates?.landed(ref);
 		for (const { requestId, to } of move.notices) {
 			void this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
 				this.#messageFailed(requestId, build, to, error)));
