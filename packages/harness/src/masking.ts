@@ -19,7 +19,7 @@ const KEY_SHAPES: ReadonlyArray<readonly [RegExp, string]> = [
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export const maskText = (
+export const maskCredentials = (
   text: string,
   declared: ReadonlyArray<string> = [],
 ): string => {
@@ -29,6 +29,14 @@ export const maskText = (
       masked = masked.replace(new RegExp(escape(identifier), "g"), "<masked>");
   for (const [shape, prefix] of KEY_SHAPES)
     masked = masked.replace(shape, `${prefix}<masked>`);
+  return masked;
+};
+
+export const maskText = (
+  text: string,
+  declared: ReadonlyArray<string> = [],
+): string => {
+  const masked = maskCredentials(text, declared);
   const parts: string[] = [];
   let copied = 0;
   LOCAL.lastIndex = 0;

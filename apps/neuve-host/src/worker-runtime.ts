@@ -58,6 +58,10 @@ type ScopeResult = {
 
 /** What root's worker entry provides: the provider lane's models, built in the worker's process. */
 export type WorkerSetup = {
+	neuve?: {
+		command: readonly string[];
+		holdsAgent(channel: string, chat: number): boolean;
+	};
 	extensions?(context: WorkerContext): {
 		extensions: readonly Extension[];
 		ownTools?: Options["ownTools"];
@@ -215,7 +219,8 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,
 			...config.build,
-			neuve: await installedNeuve(),
+			isolated: !!isolates,
+			neuve: isolates ? undefined : await installedNeuve(),
 			readBranch,
 		},
 		...(build ? { build } : {}),

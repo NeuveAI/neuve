@@ -462,6 +462,13 @@ export class Builds {
 
 	agent(chat: number) { return this.#agents.get(chat); }
 
+	reviewed(chat: number): number[] {
+		const agent = this.agent(chat);
+		if (agent?.role !== "reviewer") return [];
+		const { agents } = this.#document!.records[agent.build]!.build;
+		return agents.filter(member => member.role === "implementer").map(member => member.chat);
+	}
+
 	summary(): PlanSummary | undefined {
 		const branches: string[] = [];
 		let humanRequired = 0;

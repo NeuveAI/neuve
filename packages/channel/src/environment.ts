@@ -6,6 +6,7 @@ import type { IsPlanning } from "./plan-mode";
 
 export type HostEnvironment = {
 	host: string;
+	isolated?: boolean;
 	version?: string;
 	release?: boolean;
 	commit?: string;
@@ -53,9 +54,14 @@ export function environment(
 				? `${host.neuve.path} (${host.neuve.version ?? "version unavailable"})`
 				: host ? "not found on the host's PATH" : "unknown (host metadata unavailable)";
 			return [
-				`Execution host: ${host?.host ?? "unknown (host metadata unavailable)"}.`,
+				host?.isolated
+					? "Execution host: a Linux micro-VM with its own clone of your folder. Your commits reach the host after each shell call."
+					: `Execution host: ${host?.host ?? "unknown (host metadata unavailable)"}.`,
 				`Running Ace build: version ${host?.version ?? "unknown"}${buildKind}, commit ${host?.commit ?? "unknown"}.`,
-				`Installed neuve and its version: ${neuve}.`,
+				...(host?.isolated ? [
+					"The host answers neuve for your lane. Use query, proof record or list, review or review show, vent, --version and --help.",
+					"Leave Apple's container, the compiled build and other Mac tools to the host or the person. Say what needs the Mac and keep going without asking.",
+				] : [`Installed neuve and its version: ${neuve}.`]),
 				`Role: ${role(conversationId)}. Working folder: ${folder ?? "unknown"}. Git branch: ${branch ?? "unknown"}.`,
 				`Model: ${modelName ?? "unknown"}. Effort: ${agent.thinkingLevel ?? "default"}. Context used: ${contextUsage}.`,
 				`Work lane: ${lane?.[0] ?? "none recorded for this folder"}.${lane ? " Load the Neuve skill." : ""} Runtime shell: ${hasShell ? `available (${shell})` : "unavailable"}.`,

@@ -326,7 +326,7 @@ export async function nativeHandoff(
 	};
 }
 /** Identifies the host's branch and chat refs for a lane, including a branch with no worktree. */
-async function isolatedLane(record: catalog.Listing, chat: number, name: string) {
+export async function isolatedLane(record: catalog.Listing, chat: number, name: string) {
 	const lanes = catalog.paths(record).lanes;
 	const given = record.lane;
 	const managed = lanes ? lanePlace({ lanes, name: record.prefix || record.name }, name) : undefined;

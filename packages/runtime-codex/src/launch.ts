@@ -281,8 +281,10 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
  * in a work lane, the Git paths needed to commit and merge on the channel's branch. The sandbox
  * protects hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD,
  * commondir, gitdir, and config.worktree. In an isolate the folder is the agent's own clone, whose
- * work leaves only through the host's checks, so its whole Git folder is writable. Attended write
- * turns ask on request. Unattended turns ask nothing.
+ * work leaves only through the host's checks, so its whole Git folder is writable. The VM is the
+ * network sandbox for both access modes. Codex needs network access there to reach the Unix
+ * socket through which the host answers neuve. Attended write turns ask on request. Unattended
+ * turns ask nothing.
  */
 export const turnSettings = (
   workspace: TurnWorkspace,
@@ -294,7 +296,7 @@ export const turnSettings = (
     ? {
         configuration: "clean",
         approvalPolicy: UNATTENDED,
-        sandboxPolicy: { type: "readOnly", networkAccess: false },
+        sandboxPolicy: { type: "readOnly", networkAccess: isolated },
       }
     : {
         configuration: "own",
@@ -307,7 +309,7 @@ export const turnSettings = (
               ? [join(workspace.folder, ".git")]
               : worktreeWriteRoots(git)),
           ],
-          networkAccess: false,
+          networkAccess: isolated,
           excludeTmpdirEnvVar: true,
           excludeSlashTmp: true,
         },

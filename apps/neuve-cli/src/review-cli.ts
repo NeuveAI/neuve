@@ -1,3 +1,4 @@
+import { cliRequester, isolateLane } from "./isolate-lane.ts";
 import {
   closest,
   parseCliArgs,
@@ -943,6 +944,7 @@ export const follow = async (
 export type RangeReviewOptions = {
   readonly branch?: string | undefined;
   readonly branchCheckout?: string | undefined;
+  readonly branchHeadRef?: string | undefined;
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
   readonly frozenConfig?: Config.PipelineConfig | undefined;
@@ -1009,6 +1011,7 @@ export const requestRangeReview = async (
             range: rangeText,
             branch: values.branch,
             branchCheckout: values.branchCheckout,
+            branchHeadRef: values.branchHeadRef,
             ...(values.requestId ? { requestId: values.requestId } : {}),
             ...(values.frozenConfig
               ? { frozenConfig: values.frozenConfig }
@@ -1018,8 +1021,7 @@ export const requestRangeReview = async (
               ? { externalSources: values.externalSources }
               : {}),
             requester:
-              values.requester ??
-              (yield* Request.resolveRequester(store, repository)),
+              values.requester ?? (yield* cliRequester(store, repository)),
             stub,
             route,
             ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
@@ -1451,8 +1453,13 @@ const show = async (
       repository,
       "read",
       Effect.gen(function* () {
-        if (!parsedRun.success)
-          return Option.getOrUndefined(yield* ReviewStats.latestRun(wanted));
+        if (isolateLane || !parsedRun.success)
+          return Option.getOrUndefined(
+            yield* ReviewStats.latestRun(
+              wanted,
+              isolateLane && { ...isolateLane, run: parsedRun.data },
+            ),
+          );
         const id = parsedRun.data;
         const sql = yield* SqlClient;
         const jobs = yield* sql`SELECT 1 FROM jobs
@@ -1896,7 +1903,13 @@ export const runReviewCli = async (
       throw unknownCommandRefusal(range, "neuve review", known);
     if (!hasRangeSyntax(range) || positionals.length !== 1)
       throw usageFailure("neuve review needs a range: <base>..<head>");
-    return runRequest(repository, range, values);
+    return runRequest(repository, range, {
+      ...values,
+      ...(isolateLane && {
+        branch: isolateLane.branch,
+        branchHeadRef: isolateLane.headRef,
+      }),
+    });
   }
   requireReviewGit();
   if (first === "show")
