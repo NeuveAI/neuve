@@ -202,6 +202,8 @@ export type Isolates = {
 	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
 	/** A turn ended: stop the chat's isolate unless a call is still running. */
 	idle(chat: number): Promise<void>;
+	/** Takes the completed push notices still waiting for this chat, keyed by clone folder. */
+	untold(chat: number): Map<string, string>;
 	/** Stop every isolate this host started. */
 	close(): Promise<void>;
 	/** The project's repository, where a chat's commits arrive and a plan's branch moves. */
@@ -1111,7 +1113,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#pushing = new Map<string, Promise<void>>();
 		#notices = new Map<string, string>();
 		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined }>();
-		#owedPushes = new Set<string>();
+		#untoldPushes = new Map<string, { text: string; failed: boolean }>();
 
 		/** What the chat has yet to be told about its clone of `cwd`; taking it clears it until the isolate next starts. */
 		notice(cwd: string): string | undefined {
@@ -1413,7 +1415,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		 * Serializes a clone's push. Tells the chat the first failure and shortens repeats. An idle
 		 * failure that recovers is silent. The relay holds exit through the outbox for up to RECEIVE_WAIT.
 		 */
-		push(cwd: string, say: (text: string) => void | false, defer?: true, received?: (failure: string | undefined) => void): Promise<void> {
+		push(cwd: string, say?: (text: string) => void | false, defer?: true, received?: (failure: string | undefined, output: string) => void): Promise<void> {
 			if (!door) return Promise.resolve();
 			const signal = this.#cut.signal;
 			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {})
@@ -1423,42 +1425,56 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#pushToRelay(cwd: string, send?: (text: string) => boolean): void {
-			let output = "";
 			let timer = send && setTimeout(() => {
 				timer = undefined;
-				if (send(output + "\nYour commits are still being sent to the host.\n")) this.#owedPushes.add(cwd);
+				const untold = this.#untoldPushes.get(cwd)?.text ?? "";
+				if (send(untold + "\nYour commits are still being sent to the host.\n")) this.#untoldPushes.set(cwd, { text: "", failed: false });
 			}, RECEIVE_WAIT);
-			const received = send && ((failure: string | undefined) => {
-				if (!timer) {
-					if (failure === undefined) this.#pushFailures.delete(cwd);
-					return;
-				}
+			const received = send && ((failure: string | undefined, output: string) => {
+				const carrier = timer ? send : undefined;
 				clearTimeout(timer);
 				timer = undefined;
-				this.#reportPush(cwd, failure, (notice) => send(notice + output));
+				this.#reportPush(cwd, failure, output, carrier, carrier ? undefined : "late");
 			});
-			void this.push(cwd, (text) => {
-				if (timer) output += text;
-			}, send ? undefined : true, received).catch((error: unknown) => {
+			void this.push(cwd, undefined, undefined, received).catch((error: unknown) => {
 				log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) });
 			}).finally(() => clearTimeout(timer));
 		}
 
-		#reportPush(cwd: string, failure: string | undefined, say: (text: string) => boolean | void, defer?: true): void {
+		#keepPushText(cwd: string, text: string, failed?: boolean): void {
+			if (!text) return;
+			const kept = this.#untoldPushes.get(cwd);
+			this.#untoldPushes.set(cwd, { text: (kept?.text ?? "") + text, failed: failed ?? kept?.failed ?? false });
+		}
+
+		/** Takes completed notices while leaving pushes whose result is still outstanding. */
+		untold(): Map<string, string> {
+			const notices = new Map<string, string>();
+			for (const [cwd, { text }] of this.#untoldPushes) {
+				if (!text) continue;
+				notices.set(cwd, text);
+				this.#untoldPushes.delete(cwd);
+			}
+			return notices;
+		}
+
+		#reportPush(cwd: string, failure: string | undefined, output: string, say?: (text: string) => boolean | void, deferred?: "idle" | "late"): void {
 			const { reported, pending } = this.#pushFailures.get(cwd) ?? {};
 			if (failure === undefined) this.#pushFailures.delete(cwd);
-			if (defer) {
+			if (deferred === "idle") {
 				if (failure !== undefined) this.#pushFailures.set(cwd, { reported, pending: failure });
+				this.#keepPushText(cwd, output);
+				if (output) say?.(output);
 				return;
 			}
-			const owed = this.#owedPushes.has(cwd);
-			const earlier = owed || pending === failure ? undefined : pending;
+			const kept = this.#untoldPushes.get(cwd);
+			const earlier = kept || pending === failure ? undefined : pending;
 			const tell = (text: string, previous: string | undefined) => text === previous ? "\nThe commit push failed again.\n" : text;
-			const notice = failure === undefined
-				? owed ? "\nYour commits reached the host.\n" : ""
-				: (earlier === undefined ? "" : tell(earlier, reported)) + tell(failure, earlier ?? reported);
-			if (say(notice) === false) return;
-			this.#owedPushes.delete(cwd);
+			const notice = failure === undefined ? "" : (earlier === undefined ? "" : tell(earlier, reported)) + tell(failure, earlier ?? reported);
+			const reached = failure === undefined && (say ? kept?.failed || kept?.text === "" : deferred === "late" && (!output || kept?.failed));
+			const text = notice + output + (reached ? "\nYour commits reached the host.\n" : "");
+			if (say && say((kept?.text ?? "") + text) !== false) this.#untoldPushes.delete(cwd);
+			else this.#keepPushText(cwd, text, failure !== undefined || (!reached && kept?.failed === true));
 			if (failure !== undefined) this.#pushFailures.set(cwd, { reported: failure, pending: undefined });
 		}
 
@@ -1474,11 +1490,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		/** Sends the clone's commits, then its working tree; any failure drops the project's copy of the working tree, so no stale work is read. */
-		async #pushOnce(cwd: string, say: (text: string) => void | false, door: NonNullable<IsolateOptions["door"]>, signal: AbortSignal, defer: true | undefined, received: ((failure: string | undefined) => void) | undefined): Promise<void> {
+		async #pushOnce(cwd: string, say: ((text: string) => void | false) | undefined, door: NonNullable<IsolateOptions["door"]>, signal: AbortSignal, defer: true | undefined, received: ((failure: string | undefined, output: string) => void) | undefined): Promise<void> {
+			let output = "";
 			const report = (failure: string | undefined) => {
-				if (signal.aborted) return;
-				if (received) received(failure);
-				else this.#reportPush(cwd, failure, (text) => text ? say(text) : undefined, defer);
+				if (signal.aborted) this.#keepPushText(cwd, output);
+				else if (received) received(failure, output);
+				else this.#reportPush(cwd, failure, output, say && ((text) => text ? say(text) : undefined), defer ? "idle" : undefined);
 			};
 			let stage: "receive" | "arrival" | "outbox" | "work" = "receive";
 			let refusal: string | undefined;
@@ -1498,11 +1515,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				stage = "arrival";
 				if (after !== undefined) await door.arrived({ ...result, chat: this.chat, cwd, mirror, after });
 				stage = "outbox";
-				if (!received) report(refusal);
 				signal.throwIfAborted();
-				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, after, say, door.outbox);
+				if (after !== undefined && door.outbox) await this.#forwardOutbox(cwd, after, (text) => { output += text; }, door.outbox);
 				stage = "work";
-				if (received) report(refusal);
+				report(refusal);
 				await this.#pushWork(cwd);
 			} catch (error) {
 				if (stage === "receive" || stage === "arrival") {
@@ -1510,7 +1526,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					report(refusal ?? (stage === "receive"
 						? `\nYour commits did not reach the host:\n${reason}\n`
 						: `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`));
-				} else if (stage === "outbox" && received) report(refusal);
+				} else if (stage === "outbox") report(refusal);
 				await this.#dropWork(cwd);
 				throw error;
 			}
@@ -1693,6 +1709,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (target && !target.calls) await target.pushAll();
 			await target?.stop();
 		},
+		untold: (chat) => chats.get(chat)?.untold() ?? new Map(),
 		async executor(cwd, chat) {
 			return isolate(chat).executor(cwd);
 		},
