@@ -1256,7 +1256,7 @@ done
 	});
 });
 
-test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress"] as const)(
+test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress"] as const)(
 	"the Codex relay keeps push output after its deadline (%s)",
 	async (outcome) => {
 		await fixture(async ({ root, folder, container }) => {
@@ -1347,6 +1347,26 @@ done
 				expect(Buffer.from(stdout.params.chunk, "base64").toString()).toBe("hi\n");
 				expect(Buffer.from(progress.params.chunk, "base64").toString()).toBe("\nYour commits are still being sent to the host.\n");
 				expect(exit).toMatchObject({ method: "process/exited", params: { processId: "1", seq: 3, exitCode: 0 } });
+
+				if (outcome === "refusal carried with next progress") {
+					await rm(stall);
+					while (!set.untold(1, () => false).length) await Bun.sleep(10);
+					const [failure] = set.untold(1, () => false);
+					expect(failure!.text).toContain("gitmodulesUrl");
+					await writeFile(stall, "");
+					socket.send(JSON.stringify({ id: 2, method: "process/start", params: {} }));
+					while (received.length < 6) await Bun.sleep(10);
+					expect(Buffer.from(JSON.parse(received[4]!).params.chunk, "base64").toString()).toBe(
+						failure!.text + "\nYour commits are still being sent to the host.\n",
+					);
+
+					const idle = set.idle(1);
+					await rm(stall);
+					await idle;
+					expect(refusals).toBeGreaterThanOrEqual(2);
+					expect(set.untold(1)).toEqual([]);
+					return;
+				}
 
 				const retainedSuccess = outcome === "late forward success";
 				const takeAfterIdle = outcome === "untold after idle" || outcome === "late forward failure through idle";

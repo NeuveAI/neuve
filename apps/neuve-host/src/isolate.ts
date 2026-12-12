@@ -1433,11 +1433,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#pushToRelay(cwd: string, send?: (text: string) => boolean): void {
 			let timer = send && setTimeout(() => {
 				timer = undefined;
-				const untold = this.#untoldPushes.get(cwd)?.lines.map(({ text }) => text).join("") ?? "";
-				if (send(untold + "\nYour commits are still being sent to the host.\n")) {
+				const untold = this.#untoldPushes.get(cwd)?.lines.map(({ text }) => text) ?? [];
+				if (send(untold.join("") + "\nYour commits are still being sent to the host.\n")) {
 					this.#untoldPushes.set(cwd, { lines: [], failed: false });
 					const failures = this.#pushFailures.get(cwd);
-					if (failures) failures.reported = undefined;
+					if (failures?.reported !== undefined && !untold.includes(failures.reported)) failures.reported = undefined;
 				}
 			}, RECEIVE_WAIT);
 			const received = send && ((failure: string | undefined, output: PushLine[]) => {
