@@ -3938,7 +3938,7 @@ describe("neuve CLI boundary", () => {
     },
   );
 
-  // A failure before the first Graph event must keep the original diagnostic and exit.
+  // A failure before the first Graph event is reported as an unavailable engine, with exit 1.
   test("does not fall back when the explicit graph binary is unavailable", async () => {
     const repository = await fixtureRepository();
     await createRecords(repository.root);
@@ -3950,7 +3950,7 @@ describe("neuve CLI boundary", () => {
     expect(result).toEqual({
       stdout: "",
       stderr:
-        "neuve: NEUVE_GRAPH_BINARY must name an executable Neuve Graph file.\n",
+        "neuve: No scope or code was read. NEUVE_GRAPH_BINARY must name an executable Neuve Graph file. Run neuve doctor to see how to fix it.\n",
       exitCode: 1,
     });
     expect(await queryHistory(repository.root)).toEqual([
@@ -3966,5 +3966,27 @@ describe("neuve CLI boundary", () => {
       }),
     ]);
     expect(await queryHistory(repository.root, "cycle.opened@2")).toEqual([]);
+  });
+
+  test("reports an unavailable graph engine as a typed JSON failure", async () => {
+    const repository = await fixtureRepository();
+    await createRecords(repository.root);
+    const executable = join(repository.root, "broken-graph");
+    await Bun.write(executable, "#!/bin/sh\necho 'broken.' >&2\nexit 1\n");
+    await chmod(executable, 0o755);
+    const result = await run(
+      [...queryArgs(repository.root, repository.revision), "--json"],
+      { NEUVE_GRAPH_BINARY: executable },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr.split("\n")).toEqual([expect.any(String), ""]);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      status: "error",
+      class: "failed",
+      reason: "graph_engine_unavailable",
+      message:
+        "No scope or code was read. The Graph engine could not run: Neuve Graph version exited with 1. broken. Run neuve doctor to see how to fix it.",
+    });
   });
 });

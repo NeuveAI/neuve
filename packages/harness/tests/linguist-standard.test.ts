@@ -1,6 +1,6 @@
 // Why: the Linguist standard is only worth using if what Neuve carries is Linguist's own rules.
 // These tests hold the carried files to the hashes recorded when they were fetched, the tables
-// to those files (the vendor patterns line by line, the generated rules in the order of the
+// to those files (the published vendor patterns in order, the generated rules in the order of the
 // `generated?` chain, every Ruby literal verbatim), each JavaScript translation to the one
 // translator, the recipe to the folder's contents, and each translation to an input where
 // carrying the Ruby pattern unchanged would answer differently.
@@ -90,12 +90,21 @@ test("the recipe is the fingerprint of every table, matcher and carried file in 
   expect(LINGUIST_STANDARD.recipe).toBe(LINGUIST_RECIPE);
 });
 
-test("the vendor table is vendor.yml's patterns, in its order, as Linguist wrote them", () => {
+test("the vendor table records vendor.yml's patterns in order and narrows only the React pattern", () => {
+  // Why: the port must disclose its only change to the published patterns.
   const read = readVendorYml(carried("vendor.yml").toString("utf8"));
   expect(read.length).toBe(168);
   expect(
-    VENDOR_PATTERNS.map(({ line, pattern }) => ({ line, pattern })),
+    VENDOR_PATTERNS.map(({ line, pattern, linguist }) => ({
+      line,
+      pattern: linguist ?? pattern,
+    })),
   ).toEqual(read);
+  expect(
+    VENDOR_PATTERNS.filter(({ linguist }) => linguist !== undefined).map(
+      ({ line, pattern }) => ({ line, pattern }),
+    ),
+  ).toEqual([{ line: 227, pattern: String.raw`(^|/)react(-[^./]*)?\.js$` }]);
 });
 
 test("the YAML line reader fails loudly on a line it cannot read", () => {

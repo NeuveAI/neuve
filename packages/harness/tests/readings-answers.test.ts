@@ -330,7 +330,7 @@ test("Lane review: off-section comments, rows not given, met without converging 
   expect(laneReviewProblems(answer, index)).toEqual([
     "Section 0 is listed 2 times; list it once, under one of a, r or u.",
     "Section 1 has no verdict; list it once, under a, r or u.",
-    "r1 is met only on two or more kinds of proof, current for this file, that agree; it cites only test-run. Mark it no-evidence, or not-met if the change fails it.",
+    "r1 is met only on two or more kinds of proof, current for this file, that agree; it cites only test-run. Mark it no-evidence, or not-met only if a defect comment tied to this row shows the failure.",
     "File 0 judges row r2, which it was not given; its rows are r1.",
     "Comment 0 is on new lines 30-31, which are not lines section 0 owns; anchor it on that section's changed lines.",
     "Comment 1 names row r9, which section 0's file was not given.",

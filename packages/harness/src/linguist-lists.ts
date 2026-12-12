@@ -96,20 +96,24 @@ export const attributeText = (value: AttributeValue) =>
 export type ListName = "generated" | "vendored";
 
 /**
- * Well-known control files: Linguist's
- * lists never exclude these, whatever rule or pattern marks them. Only files whose place a tool's
- * own documented convention fixes for every repository are listed: never a path particular to
- * one repository, and never a rule that guesses from a folder name (`extern`, `third-party/`,
- * fixtures, dotfiles in general, `.d.ts`), which stay excluded as the lists mark them. The
- * repository's own attributes still decide in both directions: `linguist-vendored` or
- * `linguist-generated` set marks a control file, since that is the repository's declaration and not
- * the lists. Trimmed to what the pinned lists can reach: Linguist's `vendor.yml` names these, and
- * its generated rules can mark a workflow (`vcr_cassette?` on a `.yml`) or a TeamCity file (a
- * content rule on an `.xml`, or any rule on a file under `.teamcity/`).
+ * Paths kept when either Linguist list marks them: well-known control files whose place a tool's
+ * documented convention fixes for every repository, and first-party source (`.tsx` files and files
+ * under a `src/` folder). The repository's own `linguist-vendored` and `linguist-generated`
+ * attributes still decide in both directions.
+ *
+ * Control entries never name a path particular to one repository or guess from a folder name.
+ * The entries are trimmed to what the pinned lists can reach. Linguist's `vendor.yml` names
+ * these paths, and its generated rules can mark a workflow (`vcr_cassette?` on a `.yml`) or a
+ * TeamCity file (a content rule on an `.xml`, or any rule on a file under `.teamcity/`).
+ *
+ * The source entries match by path alone. They match an exact, case-sensitive `src` directory
+ * segment at any depth or a file name ending in `.tsx`. The suffix match is case-sensitive, so
+ * `.TSX` does not qualify by suffix.
  */
-export const CONTROL_FILES = Object.freeze([
+export const KEPT_FILES = Object.freeze([
   {
     id: "github-actions-workflow",
+    kind: "control file",
     pattern: String.raw`^\.github/workflows/[^/]+\.ya?ml$`,
     convention:
       "workflow files live in the repository's .github/workflows directory, as .yml or .yaml",
@@ -117,6 +121,7 @@ export const CONTROL_FILES = Object.freeze([
   },
   {
     id: "jenkins-pipeline",
+    kind: "control file",
     pattern: String.raw`^Jenkinsfile$`,
     convention:
       "a Jenkinsfile at the root of the repository, the default script path",
@@ -124,6 +129,7 @@ export const CONTROL_FILES = Object.freeze([
   },
   {
     id: "teamcity-versioned-settings",
+    kind: "control file",
     pattern: String.raw`^\.teamcity/`,
     convention:
       "versioned settings, Kotlin DSL or XML, are stored in the .teamcity directory at the repository root",
@@ -131,44 +137,61 @@ export const CONTROL_FILES = Object.freeze([
   },
   {
     id: "git-submodules",
+    kind: "control file",
     pattern: String.raw`^\.gitmodules$`,
     convention: "the .gitmodules file at the top level of the working tree",
     documentation: "Git: gitmodules(5)",
   },
   {
     id: "git-ignore",
+    kind: "control file",
     pattern: String.raw`(^|/)\.gitignore$`,
     convention: "a .gitignore in any directory applies to that directory",
     documentation: "Git: gitignore(5)",
   },
   {
     id: "git-attributes",
+    kind: "control file",
     pattern: String.raw`(^|/)\.gitattributes$`,
     convention: "a .gitattributes in any directory applies to that directory",
     documentation: "Git: gitattributes(5)",
   },
+  {
+    id: "tsx-file",
+    kind: "source",
+    pattern: String.raw`\.tsx$`,
+    reason: "a .tsx file is never excluded by either list",
+  },
+  {
+    id: "src-folder",
+    kind: "source",
+    pattern: String.raw`(^|/)src/`,
+    reason:
+      "a file under a folder named src, at any depth, is never excluded by either list",
+  },
 ] as const);
-export type ControlFileId = (typeof CONTROL_FILES)[number]["id"];
+type KeptFile = (typeof KEPT_FILES)[number];
+export type KeptFileId = KeptFile["id"];
 
 /** Changes whenever the list changes: the SHA-256 of its canonical JSON. */
-export const CONTROL_FILES_RECIPE = `neuve-control-files:sha256:${createHash("sha256").update(JSON.stringify(CONTROL_FILES)).digest("hex")}`;
+export const KEPT_FILES_RECIPE = `neuve-kept-files:sha256:${createHash("sha256").update(JSON.stringify(KEPT_FILES)).digest("hex")}`;
 
-const CONTROL_FILE_REGEXPS = CONTROL_FILES.map((entry) => ({
+const KEPT_FILE_REGEXPS = KEPT_FILES.map((entry) => ({
   entry,
   regexp: new RegExp(entry.pattern, "u"),
 }));
 
-/** The control-file entry a repository path matches, or undefined. */
-export const controlFileOf = (path: string) =>
-  CONTROL_FILE_REGEXPS.find(({ regexp }) => regexp.test(path))?.entry;
+/** The kept-file entry a repository path matches, or undefined. */
+export const keptFileOf = (path: string) =>
+  KEPT_FILE_REGEXPS.find(({ regexp }) => regexp.test(path))?.entry;
 
 /** What a kept file's record says. */
-export const keptBy = (id: string) => `kept: control file (${id})`;
+export const keptBy = (entry: KeptFile) => `kept: ${entry.kind} (${entry.id})`;
 
 /**
  * Where one of Linguist's two lists stands for a file, with the repository's word on it: on by a
- * declaration, on by the standard, kept (the standard marks a well-known control file, which the
- * lists never exclude), turned off by the repository's attribute, not known, or silent.
+ * declaration, on by the standard, kept despite a standard match (`KEPT_FILES`), turned off by
+ * the repository's attribute, not known, or silent.
  */
 export type ListState =
   | { readonly state: "declared"; readonly readers: ReadonlyArray<string> }
@@ -176,7 +199,7 @@ export type ListState =
   | {
       readonly state: "kept";
       readonly match: string;
-      readonly entry: ControlFileId;
+      readonly entry: KeptFileId;
     }
   | {
       readonly state: "turned-off";
@@ -207,16 +230,16 @@ export interface ListSignals {
  * repository's word wins per list in both directions: its attribute set marks the file whatever the
  * standard says; unset or false turns that list's marks off. A list is `unknown` where the standard
  * could not answer (the path is not markable, or a generated rule that could fire was not
- * evaluated) and nothing else marks it. A list the standard alone marks is `kept` where `path` is a
- * well-known control file (`CONTROL_FILES`): the repository's attribute and declared readers are
- * weighed first, as for any file. Trust in the attribute read is the caller's to weigh first.
+ * evaluated) and nothing else marks it. A standard match is `kept` where `path` matches
+ * `KEPT_FILES` and neither the repository's attribute nor a declared reader decides it.
+ * Trust in the attribute read is the caller's to weigh first.
  */
 export const listStatesOf = (
   signals: ListSignals,
   generatedReaders: ReadonlyArray<string>,
   path: string,
 ) => {
-  const control = controlFileOf(path);
+  const keptFile = keptFileOf(path);
   const attributes = {
     generated: signals.attributes["linguist-generated"],
     vendored: signals.attributes["linguist-vendored"],
@@ -248,9 +271,9 @@ export const listStatesOf = (
       };
     if (readers.length > 0) return { state: "declared", readers };
     if (match !== null)
-      return control === undefined
+      return keptFile === undefined
         ? { state: "standard", match }
-        : { state: "kept", match, entry: control.id };
+        : { state: "kept", match, entry: keptFile.id };
     return open ? { state: "unknown" } : { state: "silent" };
   };
   const lists: Record<ListName, ListState> = {
@@ -262,7 +285,7 @@ export const listStatesOf = (
     ),
     vendored: stateOf("vendored", [], pattern, mark === null),
   };
-  return { attributes, mark, rule, pattern, unanswered, lists, control };
+  return { attributes, mark, rule, pattern, unanswered, lists, keptFile };
 };
 
 /** The two lists as the map's exclusion names them. */
@@ -274,9 +297,9 @@ export interface LinguistListMark {
   readonly by: string;
 }
 
-/** A well-known control file the lists marked and did not exclude, with what marked it. */
+/** A kept file's entry, what its record says (`by`), and the list matches it was kept from. */
 export interface LinguistKept {
-  readonly entry: ControlFileId;
+  readonly entry: KeptFileId;
   readonly by: string;
   readonly lists: ReadonlyArray<{
     readonly standard: LinguistStandard;
@@ -289,7 +312,7 @@ export interface LinguistKept {
  * no other declared reader is weighed. None where the attribute read is unsure (`trust`); none for
  * a list that is turned off, silent, unknown (the safe direction: the file is read) or kept. `by`
  * names Linguist's version, the list and the rule, the pattern, or the repository's attribute that
- * fired. `kept`: a well-known control file the standard marked, which is read.
+ * fired. `kept` records the entry and any matches suppressed by `KEPT_FILES`.
  */
 export const linguistListMarks = (
   signals: ListSignals & { readonly trust?: AttributeTrust },
@@ -300,7 +323,7 @@ export const linguistListMarks = (
 } => {
   if ((signals.trust?.ambiguous.length ?? 0) > 0)
     return { marks: [], kept: null };
-  const { lists, control } = listStatesOf(signals, [], path);
+  const { lists, keptFile } = listStatesOf(signals, [], path);
   const keptLists = (["generated", "vendored"] as const).flatMap((list) => {
     const state = lists[list];
     return state.state === "kept"
@@ -326,9 +349,9 @@ export const linguistListMarks = (
   return {
     marks,
     kept:
-      control === undefined || keptLists.length === 0
+      keptFile === undefined || keptLists.length === 0
         ? null
-        : { entry: control.id, by: keptBy(control.id), lists: keptLists },
+        : { entry: keptFile.id, by: keptBy(keptFile), lists: keptLists },
   };
 };
 
