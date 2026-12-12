@@ -652,13 +652,12 @@ export const BriefingGap: Story = {
     await visible(
       await canvas.findByText("records.server.ts at line 58: 4 lines added.")
     )
-    // Once the stop has settled, the gap's line is said once.
+    // Once the stop has settled, the gap is listed once.
     await waitFor(() =>
-      expect(
-        Array.from(canvasElement.querySelectorAll("p")).filter(
-          (line) => line.textContent === BRIEFING_GAP_NOTE
-        )
-      ).toHaveLength(1)
+      expect(canvas.getAllByText(BRIEFING_GAP_NOTE)).toHaveLength(1)
+    )
+    await expect(canvas.getByRole("list", { name: "Gaps" })).toHaveTextContent(
+      BRIEFING_GAP_NOTE
     )
     await visible(canvas.getByText(BRIEFING_GAP_NOTE))
   },

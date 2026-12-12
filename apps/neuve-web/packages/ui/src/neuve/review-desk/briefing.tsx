@@ -126,6 +126,7 @@ import {
 import { linesName } from "@workspace/ui/neuve/citation-name"
 import {
   CheckpointBriefing,
+  GapBriefing,
   PROOF_LABEL,
   ProofIcon,
   checkpointEntries,
@@ -1598,6 +1599,7 @@ export function Briefing({
       {unit.earlierDecisions && (
         <EarlierDecisions decisions={unit.earlierDecisions} />
       )}
+      {unit.gaps && <GapBriefing gaps={unit.gaps} />}
       {sections && unit.briefing.length > 0 && (
         // A joined unit's lead: what its changes do together. Facts says
         // only each change's sentence, so the lead leaves there.
@@ -1611,9 +1613,8 @@ export function Briefing({
           </p>
         </Presence>
       )}
-      {/* What Records wrote about the unit (a briefing that failed or was
-      cut, lines that didn't read), where the briefing it leads with isn't
-      shown as text: never a stop without it. */}
+      {/* That the unit's lines didn't read, where the briefing it leads
+      with isn't shown as text: never a stop without it. */}
       <Presence
         show={recordsNotes.length > 0}
         name="records-notes"

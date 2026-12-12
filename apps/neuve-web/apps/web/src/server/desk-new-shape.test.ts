@@ -1328,12 +1328,7 @@ test("a packet.published@1 review shows on its unit page only what Records could
   if ("missing" in opened) throw new Error("expected the old unit to open")
   const page = deskReady(opened, "acme/docs-app", NO_SOURCES)
   if (page.load.status !== "ready") throw new Error("expected a desk")
-  const briefing = JSON.stringify(page.load.data.unit.briefing)
-  expect(briefing).not.toContain("The ticket was named but not fetched.")
-  expect(page.load.data.unit.briefing[0]).toEqual({
-    kind: "text",
-    text: carriedNote,
-  })
+  expect(page.load.data.unit.gaps).toEqual([carriedNote])
 })
 
 // Why: a comment the person's own fresh request for changes rests on shows that request's mark,
