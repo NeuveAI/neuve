@@ -57,7 +57,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 	return (await hostGit(project, ["show-ref", "--hash", "--verify", tracking], undefined, gitEnv)).stdout.trim() || undefined;
 }
 
-/** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
+/** Forwards the arrived commits of the lane this chat holds. Host refusals roll back, and remote failures stay queued. */
 export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, remoteFailure, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
@@ -110,7 +110,6 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			const current = await remoteTip(project, ref, tracking);
 			if (typeof current !== "string" && current !== undefined) {
 				report(false, ref, `The host could not read ${branch} on the project's remote:\n${current.error}`, true);
-				await move(ref, tip, forwarded);
 				continue;
 			}
 			lease = current;
@@ -121,7 +120,6 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
 			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`, true);
-			await move(ref, tip, forwarded);
 			continue;
 		}
 		await mark(ref, tip);

@@ -593,6 +593,40 @@ test("an aborted shell call leaves its push notice owed", async () => {
 	});
 });
 
+test("an aborted shell output leaves the last delivered failure as the repeat baseline", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const first = "The project rejected the fetch.";
+		const interrupted = "The project could not update the chat ref.";
+		let reason = first;
+		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived() { throw new Error(reason); },
+		} });
+		const env = set.env(folder, 1);
+		try {
+			let output = "";
+			const onOutput = (text: string) => { output += text; };
+			expect((await env.exec("true", { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(output).toContain(first);
+
+			reason = interrupted;
+			const stop = new AbortController();
+			await env.exec("true", { onOutput: text => { if (text.includes(interrupted)) stop.abort(); } },
+				withAbortSignal(stop.signal, BACKGROUND_CONTEXT));
+			expect(stop.signal.aborted).toBe(true);
+
+			reason = first;
+			output = "";
+			expect((await env.exec("true", { onOutput }, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(output).toContain(interrupted);
+			expect(output).not.toContain(first);
+			expect(output.trimEnd()).toEndWith("The commit push failed again.");
+		} finally {
+			await set.close();
+		}
+	});
+});
+
 test("a clone's working tree arrives in the project as one commit on its HEAD after each shell call and when the turn ends, a file edit drops the stale one, and its own index is untouched", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
@@ -680,7 +714,7 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 	});
 });
 
-test("untold keeps the remote hook's reason when the real outbox push is rejected", async () => {
+test("a worker restart retries a refused first push to the real remote", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
@@ -690,23 +724,80 @@ test("untold keeps the remote hook's reason when the real outbox push is rejecte
 		git(folder, "remote", "add", "origin", remote);
 		git(folder, "branch", branch);
 		const reason = "The remote requires a signed commit.";
-		await writeFile(join(remote, "hooks", "pre-receive"), `#!/bin/sh\necho ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
-		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, `#!/bin/sh\necho ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
+		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 			async arrived(arrival) { await bringIn(folder, "c", arrival); },
 			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
 		} });
+		const set = make();
 		try {
 			const push = quote(`HEAD:refs/heads/${branch}`);
 			const result = await set.env(path, 1).exec(`git commit -q --allow-empty -m unsigned && git push origin ${push}`, {}, BACKGROUND_CONTEXT);
 			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			expect(set.untold(1)).toEqual([{
+			expect(set.untold(1, () => false)).toEqual([{
 				cwd: path,
 				id: expect.any(String),
 				text: expect.stringContaining(`The host could not push ${branch} to the project's remote:\nremote: ${reason}`),
 			}]);
-			expect(set.untold(1)).toEqual([]);
+			expect(git(remote, "for-each-ref")).toBe("");
 		} finally {
 			await set.close();
+		}
+
+		const restarted = make();
+		try {
+			const env = restarted.env(path, 1);
+			const retry = async () => {
+				let output = "";
+				expect((await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+				return output.trim();
+			};
+			expect(await retry()).toContain(`The host could not push ${branch} to the project's remote:\nremote: ${reason}`);
+			expect(await retry()).toBe("The commit push failed again.");
+			expect(restarted.untold(1)).toEqual([]);
+			await rm(hook);
+			expect(await retry()).toBe(pushedLine(branch));
+			expect(git(remote, "rev-parse", `refs/heads/${branch}`)).toBe(git(folder, "rev-parse", restarted.ref(1, path)));
+			expect(await retry()).toBe("");
+		} finally {
+			await restarted.close();
+		}
+	});
+});
+
+test.each(["door", "arrival"] as const)("a worker restart retries a %s failure and tells it in full", async (stage) => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const door = stage === "door";
+		const reason = "The project rejected the fetch.";
+		const make = () => isolates({ root, channel: "c", project: folder, container, log, door: {
+			async arrived(arrival) {
+				if (!door) throw new Error(reason);
+				await bringIn(folder, "c", arrival);
+			},
+		} });
+		const set = make();
+		const ref = set.ref(1, folder);
+		const message = door ? "gitmodulesUrl" : `Your commits reached the door but were not brought into the host's project:\n${reason}`;
+		try {
+			const commit = door ? `${HOSTILE} && git add .gitmodules && git commit -qm hostile` : "git commit -q --allow-empty -m work";
+			expect((await set.env(folder, 1).exec(commit, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(set.untold(1, () => false)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(message) }]);
+			expect(git(folder, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+			expect(git(mirror, "for-each-ref", "--format=%(objectname)", ref)).toBe(door ? "" : git(folder, "rev-parse", "HEAD"));
+		} finally {
+			await set.close();
+		}
+
+		const restarted = make();
+		try {
+			let output = "";
+			expect((await restarted.env(folder, 1).exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+			expect(output).toContain(message);
+			expect(output).not.toContain("The commit push failed again.");
+		} finally {
+			await restarted.close();
 		}
 	});
 });

@@ -1606,23 +1606,32 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#reportPush(cwd: string, failure: string | undefined, output: PushLine[], carrier?: PushOutput, deferred?: "idle" | "late"): void {
 			const { reported, pending, toldAt } = this.#pushFailures.get(cwd) ?? {};
 			const kept = this.#untoldPushes.get(cwd);
+			const reason = failure ?? output.find(({ notify }) => notify)?.text;
+			const tell = (text: string, previous: string | undefined): PushLine =>
+				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
+			const forwarded = output.map(line => line.notify ? tell(line.text, reported) : line);
+			const remember = (told: boolean) => {
+				if (reason === undefined) this.#pushFailures.delete(cwd);
+				else this.#pushFailures.set(cwd, {
+					reported: reason, pending: undefined,
+					toldAt: told ? performance.now() : reason === reported ? toldAt : undefined,
+				});
+			};
 			if (failure !== undefined && kept) kept.lines = kept.lines.filter(({ text }) => text !== PUSH_REACHED);
 			if (deferred === "idle") {
-				if (failure === undefined) this.#pushFailures.delete(cwd);
+				if (failure === undefined) remember(false);
 				else this.#pushFailures.set(cwd, { reported, pending: failure, toldAt });
-				this.#keepPushText(cwd, output);
+				this.#keepPushText(cwd, forwarded);
 				if (output.length) carrier?.say(output.map(({ text }) => text).join(""));
 				return;
 			}
 			const earlier = kept || pending === failure ? undefined : pending;
-			const tell = (text: string, previous: string | undefined): PushLine =>
-				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
 			const lines: PushLine[] = [];
 			if (failure !== undefined) {
 				if (earlier !== undefined) lines.push({ text: tell(earlier, reported).text });
 				lines.push(tell(failure, earlier ?? reported));
 			}
-			lines.push(...output);
+			lines.push(...forwarded);
 			const reached = failure === undefined && (carrier ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
 			if (reached) lines.push({ text: PUSH_REACHED });
 			const texts = this.#pushTexts(cwd, [...(kept?.lines ?? []), ...lines], carrier?.started);
@@ -1631,12 +1640,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (texts.has(PUSH_FAILED_AGAIN)) this.#pushRepeats.set(cwd, performance.now());
 					this.#untoldPushes.delete(cwd);
 				} else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
-				if (!delivered && carrier) return;
-				if (failure === undefined) this.#pushFailures.delete(cwd);
-				else this.#pushFailures.set(cwd, {
-					reported: failure, pending: undefined,
-					toldAt: delivered && texts.has(failure) ? performance.now() : failure === reported ? toldAt : undefined,
-				});
+				if (delivered || !carrier) remember(delivered && reason !== undefined && texts.has(reason));
 			};
 			try {
 				const delivery = carrier?.say([...texts].join(""));
@@ -1741,7 +1745,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
 			});
-			lines.forEach((text, i) => output.push({ text: `${i === 0 ? "\n" : ""}${text}\n`, ...(remoteFailures.has(text) ? { notify: true } : {}) }));
+			lines.forEach((text, i) => output.push(remoteFailures.has(text)
+				? { text: `\n${text}\n`, notify: true }
+				: { text: `${i === 0 ? "\n" : ""}${text}\n` }));
 		}
 
 		/** Drops the project's copy of the clone's working tree, logging when it stays. */
