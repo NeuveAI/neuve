@@ -405,6 +405,7 @@ export interface RecordRequest {
   readonly turnKey?: string | undefined;
   readonly cycleId?: string | undefined;
   readonly input: ProofInput;
+  readonly lane?: { branch: string; worktree: ProofWorktree } | undefined;
 }
 
 export type RecordResult = {
@@ -730,7 +731,9 @@ const storeProof = (
   Effect.gen(function* () {
     const { input } = request;
     const { range, revision, mediaType, bytes } = prepared;
-    const worktree = yield* worktreeState(request.repository, input.ownedPaths);
+    const worktree =
+      request.lane?.worktree ??
+      (yield* worktreeState(request.repository, input.ownedPaths));
     const payload = ProofPayload.safeParse({
       kind: input.kind,
       revision,
@@ -863,10 +866,8 @@ const branchOfRange = (
  * Refuses a scope item that names no done-when condition in force on the proof's branch, listing
  * the ones it may name. In force are the conditions of the latest list the branch's cycles
  * recorded (`Conditions.inForceOnBranch`): a plan's lines while the plan keeps their words, or, on
- * a branch no plan has stated any for, what the latest review inferred. The proof's branch is read
- * from its range (`branchOfRange`). A scope item is a condition's id and never the caller's own
- * label: where no branch can be found, and on a branch with none in force, any scope item is
- * refused, each with its own reason.
+ * a branch no plan has stated any for, what the latest review inferred. An isolated caller uses the lane
+ * the host identified. Other callers use the branch of the range.
  */
 const assertNamedCondition = (
   repository: string,
@@ -874,11 +875,14 @@ const assertNamedCondition = (
   range: {
     readonly text: string;
     readonly headOid: string;
+    readonly branch: string | undefined;
   },
 ) =>
   Effect.gen(function* () {
     if (scopeItem === undefined) return;
-    const branch = yield* branchOfRange(repository, range.text, range.headOid);
+    const branch =
+      range.branch ??
+      (yield* branchOfRange(repository, range.text, range.headOid));
     const conditions =
       (yield* Conditions.inForceOnBranch(branch))?.conditions ?? [];
     if (conditions.length === 0)
@@ -910,6 +914,7 @@ export const recordAsCaller = (
   options: {
     readonly repository: string;
     readonly input: ProofInput;
+    readonly lane?: RecordRequest["lane"];
     /** See `RecordRequest.mask`. */
     readonly mask: (text: string) => string;
     readonly override?: string | undefined;
@@ -942,6 +947,7 @@ export const recordAsCaller = (
     yield* assertNamedCondition(options.repository, options.input.scopeItem, {
       text: options.input.range,
       headOid: ready.range.headOid,
+      branch: options.lane?.branch,
     });
     const open =
       caller.subagentId === undefined
@@ -960,6 +966,7 @@ export const recordAsCaller = (
         turnKey: open?.turnKey,
         cycleId: options.cycleId,
         input: options.input,
+        lane: options.lane,
         mask: options.mask,
       },
       ready,

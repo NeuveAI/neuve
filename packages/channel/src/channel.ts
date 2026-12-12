@@ -1328,19 +1328,19 @@ export class Channel {
 		const { id } = await this.#conversation(chat);
 		const cwd = (await this.#harness.snapshot(AgentDoc, id, context))?.cwd || this.#options.project;
 		const isolates = this.#options.build?.isolates;
-		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
-		const found = Object.entries(lanes).find(([, value]) => value.path === cwd);
-		const branch = found?.[1].chat === id ? isolates?.pushBranch?.(cwd) : undefined;
+		const found = await this.laneAt(cwd);
+		const branch = found?.chat === id ? isolates?.pushBranch?.(cwd) : undefined;
 		const tip = isolates ? { tip: { head: isolates.ref(id, cwd), work: isolates.work(id, cwd), ...(branch ? { branch } : {}) } } : {};
 		if (!found) return { cwd, ...tip };
-		const [name, { base }] = found;
+		const { name, base } = found;
 		return { cwd, lane: base ? { name, base } : { name }, ...tip };
 	}
 
-	/** The chat that holds the work lane whose folder is `path`, if any. */
-	async laneHolder(path: string): Promise<ConversationId | undefined> {
+	/** The lane, its holder and its comparison base from the same channel snapshot. */
+	async laneAt(path: string) {
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
-		return Object.values(lanes).find(lane => lane.path === path)?.chat;
+		const found = Object.entries(lanes).find(([, lane]) => lane.path === path);
+		if (found) return { name: found[0], ...found[1] };
 	}
 
 	async #conversation(chat: ChatId | undefined): Promise<Conversation> {

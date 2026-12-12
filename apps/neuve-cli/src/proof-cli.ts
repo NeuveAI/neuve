@@ -1,3 +1,4 @@
+import { isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
 import {
   parseCliArgs,
@@ -101,6 +102,9 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
       Proofs.recordAsCaller(location, {
         repository,
         input: parsed.data,
+        ...(isolateLane?.worktree && {
+          lane: { branch: isolateLane.branch, worktree: isolateLane.worktree },
+        }),
         mask: ProofTools.maskText,
         override: override === "" ? undefined : override,
       }).pipe(Effect.provide(Blobs.layer(location))),

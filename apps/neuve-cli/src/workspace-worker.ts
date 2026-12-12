@@ -203,6 +203,7 @@ export function codingWorkerSetup(
       );
     };
   return {
+    neuve: thisBuild(),
     async query(
       _worker,
       { repository, revision, branch, question, scope, requester, plan },

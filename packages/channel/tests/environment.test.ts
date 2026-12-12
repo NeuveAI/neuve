@@ -1,3 +1,4 @@
+// The model must know which tools and files its shell can reach.
 import { afterEach, expect, test } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -80,6 +81,21 @@ test("desktop dispatch still checks settings after the model's offer", async () 
 	});
 	await ask();
 	expect(dispatched).toBe(0);
+});
+
+test("an isolated chat sees the Linux shell and the commands the host answers", async () => {
+	fixture = await Fixture.create({ hostEnvironment: { ...hostEnvironment, isolated: true } });
+	fixture.script(request => {
+		const prompt = getCurrentSystemPrompt(request.messages);
+		expect(prompt).toContain("Linux micro-VM");
+		expect(prompt).toContain("after each shell call");
+		expect(prompt).toContain("proof record");
+		expect(prompt).toContain("Mac");
+		expect(prompt).not.toContain("fixture-host");
+		expect(prompt).not.toContain("/host/bin/neuve");
+		return fauxAssistantMessage("observed");
+	});
+	await ask();
 });
 
 test("main chat reports host facts on its lane and on the project checkout without a shell", async () => {

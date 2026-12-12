@@ -1,3 +1,4 @@
+// The real pipe and socket must enforce each chat's boundary without an Apple container.
 import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,15 +10,12 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { images } from "../src/images";
 import { createHash } from "node:crypto";
 
+import { quote } from "@ace/channel/git";
 import { lanePlace } from "@ace/channel/external-lanes";
 import { readThrough } from "@ace/channel/workspace";
 
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
-
-// CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
-// the real isolate server over real pipes. What these check is the host's side: when an isolate is
-// made, started and stopped, and that a call it can't route fails instead of running anywhere.
 
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$STATE/calls"
@@ -34,18 +32,21 @@ case "$1" in
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
 		shift
+		mkdir -p "$ROOT/shims"
+		export PATH="$ROOT/shims:$PATH" TMPDIR="$STATE"
 		[ "$1" = codex ] && exec "$ROOT/bin/codex"
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
-				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
-				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
-				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
+				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
+				forged) echo '{"neuve":1,"request":{"argv":["jobs"],"cwd":"/","chat":2},"call":1}'; exec sleep 30 ;;
+				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
 				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
 				callless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) process.stdout.write(l.includes("ping") ? "{\\"pong\\":true}\\n" : l.includes("method") ? "{}\\n" : ""); })' ;;
-				*) exec bun "$ROOT/server/$(basename "$2")" ;;
+				*) exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 			esac
 		fi
 		# The VM sees the project's mirror at a fixed path; on the host it is wherever $MIRROR says.
@@ -195,9 +196,9 @@ test("a VM made by an earlier build boots with this build's server", async () =>
 	});
 });
 
-test("a reply longer than any the protocol sends ends the link, and the next call opens a new one", async () => {
+test.each(["forged", "flood"])("a %s neuve request cuts the link and the next call reconnects", async server => {
 	await fixture(async ({ root, folder, container }) => {
-		process.env.SERVER = "flood";
+		process.env.SERVER = server;
 		const set = isolates({ root, channel: "c", project: folder, container, log });
 		const env = set.env(folder, 1);
 		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
@@ -1139,3 +1140,136 @@ test("a reconnect that asks to resume Codex's earlier session is told it is unkn
 		await set.close();
 	});
 });
+
+test("neuve answers only for the calling clone and its commits, including a commit in the same shell call", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		git(folder, "branch", "-m", "trunk");
+		const fork = git(folder, "rev-parse", "trunk");
+		git(folder, "branch", branch);
+		git(folder, "commit", "-q", "--allow-empty", "-m", "Trunk advances");
+		const base = git(folder, "rev-parse", "trunk");
+		const cli = join(root, "cli.ts");
+		const receipt = join(root, "received");
+		await writeFile(cli, `
+			import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+			const args = process.argv.slice(2);
+			if (args[0] === "--version") {
+				const active = ${JSON.stringify(join(root, "active"))};
+				writeFileSync(active, "", { flag: "wx" });
+				await Bun.sleep(200);
+				unlinkSync(active);
+			}
+			const lane = JSON.parse(process.env.NEUVE_ISOLATE_LANE || "null");
+			const files = args.flatMap((arg, i) => ["--file", "--scope"].includes(arg) ? [args[i+1]] : []);
+			const stdin = args.includes("--stdin") ? await Bun.stdin.text() : null;
+			const record = {
+				args, lane, files, stdin, contents: files.map(file => readFileSync(file, "hex")),
+				project: process.cwd(), chat: process.env.NEUVE_ACE_CHAT, guest: process.env.ONLY_IN_VM,
+				arrived: lane && Bun.spawnSync(["git", "rev-parse", lane.headRef]).stdout.toString().trim(),
+			};
+			appendFileSync(${JSON.stringify(receipt)}, JSON.stringify(record) + "\\n");
+			process.stdout.write("answer " + ${JSON.stringify(path)} + "/plan.md " + files.join(" ") + "\\n");
+			process.stdout.write(process.cwd() + "/.git/neuve/records.sqlite\\n");
+			process.stdout.write("https://user:hidden-value@example.org/path?token=hidden-value\\n");
+			process.stderr.write("diagnostic Bearer hidden-value\\n");
+			process.exitCode = 7;
+		`);
+		const calls: unknown[] = [];
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container,
+			log: (_level, event, fields) => { if (event === "isolate.neuve") calls.push(fields); },
+			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+			neuve: {
+				command: [process.execPath, cli],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === path) return { branch, base: "refs/heads/trunk", refs: { head: set.ref(1, path) } };
+				},
+			},
+		});
+		const env = set.env(path, 1);
+		const proof = ["proof", "record", "trunk..HEAD", "--kind", "log", "--claim", "private claim", "--requirement", "works"];
+		const query = ["query", "--revision", "HEAD", "--question", "private question"];
+		const allowed = [
+			[...proof, "--file", "proof.log", "--revision", "HEAD", "--scope-item", "condition", "--path", "file"],
+			[...proof, "--stdin"], [...proof, "--text", "observation"],
+			["proof", "list", base.slice(0, 10) + "..HEAD", "--path", "file", "--json"],
+			[...query, "--scope", "plan.md", "--branch", branch, "--max-results", "4", "--max-context-bytes", "900",
+				"--relationship-plan", "[]", "--refresh-cache", "--json"],
+			["review", "HEAD~1..HEAD", "--detach", "--branch", branch],
+			["review", "show", "origin/trunk..HEAD", "--json"], ["review", "show"],
+			["review", "show", "--run", "01M7ASMQ4STG89S7A1ZKEWKBCA"],
+			["jobs"], ["jobs", "inspect", "1"], ["worker", "status"], ["vent", "private vent"],
+			["--help"], ["query", "--help"], ["proof", "--help"], ["proof", "record", "--help"], ["review", "show", "--help"],
+		];
+		const refused = [
+			["run", "id"], ["review", "main..HEAD"], ["anything"], ["query", "--unknown"], ["review show", "--help"], ["jobs", "--", "--repo"],
+			["run", "--help"], ["review", "desk", "--help"], ["worker", "--help"], ["jobs", "--repo", "/tmp"],
+			[...proof, "--session=someone"], [...proof, "--repo", folder], ["worker", "start"], ["review", "desk"],
+			["review", "recompose"], ["jobs", "inspect", "1", "--store", folder],
+			["review", "trunk..HEAD", "--branch", "channel/chat-2"], [...query, "--branch=channel/chat-2"],
+			["proof", "list", "refs/neuve/agents/another..HEAD"], ["query", "--question=--repo", "--revision", "HEAD"], ["query", "--revision", "channel/chat-2", "--question", "read"],
+			["review", "trunk..HEAD~1"], ["review", "trunk..HEAD", "--branch", "other", "--branch", branch],
+			...["../other", "/etc/hosts", "link", ".git/config", ".env", ".env.local", "ignored"].flatMap(file =>
+				[[...proof, "--file", file], [...query, "--scope", file]]),
+		];
+		try {
+			const outside = join(folder, "outside");
+			await writeFile(outside, "not for the chat");
+			let output = "";
+			const commands = [
+				"set -e", "export ONLY_IN_VM=private NEUVE_ACE_CHAT=forged",
+				"printf data > file", "git add file", "git commit -qm change",
+				"printf changed > file", "printf log > proof.log", "printf plan > plan.md",
+				"touch .env .env.local ignored", "echo ignored > .gitignore", "ln -s " + quote(outside) + " link",
+				...allowed.map(args => (args.includes("--stdin") ? "printf observation | " : "") +
+					"neuve " + args.map(quote).join(" ") + ' || test "$?" = 7'),
+				"(neuve --version || test $? = 7) & first=$!",
+				"neuve --version || test $? = 7", 'wait "$first"',
+				...refused.map(args => "neuve " + args.map(quote).join(" ") + ' && exit 99 || test "$?" = 1'),
+			];
+			const result = await env.exec(commands.join("\n"), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toContain("answer " + path + "/plan.md");
+			expect(output).toContain("https://<masked>@example.org/path?token=<masked>");
+			expect(output).not.toContain(folder + "/.git/neuve");
+			expect(output).toContain("diagnostic Bearer <masked>");
+			expect(output).not.toContain("hidden-value");
+			const records = (await readFile(receipt, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+			const expected = [...allowed, ["--version"], ["--version"]];
+			expect(records).toHaveLength(expected.length);
+			const head = git(path, "rev-parse", "HEAD");
+			expect(head).not.toBe(fork);
+			expect(git(folder, "rev-parse", branch)).toBe(fork);
+			for (const [i, record] of records.entries()) {
+				expect(record).toMatchObject({ project: folder, chat: "c/1" });
+				expect(record.guest).toBeUndefined();
+				expect(record.args[0]).toBe(expected[i][0]);
+				for (const file of record.files) {
+					expect(output).not.toContain(file);
+					expect(await Bun.file(file).exists()).toBe(false);
+				}
+			}
+			expect(records[0]).toMatchObject({
+				arrived: head, contents: ["6c6f67"],
+				lane: { branch, headRef: set.ref(1, path), worktree: { head, dirty: true } },
+			});
+			expect(records[0].args[2]).toBe(base + ".." + head);
+			expect(records[1].stdin).toBe("observation");
+			expect(records[3].args[2]).toBe(base + ".." + head);
+			expect(records[4].contents).toEqual(["706c616e"]);
+			expect(records[4].lane.scope).toEqual(["plan.md"]);
+			expect(records[4].args).toContain(head);
+			expect(records[5]).toMatchObject({ lane: { branch, headRef: set.ref(1, path) } });
+			expect(records[5].args[1]).toBe(fork + ".." + head);
+			expect(calls).toHaveLength(expected.length + refused.length);
+			expect(calls[expected.length]).toMatchObject({ command: "run", code: 1 });
+			expect(calls.at(-1)).toMatchObject({ chat: 1, code: 1, refused: expect.any(String) });
+			expect(JSON.stringify(calls)).not.toContain("private");
+		} finally {
+			await set.close();
+		}
+	});
+}, 60_000);

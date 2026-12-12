@@ -1,3 +1,4 @@
+import { isolateLane } from "./isolate-lane.ts";
 import { CliFailure, usageFailure } from "@neuve/runtime/failure";
 import { Cycles, Starter, type StoreLocation } from "@neuve/records-core";
 import { Effect } from "effect";
@@ -11,6 +12,8 @@ export const readQueryBranch = (
   repository: string,
   branch?: string,
 ): QueryBranch | { reason: string; cause?: string } => {
+  if (isolateLane)
+    return { branch: isolateLane.branch, branchTipOid: isolateLane.head };
   const prefix = "refs/heads/";
   let ref = branch === undefined ? undefined : prefix + branch;
   if (ref === undefined) {

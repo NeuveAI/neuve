@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { homedir } from "node:os";
+import { isolateLane } from "./isolate-lane.ts";
 import { GraphEngineUnavailable } from "@neuve/graph-client";
 import { publicCloseReason } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
@@ -177,6 +178,11 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
       resolveCommit(invocation.request.repository, invocation.request.revision),
     );
     await runQueryGraph(invocation.request, {
+      ...(isolateLane && {
+        checkedScope: true,
+        scopeNames: isolateLane.scope,
+        trustWorkingTree: false,
+      }),
       signal: controller.signal,
       emit: async (event) => {
         if (invocation.output === "ndjson") {

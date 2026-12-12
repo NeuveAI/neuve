@@ -1,3 +1,4 @@
+// Admission must keep the lane's cycle when only the chat ref holds the submitted commit.
 import { RunLog } from "@neuve/harness";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ReviewFeedSnapshotSchema } from "@ace/host/review-protocol";
@@ -27,6 +28,7 @@ import {
   JobQueue,
   Log,
   ReviewOrigins,
+  ReviewStats,
   Sessions,
   Vents,
   mintUlid,
@@ -1473,6 +1475,69 @@ test("abandoned and rejected admissions are not discovered as review runs", asyn
     ),
   ).toBeFalse();
 }, 30000);
+
+test("a first submission takes the isolated lane's cycle while its branch stays at the base", async () => {
+  const branch = "isolated/feature";
+  const headRef = "refs/neuve/agents/isolated-feature";
+  git("update-ref", `refs/heads/${branch}`, head);
+  const tip = git(
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    head,
+    "-m",
+    "Isolated change",
+  );
+  git("update-ref", headRef, tip);
+  try {
+    const { cycleId } = await execute(
+      withStore(
+        root,
+        "create",
+        Cycles.openOrJoinCycle(
+          { baseRef: head, baseOid: head, branch, branchTipOid: head },
+          Identity.UNRESOLVED_ACTOR,
+        ),
+      ),
+    );
+    const intent = prepared();
+    const review = requireReview(
+      await callbacks.reviewSubmit(
+        {
+          ...intent,
+          target: { kind: "lane" },
+          handoff: {
+            ...intent.handoff,
+            branch,
+            headRef,
+            base: head,
+            head: tip,
+          },
+        },
+        async () => {},
+      ),
+    );
+    expect(review.reference).toBe(cycleId);
+    expect(git("rev-parse", branch)).toBe(head);
+    const lookup = (branch: string) =>
+      execute(
+        withStore(
+          root,
+          "read",
+          ReviewStats.latestRun(undefined, {
+            branch,
+            head: tip,
+            run: intent.requestId,
+          }),
+        ),
+      );
+    expect(Option.getOrUndefined(await lookup(branch))).toBe(intent.requestId);
+    expect(Option.isNone(await lookup("main"))).toBe(true);
+  } finally {
+    git("update-ref", "-d", headRef);
+    git("update-ref", "-d", `refs/heads/${branch}`);
+  }
+});
 
 // A lane's review can lose its scope if admission uses the project's checkout.
 test("a workspace review takes the lane checkout's open cycle", async () => {
