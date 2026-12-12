@@ -60,13 +60,13 @@ const LISTED: { file: string; code: string; compiled: string }[] = [
     file: "apps/neuve-host/src/config.ts",
     code: 'app: fileURLToPath(new URL("../../app/dist", import.meta.url)),',
     compiled:
-      "The gateway returns 404 for the missing folder unless the host config supplies an app path.",
+      "In the binary this resolves to /app/dist at the disk root; the host config replaces it with the installed app, and without one the gateway returns 404 for the missing folder.",
   },
   {
     file: "apps/neuve-host/src/config.ts",
     code: 'services: fileURLToPath(new URL("../../../services", import.meta.url)),',
     compiled:
-      "Team deploy is broken because the host looks in /$bunfs/ for services and only the desktop helper overrides that path.",
+      "Broken: in the binary this resolves to /services at the disk root, and nothing but the desktop helper replaces it, so a team deploy from the compiled host looks for the services there.",
   },
   {
     file: "apps/neuve-host/src/config.ts",
