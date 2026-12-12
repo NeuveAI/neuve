@@ -112,7 +112,7 @@ export function agentName(channel: string, chat: number, cwd: string): string {
 }
 
 /** The micro-VM that holds a chat's isolate. */
-const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
+export const isolateName = (channel: string, chat: number) => `neuve-${digest(channel).slice(0, 12)}-${chat}`;
 /** The project's mirror, shared read-only by every isolate of every channel on the project. */
 const mirrorOf = (root: string, project: string) => join(root, "mirrors", `${digest(project)}.git`);
 /** Where the host lists the folders it cloned into an isolate, NUL-separated, so any process can tear it down. */
