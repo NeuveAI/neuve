@@ -1153,7 +1153,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		#pushing = new Map<string, Promise<void>>();
 		#notices = new Map<string, string>();
-		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined }>();
+		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined; toldAt: number | undefined }>();
 		#untoldPushes = new Map<string, { lines: { text: string; id?: string }[]; failed: boolean }>();
 
 		/** What the chat has yet to be told about its clone of `cwd`; taking it clears it until the isolate next starts. */
@@ -1189,6 +1189,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const token = randomBytes(32).toString("hex");
 			const sequence = z.number().int().nonnegative();
 			const requestId = z.union([z.number(), z.string()]);
+			const startRequest = z.object({
+				method: z.literal("process/start"),
+				params: z.object({ processId: z.string() }),
+			});
 			const readRequest = z.looseObject({
 				method: z.literal("process/read"), id: requestId,
 				params: z.looseObject({ processId: z.string(), afterSeq: sequence.nullish() }),
@@ -1219,6 +1223,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					next: number | "pushing" | "sent";
 					events: Map<number, () => void>;
 					replies: Array<() => void>;
+					started?: number;
 					notice?: Notice;
 				};
 				const processes = new Map<string, Process>();
@@ -1249,7 +1254,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					for (const release of process.replies.splice(0)) release();
 				};
 				const write = (line: string) => {
-					if (door && line.includes('"process/read"')) {
+					if (door && line.includes('"process/start"')) {
+						const request = startRequest.safeParse(parse(line));
+						if (request.success) processFor(request.data.params.processId).started = performance.now();
+					} else if (door && line.includes('"process/read"')) {
 						const request = readRequest.safeParse(parse(line));
 						if (request.success) {
 							const { id, params } = request.data;
@@ -1293,7 +1301,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						const process = processFor(processId);
 						const send = () => {
 							const notice = process.notice;
-							return ws.send(notice && seq >= notice.seq
+							ws.send(notice && seq >= notice.seq
 								? JSON.stringify({ ...event.data, params: { ...params, seq: seq + 1 } })
 								: line);
 						};
@@ -1307,22 +1315,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 									if (output) {
 										const notice: Notice = { seq, stream: "stdout", chunk: Buffer.from(output).toString("base64") };
 										process.notice = notice;
-										if (ws.send(JSON.stringify({ method: "process/output", params: { processId, ...notice } })) === 0) {
-											ws.close();
-											return false;
-										}
+										ws.send(JSON.stringify({ method: "process/output", params: { processId, ...notice } }));
 									}
-									if (send() === 0) {
-										ws.close();
-										return false;
-									}
+									send();
 									releaseExit(process);
 									return true;
 								} catch (error) {
 									readFailed(error);
 									return false;
 								}
-							});
+							}, process.started);
 						} else if (process.next === "pushing" || seq > process.next) {
 							if (!process.events.has(seq)) process.events.set(seq, hold(line, send));
 						} else {
@@ -1481,14 +1483,17 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return next;
 		}
 
-		#pushToRelay(cwd: string, send?: (text: string) => boolean): void {
+		#pushToRelay(cwd: string, send?: (text: string) => boolean, started = Infinity): void {
 			let timer = send && setTimeout(() => {
 				timer = undefined;
 				const untold = this.#untoldPushes.get(cwd)?.lines.map(({ text }) => text) ?? [];
 				if (send(untold.join("") + "\nYour commits are still being sent to the host.\n")) {
 					this.#untoldPushes.set(cwd, { lines: [], failed: false });
 					const failures = this.#pushFailures.get(cwd);
-					if (failures?.reported !== undefined && !untold.includes(failures.reported)) failures.reported = undefined;
+					if (failures?.reported !== undefined) {
+						if (untold.includes(failures.reported)) failures.toldAt = performance.now();
+						else if ((failures.toldAt ?? -Infinity) < started) failures.reported = undefined;
+					}
 				}
 			}, RECEIVE_WAIT);
 			const received = send && ((failure: string | undefined, output: PushLine[]) => {
@@ -1530,12 +1535,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#reportPush(cwd: string, failure: string | undefined, output: PushLine[], say?: (text: string) => boolean | void, deferred?: "idle" | "late"): void {
-			const { reported, pending } = this.#pushFailures.get(cwd) ?? {};
+			const { reported, pending, toldAt } = this.#pushFailures.get(cwd) ?? {};
 			const kept = this.#untoldPushes.get(cwd);
 			if (failure === undefined) this.#pushFailures.delete(cwd);
 			else if (kept) kept.lines = kept.lines.filter(({ text }) => text !== PUSH_REACHED);
 			if (deferred === "idle") {
-				if (failure !== undefined) this.#pushFailures.set(cwd, { reported, pending: failure });
+				if (failure !== undefined) this.#pushFailures.set(cwd, { reported, pending: failure, toldAt });
 				this.#keepPushText(cwd, output);
 				if (output.length) say?.(output.map(({ text }) => text).join(""));
 				return;
@@ -1551,10 +1556,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			lines.push(...output);
 			const reached = failure === undefined && (say ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
 			if (reached) lines.push({ text: PUSH_REACHED });
-			const text = [...new Set([...(kept?.lines ?? []), ...lines].map((line) => line.text))].join("");
-			if (say && say(text) !== false) this.#untoldPushes.delete(cwd);
+			const texts = new Set([...(kept?.lines ?? []), ...lines].map((line) => line.text));
+			const delivered = say && say([...texts].join("")) !== false;
+			if (delivered) this.#untoldPushes.delete(cwd);
 			else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
-			if (failure !== undefined) this.#pushFailures.set(cwd, { reported: failure, pending: undefined });
+			if (failure !== undefined) this.#pushFailures.set(cwd, {
+				reported: failure, pending: undefined,
+				toldAt: delivered && texts.has(failure) ? performance.now() : failure === reported ? toldAt : undefined,
+			});
 		}
 
 		/** A file call changed the clone, so the project's copy of its working tree is dropped until the next push. */

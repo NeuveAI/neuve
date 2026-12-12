@@ -311,8 +311,6 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 		reply.stderr = bounded + reply.stderr;
 		return reply;
 	} finally {
-		if (directory) await rm(directory, { recursive: true, force: true }).catch((error: unknown) => {
-			log("warn", "isolate.neuve.cleanup.failed", { chat, message: String(error) });
-		});
+		if (directory) await rm(directory, { recursive: true, force: true });
 	}
 }

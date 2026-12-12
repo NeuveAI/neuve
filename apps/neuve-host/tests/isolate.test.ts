@@ -20,6 +20,7 @@ import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
 import { type Arrival, agentName, chatRefs, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
 
@@ -1315,7 +1316,7 @@ done
 	});
 });
 
-test.each(["late refusal", "refusal then success", "late success then refusal", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress"] as const)(
+test.each(["late refusal", "refusal then success", "late success then refusal", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress", "refusal told by proxy before progress"] as const)(
 	"the Codex relay keeps push output after its deadline (%s)",
 	async (outcome) => {
 		await fixture(async ({ root, folder, container }) => {
@@ -1325,6 +1326,7 @@ test.each(["late refusal", "refusal then success", "late success then refusal", 
 			const repeats = outcome === "consecutive late refusals";
 			const previouslyReported = outcome === "previously reported refusal after progress";
 			const matchingFailures = outcome === "matching full failures after progress";
+			const proxyTold = outcome === "refusal told by proxy before progress";
 			const recovering = outcome === "refusal then success" || repeats;
 			const stalled = repeats || matchingFailures ? 3 : 1;
 			const stall = join(root, "stall");
@@ -1340,7 +1342,12 @@ p=0
 while IFS= read -r line; do
 	p=$((p + 1))
 	${lateSuccess ? "git commit -q --allow-empty -m arrived" : forwarding || previouslyReported || matchingFailures ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
-	printf '{"method":"process/output","params":{"processId":"%s","seq":1,"stream":"stdout","chunk":"aGkK"}}\\n' "$p"
+	chunk=aGkK
+	${proxyTold ? `if [ "$p" = 2 ]; then
+		chunk="$(neuve query --revision HEAD --question status 2>&1 | base64 | tr -d '\\n')"
+		: > ${quote(stall)}
+	fi` : ":"}
+	printf '{"method":"process/output","params":{"processId":"%s","seq":1,"stream":"stdout","chunk":"%s"}}\\n' "$p" "$chunk"
 	printf '{"method":"process/exited","params":{"processId":"%s","seq":2,"exitCode":0,"sandboxDenied":false}}\\n' "$p"
 done
 `, { mode: 0o755 });
@@ -1354,7 +1361,12 @@ done
 			let forwarded = false;
 			const set = isolates({ root, channel: "c", project: folder, container, log: (_, event, fields) => {
 				if (event === "isolate.push" && fields?.refused) refusals++;
-			}, door: {
+			}, ...(proxyTold && { neuve: {
+				command: ["false"],
+				admit: () => undefined,
+				reviews: () => [],
+				async lane() { return { branch: "main", base: undefined, refs: chatRefs("c", 1, folder) }; },
+			} }), door: {
 				async arrived(arrival) {
 					if (matchingFailures) throw new Error(arrivalReasons[++arrivals === 2 ? 1 : 0]);
 					await bringIn(folder, "c", arrival);
@@ -1397,7 +1409,7 @@ done
 				};
 				let socket = await connect();
 				const started = performance.now();
-				for (let id = 1; id <= stalled; id++) socket.send(JSON.stringify({ id, method: "process/start", params: {} }));
+				for (let id = 1; id <= stalled; id++) socket.send(JSON.stringify({ id, method: "process/start", params: { processId: String(id) } }));
 				if (forwarding) await forwardingStarted.promise;
 				while (received.length < stalled * 3 && performance.now() - started < 3500) await Bun.sleep(10);
 				expect(performance.now() - started).toBeGreaterThanOrEqual(1900);
@@ -1408,22 +1420,28 @@ done
 				expect(Buffer.from(progress.params.chunk, "base64").toString()).toBe("\nYour commits are still being sent to the host.\n");
 				expect(exit).toMatchObject({ method: "process/exited", params: { processId: "1", seq: 3, exitCode: 0 } });
 
-				if (outcome === "refusal carried with next progress") {
+				if (outcome === "refusal carried with next progress" || proxyTold) {
 					await rm(stall);
 					while (!set.untold(1, () => false).length) await Bun.sleep(10);
 					const [failure] = set.untold(1, () => false);
 					expect(failure!.text).toContain("gitmodulesUrl");
-					await writeFile(stall, "");
-					socket.send(JSON.stringify({ id: 2, method: "process/start", params: {} }));
+					if (!proxyTold) await writeFile(stall, "");
+					socket.send(JSON.stringify({ id: 2, method: "process/start", params: { processId: "2" } }));
 					while (received.length < 6) await Bun.sleep(10);
+					if (proxyTold) {
+						const proxy = Buffer.from(JSON.parse(received[3]!).params.chunk, "base64").toString();
+						expect(proxy).toContain(failure!.text);
+						expect(proxy).toContain("The commit push failed again.");
+						expect(proxy).toContain("neuve: This chat's HEAD has not reached the host.");
+					}
 					expect(Buffer.from(JSON.parse(received[4]!).params.chunk, "base64").toString()).toBe(
-						failure!.text + "\nYour commits are still being sent to the host.\n",
+						(proxyTold ? "" : failure!.text) + "\nYour commits are still being sent to the host.\n",
 					);
 
 					const idle = set.idle(1);
 					await rm(stall);
 					await idle;
-					expect(refusals).toBeGreaterThanOrEqual(2);
+					expect(refusals).toBeGreaterThanOrEqual(proxyTold ? 3 : 2);
 					expect(set.untold(1)).toEqual([]);
 					return;
 				}
@@ -1827,13 +1845,14 @@ test("neuve answers only for the calling clone and its commits, including a comm
 	});
 }, 60_000);
 
-test.each(["commit binding", "admission"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {
+test.each(["commit binding", "admission", "oversized output"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {
 	await fixture(async ({ root, folder }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
 		const { branch, path } = lanePlace(lanes, "chat-1");
 		git(folder, "worktree", "add", "-q", "-b", branch, path);
 		const binding = stage === "commit binding";
+		const oversized = stage === "oversized output";
 		const refs = chatRefs("c", 1, path);
 		if (!binding) git(folder, "update-ref", refs.head, git(path, "rev-parse", "HEAD"));
 
@@ -1847,18 +1866,25 @@ test.each(["commit binding", "admission"] as const)("neuve tells the kept push f
 			},
 			async push(_clone, say) {
 				say("\nYour commits did not reach the host:\nThe door refused the push. Bearer private-token\n");
+				if (oversized) say("x".repeat(MAX_LINE));
 			},
 			host: {
-				command: ["false"],
-				async admit() { throw new BudgetRefused(); },
+				command: ["true"],
+				async admit() { if (stage === "admission") throw new BudgetRefused(); },
 				reviews: () => [],
 				async lane() { return { branch, base: undefined, refs }; },
 			},
 		});
-		const error = binding ? "This chat's HEAD has not reached the host." : "Machine budget refused the request. Try again.";
+		const error = binding ? "This chat's HEAD has not reached the host."
+			: oversized ? "The command output is too large." : "Machine budget refused the request. Try again.";
 		expect(result.code).toBe(1);
-		expect(result.stderr).toEndWith(`neuve: ${error}\n`);
-		expect(result.stderr).toBe(`\nYour commits did not reach the host:\nThe door refused the push. Bearer <masked>\nneuve: ${error}\n`);
+		expect(result.stderr.endsWith(`neuve: ${error}\n`)).toBe(true);
+		const notice = "\nYour commits did not reach the host:\nThe door refused the push. Bearer <masked>\n";
+		if (oversized) {
+			expect(result.stderr.startsWith(notice)).toBe(true);
+			const line = JSON.stringify({ neuve: Number.MAX_SAFE_INTEGER, reply: result }) + "\n";
+			expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_LINE);
+		} else expect(result.stderr).toBe(notice + `neuve: ${error}\n`);
 	});
 });
 
