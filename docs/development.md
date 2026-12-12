@@ -146,7 +146,11 @@ Stop the build from the same lane before finishing or removing the lane:
 bun workspace lane stop
 ```
 
-Stop shuts down the build, closes the build's tab, and removes its scratch. The dedicated development browser stays running. Archiving the channel also stops builds for its recorded lanes.
+Stop shuts down the build and its Records workers, removes the containers attributable to that workspace’s chats (running or stopped), closes the build's tab, clears its keychain entries, and removes its scratch. It leaves other workspaces’ containers, unrelated containers, shared images, and Apple’s container service alone. The dedicated development browser stays running. Archiving the channel also stops builds for its recorded lanes.
+
+Container removal is best-effort: a missing CLI, unavailable service, or removal failure does not prevent workspace disposal, and stop never starts Apple’s container service. Before removing scratch, stop warns on standard error with any containers confirmed to remain or not confirmed removed, the reason, and a quoted manual removal command. A chat recorded locally is only a possible container until the service confirms it exists. Incomplete cleanup during channel archive is also recorded in the host log. Process shutdown, keychain cleanup, and scratch removal retain their hard failure safeguards.
+
+This is disposal of a disposable validation workspace, not ordinary chat shutdown. The [work-lanes teardown rules](../architecture/decisions/0018-work-lanes.md) still preserve ordinary channels’ work and snapshots; idle chat shutdown still only stops its container so it can resume.
 
 ## Linear planning integration
 
