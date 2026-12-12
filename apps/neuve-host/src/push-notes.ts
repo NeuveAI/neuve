@@ -5,7 +5,7 @@ import type { Isolates, PushFailure } from "./isolate";
 
 type Feed = NonNullable<Options["feed"]>;
 
-/** After an idle push, submits at most one untold failure to an available, unstopped chat. */
+/** After an idle push, submits all untold failures in one note to an available, unstopped chat. */
 export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available: () => boolean, log: Log) {
 	let binding: Parameters<Feed> | undefined;
 	let pending = 0;
@@ -50,22 +50,21 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available
 				const conversation = await harness.conversation(chat, context);
 				if (!conversation) return skip(chat, "chat unavailable");
 				if (turns.get(chat) !== turn || (await harness.snapshot(LiveDoc, chat, context))?.run) return skip(chat, "newer turn");
-				for (const failure of failures) {
-					const key = `neuve.push-outcome:${failure.id}`;
-					const matches = (entry: PushFailure) => entry.id === failure.id;
-					if (await harness.commit(tx => tx.submissionByRequest(chat, key), context)) {
-						isolates.untold(chat, matches);
-						continue;
-					}
-					const canSubmit = () => binding === current && available() && !stopped.has(chat) && turns.get(chat) === turn && peek(chat).some(matches);
-					const submission = await submitInput(conversation, {
-						type: "input", whenBusy: "reject", requestId: key,
-						content: `[Neuve system note] ${failure.text.trim()} Tell the person what failed.`,
-					}, context, canSubmit);
-					if (!submission) return skip(chat, "no longer eligible");
+				const ids = new Set(failures.map(({ id }) => id));
+				const key = `neuve.push-outcome:${[...ids].sort().join(":")}`;
+				const matches = (entry: PushFailure) => ids.has(entry.id);
+				if (await harness.commit(tx => tx.submissionByRequest(chat, key), context)) {
 					isolates.untold(chat, matches);
 					return;
 				}
+				const canSubmit = () => binding === current && available() && !stopped.has(chat)
+					&& turns.get(chat) === turn && peek(chat).filter(matches).length === ids.size;
+				const submission = await submitInput(conversation, {
+					type: "input", whenBusy: "reject", requestId: key,
+					content: `[Neuve system note] ${failures.map(({ text }) => text.trim()).join("\n\n")} Tell the person what failed.`,
+				}, context, canSubmit);
+				if (!submission) return skip(chat, "no longer eligible");
+				isolates.untold(chat, matches);
 			} catch (error) {
 				if (error instanceof ConversationBusy) skip(chat, "newer turn");
 				else log("warn", "isolate.push.note.failed", { chat, message: error instanceof Error ? error.message : String(error) });

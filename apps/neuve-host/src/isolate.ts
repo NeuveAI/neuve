@@ -62,6 +62,7 @@ const MAX_LINE = 64 * 1024 * 1024;
 const STOP_WAIT = 2_000;
 /** Bounds a held Codex exit through outbox forwarding, under unified exec's roughly ten-second default yield. */
 const RECEIVE_WAIT = 2_000;
+const PUSH_FAILED_AGAIN = "\nThe commit push failed again.\n";
 
 /** A line the server may send: an object naming the call it answers. */
 const isReply = (line: unknown): line is Reply =>
@@ -202,7 +203,7 @@ export type Isolates = {
 	 * `existingOnly` a call never makes a new one and fails with a 410 read error once it is gone.
 	 */
 	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
-	/** A turn ended: stop the chat's isolate unless a call is still running. */
+	/** A turn ended: stop the chat's isolate unless a call or a newer relay is active. */
 	idle(chat: number): Promise<void>;
 	/** Takes the completed failures selected by `take`. Successes stay for the next command. */
 	untold(chat: number, take?: (failure: PushFailure) => boolean): PushFailure[];
@@ -1481,11 +1482,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const kept = this.#untoldPushes.get(cwd);
 			const earlier = kept || pending === failure ? undefined : pending;
 			const tell = (text: string, previous: string | undefined): PushLine =>
-				text === previous ? { text: "\nThe commit push failed again.\n" } : { text, notify: true };
+				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
 			const lines: PushLine[] = [];
 			if (failure !== undefined) {
 				if (earlier !== undefined) lines.push({ text: tell(earlier, reported).text });
-				lines.push(tell(failure, earlier ?? reported));
+				const notice = tell(failure, earlier ?? reported);
+				if (notice.text !== PUSH_FAILED_AGAIN || kept?.lines.at(-1)?.text !== PUSH_FAILED_AGAIN) lines.push(notice);
 			}
 			lines.push(...output);
 			const reached = failure === undefined && (say ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
@@ -1625,7 +1627,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
-				if (this.calls && !force) return;
+				if (!force && (this.calls || [...this.#sockets].some((ws) => !ws.data.closed))) return;
 				this.disconnectRelays();
 				this.#stopping = true;
 				const started = performance.now();
