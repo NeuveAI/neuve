@@ -89,4 +89,4 @@ A green CI run or a passing `bun run check` is not approval; only review is.
 ## Code of conduct
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as the [security policy](SECURITY.md) describes, never in a public issue.
-Contributors run `bun run check` before opening a pull request. `bun run check` runs the static checks only. CI runs the full test suites.
+Contributors run `bun run check` before opening a pull request. `bun run check` runs the static checks only. CI runs the full test suites. Pull requests open as drafts.
