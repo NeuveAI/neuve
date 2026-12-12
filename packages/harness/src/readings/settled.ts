@@ -1453,8 +1453,7 @@ export interface SettledInput {
   readonly collected: ReadonlyMap<string, CollectedSection>;
   /** The proof record IDs the readings listed. */
   readonly proofs: ReadonlySet<string>;
-  /** Gaps about the run the caller found (findings it could not read), given first. */
-  readonly runGaps?: ReadonlyArray<RunGap> | undefined;
+  readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
    * (`droppedPlanGap`): no batch also names a reading that failed. Absent everywhere else.
@@ -1971,6 +1970,7 @@ const guidedOf = (input: {
   readonly unserved: Set<string>;
   /** Why each row needs a note on this unit's briefing. */
   readonly uncovered: Map<string, keyof typeof CONDITION_GAP>;
+  readonly proofListingFailed: boolean;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
@@ -2035,6 +2035,7 @@ const guidedOf = (input: {
       // Lane review was listed no proof record for, or its recorded condition none of the listed
       // records serves.
       const missing =
+        !input.proofListingFailed &&
         serving.length === 0 &&
         (reviews.some((review) => review?.fileProofs === 0) ||
           (conditionId !== undefined &&
@@ -2432,7 +2433,8 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   const batches: Array<SettledBatch> = [];
   const records: Array<BatchRecord> = [];
   const formed: Array<FormedBatch> = [];
-  const runGaps: Array<RunGap> = [...(input.runGaps ?? [])];
+  const runGaps: Array<RunGap> =
+    input.proofListingGap === undefined ? [] : [input.proofListingGap];
   const testPaths = new Set(
     input.sections
       .filter((s) => s.section.declared === "test")
@@ -2985,6 +2987,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         attachedAnywhere,
         unserved,
         uncovered,
+        proofListingFailed: input.proofListingGap !== undefined,
       });
       const disclosed = new Set<string>();
       for (const row of guided.rows) {

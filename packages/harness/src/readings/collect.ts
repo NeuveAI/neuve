@@ -36,10 +36,15 @@ import {
   SECTIONS_RECIPE,
   type BlobStructure,
 } from "../sections.ts";
-import type { ReviewStagesPort } from "../pi/review-task.ts";
+import type {
+  PublishGap,
+  ReviewBatches,
+  ReviewStagesPort,
+} from "../pi/review-task.ts";
 import type { RelationsResult } from "../pi/stages/relations-task.ts";
 import {
   ReadingsRunDoc,
+  listedProofs,
   readManifest,
   readPlan,
   readingName,
@@ -128,7 +133,6 @@ import {
   reviewBatches,
   type PlanDrop,
   settleBatch,
-  type ReviewBatch,
   type SettleResult,
 } from "./batches.ts";
 import { repositoryOwner } from "../budget/owner.ts";
@@ -170,13 +174,7 @@ const ulidTime = (id: string) => {
   return time;
 };
 
-export type CollectInput = Parameters<Port["collect"]>[0] & {
-  /**
-   * The readings' plan task ended cut at its cut-off: a plan that stands in for none stored is then
-   * not reached, never failed. Absent or false, a missing plan failed.
-   */
-  readonly planCut?: boolean | undefined;
-};
+export type CollectInput = Parameters<Port["collect"]>[0];
 
 export type PrepareInput = {
   readonly frameKey: string;
@@ -210,7 +208,7 @@ export type ReadingsPort = Omit<
     reader: DocumentReader,
     context: Context,
     signal: AbortSignal,
-  ) => Promise<BatchesOutput>;
+  ) => Promise<ReviewBatches>;
   readonly settle: (
     input: SettleInput,
     reader: DocumentReader,
@@ -220,14 +218,6 @@ export type ReadingsPort = Omit<
 };
 
 type MapInput = { readonly mapKey: string; readonly manifestKey: string };
-
-/** A gap about the run, or about a batch that is not settled (the publisher's run `gaps`). */
-export type PublishGap = {
-  readonly key: string;
-  readonly kind: string;
-  readonly detail: string;
-  readonly cause?: string | undefined;
-};
 
 /** What `batches` reads: the Map and manifest keys and every reading the plan created. */
 export type BatchesInput = MapInput & {
@@ -240,39 +230,7 @@ export type BatchesInput = MapInput & {
   readonly planCut?: boolean | undefined;
 };
 
-/** The review's batches, its totals and the run's gaps, for its waiters and its publish phase. */
-export interface BatchesOutput {
-  /** In the review's batch order; only batches that can be published. */
-  readonly batches: ReadonlyArray<Pick<ReviewBatch, "key" | "readings">>;
-  /** Of the whole review, for the pending counts (`SettledOutput.totals`). */
-  readonly totals: { readonly batches: number; readonly sections: number };
-  /** About the run, from the plan, manifest and Map alone: the same on every call of a run. */
-  readonly gaps: ReadonlyArray<PublishGap>;
-}
-
-/** A batch, its reading outcomes and the results of its incoming checks. */
-export type SettleInput = MapInput & {
-  readonly frameKey: string;
-  /** `ReviewBatch["key"]`. */
-  readonly batch: string;
-  /** The batch's reading tasks, each with its outcome; undefined when it has not ended. */
-  readonly readings: ReadonlyArray<{
-    readonly name: string;
-    readonly outcome: TaskOutcome<unknown> | undefined;
-  }>;
-  readonly incoming?: ReadonlyArray<CheckedCrossBatchClaim>;
-  readonly final: boolean;
-  /**
-   * True only on the review's ending call when no follow-on run is left: a section no reading
-   * reached then settles as human-required, cause `not-reached`. False everywhere else.
-   */
-  readonly last: boolean;
-  /**
-   * The readings' plan task ended cut at its cut-off: a plan that stands in for none stored is then
-   * not reached, never failed. Absent or false, a missing plan failed.
-   */
-  readonly planCut?: boolean | undefined;
-};
+export type SettleInput = Parameters<NonNullable<Port["settle"]>>[0];
 
 const PLAN_OP = "harness.readings-plan";
 const DROPPED_PLAN_OP = "harness.readings-plan-dropped";
@@ -1364,6 +1322,7 @@ export const readingsPort = (
     > & {
       readonly last?: boolean | undefined;
       readonly incoming?: ReadonlyArray<CheckedCrossBatchClaim>;
+      readonly proofListingGap?: RunGap | undefined;
     },
     plan: ReadingPlan,
     planKey: string,
@@ -1946,6 +1905,13 @@ export const readingsPort = (
       ...(input.last === true ? { capReached: true } : {}),
     });
     const entries = decidedAll.sections;
+    const listing =
+      input.proofListingGap === undefined && input.readings.length > 0
+        ? await listedProofs(ctx, run, signal)
+        : undefined;
+    const proofListingGap =
+      input.proofListingGap ??
+      (listing?._tag === "Failure" ? listing.failure : undefined);
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,
@@ -1956,6 +1922,7 @@ export const readingsPort = (
       incoming,
       collected,
       proofs: proofIds,
+      proofListingGap,
       ...(dropped === false ? {} : { dropped: true }),
       ...(briefings === undefined ? {} : { briefings }),
       // The same-batch references: the groups' confirmed caller rows, at the head.
@@ -1998,6 +1965,7 @@ export const readingsPort = (
       figures,
       gates,
       outcomes,
+      proofListingGap,
       relationsOf,
       reusedKeys,
       reviewComments,
@@ -2039,6 +2007,7 @@ export const readingsPort = (
       figures,
       gates,
       outcomes,
+      proofListingGap,
       relationsOf,
       reusedKeys,
       reviewComments,
@@ -2423,8 +2392,9 @@ export const readingsPort = (
       stages,
       // A dropped plan's one gap is the run's when it publishes per batch (`batches`; Link leaves
       // this out then); in the old packet, which no batch reached, it says no reading ran.
-      disclosures:
-        dropped !== false
+      disclosures: [
+        ...(proofListingGap === undefined ? [] : [proofListingGap]),
+        ...(dropped !== false
           ? plan.sections.length + plan.unread.length === 0
             ? []
             : [NO_READINGS]
@@ -2445,7 +2415,8 @@ export const readingsPort = (
                           : "reading-not-reached",
                     ],
               ),
-            ),
+            )),
+      ],
     };
   };
 
@@ -2545,6 +2516,10 @@ export const readingsPort = (
       proofs: new Set(),
     });
     const nothingToRead = plan.sections.length + plan.unread.length === 0;
+    const listing =
+      plan.groups.length === 0
+        ? undefined
+        : await listedProofs(ctx, run, signal);
     return {
       // A reading the plan listed but no task was made for is waited on by no one: `settle` then
       // finds it failed, as `collect` does.
@@ -2553,6 +2528,9 @@ export const readingsPort = (
         readings: batch.readings.filter((name) => created.has(name)),
       })),
       totals: settled.totals,
+      ...(listing?._tag === "Failure"
+        ? { proofListingGap: listing.failure }
+        : {}),
       gaps:
         dropped !== false && !nothingToRead
           ? [droppedPlanGap(dropped, false), ...settled.gaps]

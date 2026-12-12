@@ -6,7 +6,8 @@ import { Ancestry, storeLocationIn } from "@neuve/records-core";
 import { processAlive, withFileLock } from "@neuve/records-core/file-lock";
 import { z } from "zod";
 import { closeWorkspaceTab } from "./browser";
-import { GIT_LOCAL, workspaceSettingsEnvironment } from "./host-config";
+import { Starter } from "@neuve/records-core/capture";
+import { workspaceSettingsEnvironment } from "./host-config";
 import { disposeWorkspaceIsolates, isolateDisposalWarning } from "./isolate-disposal";
 import { log } from "./log";
 
@@ -173,7 +174,7 @@ async function stopWorkspaceWorkers(scratch: string, run: typeof runCommand): Pr
 			stores.push({ flag: "--store", path: capture });
 
 		const env: NodeJS.ProcessEnv = { ...process.env, ...environment };
-		for (const key of GIT_LOCAL) delete env[key];
+		for (const key of Starter.GIT_LOCAL) delete env[key];
 		const options = { cwd: git ? project : scratch, env };
 		for (const { flag, path } of stores) {
 			const stopped = await run([binary, "worker", "stop", flag, path], { ...options, timeout: 15_000 });

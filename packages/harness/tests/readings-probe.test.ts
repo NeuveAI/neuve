@@ -3,7 +3,7 @@
 // and the collector decides every planned section by the deciding code, forms units from settled
 // sections only, and writes run-log rows that carry no model text.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
@@ -85,17 +85,12 @@ import {
 } from "../src/readings/steps.ts";
 import { frame, manifestOf, mapOf } from "./fixtures/link.ts";
 import { diff, mixedRange, oidOf, riskRange } from "./fixtures/readings.ts";
+import { reviewRepository } from "./fixtures/review-repository.ts";
 import { noStructure, type BlobStructure } from "../src/sections.ts";
 import { testRuntimes } from "./pi/stages/fixture.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "readings-probe-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
-
-const RANGE = {
-  baseRef: "main",
-  baseOid: "1".repeat(40),
-  headOid: "2".repeat(40),
-};
 
 /** Where every world stores the Frame its readings are collected with: one key for all. */
 const FRAME_SPEC: Computations.ComputationSpec = {
@@ -205,6 +200,13 @@ const finishingOwner = defineTask<
 /** A run's context over a fresh Records store, with an in-memory run log. */
 const world = async (name: string, config = defaultConfig()) => {
   const root = join(directory, name);
+  mkdirSync(root);
+  const git = reviewRepository(root);
+  const range = {
+    baseRef: "HEAD^",
+    baseOid: git("rev-parse", "HEAD^"),
+    headOid: git("rev-parse", "HEAD"),
+  };
   const location = storeLocationIn(root);
   const scope = await Effect.runPromise(Scope.make());
   const records = await Effect.runPromise(
@@ -240,7 +242,7 @@ const world = async (name: string, config = defaultConfig()) => {
     repository: root,
     runId: mintUlid(),
     runKey: "f".repeat(64),
-    range: RANGE,
+    range,
     cycleId: mintUlid(),
     config,
     log,
@@ -3167,13 +3169,13 @@ test("a reading another review stored and this one reused is recorded as carried
     review: run.ctx.runKey,
     run: mintUlid(),
     cycle: run.ctx.cycleId,
-    head: RANGE.headOid,
+    head: run.ctx.range.headOid,
   };
   const thisRun: ReadingProducer = {
     review: run.ctx.runKey,
     run: run.ctx.runId,
     cycle: run.ctx.cycleId,
-    head: RANGE.headOid,
+    head: run.ctx.range.headOid,
   };
   const stepOf = (group: typeof A, by: ReadingProducer) =>
     assessStep({
@@ -3358,7 +3360,7 @@ const lineageWorld = async (
     review: run.ctx.runKey,
     run: run.ctx.runId,
     cycle: run.ctx.cycleId,
-    head: RANGE.headOid,
+    head: run.ctx.range.headOid,
   };
   type Step = Pick<
     ReturnType<typeof assessStep>,

@@ -1224,7 +1224,7 @@ export const readEvidence = (
     signal,
   );
 
-const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
+export const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
   remembered(
     ctx,
     "proofs",
@@ -1234,7 +1234,12 @@ const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
           ctx,
           Proofs.list({ repository: ctx.repository, range: ctx.range }).pipe(
             Effect.map((list) => list.records),
-            Effect.catch(() => Effect.succeed([])),
+            Effect.mapError((error) => ({
+              key: "proof-listing-failed",
+              kind: "proof-listing-failed",
+              detail: `Records could not list proof for this range due to "${error.message.replace(/\s+/g, " ").trim()}".`,
+            })),
+            Effect.result,
           ),
         ),
         shared,
@@ -1247,7 +1252,7 @@ const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
  * (`Proofs.describeCurrency`), as `fill` reads them. A record that names a condition in force is
  * measured, on every path, against that path and every file the condition is attached to: if any
  * of them changed after the record's commit, the record is out of date for that condition
- * wherever its row is shown. None when the list cannot be read.
+ * wherever its row is shown.
  */
 const proofsFor = async (
   ctx: Ctx,
@@ -1255,8 +1260,9 @@ const proofsFor = async (
   paths: ReadonlyArray<string>,
   signal?: AbortSignal,
 ): Promise<ReadonlyArray<ReadingProof>> => {
-  const listed = await listedProofs(ctx, run, signal);
-  if (listed.length === 0) return [];
+  const listing = await listedProofs(ctx, run, signal);
+  if (listing._tag === "Failure" || listing.success.length === 0) return [];
+  const listed = listing.success;
   const currency = await remembered(
     ctx,
     "currency",
@@ -1565,11 +1571,14 @@ export const readingStep = async (
         .flatMap((file) => file.rows)
         .find((row) => row.row === claim.answer.row);
       if (row === undefined) throw new Error("Missing done-when condition");
-      const records = await listedProofs(ctx, run, signal);
+      const listing = await listedProofs(ctx, run, signal);
+      if (listing._tag === "Failure") throw new Error(listing.failure.detail);
       const excerpts = await run(
         withRecords(
           ctx,
-          Effect.forEach(claim.proofIds, (id) => metEvidence(id, records)),
+          Effect.forEach(claim.proofIds, (id) =>
+            metEvidence(id, listing.success),
+          ),
         ),
         signal,
       );

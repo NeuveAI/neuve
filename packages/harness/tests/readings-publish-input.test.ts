@@ -36,6 +36,7 @@ import { captureOutlineSource } from "../src/graph-outline.ts";
 import { defaultManifestSettings, frontManifest } from "../src/manifest.ts";
 import { McpClients, mcpClientsLayer } from "../src/mcp-client.ts";
 import { storedOutput, type StageRecord } from "../src/pipeline.ts";
+import { disclosureGaps } from "../src/pi/review-task.ts";
 import { agentKinds } from "../src/pi/stages/kinds.ts";
 import {
   ReadingsRunDoc,
@@ -269,6 +270,7 @@ interface Options {
   /** The planted shapes (`PLANTED_BASE`): a function moved, and a component replaced. */
   readonly planted?: boolean;
   readonly incomingClaim?: boolean;
+  readonly linkCondition?: boolean;
 }
 
 /**
@@ -367,7 +369,7 @@ const review = async (name: string, options: Options = {}) => {
       label,
       why: `${label} changes.`,
       tier: "core" as const,
-      doneWhen: [],
+      doneWhen: options.linkCondition === true ? ["D1"] : [],
       files: [...new Set(own.map((hunk) => hunk.path))].map((path) => ({
         path,
         placedBy: "map" as const,
@@ -765,6 +767,55 @@ const allSettled = async (world: Review) => {
   });
   return { listed, batches };
 };
+
+// A Git error listing proof must produce one run gap without saying that the condition lacks proof.
+test.skipIf(graph.skip)(
+  "a failed proof listing discloses its cause in the published review",
+  async () => {
+    graph.require();
+    const world = await review("proof-listing-failed", { linkCondition: true });
+    world.ctx.repository = join(world.ctx.repository, "missing");
+    try {
+      const { listed, batches } = await allSettled(world);
+      expect(JSON.stringify(batches)).toContain(frame.doneWhen[0]!.text);
+      const { disclosures } = await world.collect();
+      const store = scratch({ cycleId: world.ctx.cycleId });
+      const details = await store.run(
+        Effect.gen(function* () {
+          const ctx = store.ctx({
+            runId: world.ctx.runId,
+            range: world.ctx.range,
+          });
+          yield* publishSettled(
+            ctx,
+            inputOf(batches, { totals: listed.totals }),
+          );
+          yield* publishSettled(
+            ctx,
+            inputOf([], {
+              ending: true,
+              totals: listed.totals,
+              gaps: disclosureGaps(disclosures),
+            }),
+          );
+          const events = yield* eventsOf(ctx.cycleId, "gap.disclosed@1");
+          return events.flatMap((event) =>
+            event.kind === "gap.disclosed@1" ? [event.payload.detail] : [],
+          );
+        }),
+      );
+      expect(
+        details.filter((detail) => detail.includes("could not list proof")),
+      ).toEqual([expect.stringMatching(/cannot change to .*missing/)]);
+      expect(details.join("\n")).not.toContain(
+        "No recorded proof covers the condition",
+      );
+    } finally {
+      await world.harness.close(context);
+    }
+  },
+  120_000,
+);
 
 test.skipIf(graph.skip)(
   "every batch of a real review passes the publisher's schema and checks, and the real publisher publishes them all with nothing refused",

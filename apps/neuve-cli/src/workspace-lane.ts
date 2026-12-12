@@ -17,7 +17,6 @@ import {
   signInWorkspaceTab,
 } from "@ace/host/browser";
 import { config } from "@ace/host/config";
-import { GIT_LOCAL } from "@ace/host/host-config";
 import {
   currentProcess,
   laneWorkspaceEnvironment,
@@ -30,7 +29,7 @@ import {
   writeLaneWorkspace,
   type LaneWorkspace,
 } from "@ace/host/lane-workspace";
-import { resolveStoreLocation } from "@neuve/records-core";
+import { resolveStoreLocation, Starter } from "@neuve/records-core/capture";
 import { Effect } from "effect";
 import { z } from "zod";
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
@@ -80,7 +79,7 @@ function recordProcess(pid: number) {
 
 function environmentOfCaller() {
   const env = { ...process.env };
-  for (const key of GIT_LOCAL) delete env[key];
+  for (const key of Starter.GIT_LOCAL) delete env[key];
   for (const key of [
     "ACE_HOME",
     "ACE_CONFIG_HOME",

@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 import { ModelRefSchema } from "@ace/channel/parse";
-import { Identity } from "@neuve/records-core/capture";
+import { Identity, Starter } from "@neuve/records-core/capture";
 
 import { secretName } from "./plugin-manifest";
 
@@ -30,29 +30,6 @@ export function inside(path: string, dir: string): boolean {
 export const LanesDirectory = directory("lanes");
 export const separateDirectories = (first: string, second: string) =>
 	!inside(first, second) && !inside(second, first);
-
-/**
- * Git's repository-local variables, as `git rev-parse --local-env-vars` lists them (Git 2.54). A
- * host started from a Git hook inherits them, and they would point every Git command, tool, and
- * terminal at the hook's repository and index instead of the project or lane each one names.
- */
-export const GIT_LOCAL: ReadonlySet<string> = new Set([
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_CONFIG",
-	"GIT_CONFIG_PARAMETERS",
-	"GIT_CONFIG_COUNT",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_IMPLICIT_WORK_TREE",
-	"GIT_GRAFT_FILE",
-	"GIT_INDEX_FILE",
-	"GIT_NO_REPLACE_OBJECTS",
-	"GIT_REPLACE_REF_BASE",
-	"GIT_PREFIX",
-	"GIT_SHALLOW_FILE",
-	"GIT_COMMON_DIR",
-]);
 
 /**
  * What a host and its channel workers run with. Every path comes from the validated storage
@@ -90,7 +67,7 @@ export const HostConfigSchema = z.strictObject({
 	 */
 	environment: z.record(z.string(), z.string()).transform((environment) =>
 		Object.fromEntries(Object.entries(environment).filter(([name]) =>
-			!GIT_LOCAL.has(name) && name !== Identity.ACE_CHAT_VARIABLE && name !== "NEUVE_WORKSPACE_PROJECT"
+			!Starter.GIT_LOCAL.has(name) && name !== Identity.ACE_CHAT_VARIABLE && name !== "NEUVE_WORKSPACE_PROJECT"
 		))
 	),
 	/** The command that runs `runWorker`; the channel ID is appended. */
@@ -140,7 +117,7 @@ export function configure(value: unknown): HostConfig {
 	configureRuntime({workerCloseTimeoutMs: parsed.data.workerCloseTimeoutMs});
 	const { ACE_CONFIG_HOME: settings, ACE_KEYCHAIN_SERVICE: keychain } = workspaceSettingsEnvironment(parsed.data.home, parsed.data.environment);
 	Object.assign(ace, { app: parsed.data.app || originalApp, settings, keychain, home: parsed.data.home, user: parsed.data.user, port: parsed.data.port, webPort: parsed.data.webPort ?? originalWebPort, worker: parsed.data.worker });
-	for (const name of GIT_LOCAL) delete process.env[name];
+	for (const name of Starter.GIT_LOCAL) delete process.env[name];
 	delete process.env[Identity.ACE_CHAT_VARIABLE];
 	process.env[CONFIG_VARIABLE] = JSON.stringify({...parsed.data, environment: publicEnvironment(parsed.data.environment)});
 	process.env.ACE_HOME = parsed.data.home;
