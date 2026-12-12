@@ -236,6 +236,7 @@ function sourceModels(
 }
 export type WorkerChatRuntime = {
   models: Models;
+  holdsAgent(chat: number): boolean;
   owns(provider: string): boolean;
   ownTools(provider: string): boolean;
   extensions: readonly Extension[];
@@ -338,6 +339,7 @@ export async function workspaceChatRuntime(
   if (!sources)
     return {
       models: native,
+      holdsAgent: () => false,
       owns: () => false,
       ownTools: () => false,
       extensions: [],
@@ -413,6 +415,7 @@ export async function workspaceChatRuntime(
     const extension = chatRuntimeExtension(bridge, layer.owns, approvalRecords);
     return {
       models: sourceModels(layer.models, native, sources),
+      holdsAgent: (chat) => bridge.holdsAgent(chat),
       owns: layer.owns,
       ownTools: layer.ownTools,
       extensions: extension.extensions,

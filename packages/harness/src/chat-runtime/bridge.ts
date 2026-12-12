@@ -175,6 +175,7 @@ type AgentAdmission = (
 type Live = {
   owner: string;
   chat?: ConversationId;
+  holdsAgent?: boolean;
   approvals: Map<string, LiveApproval>;
   approvalWatch?: () => Promise<void>;
   approvalEnd?: "stopped";
@@ -307,6 +308,11 @@ export class ChatRuntimeBridge {
   }
   attachAgentAdmission(admission: AgentAdmission) {
     this.agentAdmission = admission;
+  }
+  holdsAgent(chat: number): boolean {
+    for (const live of this.sessions)
+      if (live.chat === chat && live.holdsAgent) return true;
+    return false;
   }
   identify(
     messages:
@@ -1041,10 +1047,14 @@ export class ChatRuntimeBridge {
             },
           });
           if (held) {
+            live.holdsAgent = true;
             await Effect.runPromise(
               Scope.addFinalizer(
                 scope,
-                Effect.promise(async () => held.release()),
+                Effect.promise(async () => {
+                  live.holdsAgent = false;
+                  await held.release();
+                }),
               ),
             );
           }

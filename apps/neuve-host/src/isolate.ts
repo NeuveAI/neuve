@@ -3,8 +3,8 @@
  * `container` tool, holding its own clone of each folder the chat works in, at the same path as on
  * the host. Calls cross by Ace's workspace protocol over `container exec`'s stdin and stdout, to
  * the server in isolate-server.ts. The isolate starts at the chat's first call, stops when a turn
- * ends with no call running, and boots again on the next call with its disk as it was. A call
- * never runs on the host: when the isolate can't be reached, the call fails. After each shell call,
+ * ends with no call running, and boots again on the next call with its disk as it was. Shell and file calls
+ * stay in the VM. The host answers allowed neuve commands on the same connection. After each shell call,
  * the clone's HEAD leaves through the door into the project's mirror, which is the only way an
  * agent's commits reach the host. The host forwards a push from the clone's outbox after the
  * commits arrive. A Codex agent's own tools reach the isolate the same way through
@@ -14,8 +14,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 
@@ -28,9 +29,12 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { tail } from "./tail";
 
-import { isolateServer } from "./isolate-bundle" with { type: "macro" };
+import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
+import { answerNeuve, NeuveCall, type NeuveHost } from "./isolate-neuve";
+import { isolateScript } from "./isolate-bundle" with { type: "macro" };
 
-const SERVER = isolateServer();
+const SERVER = isolateScript("isolate-server");
+const SHIM = "#!/usr/bin/env bun\n" + isolateScript("isolate-shim");
 /**
  * The Codex whose execution server runs a Codex agent's commands and file edits in the VM. Nothing
  * checks it against the host's Codex at run time; its protocol is experimental, so a change to
@@ -48,11 +52,6 @@ const MEMORY = "8G";
 /** Where every isolate sees its project's read-only mirror and the server script. */
 const MIRROR = "/neuve/mirror";
 const SERVER_DIR = "/neuve/server";
-/**
- * The longest reply line the host reads from an isolate, which bounds what a VM can make the
- * channel's worker hold. It fits the largest image the host reads (32 MB) as base64.
- */
-const MAX_LINE = 64 * 1024 * 1024;
 /**
  * How long a server has to exit after its input closes, or to settle a call the person stopped.
  * pi's exec kills a stopped command's process group at once, so a working server answers in
@@ -79,6 +78,7 @@ export type IsolateOptions = {
 	lanes?: { lanes: string; name: string };
 	/** Host folders every isolate sees read-only at the given path, such as installed skills. */
 	shared?: { source: string; target: string }[];
+	neuve?: NeuveHost;
 	/** The `container` command. */
 	container?: string;
 	/** How often the host pings an isolate's server: by default Ace's workspace schedule, cut off after three misses. */
@@ -774,9 +774,9 @@ async function channelChats(channel: string, container: string, running: boolean
 		labels["neuve.channel"] === channel && labels["neuve.chat"] && (!running || status.state === "running") ? [Number(labels["neuve.chat"])] : []);
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, neuve, log }: IsolateOptions): Isolates {
 	const image = `neuve-isolate:${digest(IMAGE)}`;
-	const server = `${digest(SERVER)}.js`;
+	const server = `${digest(SERVER + SHIM)}.js`;
 	const mirror = mirrorOf(root, project);
 	const preparing = new SharedWork<void, unknown>();
 	const tearing = new SharedWork<Teardown, unknown>();
@@ -799,7 +799,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		const serverFile = join(root, "server", server);
 		if (!existsSync(serverFile)) {
 			await mkdir(join(root, "server"), { recursive: true });
-			const temporary = `${serverFile}.${process.pid}.tmp`;
+			const temporary = `${serverFile}.${randomUUID()}.tmp`;
+			await writeFile(temporary, SHIM, { mode: 0o755 });
+			await rename(temporary, join(root, "server", "neuve"));
 			await writeFile(temporary, SERVER);
 			await rename(temporary, serverFile);
 		}
@@ -953,14 +955,33 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#open(): void {
-			const child = Bun.spawn([container, "exec", "--interactive", this.name, "bun", `${SERVER_DIR}/${server}`], {
+			const child = Bun.spawn([container, "exec", "--interactive", this.name, "bun", `${SERVER_DIR}/${server}`, "/usr/local/bin/neuve"], {
 				env: process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe",
 			});
 			this.#server = child;
-			this.link.attach((call) => {
-				child.stdin.write(`${JSON.stringify(call)}\n`);
-				void child.stdin.flush();
-			});
+			const send = (message: unknown) => {
+				child.stdin.write(`${JSON.stringify(message)}\n`);
+				return child.stdin.flush();
+			};
+			this.link.attach(send);
+			const active = new AbortController();
+			void child.exited.then(() => active.abort());
+			const signal = AbortSignal.any([this.cut, closing.signal, active.signal]);
+			let answering = false;
+			const answer = async ({ neuve: id, request }: NeuveCall) => {
+				answering = true;
+				const cwd = resolve(request.cwd);
+				const clone = [...this.#clones].find(path => cwd === path || cwd.startsWith(path + "/"));
+				const reply = await answerNeuve(request, {
+					chat: this.chat, channel, project, clone, host: neuve, log, signal,
+					files: this.link.env(`isolate:${this.name}`, clone ?? project),
+					guest: [container, "exec", this.name],
+					run: argv => run(argv, undefined, signal),
+					push: (path, say) => this.push(path, say),
+				});
+				answering = false;
+				if (!signal.aborted) await send({ neuve: id, reply });
+			};
 			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
 			let missed = 0;
 			const pinger = setInterval(() => {
@@ -979,14 +1000,23 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				// Only a new chunk is searched for a line's end, so a long line is never rescanned.
 				let held: string[] = [];
 				let length = 0;
+				const workspace = '{"call":';
+				let prefix = "";
+				const fits = (part: string) => {
+					length += Buffer.byteLength(part);
+					if (prefix.length < workspace.length) prefix += part.slice(0, workspace.length - prefix.length);
+					return length <= (prefix === workspace ? MAX_LINE : MAX_NEUVE_LINE);
+				};
 				for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
 					const lines = chunk.split("\n");
 					const rest = lines.pop()!;
 					for (const part of lines) {
-						if (length + part.length > MAX_LINE) return tooLong();
+						if (!fits(part)) return tooLong();
 						const line = held.join("") + part;
 						held = [];
+						const bytes = length;
 						length = 0;
+						prefix = "";
 						if (!line) continue;
 						if (line === PONG) {
 							missed = 0;
@@ -994,16 +1024,20 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						}
 						try {
 							const reply: unknown = JSON.parse(line);
-							// A reply to a call the link no longer holds is dropped by the link: the server sends those after a cancel.
-							if (!isReply(reply)) return this.cutOff("a line that names no call", child);
-							this.link.receive(reply);
+							if (typeof reply === "object" && reply && "neuve" in reply) {
+								if (answering) return this.cutOff("a second neuve request before the first reply", child);
+								if (bytes > MAX_NEUVE_LINE) return tooLong();
+								const call = NeuveCall.safeParse(reply);
+								if (!call.success) return this.cutOff("invalid neuve request", child);
+								void answer(call.data).catch(() => this.cutOff("could not answer neuve", child));
+							} else if (isReply(reply)) this.link.receive(reply);
+							else return this.cutOff("a line that names no call", child);
 						} catch (error) {
 							return this.cutOff(`a reply that isn't one: ${String(error)}`, child);
 						}
 					}
-					held.push(rest);
-					length += rest.length;
-					if (length > MAX_LINE) return tooLong();
+					if (!fits(rest)) return tooLong();
+					if (rest) held.push(rest);
 				}
 			})().catch((error: unknown) => this.cutOff(`its output could not be read: ${String(error)}`, child));
 			void (async () => {
@@ -1160,6 +1194,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const start = async (ws: Bun.ServerWebSocket<Relayed>) => {
 				try {
 					await this.ready(cwd);
+					// Codex bypasses the workspace pipe. Its first shell needs the server's socket and shim.
+					const ready = await this.link.env(`isolate:${this.name}`, cwd).exists(cwd, BACKGROUND_CONTEXT);
+					if (!ready.ok) throw ready.error;
+					if (!ready.value) throw new Error("The isolate has no clone for this chat.");
 				} catch (error) {
 					log("error", "isolate.unavailable", { chat: this.chat, isolate: this.name, method: "executor", message: String(error) });
 					return ws.close(1011, UNAVAILABLE);

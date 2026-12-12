@@ -51,6 +51,9 @@ export const mediaTypeFits = (kind: ProofKind, mediaType: string) =>
 /** Largest artefact a proof record stores (64 MiB): a short screen recording fits. */
 export const PROOF_ARTEFACT_MAX_BYTES = 64 * 1_048_576;
 
+/** Text from --stdin and --text is measured in UTF-16 code units. */
+export const PROOF_TEXT_MAX = 1_048_576;
+
 /**
  * Text whose canonical JSON takes at most 3 bytes per character: no control character but tab and
  * newline, so a cap on characters bounds the bytes an event can take.
@@ -168,7 +171,7 @@ export const ProofInput = z
     text: z
       .string()
       .min(1)
-      .max(1_048_576)
+      .max(PROOF_TEXT_MAX)
       .optional()
       .describe(
         "The artefact as text, instead of a file (logs and outputs only).",

@@ -1,3 +1,4 @@
+import { isolated, isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
 import {
   parseCliArgs,
@@ -10,6 +11,8 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import { ProofInput } from "@neuve/records-schema";
 import {
   Blobs,
+  Caller,
+  Identity,
   Proofs,
   PublishedPackets,
   ReviewStats,
@@ -101,6 +104,9 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
       Proofs.recordAsCaller(location, {
         repository,
         input: parsed.data,
+        ...(isolateLane?.worktree && {
+          lane: { branch: isolateLane.branch, worktree: isolateLane.worktree },
+        }),
         mask: ProofTools.maskText,
         override: override === "" ? undefined : override,
       }).pipe(Effect.provide(Blobs.layer(location))),
@@ -152,9 +158,28 @@ const listCommand = async (args: ReadonlyArray<string>) => {
           repository,
           positionals[0] ?? "",
         );
+        let actorIds: string[] | undefined;
+        if (isolated) {
+          const caller = yield* Caller.resolveCaller(location);
+          if (
+            caller._tag !== "Linked" ||
+            caller.harness !== Identity.ACE_CHANNEL_HARNESS
+          )
+            return yield* Effect.fail(
+              usageFailure("Records could not identify this chat."),
+            );
+          actorIds = [
+            caller.actorId,
+            ...(isolateLane?.reviews ?? []).map(
+              (chat) =>
+                Identity.aceChatIdentity(caller.sessionId, chat).actorId,
+            ),
+          ];
+        }
         return yield* Proofs.list({
           repository,
           range,
+          actorIds,
           ownedPaths: values.path,
         });
       }).pipe(Effect.provide(Blobs.layer(location))),

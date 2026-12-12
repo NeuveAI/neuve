@@ -1,3 +1,4 @@
+// The real pipe and socket must enforce each chat's boundary without an Apple container.
 import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,15 +10,15 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { images } from "../src/images";
 import { createHash } from "node:crypto";
 
+import { quote } from "@ace/channel/git";
 import { lanePlace } from "@ace/channel/external-lanes";
 import { readThrough } from "@ace/channel/workspace";
 
+import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
+import { neuveAdmission } from "../src/isolate-neuve";
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
-
-// CI has no micro-VMs, so a stand-in `container` command keeps the VM's state in a file and runs
-// the real isolate server over real pipes. What these check is the host's side: when an isolate is
-// made, started and stopped, and that a call it can't route fails instead of running anywhere.
 
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$STATE/calls"
@@ -34,18 +35,27 @@ case "$1" in
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2
 		shift
+		mkdir -p "$ROOT/shims"
+		export PATH="$ROOT/shims:$PATH" TMPDIR="$STATE"
 		[ "$1" = codex ] && exec "$ROOT/bin/codex"
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
-				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" ;;
-				flood) head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
-				stubborn) bun "$ROOT/server/$(basename "$2")"; exec sleep 30 ;;
+				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
+				double) printf '{"neuve":1,"request":{"argv":["--version"],"cwd":"/"}}\n{"neuve":2,"request":{"argv":["--version"],"cwd":"/"}}\n'; exec sleep 30 ;;
+				forged) echo '{"neuve":1,"request":{"argv":["jobs"],"cwd":"/","chat":2},"call":1}'; exec sleep 30 ;;
+				stdin) echo '{"neuve":1,"request":{"argv":["--version"],"cwd":"/","stdin":"x"}}'; exec sleep 30 ;;
+				argv) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["vent","é".repeat(40000)],cwd:"/"}}))'; exec sleep 30 ;;
+				oversized) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["proof","record","a..b","--stdin"],cwd:"/",stdin:"x".repeat(1048577)}}))'; exec sleep 30 ;;
+				workspace) printf '{"call":1,"result":"'; head -c 67108864 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				disguised) printf '{"call":1,"neuve":1,"request":"'; head -c 6356992 /dev/zero | tr '\\0' a; echo '"}'; exec sleep 30 ;;
+				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 8000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
 				resultless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: null }) + "\\n"); })' ;;
 				callless) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) process.stdout.write(l.includes("ping") ? "{\\"pong\\":true}\\n" : l.includes("method") ? "{}\\n" : ""); })' ;;
-				*) exec bun "$ROOT/server/$(basename "$2")" ;;
+				*) exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 			esac
 		fi
 		# The VM sees the project's mirror at a fixed path; on the host it is wherever $MIRROR says.
@@ -195,15 +205,32 @@ test("a VM made by an earlier build boots with this build's server", async () =>
 	});
 });
 
-test("a reply longer than any the protocol sends ends the link, and the next call opens a new one", async () => {
+test.each([
+	["forged", "invalid neuve request"],
+	["stdin", "invalid neuve request"],
+	["argv", "invalid neuve request"],
+	["oversized", "invalid neuve request"],
+	["flood", "a reply line too long to be one"],
+	["workspace", "a reply line too long to be one"],
+	["disguised", "a reply line too long to be one"],
+	["double", "a second neuve request before the first reply"],
+] as const)("%s cuts the link for the reported reason and the next call reconnects", async (server, reason) => {
 	await fixture(async ({ root, folder, container }) => {
-		process.env.SERVER = "flood";
-		const set = isolates({ root, channel: "c", project: folder, container, log });
-		const env = set.env(folder, 1);
-		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
-		process.env.SERVER = "";
-		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
-		await set.close();
+		process.env.SERVER = server;
+		const cuts: unknown[] = [];
+		const set = isolates({
+			root, channel: "c", project: folder, container,
+			log: (_level, event, fields) => { if (event === "isolate.cut") cuts.push(fields); },
+		});
+		try {
+			const env = set.env(folder, 1);
+			expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+			expect(cuts).toMatchObject([{ reason }]);
+			process.env.SERVER = "";
+			expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+		} finally {
+			await set.close();
+		}
 	});
 });
 
@@ -1123,6 +1150,25 @@ test("Codex's execution server is reached only with the relay's token, and a com
 	});
 });
 
+test("the Codex relay closes an oversized execution server message with its reason", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		await mkdir(join(root, "bin"));
+		await writeFile(join(root, "bin", "codex"), "#!/bin/sh\nhead -c 67108865 /dev/zero\n", { mode: 0o755 });
+		const set = isolates({ root, channel: "c", project: folder, container, log });
+		try {
+			const { url, token } = await set.executor(folder, 1);
+			const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
+			const closed = new Promise<CloseEvent>(resolve => { socket.onclose = resolve; });
+			socket.onopen = () => socket.send('{"method":"initialize"}');
+			const { code, reason } = await closed;
+			expect({ code, reason }).toEqual({ code: 1009, reason: "a line too long to be one message" });
+		} finally {
+			await set.close();
+		}
+	});
+}, 20_000);
+
 test("a reconnect that asks to resume Codex's earlier session is told it is unknown, and starts no VM", async () => {
 	await fixture(async ({ root, folder, container, calls }) => {
 		const set = isolates({ root, channel: "c", project: folder, container, log });
@@ -1139,3 +1185,252 @@ test("a reconnect that asks to resume Codex's earlier session is told it is unkn
 		await set.close();
 	});
 });
+
+test("neuve answers only for the calling clone and its commits, including a commit in the same shell call", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git, mirror } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		git(folder, "branch", "-m", "trunk");
+		const fork = git(folder, "rev-parse", "trunk");
+		git(folder, "branch", branch);
+		git(folder, "commit", "-q", "--allow-empty", "-m", "Trunk advances");
+		const base = git(folder, "rev-parse", "trunk");
+		const cli = join(root, "cli.ts");
+		const receipt = join(root, "received");
+		await writeFile(cli, `
+			import { appendFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+			const args = process.argv.slice(2);
+			if (args[0] === "--version") {
+				const active = ${JSON.stringify(join(root, "active"))};
+				writeFileSync(active, "", { flag: "wx" });
+				await Bun.sleep(200);
+				unlinkSync(active);
+			}
+			const lane = JSON.parse(process.env.NEUVE_ISOLATE_LANE || "null");
+			const files = args.flatMap((arg, i) => ["--file", "--scope"].includes(arg) ? [args[i+1]] : []);
+			const stdin = args.includes("--stdin") ? await Bun.stdin.text() : null;
+			const record = {
+				args, lane, files, stdin, contents: files.map(file => readFileSync(file, "hex")),
+				project: process.cwd(), chat: process.env.NEUVE_ACE_CHAT, held: process.env.NEUVE_POOLS_HELD, guest: process.env.ONLY_IN_VM,
+				arrived: lane && Bun.spawnSync(["git", "rev-parse", lane.headRef]).stdout.toString().trim(),
+			};
+			appendFileSync(${JSON.stringify(receipt)}, JSON.stringify(record) + "\\n");
+			process.stdout.write("answer " + ${JSON.stringify(path)} + "/plan.md " + files.join(" ") + "\\n");
+			process.stdout.write(process.cwd() + "/.git/neuve/records.sqlite\\n");
+			process.stdout.write("https://user:hidden-value@example.org/path?token=hidden-value\\n");
+			process.stderr.write("diagnostic Bearer hidden-value\\n");
+			process.exitCode = 7;
+		`);
+		const calls: unknown[] = [];
+		let admissions = 0;
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container,
+			log: (_level, event, fields) => { if (event === "isolate.neuve") calls.push(fields); },
+			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+			neuve: {
+				command: [process.execPath, cli],
+				async admit() { admissions++; return undefined; },
+				reviews: chat => chat === 1 ? [2, 3] : [],
+				async lane(chat, cwd) {
+					if (chat === 1 && cwd === path) return { branch, base: "refs/heads/trunk", refs: { head: set.ref(1, path) } };
+				},
+			},
+		});
+		const env = set.env(path, 1);
+		const other = git(folder, "commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Other lane");
+		const otherRef = set.ref(2, lanePlace(lanes, "chat-2").path);
+		git(folder, "update-ref", otherRef, other);
+		const proof = ["proof", "record", "trunk..HEAD", "--kind", "log", "--claim", "private claim", "--requirement", "works"];
+		const query = ["query", "--revision", "HEAD", "--question", "private question"];
+		const allowed = [
+			[...proof, "--file", "proof.log", "--revision", "HEAD", "--scope-item", "condition", "--path", "file"],
+			[...proof, "--stdin"], [...proof, "--text", "observation"],
+			["proof", "list", base.slice(0, 10) + "..HEAD", "--path", "file", "--json"],
+			[...query, "--scope", "plan.md", "--branch", branch, "--max-results", "4", "--max-context-bytes", "900",
+				"--relationship-plan", "[]", "--refresh-cache", "--json"],
+			["review", "HEAD~1..HEAD", "--detach", "--branch", branch],
+			["review", "show", "origin/trunk..HEAD", "--json"], ["review", "show"],
+			["review", "show", "--run", "01M7ASMQ4STG89S7A1ZKEWKBCA"],
+			["vent", "private vent"],
+			["--help"], ["query", "--help"], ["proof", "--help"], ["proof", "record", "--help"], ["review", "show", "--help"],
+		];
+		const refused = [
+			["run", "id"], ["review", "main..HEAD"], ["anything"], ["query", "--unknown"], ["review show", "--help"], ["jobs", "--", "--repo"],
+			["jobs"], ["jobs", "inspect", "1"], ["worker", "status"], ["jobs", "--help"], ["worker", "status", "--help"],
+			["proof", "list", other + "..HEAD"], ["proof", "list", "HEAD~1.." + other],
+			[...proof, "--text", "observation", "--revision", other],
+			["query", "--revision", other, "--question", "read"],
+			["run", "--help"], ["review", "desk", "--help"], ["worker", "--help"], ["jobs", "--repo", "/tmp"],
+			[...proof, "--session=someone"], [...proof, "--repo", folder], ["worker", "start"], ["review", "desk"],
+			["review", "recompose"], ["jobs", "inspect", "1", "--store", folder],
+			["review", "trunk..HEAD", "--branch", "channel/chat-2"], [...query, "--branch=channel/chat-2"],
+			["proof", "list", "trunk..HEAD", "--reviews=99"], ["proof", "list", "refs/neuve/agents/another..HEAD"], ["query", "--question=--repo", "--revision", "HEAD"], ["query", "--revision", "channel/chat-2", "--question", "read"],
+			["review", "trunk..HEAD~1"], ["review", "trunk..HEAD", "--branch", "other", "--branch", branch],
+			...["../other", "/etc/hosts", "link", ".git/config", ".env", ".env.local", "ignored"].flatMap(file =>
+				[[...proof, "--file", file], [...query, "--scope", file]]),
+		];
+		try {
+			expect((await env.exists(path, BACKGROUND_CONTEXT)).ok).toBe(true);
+			git(mirror, "fetch", "--quiet", "--no-tags", folder, otherRef + ":" + otherRef);
+			let output = "";
+			const commands = [
+				"set -e", "export ONLY_IN_VM=private NEUVE_ACE_CHAT=forged NEUVE_ISOLATE_LANE='{\"reviews\":[99]}'",
+				"git fetch -q origin " + quote(otherRef), 'test "$(git rev-parse FETCH_HEAD)" = ' + other,
+				"printf data > file", "git add file", "git commit -qm change",
+				"printf changed > file", "printf log > proof.log", "printf plan > plan.md",
+				"touch .env .env.local ignored", "echo ignored > .gitignore", "ln -s /etc/passwd link",
+				...allowed.map(args => (args.includes("--stdin") ? "printf observation | " : "") +
+					"neuve " + args.map(quote).join(" ") + ' || test "$?" = 7'),
+				"(neuve --version || test $? = 7) & first=$!",
+				"neuve --version || test $? = 7", 'wait "$first"',
+				...refused.map(args => "neuve " + args.map(quote).join(" ") + ' && exit 99 || test "$?" = 1'),
+			];
+			const result = await env.exec(commands.join("\n"), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toContain("answer " + path + "/plan.md");
+			expect(output).toContain("https://<masked>@example.org/path?token=<masked>");
+			expect(output).not.toContain(folder + "/.git/neuve");
+			expect(output).toContain("diagnostic Bearer <masked>");
+			expect(output).not.toContain("hidden-value");
+			expect(output.match(/The file is missing or leaves its folder/g)).toHaveLength(2);
+			expect(output.match(/The commit is outside this lane's history on the host/g)).toHaveLength(4);
+			const records = (await readFile(receipt, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+			const expected = [...allowed, ["--version"], ["--version"]];
+			expect(records).toHaveLength(expected.length);
+			expect(admissions).toBe(expected.length);
+			const head = git(path, "rev-parse", "HEAD");
+			expect(head).not.toBe(fork);
+			expect(git(folder, "rev-parse", branch)).toBe(fork);
+			for (const [i, record] of records.entries()) {
+				expect(record).toMatchObject({ project: folder, chat: "c/1" });
+				expect(record.guest).toBeUndefined();
+				expect(record.held.split(",")).toContain("agent");
+				expect(record.args[0]).toBe(expected[i][0]);
+				for (const file of record.files) {
+					expect(output).not.toContain(file);
+					expect(await Bun.file(file).exists()).toBe(false);
+				}
+			}
+			expect(records[0]).toMatchObject({
+				arrived: head, contents: ["6c6f67"],
+				lane: { branch, headRef: set.ref(1, path), worktree: { head, dirty: true } },
+			});
+			expect(records[0].args[2]).toBe(base + ".." + head);
+			expect(records[1].stdin).toBe("observation");
+			expect(records[3].args[2]).toBe(base + ".." + head);
+			expect(records[3].lane.reviews).toEqual([2, 3]);
+			expect(records[0].lane.reviews).toBeUndefined();
+			expect(records[4].contents).toEqual(["706c616e"]);
+			expect(records[4].lane.scope).toEqual(["plan.md"]);
+			expect(records[4].args).toContain(head);
+			expect(records[5]).toMatchObject({ lane: { branch, headRef: set.ref(1, path) } });
+			expect(records[5].args[1]).toBe(fork + ".." + head);
+			expect(calls).toHaveLength(expected.length + refused.length);
+			expect(calls[expected.length]).toMatchObject({ command: "run", code: 1 });
+			expect(calls.at(-1)).toMatchObject({ chat: 1, code: 1, refused: expect.any(String) });
+			expect(JSON.stringify(calls)).not.toContain("private");
+		} finally {
+			await set.close();
+		}
+	});
+}, 60_000);
+
+test("neuve inherits its own chat's slot, waits for another chat's slot and returns it on exit", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const budget = new Scheduler(1);
+		const slot: Request = {
+			owner: repositoryOwner(folder),
+			priority: { class: "interactive", position: "new", stage: 0 },
+			resource: { kind: "pool", pool: "agent", job: { pid: process.pid, command: "neuve --version", cwd: folder, since: Date.now() } },
+		};
+		const blocker = await budget.admit(slot);
+		let holder = 1;
+		const waiting = Promise.withResolvers<void>();
+		let admission: unknown;
+		const set = isolates({
+			root, channel: "c", project: folder, container, log,
+			neuve: {
+				command: [process.execPath],
+				reviews: () => [],
+				async lane() { return undefined; },
+				admit: neuveAdmission(chat => chat === holder, input => {
+					admission = input;
+					return budget.admit(slot, input.signal, () => waiting.resolve());
+				}),
+			},
+		});
+		try {
+			let output = "";
+			const env = set.env(folder, 1);
+			const version = () => env.exec("neuve --version", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			const inherited = await Promise.race([version(), waiting.promise]);
+			expect(inherited).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(admission).toBeUndefined();
+			expect(output).toBe(Bun.version + "\n");
+			holder = 2;
+			output = "";
+			const running = version();
+			await Promise.race([waiting.promise, running.then(() => { throw new Error("Command finished before admission"); })]);
+			expect(admission).toMatchObject({
+				pool: "agent", owner: slot.owner, command: ["neuve", "--version"], cwd: folder, held: process.env.NEUVE_POOLS_HELD,
+			});
+			expect(output).toBe("");
+			await blocker.release();
+			expect(await running).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toBe(Bun.version + "\n");
+			expect(budget.jobs()).toEqual([]);
+		} finally {
+			await set.close();
+		}
+	});
+}, 20_000);
+
+test("the socket names the oversized field and the same shell can still run neuve", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const set = isolates({
+			root, channel: "c", project: folder, container, log,
+			neuve: {
+				command: [process.execPath],
+				reviews: () => [],
+				async admit() { return undefined; },
+				async lane() { throw new Error("Proof reached the host"); },
+			},
+		});
+		try {
+			const socketRequests = `
+				import { connect } from "node:net";
+				import { tmpdir } from "node:os";
+				import { join } from "node:path";
+				for (const [text, padding] of [["x".repeat(8388608), 0], ["é".repeat(20000), 6330000]]) {
+					const socket = connect(join(tmpdir(), "neuve.sock"));
+					socket.write(JSON.stringify({ argv: ["vent", text], cwd: process.cwd() }) + " ".repeat(padding) + "\\n");
+					let reply = "";
+					for await (const chunk of socket) reply += chunk;
+					const { stdout, stderr, code } = JSON.parse(reply);
+					if (code !== 1 || stdout) process.exit(99);
+					process.stderr.write(stderr);
+				}
+			`;
+			let output = "";
+			const result = await set.env(folder, 1).exec([
+				"head -c 8388608 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --stdin",
+				'test "$?" = 1 || exit 99',
+				"head -c 1048577 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --stdin",
+				'test "$?" = 1 || exit 99',
+				'neuve vent "$(head -c 65536 /dev/zero | tr \'\\000\' x)"',
+				'test "$?" = 1 || exit 99',
+				"bun -e " + quote(socketRequests) + " || exit 99",
+				"neuve --version",
+			].join("\n"), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			const proof = "neuve: Proof text can be at most 1 MiB.\n";
+			const command = "neuve: The command is too large. It can be at most 64 KiB.\n";
+			expect(output).toBe(proof.repeat(2) + command.repeat(3) + Bun.version + "\n");
+		} finally {
+			await set.close();
+		}
+	});
+}, 20_000);
