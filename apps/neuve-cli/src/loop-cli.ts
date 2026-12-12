@@ -38,7 +38,8 @@ export const LOOP_HELP = `Usage:
     [--repo <path>]
               As the reviewer: end it. A withdrawal cites what showed the finding wrong.
               Send it to a person only where the scope or a recorded decision does not say
-              which reading wins, and go on with the rest. A later settlement replaces it.
+              which reading wins, and go on with the rest; a bug is never sent. A later
+              settlement replaces it.
   neuve loop decide <base>..<head> <disagreement id> --resolution <held|withdrawn>
     --reason <words> [--email <email>] [--repo <path>]
               As a person: decide one sent to you. Recorded as git's user.email unless --email

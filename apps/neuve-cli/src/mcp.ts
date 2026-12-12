@@ -150,7 +150,7 @@ const LoopReplyTool = loopTool(
 const LoopSettleTool = loopTool(
   "loop_settle",
   "Settle a disagreement",
-  "As the reviewer: hold the finding, withdraw it citing what showed you wrong, or send it to a person where the scope or a recorded decision does not say which reading wins, and go on with the rest. The same as neuve loop settle.",
+  "As the reviewer: hold the finding, withdraw it citing what showed you wrong, or send it to a person where the scope or a recorded decision does not say which reading wins, and go on with the rest; a bug is never sent to a person. The same as neuve loop settle.",
   SettleInput,
 );
 

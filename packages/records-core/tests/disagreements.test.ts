@@ -120,6 +120,13 @@ const justifyRequest = (
   ...overrides,
 });
 
+/** A disagreement over a recorded decision: one a reviewer may send to a person. */
+const decisionRequest = (repo: string) =>
+  justifyRequest(repo, {
+    subject: "decision",
+    over: { kind: "decision", path: "decisions.md", line: 3 },
+  });
+
 const refusal = async (program: Effect.Effect<unknown, unknown, never>) => {
   const outcome = await Effect.runPromise(Effect.result(program));
   if (outcome._tag === "Success") throw new Error("expected a refusal");
@@ -143,13 +150,13 @@ test("a disputed finding, its turns and a person's decision are recorded with se
       yield* Log.append([turn]);
       const opened = yield* Disagreements.justifyAsCaller(
         location,
-        justifyRequest(repo),
+        decisionRequest(repo),
       );
       if (opened.status !== "recorded") throw new Error(opened.status);
       // The same command again writes nothing new.
       const again = yield* Disagreements.justifyAsCaller(
         location,
-        justifyRequest(repo),
+        decisionRequest(repo),
       );
       expect(again).toMatchObject({ status: "existing", id: opened.id });
       const replied = yield* Disagreements.replyAsCaller(location, {
@@ -204,8 +211,13 @@ test("a disputed finding, its turns and a person's decision are recorded with se
   expect(row).toMatchObject({
     disagreementId: rows.openedId,
     source: "inner-loop",
-    subject: "bug",
-    target: { kind: "finding", id: "e".repeat(64) },
+    subject: "decision",
+    target: {
+      kind: "decision",
+      path: "decisions.md",
+      line: 3,
+      quote: "A review would rather miss something than make something up.",
+    },
     resolution: "held",
     settledBy: "person",
   });
@@ -607,7 +619,7 @@ test("at append: the reviewer's turn is its own and ended before the opening, a 
       yield* Log.append([verdict, implementerTurn, lateTurn]);
       const opened = yield* Disagreements.justifyAsCaller(
         location,
-        justifyRequest(repo),
+        decisionRequest(repo),
       );
       if (opened.status !== "recorded") throw new Error(opened.status);
       const opening = (yield* Log.history({
@@ -785,7 +797,7 @@ test("the library's decide is refused when its process owns an agent session, an
       yield* Log.append([verdictTurn(REVIEWER, "2026-01-01T00:00:00.000Z")]);
       const opened = yield* Disagreements.justifyAsCaller(
         location,
-        justifyRequest(repo),
+        decisionRequest(repo),
       );
       if (opened.status !== "recorded") throw new Error(opened.status);
       yield* Disagreements.settleAsCaller(location, {
@@ -824,4 +836,67 @@ test("the library's decide is refused when its process owns an agent session, an
   );
   expect(result.refused).toContain("runs inside an agent session");
   expect(result.after).toBe(result.before);
+});
+
+test("a bug is never sent to a person, through the command or a direct append", async () => {
+  const repo = repository();
+  const location = freshLocation();
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      const verdict = verdictTurn(REVIEWER, "2026-01-01T00:00:00.000Z");
+      yield* Log.append([verdict]);
+      const opened = yield* Disagreements.justifyAsCaller(
+        location,
+        justifyRequest(repo),
+      );
+      if (opened.status !== "recorded") throw new Error(opened.status);
+      const command = yield* Effect.flip(
+        Disagreements.settleAsCaller(location, {
+          repository: repo,
+          range: "main..work",
+          disagreementId: opened.id,
+          resolution: "sent-to-person",
+          reason: "Let the owner say.",
+          evidence: [],
+          mask,
+          override: REVIEWER,
+        }),
+      );
+      const opening = (yield* Log.history({
+        kind: "review.disagreement-recorded@1",
+      }))[0]?.event;
+      if (opening?.kind !== "review.disagreement-recorded@1")
+        throw new Error("no opening");
+      const direct = yield* Effect.flip(
+        Log.append([
+          RecordEvent.parse({
+            id: mintUlid(),
+            kind: "review.disagreement-settled@1",
+            idempotencyKey: `direct:${mintUlid()}`,
+            actor: actorOf(REVIEWER),
+            occurredAt: new Date().toISOString(),
+            attribution: { range: opening.attribution.range },
+            causation: { causedBy: opened.id },
+            payload: {
+              resolution: "sent-to-person",
+              settledBy: "reviewer",
+              reason: "Let the owner say.",
+              evidence: [],
+              statedIn: verdict.id,
+            },
+          }),
+        ]),
+      );
+      const listed = yield* Disagreements.list(repo, "main..work");
+      return {
+        command: String(command.message),
+        direct: String((direct as { message?: unknown }).message),
+        listed,
+      };
+    }),
+  );
+  expect(result.command).toContain("A bug is always the reviewer's to settle");
+  expect(result.direct).toContain("A bug is always the reviewer's to settle");
+  expect(result.listed[0]!.settlements).toHaveLength(0);
 });

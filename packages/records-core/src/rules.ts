@@ -18,7 +18,7 @@ import { WorkflowRuleViolation } from "./errors.ts";
  * - A disagreement (`checkDisagreementRules`) is opened once per finding and reviewed commit, is
  *   answered on the reviewer's side only after a turn of its own that ended before the opening, is
  *   never settled by whoever opened it, and has one current settlement. A person decides only one
- *   sent to a person; only that person changes their decision.
+ *   sent to a person, never a bug; only that person changes their decision.
  * - Feedback (`checkFeedbackRules`) is recorded only by a registered human, on a target of the kind
  *   it names with the target's own attribution, and corrects only that person's current answer on
  *   the same target, so it can never supersede a disposition, a packet or another person's answer.
@@ -319,12 +319,23 @@ const checkDisagreementRules = (
     const [opening] = yield* sql<{
       actorId: string;
       occurredAt: string;
-    }>`SELECT actor_id, occurred_at FROM events
+      subject: string;
+    }>`SELECT actor_id, occurred_at, json_extract(envelope, '$.payload.subject') AS subject
+      FROM events
       WHERE id = ${disagreementId} AND kind = 'review.disagreement-recorded@1'`;
     if (opening === undefined)
       return yield* violation(
         "disagreement-unknown",
         `${disagreementId} is not a recorded disagreement`,
+      );
+    if (
+      event.kind === "review.disagreement-settled@1" &&
+      event.payload.resolution === "sent-to-person" &&
+      opening.subject === "bug"
+    )
+      return yield* violation(
+        "disagreement-bug-not-sent",
+        "A bug is always the reviewer's to settle: hold the finding or withdraw it",
       );
 
     const reviewerSide =

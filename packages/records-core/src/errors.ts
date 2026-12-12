@@ -152,7 +152,8 @@ export class WorkflowRuleViolation extends Data.TaggedError(
     | "disagreement-own-settlement"
     | "disagreement-turn-not-before"
     | "disagreement-settlement-not-current"
-    | "disagreement-not-sent-to-person";
+    | "disagreement-not-sent-to-person"
+    | "disagreement-bug-not-sent";
   readonly message: string;
 }> {}
 
