@@ -785,7 +785,7 @@ test("a plan's pull request follows its pushed and reviewed head through merge",
 	expect(Object.values(recorded).map(lane => lane.path)).toEqual(expect.arrayContaining([dirtyLane!.path, movedLane!.path]));
 	expect(Object.values(recorded).map(lane => lane.path)).not.toContain(firstLane.path);
 	expect(log.filter(event => event.startsWith("pull.") && event !== "pull.merge.failed")).toEqual([
-		"pull.draft.opened", "pull.ready", "pull.review.stale", "pull.ready", "pull.merged",
+		"pull.branch.missing", "pull.draft.opened", "pull.ready", "pull.review.stale", "pull.ready", "pull.merged",
 	]);
 
 	const other = await run.draft(revisedText);
@@ -1524,6 +1524,34 @@ test("the path scope's turn opens a draft pull request at the landed head", asyn
 	expect(openedDuringTurn).toBe(false);
 	await until(() => run.runs.slice(priorRuns).some(event => event.chat === scoped && event.outcome === "done"));
 	expect(pulls.get(plan.branch)).toMatchObject({ branch: plan.branch, isDraft: true, headRefOid: head, state: "OPEN" });
+});
+
+// A real agent turn and Git remote show whether the host recovers after a failed push.
+test("an agent's next turn pushes the landed branch and opens its draft after origin recovers", async () => {
+	const { run, pulls } = await setupPulls();
+	const { fixture, watch } = run;
+	const { chat, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const remoteHead = () => git(origin, "for-each-ref", "--format=%(objectname)", ref).trim();
+	git(origin, "update-ref", "-d", ref);
+	git(fixture.project, "remote", "set-url", "origin", join(fixture.root, "missing origin"));
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	expect((await land("land-before-origin-recovers", { notice: true })).error).toBe(false);
+	const delivered = await watch.until("message", message => message.text.includes("could not push"));
+	expect(delivered.text).toContain("missing origin");
+	expect(delivered.text).toContain("agent_message");
+	expect(delivered.text).toMatch(/do not push .*from a shell/i);
+	expect(remoteHead()).toBe("");
+	expect(pulls.has(plan.branch)).toBe(false);
+
+	git(fixture.project, "remote", "set-url", "origin", origin);
+	const priorRuns = run.runs.length;
+	fixture.script(fauxAssistantMessage("Checked the plan branch."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Check the plan branch.", chat) });
+	await until(() => run.runs.slice(priorRuns).some(event => event.chat === chat && event.outcome === "done"));
+	expect(remoteHead()).toBe(head);
+	expect(pulls.get(plan.branch)).toMatchObject({ isDraft: true, headRefOid: head, state: "OPEN" });
+	expect(watch.of("message").filter(message => message.text.includes("could not push"))).toEqual([delivered]);
 });
 
 // A retry can hit the same remote refusal after the host records the landing.
