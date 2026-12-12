@@ -1,7 +1,7 @@
-import { Database } from "bun:sqlite";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { quote } from "@ace/channel/git";
+import { openAsItStands } from "@neuve/records-core/read-only";
 import { z } from "zod";
 import { isolateName } from "./isolate";
 
@@ -50,12 +50,13 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer)
 				const storage = join(path, "channel.sqlite");
 				const info = await lstat(storage).catch(error => { if (!absent(error)) throw error; });
 				if (info?.isFile()) {
-					const db = new Database(storage, { readonly: true });
+					const { database } = openAsItStands(storage);
 					try {
-						for (const { id } of db.query<{ id: string }, []>("SELECT CAST(id AS TEXT) AS id FROM conversations").all()) {
+						const rows = database.prepare("SELECT CAST(id AS TEXT) AS id FROM conversations").all() as { id: string }[];
+						for (const { id } of rows) {
 							if (chatId(id)) candidates.add(isolateName(entry.name, Number(id)));
 						}
-					} finally { db.close(); }
+					} finally { database.close(); }
 				}
 			} catch (error) { result.issues.push(`Could not read ownership state for channel ${entry.name}: ${detail(error)}`); }
 		}

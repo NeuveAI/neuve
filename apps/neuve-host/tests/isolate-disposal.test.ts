@@ -1,8 +1,8 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { disposeWorkspaceIsolates, isolateDisposalWarning } from "../src/isolate-disposal";
 import { isolateName } from "../src/isolate";
 
@@ -17,7 +17,8 @@ async function fixture(work: (home: string) => Promise<void>) {
 		const path = join(home, "channels", channel);
 		await mkdir(path, { recursive: true });
 		await writeFile(join(path, "channel.json"), JSON.stringify({ version: 2, id: channel, archived: true }));
-		const db = new Database(join(path, "channel.sqlite"));
+		const db = new DatabaseSync(join(path, "channel.sqlite"));
+		db.exec("PRAGMA journal_mode=WAL");
 		db.exec("CREATE TABLE conversations (id INTEGER PRIMARY KEY); INSERT INTO conversations VALUES (1), (2)");
 		db.close();
 		await mkdir(join(home, "isolates", "clones"), { recursive: true });
