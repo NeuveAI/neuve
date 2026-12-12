@@ -65,8 +65,11 @@ export type CallerResolution =
    * while another harness's variable named no live session.
    */
   | { readonly _tag: "Unavailable" }
-  /** Ancestry was checked and no live agent session or Ace chat was identified. */
-  | { readonly _tag: "None" };
+  /**
+   * Ancestry was checked and no live agent session or Ace chat was identified. `aceChannel` names
+   * an Ace channel that encloses the process although none of its chats was named.
+   */
+  | { readonly _tag: "None"; readonly aceChannel?: string | undefined };
 
 /**
  * Parses a `--session` override: `<harness>:<session id>[/<subagent id>]` with a supported harness, or
@@ -216,7 +219,7 @@ export const resolveCaller = (
             (options.environment ?? process.env)[ACE_CHAT_VARIABLE],
           );
           return chat === undefined
-            ? { _tag: "None" }
+            ? { _tag: "None", aceChannel: session.sessionId }
             : { _tag: "Linked", method: "ancestry", ...chat };
         }
         return {

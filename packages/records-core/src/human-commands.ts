@@ -64,7 +64,7 @@ export interface NewComment {
   readonly anchor?: Anchor | undefined;
 }
 
-const registration = (person: Person) =>
+export const registration = (person: Person) =>
   Effect.gen(function* () {
     const email = person.email.trim();
     if (email === "" || !email.includes("@"))
