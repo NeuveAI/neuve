@@ -1765,7 +1765,7 @@ test("a run's newest cumulative packet is its card's own: exact, its lanes count
   expect((await snapshot()).progress).toEqual(finished);
 }, 30000);
 
-test("isolated chats listing proof from the same base see only their own history", async () => {
+test("a shared base and a fetched commit do not share another chat’s proof", async () => {
   const channel = "proof-fixture";
   await execute(withStore(root, "create", Effect.void));
   const restore =
@@ -1775,52 +1775,90 @@ test("isolated chats listing proof from the same base see only their own history
           process.pid,
         )
       : undefined;
+  const mirror = join(root, ".git", "proof-mirror");
+  git("clone", "--bare", "--quiet", root, mirror);
+  const otherRef = "refs/neuve/agents/proof-2";
+  const other = git(
+    "-C",
+    mirror,
+    "-c",
+    "user.name=Other",
+    "-c",
+    "user.email=other@example.test",
+    "commit-tree",
+    `${head}^{tree}`,
+    "-p",
+    head,
+    "-m",
+    "Other chat",
+  );
+  git("-C", mirror, "update-ref", otherRef, other);
+  git("fetch", "--quiet", mirror, `${otherRef}:${otherRef}`);
+  const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          NEUVE_SESSION: "",
+          NEUVE_WORKSPACE_PROJECT: "",
+          ...env,
+        },
+      },
+    );
+    return {
+      code: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
   const lanes = [1, 2].map((chat) => {
     const branch = `proof/chat-${chat}`;
     const headRef = `refs/neuve/agents/proof-${chat}`;
-    const tip = git("commit-tree", "HEAD^{tree}", "-p", head, "-m", branch);
+    const tip =
+      chat === 2
+        ? other
+        : git("commit-tree", `${head}^{tree}`, "-p", other, "-m", branch);
     git("update-ref", `refs/heads/${branch}`, head);
     git("update-ref", headRef, tip);
     const range = `${head}..${tip}`;
-    const run = (...args: string[]) => {
-      const result = Bun.spawnSync(
-        [
-          process.execPath,
-          "--no-env-file",
-          join(import.meta.dir, "../src/cli.ts"),
-          ...args,
-        ],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            ...Identity.aceChatEnvironment(channel, chat),
-            NEUVE_SESSION: "",
-            NEUVE_WORKSPACE_PROJECT: "",
-            NEUVE_ISOLATE_LANE: JSON.stringify({
-              branch,
-              headRef,
-              head: tip,
-              scope: [],
-              worktree: { head: tip, dirty: false, scope: "tracked-tree" },
-            }),
-          },
-        },
-      );
-      return {
-        code: result.exitCode,
-        stdout: result.stdout.toString(),
-        stderr: result.stderr.toString(),
-      };
+    const env = {
+      ...Identity.aceChatEnvironment(channel, chat),
+      NEUVE_ISOLATE_LANE: JSON.stringify({
+        branch,
+        headRef,
+        head: tip,
+        scope: [],
+        worktree: { head: tip, dirty: false, scope: "tracked-tree" },
+      }),
     };
-    return { branch, headRef, tip, range, run };
+    return {
+      branch,
+      headRef,
+      tip,
+      range,
+      run: (...args: string[]) => cli(env, ...args),
+    };
   });
   const close = await Sessions.openAceChannelSession(root, channel, (error) => {
     throw error;
   });
   try {
     expect(close).toBeDefined();
-    for (const { branch, range, run } of lanes) {
+    const first = lanes[0]!;
+    const host = {
+      branch: "host",
+      range: first.range,
+      run: (...args: string[]) =>
+        cli(Identity.aceChatEnvironment(channel, 3), ...args),
+    };
+    for (const { branch, range, run } of [host, ...lanes]) {
       expect(
         run(
           "proof",
@@ -1854,7 +1892,21 @@ test("isolated chats listing proof from the same base see only their own history
         expect.objectContaining({ claim: branch, revision: tip }),
       ]);
     }
-    const first = lanes[0]!;
+    const all = cli({}, "proof", "list", first.range, "--json");
+    expect(all.code).toBe(0);
+    expect(
+      JSON.parse(all.stdout)
+        .records.map((row: { claim: string }) => row.claim)
+        .sort(),
+    ).toEqual(["host", "proof/chat-1", "proof/chat-2"]);
+    const missing = cli(
+      { NEUVE_ISOLATE_LANE: "", NEUVE_ACE_CHAT: "missing/1" },
+      "proof",
+      "list",
+      first.range,
+    );
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("Records could not identify this chat.");
     expect(first.run("review", first.range, "--detach")).toMatchObject({
       code: 1,
       stderr:

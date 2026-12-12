@@ -10,21 +10,15 @@ import { z } from "zod";
 import type { Log } from "@ace/channel";
 import { readThrough } from "@ace/channel/workspace";
 import { Identity, resolveStoreLocation } from "@neuve/records-core/capture";
-import { GitOid, MAX_SCOPE_DOCUMENTS, PROOF_TEXT_MAX, Ulid } from "@neuve/records-schema";
+import { GitOid, MAX_SCOPE_DOCUMENTS, Ulid } from "@neuve/records-schema";
+import { BudgetRefused, BudgetUnavailable, BudgetWaitTimedOut } from "../../../packages/harness/src/budget/local.ts";
+import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import { acquirePool, poolsHeld } from "../../../packages/harness/src/budget/pool.ts";
 import { maskCredentials } from "../../../packages/harness/src/masking.ts";
 import { workerEnv } from "./keys";
 import { secretName } from "./plugin-manifest";
 import { tail } from "./tail";
-import { MAX_LINE } from "./isolate-wire";
-
-/**
- * Per VM the worker holds one running request, one waiting and one incoming line.
- * Each line takes at most 64 KiB for the command and 6 MiB for proof text, since
- * a UTF-16 code unit can take six bytes in JSON. Files travel separately.
- */
-const MAX_COMMAND_BYTES = 64 * 1024;
-export const MAX_NEUVE_LINE = MAX_COMMAND_BYTES + 6 * PROOF_TEXT_MAX;
-export const MAX_NEUVE_PENDING = 2;
+import { MAX_COMMAND_BYTES, MAX_LINE, PROOF_TEXT_MAX } from "./isolate-wire";
 
 const argument = (value: unknown): value is string => typeof value === "string" && !value.includes("\0");
 export const NeuveCall = z.strictObject({
@@ -47,6 +41,7 @@ type Lane = { branch: string; base: string | undefined; refs: { head: string } }
 
 export type NeuveHost = {
 	command: readonly string[];
+	admit?: typeof acquirePool;
 	lane(chat: number, cwd: string): Promise<Lane | undefined>;
 };
 
@@ -193,12 +188,6 @@ async function bindCommits({ command, clone, lane, git, source, say }: {
 	return { head, worktree };
 }
 
-export function refuseNeuve(argv: string[], chat: number, log: Log, refused: string, ms: number): Result {
-	const command = commandName(argv) ?? (denied.has(argv[0]!) ? argv[0] : "unknown");
-	log("warn", "isolate.neuve", { chat, command, code: 1, ms, refused });
-	return { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
-}
-
 /** The pipe fixes the caller. The CLI opens only copies of the files read through that pipe. */
 export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], source: Source): Promise<Result> {
 	const { chat, channel, project, clone, host, log, signal, run } = source;
@@ -258,12 +247,32 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 		}
 		signal.throwIfAborted();
 		const store = await Effect.runPromise(resolveStoreLocation(project));
-		const child = Bun.spawn([...host.command, ...args], {
-			cwd: project, env, signal, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe",
+		const held = process.env.NEUVE_POOLS_HELD;
+		const grant = await (host.admit ?? acquirePool)({
+			pool: "agent", owner: repositoryOwner(project), command: ["neuve", name], cwd: project, held, signal,
 		});
-		const [stdout, stderr, code] = await Promise.all([
-			tail(child.stdout, MAX_LINE), tail(child.stderr, MAX_LINE), child.exited,
-		]);
+		let stdout, stderr, code;
+		try {
+			signal.throwIfAborted();
+			env.NEUVE_POOLS_HELD = poolsHeld("agent", held);
+			const input = stdin === undefined ? "ignore" : new Blob([stdin]);
+			const child = Bun.spawn([...host.command, ...args], {
+				cwd: project, env, signal,
+				stdio: grant?.descriptor === undefined ? [input, "pipe", "pipe"] : [input, "pipe", "pipe", grant.descriptor],
+			});
+			try {
+				grant?.setPid?.(child.pid);
+				[stdout, stderr, code] = await Promise.all([
+					tail(child.stdout, MAX_LINE), tail(child.stderr, MAX_LINE), child.exited,
+				]);
+			} catch (error) {
+				child.kill();
+				await child.exited;
+				throw error;
+			}
+		} finally {
+			await grant?.release();
+		}
 		if (stdout.length + stderr.length + notices.length >= MAX_LINE) throw new Refusal("The command output is too large.");
 		const secrets = Object.entries(workerEnv()).flatMap(([key, value]) => value && secretName(key) ? [value] : []);
 		const redact = (text: string) => maskCredentials(text, [store.directory, directory ?? "", ...secrets])
@@ -276,10 +285,15 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 		return result;
 	} catch (error) {
 		const refused = error instanceof Refusal ? error.message
+			: error instanceof BudgetWaitTimedOut ? "Timed out connecting to the runtime engine. Try again."
+			: error instanceof BudgetRefused ? "Machine budget refused the request. Try again."
+			: error instanceof BudgetUnavailable ? "The runtime engine is unavailable. Try again."
 			: error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS_")
 				? "This option is unknown or invalid in an isolate."
 				: "The host could not run this command. Check its arguments with --help.";
-		return refuseNeuve(argv, chat, log, refused, Math.round(performance.now() - start));
+		const command = name ?? (denied.has(argv[0]!) ? argv[0] : "unknown");
+		log("warn", "isolate.neuve", { chat, command, code: 1, ms: Math.round(performance.now() - start), refused });
+		return { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
 	} finally {
 		if (directory) await rm(directory, { recursive: true, force: true });
 	}

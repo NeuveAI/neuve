@@ -1123,13 +1123,12 @@ export interface RangeProofs {
 
 /**
  * Lists proof for commits in the range and records made against the same base, newest first.
- * A shared base can include other lanes and rewritten commits. With historyOnly, only revisions
- * reachable from the range head count toward the listing or its limit.
+ * With an actor, only that actor's records count toward the listing and its limit.
  */
 export const list = (options: {
   readonly repository: string;
   readonly range: Range;
-  readonly historyOnly?: boolean;
+  readonly actorId?: string | undefined;
   readonly ownedPaths?: ReadonlyArray<string> | undefined;
 }) =>
   Effect.gen(function* () {
@@ -1148,29 +1147,19 @@ export const list = (options: {
       });
     const inRange = new Set(commits);
     const ids = new Set<string>();
+    const actor =
+      options.actorId === undefined
+        ? sql``
+        : sql`AND actor_id = ${options.actorId}`;
     const sameBase = yield* sql<{
       eventId: string;
-      revision: string;
-    }>`SELECT event_id, revision FROM projection_proofs WHERE base_oid = ${range.baseOid}`;
-    const history = new Map<string, boolean>();
-    for (const { eventId, revision } of sameBase) {
-      if (options.historyOnly && !inRange.has(revision)) {
-        if (!history.has(revision))
-          history.set(
-            revision,
-            yield* isAncestor(options.repository, revision, range.headOid).pipe(
-              Effect.orElseSucceed(() => false),
-            ),
-          );
-        if (!history.get(revision)) continue;
-      }
-      ids.add(eventId);
-    }
+    }>`SELECT event_id FROM projection_proofs WHERE base_oid = ${range.baseOid} ${actor}`;
+    for (const row of sameBase) ids.add(row.eventId);
     for (let index = 0; index < commits.length; index += 500) {
       const page = commits.slice(index, index + 500);
       const rows = yield* sql<{
         eventId: string;
-      }>`SELECT event_id FROM projection_proofs WHERE ${sql.in("revision", page)}`;
+      }>`SELECT event_id FROM projection_proofs WHERE ${sql.in("revision", page)} ${actor}`;
       for (const row of rows) ids.add(row.eventId);
     }
     // ULIDs sort by time: newest first.

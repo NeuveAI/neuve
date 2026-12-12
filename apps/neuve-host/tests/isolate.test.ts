@@ -14,6 +14,8 @@ import { quote } from "@ace/channel/git";
 import { lanePlace } from "@ace/channel/external-lanes";
 import { readThrough } from "@ace/channel/workspace";
 
+import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 
@@ -38,6 +40,7 @@ case "$1" in
 		if [ "$1" = bun ]; then
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
+				double) printf '{"neuve":1,"request":{"argv":["--version"],"cwd":"/"}}\n{"neuve":2,"request":{"argv":["--version"],"cwd":"/"}}\n'; exec sleep 30 ;;
 				forged) echo '{"neuve":1,"request":{"argv":["jobs"],"cwd":"/","chat":2},"call":1}'; exec sleep 30 ;;
 				stdin) echo '{"neuve":1,"request":{"argv":["--version"],"cwd":"/","stdin":"x"}}'; exec sleep 30 ;;
 				argv) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["vent","é".repeat(40000)],cwd:"/"}}))'; exec sleep 30 ;;
@@ -208,6 +211,23 @@ test.each(["forged", "stdin", "argv", "oversized", "flood"])("a %s neuve request
 		process.env.SERVER = "";
 		expect((await env.exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.close();
+	});
+});
+
+test("a second neuve request before the host replies cuts the link", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		process.env.SERVER = "double";
+		const cuts: unknown[] = [];
+		const set = isolates({
+			root, channel: "c", project: folder, container,
+			log: (_level, event, fields) => { if (event === "isolate.cut") cuts.push(fields); },
+		});
+		try {
+			expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(false);
+			expect(cuts).toMatchObject([{ reason: "a second neuve request before the first reply" }]);
+		} finally {
+			await set.close();
+		}
 	});
 });
 
@@ -1170,7 +1190,7 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			const stdin = args.includes("--stdin") ? await Bun.stdin.text() : null;
 			const record = {
 				args, lane, files, stdin, contents: files.map(file => readFileSync(file, "hex")),
-				project: process.cwd(), chat: process.env.NEUVE_ACE_CHAT, guest: process.env.ONLY_IN_VM,
+				project: process.cwd(), chat: process.env.NEUVE_ACE_CHAT, held: process.env.NEUVE_POOLS_HELD, guest: process.env.ONLY_IN_VM,
 				arrived: lane && Bun.spawnSync(["git", "rev-parse", lane.headRef]).stdout.toString().trim(),
 			};
 			appendFileSync(${JSON.stringify(receipt)}, JSON.stringify(record) + "\\n");
@@ -1181,12 +1201,14 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			process.exitCode = 7;
 		`);
 		const calls: unknown[] = [];
+		let admissions = 0;
 		const set = isolates({
 			root, channel: "c", project: folder, lanes, container,
 			log: (_level, event, fields) => { if (event === "isolate.neuve") calls.push(fields); },
 			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
 			neuve: {
 				command: [process.execPath, cli],
+				async admit() { admissions++; return undefined; },
 				async lane(chat, cwd) {
 					if (chat === 1 && cwd === path) return { branch, base: "refs/heads/trunk", refs: { head: set.ref(1, path) } };
 				},
@@ -1253,12 +1275,14 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			const records = (await readFile(receipt, "utf8")).trim().split("\n").map(line => JSON.parse(line));
 			const expected = [...allowed, ["--version"], ["--version"]];
 			expect(records).toHaveLength(expected.length);
+			expect(admissions).toBe(expected.length);
 			const head = git(path, "rev-parse", "HEAD");
 			expect(head).not.toBe(fork);
 			expect(git(folder, "rev-parse", branch)).toBe(fork);
 			for (const [i, record] of records.entries()) {
 				expect(record).toMatchObject({ project: folder, chat: "c/1" });
 				expect(record.guest).toBeUndefined();
+				expect(record.held.split(",")).toContain("agent");
 				expect(record.args[0]).toBe(expected[i][0]);
 				for (const file of record.files) {
 					expect(output).not.toContain(file);
@@ -1287,48 +1311,65 @@ test("neuve answers only for the calling clone and its commits, including a comm
 	});
 }, 60_000);
 
-test("one large proof waits while a proof runs and the same link answers after the flood", async () => {
+test("neuve waits for an agent slot and returns it when the host command exits", async () => {
 	await fixture(async ({ root, folder, container }) => {
-		const { git } = await project(root, folder);
-		const lanes = { lanes: join(root, "lanes"), name: "channel" };
-		const { branch, path } = lanePlace(lanes, "proof");
-		git(folder, "branch", branch);
-		const cli = join(root, "cli.ts");
-		await writeFile(cli, 'console.log(process.argv[2] === "--version" ? "still connected" : (await Bun.stdin.text()).length);');
-		const requests = 8;
-		const gate = Promise.withResolvers<void>();
-		let refused = 0;
+		await project(root, folder);
+		const budget = new Scheduler(1);
+		const slot: Request = {
+			owner: repositoryOwner(folder),
+			priority: { class: "interactive", position: "new", stage: 0 },
+			resource: { kind: "pool", pool: "agent", job: { pid: process.pid, command: "neuve --version", cwd: folder, since: Date.now() } },
+		};
+		const blocker = await budget.admit(slot);
+		const waiting = Promise.withResolvers<void>();
+		let admission: unknown;
 		const set = isolates({
-			root, channel: "c", project: folder, lanes, container,
-			log: (_level, event, fields) => {
-				if (event === "isolate.neuve" && fields?.refused && ++refused === requests - 2) gate.resolve();
-			},
-			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+			root, channel: "c", project: folder, container, log,
 			neuve: {
-				command: [process.execPath, cli],
-				async lane(chat, cwd) {
-					await gate.promise;
-					return { branch, base: "refs/heads/main", refs: { head: set.ref(chat, cwd) } };
+				command: [process.execPath],
+				async lane() { return undefined; },
+				admit(input) {
+					admission = input;
+					return budget.admit(slot, input.signal, () => waiting.resolve());
 				},
 			},
 		});
 		try {
-			const env = set.env(path, 1);
 			let output = "";
-			const commands = [
-				"git commit -q --allow-empty -m proof",
-				...Array(requests).fill("head -c 1048576 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --kind log --claim ok --requirement ok --stdin &"),
-				"wait", "neuve --version",
-			];
-			const result = await env.exec(commands.join("\n"), { onOutput: text => { output += text; } },
-				withAbortSignal(AbortSignal.timeout(20_000), BACKGROUND_CONTEXT));
-			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			expect(output.match(/Another neuve command from this chat is still running\. Run this one again when it ends\./g)).toHaveLength(requests - 2);
-			expect(output.match(/1048576/g)).toHaveLength(2);
-			expect(output).toContain("still connected");
+			const running = set.env(folder, 1).exec("neuve --version", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			await Promise.race([waiting.promise, running.then(() => { throw new Error("Command finished before admission"); })]);
+			expect(admission).toMatchObject({
+				pool: "agent", owner: slot.owner, command: ["neuve", "--version"], cwd: folder, held: process.env.NEUVE_POOLS_HELD,
+			});
+			expect(output).toBe("");
+			await blocker.release();
+			expect(await running).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toBe(Bun.version + "\n");
+			expect(budget.jobs()).toEqual([]);
 		} finally {
-			gate.resolve();
 			await set.close();
 		}
 	});
-}, 30_000);
+}, 20_000);
+
+test("oversized proof stdin is refused on the socket and the same shell can still run neuve", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const set = isolates({
+			root, channel: "c", project: folder, container, log,
+			neuve: { command: [process.execPath], async admit() { return undefined; }, async lane() { throw new Error("Proof reached the host"); } },
+		});
+		try {
+			let output = "";
+			const result = await set.env(folder, 1).exec([
+				"head -c 8388608 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --stdin",
+				'test "$?" = 1 || exit 99',
+				"neuve --version",
+			].join("\n"), { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output).toBe(`neuve: The request is too large. Proof text can be at most 1 MiB.\n${Bun.version}\n`);
+		} finally {
+			await set.close();
+		}
+	});
+}, 20_000);

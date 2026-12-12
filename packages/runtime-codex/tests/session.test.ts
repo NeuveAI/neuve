@@ -3004,6 +3004,7 @@ describe("an agent in an isolate", () => {
             ]);
             expect(written(process, "turn/start")[0]!.params).toMatchObject({
               environments,
+              sandboxPolicy: { networkAccess: true },
             });
           }
           expect(written(clean!, "thread/start")[0]!.params).toMatchObject({

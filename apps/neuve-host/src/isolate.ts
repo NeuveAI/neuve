@@ -29,8 +29,8 @@ import { SharedWork } from "@neuve/records-core/shared-work";
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { tail } from "./tail";
 
-import { MAX_LINE } from "./isolate-wire";
-import { answerNeuve, MAX_NEUVE_LINE, MAX_NEUVE_PENDING, NeuveCall, refuseNeuve, type NeuveHost } from "./isolate-neuve";
+import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
+import { answerNeuve, NeuveCall, type NeuveHost } from "./isolate-neuve";
 import { isolateScript } from "./isolate-bundle" with { type: "macro" };
 
 const SERVER = isolateScript("isolate-server");
@@ -869,8 +869,6 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#server?: Bun.Subprocess<"pipe", "pipe", "pipe">;
 		#clones = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
-		#neuve = Promise.resolve();
-		#pendingNeuve = 0;
 		#stopping = false;
 		#cut = new AbortController();
 
@@ -969,7 +967,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const active = new AbortController();
 			void child.exited.then(() => active.abort());
 			const signal = AbortSignal.any([this.cut, closing.signal, active.signal]);
+			let answering = false;
 			const answer = async ({ neuve: id, request }: NeuveCall) => {
+				answering = true;
 				const cwd = resolve(request.cwd);
 				const clone = [...this.#clones].find(path => cwd === path || cwd.startsWith(path + "/"));
 				const reply = await answerNeuve(request, {
@@ -979,6 +979,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					run: argv => run(argv, undefined, signal),
 					push: (path, say) => this.push(path, say),
 				});
+				answering = false;
 				if (!signal.aborted) await send({ neuve: id, reply });
 			};
 			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
@@ -1024,18 +1025,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						try {
 							const reply: unknown = JSON.parse(line);
 							if (typeof reply === "object" && reply && "neuve" in reply) {
+								if (answering) return this.cutOff("a second neuve request before the first reply", child);
 								if (bytes > MAX_NEUVE_LINE) return tooLong();
 								const call = NeuveCall.safeParse(reply);
 								if (!call.success) return this.cutOff("invalid neuve request", child);
-								if (this.#pendingNeuve >= MAX_NEUVE_PENDING) {
-									const reason = "Another neuve command from this chat is still running. Run this one again when it ends.";
-									await send({ neuve: call.data.neuve, reply: refuseNeuve(call.data.request.argv, this.chat, log, reason, 0) });
-									continue;
-								}
-								this.#pendingNeuve++;
-								this.#neuve = this.#neuve.then(() => {
-									if (!signal.aborted) return answer(call.data);
-								}).catch(() => this.cutOff("could not answer neuve", child)).finally(() => { this.#pendingNeuve--; });
+								void answer(call.data).catch(() => this.cutOff("could not answer neuve", child));
 							} else if (isReply(reply)) this.link.receive(reply);
 							else return this.cutOff("a line that names no call", child);
 						} catch (error) {

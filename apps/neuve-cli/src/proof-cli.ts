@@ -11,6 +11,8 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import { ProofInput } from "@neuve/records-schema";
 import {
   Blobs,
+  Caller,
+  Identity,
   Proofs,
   PublishedPackets,
   ReviewStats,
@@ -156,10 +158,22 @@ const listCommand = async (args: ReadonlyArray<string>) => {
           repository,
           positionals[0] ?? "",
         );
+        let actorId: string | undefined;
+        if (isolated) {
+          const caller = yield* Caller.resolveCaller(location);
+          if (
+            caller._tag !== "Linked" ||
+            caller.harness !== Identity.ACE_CHANNEL_HARNESS
+          )
+            return yield* Effect.fail(
+              usageFailure("Records could not identify this chat."),
+            );
+          actorId = caller.actorId;
+        }
         return yield* Proofs.list({
           repository,
           range,
-          historyOnly: isolated,
+          actorId,
           ownedPaths: values.path,
         });
       }).pipe(Effect.provide(Blobs.layer(location))),
