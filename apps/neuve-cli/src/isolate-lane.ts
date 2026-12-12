@@ -17,6 +17,8 @@ const lane = z.strictObject({
 const value = process.env.NEUVE_ISOLATE_LANE;
 delete process.env.NEUVE_ISOLATE_LANE;
 export const isolated = value !== undefined;
+export const hostSetup =
+  "Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.";
 export const isolateLane = value ? lane.parse(JSON.parse(value)) : undefined;
 
 /** A failed chat lookup must never attribute the request to the host's Git user. */

@@ -10,21 +10,35 @@ import { z } from "zod";
 import type { Log } from "@ace/channel";
 import { readThrough } from "@ace/channel/workspace";
 import { Identity, resolveStoreLocation } from "@neuve/records-core/capture";
-import { GitOid, MAX_SCOPE_DOCUMENTS, Ulid } from "@neuve/records-schema";
+import { GitOid, MAX_SCOPE_DOCUMENTS, PROOF_TEXT_MAX, Ulid } from "@neuve/records-schema";
 import { maskCredentials } from "../../../packages/harness/src/masking.ts";
 import { workerEnv } from "./keys";
 import { secretName } from "./plugin-manifest";
 import { tail } from "./tail";
 import { MAX_LINE } from "./isolate-wire";
 
-const argument = z.string().refine(value => !value.includes("\0"));
+/**
+ * Per VM the worker holds one running request, one waiting and one incoming line.
+ * Each line takes at most 64 KiB for the command and 6 MiB for proof text, since
+ * a UTF-16 code unit can take six bytes in JSON. Files travel separately.
+ */
+const MAX_COMMAND_BYTES = 64 * 1024;
+export const MAX_NEUVE_LINE = MAX_COMMAND_BYTES + 6 * PROOF_TEXT_MAX;
+export const MAX_NEUVE_PENDING = 2;
+
+const argument = (value: unknown): value is string => typeof value === "string" && !value.includes("\0");
 export const NeuveCall = z.strictObject({
 	neuve: z.int().positive(),
 	request: z.strictObject({
-		argv: z.array(argument),
-		cwd: argument.refine(path => path.startsWith("/")),
-		stdin: z.string().optional(),
+		// A separate error per malformed argument can take more memory than the whole line.
+		argv: z.custom<string[]>(args => Array.isArray(args) && args.every(argument)),
+		cwd: z.custom<string>(path => argument(path) && path.startsWith("/")),
+		stdin: z.string().max(PROOF_TEXT_MAX).optional(),
 	}),
+}).refine(({ neuve, request: { argv, cwd, stdin } }) => {
+	if (stdin !== undefined && !(argv[0] === "proof" && argv[1] === "record" && argv.includes("--stdin"))) return false;
+	const command = { neuve, request: { argv, cwd, stdin: stdin === undefined ? undefined : "" } };
+	return Buffer.byteLength(JSON.stringify(command)) <= MAX_COMMAND_BYTES;
 });
 
 export type NeuveCall = z.infer<typeof NeuveCall>;
@@ -66,15 +80,12 @@ const options: Record<string, ParseArgsOptionsConfig> = {
 	"proof list": { path: paths, json: flag },
 	review: { branch: string, detach: flag },
 	"review show": { run: string, json: flag },
-	jobs: {},
-	"jobs inspect": {},
-	"worker status": {},
 	vent: {},
 	"--version": {},
 	"--help": {},
 };
 
-const denied = new Set(["run", "setup", "auth", "upgrade", "skills", "worker", "settings", "mcp", "records", "workspace", "semantic", "hybrid"]);
+const denied = new Set(["run", "jobs", "setup", "auth", "upgrade", "skills", "worker", "settings", "mcp", "records", "workspace", "semantic", "hybrid"]);
 
 class Refusal extends Error {}
 
@@ -108,8 +119,8 @@ function parse(argv: string[], name: string) {
 	const run = flags.get("run")?.[0];
 	const range = name === "proof record" || name === "proof list" || name === "review" ||
 		(name === "review show" && run === undefined && positionals.length > 0);
-	const count = range || name === "jobs inspect" || name === "vent" ? 1 : 0;
-	if (positionals.length !== count || (name === "jobs inspect" && !/^[1-9]\d*$/.test(positionals[0]!)) ||
+	const count = range || name === "vent" ? 1 : 0;
+	if (positionals.length !== count ||
 		(run !== undefined && !Ulid.safeParse(run).success) || (name === "vent" && positionals[0]!.startsWith("-")))
 		throw new Refusal("Check the command arguments with --help.");
 	return { kind: "command" as const, name, words, positionals, flags, range };
@@ -182,15 +193,19 @@ async function bindCommits({ command, clone, lane, git, source, say }: {
 	return { head, worktree };
 }
 
+export function refuseNeuve(argv: string[], chat: number, log: Log, refused: string, ms: number): Result {
+	const command = commandName(argv) ?? (denied.has(argv[0]!) ? argv[0] : "unknown");
+	log("warn", "isolate.neuve", { chat, command, code: 1, ms, refused });
+	return { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
+}
+
 /** The pipe fixes the caller. The CLI opens only copies of the files read through that pipe. */
 export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], source: Source): Promise<Result> {
 	const { chat, channel, project, clone, host, log, signal, run } = source;
 	const start = performance.now();
 	const name = commandName(argv);
 	let directory: string | undefined;
-	let result: Result;
 	let notices = "";
-	let refused: string | undefined;
 	try {
 		if (!name) throw new Refusal("This command is unavailable in an isolate.");
 		const parsed = parse(argv, name);
@@ -256,19 +271,16 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 			.replace(/(https?:\/\/)[^/\s"']+@/gi, "$1<masked>@")
 			.replace(/([?&](?:access_token|token|key)=)[^&\s"']+/gi, "$1<masked>")
 			.replace(/\.git\/neuve(?=\/|[\s"']|$)/g, "<store>");
-		result = { stdout: redact(stdout), stderr: redact(notices + stderr), code };
+		const result = { stdout: redact(stdout), stderr: redact(notices + stderr), code };
+		log("info", "isolate.neuve", { chat, command: name, code, ms: Math.round(performance.now() - start) });
+		return result;
 	} catch (error) {
-		refused = error instanceof Refusal ? error.message
+		const refused = error instanceof Refusal ? error.message
 			: error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS_")
 				? "This option is unknown or invalid in an isolate."
 				: "The host could not run this command. Check its arguments with --help.";
-		result = { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
+		return refuseNeuve(argv, chat, log, refused, Math.round(performance.now() - start));
 	} finally {
 		if (directory) await rm(directory, { recursive: true, force: true });
 	}
-	log(refused ? "warn" : "info", "isolate.neuve", {
-		chat, command: name ?? (denied.has(argv[0]!) ? argv[0] : "unknown"), code: result.code, ms: Math.round(performance.now() - start),
-		...(refused ? { refused } : {}),
-	});
-	return result;
 }

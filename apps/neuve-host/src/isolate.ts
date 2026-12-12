@@ -30,7 +30,7 @@ import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { tail } from "./tail";
 
 import { MAX_LINE } from "./isolate-wire";
-import { answerNeuve, NeuveCall, type NeuveHost } from "./isolate-neuve";
+import { answerNeuve, MAX_NEUVE_LINE, MAX_NEUVE_PENDING, NeuveCall, refuseNeuve, type NeuveHost } from "./isolate-neuve";
 import { isolateScript } from "./isolate-bundle" with { type: "macro" };
 
 const SERVER = isolateScript("isolate-server");
@@ -870,6 +870,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#clones = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
 		#neuve = Promise.resolve();
+		#pendingNeuve = 0;
 		#stopping = false;
 		#cut = new AbortController();
 
@@ -962,7 +963,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			this.#server = child;
 			const send = (message: unknown) => {
 				child.stdin.write(`${JSON.stringify(message)}\n`);
-				void child.stdin.flush();
+				return child.stdin.flush();
 			};
 			this.link.attach(send);
 			const active = new AbortController();
@@ -978,7 +979,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					run: argv => run(argv, undefined, signal),
 					push: (path, say) => this.push(path, say),
 				});
-				if (!signal.aborted) send({ neuve: id, reply });
+				if (!signal.aborted) await send({ neuve: id, reply });
 			};
 			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
 			let missed = 0;
@@ -998,14 +999,23 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				// Only a new chunk is searched for a line's end, so a long line is never rescanned.
 				let held: string[] = [];
 				let length = 0;
+				const workspace = '{"call":';
+				let prefix = "";
+				const fits = (part: string) => {
+					length += Buffer.byteLength(part);
+					if (prefix.length < workspace.length) prefix += part.slice(0, workspace.length - prefix.length);
+					return length <= (prefix === workspace ? MAX_LINE : MAX_NEUVE_LINE);
+				};
 				for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
 					const lines = chunk.split("\n");
 					const rest = lines.pop()!;
 					for (const part of lines) {
-						if (length + part.length > MAX_LINE) return tooLong();
+						if (!fits(part)) return tooLong();
 						const line = held.join("") + part;
 						held = [];
+						const bytes = length;
 						length = 0;
+						prefix = "";
 						if (!line) continue;
 						if (line === PONG) {
 							missed = 0;
@@ -1014,20 +1024,26 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						try {
 							const reply: unknown = JSON.parse(line);
 							if (typeof reply === "object" && reply && "neuve" in reply) {
+								if (bytes > MAX_NEUVE_LINE) return tooLong();
 								const call = NeuveCall.safeParse(reply);
 								if (!call.success) return this.cutOff("invalid neuve request", child);
+								if (this.#pendingNeuve >= MAX_NEUVE_PENDING) {
+									const reason = "Another neuve command from this chat is still running. Run this one again when it ends.";
+									await send({ neuve: call.data.neuve, reply: refuseNeuve(call.data.request.argv, this.chat, log, reason, 0) });
+									continue;
+								}
+								this.#pendingNeuve++;
 								this.#neuve = this.#neuve.then(() => {
 									if (!signal.aborted) return answer(call.data);
-								}).catch(() => this.cutOff("could not answer neuve", child));
+								}).catch(() => this.cutOff("could not answer neuve", child)).finally(() => { this.#pendingNeuve--; });
 							} else if (isReply(reply)) this.link.receive(reply);
 							else return this.cutOff("a line that names no call", child);
 						} catch (error) {
 							return this.cutOff(`a reply that isn't one: ${String(error)}`, child);
 						}
 					}
-					held.push(rest);
-					length += rest.length;
-					if (length > MAX_LINE) return tooLong();
+					if (!fits(rest)) return tooLong();
+					if (rest) held.push(rest);
 				}
 			})().catch((error: unknown) => this.cutOff(`its output could not be read: ${String(error)}`, child));
 			void (async () => {

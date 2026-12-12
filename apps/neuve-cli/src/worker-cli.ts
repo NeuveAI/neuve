@@ -1,4 +1,3 @@
-import { isolated } from "./isolate-lane.ts";
 import { InsideSharedWorkGrant } from "@neuve/records-core/shared-work-effect";
 import {
   localBudget,
@@ -412,8 +411,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         notes = new Map<number, string>(),
         retired = [],
       } = recordsMissing ? {} : queue;
-      // Machine-wide jobs include arbitrary command arguments, which can carry credentials.
-      const engine = isolated ? [] : await localBudget().jobs();
+      const engine = await localBudget().jobs();
       const poolJobs = engine === "outdated" ? [] : engine;
       if (engine === "outdated" && (!json || !recordsMissing))
         await Bun.write(

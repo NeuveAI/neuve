@@ -39,7 +39,10 @@ case "$1" in
 			case "$SERVER" in
 				garbled) echo "not a reply"; exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 				forged) echo '{"neuve":1,"request":{"argv":["jobs"],"cwd":"/","chat":2},"call":1}'; exec sleep 30 ;;
-				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 70000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
+				stdin) echo '{"neuve":1,"request":{"argv":["--version"],"cwd":"/","stdin":"x"}}'; exec sleep 30 ;;
+				argv) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["vent","é".repeat(40000)],cwd:"/"}}))'; exec sleep 30 ;;
+				oversized) bun -e 'console.log(JSON.stringify({neuve:1,request:{argv:["proof","record","a..b","--stdin"],cwd:"/",stdin:"x".repeat(1048577)}}))'; exec sleep 30 ;;
+				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 8000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
 				frozen) exec sleep 30 ;;
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
@@ -196,7 +199,7 @@ test("a VM made by an earlier build boots with this build's server", async () =>
 	});
 });
 
-test.each(["forged", "flood"])("a %s neuve request cuts the link and the next call reconnects", async server => {
+test.each(["forged", "stdin", "argv", "oversized", "flood"])("a %s neuve request cuts the link and the next call reconnects", async server => {
 	await fixture(async ({ root, folder, container }) => {
 		process.env.SERVER = server;
 		const set = isolates({ root, channel: "c", project: folder, container, log });
@@ -1143,7 +1146,7 @@ test("a reconnect that asks to resume Codex's earlier session is told it is unkn
 
 test("neuve answers only for the calling clone and its commits, including a commit in the same shell call", async () => {
 	await fixture(async ({ root, folder, container }) => {
-		const { git } = await project(root, folder);
+		const { git, mirror } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
 		const { branch, path } = lanePlace(lanes, "chat-1");
 		git(folder, "branch", "-m", "trunk");
@@ -1190,6 +1193,9 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			},
 		});
 		const env = set.env(path, 1);
+		const other = git(folder, "commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Other lane");
+		const otherRef = set.ref(2, lanePlace(lanes, "chat-2").path);
+		git(folder, "update-ref", otherRef, other);
 		const proof = ["proof", "record", "trunk..HEAD", "--kind", "log", "--claim", "private claim", "--requirement", "works"];
 		const query = ["query", "--revision", "HEAD", "--question", "private question"];
 		const allowed = [
@@ -1201,11 +1207,15 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			["review", "HEAD~1..HEAD", "--detach", "--branch", branch],
 			["review", "show", "origin/trunk..HEAD", "--json"], ["review", "show"],
 			["review", "show", "--run", "01M7ASMQ4STG89S7A1ZKEWKBCA"],
-			["jobs"], ["jobs", "inspect", "1"], ["worker", "status"], ["vent", "private vent"],
+			["vent", "private vent"],
 			["--help"], ["query", "--help"], ["proof", "--help"], ["proof", "record", "--help"], ["review", "show", "--help"],
 		];
 		const refused = [
 			["run", "id"], ["review", "main..HEAD"], ["anything"], ["query", "--unknown"], ["review show", "--help"], ["jobs", "--", "--repo"],
+			["jobs"], ["jobs", "inspect", "1"], ["worker", "status"], ["jobs", "--help"], ["worker", "status", "--help"],
+			["proof", "list", other + "..HEAD"], ["proof", "list", "HEAD~1.." + other],
+			[...proof, "--text", "observation", "--revision", other],
+			["query", "--revision", other, "--question", "read"],
 			["run", "--help"], ["review", "desk", "--help"], ["worker", "--help"], ["jobs", "--repo", "/tmp"],
 			[...proof, "--session=someone"], [...proof, "--repo", folder], ["worker", "start"], ["review", "desk"],
 			["review", "recompose"], ["jobs", "inspect", "1", "--store", folder],
@@ -1216,14 +1226,15 @@ test("neuve answers only for the calling clone and its commits, including a comm
 				[[...proof, "--file", file], [...query, "--scope", file]]),
 		];
 		try {
-			const outside = join(folder, "outside");
-			await writeFile(outside, "not for the chat");
+			expect((await env.exists(path, BACKGROUND_CONTEXT)).ok).toBe(true);
+			git(mirror, "fetch", "--quiet", "--no-tags", folder, otherRef + ":" + otherRef);
 			let output = "";
 			const commands = [
 				"set -e", "export ONLY_IN_VM=private NEUVE_ACE_CHAT=forged",
+				"git fetch -q origin " + quote(otherRef), 'test "$(git rev-parse FETCH_HEAD)" = ' + other,
 				"printf data > file", "git add file", "git commit -qm change",
 				"printf changed > file", "printf log > proof.log", "printf plan > plan.md",
-				"touch .env .env.local ignored", "echo ignored > .gitignore", "ln -s " + quote(outside) + " link",
+				"touch .env .env.local ignored", "echo ignored > .gitignore", "ln -s /etc/passwd link",
 				...allowed.map(args => (args.includes("--stdin") ? "printf observation | " : "") +
 					"neuve " + args.map(quote).join(" ") + ' || test "$?" = 7'),
 				"(neuve --version || test $? = 7) & first=$!",
@@ -1237,6 +1248,8 @@ test("neuve answers only for the calling clone and its commits, including a comm
 			expect(output).not.toContain(folder + "/.git/neuve");
 			expect(output).toContain("diagnostic Bearer <masked>");
 			expect(output).not.toContain("hidden-value");
+			expect(output.match(/The file is missing or leaves its folder/g)).toHaveLength(2);
+			expect(output.match(/The commit is outside this lane's history on the host/g)).toHaveLength(4);
 			const records = (await readFile(receipt, "utf8")).trim().split("\n").map(line => JSON.parse(line));
 			const expected = [...allowed, ["--version"], ["--version"]];
 			expect(records).toHaveLength(expected.length);
@@ -1273,3 +1286,49 @@ test("neuve answers only for the calling clone and its commits, including a comm
 		}
 	});
 }, 60_000);
+
+test("one large proof waits while a proof runs and the same link answers after the flood", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "proof");
+		git(folder, "branch", branch);
+		const cli = join(root, "cli.ts");
+		await writeFile(cli, 'console.log(process.argv[2] === "--version" ? "still connected" : (await Bun.stdin.text()).length);');
+		const requests = 8;
+		const gate = Promise.withResolvers<void>();
+		let refused = 0;
+		const set = isolates({
+			root, channel: "c", project: folder, lanes, container,
+			log: (_level, event, fields) => {
+				if (event === "isolate.neuve" && fields?.refused && ++refused === requests - 2) gate.resolve();
+			},
+			door: { async arrived(arrival) { await bringIn(folder, "c", arrival); } },
+			neuve: {
+				command: [process.execPath, cli],
+				async lane(chat, cwd) {
+					await gate.promise;
+					return { branch, base: "refs/heads/main", refs: { head: set.ref(chat, cwd) } };
+				},
+			},
+		});
+		try {
+			const env = set.env(path, 1);
+			let output = "";
+			const commands = [
+				"git commit -q --allow-empty -m proof",
+				...Array(requests).fill("head -c 1048576 /dev/zero | tr '\\000' x | neuve proof record HEAD~1..HEAD --kind log --claim ok --requirement ok --stdin &"),
+				"wait", "neuve --version",
+			];
+			const result = await env.exec(commands.join("\n"), { onOutput: text => { output += text; } },
+				withAbortSignal(AbortSignal.timeout(20_000), BACKGROUND_CONTEXT));
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(output.match(/Another neuve command from this chat is still running\. Run this one again when it ends\./g)).toHaveLength(requests - 2);
+			expect(output.match(/1048576/g)).toHaveLength(2);
+			expect(output).toContain("still connected");
+		} finally {
+			gate.resolve();
+			await set.close();
+		}
+	});
+}, 30_000);

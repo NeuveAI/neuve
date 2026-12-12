@@ -33,6 +33,7 @@ import {
   resolveStoreLocation,
   type StoreLocation,
 } from "@neuve/records-core";
+import { hostSetup, isolated } from "./isolate-lane.ts";
 import { afterMigrate } from "./installed-copy.ts";
 import { refusalFrom, refusalSentence } from "./version-skew.ts";
 
@@ -150,7 +151,9 @@ export const describeFailure = (error: unknown, fallback?: string): string => {
     const tagged = error as { _tag: string } & Record<string, unknown>;
     switch (tagged._tag) {
       case "StoreMissing":
-        return "Neuve isn't set up in this repository. Run neuve setup there first.";
+        return isolated
+          ? hostSetup
+          : "Neuve isn't set up in this repository. Run neuve setup there first.";
       case "WorkerSpawnFailed":
         return String(tagged["message"]);
       case "ProofRefused":

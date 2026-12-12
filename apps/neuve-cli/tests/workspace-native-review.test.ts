@@ -1764,3 +1764,115 @@ test("a run's newest cumulative packet is its card's own: exact, its lanes count
   // The run's own finished counts stay its own newest packet's.
   expect((await snapshot()).progress).toEqual(finished);
 }, 30000);
+
+test("isolated chats listing proof from the same base see only their own history", async () => {
+  const channel = "proof-fixture";
+  await execute(withStore(root, "create", Effect.void));
+  const restore =
+    Ancestry.snapshotProcesses() === undefined
+      ? mockProcessTable(
+          `${process.pid} 1 Sat Oct 17 13:30:35 2026 bun`,
+          process.pid,
+        )
+      : undefined;
+  const lanes = [1, 2].map((chat) => {
+    const branch = `proof/chat-${chat}`;
+    const headRef = `refs/neuve/agents/proof-${chat}`;
+    const tip = git("commit-tree", "HEAD^{tree}", "-p", head, "-m", branch);
+    git("update-ref", `refs/heads/${branch}`, head);
+    git("update-ref", headRef, tip);
+    const range = `${head}..${tip}`;
+    const run = (...args: string[]) => {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          join(import.meta.dir, "../src/cli.ts"),
+          ...args,
+        ],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            ...Identity.aceChatEnvironment(channel, chat),
+            NEUVE_SESSION: "",
+            NEUVE_WORKSPACE_PROJECT: "",
+            NEUVE_ISOLATE_LANE: JSON.stringify({
+              branch,
+              headRef,
+              head: tip,
+              scope: [],
+              worktree: { head: tip, dirty: false, scope: "tracked-tree" },
+            }),
+          },
+        },
+      );
+      return {
+        code: result.exitCode,
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      };
+    };
+    return { branch, headRef, tip, range, run };
+  });
+  const close = await Sessions.openAceChannelSession(root, channel, (error) => {
+    throw error;
+  });
+  try {
+    expect(close).toBeDefined();
+    for (const { branch, range, run } of lanes) {
+      expect(
+        run(
+          "proof",
+          "record",
+          range,
+          "--kind",
+          "log",
+          "--text",
+          "output",
+          "--claim",
+          branch,
+          "--requirement",
+          "Own lane",
+        ),
+      ).toMatchObject({
+        code: 0,
+        stdout: expect.stringContaining("Proof recorded"),
+      });
+    }
+    for (const { branch, range, tip, run } of lanes) {
+      const listed = run(
+        "proof",
+        "list",
+        range,
+        "--path",
+        "notes/other.txt",
+        "--json",
+      );
+      expect(listed.code).toBe(0);
+      expect(JSON.parse(listed.stdout).records).toEqual([
+        expect.objectContaining({ claim: branch, revision: tip }),
+      ]);
+    }
+    const first = lanes[0]!;
+    expect(first.run("review", first.range, "--detach")).toMatchObject({
+      code: 1,
+      stderr:
+        "neuve: Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.\n",
+    });
+    const vent = first.run("vent", "Missing access");
+    expect(vent.code).toBe(0);
+    expect(vent.stdout).toContain("Vent recorded");
+    expect(vent.stdout + vent.stderr).not.toContain(root);
+    const repeated = first.run("vent", "Still missing access");
+    expect(repeated.stdout).toContain("the earlier one is kept");
+    expect(repeated.stdout + repeated.stderr).not.toContain(root);
+  } finally {
+    await close?.();
+    restore?.();
+    for (const { branch, headRef } of lanes) {
+      git("update-ref", "-d", headRef);
+      git("update-ref", "-d", `refs/heads/${branch}`);
+    }
+  }
+}, 30_000);

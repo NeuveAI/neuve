@@ -1,4 +1,4 @@
-import { isolateLane } from "./isolate-lane.ts";
+import { isolated, isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
 import {
   parseCliArgs,
@@ -159,6 +159,7 @@ const listCommand = async (args: ReadonlyArray<string>) => {
         return yield* Proofs.list({
           repository,
           range,
+          historyOnly: isolated,
           ownedPaths: values.path,
         });
       }).pipe(Effect.provide(Blobs.layer(location))),
