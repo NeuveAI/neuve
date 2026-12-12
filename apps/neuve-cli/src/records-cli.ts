@@ -154,6 +154,7 @@ export const describeFailure = (error: unknown, fallback?: string): string => {
       case "WorkerSpawnFailed":
         return String(tagged["message"]);
       case "ProofRefused":
+      case "DisagreementRefused":
       case "InvalidEvent":
         return fallback ?? String(tagged["message"]);
       case "UnknownSession":

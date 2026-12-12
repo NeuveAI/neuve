@@ -19,7 +19,7 @@ Those references are the single authority for how to judge; they are written for
 
 Lanes and who reviews them follow the [lane rules in `AGENTS.md`](../AGENTS.md#how-agents-build-neuve), from [decision 7.1](decisions.md#area-7-how-agents-build-neuve-16-october-2026).
 
-The reviewer's brief shares only the task's definition of done and its scope, never the implementer's own account as a premise (7.1).
+The reviewer's brief shares only the task's definition of done and its scope, never the implementer's own account as a premise (7.1). After its first verdict in a cycle, the reviewer and the implementer may discuss its findings.
 
 No Neuve review runs inside the inner loop. Once you approve, you request one Neuve review of the lane's whole range, as the [lane loop](neuve-in-the-loop.md#the-loop) describes ([14.35](decisions.md#area-14-lane-assignment-and-agent-dispositions-redesigned-12-november-2026)). Its findings are information: the requests for changes that hold up start a new cycle, in which the fix comes back to you through the inner loop before the next final review. Say in your report which ones you sent back and why. Don't write a verdict on each finding.
 
