@@ -253,6 +253,7 @@ export const settleUpTo = async (
               }),
           final: input.final,
           last: input.last(batch.key),
+          proofListingGap: input.batches.proofListingGap,
           planCut: input.planCut === true,
         },
         reader,

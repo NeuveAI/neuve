@@ -1,7 +1,7 @@
 // A linked worktree can disappear while the shared worker is still serving its repository.
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -14,6 +14,66 @@ import {
   resolveStoreLocation,
 } from "@neuve/records-core";
 import { execute, withStore } from "../src/records-cli.ts";
+
+// A worker started by a Git hook must pass none of the hook's repository variables to Git.
+test("worker startup clears the repository-local environment seen by Git", async () => {
+  const root = mkdtempSync(join(tmpdir(), "neuve-git-env-"));
+  try {
+    const init = Bun.spawnSync(["git", "init", "-q", root]);
+    expect(init.exitCode, init.stderr.toString()).toBe(0);
+    const probe = join(root, "probe");
+    writeFileSync(
+      join(root, "git"),
+      `#!/bin/sh
+if [ "$NEUVE_WORKER_READY_FD" != 3 ]; then
+  PATH="\${PATH#*:}" exec git "$@"
+fi
+{
+  echo "Git started"
+  for name in GIT_DIR GIT_INDEX_FILE; do
+    if printenv "$name" >/dev/null; then echo "$name"; fi
+  done
+} > "$NEUVE_TEST_GIT_ENV"
+exit 1
+`,
+      { mode: 0o700 },
+    );
+    const started = Bun.spawnSync(
+      [
+        process.execPath,
+        ...Starter.sourceRunFlags(),
+        "-e",
+        `
+import { Starter } from "@neuve/records-core/capture";
+import { Effect } from "effect";
+const [repository, entry] = process.argv.slice(1);
+await Effect.runPromise(Starter.ensureWorker({
+  repository,
+  command: Starter.currentCliCommand(entry),
+  waitForReady: true,
+}).pipe(Effect.catchTag("WorkerSpawnFailed", () => Effect.void)));
+`,
+        root,
+        join(import.meta.dir, "../src/cli.ts"),
+      ],
+      {
+        cwd: import.meta.dir,
+        env: {
+          ...process.env,
+          GIT_DIR: join(root, ".git"),
+          GIT_INDEX_FILE: join(root, "hook-index"),
+          PATH: `${root}:${process.env.PATH}`,
+          NEUVE_TEST_GIT_ENV: probe,
+        },
+        timeout: 15_000,
+      },
+    );
+    expect(started.exitCode, started.stderr.toString()).toBe(0);
+    expect(await Bun.file(probe).text()).toBe("Git started\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("the shared worker prepares a range after its starting worktree is removed", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "neuve-wt-")));

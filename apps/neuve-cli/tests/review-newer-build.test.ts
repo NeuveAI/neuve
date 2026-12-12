@@ -112,6 +112,31 @@ const reviewJobs = (database: string) => {
   }
 };
 
+// A review request must report its queued job when the job history exceeds the list limit.
+test("a review request finds its job after 10,001 completed jobs", async () => {
+  const { repo, home, location } = await scratch();
+  await Effect.runPromise(
+    Store.prepareForWrite.pipe(
+      Effect.provide(Store.layer(location, { create: true })),
+      Effect.provide(BunFileSystem.layer),
+    ),
+  );
+  using db = new Database(location.database);
+  db.run(`WITH RECURSIVE seq(n) AS (
+    VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < 10001
+  )
+  INSERT INTO jobs (kind, dedupe_key, state, finished_at)
+  SELECT 'retention.prune', 'finished:' || n, 'completed', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM seq`);
+  const result = review(home, repo);
+  expect(result.code, result.stderr).toBe(0);
+  const job = db
+    .query<{ seq: number }, []>(
+      "SELECT job_seq AS seq FROM jobs WHERE kind = 'review.run@2'",
+    )
+    .get();
+  expect(result.stdout).toContain(`job ${job?.seq} review.run (waiting)`);
+}, 60_000);
+
 test("after the newer build's run failed or ended with gaps, main's review queues the next generation", async () => {
   for (const state of ["failed", "completed"]) {
     const { repo, home, location } = await scratch();

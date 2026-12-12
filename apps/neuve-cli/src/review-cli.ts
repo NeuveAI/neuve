@@ -1033,15 +1033,8 @@ export const requestRangeReview = async (
             ),
           );
           const queue = yield* JobQueue.JobQueue;
-          const jobs = yield* queue.list({
-            states: ["waiting", "delayed", "active", "completed", "failed"],
-            limit: 10_000,
-          });
-          const job = jobs.find(
-            (candidate) => candidate.dedupeKey === request.dedupeKey,
-          );
-          if (job === undefined) {
-            // A newer build queued this range's review under its own job kind.
+          const job = yield* queue.inspect({ dedupeKey: request.dedupeKey });
+          if (Option.isNone(job)) {
             const newer = yield* JobQueue.newerJob({
               dedupeKey: request.dedupeKey,
             });
@@ -1058,7 +1051,7 @@ export const requestRangeReview = async (
               : yield* Effect.result(
                   HarnessCommitHybrid.pendingHybrid(repository, request.range),
                 );
-          return { request, job, pending, newer: false as const };
+          return { request, job: job.value, pending, newer: false as const };
         }).pipe(
           Effect.provide(
             Layer.mergeAll(

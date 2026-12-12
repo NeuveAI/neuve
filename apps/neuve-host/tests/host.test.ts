@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { nativeReview } from "../src/native-review";
 import { Effect, Option } from "effect";
+import { Starter } from "@neuve/records-core/capture";
 import { Blobs, Cycles, Identity, Log, mintUlid } from "../../../packages/records-core/src/index";
 import { keepLocalScope, readLocalScope, readScopeText } from "../../../packages/harness/src/scope";
 import { quote } from "../../../packages/channel/src/git";
@@ -32,7 +33,7 @@ import { acquirePull } from "../src/review";
 import { parseDescriptor } from "../src/review-github";
 import pullFixture from "./fixtures/github-pr-711.json";
 import { GatewayClient, type Watch } from "../src/private-gateway-client";
-import { configure, GIT_LOCAL } from "../src/host-config";
+import { configure } from "../src/host-config";
 import { type Host, type HostOptions, startHost } from "./fixture-host";
 import { CHANNEL_CLOSED, type ReviewHandoff, type TerminalFrame, type TerminalOpened } from "../src/extension-protocol";
 import type { Step } from "./worker";
@@ -43,7 +44,7 @@ const OWNER = "owner";
 const clean = () =>
 	Object.fromEntries(
 		Object.entries(process.env).filter((entry): entry is [string, string] =>
-			entry[1] !== undefined && !GIT_LOCAL.has(entry[0])
+			entry[1] !== undefined && !Starter.GIT_LOCAL.has(entry[0])
 		),
 	);
 
@@ -380,7 +381,7 @@ async function hook(root: string): Promise<{ repo: string; tree: string; variabl
 		(await readFile(captured, "utf8")).trim().split("\n").map((line) => {
 			const at = line.indexOf("=");
 			return [line.slice(0, at), line.slice(at + 1)];
-		}).filter(([name]) => GIT_LOCAL.has(name!)),
+		}).filter(([name]) => Starter.GIT_LOCAL.has(name!)),
 	);
 	expect(variables.GIT_DIR).toBe(join(repo, ".git", "worktrees", "hook-worktree"));
 	expect(variables.GIT_INDEX_FILE).toBe(join(repo, ".git", "worktrees", "hook-worktree", "index"));
@@ -445,7 +446,7 @@ describe("inherited Git state", () => {
 	test("a host configuration drops repository-local Git variables and the workspace project override", async () => {
 		const at = await setup();
 		const listed = (await git(at.project, "rev-parse", "--local-env-vars")).split("\n");
-		expect([...GIT_LOCAL]).toEqual(expect.arrayContaining(listed));
+		expect([...Starter.GIT_LOCAL]).toEqual(expect.arrayContaining(listed));
 		const parsed = configure({
 			home: at.home,
 			lanes: at.lanes,
