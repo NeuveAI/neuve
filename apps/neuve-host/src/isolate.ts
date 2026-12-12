@@ -1407,11 +1407,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		async #pushOnce(cwd: string, say: (text: string) => void, door: NonNullable<IsolateOptions["door"]>, signal: AbortSignal, defer: true | undefined): Promise<void> {
 			const report = (failure: string | undefined) => {
 				if (signal.aborted) return;
+				if (failure === undefined) {
+					this.#pushFailures.delete(cwd);
+					return;
+				}
 				let { reported, pending } = this.#pushFailures.get(cwd) ?? {};
 				if (defer) {
-					const waiting = failure ?? pending;
-					if (waiting !== undefined) this.#pushFailures.set(cwd, { reported: failure === undefined ? undefined : reported, pending: waiting });
-					else this.#pushFailures.delete(cwd);
+					this.#pushFailures.set(cwd, { reported, pending: failure });
 					return;
 				}
 				const tell = (text: string) => {
@@ -1419,11 +1421,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					reported = text;
 				};
 				if (pending !== undefined && pending !== failure) tell(pending);
-				if (failure === undefined) this.#pushFailures.delete(cwd);
-				else {
-					tell(failure);
-					this.#pushFailures.set(cwd, { reported: failure, pending: undefined });
-				}
+				tell(failure);
+				this.#pushFailures.set(cwd, { reported: failure, pending: undefined });
 			};
 			let stage: "receive" | "arrival" | "work" = "receive";
 			let refusal: string | undefined;

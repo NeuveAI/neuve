@@ -474,7 +474,7 @@ test("a commit made in a shell call arrives at the chat's ref, and a push the do
 	});
 });
 
-test("shell output explains a receive failure, shortens a repeat, and explains a later idle failure after recovery", async () => {
+test("shell output explains a receive failure, shortens a repeat, and stays quiet when an idle failure recovers", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git, mirror } = await project(root, folder);
 		const set = isolates({ root, channel: "c", project: folder, container, log, door: {
@@ -500,9 +500,11 @@ test("shell output explains a receive failure, shortens a repeat, and explains a
 
 			await rm(hooks, { recursive: true });
 			await writeFile(hooks, "");
+			git(folder, "commit", "-q", "--allow-empty", "-m", "third");
 			await set.idle(1);
 			await rm(hooks);
-			expect(await exec("true")).toBe(failure);
+			expect(await exec("true")).toBe("");
+			expect(git(folder, "rev-parse", set.ref(1, folder))).toBe(git(folder, "rev-parse", "HEAD"));
 		} finally {
 			await set.close();
 		}
