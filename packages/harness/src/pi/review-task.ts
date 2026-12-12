@@ -94,6 +94,7 @@ export type ReviewBatches = {
   readonly totals: { readonly batches: number; readonly sections: number };
   /** About the run, not one batch: equal on every call of the run, so never repeated per packet. */
   readonly gaps: ReadonlyArray<PublishGap>;
+  readonly proofListingGap?: PublishGap | undefined;
 };
 /** One batch built for `publishSettled`, or why it is not settled. */
 export type Settled =
@@ -245,6 +246,7 @@ export interface ReviewStagesPort {
           readonly name: string;
           readonly outcome: TaskOutcome<unknown> | undefined;
         }>;
+        readonly proofListingGap?: PublishGap | undefined;
         /** The readings' plan task ended cut at its cut-off (`Publishing.planCut`). */
         readonly planCut?: boolean | undefined;
       },
@@ -285,6 +287,7 @@ export interface ReviewStagesPort {
         readonly incoming?: ReadonlyArray<CheckedCrossBatchClaim>;
         readonly final: boolean;
         readonly last: boolean;
+        readonly proofListingGap?: PublishGap | undefined;
         /** The readings' plan task ended cut at its cut-off (`Publishing.planCut`). */
         readonly planCut?: boolean | undefined;
       },
@@ -1253,6 +1256,7 @@ export const reviewTask = (
                 name: r.name,
                 outcome: ended[index],
               })),
+              proofListingGap: at.publishing?.batches.proofListingGap,
               // Only a cut plan says so; no other input carries it.
               ...(at.publishing?.planCut === true ? { planCut: true } : {}),
             },

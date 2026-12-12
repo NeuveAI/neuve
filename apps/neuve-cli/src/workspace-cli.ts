@@ -16,7 +16,7 @@ import {
   productionChatSources,
 } from "./workspace-chat-runtime.ts";
 import { configureRuntime } from "@ace/host/runtime-hooks";
-import { GIT_LOCAL, workspaceSettingsEnvironment } from "@ace/host/host-config";
+import { workspaceSettingsEnvironment } from "@ace/host/host-config";
 import { startHost, type Host } from "@ace/host/host";
 import {
   configureReviewRoutes,
@@ -32,7 +32,7 @@ import {
   settingsRoute,
   type AnyRouteConfig,
 } from "@neuve/harness/coding";
-import { Identity } from "@neuve/records-core";
+import { Identity, Starter } from "@neuve/records-core/capture";
 import {
   writeWorkspaceRuntime,
   workspaceConfiguration,
@@ -272,7 +272,7 @@ async function workspace(args: readonly string[]): Promise<number> {
   const environment = spawnEnvironment(storage, process.env);
   Object.assign(environment, aceSettings);
   // Git hook variables must not point either Records or Vite at the caller's index.
-  for (const key of GIT_LOCAL) delete environment[key];
+  for (const key of Starter.GIT_LOCAL) delete environment[key];
   const webs = new ReviewWebs<Web>();
   const children = new Set<OwnedChild>();
   const abort = new AbortController();

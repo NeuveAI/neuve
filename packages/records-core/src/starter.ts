@@ -19,6 +19,37 @@ import {
   socketPathFor,
 } from "./worker-socket.ts";
 
+/**
+ * Git's repository-local variables, as `git rev-parse --local-env-vars` lists them.
+ * A process started from a Git hook inherits them, so its Git commands use the hook's
+ * repository and index in place of the ones each command names.
+ */
+export const GIT_LOCAL: ReadonlySet<string> = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_CONFIG",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_GRAFT_FILE",
+  "GIT_INDEX_FILE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_PREFIX",
+  "GIT_SHALLOW_FILE",
+  "GIT_COMMON_DIR",
+]);
+
+/** Re-execs the CLI without Git's repository-local variables, closing inherited descriptors beyond stdio, so callers passing a readiness pipe must clear those variables before spawning. */
+export const reexecWithoutGitLocal = (args: readonly string[]): void => {
+  if (![...GIT_LOCAL].some((name) => process.env[name] !== undefined)) return;
+  const env = { ...process.env };
+  for (const name of GIT_LOCAL) delete env[name];
+  process.execve!(process.execPath, [...currentCliCommand(), ...args], env);
+};
+
 /** The worker's output goes here when a starter spawns it. */
 export const workerLogPath = (location: StoreLocation) =>
   join(location.directory, "worker.log");
@@ -129,7 +160,11 @@ export const ensureWorkerAt = (
             ACE_CONFIG_HOME: process.env.ACE_CONFIG_HOME,
             ACE_KEYCHAIN_SERVICE: process.env.ACE_KEYCHAIN_SERVICE,
           }
-        : process.env;
+        : Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([name]) => !GIT_LOCAL.has(name),
+            ),
+          );
     const command = [
       ...(options.command ?? ["neuve"]),
       "worker",
