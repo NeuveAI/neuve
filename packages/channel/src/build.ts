@@ -150,8 +150,7 @@ export function buildSummary({ build, starts }: StoredBuild): Build {
 	});
 	const held = Object.values(starts).flatMap(({ state, part, needs }) =>
 		state.kind === "held" && part !== undefined && needs !== undefined ? [{ part, needs: [...needs] }] : []);
-	const { githubBranch, ...summary } = build;
-	return { ...summary, ...(githubBranch ? { branch: githubBranch } : {}), agents, ...(held.length ? { held } : {}) };
+	return { ...build, agents, ...(held.length ? { held } : {}) };
 }
 
 const firstImplementer = agentKey("implementer");
@@ -352,7 +351,8 @@ const Pull = z.object({
 	state: z.enum(["OPEN", "CLOSED", "MERGED"]),
 });
 type Pull = z.infer<typeof Pull>;
-type PlanPush = { branch: string; pull?: Pull; pushed?: true; failed?: never }
+type PlanPush = { branch: string; pull?: Pull; pushed?: true }
+	| { branch: string; readError: string }
 	| { branch: string; failed: { detail: string; requestId: string; delivery: Promise<void> } };
 const MergeSettings = z.object({
 	squashMergeAllowed: z.boolean(), mergeCommitAllowed: z.boolean(), rebaseMergeAllowed: z.boolean(),
@@ -365,6 +365,26 @@ async function viewPull({ gh, repo }: NonNullable<BuildHost["pulls"]>, branch: s
 			throw error;
 		});
 	return output === undefined ? undefined : Pull.parse(JSON.parse(output));
+}
+
+async function nextPlanBranch(pulls: NonNullable<BuildHost["pulls"]>, base: string) {
+	const pattern = `refs/heads/${base}-*`;
+	const [local, remote] = await Promise.all([
+		pulls.git(["for-each-ref", "--format=%(refname)", pattern]),
+		pulls.git(["ls-remote", "origin", pattern]),
+	]);
+	if (local.status !== 0) throw new Error(local.stderr.trim() || "Could not read local branches.");
+	if (remote.status !== 0) throw new Error(remote.stderr.trim() || "Could not read origin.");
+	const taken = new Set(local.stdout.split("\n"));
+	for (const line of remote.stdout.split("\n")) {
+		const [, ref] = line.split("\t");
+		if (ref) taken.add(ref);
+	}
+	for (let suffix = 2; ; suffix++) {
+		const candidate = `${base}-${suffix}`;
+		if (taken.has(`refs/heads/${candidate}`)) continue;
+		if (!await viewPull(pulls, candidate)) return candidate;
+	}
 }
 
 function briefText(plan: ScopeRead["plan"], { path, branch }: Worktree, start: Start, query: boolean, planBranch: string, isolated: boolean): string {
@@ -479,8 +499,7 @@ export class Builds {
 		let waiting = false;
 		for (const { build } of Object.values(this.#document?.records ?? {})) {
 			if (build.merged) continue;
-			const branch = build.githubBranch ?? build.branch;
-			if (branch) branches.push(branch);
+			if (build.branch) branches.push(build.branch);
 			humanRequired += build.review?.humanRequired ?? 0;
 			waiting ||= build.agents.some(agent => agent.state === "waiting");
 		}
@@ -522,18 +541,18 @@ export class Builds {
 		const build = this.#document?.records[id]?.build;
 		if (!host || !commands || !build?.branch || build.merged || this.#closing) return;
 		const { repo, gh, git } = commands;
-		let branch = build.githubBranch ?? build.branch;
+		let branch = build.branch;
 		await this.#track(this.options.admit(build.chat, async () => {
 			const record = (await this.harness.snapshot(BuildsDoc, context))?.records[id];
 			if (!record || record.build.merged) return;
 			const current = record.build;
-			branch = current.githubBranch ?? current.branch!;
 			const landed = current.agents.find(agent => agent.landed);
 			let pull: Pull | undefined;
 			if (landed) {
-				const result = await this.#pushPlan(host, current, landingRefs(record, host.isolates)!, landed.chat);
+				const result = await this.#pushPlan(host, record, landed.chat);
 				branch = result.branch;
-				if (result.failed) return;
+				if ("readError" in result) throw new Error(result.readError);
+				if ("failed" in result) return;
 				pull = result.pushed ? await viewPull(commands, branch) : result.pull;
 			} else {
 				pull = await viewPull(commands, branch);
@@ -594,12 +613,11 @@ export class Builds {
 		const build = this.#document?.records[id]?.build;
 		if (!host || !commands || !build?.branch) throw new Error("This plan has no GitHub pull request.");
 		const { repo, gh, git } = commands;
-		const localBranch = build.branch;
+		const { branch } = build;
 		await this.#track(host.share(JSON.stringify(["build:merge", id, number, head]), async () => {
 			const merged = await this.options.admit(build.chat, async () => {
 				const saved = (await this.harness.snapshot(BuildsDoc, context))?.records[id]?.build;
 				if (saved?.merged?.number === number) return;
-				const branch = saved?.githubBranch ?? localBranch;
 				const pull = await viewPull(commands, branch);
 				if (!saved || !pull || pull.number !== number || saved.merged) throw new Error("This pull request belongs to a different plan.");
 				const review = await this.harness.commit(tx => this.#finishedReview(tx, saved), context);
@@ -665,7 +683,8 @@ export class Builds {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "The lane branch holds commits the merge does not." });
 						continue;
 					}
-					if ((await git(["rev-parse", "--verify", "--quiet", `refs/neuve/snapshots/${branch}`])).status === 0) {
+					const snapshot = `refs/neuve/snapshots/${host.branches}/${lane}`;
+					if ((await git(["rev-parse", "--verify", "--quiet", snapshot])).status === 0) {
 						this.log("warn", "build.lane.kept", { branch, path, reason: "Its isolate's work waits in a snapshot of the lane." });
 						continue;
 					}
@@ -1288,9 +1307,13 @@ export class Builds {
 				error => this.log("error", "build.resume.failed", { build, ...failure(error) }),
 			));
 		}
-		const landed = `Landed ${head} on ${branch}.`;
-		const { failed } = await this.#pushPlan(host, record.build, target, chat);
-		if (!failed) return answer(landed);
+		const result = await this.#pushPlan(host, record, chat);
+		const landed = `Landed ${head} on ${result.branch}.`;
+		if ("readError" in result) {
+			return answer(`${landed} GitHub could not be read, so the branch was not pushed. The host will try again after the next turn.\n${result.readError}`);
+		}
+		if (!("failed" in result)) return answer(landed);
+		const { failed } = result;
 		await failed.delivery;
 		const snapshot = await api.snapshot(BuildsDoc, context);
 		const notice = snapshot?.messages.find(row => row.requestId === failed.requestId);
@@ -1299,63 +1322,92 @@ export class Builds {
 	}
 
 	/**
-	 * Reads the plan's pull request once before pushing. If a closed or merged pull request
-	 * already holds this head, nothing is pushed. New work goes to the next free `-n` branch.
-	 * A failure records one notice per head. Sync must not await delivery because it holds the planning chat.
+	 * Shares the read and push for one plan head. A pull request already at that head needs no push.
+	 * New work after a closed or merged pull request moves to the next free branch.
+	 * Only a failed push notifies the planning chat. Sync holds that chat and must not await delivery.
 	 */
-	async #pushPlan(host: BuildHost, { id: build, chat }: Build, { path, branch, planRef }: {
-		path: string; branch: string; planRef: string;
-	}, from: number): Promise<PlanPush> {
+	async #pushPlan(host: BuildHost, record: StoredBuild, from: number): Promise<PlanPush> {
 		const { git, pulls } = host;
+		const { id: build, chat } = record.build;
+		const target = landingRefs(record, host.isolates)!;
+		const { path, planRef } = target;
 		const tip = await git(path, ["rev-parse", "--verify", `${planRef}^{commit}`]);
 		if (tip.status !== 0) throw new Error(tip.stderr.trim() || "Git could not read the plan's branch.");
 		const head = tip.stdout.trim();
-		const current = (await this.harness.snapshot(BuildsDoc, context))?.records[build]?.build.githubBranch ?? branch;
-		return host.share<PlanPush>(JSON.stringify(["build:push", path, planRef, current, head]), async () => {
-			let name = current;
+		return host.share<PlanPush>(JSON.stringify(["build:push", build, head]), async () => {
+			let branch = target.branch;
+			let pull: Pull | undefined;
+			let move: { branch: string; pull: Pull } | undefined;
 			try {
-				let pull = pulls && await viewPull(pulls, name);
+				pull = pulls && await viewPull(pulls, branch);
+				if (pull?.headRefOid === head) return { branch, pull };
 				if (pulls && pull && pull.state !== "OPEN") {
-					if (pull.headRefOid === head) return { branch: name, pull };
-					let suffix = 2;
-					let candidate = `${branch}-${suffix}`;
-					while (await viewPull(pulls, candidate)) candidate = `${branch}-${++suffix}`;
-					const saved = await this.harness.commit(async tx => {
-						const plan = (await tx.doc(BuildsDoc)).records[build]!.build;
-						const stored = plan.githubBranch ?? branch;
-						if (stored !== current) return { name: stored, changed: false };
-						plan.githubBranch = candidate;
-						return { name: candidate, changed: true };
-					}, context);
-					name = saved.name;
-					if (saved.changed) this.log("info", "build.plan.branch", {
-						build, previous: current, branch: name, head, number: pull.number, state: pull.state,
-					});
-					pull = undefined;
+					const base = `${host.branches}/${record.starts[firstImplementer]!.lane}`;
+					move = { branch: await nextPlanBranch(pulls, base), pull };
 				}
-				const push = await git(path, ["push", "origin", `${planRef}:refs/heads/${name}`], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"]);
-				if (push.status !== 0) throw new Error(push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.");
-				this.log("info", "build.plan.pushed", { build, branch: name, head });
-				return { branch: name, pull, pushed: true };
 			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
-				this.log("warn", "build.plan.push.failed", { build, branch: name, head, error: detail });
-				const planningChat = chat as ConversationId;
-				const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, branch, head])}`;
-				await this.harness.commit(async tx => {
-					const { messages } = await tx.doc(BuildsDoc);
-					if (messages.some(row => row.requestId === requestId)) return;
-					const text = `The host could not push branch ${name} after landing ${head}.\n${detail}\n` +
-						"The host retries the push after each turn by this plan's agents. " +
-						"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
-						"The push and draft pull request follow that turn. Do not push the branch from a shell.";
-					messages.push({ requestId, message: { build, from, to: planningChat, at: Date.now(), text } });
-				}, context);
-				const delivery = this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
-					this.#messageFailed(requestId, build, planningChat, error)));
-				return { branch: name, failed: { detail, requestId, delivery } };
+				this.log("warn", "build.plan.read.failed", { build, branch, head, ...failure(error) });
+				return { branch, readError: error instanceof Error ? error.message : String(error) };
 			}
+			if (move) {
+				branch = await this.#movePlan(host, build, from, target, head, move);
+				pull = undefined;
+			}
+			const ref = `refs/heads/${branch}`;
+			const push = await git(path, ["push", "-u", "origin", `${ref}:${ref}`], ["protocol.ext.allow=never", "advice.pushUpdateRejected=false"]);
+			if (push.status === 0) {
+				this.log("info", "build.plan.pushed", { build, branch, head });
+				return { branch, pull, pushed: true };
+			}
+			const detail = push.stderr.trim() || push.stdout.trim() || "Git could not push the plan's branch.";
+			this.log("warn", "build.plan.push.failed", { build, branch, head, error: detail });
+			const planningChat = chat as ConversationId;
+			const requestId = `${messagePrefix}push-failed:${JSON.stringify([build, branch, head])}`;
+			await this.harness.commit(async tx => {
+				const { messages } = await tx.doc(BuildsDoc);
+				if (messages.some(row => row.requestId === requestId)) return;
+				const text = `Git could not push branch ${branch} after landing ${head}.\n${detail}\n` +
+					"The host retries the push after each turn by this plan's agents. " +
+					"Once the person restores this project's access to its GitHub remote, message any of them with agent_message. " +
+					"The push and draft pull request follow that turn. Do not push the branch from a shell.";
+				messages.push({ requestId, message: { build, from, to: planningChat, at: Date.now(), text } });
+			}, context);
+			const delivery = this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+				this.#messageFailed(requestId, build, planningChat, error)));
+			return { branch, failed: { detail, requestId, delivery } };
 		});
+	}
+
+	async #movePlan(host: BuildHost, build: string, from: number, { path, branch: previous }: Pick<Worktree, "path" | "branch">,
+		head: string, { branch, pull }: { branch: string; pull: Pull }) {
+		const move = await this.harness.commit(async tx => {
+			const { records, messages } = await tx.doc(BuildsDoc);
+			const { build: plan, starts } = records[build]!;
+			if (plan.branch !== previous) return { branch: plan.branch! };
+			const renamed = await host.git(path, ["branch", "-m", previous, branch]);
+			if (renamed.status !== 0) throw new Error(renamed.stderr.trim() || "Git could not rename the plan's branch.");
+			plan.branch = branch;
+			const notices: { requestId: string; to: ConversationId }[] = [];
+			const text = `The plan's pull request ${pull.number} was ${pull.state.toLowerCase()}, so the plan's branch is now ${branch} at ${head}. Later work lands there.`;
+			for (const start of Object.values(starts)) {
+				if (start.worktree?.branch === previous) start.worktree.branch = branch;
+				if (start.role === "reviewer" && start.source.branch === previous) start.source.branch = branch;
+				const to = start.brief?.chat;
+				if (to === undefined || to === from || start.state.kind !== "started") continue;
+				const requestId = `${messagePrefix}branch:${JSON.stringify([build, branch, to])}`;
+				messages.push({ requestId, message: { build, from, to, at: Date.now(), text } });
+				notices.push({ requestId, to });
+			}
+			return { branch, notices };
+		}, context);
+		if (!move.notices) return move.branch;
+		this.log("info", "build.plan.branch", { build, previous, branch, head, number: pull.number, state: pull.state });
+		await host.isolates?.landed(`refs/heads/${branch}`);
+		for (const { requestId, to } of move.notices) {
+			void this.#track(host.share(requestId, () => this.#deliverMessage(requestId)).catch(error =>
+				this.#messageFailed(requestId, build, to, error)));
+		}
+		return branch;
 	}
 
 	async messageAgent({ to, part, text }: AgentMessageArgs, api: ToolExecutionApi, context: Context): Promise<ToolExecutionResult> {

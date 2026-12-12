@@ -1723,6 +1723,8 @@ export class Channel {
 		if (cwd !== this.#options.project) {
 			const [laneName, lane] = Object.entries(lanes).find(([, value]) => value.chat === chat && value.path === cwd) ?? [];
 			if (!laneName || !lane || (laneName === name && !lane.hostCreated)) return;
+			// An isolated plan lane has no host worktree to restore. Its branch can move while the clone keeps its path.
+			if (host.isolates && laneName.startsWith("build-")) return;
 			const exists = await this.#options.env(cwd).exists(cwd, callContext);
 			if (!exists.ok) throw exists.error;
 			if (exists.value) return;
