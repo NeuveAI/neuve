@@ -1595,6 +1595,38 @@ async function checkPlanBranch(run: Awaited<ReturnType<typeof setup>>, chat: num
 	await until(() => run.fixture.channel.isIdle());
 }
 
+test.each(["CLOSED", "MERGED"] as const)("a %s pull request ahead of the plan needs a new branch only after new work lands", async state => {
+	let pushes = 0;
+	let fetches = 0;
+	const github = await setupPulls({
+		beforeGit(_dir, args) {
+			if (args[0] === "push") pushes++;
+			if (args[0] === "fetch") fetches++;
+		},
+	});
+	const { chat, plan, lane, origin, land, ref, pull, head } = await landedDraft(github);
+	const branch = `${plan.branch}-2`;
+	const extra = git(origin, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "Update branch").trim();
+	git(origin, "update-ref", ref, extra, head);
+	pull.headRefOid = extra;
+	pull.state = state;
+	const before = pushes;
+	await checkPlanBranch(github.run, chat);
+	expect(git(plan.path, "branch", "--show-current").trim()).toBe(plan.branch);
+	expect(git(plan.path, "rev-parse", ref).trim()).toBe(head);
+	expect(git(origin, "rev-parse", ref).trim()).toBe(extra);
+	for (const repo of [plan.path, origin]) expect(git(repo, "branch", "--list", branch)).toBe("");
+	expect(github.created).toEqual([plan.branch]);
+	expect(pushes).toBe(before);
+	expect(fetches).toBe(1);
+
+	const next = await commitFile(lane.path, "README.md", "Added a retry example\n");
+	expect((await land("land-new-work", {}, fauxAssistantMessage("Noted."))).text).toBe(`Landed ${next} on ${branch}.`);
+	expect(git(origin, "rev-parse", `refs/heads/${branch}`).trim()).toBe(next);
+	expect(github.pulls.get(branch)).toMatchObject({ isDraft: true, state: "OPEN", headRefOid: next });
+	expect(fetches).toBe(1);
+});
+
 test.each(["CLOSED", "MERGED"] as const)("a landing after a %s pull request publishes on a new branch", async state => {
 	let plans: Parameters<NonNullable<Fixture["options"]["onPlans"]>>[0];
 	const github = await setupPulls({ onPlans: value => { plans = value; } });

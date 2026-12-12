@@ -1349,6 +1349,14 @@ export class Builds {
 				pull = pulls && await viewPull(pulls, branch);
 				if (pull?.headRefOid === head) return { branch, pull };
 				if (pulls && pull && pull.state !== "OPEN") {
+					const { headRefOid } = pull;
+					if ((await git(target.path, ["cat-file", "-e", `${headRefOid}^{commit}`])).status !== 0) {
+						const fetched = await git(target.path, ["fetch", "--no-tags", "origin", headRefOid], ["protocol.ext.allow=never"]);
+						if (fetched.status !== 0) throw new Error(fetched.stderr.trim() || "Git could not fetch the pull request's head.");
+					}
+					const included = await git(target.path, ["merge-base", "--is-ancestor", head, headRefOid]);
+					if (included.status === 0) return { branch, pull };
+					if (included.status !== 1) throw new Error(included.stderr.trim() || "Git could not compare the plan and pull request heads.");
 					const base = `${host.branches}/${record.starts[firstImplementer]!.lane}`;
 					move = { branch: await nextPlanBranch(pulls, base), pull };
 				}
