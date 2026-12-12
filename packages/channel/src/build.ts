@@ -515,9 +515,13 @@ export class Builds {
 			const record = (await this.harness.snapshot(BuildsDoc, context))?.records[id];
 			if (!record || record.build.merged) return;
 			const current = record.build;
-			const landed = current.agents.find(agent => agent.landed);
-			if (landed) await this.#pushPlan(host, current, landingRefs(record, host.isolates)!, landed.chat);
 			let pull = await viewPull(commands, branch);
+			if (pull && pull.state !== "OPEN") return;
+			const landed = current.agents.find(agent => agent.landed);
+			if (landed) {
+				await this.#pushPlan(host, current, landingRefs(record, host.isolates)!, landed.chat);
+				pull = await viewPull(commands, branch);
+			}
 			if (!pull && ended) {
 				const ref = `refs/heads/${branch}`;
 				const { status, stdout, stderr } = await git(["ls-remote", "--symref", "origin", "HEAD", ref]);

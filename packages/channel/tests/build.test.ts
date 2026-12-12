@@ -590,7 +590,7 @@ async function setupPulls(options?: Parameters<typeof setup>[0]) {
 	const repo = "owner/project";
 	type Pull = {
 		number: number; branch: string; base: string; title: string; body?: string;
-		isDraft: boolean; headRefOid: string; state: "OPEN" | "MERGED";
+		isDraft: boolean; headRefOid: string; state: "OPEN" | "CLOSED" | "MERGED";
 	};
 	const pulls = new Map<string, Pull>();
 	const created: string[] = [];
@@ -1552,6 +1552,26 @@ test("an agent's next turn pushes the landed branch and opens its draft after or
 	expect(remoteHead()).toBe(head);
 	expect(pulls.get(plan.branch)).toMatchObject({ isDraft: true, headRefOid: head, state: "OPEN" });
 	expect(watch.of("message").filter(message => message.text.includes("could not push"))).toEqual([delivered]);
+});
+
+// Closing or merging on GitHub leaves the host unaware that a person deleted the branch.
+test.each(["CLOSED", "MERGED"] as const)("an agent turn leaves the deleted branch of a %s pull request alone", async state => {
+	const { run, pulls, created } = await setupPulls();
+	const { fixture, runs } = run;
+	const { chat, plan, lane, origin, land } = await startPathScope(run);
+	const ref = `refs/heads/${plan.branch}`;
+	const head = await commitFile(lane.path, "README.md", "Updated export instructions\n");
+	expect((await land("land-for-pull")).error).toBe(false);
+	const pull = await until(() => pulls.get(plan.branch));
+	pull.state = state;
+	git(origin, "update-ref", "-d", ref, head);
+
+	const priorRuns = runs.length;
+	fixture.script(fauxAssistantMessage("Checked the plan branch."));
+	await fixture.request({ op: "wait", submission: await wake(run, "Check the plan branch.", chat) });
+	await until(() => runs.slice(priorRuns).some(event => event.chat === chat && event.outcome === "done"));
+	expect(git(origin, "for-each-ref", "--format=%(objectname)", ref)).toBe("");
+	expect(created).toEqual([plan.branch]);
 });
 
 // A retry can hit the same remote refusal after the host records the landing.
