@@ -1625,6 +1625,24 @@ test.each(["CLOSED", "MERGED"] as const)("a landing after a %s pull request publ
 	expect(run.watch.of("message").some(message => message.text.includes(branch))).toBe(false);
 });
 
+test("merging a moved plan removes the first implementer's worktree and renamed branch", async () => {
+	const github = await setupPulls();
+	const { run, pulls } = github;
+	const { build, chat, plan, lane, land, pull, head: base } = await landedDraft(github);
+	const reviewer = await startReviewer(run, chat);
+	pull.state = "CLOSED";
+	const branch = `${plan.branch}-2`;
+	const head = await commitFile(lane.path, "README.md", "Added a retry example\n");
+	const moved = await land("move", {}, fauxAssistantMessage("Noted."), fauxAssistantMessage("Noted."));
+	expect(moved.text).toBe(`Landed ${head} on ${branch}.`);
+	const draft = pulls.get(branch)!;
+	await finishLaneReview(run, reviewer, branch, base, head);
+	await until(() => !draft.isDraft);
+	await run.fixture.request({ op: "build-merge", author: OWNER, build, number: draft.number, head });
+	expect(git(run.fixture.project, "branch", "--list", branch)).toBe("");
+	expect(await Bun.file(join(plan.path, "README.md")).exists()).toBe(false);
+});
+
 test("a later turn reads an up-to-date draft once and skips the push", async () => {
 	let pushes = 0;
 	const github = await setupPulls({ beforeGit(_dir, args) { if (args[0] === "push") pushes++; } });
@@ -1934,6 +1952,79 @@ test("with isolates, agent_land moves the plan's branch to the agent's ref by co
 	expect(await fs.stat(plan.path).catch(() => undefined)).toBeUndefined();
 	expect(doors.landed).toEqual([`refs/heads/${plan.branch}`]);
 	await run.watch.until("builds", event => event.builds[0]?.agents[1]?.landed?.head === head);
+});
+
+test.each(["before", "after"] as const)("with isolates, a second landing records %s the plan moves", async order => {
+	const doors = door();
+	const choosing = Promise.withResolvers<void>();
+	const proceed = Promise.withResolvers<void>();
+	const pushed = Promise.withResolvers<void>();
+	let second: string | undefined;
+	let movedHead: unknown;
+	const { run, pulls } = await setupPulls({
+		isolates: doors.isolates,
+		async beforeGit(_dir, args) {
+			if (order === "after" && args[0] === "update-ref" && args[2] === second) {
+				proceed.resolve();
+				await pushed.promise;
+			}
+		},
+		onStep(step, fields) {
+			if (step === "build.plan.branch") movedHead = fields?.head;
+			if (second && step === "build.plan.pushed") pushed.resolve();
+		},
+	});
+	const { fixture } = run;
+	const { project } = fixture;
+	const { chat, scoped, agent, plan, lane, land } = await startPathScope(run);
+	const base = await doors.commit(project, scoped, lane.branch, "README.md", "Initial work\n");
+	expect((await land("initial")).text).toBe(`Landed ${base} on ${plan.branch}.`);
+	expect(git(project, "rev-parse", `refs/heads/${plan.branch}`).trim()).toBe(base);
+	pulls.get(plan.branch)!.state = "CLOSED";
+	const branch = `${plan.branch}-2`;
+	const ref = `refs/heads/${branch}`;
+	const commands = fixture.options.build!.pulls!;
+	const gh = commands.gh;
+	commands.gh = async (args, body) => {
+		if (args[1] === "view" && args[2] === branch && !second) {
+			choosing.resolve();
+			await proceed.promise;
+		} else if (args[1] === "view" && args[2] === plan.branch && second) {
+			proceed.resolve();
+			await pushed.promise;
+		}
+		return gh(args, body);
+	};
+	const first = await doors.commit(project, scoped, lane.branch, "README.md", "First change\n");
+	const part = await fixture.watch({ op: "watch", chat: scoped });
+	fixture.script(tool("agent_land", {}, "first"), tool("agent_land", {}, "second"),
+		fauxAssistantMessage("Done."), fauxAssistantMessage("Done."));
+	try {
+		await wake(run, "Land the first change.", scoped);
+		await choosing.promise;
+		second = await doors.commit(project, chat, plan.branch, "README.md", "Second change\n");
+		await wake(run, "Land the second change.", chat);
+		const a = await part.until("result", event => event.call === "first");
+		let b = await agent.until("result", event => event.call === "second");
+		await until(() => fixture.channel.isIdle());
+		expect(a.text).toBe(`Landed ${first} on ${branch}.`);
+		expect(git(project, "merge-base", "--is-ancestor", first, ref)).toBe("");
+		if (order === "after") {
+			expect(b).toMatchObject({ error: true, text: `The plan's branch moved to ${branch} while this landing ran. Ask again.` });
+			expect(run.watch.of("builds").at(-1)!.builds[0]!.agents[0]!.landed).toBeUndefined();
+			expect(git(project, "rev-parse", ref).trim()).toBe(first);
+			fixture.script(tool("agent_land", {}, "retry"), fauxAssistantMessage("Done."));
+			await fixture.request({ op: "wait", submission: await wake(run, "Land again.", chat) });
+			b = await agent.until("result", event => event.call === "retry");
+		}
+		expect(b.text).toBe(`Landed ${second} on ${branch}.`);
+		expect(git(project, "merge-base", "--is-ancestor", second, ref)).toBe("");
+		expect(movedHead).toBe(order === "before" ? second : first);
+		expect(agent.of("message").some(message => message.text.includes(`${branch} at ${movedHead}`))).toBe(true);
+	} finally {
+		proceed.resolve();
+		pushed.resolve();
+	}
 });
 
 test.each(["with", "without"] as const)("with isolates, a moved plan keeps the original lane and merges %s a lane snapshot", async saved => {
