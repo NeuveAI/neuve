@@ -200,7 +200,16 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 	const start = performance.now();
 	const name = commandName(argv);
 	let directory: string | undefined;
+	let storeDirectory = "";
 	let notices = "";
+	const redact = (text: string) => {
+		const secrets = Object.entries(workerEnv()).flatMap(([key, value]) => value && secretName(key) ? [value] : []);
+		return maskCredentials(text, [storeDirectory, directory ?? "", ...secrets])
+			.replace(/\bBearer\s+[^\s"']+/gi, "Bearer <masked>")
+			.replace(/(https?:\/\/)[^/\s"']+@/gi, "$1<masked>@")
+			.replace(/([?&](?:access_token|token|key)=)[^&\s"']+/gi, "$1<masked>")
+			.replace(/\.git\/neuve(?=\/|[\s"']|$)/g, "<store>");
+	};
 	try {
 		if (!name) throw new Refusal("This command is unavailable in an isolate.");
 		const parsed = parse(argv, name);
@@ -253,7 +262,7 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 			}
 		}
 		signal.throwIfAborted();
-		const store = await Effect.runPromise(resolveStoreLocation(project));
+		storeDirectory = (await Effect.runPromise(resolveStoreLocation(project))).directory;
 		const held = process.env.NEUVE_POOLS_HELD;
 		const grant = await host.admit(chat, {
 			pool: "agent", owner: repositoryOwner(project), command: ["neuve", name], cwd: project, held, signal,
@@ -281,12 +290,6 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 			await grant?.release();
 		}
 		if (stdout.length + stderr.length + notices.length >= MAX_LINE) throw new Refusal("The command output is too large.");
-		const secrets = Object.entries(workerEnv()).flatMap(([key, value]) => value && secretName(key) ? [value] : []);
-		const redact = (text: string) => maskCredentials(text, [store.directory, directory ?? "", ...secrets])
-			.replace(/\bBearer\s+[^\s"']+/gi, "Bearer <masked>")
-			.replace(/(https?:\/\/)[^/\s"']+@/gi, "$1<masked>@")
-			.replace(/([?&](?:access_token|token|key)=)[^&\s"']+/gi, "$1<masked>")
-			.replace(/\.git\/neuve(?=\/|[\s"']|$)/g, "<store>");
 		const result = { stdout: redact(stdout), stderr: redact(notices + stderr), code };
 		log("info", "isolate.neuve", { chat, command: name, code, ms: Math.round(performance.now() - start) });
 		return result;
@@ -300,8 +303,16 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 				: "The host could not run this command. Check its arguments with --help.";
 		const command = name ?? (denied.has(argv[0]!) ? argv[0] : "unknown");
 		log("warn", "isolate.neuve", { chat, command, code: 1, ms: Math.round(performance.now() - start), refused });
-		return { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
+		const reply = { stdout: "", stderr: "neuve: " + refused + "\n", code: 1 };
+		const output = redact(notices);
+		const budget = MAX_LINE - Buffer.byteLength(JSON.stringify({ neuve: Number.MAX_SAFE_INTEGER, reply })) - 1;
+		const bounded = output.length <= budget / 6 || Buffer.byteLength(JSON.stringify(output)) - 2 <= budget
+			? output : output.slice(0, Math.floor(budget / 6));
+		reply.stderr = bounded + reply.stderr;
+		return reply;
 	} finally {
-		if (directory) await rm(directory, { recursive: true, force: true });
+		if (directory) await rm(directory, { recursive: true, force: true }).catch((error: unknown) => {
+			log("warn", "isolate.neuve.cleanup.failed", { chat, message: String(error) });
+		});
 	}
 }

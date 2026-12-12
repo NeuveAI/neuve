@@ -62,6 +62,7 @@ const STOP_WAIT = 2_000;
 /** Bounds a held Codex exit through outbox forwarding, under unified exec's roughly ten-second default yield. */
 const RECEIVE_WAIT = 2_000;
 const PUSH_FAILED_AGAIN = "\nThe commit push failed again.\n";
+const PUSH_REACHED = "\nYour commits reached the host.\n";
 
 /** A line the server may send: an object naming the call it answers. */
 const isReply = (line: unknown): line is Reply =>
@@ -1292,7 +1293,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						const process = processFor(processId);
 						const send = () => {
 							const notice = process.notice;
-							ws.send(notice && seq >= notice.seq
+							return ws.send(notice && seq >= notice.seq
 								? JSON.stringify({ ...event.data, params: { ...params, seq: seq + 1 } })
 								: line);
 						};
@@ -1306,9 +1307,15 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 									if (output) {
 										const notice: Notice = { seq, stream: "stdout", chunk: Buffer.from(output).toString("base64") };
 										process.notice = notice;
-										ws.send(JSON.stringify({ method: "process/output", params: { processId, ...notice } }));
+										if (ws.send(JSON.stringify({ method: "process/output", params: { processId, ...notice } })) === 0) {
+											ws.close();
+											return false;
+										}
 									}
-									send();
+									if (send() === 0) {
+										ws.close();
+										return false;
+									}
 									releaseExit(process);
 									return true;
 								} catch (error) {
@@ -1462,8 +1469,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		push(cwd: string, say?: (text: string) => void | false, defer?: true, received?: (failure: string | undefined, output: PushLine[]) => void): Promise<void> {
 			if (!door) return Promise.resolve();
 			const signal = this.#cut.signal;
+			return this.#queuePush(cwd, () => signal.aborted ? undefined : this.#pushOnce(cwd, say, door, signal, defer, received));
+		}
+
+		#queuePush(cwd: string, work: () => void | Promise<void>): Promise<void> {
 			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {})
-				.then(() => signal.aborted ? undefined : this.#pushOnce(cwd, say, door, signal, defer, received));
+				.then(work).finally(() => {
+					if (this.#pushing.get(cwd) === next) this.#pushing.delete(cwd);
+				});
 			this.#pushing.set(cwd, next);
 			return next;
 		}
@@ -1518,14 +1531,15 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		#reportPush(cwd: string, failure: string | undefined, output: PushLine[], say?: (text: string) => boolean | void, deferred?: "idle" | "late"): void {
 			const { reported, pending } = this.#pushFailures.get(cwd) ?? {};
+			const kept = this.#untoldPushes.get(cwd);
 			if (failure === undefined) this.#pushFailures.delete(cwd);
+			else if (kept) kept.lines = kept.lines.filter(({ text }) => text !== PUSH_REACHED);
 			if (deferred === "idle") {
 				if (failure !== undefined) this.#pushFailures.set(cwd, { reported, pending: failure });
 				this.#keepPushText(cwd, output);
 				if (output.length) say?.(output.map(({ text }) => text).join(""));
 				return;
 			}
-			const kept = this.#untoldPushes.get(cwd);
 			const earlier = kept || pending === failure ? undefined : pending;
 			const tell = (text: string, previous: string | undefined): PushLine =>
 				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
@@ -1536,7 +1550,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 			lines.push(...output);
 			const reached = failure === undefined && (say ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
-			if (reached) lines.push({ text: "\nYour commits reached the host.\n" });
+			if (reached) lines.push({ text: PUSH_REACHED });
 			const text = [...new Set([...(kept?.lines ?? []), ...lines].map((line) => line.text))].join("");
 			if (say && say(text) !== false) this.#untoldPushes.delete(cwd);
 			else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
@@ -1547,11 +1561,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		changed(cwd: string): Promise<void> {
 			if (!door) return Promise.resolve();
 			const ref = chatRefs(channel, this.chat, cwd).work;
-			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {}).then(async () => {
+			return this.#queuePush(cwd, async () => {
 				await must(["git", "-C", project, "update-ref", "-d", ref]);
 			});
-			this.#pushing.set(cwd, next);
-			return next;
 		}
 
 		/** Sends the clone's commits, then its working tree; any failure drops the project's copy of the working tree, so no stale work is read. */
@@ -1673,7 +1685,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
-				if (!force && (this.calls || [...this.#sockets].some((ws) => !ws.data.closed))) return;
+				if (!force && (this.calls || this.#pushing.size || [...this.#sockets].some((ws) => !ws.data.closed))) return;
 				this.disconnectRelays();
 				this.#stopping = true;
 				const started = performance.now();

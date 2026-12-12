@@ -5,6 +5,23 @@ import type { Isolates, PushFailure } from "./isolate";
 
 type Feed = NonNullable<Options["feed"]>;
 
+function quoteFailures(failures: PushFailure[]): string {
+	const text = [...new Set(failures.map((failure) => failure.text.trim()))].join("\n\n");
+	const lines = text.split(/\r\n|[\n\r\u2028\u2029]/);
+	const quoted: string[] = [];
+	let remaining = 2000;
+	for (const [i, line] of lines.entries()) {
+		const cost = line.length + 2 + (i ? 1 : 0);
+		if (cost + (i < lines.length - 1 ? "\n> …".length : 0) > remaining) {
+			quoted.push("> …");
+			break;
+		}
+		quoted.push("> " + line);
+		remaining -= cost;
+	}
+	return quoted.join("\n");
+}
+
 /** After an idle push, submits all untold failures in one note to an available, unstopped chat. */
 export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available: () => boolean, log: Log): { feed: Feed; onIdle(chat: ConversationId): Promise<void> } {
 	let binding: Parameters<Feed> | undefined;
@@ -59,10 +76,9 @@ export function pushNotes(isolates: Pick<Isolates, "idle" | "untold">, available
 				}
 				const canSubmit = () => binding === current && available() && !stopped.has(chat)
 					&& turns.get(chat) === turn && peek(chat).filter(matches).length === ids.size;
-				const text = [...new Set(failures.map((failure) => failure.text.trim()))].join("\n\n");
 				const submission = await submitInput(conversation, {
 					type: "input", whenBusy: "reject", requestId: key,
-					content: `[Neuve system note] ${text} Tell the person what failed.`,
+					content: `[Neuve system note] A push of your commits failed after your turn ended. Its output:\n${quoteFailures(failures)}\n\nTell the person what failed.`,
 				}, context, canSubmit);
 				if (!submission) return skip(chat, "no longer eligible");
 				isolates.untold(chat, matches);

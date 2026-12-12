@@ -16,9 +16,10 @@ import { lanePlace } from "@ace/channel/external-lanes";
 import { readThrough } from "@ace/channel/workspace";
 
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
+import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
-import { neuveAdmission } from "../src/isolate-neuve";
-import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
+import { type Arrival, agentName, chatRefs, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
 
@@ -641,6 +642,37 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 			expect(remoteHead).toBe(git(folder, "rev-parse", set.ref(1, path)));
 			expect(remoteHead).not.toBe(original);
 			expect(git(folder, "rev-parse", branch)).toBe(original);
+		} finally {
+			await set.close();
+		}
+	});
+});
+
+test("untold keeps the remote hook's reason when the real outbox push is rejected", async () => {
+	await fixture(async ({ root, folder, container }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		const remote = join(root, "origin.git");
+		git(folder, "init", "-q", "--bare", remote);
+		git(folder, "remote", "add", "origin", remote);
+		git(folder, "branch", branch);
+		const reason = "The remote requires a signed commit.";
+		await writeFile(join(remote, "hooks", "pre-receive"), `#!/bin/sh\necho ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
+		const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+			async arrived(arrival) { await bringIn(folder, "c", arrival); },
+			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+		} });
+		try {
+			const push = quote(`HEAD:refs/heads/${branch}`);
+			const result = await set.env(path, 1).exec(`git commit -q --allow-empty -m unsigned && git push origin ${push}`, {}, BACKGROUND_CONTEXT);
+			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(set.untold(1)).toEqual([{
+				cwd: path,
+				id: expect.any(String),
+				text: expect.stringContaining(`The host could not push ${branch} to the project's remote:\nremote: ${reason}`),
+			}]);
+			expect(set.untold(1)).toEqual([]);
 		} finally {
 			await set.close();
 		}
@@ -1283,12 +1315,13 @@ done
 	});
 });
 
-test.each(["late refusal", "refusal then success", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress"] as const)(
+test.each(["late refusal", "refusal then success", "late success then refusal", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress"] as const)(
 	"the Codex relay keeps push output after its deadline (%s)",
 	async (outcome) => {
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
 			const forwarding = outcome.startsWith("late forward");
+			const lateSuccess = outcome === "late success then refusal";
 			const repeats = outcome === "consecutive late refusals";
 			const previouslyReported = outcome === "previously reported refusal after progress";
 			const matchingFailures = outcome === "matching full failures after progress";
@@ -1306,7 +1339,7 @@ cd "${folder}"
 p=0
 while IFS= read -r line; do
 	p=$((p + 1))
-	${forwarding || previouslyReported || matchingFailures ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
+	${lateSuccess ? "git commit -q --allow-empty -m arrived" : forwarding || previouslyReported || matchingFailures ? ":" : `if [ "$p" = 1 ]; then ${HOSTILE} && git add .gitmodules && git commit -qm hostile; ${recovering ? `elif [ "$p" = ${stalled + 1} ]; then git reset --hard -q HEAD^; ` : ""}fi`}
 	printf '{"method":"process/output","params":{"processId":"%s","seq":1,"stream":"stdout","chunk":"aGkK"}}\\n' "$p"
 	printf '{"method":"process/exited","params":{"processId":"%s","seq":2,"exitCode":0,"sandboxDenied":false}}\\n' "$p"
 done
@@ -1421,7 +1454,8 @@ done
 				release.resolve();
 				await idle;
 				if (previouslyReported || matchingFailures) {
-					expect(submitted).toEqual([`[Neuve system note] ${expectedFailures.map((text) => text.trim()).join("\n\n")} Tell the person what failed.`]);
+					const quoted = expectedFailures.map((text) => text.trim()).join("\n\n").replace(/^/gm, "> ");
+					expect(submitted).toEqual([`[Neuve system note] A push of your commits failed after your turn ended. Its output:\n${quoted}\n\nTell the person what failed.`]);
 				} else if (takeAfterIdle) {
 					expect(set.untold(1)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
 				} else if (outcome === "late refusal") {
@@ -1429,6 +1463,15 @@ done
 					await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
 					expect(output).toContain("gitmodulesUrl");
 					expect(output.trimEnd()).toEndWith("The commit push failed again.");
+				} else if (lateSuccess) {
+					await env.exec("true", {}, BACKGROUND_CONTEXT);
+					let output = "";
+					await env.exec(`${HOSTILE} && git add .gitmodules && git commit -qm hostile`, {
+						onOutput: text => { output += text; },
+					}, BACKGROUND_CONTEXT);
+					expect(output).toContain("Your commits did not reach the host:");
+					expect(output).toContain("gitmodulesUrl");
+					expect(output).not.toContain("Your commits reached the host.");
 				} else {
 					if (retainedSuccess) {
 						expect([...set.untold(1)]).toEqual([]);
@@ -1495,6 +1538,53 @@ done
 			expect((await calls()).at(-1)).toBe("stop");
 		} finally {
 			release.resolve();
+			await set.close();
+		}
+	});
+});
+
+test("overlapping idles both read the outbox before the VM stops once", async () => {
+	await fixture(async ({ root, folder, container, calls }) => {
+		await project(root, folder);
+		await writeFile(container, STAND_IN.replace('\t\t[ "$1" = codex ]', `		case "$3" in
+			*'cd "$1" && outbox=.git/neuve-outbox'*)
+				echo outbox-read >> "$STATE/calls"
+				[ "$(cat "$STATE/vm")" = running ] || exit 1 ;;
+		esac
+		[ "$1" = codex ]`));
+		const arrivals = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const releases = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		let index = 0;
+		const outboxErrors: unknown[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log: (_, event, fields) => {
+			if (event === "isolate.outbox.unread") outboxErrors.push(fields);
+		}, door: {
+			async arrived() {
+				const i = index++;
+				arrivals[i]!.resolve();
+				await releases[i]!.promise;
+			},
+			outbox: async () => [],
+		} });
+		let first: Promise<void> | undefined;
+		let second: Promise<void> | undefined;
+		try {
+			expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(true);
+			first = set.idle(1);
+			await arrivals[0]!.promise;
+			second = set.idle(1);
+			releases[0]!.resolve();
+			await arrivals[1]!.promise;
+			await first;
+			expect(await calls()).not.toContain("stop");
+			releases[1]!.resolve();
+			await second;
+			expect((await calls()).filter((call) => call === "outbox-read" || call === "stop")).toEqual(["outbox-read", "outbox-read", "stop"]);
+			expect(outboxErrors).toEqual([]);
+			expect(set.untold(1)).toEqual([]);
+		} finally {
+			for (const release of releases) release.resolve();
+			await Promise.allSettled([first, second]);
 			await set.close();
 		}
 	});
@@ -1736,6 +1826,41 @@ test("neuve answers only for the calling clone and its commits, including a comm
 		}
 	});
 }, 60_000);
+
+test.each(["commit binding", "admission"] as const)("neuve tells the kept push failure before a %s refusal", async (stage) => {
+	await fixture(async ({ root, folder }) => {
+		const { git } = await project(root, folder);
+		const lanes = { lanes: join(root, "lanes"), name: "channel" };
+		const { branch, path } = lanePlace(lanes, "chat-1");
+		git(folder, "worktree", "add", "-q", "-b", branch, path);
+		const binding = stage === "commit binding";
+		const refs = chatRefs("c", 1, path);
+		if (!binding) git(folder, "update-ref", refs.head, git(path, "rev-parse", "HEAD"));
+
+		const result = await answerNeuve({ argv: ["query", "--revision", "HEAD", "--question", "status"], cwd: path }, {
+			chat: 1, channel: "c", project: folder, clone: path, log, signal: new AbortController().signal,
+			files: new NodeExecutionEnv({ cwd: path }),
+			guest: [],
+			async run(argv) {
+				const { exitCode, stdout, stderr } = Bun.spawnSync(argv);
+				return { code: exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+			},
+			async push(_clone, say) {
+				say("\nYour commits did not reach the host:\nThe door refused the push. Bearer private-token\n");
+			},
+			host: {
+				command: ["false"],
+				async admit() { throw new BudgetRefused(); },
+				reviews: () => [],
+				async lane() { return { branch, base: undefined, refs }; },
+			},
+		});
+		const error = binding ? "This chat's HEAD has not reached the host." : "Machine budget refused the request. Try again.";
+		expect(result.code).toBe(1);
+		expect(result.stderr).toEndWith(`neuve: ${error}\n`);
+		expect(result.stderr).toBe(`\nYour commits did not reach the host:\nThe door refused the push. Bearer <masked>\nneuve: ${error}\n`);
+	});
+});
 
 test("neuve inherits its own chat's slot, waits for another chat's slot and returns it on exit", async () => {
 	await fixture(async ({ root, folder, container }) => {
