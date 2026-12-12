@@ -107,9 +107,10 @@ export function strandedSections(
 }
 
 /**
- * Whether the notes Records wrote about the unit (`briefingNotes`) show
- * apart: where the briefing they lead isn't shown as text, at Facts and at
- * Explained without rows. A joined unit's lead shows them at Explained.
+ * Whether the note that the unit's lines didn't read in full
+ * (`briefingNotes`) shows apart: where the briefing it leads isn't shown as
+ * text, at Facts and at Explained without rows. A joined unit's lead shows
+ * it at Explained.
  */
 export function notesApart(
   kind: BriefingKind,
