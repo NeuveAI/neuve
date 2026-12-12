@@ -7,6 +7,8 @@ import { processAlive, withFileLock } from "@neuve/records-core/file-lock";
 import { z } from "zod";
 import { closeWorkspaceTab } from "./browser";
 import { GIT_LOCAL, workspaceSettingsEnvironment } from "./host-config";
+import { disposeWorkspaceIsolates, isolateDisposalWarning } from "./isolate-disposal";
+import { log } from "./log";
 
 const VOLUME = "/Volumes/LaCie Blu";
 const MARKER = ".neuve-lane-workspace.json";
@@ -229,6 +231,7 @@ export async function stopLaneWorkspace(
 	run = runCommand,
 	closeTab = closeWorkspaceTab,
 	runKeychain = process.platform === "darwin" ? runCommand : undefined,
+	disposeIsolates = disposeWorkspaceIsolates,
 ): Promise<boolean> {
 	if (!await readLaneWorkspace(root, scratch)) return false;
 	return withLaneWorkspace(scratch, async () => {
@@ -243,6 +246,12 @@ export async function stopLaneWorkspace(
 		await stopProcess(state.launcher, monitor);
 		await stopProcess(state.keeper, monitor);
 		await stopWorkspaceWorkers(scratch, run);
+		const cleanup = await disposeIsolates(laneWorkspaceEnvironment(scratch).ACE_HOME);
+		const warning = isolateDisposalWarning(cleanup);
+		if (warning) {
+			process.stderr.write(`${warning}\n`);
+			log("warn", "lane.workspace.containers", { scratch, ...cleanup });
+		}
 		const { browser } = state;
 		if (browser?.target) await closeTab(browser.profile, browser.target);
 		if (runKeychain) await clearWorkspaceKeychain(scratch, runKeychain);
