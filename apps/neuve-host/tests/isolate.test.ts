@@ -714,7 +714,7 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 	});
 });
 
-test("a worker restart retries a refused first push to the real remote", async () => {
+test("an untold remote refusal survives a worker restart and is delivered once", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
@@ -723,45 +723,48 @@ test("a worker restart retries a refused first push to the real remote", async (
 		git(folder, "init", "-q", "--bare", remote);
 		git(folder, "remote", "add", "origin", remote);
 		git(folder, "branch", branch);
-		const reason = "The remote requires a signed commit.";
+		const reason = 'The remote requires a signed commit.\nUse the "release" key.';
 		const hook = join(remote, "hooks", "pre-receive");
-		await writeFile(hook, `#!/bin/sh\necho ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
+		await writeFile(hook, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
 		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
 			async arrived(arrival) { await bringIn(folder, "c", arrival); },
 			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
 		} });
+		const push = `git push origin ${quote(`HEAD:refs/heads/${branch}`)}`;
+		const refused = `The host could not push ${branch} to the project's remote:\nremote: The remote requires a signed commit.`;
+		let owed = "";
 		const set = make();
 		try {
-			const push = quote(`HEAD:refs/heads/${branch}`);
-			const result = await set.env(path, 1).exec(`git commit -q --allow-empty -m unsigned && git push origin ${push}`, {}, BACKGROUND_CONTEXT);
-			expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
-			expect(set.untold(1, () => false)).toEqual([{
-				cwd: path,
-				id: expect.any(String),
-				text: expect.stringContaining(`The host could not push ${branch} to the project's remote:\nremote: ${reason}`),
-			}]);
+			const env = set.env(path, 1);
+			expect((await env.exec("git commit -q --allow-empty -m unsigned", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			for (let attempt = 0; attempt < 2; attempt++) {
+				let output = "";
+				expect((await env.exec(push, { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect(output).toContain(refused);
+			}
+			expect((await env.exec(push, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			const waiting = set.untold(1, () => false);
+			expect(waiting).toHaveLength(1);
+			owed = waiting[0]!.text;
+			expect(owed).toContain(refused);
+			expect(owed).toContain('remote: Use the "release" key.');
 			expect(git(remote, "for-each-ref")).toBe("");
 		} finally {
 			await set.close();
 		}
 
-		const restarted = make();
-		try {
-			const env = restarted.env(path, 1);
-			const retry = async () => {
+		await rm(hook);
+		for (const expected of [owed, ""]) {
+			const restarted = make();
+			try {
 				let output = "";
-				expect((await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
-				return output.trim();
-			};
-			expect(await retry()).toContain(`The host could not push ${branch} to the project's remote:\nremote: ${reason}`);
-			expect(await retry()).toBe("The commit push failed again.");
-			expect(restarted.untold(1)).toEqual([]);
-			await rm(hook);
-			expect(await retry()).toBe(pushedLine(branch));
-			expect(git(remote, "rev-parse", `refs/heads/${branch}`)).toBe(git(folder, "rev-parse", restarted.ref(1, path)));
-			expect(await retry()).toBe("");
-		} finally {
-			await restarted.close();
+				expect((await restarted.env(path, 1).exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect(output).toBe(expected);
+				expect(git(remote, "for-each-ref")).toBe("");
+				expect(restarted.untold(1)).toEqual([]);
+			} finally {
+				await restarted.close();
+			}
 		}
 	});
 });
@@ -1492,15 +1495,16 @@ done
 	});
 });
 
-test.each(["late refusal", "refusal then success", "late success then refusal", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "untold after idle", "previously reported refusal after progress", "matching full failures after progress", "refusal carried with next progress", "refusal told by proxy before progress"] as const)(
+test.each(["late refusal", "refusal then success", "late success then refusal", "consecutive late refusals", "late forward failure", "late forward success", "late forward failure through idle", "late forward failure cleared by a note", "untold after idle", "a lasting refusal gives one note across turns", "matching full failures after progress", "refusal carried with next progress", "refusal told by proxy before progress"] as const)(
 	"the Codex relay keeps push output after its deadline (%s)",
 	async (outcome) => {
 		await fixture(async ({ root, folder, container }) => {
 			const { git } = await project(root, folder);
 			const forwarding = outcome.startsWith("late forward");
+			const remoteNoted = outcome === "late forward failure cleared by a note";
 			const lateSuccess = outcome === "late success then refusal";
 			const repeats = outcome === "consecutive late refusals";
-			const previouslyReported = outcome === "previously reported refusal after progress";
+			const previouslyReported = outcome === "a lasting refusal gives one note across turns";
 			const matchingFailures = outcome === "matching full failures after progress";
 			const proxyTold = outcome === "refusal told by proxy before progress";
 			const recovering = outcome === "refusal then success" || repeats;
@@ -1552,7 +1556,7 @@ done
 					forwarded = true;
 					forwardingStarted.resolve();
 					await release.promise;
-					if (remoteFailed) remoteFailure?.(forwardLine);
+					if (remoteFailed) await remoteFailure?.(forwardLine);
 					return [forwardLine];
 				},
 			} });
@@ -1627,10 +1631,11 @@ done
 				const submitted: unknown[] = [];
 				const expectedFailures = matchingFailures
 					? arrivalReasons.map((reason) => `\nYour commits reached the door but were not brought into the host's project:\n${reason}\n`)
-					: [firstRefusal];
+					: [remoteNoted ? `\n${forwardLine}\n` : firstRefusal];
 				let idle: Promise<void> | undefined;
-				if (previouslyReported || matchingFailures) {
-					const notes = pushNotes(set, () => true, log);
+				let notes: ReturnType<typeof pushNotes> | undefined;
+				if (previouslyReported || matchingFailures || remoteNoted) {
+					notes = pushNotes(set, () => true, log);
 					const feed = await notes.feed({
 						subscribeCommits: () => () => {},
 						conversation: async () => ({ id: ROOT_CONVERSATION_ID }),
@@ -1638,6 +1643,11 @@ done
 						commit: async () => undefined,
 					} as unknown as Harness, async (_conversation, input) => {
 						expect(set.untold(ROOT_CONVERSATION_ID, () => false).map(({ text }) => text)).toEqual(expectedFailures);
+						if (remoteNoted) {
+							expect(await Bun.file(join(root, "..", "vm")).text()).toBe("running\n");
+							expect(git(folder, "config", "--file", ".git/neuve-outbox/config", "--get", "neuve.untold"))
+								.toEndWith(":" + Buffer.from(expectedFailures[0]!).toString("base64"));
+						}
 						submitted.push(input.content);
 						return {} as Submission;
 					});
@@ -1647,9 +1657,23 @@ done
 				await rm(stall, { force: true });
 				release.resolve();
 				await idle;
-				if (previouslyReported || matchingFailures) {
+				if (previouslyReported || matchingFailures || remoteNoted) {
 					const quoted = expectedFailures.map((text) => text.trim()).join("\n\n").replace(/^/gm, "> ");
 					expect(submitted).toEqual([`[Neuve system note] A push of your commits failed after your turn ended. Its output:\n${quoted}\n\nTell the person what failed.`]);
+					if (remoteNoted) expect(() => git(folder, "config", "--file", ".git/neuve-outbox/config", "--get", "neuve.untold")).toThrow();
+					if (previouslyReported) {
+						socket = await connect();
+						const offset = received.length;
+						await writeFile(stall, "");
+						socket.send(JSON.stringify({ id: 2, method: "process/start", params: { processId: "1" } }));
+						while (received.length < offset + 3) await Bun.sleep(10);
+						expect(Buffer.from(JSON.parse(received[offset + 1]!).params.chunk, "base64").toString())
+							.toBe("\nYour commits are still being sent to the host.\n");
+						const ended = notes!.onIdle(ROOT_CONVERSATION_ID);
+						await rm(stall);
+						await ended;
+						expect(submitted).toHaveLength(1);
+					}
 				} else if (takeAfterIdle) {
 					expect(set.untold(1)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
 				} else if (outcome === "late refusal") {

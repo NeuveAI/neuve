@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { quote } from "@ace/channel/git";
 import { Identity } from "@neuve/records-core/capture";
 
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
@@ -262,23 +263,24 @@ test("the relay removes refused refs and never ships a deletion or a commit that
 	}, "build-plan");
 });
 
-test("a newer push supersedes a queued update the remote refused", async () => {
+test("amending after a remote refusal reports nothing until the chat pushes again", async () => {
 	await pushFixture(async ({ clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
 		send();
 		await forward();
 		git(clone, "commit", "-q", "--allow-empty", "-m", "retry me");
-		const updated = await arrive();
+		await arrive();
 		const hook = join(remote, "hooks", "pre-receive");
 		await writeFile(hook, "#!/bin/sh\necho 'Try again' >&2\nexit 1\n", { mode: 0o755 });
 		send();
 		expect((await forward()).join("\n")).toContain("Try again");
-		expect(git(outbox, "rev-parse", laneRef)).toBe(updated);
 		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "amended without pushing");
+		const newer = await arrive();
+		expect(await forward()).toEqual([]);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 		await rm(hook);
 
-		git(clone, "commit", "-q", "--allow-empty", "-m", "superseding update");
-		const newer = await arrive();
 		send();
 		expect(await forward()).toEqual([pushedLine(branch)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(newer);
@@ -329,7 +331,7 @@ test("a chat that no longer holds the lane cannot push it, plainly or forced", a
 });
 
 // The host forces only when the chat did: a plain push never overwrites what someone else pushed.
-test("a queued plain push still cannot overwrite a branch someone else moved", async () => {
+test("a plain push rolls back after the remote rejects it and does not recreate a deleted branch", async () => {
 	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
 		const accepted = await arrive();
 		send();
@@ -337,14 +339,16 @@ test("a queued plain push still cannot overwrite a branch someone else moved", a
 		const other = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "pushed by someone else");
 		pushedElsewhere(project, remote, laneRef, other);
 		git(clone, "commit", "-q", "--allow-empty", "-m", "the chat's own next commit");
-		const queued = await arrive();
+		await arrive();
 		send();
 		const said = await forward();
 		expect(said).toHaveLength(1);
 		expect(said[0]).toStartWith("The host could not push");
-		expect(await forward()).toEqual([expect.stringMatching(/^The host could not push/)]);
 		expect(git(remote, "rev-parse", laneRef)).toBe(other);
-		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
+		git(remote, "update-ref", "-d", laneRef);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "for-each-ref", "--format=%(refname)", laneRef)).toBe("");
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 	});
 });
 
@@ -385,21 +389,45 @@ test("a forced push over a commit someone else pushed reaches the remote, and is
 	});
 });
 
-test("a forced update stays queued until the remote tip can be read", async () => {
+test("an unreadable remote tip rolls a force push back until the chat pushes again", async () => {
 	await pushFixture(async ({ project, clone, remote, outbox, branch, laneRef, arrive, send, forward }) => {
-		await arrive();
+		const accepted = await arrive();
 		send();
 		await forward();
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
-		const queued = await arrive();
+		const rewritten = await arrive();
 		send(laneRef, true);
 		git(project, "remote", "set-url", "origin", join(dirname(remote), "missing.git"));
 		expect(await forward()).toEqual([expect.stringMatching(/^The host could not read/)]);
-		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 
 		git(project, "remote", "set-url", "origin", remote);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(accepted);
+		send(laneRef, true);
 		expect(await forward()).toEqual([pushedLine(branch)]);
-		expect(git(remote, "rev-parse", laneRef)).toBe(queued);
+		expect(git(remote, "rev-parse", laneRef)).toBe(rewritten);
+	});
+});
+
+test("a refused force push is never replayed over a teammate's later commit", async () => {
+	await pushFixture(async ({ project, clone, remote, outbox, laneRef, arrive, send, forward }) => {
+		const accepted = await arrive();
+		send();
+		await forward();
+		const hook = join(remote, "hooks", "pre-receive");
+		await writeFile(hook, "#!/bin/sh\necho 'This branch is protected.' >&2\nexit 1\n", { mode: 0o755 });
+		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
+		await arrive();
+		send(laneRef, true);
+		expect(await forward()).toEqual([expect.stringContaining("This branch is protected.")]);
+		await rm(hook);
+
+		const teammate = git(project, "commit-tree", `${accepted}^{tree}`, "-p", accepted, "-m", "teammate's work");
+		pushedElsewhere(project, remote, laneRef, teammate);
+		expect(await forward()).toEqual([]);
+		expect(git(remote, "rev-parse", laneRef)).toBe(teammate);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 	});
 });
 
@@ -420,15 +448,15 @@ test("a forced push is refused when the remote moves between the host's fetch an
 			`[ $n -ne 2 ] || git --git-dir='${remote}' update-ref ${laneRef} ${racing}`,
 			"exit $code",
 		].join("\n"), { mode: 0o755 });
-		git(project, "config", "remote.origin.uploadpack", wrapper);
+		git(project, "config", "remote.origin.uploadpack", quote(wrapper));
 		git(clone, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten by the chat");
-		const queued = await arrive();
+		await arrive();
 		send(laneRef, true);
 		const said = await forward();
 		expect(said).toHaveLength(1);
 		expect(said[0]).toStartWith("The host could not push");
 		expect(git(remote, "rev-parse", laneRef)).toBe(racing);
-		expect(git(outbox, "rev-parse", laneRef)).toBe(queued);
+		expect(git(outbox, "rev-parse", laneRef)).toBe(accepted);
 	});
 });
 

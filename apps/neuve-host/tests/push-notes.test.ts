@@ -39,7 +39,10 @@ function fixture() {
 		return {} as Submission;
 	}) as Channel["submitInput"];
 	const isolates = {
-		async idle() { waiting.push(...late.splice(0)); },
+		async idle(_chat: number, beforeStop?: () => Promise<void>) {
+			waiting.push(...late.splice(0));
+			await beforeStop?.();
+		},
 		untold(_chat: number, take: (failure: PushFailure) => boolean = () => true) {
 			const read = [...waiting];
 			waiting.splice(0, waiting.length, ...read.filter((failure) => !take(failure)));

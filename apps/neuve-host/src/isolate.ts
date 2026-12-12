@@ -63,6 +63,7 @@ const STOP_WAIT = 2_000;
 const RECEIVE_WAIT = 2_000;
 const PUSH_FAILED_AGAIN = "\nThe commit push failed again.\n";
 const PUSH_REACHED = "\nYour commits reached the host.\n";
+const OUTBOX_NOTICE = "neuve.untold";
 
 /** A line the server may send: an object naming the call it answers. */
 const isReply = (line: unknown): line is Reply =>
@@ -106,8 +107,8 @@ export type Outbox = {
 	chat: number;
 	cwd: string;
 	lines: string;
-	/** Identifies returned text about an attempted update that failed at the project's remote. */
-	remoteFailure?(text: string): void;
+	/** Saves the remote's failure text before it is reported. */
+	remoteFailure?(text: string): void | Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
 	mark(ref: string, tip: string): Promise<void>;
@@ -204,8 +205,8 @@ export type Isolates = {
 	 * `existingOnly` a call never makes a new one and fails with a 410 read error once it is gone.
 	 */
 	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
-	/** A turn ended: stop the chat's isolate unless a call or a newer relay is active. */
-	idle(chat: number): Promise<void>;
+	/** Pushes the ended turn's work, runs `beforeStop`, then stops the isolate unless a call or a newer relay is active. */
+	idle(chat: number, beforeStop?: () => Promise<void>): Promise<void>;
 	/** Takes the completed failures selected by `take`. Successes stay for the next command. */
 	untold(chat: number, take?: (failure: PushFailure) => boolean): PushFailure[];
 	/** Stop every isolate this host started. */
@@ -232,7 +233,9 @@ export type Isolates = {
 };
 
 export type PushFailure = { cwd: string; id: string; text: string };
-type PushLine = { text: string; notify?: true };
+type OutboxNotice = { text: string; remoteId?: string };
+type PushLine = OutboxNotice & { notify?: true };
+const outboxNoticeValue = (id: string, text: string): string => `${id}:${Buffer.from(text).toString("base64")}`;
 type PushOutput = { say(text: string): boolean | void | Promise<boolean>; started?: number };
 const NeuveDelivery = z.strictObject({ neuve: NeuveCall.shape.neuve, written: z.boolean() });
 
@@ -1183,12 +1186,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return true;
 		}
 
-		#pushing = new Map<string, Promise<void>>();
+		#pushing = new Map<string, Promise<unknown>>();
 		#delivering = new Map<string, Promise<void>>();
+		#outboxConfig = new Map<string, Promise<unknown>>();
+		#loadedOutboxNotices = new Set<string>();
 		#pushRepeats = new Map<string, number>();
 		#notices = new Map<string, string>();
-		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined; toldAt: number | undefined }>();
-		#untoldPushes = new Map<string, { lines: { text: string; id?: string }[]; failed: boolean }>();
+		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined; toldAt: number | undefined; noted?: boolean }>();
+		#untoldPushes = new Map<string, { lines: (OutboxNotice & { id?: string })[]; failed: boolean }>();
 
 		/** What the chat has yet to be told about its clone of `cwd`; taking it clears it until the isolate next starts. */
 		notice(cwd: string): string | undefined {
@@ -1206,6 +1211,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		forget(): void {
 			this.#clones.clear();
 			this.#pushing.clear();
+			this.#loadedOutboxNotices.clear();
 			this.closeRelays();
 		}
 
@@ -1518,19 +1524,44 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		push(cwd: string, carrier?: PushOutput, defer?: true, received?: (failure: string | undefined, output: PushLine[]) => void): Promise<void> {
 			if (!door) return Promise.resolve();
 			const signal = this.#cut.signal;
-			return this.#queuePush(cwd, async () => {
+			return this.#queueClone(this.#pushing, cwd, async () => {
 				if (carrier && !defer) await this.#delivering.get(cwd);
 				if (!signal.aborted) await this.#pushOnce(cwd, carrier, door, signal, defer, received);
 			});
 		}
 
-		#queuePush(cwd: string, work: () => void | Promise<void>): Promise<void> {
-			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {})
+		#queueClone<T>(queue: Map<string, Promise<unknown>>, cwd: string, work: () => Promise<T>): Promise<T> {
+			const next = (queue.get(cwd) ?? Promise.resolve()).catch(() => {})
 				.then(work).finally(() => {
-					if (this.#pushing.get(cwd) === next) this.#pushing.delete(cwd);
+					if (queue.get(cwd) === next) queue.delete(cwd);
 				});
-			this.#pushing.set(cwd, next);
+			queue.set(cwd, next);
 			return next;
+		}
+
+		#outboxCommand(cwd: string, ...args: string[]): Promise<Run> {
+			return this.#queueClone(this.#outboxConfig, cwd, () =>
+				run([container, "exec", this.name, "git", "config", "--file", join(cwd, ".git", "neuve-outbox", "config"), ...args]));
+		}
+
+		async #loadOutboxNotice(cwd: string): Promise<void> {
+			if (this.#loadedOutboxNotices.has(cwd)) return;
+			try {
+				const { code, stdout, stderr } = await this.#outboxCommand(cwd, "--get", OUTBOX_NOTICE);
+				if (code !== 0 && (code !== 1 || stderr)) throw new Error(stderr.trim());
+				const [remoteId, encoded] = stdout.trim().split(":", 2);
+				if (remoteId && encoded) this.#keepPushText(cwd, [{ text: Buffer.from(encoded, "base64").toString(), remoteId }]);
+				this.#loadedOutboxNotices.add(cwd);
+			} catch (error) {
+				log("warn", "isolate.outbox.notice.unread", { chat: this.chat, cwd, message: String(error) });
+			}
+		}
+
+		#clearOutboxNotice(cwd: string, { text, remoteId }: OutboxNotice): void {
+			if (remoteId === undefined) return;
+			void this.#outboxCommand(cwd, "--fixed-value", "--unset-all", OUTBOX_NOTICE, outboxNoticeValue(remoteId, text))
+				.then(({ code, stderr }) => { if (code !== 0 && code !== 5) throw new Error(stderr.trim()); })
+				.catch((error: unknown) => log("warn", "isolate.outbox.notice.uncleared", { chat: this.chat, cwd, message: String(error) }));
 		}
 
 		#afterDelivery(cwd: string, report: () => void): void {
@@ -1543,14 +1574,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			let timer = send && setTimeout(() => {
 				timer = undefined;
 				const pending = this.#delivering.has(cwd);
-				const untold = this.#pushTexts(cwd, pending ? [] : this.#untoldPushes.get(cwd)?.lines ?? [], started);
+				const kept = pending ? [] : this.#untoldPushes.get(cwd)?.lines ?? [];
+				const untold = this.#pushTexts(cwd, kept, started);
 				if (send([...untold].join("") + "\nYour commits are still being sent to the host.\n") && !pending) {
-					if (untold.has(PUSH_FAILED_AGAIN)) this.#pushRepeats.set(cwd, performance.now());
+					for (const line of kept) if (untold.has(line.text)) this.#clearOutboxNotice(cwd, line);
+					const repeated = untold.has(PUSH_FAILED_AGAIN);
+					if (repeated) this.#pushRepeats.set(cwd, performance.now());
 					this.#untoldPushes.set(cwd, { lines: [], failed: false });
 					const failures = this.#pushFailures.get(cwd);
 					if (failures?.reported !== undefined) {
 						if (untold.has(failures.reported)) failures.toldAt = performance.now();
-						else if ((failures.toldAt ?? -Infinity) < started) failures.reported = undefined;
+						else if (!failures.noted && !repeated && Math.max(failures.toldAt ?? -Infinity, this.#pushRepeats.get(cwd) ?? -Infinity) < started)
+							failures.reported = undefined;
 					}
 				}
 			}, RECEIVE_WAIT);
@@ -1573,9 +1608,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (!lines.length) return;
 			const kept = this.#untoldPushes.get(cwd);
 			const distinct = new Map(kept?.lines.map((line) => [line.text, line]));
-			for (const { text, notify } of lines) {
+			for (const { text, notify, remoteId } of lines) {
 				const prior = distinct.get(text);
-				if (!prior || (notify && prior.id === undefined)) distinct.set(text, notify ? { text, id: randomUUID() } : { text });
+				if (remoteId !== undefined) distinct.set(text, { text, remoteId, id: remoteId });
+				else if (!prior || (notify && prior.id === undefined)) distinct.set(text, notify ? { text, id: randomUUID() } : { text });
 			}
 			this.#untoldPushes.set(cwd, { lines: [...distinct.values()], failed: failed ?? kept?.failed ?? false });
 		}
@@ -1584,11 +1620,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const failures: PushFailure[] = [];
 			for (const [cwd, kept] of this.#untoldPushes) {
 				if (this.#delivering.has(cwd)) continue;
-				const remaining = kept.lines.filter(({ text, id }) => {
+				const remaining = kept.lines.filter(line => {
+					const { text, id } = line;
 					if (id === undefined) return true;
 					const failure = { cwd, id, text };
 					failures.push(failure);
-					return !take(failure);
+					if (!take(failure)) return true;
+					this.#clearOutboxNotice(cwd, line);
+					const reported = this.#pushFailures.get(cwd);
+					if (reported?.reported === text) reported.noted = true;
+					return false;
 				});
 				if (remaining.length === kept.lines.length) continue;
 				if (remaining.length) this.#untoldPushes.set(cwd, { ...kept, lines: remaining });
@@ -1604,24 +1645,24 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#reportPush(cwd: string, failure: string | undefined, output: PushLine[], carrier?: PushOutput, deferred?: "idle" | "late"): void {
-			const { reported, pending, toldAt } = this.#pushFailures.get(cwd) ?? {};
+			const { reported, pending, toldAt, noted } = this.#pushFailures.get(cwd) ?? {};
 			const kept = this.#untoldPushes.get(cwd);
 			const reason = failure ?? output.find(({ notify }) => notify)?.text;
 			const tell = (text: string, previous: string | undefined): PushLine =>
 				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
-			const forwarded = output.map(line => line.notify ? tell(line.text, reported) : line);
 			const remember = (told: boolean) => {
 				if (reason === undefined) this.#pushFailures.delete(cwd);
 				else this.#pushFailures.set(cwd, {
 					reported: reason, pending: undefined,
 					toldAt: told ? performance.now() : reason === reported ? toldAt : undefined,
+					noted: reason === reported && noted,
 				});
 			};
 			if (failure !== undefined && kept) kept.lines = kept.lines.filter(({ text }) => text !== PUSH_REACHED);
 			if (deferred === "idle") {
 				if (failure === undefined) remember(false);
-				else this.#pushFailures.set(cwd, { reported, pending: failure, toldAt });
-				this.#keepPushText(cwd, forwarded);
+				else this.#pushFailures.set(cwd, { reported, pending: failure, toldAt, noted });
+				this.#keepPushText(cwd, output);
 				if (output.length) carrier?.say(output.map(({ text }) => text).join(""));
 				return;
 			}
@@ -1631,12 +1672,14 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (earlier !== undefined) lines.push({ text: tell(earlier, reported).text });
 				lines.push(tell(failure, earlier ?? reported));
 			}
-			lines.push(...forwarded);
+			lines.push(...output);
 			const reached = failure === undefined && (carrier ? kept?.failed || kept?.lines.length === 0 : deferred === "late" && (!output.length || kept?.failed));
 			if (reached) lines.push({ text: PUSH_REACHED });
-			const texts = this.#pushTexts(cwd, [...(kept?.lines ?? []), ...lines], carrier?.started);
+			const notices = [...(kept?.lines ?? []), ...lines];
+			const texts = this.#pushTexts(cwd, notices, carrier?.started);
 			const finish = (delivered: boolean) => {
 				if (delivered) {
+					for (const line of notices) if (texts.has(line.text)) this.#clearOutboxNotice(cwd, line);
 					if (texts.has(PUSH_FAILED_AGAIN)) this.#pushRepeats.set(cwd, performance.now());
 					this.#untoldPushes.delete(cwd);
 				} else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
@@ -1660,7 +1703,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		changed(cwd: string): Promise<void> {
 			if (!door) return Promise.resolve();
 			const ref = chatRefs(channel, this.chat, cwd).work;
-			return this.#queuePush(cwd, async () => {
+			return this.#queueClone(this.#pushing, cwd, async () => {
 				await must(["git", "-C", project, "update-ref", "-d", ref]);
 			});
 		}
@@ -1678,6 +1721,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			let stage: "receive" | "arrival" | "outbox" | "work" = "receive";
 			let refusal: string | undefined;
 			try {
+				if (door.outbox) await this.#loadOutboxNotice(cwd);
 				const started = performance.now();
 				const result = await receiveFromIsolate({
 					isolate: this.name, clone: cwd, container, repository: mirror,
@@ -1719,20 +1763,30 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				return;
 			}
 			if (!result.stdout.trim()) return;
-			const remoteFailures = new Set<string>();
+			const remoteFailures = new Map<string, PushLine>();
 			const lines = await forward({
 				cwd,
 				chat: this.chat,
 				lines: result.stdout,
-				remoteFailure: (text) => { remoteFailures.add(text); },
+				remoteFailure: async (reason) => {
+					const text = `\n${reason}\n`;
+					const remoteId = randomUUID();
+					remoteFailures.set(reason, { text, remoteId, notify: true });
+					try {
+						const { code, stderr } = await this.#outboxCommand(cwd, "--replace-all", OUTBOX_NOTICE, outboxNoticeValue(remoteId, text));
+						if (code !== 0) throw new Error(stderr.trim());
+					} catch (error) {
+						log("warn", "isolate.outbox.notice.unsaved", { chat: this.chat, cwd, message: String(error) });
+					}
+				},
 				move: async (ref, expected, next) => {
 					const command = [container, "exec", this.name, "sh", "-c", MOVE_OUTBOX_SCRIPT, "sh", cwd, ref, expected, next ?? ""];
-					let moved = await run(command, undefined, signal);
+					let moved = await run(command);
 					if (moved.code === 2 && next) {
 						const tracking = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
 						try {
-							await fetchInto(project, signal, `+${next}:${tracking}`);
-							moved = await run(command, undefined, signal);
+							await fetchInto(project, closing.signal, `+${next}:${tracking}`);
+							moved = await run(command);
 						} catch (error) {
 							log("warn", "isolate.outbox.reset.failed", { chat: this.chat, cwd, ref, message: String(error) });
 						}
@@ -1741,13 +1795,15 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					return moved.code === 0;
 				},
 				mark: async (ref, tip) => {
-					const marked = await run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
+					const marked = await this.#queueClone(this.#outboxConfig, cwd, () =>
+						run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal));
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
+			}).catch((error: unknown) => {
+				output.push(...remoteFailures.values());
+				throw error;
 			});
-			lines.forEach((text, i) => output.push(remoteFailures.has(text)
-				? { text: `\n${text}\n`, notify: true }
-				: { text: `${i === 0 ? "\n" : ""}${text}\n` }));
+			lines.forEach((text, i) => output.push(remoteFailures.get(text) ?? { text: `${i === 0 ? "\n" : ""}${text}\n` }));
 		}
 
 		/** Drops the project's copy of the clone's working tree, logging when it stays. */
@@ -1801,6 +1857,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						// The VM is the server's to answer for, so a server that won't exit is cut off.
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
+					await Promise.allSettled(this.#outboxConfig.values());
 					// A server that died leaves its VM running, so the VM's own state decides.
 					if (await this.#state(this.#cut.signal) !== "running") return;
 					await must([container, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
@@ -1904,12 +1961,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			});
 			return env;
 		},
-		async idle(chat) {
+		async idle(chat, beforeStop) {
 			const target = chats.get(chat);
 			target?.disconnectRelays();
 			// File edits make no shell call, so the turn's last working tree leaves before the VM stops.
 			if (target && !target.calls) await target.pushAll();
-			await target?.stop();
+			try {
+				await beforeStop?.();
+			} finally {
+				await target?.stop();
+			}
 		},
 		untold: (chat, take) => chats.get(chat)?.untold(take) ?? [],
 		async executor(cwd, chat) {
