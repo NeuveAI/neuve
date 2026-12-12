@@ -584,6 +584,8 @@ export interface Turn<P> {
   readonly occurredAt: string;
   readonly sessionId: string | null;
   readonly turnKey: string | null;
+  /** The review cycle the turn was recorded in, where the branch had one. */
+  readonly cycleId: string | null;
   readonly reviewedHeadOid: string;
   readonly payload: P;
 }
@@ -606,7 +608,7 @@ export interface DisagreementRow {
   /** `unresolved` while no settlement exists; never written. */
   readonly resolution: Settlement["payload"]["resolution"] | "unresolved";
   readonly settledBy: Settlement["payload"]["settledBy"] | null;
-  /** The words of each condition a turn cites, from the cycle the opening was recorded in. */
+  /** The words of each condition a turn cites, from the cycle that turn was recorded in. */
   readonly conditions: Readonly<Record<string, string>>;
 }
 
@@ -620,6 +622,7 @@ const turnOf = <E extends Opening | Reply | Settlement>(
   occurredAt: event.occurredAt,
   sessionId: event.attribution.sessionId ?? null,
   turnKey: event.attribution.turnKey ?? null,
+  cycleId: event.attribution.cycleId ?? null,
   reviewedHeadOid: event.attribution.range.headOid,
   payload: event.payload,
 });
@@ -679,22 +682,34 @@ export const list = (repository: string, rangeText: string) =>
     for (const { seq, event } of openings.values()) {
       const settled = settlements.get(event.id) ?? [];
       const last = settled.at(-1);
-      const turns = [
-        event.payload.positions.raised.evidence,
-        event.payload.positions.answered.evidence,
-        ...(replies.get(event.id) ?? []).map((reply) => reply.payload.evidence),
-        ...settled.map((settlement) => settlement.payload.evidence),
-      ].flat();
-      const cited = new Set(
-        [event.payload.target, ...turns].flatMap((cite) =>
-          cite.kind === "condition" ? [cite.conditionId] : [],
-        ),
-      );
-      const conditions: Record<string, string> = {};
       const cycleId = event.attribution.cycleId;
-      if (cited.size > 0 && cycleId !== undefined)
-        for (const condition of (yield* Conditions.inForce(cycleId)).conditions)
-          if (cited.has(condition.conditionId))
+      // Each turn's conditions are read from its own cycle, since a later cycle may hold new ones.
+      const citing = [
+        {
+          cycleId: cycleId ?? null,
+          cites: [
+            event.payload.target,
+            ...event.payload.positions.raised.evidence,
+            ...event.payload.positions.answered.evidence,
+          ],
+        },
+        ...[...(replies.get(event.id) ?? []), ...settled].map((turn) => ({
+          cycleId: turn.cycleId,
+          cites: turn.payload.evidence,
+        })),
+      ];
+      const cited = new Map<string, Set<string>>();
+      for (const turn of citing)
+        for (const cite of turn.cites)
+          if (cite.kind === "condition" && turn.cycleId !== null)
+            cited.set(
+              turn.cycleId,
+              (cited.get(turn.cycleId) ?? new Set()).add(cite.conditionId),
+            );
+      const conditions: Record<string, string> = {};
+      for (const [cycle, ids] of cited)
+        for (const condition of (yield* Conditions.inForce(cycle)).conditions)
+          if (ids.has(condition.conditionId))
             conditions[condition.conditionId] = condition.text;
       result.push({
         disagreementId: event.id,

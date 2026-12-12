@@ -8,7 +8,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { RecordEvent } from "@neuve/records-schema";
 import {
   Ancestry,
@@ -888,8 +889,33 @@ test("a bug is never sent to a person, through the command or a direct append", 
           }),
         ]),
       );
+      // Nor when it would supersede a settlement the reviewer made first.
+      const held = yield* Disagreements.settleAsCaller(location, {
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        resolution: "held",
+        reason: "Nothing tries the old link.",
+        evidence: [],
+        mask,
+        override: REVIEWER,
+      });
+      if (held.status !== "recorded") throw new Error(held.status);
+      const superseding = yield* Effect.flip(
+        Disagreements.settleAsCaller(location, {
+          repository: repo,
+          range: "main..work",
+          disagreementId: opened.id,
+          resolution: "sent-to-person",
+          reason: "On reflection, let the owner say.",
+          evidence: [],
+          mask,
+          override: REVIEWER,
+        }),
+      );
       const listed = yield* Disagreements.list(repo, "main..work");
       return {
+        superseding: String(superseding.message),
         command: String(command.message),
         direct: String((direct as { message?: unknown }).message),
         listed,
@@ -898,5 +924,88 @@ test("a bug is never sent to a person, through the command or a direct append", 
   );
   expect(result.command).toContain("A bug is always the reviewer's to settle");
   expect(result.direct).toContain("A bug is always the reviewer's to settle");
-  expect(result.listed[0]!.settlements).toHaveLength(0);
+  expect(result.superseding).toContain(
+    "A bug is always the reviewer's to settle",
+  );
+  expect(result.listed[0]!.settlements).toHaveLength(1);
+  expect(result.listed[0]!.resolution).toBe("held");
+});
+
+test("a turn's conditions are read from the cycle it was recorded in, so a reply citing a later cycle's condition keeps its words", async () => {
+  const repo = repository();
+  const location = freshLocation();
+  const tip = git(repo, "rev-parse", "work");
+  const base = git(repo, "rev-parse", "main");
+  const cycle = (text: string) =>
+    Cycles.openOrJoinCycle(
+      { baseOid: base, baseRef: "main", branch: "work", branchTipOid: tip },
+      Identity.UNRESOLVED_ACTOR,
+      undefined,
+      {
+        conditions: [
+          {
+            text,
+            source: "checklist",
+            sourceRef: { path: "plan.md", section: null, sectionId: null },
+          },
+        ],
+        outOfScope: [],
+      },
+    );
+  const conditionsOf = (cycleId: string) =>
+    Effect.map(
+      Log.history({ kind: "cycle.conditions-recorded@1" }),
+      (history) =>
+        history.flatMap(({ event }) =>
+          event.kind === "cycle.conditions-recorded@1" &&
+          event.attribution.cycleId === cycleId
+            ? event.payload.conditions
+            : [],
+        ),
+    );
+  const result = await runOn(
+    location,
+    Effect.gen(function* () {
+      const first = yield* cycle("A revoked share link stops working at once.");
+      const [old] = yield* conditionsOf(first.cycleId);
+      const opened = yield* Disagreements.justifyAsCaller(
+        location,
+        justifyRequest(repo, {
+          subject: "scope",
+          over: { kind: "condition", conditionId: old!.conditionId },
+          evidence: [],
+          text: "The plan sets the CDN aside.",
+        }),
+      );
+      if (opened.status !== "recorded") throw new Error(opened.status);
+      // Past the idle days, the branch's next read opens a second cycle with a new condition.
+      const second = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(
+          Date.now() + Duration.toMillis(Duration.days(8)),
+        );
+        return yield* cycle("A revoked link is refused by the CDN too.");
+      }).pipe(Effect.provide(TestClock.layer()));
+      if (!second.opened) throw new Error("no second cycle");
+      const [added] = yield* conditionsOf(second.cycleId);
+      const replied = yield* Disagreements.replyAsCaller(location, {
+        repository: repo,
+        range: "main..work",
+        disagreementId: opened.id,
+        as: "implementer",
+        text: "The new plan names the CDN, and the edge purge covers it.",
+        evidence: [{ kind: "condition", conditionId: added!.conditionId }],
+        mask,
+        override: IMPLEMENTER,
+      });
+      if (replied.status !== "recorded") throw new Error(replied.status);
+      const listed = yield* Disagreements.list(repo, "main..work");
+      return { listed, old: old!, added: added!, second: second.cycleId };
+    }),
+  );
+  const [row] = result.listed;
+  expect(row!.replies[0]!.cycleId).toBe(result.second);
+  expect(Disagreements.exportForJudging(result.listed)[0]!.conditions).toEqual({
+    [result.old.conditionId]: "A revoked share link stops working at once.",
+    [result.added.conditionId]: "A revoked link is refused by the CDN too.",
+  });
 });
