@@ -16,6 +16,7 @@ import { readThrough } from "@ace/channel/workspace";
 
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
+import { neuveAdmission } from "../src/isolate-neuve";
 import { type Arrival, agentName, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 
@@ -1311,7 +1312,7 @@ test("neuve answers only for the calling clone and its commits, including a comm
 	});
 }, 60_000);
 
-test("neuve waits for an agent slot and returns it when the host command exits", async () => {
+test("neuve inherits its own chat's slot, waits for another chat's slot and returns it on exit", async () => {
 	await fixture(async ({ root, folder, container }) => {
 		await project(root, folder);
 		const budget = new Scheduler(1);
@@ -1321,6 +1322,7 @@ test("neuve waits for an agent slot and returns it when the host command exits",
 			resource: { kind: "pool", pool: "agent", job: { pid: process.pid, command: "neuve --version", cwd: folder, since: Date.now() } },
 		};
 		const blocker = await budget.admit(slot);
+		let holder = 1;
 		const waiting = Promise.withResolvers<void>();
 		let admission: unknown;
 		const set = isolates({
@@ -1328,15 +1330,23 @@ test("neuve waits for an agent slot and returns it when the host command exits",
 			neuve: {
 				command: [process.execPath],
 				async lane() { return undefined; },
-				admit(input) {
+				admit: neuveAdmission(chat => chat === holder, input => {
 					admission = input;
 					return budget.admit(slot, input.signal, () => waiting.resolve());
-				},
+				}),
 			},
 		});
 		try {
 			let output = "";
-			const running = set.env(folder, 1).exec("neuve --version", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			const env = set.env(folder, 1);
+			const version = () => env.exec("neuve --version", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
+			const inherited = await Promise.race([version(), waiting.promise]);
+			expect(inherited).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(admission).toBeUndefined();
+			expect(output).toBe(Bun.version + "\n");
+			holder = 2;
+			output = "";
+			const running = version();
 			await Promise.race([waiting.promise, running.then(() => { throw new Error("Command finished before admission"); })]);
 			expect(admission).toMatchObject({
 				pool: "agent", owner: slot.owner, command: ["neuve", "--version"], cwd: folder, held: process.env.NEUVE_POOLS_HELD,

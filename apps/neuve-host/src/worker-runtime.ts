@@ -58,7 +58,10 @@ type ScopeResult = {
 
 /** What root's worker entry provides: the provider lane's models, built in the worker's process. */
 export type WorkerSetup = {
-	neuve?: readonly string[];
+	neuve?: {
+		command: readonly string[];
+		holdsAgent(channel: string, chat: number): boolean;
+	};
 	extensions?(context: WorkerContext): {
 		extensions: readonly Extension[];
 		ownTools?: Options["ownTools"];

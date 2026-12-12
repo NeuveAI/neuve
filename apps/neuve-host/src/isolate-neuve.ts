@@ -39,9 +39,14 @@ export type NeuveCall = z.infer<typeof NeuveCall>;
 
 type Lane = { branch: string; base: string | undefined; refs: { head: string } };
 
+/** A command inside an admitted turn inherits that chat's slot. */
+export function neuveAdmission(holdsAgent: (chat: number) => boolean, acquire = acquirePool) {
+	return (chat: number, input: Parameters<typeof acquirePool>[0]) => holdsAgent(chat) ? undefined : acquire(input);
+}
+
 export type NeuveHost = {
 	command: readonly string[];
-	admit?: typeof acquirePool;
+	admit: ReturnType<typeof neuveAdmission>;
 	lane(chat: number, cwd: string): Promise<Lane | undefined>;
 };
 
@@ -248,7 +253,7 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 		signal.throwIfAborted();
 		const store = await Effect.runPromise(resolveStoreLocation(project));
 		const held = process.env.NEUVE_POOLS_HELD;
-		const grant = await (host.admit ?? acquirePool)({
+		const grant = await host.admit(chat, {
 			pool: "agent", owner: repositoryOwner(project), command: ["neuve", name], cwd: project, held, signal,
 		});
 		let stdout, stderr, code;

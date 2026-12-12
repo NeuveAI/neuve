@@ -203,7 +203,11 @@ export function codingWorkerSetup(
       );
     };
   return {
-    neuve: thisBuild(),
+    neuve: {
+      command: thisBuild(),
+      holdsAgent: (channel, chat) =>
+        chatRuntimes.get(channel)?.holdsAgent(chat) ?? false,
+    },
     async query(
       _worker,
       { repository, revision, branch, question, scope, requester, plan },

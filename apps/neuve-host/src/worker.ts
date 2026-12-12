@@ -33,6 +33,7 @@ import { tabs } from "./tabs";
 import { config } from "./host-config";
 import { config as hostHome } from "./config";
 import { isolates, leftBehind } from "./isolate";
+import { neuveAdmission } from "./isolate-neuve";
 import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
@@ -100,7 +101,8 @@ const isolated = isolatesRoot ? isolates({
 	project: record.project,
 	...(isolationLanes ? { lanes: isolationLanes } : {}),
 	...(neuve ? { neuve: {
-		command: neuve,
+		command: neuve.command,
+		admit: neuveAdmission(chat => neuve.holdsAgent(id, chat)),
 		async lane(chat: number, cwd: string) {
 			const held = await channel.laneAt(cwd);
 			if (held?.chat !== chat) return;
