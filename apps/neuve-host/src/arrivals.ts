@@ -58,16 +58,17 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, log, holder }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, remoteFailure, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
 	const ancestor = async (before: string, after: string) =>
 		(await hostGit(project, ["merge-base", "--is-ancestor", before, after], undefined, gitEnv)).status === 0;
 	const output: string[] = [];
-	const report = (accepted: boolean, ref: string, message: string) => {
+	const report = (accepted: boolean, ref: string, message: string, remote?: true) => {
 		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
 		output.push(message);
+		if (remote) remoteFailure?.(message);
 	};
 	for (const line of lines.trimEnd().split("\n")) {
 		if (!line) continue;
@@ -108,7 +109,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			// remote now, so only a commit that lands between this read and the push is kept.
 			const current = await remoteTip(project, ref, tracking);
 			if (typeof current !== "string" && current !== undefined) {
-				report(false, ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
+				report(false, ref, `The host could not read ${branch} on the project's remote:\n${current.error}`, true);
 				await move(ref, tip, forwarded);
 				continue;
 			}
@@ -119,7 +120,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			"origin", `${tip}:${ref}`,
 		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
-			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
+			report(false, ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`, true);
 			await move(ref, tip, forwarded);
 			continue;
 		}

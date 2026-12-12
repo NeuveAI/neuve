@@ -258,14 +258,18 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 			...(additional?.ownTools ? { ownTools: additional.ownTools } : {}),
 			...(setup.review ? {
 				feed: async (harness, submitInput) => {
+					const additionalFeed = await options.feed?.(harness, submitInput);
 					const adapter = nativeReview(options.id);
 					try {
 						const feed = await startReviewFeed(harness, adapter.source, submitInput, {
 							log: privateLog.log,
 							enabled: () => { const record = catalog.read(options.id); return !record.archived && !record.moving && !record.hosted; },
 						});
-						return { pending: feed.pending, close: async () => { adapter.close(); await feed.close(); } };
-					} catch (error) { adapter.close(); throw error; }
+						return {
+							pending: () => feed.pending() || additionalFeed?.pending() === true,
+							close: async () => { adapter.close(); await Promise.all([feed.close(), additionalFeed?.close()]); },
+						};
+					} catch (error) { adapter.close(); await additionalFeed?.close(); throw error; }
 				},
 			} : {}),
 			defaultModel: async () => {
