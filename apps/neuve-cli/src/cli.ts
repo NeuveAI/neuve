@@ -317,6 +317,10 @@ const main = async (args: readonly string[]): Promise<number> => {
       return (await import("./workspace-worker.ts")).runWorkspaceWorker();
     if (args[1] === "review-web")
       return (await import("./review-desk-server.ts")).runWorkspaceReviewWeb();
+    if (args[1] === "door")
+      return (await import("./workspace-door.ts")).runWorkspaceDoor(
+        args.slice(2),
+      );
     const { runWorkspaceCli } = await import("./workspace-cli.ts");
     return runWorkspaceCli(args.slice(1));
   }
