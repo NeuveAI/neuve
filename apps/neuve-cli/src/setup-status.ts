@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { resolveStoreLocation } from "@neuve/records-core";
 import { CliFailure } from "@neuve/runtime/failure";
 import { readInstallation } from "./installation.ts";
+import { hostSetup, isolated } from "./isolate-lane.ts";
 import { execute } from "./records-cli.ts";
 import {
   gitAvailability,
@@ -22,8 +23,9 @@ export const requireReviewGit = () => {
   if (!available.usable) throw gitUnavailable(gitRefusal(available).trimEnd());
 };
 
-export const setupRequired = (root: string) =>
-  new CliFailure(
+export const setupRequired = (root: string) => {
+  if (isolated) return new CliFailure("refused", "setup_required", hostSetup);
+  return new CliFailure(
     "refused",
     "setup_required",
     `Neuve isn't set up in ${root}.`,
@@ -34,6 +36,7 @@ export const setupRequired = (root: string) =>
       },
     ],
   );
+};
 
 /** Returns the repository's top level or refuses before creating a store or job. */
 export const requireRepositorySetup = async (repository: string) => {

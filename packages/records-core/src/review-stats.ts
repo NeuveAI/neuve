@@ -694,15 +694,21 @@ export const runRecordCounts = (runId: string) =>
  * job kind (`review.run@2`) is left to it until its receipt exists. Read through the kind index,
  * newest first.
  */
-export const latestRun = (range?: {
-  readonly baseOid: string;
-  readonly headOid: string;
-}) =>
+export const latestRun = (
+  range?: { readonly baseOid: string; readonly headOid: string },
+  lane?: { branch: string; head: string; run: string | undefined },
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     yield* assertCompatible;
     const [row] = yield* sql<{ id: string }>`SELECT e.id FROM events e
       WHERE e.kind = 'review.requested@1'
+        AND (${lane?.run ?? null} IS NULL OR e.id = ${lane?.run ?? null})
+        AND (${lane?.branch ?? null} IS NULL OR (
+          json_extract(e.envelope, '$.attribution.range.headOid') = ${lane?.head ?? null}
+          AND EXISTS (SELECT 1 FROM events c WHERE c.kind = 'cycle.opened@2'
+            AND json_extract(c.envelope, '$.attribution.cycleId') = json_extract(e.envelope, '$.attribution.cycleId')
+            AND json_extract(c.envelope, '$.payload.branch') = ${lane?.branch ?? null})))
         AND (${range?.baseOid ?? null} IS NULL
           OR (json_extract(e.envelope, '$.attribution.range.baseOid') = ${range?.baseOid ?? null}
             AND json_extract(e.envelope, '$.attribution.range.headOid') = ${range?.headOid ?? null}))

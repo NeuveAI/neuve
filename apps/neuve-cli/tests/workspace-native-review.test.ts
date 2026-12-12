@@ -1,3 +1,4 @@
+// Admission must keep the lane's cycle when only the chat ref holds the submitted commit.
 import { RunLog } from "@neuve/harness";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ReviewFeedSnapshotSchema } from "@ace/host/review-protocol";
@@ -27,6 +28,7 @@ import {
   JobQueue,
   Log,
   ReviewOrigins,
+  ReviewStats,
   Sessions,
   Vents,
   mintUlid,
@@ -1474,6 +1476,69 @@ test("abandoned and rejected admissions are not discovered as review runs", asyn
   ).toBeFalse();
 }, 30000);
 
+test("a first submission takes the isolated lane's cycle while its branch stays at the base", async () => {
+  const branch = "isolated/feature";
+  const headRef = "refs/neuve/agents/isolated-feature";
+  git("update-ref", `refs/heads/${branch}`, head);
+  const tip = git(
+    "commit-tree",
+    "HEAD^{tree}",
+    "-p",
+    head,
+    "-m",
+    "Isolated change",
+  );
+  git("update-ref", headRef, tip);
+  try {
+    const { cycleId } = await execute(
+      withStore(
+        root,
+        "create",
+        Cycles.openOrJoinCycle(
+          { baseRef: head, baseOid: head, branch, branchTipOid: head },
+          Identity.UNRESOLVED_ACTOR,
+        ),
+      ),
+    );
+    const intent = prepared();
+    const review = requireReview(
+      await callbacks.reviewSubmit(
+        {
+          ...intent,
+          target: { kind: "lane" },
+          handoff: {
+            ...intent.handoff,
+            branch,
+            headRef,
+            base: head,
+            head: tip,
+          },
+        },
+        async () => {},
+      ),
+    );
+    expect(review.reference).toBe(cycleId);
+    expect(git("rev-parse", branch)).toBe(head);
+    const lookup = (branch: string) =>
+      execute(
+        withStore(
+          root,
+          "read",
+          ReviewStats.latestRun(undefined, {
+            branch,
+            head: tip,
+            run: intent.requestId,
+          }),
+        ),
+      );
+    expect(Option.getOrUndefined(await lookup(branch))).toBe(intent.requestId);
+    expect(Option.isNone(await lookup("main"))).toBe(true);
+  } finally {
+    git("update-ref", "-d", headRef);
+    git("update-ref", "-d", `refs/heads/${branch}`);
+  }
+});
+
 // A lane's review can lose its scope if admission uses the project's checkout.
 test("a workspace review takes the lane checkout's open cycle", async () => {
   const cwd = join(root, "feature-checkout");
@@ -1699,3 +1764,181 @@ test("a run's newest cumulative packet is its card's own: exact, its lanes count
   // The run's own finished counts stay its own newest packet's.
   expect((await snapshot()).progress).toEqual(finished);
 }, 30000);
+
+test("only a build's reviewer can list its implementers' proof across chats sharing a base and commits", async () => {
+  const channel = "proof-fixture";
+  await execute(withStore(root, "create", Effect.void));
+  const restore =
+    Ancestry.snapshotProcesses() === undefined
+      ? mockProcessTable(
+          `${process.pid} 1 Sat Oct 17 13:30:35 2026 bun`,
+          process.pid,
+        )
+      : undefined;
+  const mirror = join(root, ".git", "proof-mirror");
+  git("clone", "--bare", "--quiet", root, mirror);
+  const otherRef = "refs/neuve/agents/proof-2";
+  const other = git(
+    "-C",
+    mirror,
+    "-c",
+    "user.name=Other",
+    "-c",
+    "user.email=other@example.test",
+    "commit-tree",
+    `${head}^{tree}`,
+    "-p",
+    head,
+    "-m",
+    "Other chat",
+  );
+  git("-C", mirror, "update-ref", otherRef, other);
+  git("fetch", "--quiet", mirror, `${otherRef}:${otherRef}`);
+  const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          NEUVE_SESSION: "",
+          NEUVE_WORKSPACE_PROJECT: "",
+          ...env,
+        },
+      },
+    );
+    return {
+      code: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
+  const landed = git(
+    "commit-tree",
+    `${head}^{tree}`,
+    "-p",
+    other,
+    "-m",
+    "Land",
+  );
+  const lanes = [1, 2, 4].map((chat) => {
+    const branch = `proof/chat-${chat}`;
+    const headRef = `refs/neuve/agents/proof-${chat}`;
+    const tip = chat === 2 ? other : landed;
+    git("update-ref", `refs/heads/${branch}`, head);
+    git("update-ref", headRef, tip);
+    const range = `${head}..${tip}`;
+    const env = {
+      ...Identity.aceChatEnvironment(channel, chat),
+      NEUVE_ISOLATE_LANE: JSON.stringify({
+        branch,
+        headRef,
+        head: tip,
+        scope: [],
+        ...(chat === 4 && { reviews: [1, 2] }),
+        worktree: { head: tip, dirty: false, scope: "tracked-tree" },
+      }),
+    };
+    return {
+      branch,
+      headRef,
+      tip,
+      range,
+      run: (...args: string[]) => cli(env, ...args),
+    };
+  });
+  const close = await Sessions.openAceChannelSession(root, channel, (error) => {
+    throw error;
+  });
+  try {
+    expect(close).toBeDefined();
+    const first = lanes[0]!;
+    const host = {
+      branch: "host",
+      range: first.range,
+      run: (...args: string[]) =>
+        cli(Identity.aceChatEnvironment(channel, 3), ...args),
+    };
+    for (const { branch, range, run } of [host, ...lanes]) {
+      expect(
+        run(
+          "proof",
+          "record",
+          range,
+          "--kind",
+          "log",
+          "--text",
+          "output",
+          "--claim",
+          branch,
+          "--requirement",
+          "Own lane",
+        ),
+      ).toMatchObject({
+        code: 0,
+        stdout: expect.stringContaining("Proof recorded"),
+      });
+    }
+    for (const { branch, range, tip, run } of lanes.slice(0, 2)) {
+      const listed = run(
+        "proof",
+        "list",
+        range,
+        "--path",
+        "notes/other.txt",
+        "--json",
+      );
+      expect(listed.code).toBe(0);
+      expect(JSON.parse(listed.stdout).records).toEqual([
+        expect.objectContaining({ claim: branch, revision: tip }),
+      ]);
+    }
+    const reviewer = lanes[2]!;
+    const reviewed = reviewer.run("proof", "list", reviewer.range, "--json");
+    expect(reviewed.code).toBe(0);
+    expect(
+      JSON.parse(reviewed.stdout)
+        .records.map((row: { claim: string }) => row.claim)
+        .sort(),
+    ).toEqual(["proof/chat-1", "proof/chat-2", "proof/chat-4"]);
+    const all = cli({}, "proof", "list", first.range, "--json");
+    expect(all.code).toBe(0);
+    expect(
+      JSON.parse(all.stdout)
+        .records.map((row: { claim: string }) => row.claim)
+        .sort(),
+    ).toEqual(["host", "proof/chat-1", "proof/chat-2", "proof/chat-4"]);
+    const missing = cli(
+      { NEUVE_ISOLATE_LANE: "", NEUVE_ACE_CHAT: "missing/1" },
+      "proof",
+      "list",
+      first.range,
+    );
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("Records could not identify this chat.");
+    expect(first.run("review", first.range, "--detach")).toMatchObject({
+      code: 1,
+      stderr:
+        "neuve: Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.\n",
+    });
+    const vent = first.run("vent", "Missing access");
+    expect(vent.code).toBe(0);
+    expect(vent.stdout).toContain("Vent recorded");
+    expect(vent.stdout + vent.stderr).not.toContain(root);
+    const repeated = first.run("vent", "Still missing access");
+    expect(repeated.stdout).toContain("the earlier one is kept");
+    expect(repeated.stdout + repeated.stderr).not.toContain(root);
+  } finally {
+    await close?.();
+    restore?.();
+    for (const { branch, headRef } of lanes) {
+      git("update-ref", "-d", headRef);
+      git("update-ref", "-d", `refs/heads/${branch}`);
+    }
+  }
+}, 30_000);
