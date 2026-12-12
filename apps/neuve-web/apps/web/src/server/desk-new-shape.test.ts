@@ -1328,6 +1328,9 @@ test("a packet.published@1 review shows on its unit page only what Records could
   if ("missing" in opened) throw new Error("expected the old unit to open")
   const page = deskReady(opened, "acme/docs-app", NO_SOURCES)
   if (page.load.status !== "ready") throw new Error("expected a desk")
+  expect(JSON.stringify(page.load.data.unit.briefing)).not.toContain(
+    "The ticket was named but not fetched."
+  )
   expect(page.load.data.unit.gaps).toEqual([carriedNote])
 })
 
