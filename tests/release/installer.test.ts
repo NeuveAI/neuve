@@ -61,7 +61,11 @@ describe.each(shells)("installer under %s", (shell) => {
   test("installs a release, writes one PATH block, and says what comes next", async () => {
     const context = await scratch();
     const release = await tinyRelease("0.1.0-preview.1");
-    await writeFile(join(context.home, ".zshrc"), "export EDITOR=vi");
+    const mac = process.platform === "darwin";
+    const login = mac ? "/bin/zsh" : "/bin/bash";
+    const startup = join(context.home, mac ? ".zshrc" : ".bashrc");
+    context.env.SHELL = login;
+    await writeFile(startup, "export EDITOR=vi");
     const first = await install(context, release, [], shell);
     ok(first);
     expect(first.output).toContain(
@@ -95,16 +99,12 @@ describe.each(shells)("installer under %s", (shell) => {
     ).toBe(false);
     // The existing last line had no newline; the block starts on its own line, once.
     const line = `export PATH="${prefix}/bin:$PATH"`;
-    expect(await read(join(context.home, ".zshrc"))).toBe(
-      `export EDITOR=vi\n${MARKER}\n${line}\n`,
-    );
+    expect(await read(startup)).toBe(`export EDITOR=vi\n${MARKER}\n${line}\n`);
     ok(await install(context, release, ["--force"], shell));
-    expect(await read(join(context.home, ".zshrc"))).toBe(
-      `export EDITOR=vi\n${MARKER}\n${line}\n`,
-    );
+    expect(await read(startup)).toBe(`export EDITOR=vi\n${MARKER}\n${line}\n`);
     // A new shell reading that file runs this install.
     const fresh = await run(
-      ["/bin/zsh", "-c", `source "${context.home}/.zshrc"; command -v neuve`],
+      [login, "-c", 'source "$1"; command -v neuve', login, startup],
       context.env,
     );
     expect(fresh.stdout.trim()).toBe(join(prefix, "bin/neuve"));
