@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { z } from "zod";
+import { repositorySetup } from "./installation.ts";
 import { withFileLock } from "./file-lock.ts";
 import { sha256Hex } from "./canonical.ts";
 import { identityOf, sameProcess, snapshotProcesses } from "./ancestry.ts";
@@ -228,13 +229,11 @@ export const openAceChannelSession = (
       const location = yield* resolveStoreLocation(project).pipe(
         Effect.orElseSucceed(() => undefined),
       );
-      const fs = yield* FileSystem;
       if (location === undefined) return;
-      if (
-        !(yield* fs.exists(location.database)) &&
-        !(yield* fs.exists(join(location.directory, "setup")))
-      )
-        return;
+      const setup = yield* Effect.promise(() =>
+        repositorySetup(project, location),
+      );
+      if (setup === undefined) return;
       const row = snapshotProcesses()?.get(process.pid);
       if (row === undefined)
         throw new Error("Cannot identify the channel worker process");

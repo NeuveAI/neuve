@@ -1,6 +1,5 @@
 import { parseCliArgs, usageFailure } from "@neuve/runtime/failure";
 import { getPriority, setPriority } from "node:os";
-import { resolve } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Effect, Layer } from "effect";
 import { Blobs, Computations } from "@neuve/records-core";
@@ -49,94 +48,89 @@ export const runHybridCli = async (
     throw usageFailure(
       "neuve hybrid prepare needs --range <base>..<head> or --rev <revision>",
     );
-  const repository = resolve(values.repo ?? process.cwd());
-  // A range is prepared for a review of it, which needs setup and may be the store's first use.
-  if (values.range !== undefined) await requireRepositorySetup(repository);
+  const repository = await requireRepositorySetup(values.repo ?? process.cwd());
   try {
     setPriority(10);
   } catch {
     // A sandbox may refuse; the model processes lower their own priority.
   }
   const report = await execute(
-    withStore(
-      repository,
-      values.range === undefined ? "write" : "create",
-      (location) =>
-        Effect.gen(function* () {
-          const setup = yield* HarnessCommitHybrid.hybridSetup(
-            location.directory,
+    withStore(repository, "create", (location) =>
+      Effect.gen(function* () {
+        const setup = yield* HarnessCommitHybrid.hybridSetup(
+          location.directory,
+        );
+        if (setup.kind !== "ready")
+          return yield* Effect.fail(
+            new Error(`hybrid search is not set up here: ${setup.reason}`),
           );
-          if (setup.kind !== "ready")
-            return yield* Effect.fail(
-              new Error(`hybrid search is not set up here: ${setup.reason}`),
-            );
-          let range: { baseOid: string; headOid: string } | undefined;
-          if (values.range !== undefined) {
-            const { base, head } = HarnessRequest.parseRange(values.range);
-            range = {
-              baseOid: yield* HarnessGit.resolveCommit(repository, base),
-              headOid: yield* HarnessGit.resolveCommit(repository, head),
-            };
-          }
-          const revision =
-            range === undefined
-              ? values.rev!
-              : yield* HarnessGit.git(repository, [
-                  "merge-base",
-                  range.baseOid,
-                  range.headOid,
-                ]).pipe(Effect.map((oid) => oid.trim()));
-          const log = HarnessCommitHybrid.openHybridLog(
-            location.directory,
-            `prepare-${new Date().toISOString().replaceAll(":", "-")}`,
-          );
-          const workers = yield* HarnessHybridModels.hybridWorkers({
-            runtime: setup.runtime,
-            e0: setup.e0,
-          });
-          const started = Date.now();
-          const result = yield* HarnessCommitHybrid.withHybridLog(
-            log,
-            HarnessCommitHybrid.prepareTreeVectors(
-              repository,
-              revision,
-              workers.encoder,
-              (done, total) =>
-                Effect.promise(() =>
-                  write(
-                    `encoded ${done} of ${total} missing chunk(s) (${Math.round((Date.now() - started) / 1000)} s)`,
-                  ),
+        let range: { baseOid: string; headOid: string } | undefined;
+        if (values.range !== undefined) {
+          const { base, head } = HarnessRequest.parseRange(values.range);
+          range = {
+            baseOid: yield* HarnessGit.resolveCommit(repository, base),
+            headOid: yield* HarnessGit.resolveCommit(repository, head),
+          };
+        }
+        const revision =
+          range === undefined
+            ? values.rev!
+            : yield* HarnessGit.git(repository, [
+                "merge-base",
+                range.baseOid,
+                range.headOid,
+              ]).pipe(Effect.map((oid) => oid.trim()));
+        const log = HarnessCommitHybrid.openHybridLog(
+          location.directory,
+          `prepare-${new Date().toISOString().replaceAll(":", "-")}`,
+        );
+        const workers = yield* HarnessHybridModels.hybridWorkers({
+          runtime: setup.runtime,
+          e0: setup.e0,
+        });
+        const started = Date.now();
+        const result = yield* HarnessCommitHybrid.withHybridLog(
+          log,
+          HarnessCommitHybrid.prepareTreeVectors(
+            repository,
+            revision,
+            workers.encoder,
+            (done, total) =>
+              Effect.promise(() =>
+                write(
+                  `encoded ${done} of ${total} missing chunk(s) (${Math.round((Date.now() - started) / 1000)} s)`,
                 ),
+              ),
+          ),
+        );
+        log.write({ type: "hybrid.first-pass", ...result });
+        let searched;
+        if (range !== undefined && result.after.missing === 0) {
+          searched = yield* HarnessCommitHybrid.withHybridLog(
+            log,
+            HarnessCommitHybrid.prepareRange(
+              {
+                repository,
+                config: setup.config,
+                e0: setup.e0,
+                graph: setup.graph,
+                workers,
+                models: setup.runtime.models,
+                limits: setup.runtime.limits,
+                storeDirectory: location.directory,
+              },
+              range,
             ),
           );
-          log.write({ type: "hybrid.first-pass", ...result });
-          let searched;
-          if (range !== undefined && result.after.missing === 0) {
-            searched = yield* HarnessCommitHybrid.withHybridLog(
-              log,
-              HarnessCommitHybrid.prepareRange(
-                {
-                  repository,
-                  config: setup.config,
-                  e0: setup.e0,
-                  graph: setup.graph,
-                  workers,
-                  models: setup.runtime.models,
-                  limits: setup.runtime.limits,
-                  storeDirectory: location.directory,
-                },
-                range,
-              ),
-            );
-            log.write({ type: "hybrid.report", ...searched });
-          }
-          return { result, searched, log: log.path, nice: getPriority() };
-        }).pipe(
-          Effect.ensuring(HarnessHybridModels.closeHybridWorkers),
-          Effect.provide(
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
+          log.write({ type: "hybrid.report", ...searched });
+        }
+        return { result, searched, log: log.path, nice: getPriority() };
+      }).pipe(
+        Effect.ensuring(HarnessHybridModels.closeHybridWorkers),
+        Effect.provide(
+          Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
         ),
+      ),
     ).pipe(Effect.provide(BunFileSystem.layer)),
   );
   const { result, searched } = report;

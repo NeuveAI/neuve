@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./installation": "./src/installation.ts",
     "./file-lock": "./src/file-lock.ts",
     "./read-only": "./src/read-only.ts",
     "./capture": "./src/capture.ts",
