@@ -87,7 +87,11 @@ import { thisBuild } from "./cli-command.ts";
 import { startCaptureWorker } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
-import { requireRepositorySetup, requireReviewGit } from "./setup-status.ts";
+import {
+  requireRepositorySetup,
+  requireReviewGit,
+  withProjectStore,
+} from "./setup-status.ts";
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
@@ -1685,7 +1689,7 @@ const showStats = async (
   const stats =
     cycleId === undefined
       ? await execute(
-          withStore(repository, "read", (store) =>
+          withProjectStore(repository, "read", (store) =>
             Effect.gen(function* () {
               // Store-wide, too, only every cycle's packet of record counts.
               const units = yield* PublishedPackets.recordUnits();

@@ -16,6 +16,7 @@ import {
 } from "@neuve/records-schema";
 import { Disagreements } from "@neuve/records-core";
 import { ProofTools, commentKey } from "@neuve/harness";
+import { withProjectStore } from "./setup-status.ts";
 import { execute, withStore, write } from "./records-cli.ts";
 
 export const LOOP_HELP = `Usage:
@@ -189,9 +190,9 @@ export const justify = (
   const over = overOf(input);
   const findingEvidence = input.findingEvidence.map(parseCite);
   const evidence = input.evidence.map(parseCite);
-  return withStore(repository, "write", (location) =>
+  return withProjectStore(repository, "write", (location, root) =>
     Disagreements.justifyAsCaller(location, {
-      repository,
+      repository: root,
       range: input.range,
       finding: {
         text: input.finding,
@@ -513,8 +514,8 @@ export const runLoopCli = async (args: readonly string[]): Promise<number> => {
       const range = parsed(Range, positionals[0]);
       const repository = resolve(values.repo ?? process.cwd());
       const rows = await execute(
-        withStore(repository, "read", () =>
-          Disagreements.list(repository, range),
+        withProjectStore(repository, "read", (_, root) =>
+          Disagreements.list(root, range),
         ),
       );
       if (command === "export")

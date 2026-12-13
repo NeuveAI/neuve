@@ -18,7 +18,8 @@ import {
   runQueryGraph,
   scopeReadUnavailable,
 } from "./graph-query.ts";
-import { describeFailure, withStore } from "./records-cli.ts";
+import { describeFailure } from "./records-cli.ts";
+import { withProjectStore } from "./setup-status.ts";
 import {
   JustifyInput,
   ReplyInput,
@@ -243,7 +244,7 @@ const ventHandler = (repository: string) => (input: unknown) =>
         message: `Not recorded: a vent takes one \`text\` of 1 to ${VENT_TEXT_MAX.toLocaleString("en")} characters, not blank, and optionally a \`reconciliationId\` of at most 256 characters.`,
       } satisfies VentReply;
     const outcome = yield* Effect.result(
-      withStore(repository, "write", (location) =>
+      withProjectStore(repository, "write", (location) =>
         Vents.ventAsCaller(location, {
           text: parsed.data.text,
           reconciliationId: parsed.data.reconciliationId,
@@ -298,9 +299,9 @@ const recordProofHandler = (repository: string) => (input: unknown) =>
           .join("\n")}`,
       } satisfies ProofReply;
     const outcome = yield* Effect.result(
-      withStore(repository, "write", (location) =>
+      withProjectStore(repository, "write", (location, root) =>
         Proofs.recordAsCaller(location, {
-          repository,
+          repository: root,
           input: parsed.data,
           mask: ProofTools.maskText,
         }).pipe(Effect.provide(Blobs.layer(location))),

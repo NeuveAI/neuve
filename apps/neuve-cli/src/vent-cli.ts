@@ -4,7 +4,8 @@ import { usageFailure } from "@neuve/runtime/failure";
 import { z } from "zod";
 import { Effect } from "effect";
 import { Blobs, Vents } from "@neuve/records-core";
-import { execute, withStore, write } from "./records-cli.ts";
+import { execute, write } from "./records-cli.ts";
+import { withProjectStore } from "./setup-status.ts";
 
 export const VENT_HELP = `Usage:
   neuve vent <text> [--reconciliation-id <id>] [--session <harness>:<session id>[/<subagent id>]]
@@ -63,7 +64,7 @@ export const runVentCli = async (args: readonly string[]): Promise<number> => {
   const repository = resolve(values.repo ?? process.cwd());
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
-    withStore(repository, "write", (location) =>
+    withProjectStore(repository, "write", (location) =>
       Vents.ventAsCaller(location, {
         text: positionals.join(" "),
         override: override === "" ? undefined : override,
@@ -132,7 +133,7 @@ export const runVentsCli = async (args: readonly string[]): Promise<number> => {
       ? undefined
       : sinceInstant(values.since, Date.now());
   const vents = await execute(
-    withStore(repository, "read", (location) =>
+    withProjectStore(repository, "read", (location) =>
       Vents.list({ since, alias: values.agent, runId: values.run }).pipe(
         Effect.provide(Blobs.layer(location)),
       ),

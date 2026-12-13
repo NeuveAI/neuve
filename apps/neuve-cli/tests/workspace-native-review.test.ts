@@ -6,9 +6,11 @@ import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -30,6 +32,7 @@ import {
   ReviewOrigins,
   ReviewStats,
   Sessions,
+  type StoreLocation,
   Vents,
   mintUlid,
   resolveStoreLocation,
@@ -43,6 +46,7 @@ import {
   recordsReviewFeed,
   readReviewFeedSnapshot,
 } from "../src/workspace-native-review";
+import { markSetUp } from "./fixtures/set-up.ts";
 import { execute, withStore } from "../src/records-cli";
 import { requestRangeReview } from "../src/review-cli";
 import {
@@ -74,6 +78,33 @@ const git = (...args: string[]) => {
   if (r.exitCode) throw new Error(r.stderr.toString());
   return r.stdout.toString().trim();
 };
+const cliIn =
+  (cwd: string) =>
+  (env: NodeJS.ProcessEnv, ...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          NEUVE_SESSION: "",
+          NEUVE_WORKSPACE_PROJECT: "",
+          ...env,
+        },
+      },
+    );
+    return {
+      code: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
+
 const mockProcessTable = (rows: string, owner?: number) => {
   const bin = mkdtempSync(join(tmpdir(), "native-review-process-table-"));
   const path = process.env.PATH;
@@ -103,6 +134,7 @@ for (const text of ["before", "after"]) {
 }
 const base = git("rev-parse", "HEAD^");
 const head = git("rev-parse", "HEAD");
+await markSetUp(root);
 const config = defaultConfig();
 if (config.route.provider !== "anthropic")
   throw new Error("Unexpected fixture route");
@@ -646,6 +678,422 @@ test("the Records request feed advances past a missing presentation", async () =
   }
 }, 15000);
 
+const withChatMcp = async (
+  project: string,
+  channel: string,
+  chat: number,
+  run: (
+    call: (
+      name: string,
+      args: object,
+    ) => Promise<{ isError?: boolean; content: { text: string }[] }>,
+  ) => Promise<void>,
+) => {
+  const server = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      join(import.meta.dir, "../src/cli.ts"),
+      "mcp",
+      "--repo",
+      project,
+    ],
+    {
+      env: {
+        ...process.env,
+        NEUVE_GRAPH_BINARY: graph,
+        ...Identity.aceChatEnvironment(channel, chat),
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "inherit",
+      signal: AbortSignal.timeout(55_000),
+    },
+  );
+  const lines = createInterface({ input: Readable.from(server.stdout) });
+  const replies = lines[Symbol.asyncIterator]();
+  const receive = async () =>
+    JSON.parse((await replies.next()).value ?? "null");
+  const send = (message: object) =>
+    server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  try {
+    send({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "ace-caller-test", version: "1" },
+      },
+    });
+    expect(await receive()).toMatchObject({
+      id: 1,
+      result: { serverInfo: { name: "neuve" } },
+    });
+    send({ method: "notifications/initialized" });
+    let id = 1;
+    await run(async (name, args) => {
+      send({
+        id: ++id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+      const reply = await receive();
+      expect(reply.id).toBe(id);
+      return reply.result;
+    });
+  } finally {
+    lines.close();
+    server.stdin.end();
+    await server.exited;
+  }
+};
+
+const proofInput = {
+  kind: "log",
+  range: `${base}..${head}`,
+  text: "fixture output",
+  claim: "The fixture ran.",
+  requirement: "Keep the chat's proof.",
+};
+
+const setupChannel = "setup-fixture";
+const setupChat = 7;
+const open = (project: string) =>
+  Sessions.openAceChannelSession(project, setupChannel, (error) => {
+    throw error;
+  });
+const inClone = async (
+  run: (project: string, location: StoreLocation) => Promise<void>,
+) => {
+  const project = realpathSync(
+    mkdtempSync(join(tmpdir(), "native-review-setup-")),
+  );
+  const restore = mockProcessTable(
+    `${process.pid} 1 Sat Oct 17 13:30:35 2026 bun`,
+    process.pid,
+  );
+  try {
+    git("clone", "--quiet", root, project);
+    await run(project, await execute(resolveStoreLocation(project)));
+  } finally {
+    restore();
+    rmSync(project, { recursive: true, force: true });
+  }
+};
+
+test("a channel accepts only the repository's own in-tree setup before Records exists", () =>
+  inClone(async (project, location) => {
+    mkdirSync(join(project, "neuve"));
+    const config = join(project, "neuve/config.json");
+    const record = {
+      schemaVersion: 3,
+      repository: project,
+      cliBinary: join(project, "neuve/bin/neuve"),
+      graphBinary: join(project, "neuve/bin/neuve-graph"),
+    };
+    writeFileSync(config, JSON.stringify({ ...record, repository: root }));
+    expect(await open(project)).toBeUndefined();
+    expect(existsSync(location.directory)).toBe(false);
+    writeFileSync(config, JSON.stringify(record));
+    const close = await open(project);
+    try {
+      expect(close).toBeFunction();
+      expect(existsSync(location.database)).toBe(false);
+    } finally {
+      await close?.();
+    }
+  }));
+
+test("a channel ignores an empty setup folder without a database", () =>
+  inClone(async (project, location) => {
+    mkdirSync(join(location.directory, "setup"), { recursive: true });
+    const before = readdirSync(location.directory);
+    expect(await open(project)).toBeUndefined();
+    expect(readdirSync(location.directory)).toEqual(before);
+  }));
+
+test("a channel registers with a database alone", () =>
+  inClone(async (project, location) => {
+    await execute(withStore(project, "create", Effect.void));
+    const close = await open(project);
+    try {
+      expect(close).toBeFunction();
+      expect(
+        await execute(
+          withStore(
+            project,
+            "read",
+            Sessions.readSession(location, "neuve-pi", setupChannel),
+          ),
+        ),
+      ).toMatchObject({ sessionId: setupChannel });
+    } finally {
+      await close?.();
+    }
+  }));
+
+const chatStates = [
+  "after setup before Records exists",
+  "with a database but no setup",
+] as const;
+const withChat = async (
+  project: string,
+  location: StoreLocation,
+  state: (typeof chatStates)[number],
+  run: () => Promise<void>,
+) => {
+  expect(existsSync(location.directory)).toBe(false);
+  const existing = state === "with a database but no setup";
+  if (existing) await execute(withStore(project, "create", Effect.void));
+  else await markSetUp(project);
+  const close = await open(project);
+  try {
+    expect(existsSync(location.database)).toBe(existing);
+    await run();
+    expect(close).toBeFunction();
+    expect(existsSync(location.database)).toBe(true);
+  } finally {
+    await close?.();
+  }
+};
+
+const justification = {
+  range: proofInput.range,
+  finding: "The file still says before.",
+  anchor: "work.txt:1",
+  subject: "bug",
+  text: "The file says after.",
+  evidence: ["work.txt:1"],
+};
+const chatEnv = Identity.aceChatEnvironment(setupChannel, setupChat);
+const { actorId } = Identity.aceChatIdentity(setupChannel, setupChat);
+const recorded = { status: "recorded", caller: { actorId } };
+for (const [name, args, kind, message] of [
+  ["record_proof", proofInput, "proof.recorded@1", "Proof recorded"],
+  ["vent", { text: "Missing access" }, "vent.recorded@2", "Vent recorded"],
+  [
+    "loop_justify",
+    justification,
+    "review.disagreement-recorded@1",
+    "Disagreement recorded",
+  ],
+] as const) {
+  test.each(chatStates)(
+    `MCP ${name} records the chat's first event %s`,
+    (state) =>
+      inClone(async (project, location) => {
+        await withChatMcp(project, setupChannel, setupChat, async (call) => {
+          if (state === "after setup before Records exists") {
+            const refused = await call(name, args);
+            expect(refused.content[0]?.text).toContain("isn't set up");
+          }
+          await withChat(project, location, state, async () => {
+            const result = await call(name, args);
+            expect(result.content[0]?.text).toContain(message);
+            expect(result.isError).not.toBe(true);
+            const history = await execute(
+              withStore(project, "read", Log.history({ kind })),
+            );
+            expect(history).toMatchObject([
+              {
+                event: {
+                  actor: actorId,
+                  attribution: { sessionId: setupChannel },
+                },
+              },
+            ]);
+          });
+        });
+      }),
+    30_000,
+  );
+}
+
+for (const [command, args, expected] of [
+  ["vent", ["Missing access", "--json"], recorded],
+  [
+    "loop justify",
+    [
+      justification.range,
+      "--finding",
+      justification.finding,
+      "--anchor",
+      justification.anchor,
+      "--subject",
+      justification.subject,
+      "--text",
+      justification.text,
+      "--evidence",
+      justification.evidence[0]!,
+      "--json",
+    ],
+    recorded,
+  ],
+  ["proof reader", [proofInput.range], /No proof is recorded for this range/],
+  ["proof stats", [proofInput.range, "--json"], { range: { records: 0 } }],
+  ["vents", ["--json"], []],
+  ["agents", ["--json"], { actors: [], unresolvedCommits: [] }],
+  ["loop show", [proofInput.range, "--json"], []],
+  ["loop export", [proofInput.range], []],
+  ["review stats", ["--json"], { runs: [] }],
+  ["hybrid prepare", ["--rev", "HEAD"], "hybrid search is not set up here"],
+] as const) {
+  test.each(chatStates)(
+    `${command} can be the first command %s`,
+    (state) =>
+      inClone(async (project, location) => {
+        const cli = cliIn(project);
+        const run = () =>
+          cli({ ...chatEnv, HOME: project }, ...command.split(" "), ...args);
+        if (state === "after setup before Records exists") {
+          const refused = run();
+          expect(refused.code).toBe(1);
+          expect(refused.stderr).toContain("isn't set up");
+        }
+        await withChat(project, location, state, async () => {
+          const result = run();
+          if (typeof expected === "string") {
+            expect(result.code).toBe(1);
+            expect(result.stderr).toContain(expected);
+          } else {
+            expect(result.code, result.stderr).toBe(0);
+            if (expected instanceof RegExp)
+              expect(result.stdout).toMatch(expected);
+            else expect(JSON.parse(result.stdout)).toMatchObject(expected);
+          }
+        });
+      }),
+    30_000,
+  );
+}
+
+test("hybrid prepare --range requires setup even with an existing database", () =>
+  inClone(async (project, location) => {
+    const run = () =>
+      cliIn(project)(
+        { HOME: project },
+        "hybrid",
+        "prepare",
+        "--range",
+        proofInput.range,
+      );
+    expect(run().stderr).toContain("isn't set up");
+    expect(existsSync(location.directory)).toBe(false);
+    await execute(withStore(project, "create", Effect.void));
+    expect(run().stderr).toContain("isn't set up");
+  }));
+
+test("hybrid prepare --range can create Records after setup", () =>
+  inClone(async (project, location) => {
+    await markSetUp(project);
+    const result = cliIn(project)(
+      { HOME: project },
+      "hybrid",
+      "prepare",
+      "--range",
+      proofInput.range,
+    );
+    expect(result.stderr).toContain("hybrid search is not set up here");
+    expect(existsSync(location.database)).toBe(true);
+  }));
+
+for (const route of ["host", "isolate"] as const) {
+  const proofCli = (project: string) => {
+    const cli = cliIn(project);
+    const subfolder = join(project, "src");
+    if (route === "host") mkdirSync(subfolder);
+    const recordArgs = [
+      "--kind",
+      "log",
+      "--text",
+      "output",
+      "--claim",
+      "First chat",
+      "--requirement",
+      "Keep the chat's proof",
+    ];
+    return (command: "record" | "list") => {
+      const env = {
+        ...chatEnv,
+        NEUVE_ISOLATE_LANE:
+          route === "host"
+            ? undefined
+            : JSON.stringify({
+                branch: "main",
+                headRef: "refs/neuve/agents/setup-fixture",
+                head,
+                scope: [],
+                ...(command === "record"
+                  ? { worktree: { head, dirty: false, scope: "tracked-tree" } }
+                  : { reviews: [] }),
+              }),
+      };
+      return cli(
+        env,
+        "proof",
+        command,
+        `${base}..${head}`,
+        ...(command === "record" ? recordArgs : []),
+        ...(route === "host" ? ["--repo", subfolder] : []),
+        "--json",
+      );
+    };
+  };
+
+  for (const command of ["record", "list"] as const) {
+    test(
+      `${route} proof ${command} refuses before setup without creating Neuve state`,
+      () =>
+        inClone(async (project, location) => {
+          expect(await open(project)).toBeUndefined();
+          expect(existsSync(location.directory)).toBe(false);
+          const refused = proofCli(project)(command);
+          expect(refused.code).toBe(1);
+          expect(existsSync(location.directory)).toBe(false);
+          expect(JSON.parse(refused.stderr)).toMatchObject({
+            class: "refused",
+            reason: "setup_required",
+            ...(route === "host"
+              ? {
+                  message: `Neuve isn't set up in ${project}.`,
+                  next: [{ argv: ["neuve", "setup", "--repo", project] }],
+                }
+              : {
+                  message:
+                    "Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.",
+                }),
+          });
+        }),
+      30_000,
+    );
+
+    test.each(chatStates)(
+      `${route} proof ${command} works for a chat opened %s`,
+      (state) =>
+        inClone((project, location) =>
+          withChat(project, location, state, async () => {
+            const proof = proofCli(project);
+            const first = proof(command);
+            expect(first.code, first.stderr).toBe(0);
+            const result = JSON.parse(first.stdout);
+            if (command === "list") {
+              expect(result.records).toEqual([]);
+              return;
+            }
+            expect(result).toMatchObject(recorded);
+            const listed = proof("list");
+            expect(listed.code, listed.stderr).toBe(0);
+            expect(JSON.parse(listed.stdout).records).toMatchObject([
+              { id: result.id, recorder: { actorId } },
+            ]);
+          }),
+        ),
+      30_000,
+    );
+  }
+}
+
 // A missing worker process row must leave channel startup available.
 test("a channel worker with no process row opens without a live session", async () => {
   const channel = "no-worker-row";
@@ -739,91 +1187,22 @@ test("CLI review and vent and MCP proof and query record their owning Ace chats"
       await expect(
         callbacks.reviewLookup(root, channel, { review: unownedId, chat: 7 }),
       ).rejects.toThrow("does not hold this review request");
-      const server = Bun.spawn(
-        [
-          process.execPath,
-          "--no-env-file",
-          join(import.meta.dir, "../src/cli.ts"),
-          "mcp",
-          "--repo",
-          root,
-        ],
-        {
-          env: {
-            ...process.env,
-            NEUVE_GRAPH_BINARY: graph,
-            ...Identity.aceChatEnvironment(channel, 8),
-          },
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "inherit",
-          signal: AbortSignal.timeout(55_000),
-        },
-      );
-      const lines = createInterface({ input: Readable.from(server.stdout) });
-      const replies = lines[Symbol.asyncIterator]();
-      const receive = async () =>
-        JSON.parse((await replies.next()).value ?? "null");
-      const send = (message: object) =>
-        server.stdin.write(
-          `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`,
-        );
-      try {
-        send({
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-11-25",
-            capabilities: {},
-            clientInfo: { name: "ace-caller-test", version: "1" },
-          },
-        });
-        expect(await receive()).toMatchObject({
-          id: 1,
-          result: { serverInfo: { name: "neuve" } },
-        });
-        send({ method: "notifications/initialized" });
-        send({
-          id: 2,
-          method: "tools/call",
-          params: {
-            name: "record_proof",
-            arguments: {
-              kind: "log",
-              range,
-              text: "fixture output",
-              claim: "The fixture ran.",
-              requirement: "Keep the chat's proof.",
-            },
-          },
-        });
-        expect(await receive()).toMatchObject({
-          id: 2,
-          result: {
-            content: [{ text: expect.stringContaining("Proof recorded") }],
-          },
+      await withChatMcp(root, channel, 8, async (call) => {
+        expect(await call("record_proof", proofInput)).toMatchObject({
+          content: [{ text: expect.stringContaining("Proof recorded") }],
         });
         if (!graphPrerequisite.skip) {
           graphPrerequisite.require();
           const branch = "mcp-scope";
           git("branch", branch, head);
-          send({
-            id: 3,
-            method: "tools/call",
-            params: {
-              name: "query",
-              arguments: {
-                revision: head,
-                question: "What is in work.txt?",
-                scope: ["work.txt"],
-                branch,
-              },
-            },
+          const reply = await call("query", {
+            revision: head,
+            question: "What is in work.txt?",
+            scope: ["work.txt"],
+            branch,
           });
-          const reply = await receive();
-          expect(reply.id).toBe(3);
-          expect(reply.result.isError).not.toBe(true);
-          const answer = JSON.parse(reply.result.content[0].text);
+          expect(reply.isError).not.toBe(true);
+          const answer = JSON.parse(reply.content[0]!.text);
           expect(answer).toMatchObject({
             query: "What is in work.txt?",
             source: { revision: head },
@@ -851,11 +1230,7 @@ test("CLI review and vent and MCP proof and query record their owning Ace chats"
             }),
           ]);
         }
-      } finally {
-        lines.close();
-        server.stdin.end();
-        await server.exited;
-      }
+      });
       process.env.NEUVE_ACE_CHAT = "cli-fixture/9";
       const vent = await execute(
         withStore(
@@ -1794,30 +2169,7 @@ test("only a build's reviewer can list its implementers' proof across chats shar
   );
   git("-C", mirror, "update-ref", otherRef, other);
   git("fetch", "--quiet", mirror, `${otherRef}:${otherRef}`);
-  const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => {
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        "--no-env-file",
-        join(import.meta.dir, "../src/cli.ts"),
-        ...args,
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          NEUVE_SESSION: "",
-          NEUVE_WORKSPACE_PROJECT: "",
-          ...env,
-        },
-      },
-    );
-    return {
-      code: result.exitCode,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-    };
-  };
+  const cli = cliIn(root);
   const landed = git(
     "commit-tree",
     `${head}^{tree}`,
@@ -1852,12 +2204,22 @@ test("only a build's reviewer can list its implementers' proof across chats shar
       run: (...args: string[]) => cli(env, ...args),
     };
   });
+  const first = lanes[0]!;
+  await inClone(async (project) => {
+    await execute(withStore(project, "create", Effect.void));
+    expect(
+      first.run("review", first.range, "--detach", "--repo", project),
+    ).toMatchObject({
+      code: 1,
+      stderr:
+        "neuve: Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.\n",
+    });
+  });
   const close = await Sessions.openAceChannelSession(root, channel, (error) => {
     throw error;
   });
   try {
     expect(close).toBeDefined();
-    const first = lanes[0]!;
     const host = {
       branch: "host",
       range: first.range,
@@ -1921,11 +2283,6 @@ test("only a build's reviewer can list its implementers' proof across chats shar
     );
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toContain("Records could not identify this chat.");
-    expect(first.run("review", first.range, "--detach")).toMatchObject({
-      code: 1,
-      stderr:
-        "neuve: Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.\n",
-    });
     const vent = first.run("vent", "Missing access");
     expect(vent.code).toBe(0);
     expect(vent.stdout).toContain("Vent recorded");

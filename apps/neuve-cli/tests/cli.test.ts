@@ -3041,8 +3041,28 @@ describe("neuve CLI boundary", () => {
     );
   });
 
+  for (const [command, empty] of [
+    ["reader", "No proof is recorded for this range."],
+    ["stats", "0 record(s), none"],
+  ] as const) {
+    test(`proof ${command} reports an empty range immediately after setup`, async () => {
+      const { root } = await fixtureRepository();
+      await markSetUp(root);
+      const result = await run([
+        "proof",
+        command,
+        "HEAD..HEAD",
+        "--repo",
+        root,
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain(empty);
+    });
+  }
+
   test("proof printers keep the line after an unterminated OSC", async () => {
     const { root } = await fixtureRepository();
+    await markSetUp(root);
     await createRecords(root);
     const range = "HEAD..HEAD";
     await executeRecords(
@@ -3075,6 +3095,7 @@ describe("neuve CLI boundary", () => {
   // A plain shell can be outside capture even when the repository already has hooks installed.
   test("makes the hooks advice conditional for a plain shell", async () => {
     const { root } = await fixtureRepository();
+    await markSetUp(root);
     await createRecords(root);
     const home = join(root, "home");
     await mkdir(home);
@@ -3133,6 +3154,7 @@ describe("neuve CLI boundary", () => {
   // Proof and vent must report independent problems without repeating pasted credentials.
   test("refuses invalid proof and vent inputs without a captured session", async () => {
     const { root } = await fixtureRepository();
+    await markSetUp(root);
     await createRecords(root);
     const proof = await run(
       [

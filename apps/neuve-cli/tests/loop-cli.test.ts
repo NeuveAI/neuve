@@ -17,6 +17,7 @@ import {
   mintUlid,
   storeLocationIn,
 } from "@neuve/records-core";
+import { markSetUp } from "./fixtures/set-up.ts";
 import { execute, withStore } from "../src/records-cli";
 
 const roots: Array<string> = [];
@@ -81,6 +82,7 @@ const fixture = async () => {
   git(root, "add", ".");
   git(root, "commit", "-q", "-m", "revoke");
   git(root, "config", "user.email", "owner@example.com");
+  await markSetUp(root);
   // The reviewer's verdict turn, as background capture records its end.
   await execute(
     withStore(
