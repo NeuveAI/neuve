@@ -325,6 +325,15 @@ jobs:
         with:
           go-version-file: apps/neuve-graph/go.mod
           cache-dependency-path: apps/neuve-graph/go.sum
+      # The desk and archive checks look for the builder's exact paths. Keep them
+      # distinct from generic /tmp references and short enough for Unix sockets.
+      - &linux-directories
+        name: Prepare isolated Linux release directories
+        run: |
+          mkdir -m 700 /tmp/neuve-home /tmp/nt
+          echo "HOME=/tmp/neuve-home" >> "$GITHUB_ENV"
+          echo "TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
+          echo "BUN_TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
       - run: bun --no-env-file install --frozen-lockfile
       - name: Build once per version and reuse the pinned engine for the upgrade
         run: |
@@ -370,7 +379,8 @@ jobs:
         with:
           name: releases-${{ matrix.runner }}
           path: ${{ runner.temp }}/releases
-      - name: Verify both pairs and use private homes and short socket paths
+      - *linux-directories
+      - name: Verify both release pairs
         run: |
           target=linux-$(bun -p 'process.arch')
           for version in current upgrade; do
@@ -379,10 +389,6 @@ jobs:
             test -s "neuve-ace-$target.tar.gz"
             sha256sum --check SHA256SUMS
           done
-          mkdir -m 700 /tmp/neuve-home /tmp/nt
-          echo "HOME=/tmp/neuve-home" >> "$GITHUB_ENV"
-          echo "TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
-          echo "BUN_TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
           echo "NEUVE_RELEASE_ARCHIVE=$RUNNER_TEMP/releases/current/neuve-$target.tar.gz" >> "$GITHUB_ENV"
           echo "NEUVE_UPGRADE_ARCHIVE=$RUNNER_TEMP/releases/upgrade/neuve-$target.tar.gz" >> "$GITHUB_ENV"
       - run: bun --no-env-file install --frozen-lockfile
