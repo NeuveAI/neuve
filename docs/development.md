@@ -70,6 +70,8 @@ Wait for the selected commit's Mac and Linux checks. Run **Release** with that c
 
 On clean x64 and arm64 Linux hosts, install each pair with the stamped script's `--archive`, `--checksums`, `--with ace` and `--ace-archive` options. Also stage the same assets under the latest and versioned download paths used by the [website installer](../apps/website/src/build/installer.ts). Point `NEUVE_GITHUB_DOWNLOADS` at that loopback server and check the same version and assets in another fresh home without GitHub credentials.
 
+Use an authorized model account to run a chat and review in the installed workspace. Match the installed version and source revisions with the worker log, telemetry, review result and browser captures. Keep credentials out of evidence.
+
 Repeat the install in a Windows WSL distribution with glibc 2.34 or later. Check the installed version, the desk and the optional Ace workspace there. If a systemd user manager is available, check the timer as described in [Linux setup](../apps/neuve-cli/SETUP.md#linux-release-checks).
 
 ## Install Ace's coding app

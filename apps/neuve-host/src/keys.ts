@@ -52,8 +52,13 @@ function set(value: string | undefined): string | undefined {
 	return value?.trim() ? value : undefined;
 }
 
-/** What a keychain read waits on once it takes longer than a read without a macOS prompt. */
-export const KEYCHAIN_WAITING = "Neuve Helper is waiting for keychain access";
+export const KEYCHAIN_WAITING = process.platform === "linux"
+	? "Waiting for the desktop Secret Service"
+	: "Neuve Helper is waiting for keychain access";
+
+export const KEYCHAIN_RETRY = process.platform === "linux"
+	? "Install libsecret and start or unlock a Secret Service in your desktop session, then retry."
+	: "Unlock the keychain and allow Neuve Helper, then retry.";
 
 /** A macOS prompt holds a read until someone answers it, so concurrent readers share one prompt. */
 const reading = new Map<string, Promise<string | undefined>>();
@@ -66,7 +71,7 @@ export function keychain(name: string, fresh = false): Promise<string | undefine
 		(value) => set(value ?? undefined),
 		() => {
 			throw new Error(
-				`Cannot access ${name} in the keychain. Unlock it and allow Neuve Helper, then retry.`,
+				`Cannot access ${name} in the keychain. ${KEYCHAIN_RETRY}`,
 			);
 		},
 	).finally(() => {

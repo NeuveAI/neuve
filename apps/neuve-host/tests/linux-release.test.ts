@@ -1,4 +1,5 @@
-// Only native release jobs supply the archive pair and its checksums.
+// Exercise the installed host and its worker across process boundaries. Only the release runner
+// supplies a disposable Secret Service. No model account or user credentials enter this fixture.
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,12 +8,14 @@ import { copyInstaller } from "../../website/src/build/installer";
 import { closeChild } from "../../neuve-cli/src/workspace-child";
 import { ACE_ASSET, ASSET, TARGET, installedTools, run } from "../../../tests/release/release-fixture";
 import { GatewayClient } from "../src/private-gateway-client";
-import type { ChannelInfo, Listing, TerminalOpened } from "../src/extension-protocol";
+import type { Listing } from "../src/catalog";
+import type { ChannelInfo, ReviewReceipt, Settings, TerminalOpened } from "../src/extension-protocol";
 
 const archive = process.env.NEUVE_RELEASE_ARCHIVE;
+const bus = process.env.NEUVE_TEST_SECRET_BUS;
 
-test.skipIf(process.platform !== "linux" || !archive)("installed Ace runs a terminal in the assigned host worktree", async () => {
-	if (!archive) throw new Error("Missing native release fixture");
+test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release runs an Ace worktree, opens its review and resumes after restart", async () => {
+	if (!archive || !bus) throw new Error("Missing native release fixture");
 	// The channel's Unix socket has to fit below this home.
 	const home = await mkdtemp(join(tmpdir(), "w"));
 	const project = join(home, "project"), lane = join(home, "lane");
@@ -43,6 +46,45 @@ test.skipIf(process.platform !== "linux" || !archive)("installed Ace runs a term
 			return file ? new Response(Bun.file(join(assets, file))) : new Response(null, { status: 404 });
 		},
 	});
+	const session = async (address: string, exercise: (client: GatewayClient, web: URL) => Promise<void>) => {
+		const child = Bun.spawn([cli, "workspace", "--loopback", "--repo", project, "--web-port", "0"], {
+			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ACE_OPENAI_API_KEY: "fixture-only" },
+			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 150_000,
+		});
+		let client: GatewayClient | undefined;
+		try {
+			const reader = child.stdout.getReader();
+			let line = "";
+			while (!line.includes("\n")) {
+				const chunk = await reader.read();
+				if (chunk.done) throw new Error("The installed workspace exited before ready");
+				line += Buffer.from(chunk.value).toString();
+			}
+			const ready = JSON.parse(line.split("\n")[0]!);
+			expect(ready).toMatchObject({ "neuve-host": "ready", repository: project, pid: child.pid });
+			const web = new URL(ready.web);
+			expect(web.hostname).toBe("127.0.0.1");
+			expect(web.searchParams.get("project")).toBe(project);
+			const page = await fetch(web, { signal: AbortSignal.timeout(10_000) });
+			expect(page.ok).toBe(true);
+			expect(await page.text()).toContain("/assets/");
+			client = new GatewayClient(ready.url, await readFile(ready.tokenFile, "utf8"));
+			const opened = Promise.withResolvers<void>();
+			client.onOpen = () => opened.resolve();
+			await Promise.race([opened.promise, child.exited.then(() => { throw new Error("Host exited"); })]);
+			await exercise(client, web);
+			client.close();
+			await child.stdin.end();
+			expect(await child.exited).toBe(0);
+			await expect(fetch(web)).rejects.toThrow();
+			const log = await readFile(join(dirname(ready.tokenFile), "logs/host.jsonl"), "utf8");
+			expect(log).not.toContain("fixture-only");
+			console.info(log.split("\n").filter(line => /"event":"(host.start|terminal.open|terminal.exit|review.handoff|host.stop)"/.test(line)).join("\n"));
+		} finally {
+			client?.close();
+			await closeChild(child);
+		}
+	};
 	try {
 		await mkdir(project);
 		copyInstaller(home);
@@ -65,55 +107,52 @@ test.skipIf(process.platform !== "linux" || !archive)("installed Ace runs a term
 		const base = await git("rev-parse", "HEAD");
 		await command([cli, "setup"]);
 		await git("worktree", "add", "-q", "-b", "work", lane, "HEAD");
-		const child = Bun.spawn([cli, "workspace", "--loopback", "--repo", project, "--web-port", "0"], {
-			env,
-			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 150_000,
-		});
-		let client: GatewayClient | undefined;
-		try {
-			const reader = child.stdout.getReader();
-			let line = "";
-			while (!line.includes("\n")) {
-				const chunk = await reader.read();
-				if (chunk.done) throw new Error("The installed workspace exited before ready");
-				line += Buffer.from(chunk.value).toString();
-			}
-			const ready = JSON.parse(line.split("\n")[0]!);
-			expect(ready).toMatchObject({ "neuve-host": "ready", repository: project, pid: child.pid });
-			const web = new URL(ready.web);
-			expect(web.hostname).toBe("127.0.0.1");
-			expect(web.searchParams.get("project")).toBe(project);
-			const page = await fetch(web);
-			expect(page.ok).toBe(true);
-			expect(await page.text()).toContain("/assets/");
-			client = new GatewayClient(ready.url, await readFile(ready.tokenFile, "utf8"));
-			const connected = Promise.withResolvers<void>();
-			client.onOpen = () => connected.resolve();
-			await Promise.race([connected.promise, child.exited.then(() => { throw new Error("Host exited"); })]);
+		const key = { plugin: "linear", name: "LINEAR_API_KEY" };
+		const save = { op: "plugin-key-set", ...key, value: "fixture-only" } as const;
+		let channel = "", head = "", review = "";
+		await session(`unix:path=${home}/absent`, async (client, web) => {
+			await expect(client.request(save)).rejects.toThrow("Secret Service");
 			const record = await client.request<Listing>({ op: "create", project, lane: { name: "work", path: lane } });
-			expect(record).not.toHaveProperty("isolated", true);
-			const channel = record.id;
+			expect(record.isolated).toBeFalsy();
+			channel = record.id;
+			const posted = await command([cli, "ace", "say", channel, "--json", "Inspect this worktree"]);
+			expect(JSON.parse(posted).submission).toBeNumber();
 			const opened = await client.request<TerminalOpened>({ op: "terminal", channel, cols: 80, rows: 24 });
 			expect(opened.cwd).toBe(lane);
 			const exit = Promise.withResolvers<number>();
 			client.terminal(opened.terminal, frame => { if ("exit" in frame) exit.resolve(frame.exit); });
 			await client.request({
 				op: "terminal-input", terminal: opened.terminal,
-				data: 'echo changed >> file.txt && git commit -qm change -- file.txt; exit $?\n',
+				data: 'test -z "$ACE_OPENAI_API_KEY" && echo changed >> file.txt && git commit -qm change -- file.txt; exit $?\n',
 			});
 			expect(await exit.promise).toBe(0);
-			expect(await git("-C", lane, "rev-parse", "HEAD")).not.toBe(base);
+			head = await git("-C", lane, "rev-parse", "HEAD");
+			expect(head).not.toBe(base);
+			expect(await client.channel(channel, { op: "patch", file: "file.txt", state: "committed" })).toContain("+changed");
+			const receipt = await client.request<ReviewReceipt>({ op: "review", channel });
+			expect(receipt).toMatchObject({ base, head });
+			review = receipt.reference;
+			expect(new URL(receipt.url).origin).toBe(web.origin);
+			expect(receipt.url).toContain(review);
+			const desk = await fetch(receipt.url);
+			expect(desk.status).toBe(200);
+			expect(desk.headers.get("content-type")).toContain("text/html");
+		});
+		await session(bus, async client => {
+			await client.request(save);
+			const settings = await client.request<Settings>({ op: "settings", fresh: true });
+			expect(JSON.stringify(settings)).not.toContain(save.value);
+			expect(settings.plugins.find(plugin => plugin.name === key.plugin)?.credentials).toContainEqual(
+				expect.objectContaining({ name: key.name, stored: true }),
+			);
+			await client.request({ op: "plugin-key-remove", ...key });
 			const info = await client.channel<ChannelInfo>(channel, { op: "info" });
 			expect(info.chats[0]?.cwd).toBe(lane);
+			expect(await client.request({ op: "review-link", channel })).toMatchObject({ reference: review });
+			expect(await git("-C", lane, "rev-parse", "HEAD")).toBe(head);
 			await client.request({ op: "delete", channel });
-			client.close();
-			await child.stdin.end();
-			expect(await child.exited).toBe(0);
-			await expect(fetch(web)).rejects.toThrow();
-		} finally {
-			client?.close();
-			await closeChild(child);
-		}
+			expect(await client.request<Listing[]>({ op: "channels" })).toEqual([]);
+		});
 		// An assigned worktree is the person's. Deleting its channel must leave the commit there.
 		expect(await readFile(join(lane, "file.txt"), "utf8")).toBe("base\nchanged\n");
 		await git("worktree", "remove", lane);

@@ -15,7 +15,7 @@ import * as catalog from "./catalog";
 import { Connection, hostedAuth } from "./client";
 import { adoption, available, listed, start, type Unready, unready } from "./compute";
 import { refusal } from "./http";
-import { KEYCHAIN_WAITING } from "./keys";
+import { KEYCHAIN_RETRY, KEYCHAIN_WAITING } from "./keys";
 import { log } from "./log";
 import { hostedConfig, isWorkerAlive } from "./manage";
 import type { MoveTarget } from "./protocol";
@@ -97,7 +97,7 @@ async function credentials(waiting: (text: string | null) => void): Promise<Auth
 					read.catch(() => {});
 					reject(
 						new Error(
-							"Neuve Helper is still waiting for keychain access. Allow it in the keychain prompt, then retry.",
+							`${KEYCHAIN_WAITING}. ${KEYCHAIN_RETRY}`,
 						),
 					);
 				}, KEYCHAIN_WAIT);

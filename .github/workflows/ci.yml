@@ -396,14 +396,21 @@ jobs:
         run: |
           docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" -v "$PWD/scripts/install.sh:/install.sh:ro" \
             -v "$PWD/tests/release/linux-install.sh:/test.sh:ro" amazonlinux:2023 bash /test.sh
-      - name: Run Ace in an assigned Linux worktree
-        if: matrix.shard == 'native'
-        run: bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/ace.xml"
-      - name: Exercise the installed CLI and the real user manager
+      - name: Run the installed workspace with a private Secret Service
         if: matrix.shard == 'native'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus-user-session
+          sudo apt-get install -y --no-install-recommends dbus-user-session gnome-keyring libsecret-1-0
+          dbus-run-session -- bash -eu <<'SH'
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          printf '%s' test-only | gnome-keyring-daemon --unlock --components=secrets
+          gnome-keyring-daemon --start --components=secrets
+          export NEUVE_TEST_SECRET_BUS="${DBUS_SESSION_BUS_ADDRESS:?}"
+          bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/ace.xml"
+          SH
+      - name: Exercise the installed CLI and the real user manager
+        if: matrix.shard == 'native'
+        run: |
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"

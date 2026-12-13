@@ -525,7 +525,7 @@ describe.skipIf(!available)("the native release archive", () => {
       expect((await run(argv, context.env, { cwd: repository })).code).toBe(0);
     await writeFile(
       join(repository, "example.ts"),
-      "export const answer = 42;\n",
+      "export function answer() { return 42; }\n",
     );
     expect(
       (await run(["git", "add", "."], context.env, { cwd: repository })).code,
@@ -579,20 +579,88 @@ describe.skipIf(!available)("the native release archive", () => {
       code: 0,
       stdout: "NAME\tID\tSTATE\tMODEL\tPROJECT\n",
     });
-    await checkInstalledPage(
-      [
-        cli,
-        "workspace",
-        "--loopback",
-        "--repo",
+    context.env.PATH = `${dirname(cli)}:${context.env.PATH}`;
+    const invoke = async (args: string[], code = 0) => {
+      const result = await run(args, context.env, { cwd: repository });
+      expect(result.code, result.output).toBe(code);
+      return result.stdout.trim();
+    };
+    try {
+      await checkInstalledPage(
+        [
+          cli,
+          "workspace",
+          "--loopback",
+          "--repo",
+          repository,
+          "--web-port",
+          "0",
+          "--user",
+          "release-test",
+        ],
         repository,
-        "--web-port",
-        "0",
-        "--user",
-        "release-test",
-      ],
-      repository,
-      context.env,
-    );
+        context.env,
+      );
+      await invoke([cli, "setup", "hooks"]);
+      for (const hook of ["post-commit", "post-rewrite"])
+        expect(
+          await Bun.file(join(repository, ".git/hooks", hook)).exists(),
+        ).toBe(true);
+      const doctor = JSON.parse(await invoke([cli, "doctor", "--json"], 1));
+      for (const check of [
+        "Graph engine",
+        "review desk",
+        "Ace's coding app",
+        "setup",
+        "offline Git reads",
+      ])
+        expect(doctor.checks).toContainEqual(
+          expect.objectContaining({ check, status: "ok" }),
+        );
+      expect(doctor.checks).toContainEqual(
+        expect.objectContaining({ check: "sign-in", status: "missing" }),
+      );
+      const accounts = JSON.parse(
+        await invoke([cli, "auth", "list", "--json"]),
+      );
+      for (const name of ["anthropic", "chatgpt", "claude", "codex"])
+        expect(accounts).toContainEqual(expect.objectContaining({ name }));
+
+      const revision = await invoke(["git", "rev-parse", "HEAD"]);
+      const query = await invoke([
+        cli,
+        "query",
+        "--revision",
+        revision,
+        "--question",
+        "answer",
+        "--refresh-cache",
+      ]);
+      const result = JSON.parse(query);
+      expect(result.source.revision).toBe(revision);
+      expect(result.retrieval.status).toBe("ok");
+      expect(result.retrieval.candidates).toContainEqual(
+        expect.objectContaining({
+          source: expect.objectContaining({ path: "example.ts" }),
+        }),
+      );
+
+      // Both workers must reject an unrelated snapshot before loading any optional ML libraries.
+      if (process.platform === "linux") {
+        for (const name of ["worker.py", "reranker_worker.py"]) {
+          const script = join(context.prefix, "lib/neuve/semantic", name);
+          const failure = await invoke(
+            ["python3", "-I", script, "--snapshot", repository],
+            1,
+          );
+          expect(JSON.parse(failure)).toEqual({
+            kind: "fatal",
+            reason: "wrong-model-revision",
+          });
+        }
+      }
+    } finally {
+      await invoke([cli, "worker", "stop"]);
+    }
   }, 300_000);
 });
