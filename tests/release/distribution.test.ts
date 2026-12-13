@@ -5053,7 +5053,7 @@ script=$1; shift; . "$script"
 
     // Every load goes through this stub, including rollback; only a scratch HOME is used.
     test.skipIf(process.platform !== "darwin")(
-      "rolls back failed agent creation and leaves an existing owned agent untouched on upgrade",
+      "rolls back failed agent creation and reloads an owned agent on upgrade without rewriting its plist",
       async () => {
         await using context = await fresh();
         const wrappers = join(context.directory, "wrappers");
@@ -5118,38 +5118,56 @@ esac
           ),
         );
         const previousPlist = await readFile(plist);
+        expect(previousPlist.toString()).toContain("<integer>321</integer>");
         const mutationCalls = async () =>
           (await readFile(log, "utf8"))
+            .trimEnd()
             .split("\n")
             .filter((line) => !line.startsWith("print "));
+        const domain = `gui/${process.getuid?.()}`;
+        const bootout = `bootout ${domain}/dev.neuve.worker`;
+        const bootstrap = `bootstrap ${domain} ${plist}`;
+        const upgrade = () =>
+          install(context, ["--archive", nextArchive, "--checksums", nextSums]);
         const previousCalls = await mutationCalls();
-        context.env.NEUVE_FAIL_LAUNCHCTL = "1";
-        const upgraded = await install(context, [
-          "--archive",
-          nextArchive,
-          "--checksums",
-          nextSums,
-        ]);
+        const upgraded = await upgrade();
         success(upgraded);
         expect(upgraded.stdout).toContain(
+          "  The launchd agent will be reloaded to run the new build.\n",
+        );
+        expect(await readFile(plist)).toEqual(previousPlist);
+        const reloaded = [...previousCalls, bootout, bootstrap];
+        expect(await mutationCalls()).toEqual(reloaded);
+        expect(await readFile(registration)).toEqual(previousPlist);
+        await verifyInstall(context, nextVersion);
+
+        context.env.NEUVE_AGENT_NO_LOAD = "1";
+        const repeated = await upgrade();
+        success(repeated);
+        expect(repeated.stdout).toContain(
           "  The launchd agent already runs this install.\n",
         );
         expect(await readFile(plist)).toEqual(previousPlist);
-        expect(await mutationCalls()).toEqual(previousCalls);
-        expect(await Bun.file(registration).exists()).toBe(true);
-        await verifyInstall(context, nextVersion);
-        // B again, in place with the agent on: the installer never goes back to the older A.
-        success(
-          await install(context, [
-            "--archive",
-            nextArchive,
-            "--checksums",
-            nextSums,
-          ]),
+        expect(await mutationCalls()).toEqual(reloaded);
+        expect(await readFile(registration)).toEqual(previousPlist);
+        context.env.NEUVE_AGENT_NO_LOAD = "0";
+        success(await install(context, ["--uninstall"]));
+        expect(await Bun.file(plist).exists()).toBe(false);
+
+        success(await install(context));
+        await writeFile(plist, previousPlist);
+        const beforeFailure = await mutationCalls();
+        context.env.NEUVE_FAIL_LAUNCHCTL = "1";
+        const stillLoaded = await upgrade();
+        success(stillLoaded);
+        expect(stillLoaded.stdout).toContain("is still loaded");
+        expect(stillLoaded.stdout).toContain(
+          `launchctl ${bootout} && launchctl bootstrap ${domain} "${plist}"`,
         );
-        expect(await readFile(plist)).toEqual(previousPlist);
-        expect(await mutationCalls()).toEqual(previousCalls);
+        expect(await mutationCalls()).toEqual([...beforeFailure, bootout]);
         expect(await Bun.file(registration).exists()).toBe(true);
+        expect(await readFile(plist)).toEqual(previousPlist);
+        await verifyInstall(context, nextVersion);
         context.env.NEUVE_FAIL_LAUNCHCTL = "0";
         success(await install(context, ["--uninstall"]));
         expect(await Bun.file(plist).exists()).toBe(false);
