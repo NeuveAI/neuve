@@ -5788,7 +5788,26 @@ test("release.yml only publishes main with a manual non-dry run", async () => {
   expect(workflow.jobs.publish).toBeDefined();
   expect(workflow.jobs.build?.strategy?.matrix.include).toEqual([
     { target: "darwin-arm64", runner: "macos-15" },
+    { target: "linux-x64", runner: "ubuntu-22.04" },
+    { target: "linux-arm64", runner: "ubuntu-22.04-arm" },
   ]);
+  const ci = Bun.YAML.parse(
+    await readFile(join(root, ".github/workflows/ci.yml"), "utf8"),
+  );
+  expect(ci).toMatchObject({
+    jobs: {
+      "release-archive": {
+        "runs-on": "${{ matrix.runner }}",
+        strategy: {
+          matrix: {
+            runner: workflow.jobs.build?.strategy?.matrix.include.map(
+              ({ runner }) => runner,
+            ),
+          },
+        },
+      },
+    },
+  });
 
   const preparation = workflow.jobs.prepare?.steps.find(
     (step) => step.id === "prepare",

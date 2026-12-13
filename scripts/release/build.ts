@@ -121,14 +121,15 @@ export const buildArchive = async (
     repository?: string;
   }>,
 ) => {
-  const target = input.target ?? "darwin-arm64";
+  const host = `${process.platform}-${process.arch}`;
+  const target = input.target ?? host;
   if (!(RELEASE_TARGETS as ReadonlyArray<string>).includes(target))
     throw new Error(
       `Releases are built for ${RELEASE_TARGETS.join(", ")}, not ${target}.`,
     );
-  if (target !== `${process.platform}-${process.arch}`)
+  if (target !== host)
     throw new Error(
-      `Target ${target} needs a native host; this host is ${process.platform}-${process.arch}.`,
+      `Target ${target} needs a native host; this host is ${host}.`,
     );
   const version = releaseVersionSchema.parse(input.version);
   const repository = input.repository ?? "NeuveAI/neuve";

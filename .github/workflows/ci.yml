@@ -2,7 +2,7 @@
 # A change that touches only documentation runs no build and no test: release-scope reports it, the
 # heavy jobs are skipped, and portable still reports success so the required check is met.
 # Graph is public; each native platform builds it once and shares it with every test shard.
-# Release archive tests use five macOS runners for release dependencies, main pushes or manual runs.
+# Release archive tests use five shards per native target for release dependencies, main pushes or manual runs.
 # Mac storage and WAL lifetime tests remain local (docs/ci-gates.md, Cases kept off Linux).
 name: Portable checks
 on:
@@ -57,6 +57,8 @@ jobs:
             paths=$(git diff --name-only "$BASE" "$HEAD" -- \
               scripts/install.sh 'scripts/release/**' 'tests/release/**' \
               'apps/neuve-cli/src/release*' apps/neuve-cli/src/install-manifest.ts \
+              apps/neuve-cli/scripts/build.ts apps/neuve-cli/scripts/build-desk.ts \
+              'apps/neuve-cli/src/workspace*' apps/neuve-cli/src/apple-container.ts \
               apps/neuve-cli/src/worker-cli.ts apps/neuve-cli/src/upgrade-cli.ts \
               apps/neuve-cli/src/installation.ts packages/records-core/src/systemd.ts \
               packages/records-core/src/launchd.ts apps/neuve-graph package.json bun.lock '.github/**')
@@ -72,9 +74,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15"]' || needs.release-scope.outputs.changed == 'true' && '["ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
+        runner: ${{ fromJSON(needs.release-scope.outputs.changed == 'true' && '["macos-15","ubuntu-22.04","ubuntu-22.04-arm"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -95,6 +97,26 @@ jobs:
         with:
           name: graph-${{ matrix.runner }}
           path: apps/neuve-graph/entire-graph
+          if-no-files-found: error
+          retention-days: 1
+      # Each Linux shard installs the same native archive, including the real systemd sweep.
+      - if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - name: Build Linux release archives
+        if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
+        env:
+          NEUVE_MODE: check
+        run: |
+          bun --no-env-file install --frozen-lockfile
+          bun --no-env-file scripts/release/build.ts --graph apps/neuve-graph/entire-graph --version 0.1.0-test.archive --out "$RUNNER_TEMP/archives"
+      - if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: archives-${{ matrix.runner }}
+          path: ${{ runner.temp }}/archives/*.tar.gz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
   portable-checks:
@@ -137,7 +159,7 @@ jobs:
       - uses: ./.github/actions/graph-source
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: graph-ubuntu-latest
+          name: graph-${{ needs.release-scope.outputs.changed == 'true' && 'ubuntu-22.04' || 'ubuntu-latest' }}
           path: apps/neuve-graph
       - name: Enable the native Graph artifact
         run: |
@@ -244,8 +266,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        runner: [macos-15, ubuntu-22.04, ubuntu-22.04-arm]
         shard: [1, 2, 3, 4, 5]
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
     env:
       NEUVE_MODE: check
@@ -268,8 +291,23 @@ jobs:
           cache-dependency-path: apps/neuve-graph/go.sum
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: graph-macos-15
+          name: graph-${{ matrix.runner }}
           path: apps/neuve-graph
+      - if: runner.os == 'Linux'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: archives-${{ matrix.runner }}
+          path: ${{ runner.temp }}/archives
+      - name: Require Linux archives and a systemd user manager
+        if: runner.os == 'Linux'
+        run: |
+          target="linux-$(bun -p 'process.arch')"
+          test -s "$RUNNER_TEMP/archives/neuve-$target.tar.gz"
+          test -s "$RUNNER_TEMP/archives/neuve-ace-$target.tar.gz"
+          echo "NEUVE_RELEASE_ARCHIVE=$RUNNER_TEMP/archives/neuve-$target.tar.gz" >> "$GITHUB_ENV"
+          sudo systemctl start "user@$UID.service"
+          echo "XDG_RUNTIME_DIR=/run/user/$UID" >> "$GITHUB_ENV"
+          echo "NEUVE_RELEASE_SYSTEMD=1" >> "$GITHUB_ENV"
       - name: Enable the native Graph artifact
         run: |
           chmod +x apps/neuve-graph/entire-graph

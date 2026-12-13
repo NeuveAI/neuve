@@ -133,12 +133,14 @@ jobs:
     needs: prepare
     strategy:
       fail-fast: false
-      # Releases ship for Macs with Apple silicon only. The installer on Linux says the release has
-      # no Linux build yet.
       matrix:
         include:
           - target: darwin-arm64
             runner: macos-15
+          - target: linux-x64
+            runner: ubuntu-22.04
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -172,7 +174,10 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TARGET: ${{ matrix.target }}
           RELEASE_REPOSITORY: ${{ github.repository }}
-        run: bun --no-env-file scripts/release/build.ts --target "$RELEASE_TARGET" --version "$RELEASE_VERSION" --out release-out --repository "$RELEASE_REPOSITORY"
+        run: |
+          bun --no-env-file scripts/release/build.ts --target "$RELEASE_TARGET" --version "$RELEASE_VERSION" --out release-out --repository "$RELEASE_REPOSITORY"
+          test -s "release-out/neuve-$RELEASE_TARGET.tar.gz"
+          test -s "release-out/neuve-ace-$RELEASE_TARGET.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: neuve-${{ matrix.target }}
