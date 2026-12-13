@@ -230,10 +230,13 @@ export const openAceChannelSession = (
         Effect.orElseSucceed(() => undefined),
       );
       if (location === undefined) return;
-      const setup = yield* Effect.promise(() =>
-        repositorySetup(project, location),
-      );
-      if (setup === undefined) return;
+      const fs = yield* FileSystem;
+      if (!(yield* fs.exists(location.database))) {
+        const setup = yield* Effect.promise(() =>
+          repositorySetup(project, location),
+        );
+        if (setup === undefined) return;
+      }
       const row = snapshotProcesses()?.get(process.pid);
       if (row === undefined)
         throw new Error("Cannot identify the channel worker process");

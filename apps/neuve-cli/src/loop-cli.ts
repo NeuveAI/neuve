@@ -190,7 +190,7 @@ export const justify = (
   const over = overOf(input);
   const findingEvidence = input.findingEvidence.map(parseCite);
   const evidence = input.evidence.map(parseCite);
-  return withProjectStore(repository, (location, root) =>
+  return withProjectStore(repository, "write", (location, root) =>
     Disagreements.justifyAsCaller(location, {
       repository: root,
       range: input.range,
@@ -514,7 +514,7 @@ export const runLoopCli = async (args: readonly string[]): Promise<number> => {
       const range = parsed(Range, positionals[0]);
       const repository = resolve(values.repo ?? process.cwd());
       const rows = await execute(
-        withProjectStore(repository, (_, root) =>
+        withProjectStore(repository, "read", (_, root) =>
           Disagreements.list(root, range),
         ),
       );

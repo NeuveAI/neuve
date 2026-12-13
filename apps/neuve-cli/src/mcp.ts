@@ -244,7 +244,7 @@ const ventHandler = (repository: string) => (input: unknown) =>
         message: `Not recorded: a vent takes one \`text\` of 1 to ${VENT_TEXT_MAX.toLocaleString("en")} characters, not blank, and optionally a \`reconciliationId\` of at most 256 characters.`,
       } satisfies VentReply;
     const outcome = yield* Effect.result(
-      withProjectStore(repository, (location) =>
+      withProjectStore(repository, "write", (location) =>
         Vents.ventAsCaller(location, {
           text: parsed.data.text,
           reconciliationId: parsed.data.reconciliationId,
@@ -299,7 +299,7 @@ const recordProofHandler = (repository: string) => (input: unknown) =>
           .join("\n")}`,
       } satisfies ProofReply;
     const outcome = yield* Effect.result(
-      withProjectStore(repository, (location, root) =>
+      withProjectStore(repository, "write", (location, root) =>
         Proofs.recordAsCaller(location, {
           repository: root,
           input: parsed.data,

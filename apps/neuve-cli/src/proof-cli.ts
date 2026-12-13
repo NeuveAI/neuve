@@ -18,8 +18,8 @@ import {
   ReviewStats,
 } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
-import { execute, withStore, write } from "./records-cli.ts";
-import { requireRepositorySetup } from "./setup-status.ts";
+import { execute, write } from "./records-cli.ts";
+import { withProjectStore } from "./setup-status.ts";
 
 export const PROOF_HELP = `Usage:
   neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>
@@ -98,10 +98,10 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
       `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`,
     );
   }
-  const repository = await requireRepositorySetup(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
-    withStore(repository, "create", (location) =>
+    withProjectStore(directory, "write", (location, repository) =>
       Proofs.recordAsCaller(location, {
         repository,
         input: parsed.data,
@@ -151,9 +151,9 @@ const listCommand = async (args: ReadonlyArray<string>) => {
     strict: true,
     options: listOptions,
   });
-  const repository = await requireRepositorySetup(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const proofs = await execute(
-    withStore(repository, "create", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,
@@ -204,10 +204,10 @@ const readerCommand = async (args: ReadonlyArray<string>) => {
       repo: { type: "string" },
     },
   });
-  const repository = await requireRepositorySetup(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const page = values.page === undefined ? undefined : Number(values.page);
   const text = await execute(
-    withStore(repository, "create", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,
@@ -244,9 +244,9 @@ const statsCommand = async (args: ReadonlyArray<string>) => {
     strict: true,
     options: listOptions,
   });
-  const repository = await requireRepositorySetup(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const stats = await execute(
-    withStore(repository, "create", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,

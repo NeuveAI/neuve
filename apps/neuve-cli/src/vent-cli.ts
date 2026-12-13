@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { usageFailure } from "@neuve/runtime/failure";
 import { z } from "zod";
@@ -60,10 +61,10 @@ export const runVentCli = async (args: readonly string[]): Promise<number> => {
     await write(VENT_HELP);
     return values.help === true ? 0 : 2;
   }
-  const repository = values.repo ?? process.cwd();
+  const repository = resolve(values.repo ?? process.cwd());
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
-    withProjectStore(repository, (location) =>
+    withProjectStore(repository, "write", (location) =>
       Vents.ventAsCaller(location, {
         text: positionals.join(" "),
         override: override === "" ? undefined : override,
@@ -126,13 +127,13 @@ export const runVentsCli = async (args: readonly string[]): Promise<number> => {
     await write(VENT_HELP);
     return 0;
   }
-  const repository = values.repo ?? process.cwd();
+  const repository = resolve(values.repo ?? process.cwd());
   const since =
     values.since === undefined
       ? undefined
       : sinceInstant(values.since, Date.now());
   const vents = await execute(
-    withProjectStore(repository, (location) =>
+    withProjectStore(repository, "read", (location) =>
       Vents.list({ since, alias: values.agent, runId: values.run }).pipe(
         Effect.provide(Blobs.layer(location)),
       ),

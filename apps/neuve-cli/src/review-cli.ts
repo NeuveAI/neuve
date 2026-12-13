@@ -1689,7 +1689,7 @@ const showStats = async (
   const stats =
     cycleId === undefined
       ? await execute(
-          withProjectStore(repository, (store) =>
+          withProjectStore(repository, "read", (store) =>
             Effect.gen(function* () {
               // Store-wide, too, only every cycle's packet of record counts.
               const units = yield* PublishedPackets.recordUnits();

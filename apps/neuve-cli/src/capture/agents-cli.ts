@@ -86,7 +86,7 @@ export const runAgentsCli = async (
   }
 
   const { actors, unresolved } = await execute(
-    withProjectStore(repository, () =>
+    withProjectStore(repository, "read", () =>
       Effect.all({ actors: Actors.list, unresolved: Actors.unresolvedCommits }),
     ),
   );

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { Effect } from "effect";
 import type { FileSystem } from "effect/FileSystem";
@@ -60,19 +61,27 @@ export const requireRepositorySetup = async (repository: string) => {
   throw setupRequired(root);
 };
 
-/** A command or tool that can be the first to use Records in a set-up project. */
+/** Opens an existing store in the caller's mode. Only creation requires repository setup. */
 export const withProjectStore = <A, E>(
   repository: string,
+  mode: "read" | "write",
   program: (
     location: StoreLocation,
-    root: string,
+    repository: string,
   ) => Effect.Effect<A, E, SqlClient | FileSystem>,
 ) =>
-  Effect.tryPromise({
-    try: () => requireRepositorySetup(repository),
-    catch: (error) => error,
-  }).pipe(
-    Effect.flatMap((root) =>
-      withStore(root, "create", (location) => program(location, root)),
-    ),
-  );
+  Effect.gen(function* () {
+    const location = yield* resolveStoreLocation(repository);
+    if (existsSync(location.database))
+      return yield* withStore(
+        repository,
+        mode,
+        program(location, repository),
+        location,
+      );
+    const root = yield* Effect.tryPromise({
+      try: () => requireRepositorySetup(repository),
+      catch: (error) => error,
+    });
+    return yield* withStore(root, "create", program(location, root), location);
+  });

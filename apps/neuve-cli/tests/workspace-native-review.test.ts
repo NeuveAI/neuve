@@ -805,30 +805,53 @@ test("a channel accepts only the repository's own in-tree setup before Records e
     }
   }));
 
-for (const state of ["an empty setup folder", "a database alone"]) {
-  test(`a channel ignores ${state} without setup`, () =>
-    inClone(async (project, location) => {
-      if (state === "a database alone")
-        await execute(withStore(project, "create", Effect.void));
-      else mkdirSync(join(location.directory, "setup"), { recursive: true });
-      const before = readdirSync(location.directory);
-      expect(await open(project)).toBeUndefined();
-      expect(readdirSync(location.directory)).toEqual(before);
-    }));
-}
+test("a channel ignores an empty setup folder without a database", () =>
+  inClone(async (project, location) => {
+    mkdirSync(join(location.directory, "setup"), { recursive: true });
+    const before = readdirSync(location.directory);
+    expect(await open(project)).toBeUndefined();
+    expect(readdirSync(location.directory)).toEqual(before);
+  }));
 
-const withFirstChat = async (
+test("a channel registers with a database alone", () =>
+  inClone(async (project, location) => {
+    await execute(withStore(project, "create", Effect.void));
+    const close = await open(project);
+    try {
+      expect(close).toBeFunction();
+      expect(
+        await execute(
+          withStore(
+            project,
+            "read",
+            Sessions.readSession(location, "neuve-pi", setupChannel),
+          ),
+        ),
+      ).toMatchObject({ sessionId: setupChannel });
+    } finally {
+      await close?.();
+    }
+  }));
+
+const chatStates = [
+  "after setup before Records exists",
+  "with a database but no setup",
+] as const;
+const withChat = async (
   project: string,
   location: StoreLocation,
+  state: (typeof chatStates)[number],
   run: () => Promise<void>,
 ) => {
   expect(existsSync(location.directory)).toBe(false);
-  await markSetUp(project);
+  const existing = state === "with a database but no setup";
+  if (existing) await execute(withStore(project, "create", Effect.void));
+  else await markSetUp(project);
   const close = await open(project);
   try {
-    expect(close).toBeFunction();
-    expect(existsSync(location.database)).toBe(false);
+    expect(existsSync(location.database)).toBe(existing);
     await run();
+    expect(close).toBeFunction();
     expect(existsSync(location.database)).toBe(true);
   } finally {
     await close?.();
@@ -856,14 +879,16 @@ for (const [name, args, kind, message] of [
     "Disagreement recorded",
   ],
 ] as const) {
-  test(
-    `MCP ${name} refuses before setup and records the chat's first event after setup`,
-    () =>
+  test.each(chatStates)(
+    `MCP ${name} records the chat's first event %s`,
+    (state) =>
       inClone(async (project, location) => {
         await withChatMcp(project, setupChannel, setupChat, async (call) => {
-          const refused = await call(name, args);
-          expect(refused.content[0]?.text).toContain("isn't set up");
-          await withFirstChat(project, location, async () => {
+          if (state === "after setup before Records exists") {
+            const refused = await call(name, args);
+            expect(refused.content[0]?.text).toContain("isn't set up");
+          }
+          await withChat(project, location, state, async () => {
             const result = await call(name, args);
             expect(result.content[0]?.text).toContain(message);
             expect(result.isError).not.toBe(true);
@@ -905,6 +930,8 @@ for (const [command, args, expected] of [
     ],
     recorded,
   ],
+  ["proof reader", [proofInput.range], /No proof is recorded for this range/],
+  ["proof stats", [proofInput.range, "--json"], { range: { records: 0 } }],
   ["vents", ["--json"], []],
   ["agents", ["--json"], { actors: [], unresolvedCommits: [] }],
   ["loop show", [proofInput.range, "--json"], []],
@@ -912,30 +939,64 @@ for (const [command, args, expected] of [
   ["review stats", ["--json"], { runs: [] }],
   ["hybrid prepare", ["--rev", "HEAD"], "hybrid search is not set up here"],
 ] as const) {
-  test(
-    `${command} can be the first command after setup`,
-    () =>
+  test.each(chatStates)(
+    `${command} can be the first command %s`,
+    (state) =>
       inClone(async (project, location) => {
         const cli = cliIn(project);
         const run = () =>
           cli({ ...chatEnv, HOME: project }, ...command.split(" "), ...args);
-        const refused = run();
-        expect(refused.code).toBe(1);
-        expect(refused.stderr).toContain("isn't set up");
-        await withFirstChat(project, location, async () => {
+        if (state === "after setup before Records exists") {
+          const refused = run();
+          expect(refused.code).toBe(1);
+          expect(refused.stderr).toContain("isn't set up");
+        }
+        await withChat(project, location, state, async () => {
           const result = run();
           if (typeof expected === "string") {
             expect(result.code).toBe(1);
             expect(result.stderr).toContain(expected);
           } else {
             expect(result.code, result.stderr).toBe(0);
-            expect(JSON.parse(result.stdout)).toMatchObject(expected);
+            if (expected instanceof RegExp)
+              expect(result.stdout).toMatch(expected);
+            else expect(JSON.parse(result.stdout)).toMatchObject(expected);
           }
         });
       }),
     30_000,
   );
 }
+
+test("hybrid prepare --range requires setup even with an existing database", () =>
+  inClone(async (project, location) => {
+    const run = () =>
+      cliIn(project)(
+        { HOME: project },
+        "hybrid",
+        "prepare",
+        "--range",
+        proofInput.range,
+      );
+    expect(run().stderr).toContain("isn't set up");
+    expect(existsSync(location.directory)).toBe(false);
+    await execute(withStore(project, "create", Effect.void));
+    expect(run().stderr).toContain("isn't set up");
+  }));
+
+test("hybrid prepare --range can create Records after setup", () =>
+  inClone(async (project, location) => {
+    await markSetUp(project);
+    const result = cliIn(project)(
+      { HOME: project },
+      "hybrid",
+      "prepare",
+      "--range",
+      proofInput.range,
+    );
+    expect(result.stderr).toContain("hybrid search is not set up here");
+    expect(existsSync(location.database)).toBe(true);
+  }));
 
 for (const route of ["host", "isolate"] as const) {
   const proofCli = (project: string) => {
@@ -1007,11 +1068,11 @@ for (const route of ["host", "isolate"] as const) {
       30_000,
     );
 
-    test(
-      `${route} proof ${command} works for a chat opened after setup before Records exists`,
-      () =>
+    test.each(chatStates)(
+      `${route} proof ${command} works for a chat opened %s`,
+      (state) =>
         inClone((project, location) =>
-          withFirstChat(project, location, async () => {
+          withChat(project, location, state, async () => {
             const proof = proofCli(project);
             const first = proof(command);
             expect(first.code, first.stderr).toBe(0);
