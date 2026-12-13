@@ -294,6 +294,7 @@ GitHub token that can read $repo, then run sh install.sh. The token is sent only
 request header. It never appears in a command line, a file or the output.
 
 Value-taking options also accept --option=value, for example sh install.sh --prefix=/some/folder.
+Folder paths containing spaces need shell quotes, for example --prefix="/my folder".
 
 Options:
   --version <version>  The release to install, such as 0.1.0-preview.1, or latest for the newest

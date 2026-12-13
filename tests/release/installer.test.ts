@@ -225,6 +225,9 @@ describe.each(shells)("installer under %s", (shell) => {
     expect(help.stdout).toContain(
       "Value-taking options also accept --option=value, for example sh install.sh --prefix=/some/folder.",
     );
+    expect(help.stdout).toContain(
+      'Folder paths containing spaces need shell quotes, for example --prefix="/my folder".',
+    );
   });
 
   test("installs a release, writes one PATH block, and says what comes next", async () => {
