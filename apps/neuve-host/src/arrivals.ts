@@ -58,7 +58,7 @@ async function remoteTip(project: string, ref: string, tracking: string): Promis
 }
 
 /** Forwards only the arrived commits of the lane this chat holds and rolls refused updates back to the remote tip. */
-export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, remoteFailure, log, holder }: ForwardOutbox): Promise<string[]> {
+export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines, move, mark, refused, log, holder }: ForwardOutbox): Promise<string[]> {
 	const branch = pushBranch(lanes, cwd);
 	const held = branch === undefined ? undefined : await holder(cwd).then(held => ({ held }), () => undefined);
 	const arrived = chatRefs(channel, chat, cwd).head;
@@ -69,19 +69,19 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 		log(accepted ? "info" : "warn", accepted ? "isolate.outbox.pushed" : "isolate.outbox.refused", { chat, cwd, ref, message });
 		output.push(message);
 	};
-	const refusedByRemote = async (ref: string, message: string) => {
-		await remoteFailure?.(message);
+	const refuse = async (ref: string, message: string) => {
+		await refused?.(message);
 		report(false, ref, message);
 	};
 	for (const line of lines.trimEnd().split("\n")) {
 		if (!line) continue;
 		const [ref, tip, old, extra] = line.split(" ");
 		if (!ref?.startsWith("refs/") || /[\s\p{Cc}]/u.test(ref) || !tip || !old || extra !== undefined || !oid.test(tip) || !oid.test(old) || tip.length !== old.length) {
-			report(false, "", "Push refused. The outbox returned an invalid ref update.");
+			await refuse("", "Push refused. The outbox returned an invalid ref update.");
 			continue;
 		}
 		if (zero.test(tip) || !branch || ref !== `refs/heads/${branch}`) {
-			report(false, ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`);
+			await refuse(ref, zero.test(tip) ? `Push refused. Deleting ${ref} is not allowed.` : `Push refused. ${ref} is not this chat's pushable lane.`);
 			await move(ref, tip);
 			continue;
 		}
@@ -93,14 +93,14 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			continue;
 		}
 		if (held?.held !== chat) {
-			report(false, ref, !held
+			await refuse(ref, !held
 				? `Push refused. The host could not check that this chat still holds ${branch}.`
 				: held.held === undefined ? `Push refused. No chat holds ${branch} now.` : `Push refused. Another chat holds ${branch} now.`);
 			await move(ref, tip, forwarded);
 			continue;
 		}
 		if (!await ancestor(tip, arrived)) {
-			report(false, ref, `Push refused. The commit for ${branch} has not arrived from this chat.`);
+			await refuse(ref, `Push refused. The commit for ${branch} has not arrived from this chat.`);
 			await move(ref, tip, forwarded);
 			continue;
 		}
@@ -112,7 +112,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			// remote now, so only a commit that lands between this read and the push is kept.
 			const current = await remoteTip(project, ref, tracking);
 			if (typeof current !== "string" && current !== undefined) {
-				await refusedByRemote(ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
+				await refuse(ref, `The host could not read ${branch} on the project's remote:\n${current.error}`);
 				await move(ref, tip, forwarded);
 				continue;
 			}
@@ -123,7 +123,7 @@ export async function forwardOutbox({ project, channel, lanes, cwd, chat, lines,
 			"origin", `${tip}:${ref}`,
 		], [...remoteConfig, "advice.pushUpdateRejected=false"], gitEnv);
 		if (sent.status !== 0) {
-			await refusedByRemote(ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
+			await refuse(ref, `The host could not push ${branch} to the project's remote:\n${sent.stderr.trim() || sent.stdout.trim() || "Git gave no reason."}`);
 			await move(ref, tip, forwarded);
 			continue;
 		}

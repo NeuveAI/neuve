@@ -110,8 +110,8 @@ export type Outbox = {
 	chat: number;
 	cwd: string;
 	lines: string;
-	/** Saves the remote's failure text before it is reported. */
-	remoteFailure?(text: string): void | Promise<void>;
+	/** Saves an outbox refusal before it is reported. */
+	refused?(text: string): void | Promise<void>;
 	move(ref: string, expected: string, next?: string): Promise<boolean>;
 	/** Marks the update that set `ref` to `tip` as forwarded, so it is never read again. */
 	mark(ref: string, tip: string): Promise<void>;
@@ -240,7 +240,7 @@ export type Isolates = {
 };
 
 export type PushFailure = { cwd: string; id: string; text: string };
-type OutboxNotice = { text: string; remoteId?: string };
+type OutboxNotice = { text: string; outcomeId?: string };
 type PushLine = OutboxNotice & { notify?: true };
 type PushOutput = { say(text: string): boolean | void | Promise<boolean>; started?: number };
 const NeuveDelivery = z.strictObject({ neuve: NeuveCall.shape.neuve, written: z.boolean() });
@@ -1555,7 +1555,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			if (!pushLog) return;
 			await this.waitPushAcknowledgements();
 			await (this.#loadedPushOutcomes ??= pushLog.owed(this.chat).then(outcomes => {
-				for (const { cwd, id, text } of outcomes) this.#keepPushText(cwd, [{ text, remoteId: id }]);
+				for (const { cwd, id, text } of outcomes) this.#keepPushText(cwd, [{ text, outcomeId: id }]);
 			}).catch((error: unknown) => {
 				this.#loadedPushOutcomes = undefined;
 				log("warn", "isolate.push.outcomes.unread", { chat: this.chat, message: String(error) });
@@ -1563,7 +1563,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		#markTold(lines: OutboxNotice[]): void {
-			const ids = lines.flatMap(({ remoteId }) => remoteId === undefined ? [] : [remoteId]);
+			const ids = lines.flatMap(({ outcomeId }) => outcomeId === undefined ? [] : [outcomeId]);
 			if (!pushLog || !ids.length) return;
 			const done = pushLog.told(this.chat, ids).catch((error: unknown) => {
 				log("warn", "isolate.push.outcomes.unacknowledged", { chat: this.chat, message: String(error) });
@@ -1619,10 +1619,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#keepPushText(cwd: string, lines: PushLine[], failed?: boolean): void {
 			if (!lines.length) return;
 			const kept = this.#untoldPushes.get(cwd);
-			const distinct = new Map(kept?.lines.map((line) => [line.remoteId ?? line.text, line]));
-			for (const { text, notify, remoteId } of lines) {
+			const distinct = new Map(kept?.lines.map((line) => [line.outcomeId ?? line.text, line]));
+			for (const { text, notify, outcomeId } of lines) {
 				const prior = distinct.get(text);
-				if (remoteId !== undefined) distinct.set(remoteId, { text, remoteId, id: remoteId });
+				if (outcomeId !== undefined) distinct.set(outcomeId, { text, outcomeId, id: outcomeId });
 				else if (!prior || (notify && prior.id === undefined)) distinct.set(text, notify ? { text, id: randomUUID() } : { text });
 			}
 			this.#untoldPushes.set(cwd, { lines: [...distinct.values()], failed: failed ?? kept?.failed ?? false });
@@ -1661,7 +1661,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#reportPush(cwd: string, failure: string | undefined, output: PushLine[], carrier?: PushOutput, deferred?: "idle" | "late"): void {
 			const { reported, pending, toldAt, noted } = this.#pushFailures.get(cwd) ?? {};
 			const kept = this.#untoldPushes.get(cwd);
-			const reason = failure ?? output.find(({ notify }) => notify)?.text;
+			const reason = failure ?? output.find(({ outcomeId }) => outcomeId !== undefined)?.text;
 			const tell = (text: string, previous: string | undefined): PushLine =>
 				text === previous ? { text: PUSH_FAILED_AGAIN } : { text, notify: true };
 			const remember = (told: boolean) => {
@@ -1778,17 +1778,18 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			}
 			if (!result.stdout.trim()) return;
 			const store = await Effect.runPromise(resolveStoreLocation(project)).catch(() => undefined);
-			const remoteFailures = new Map<string, PushLine>();
+			const refusals = new Map<string, PushLine>();
 			const lines = await forward({
 				cwd,
 				chat: this.chat,
 				lines: result.stdout,
-				remoteFailure: async (reason) => {
+				refused: async (reason) => {
+					if (refusals.has(reason)) return;
 					const text = `\n${boundPushOutput(redactNeuveOutput(reason, store ? [store.directory] : []), "", 1998)}\n`;
-					const remoteId = randomUUID();
-					remoteFailures.set(reason, { text, remoteId, notify: true });
+					const outcomeId = randomUUID();
+					refusals.set(reason, { text, outcomeId });
 					try {
-						await pushLog?.failed(this.chat, remoteId, { cwd, text });
+						await pushLog?.failed(this.chat, outcomeId, { cwd, text });
 					} catch (error) {
 						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
@@ -1813,10 +1814,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
 			}).catch((error: unknown) => {
-				output.push(...remoteFailures.values());
+				output.push(...refusals.values());
 				throw error;
 			});
-			lines.forEach((text, i) => output.push(remoteFailures.get(text) ?? { text: `${i === 0 ? "\n" : ""}${text}\n` }));
+			lines.forEach((text, i) => output.push(refusals.get(text) ?? { text: `${i === 0 ? "\n" : ""}${text}\n` }));
 		}
 
 		/** Drops the project's copy of the clone's working tree, logging when it stays. */

@@ -7,7 +7,7 @@ const PushOutcomesDoc = defineDoc<{ owed: Record<string, Outcome> }>({
 	initial: () => ({ owed: {} }),
 });
 
-/** Records undelivered remote failures in the channel's existing conversation history store. */
+/** Records undelivered outbox refusals in the channel's conversation history. */
 export function pushOutcomeLog(harness: Pick<Session, "commit" | "snapshot">) {
 	return {
 		async owed(chat: ConversationId) {
