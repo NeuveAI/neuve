@@ -223,7 +223,7 @@ describe.each(shells)("installer under %s", (shell) => {
     const help = await install(context, undefined, ["--help"], shell);
     ok(help);
     expect(help.stdout).toContain(
-      "Value-taking options also accept --option=value, for example --prefix=/some/folder.",
+      "Value-taking options also accept --option=value, for example sh install.sh --prefix=/some/folder.",
     );
   });
 
