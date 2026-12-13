@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
 import { installManifestSchema } from "../../apps/neuve-cli/src/install-manifest.ts";
 import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
@@ -28,6 +29,47 @@ export const installer = join(root, "scripts/install.sh");
 export const TARGET = `${process.platform}-${process.arch}`;
 export const ASSET = `neuve-${TARGET}.tar.gz`;
 export const ACE_ASSET = `neuve-ace-${TARGET}.tar.gz`;
+
+/** Startup messages can precede the address, even in the same stdout chunk. */
+export async function announcement<T>(
+  stdout: ReadableStream<Uint8Array>,
+  parse: (line: string) => T | undefined,
+): Promise<T> {
+  const reader = stdout.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("Process exited before announcing readiness");
+      const lines = (pending + decoder.decode(value, { stream: true })).split(
+        "\n",
+      );
+      pending = lines.pop()!;
+      for (const line of lines) {
+        const result = parse(line);
+        if (result !== undefined) return result;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+const ready = z.object({
+  "neuve-host": z.literal("ready"),
+  web: z.url(),
+  url: z.url(),
+  tokenFile: z.string(),
+  repository: z.string(),
+  pid: z.int().positive(),
+});
+
+export function workspaceAnnouncement(line: string) {
+  if (!line.startsWith("{")) return;
+  const record = ready.safeParse(JSON.parse(line));
+  if (record.success) return record.data;
+}
 
 const hash = async (path: string) =>
   createHash("sha256")

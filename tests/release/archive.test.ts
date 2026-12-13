@@ -32,6 +32,7 @@ import {
   ACE_ASSET,
   ASSET,
   TARGET,
+  announcement,
   install,
   installedTools,
   removeAllScratch,
@@ -39,6 +40,7 @@ import {
   run,
   scratch,
   scratchDirectory,
+  workspaceAnnouncement,
   type Scratch,
 } from "./release-fixture.ts";
 
@@ -61,6 +63,28 @@ const git = (...args: Array<string>) =>
 
 afterAll(removeAllScratch, 60_000);
 
+test("the workspace readiness record can follow text and span output chunks", async () => {
+  const stdout = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        Buffer.from('Neuve starting\n{"event":"start"}\n{"neuve-'),
+      );
+      controller.enqueue(
+        Buffer.from(
+          'host":"ready","web":"http://127.0.0.1:1234/","url":"ws://127.0.0.1:1235/","tokenFile":"host.token","repository":"project","pid":123}\n',
+        ),
+      );
+      controller.close();
+    },
+  });
+  expect((await announcement(stdout, workspaceAnnouncement)).web).toBe(
+    "http://127.0.0.1:1234/",
+  );
+  await expect(announcement(stdout, workspaceAnnouncement)).rejects.toThrow(
+    "before announcing readiness",
+  );
+});
+
 test("rejects cross compilation before writing a release", async () => {
   const target = TARGET === "linux-x64" ? "linux-arm64" : "linux-x64";
   await expect(
@@ -79,28 +103,16 @@ async function checkInstalledPage(
     env,
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "pipe",
+    stderr: "inherit",
     timeout: 60_000,
     killSignal: "SIGKILL",
   });
-  const errors = new Response(child.stderr).text();
-  const reader = child.stdout.getReader();
   try {
-    let output = "";
-    const decoder = new TextDecoder();
-    while (!output.includes("\n")) {
-      const { done, value } = await reader.read();
-      if (done)
-        throw new Error(
-          `No address from ${command.join(" ")}: ${await errors}`,
-        );
-      output += decoder.decode(value, { stream: true });
-    }
-    const line = output.split("\n")[0]!;
-    const address =
+    const address = await announcement(child.stdout, (line) =>
       command[1] === "workspace"
-        ? JSON.parse(line).web
-        : line.replace(/^Review desk: /, "");
+        ? workspaceAnnouncement(line)?.web
+        : /^Review desk: (.+)$/.exec(line)?.[1],
+    );
     expect(address).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
     const response = await fetch(address, {
       signal: AbortSignal.timeout(10_000),
@@ -108,7 +120,6 @@ async function checkInstalledPage(
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("Neuve");
   } finally {
-    reader.releaseLock();
     await closeChild(child);
   }
 }

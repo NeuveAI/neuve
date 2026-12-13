@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { copyInstaller } from "../../website/src/build/installer";
 import { closeChild } from "../../neuve-cli/src/workspace-child";
-import { ACE_ASSET, ASSET, TARGET, installedTools, run } from "../../../tests/release/release-fixture";
+import { ACE_ASSET, ASSET, TARGET, announcement, installedTools, run, workspaceAnnouncement } from "../../../tests/release/release-fixture";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Listing } from "../src/catalog";
 import type { ChannelInfo, ReviewReceipt, Settings, TerminalOpened } from "../src/extension-protocol";
@@ -53,14 +53,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		});
 		let client: GatewayClient | undefined;
 		try {
-			const reader = child.stdout.getReader();
-			let line = "";
-			while (!line.includes("\n")) {
-				const chunk = await reader.read();
-				if (chunk.done) throw new Error("The installed workspace exited before ready");
-				line += Buffer.from(chunk.value).toString();
-			}
-			const ready = JSON.parse(line.split("\n")[0]!);
+			const ready = await announcement(child.stdout, workspaceAnnouncement);
 			expect(ready).toMatchObject({ "neuve-host": "ready", repository: project, pid: child.pid });
 			const web = new URL(ready.web);
 			expect(web.hostname).toBe("127.0.0.1");
