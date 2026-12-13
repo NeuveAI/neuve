@@ -293,6 +293,8 @@ Without the GitHub CLI: download install.sh from the release's page on GitHub, s
 GitHub token that can read $repo, then run sh install.sh. The token is sent only to GitHub, in a
 request header. It never appears in a command line, a file or the output.
 
+Value-taking options also accept --option=value, for example --prefix=/some/folder.
+
 Options:
   --version <version>  The release to install, such as 0.1.0-preview.1, or latest for the newest
                        release, previews included. Default: $default_note
@@ -312,6 +314,13 @@ Options:
 HELP
 }
 while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version=*|--prefix=*|--archive=*|--checksums=*|--with=*|--ace-archive=*)
+            option=${1%%=*}
+            value=${1#*=}
+            shift
+            set -- "$option" "$value" "$@" ;;
+    esac
     case "$1" in
         --version|--prefix|--archive|--checksums|--with|--ace-archive)
             [ "$#" -ge 2 ] || fail "$1 needs a value."

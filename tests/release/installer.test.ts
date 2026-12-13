@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmod,
+  copyFile,
   mkdir,
   readFile,
   realpath,
@@ -58,6 +59,174 @@ const escapeMember = Bun.spawnSync(["tar", "--version"])
 const MARKER = "# Added by the Neuve installer";
 
 describe.each(shells)("installer under %s", (shell) => {
+  test.each(["two-word", "equals"])(
+    "%s value options install the same payload and preserve literal paths",
+    async (form) => {
+      const context = await scratch();
+      const release = await tinyRelease("0.1.0", { ace: true });
+      const files = join(context.directory, "release files * ? [x] =one=two");
+      await mkdir(files);
+      for (const name of [ASSET, ACE_ASSET, "SHA256SUMS"])
+        await copyFile(join(dirname(release.archive), name), join(files, name));
+      const prefix = join(context.home, "install * ? [x] =one=two");
+      await mkdir(join(context.home, "install a b x =one=two"));
+      const values = [
+        ["--archive", join(files, ASSET)],
+        ["--checksums", join(files, "SHA256SUMS")],
+        ["--prefix", prefix],
+        ["--version", "v0.1.0"],
+        ["--with", "ace"],
+        ["--ace-archive", join(files, ACE_ASSET)],
+      ] as const;
+      context.env.NEUVE_VERSION = "invalid-environment-version";
+      context.env.NEUVE_INSTALL_DIR = join(context.home, "unused");
+      context.env.NEUVE_WITH = "invalid-environment-component";
+      const result = await install(
+        context,
+        undefined,
+        values.flatMap(([option, value]) =>
+          form === "equals" ? [`${option}=${value}`] : [option, value],
+        ),
+        shell,
+      );
+      ok(result);
+      expect(
+        (await run([join(prefix, "bin/neuve"), "--version"], context.env))
+          .stdout,
+      ).toBe("neuve 0.1.0\n");
+      expect(await read(join(prefix, "lib/neuve/ace/app/index.html"))).toBe(
+        "<title>Ace 0.1.0</title>",
+      );
+      const metadata = await Bun.file(
+        join(prefix, "lib/neuve/release.json"),
+      ).json();
+      expect(metadata.version).toBe("0.1.0");
+      expect(metadata.files).toContain("lib/neuve/ace");
+      const manifest = await Bun.file(
+        join(prefix, "lib/neuve/install.json"),
+      ).json();
+      expect(manifest.cli.path).toBe(join(await realpath(prefix), "bin/neuve"));
+      expect(await snapshot(join(context.home, "unused"))).toEqual({});
+    },
+  );
+
+  test.each([false, true])(
+    "mixed repeated options keep the last value (equals last: %s)",
+    async (equalsLast) => {
+      const context = await scratch();
+      const release = await tinyRelease("0.1.0", { ace: true });
+      const values = [
+        ["--version", "invalid", "0.1.0"],
+        ["--prefix", join(context.home, "unused"), context.prefix],
+        ["--archive", "missing-archive", release.archive],
+        ["--checksums", "missing-checksums", release.sums],
+        [
+          "--ace-archive",
+          "missing-ace",
+          join(dirname(release.archive), ACE_ASSET),
+        ],
+        ["--with", "ace", "ace"],
+      ] as const;
+      ok(
+        await install(
+          context,
+          undefined,
+          values.flatMap(([option, first, last]) =>
+            equalsLast
+              ? [option, first, `${option}=${last}`]
+              : [`${option}=${first}`, option, last],
+          ),
+          shell,
+        ),
+      );
+      expect(
+        await read(join(context.prefix, "lib/neuve/ace/app/index.html")),
+      ).toBe("<title>Ace 0.1.0</title>");
+      expect(
+        (await Bun.file(join(context.prefix, "lib/neuve/release.json")).json())
+          .version,
+      ).toBe("0.1.0");
+      expect(await snapshot(join(context.home, "unused"))).toEqual({});
+    },
+  );
+
+  test("empty and invalid values retain two-word handling", async () => {
+    const context = await scratch();
+    const release = await tinyRelease("0.1.0", { ace: true });
+    for (const [option, value, message] of [
+      ["--prefix", "", "--prefix is empty."],
+      ["--with", "", "--with accepts ace."],
+      ["--with", "ace=other", "--with accepts ace."],
+      [
+        "--version",
+        "0.1.0=other",
+        "The version must be latest or a release version",
+      ],
+      ["--archive", "", "Use --archive and --checksums together."],
+      ["--checksums", "", "Use --archive and --checksums together."],
+    ] as const) {
+      for (const args of [[option, value], [`${option}=${value}`]])
+        refused(await install(context, release, args, shell), message);
+    }
+    for (const args of [["--version", ""], ["--version="]]) {
+      const result = await install(
+        context,
+        release,
+        [...args, "--dry-run"],
+        shell,
+      );
+      ok(result);
+      expect(result.output).toContain("Release: neuve 0.1.0");
+    }
+    for (const args of [["--ace-archive", ""], ["--ace-archive="]])
+      refused(
+        await install(
+          context,
+          release,
+          [...args, "--with=ace", "--dry-run"],
+          shell,
+        ),
+        `Can't find ${ACE_ASSET} or SHA256SUMS.`,
+      );
+    expect(await snapshot(context.prefix)).toEqual({});
+  });
+
+  test("missing values and unknown options retain their errors; booleans take no values", async () => {
+    const context = await scratch();
+    for (const option of [
+      "--version",
+      "--prefix",
+      "--archive",
+      "--checksums",
+      "--with",
+      "--ace-archive",
+    ])
+      refused(
+        await install(context, undefined, [option], shell),
+        `${option} needs a value.`,
+      );
+    for (const option of [
+      "--unknown",
+      "--unknown=value",
+      "--force=1",
+      "--dry-run=",
+      "--uninstall=yes",
+      "--no-agent=1",
+      "--no-skills=1",
+      "--no-modify-path=1",
+      "--help=value",
+    ])
+      refused(
+        await install(context, undefined, [option], shell),
+        `Unknown option: ${option}.`,
+      );
+    const help = await install(context, undefined, ["--help"], shell);
+    ok(help);
+    expect(help.stdout).toContain(
+      "Value-taking options also accept --option=value, for example --prefix=/some/folder.",
+    );
+  });
+
   test("installs a release, writes one PATH block, and says what comes next", async () => {
     const context = await scratch();
     const release = await tinyRelease("0.1.0-preview.1");
