@@ -37,6 +37,7 @@ import { neuveAdmission } from "./isolate-neuve";
 import { isolatedLane } from "./review";
 import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
+import { pushNotes } from "./push-notes";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -136,6 +137,12 @@ const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
 );
+let exiting = false;
+let frozen = false;
+const pushOutcomes = isolated && pushNotes(isolated, () => {
+	const current = catalog.read(id);
+	return !exiting && !frozen && !current.archived && !current.moving && !current.hosted;
+}, log);
 const channel: Channel = await openChannel({
 	id,
 	name: record.name,
@@ -147,9 +154,13 @@ const channel: Channel = await openChannel({
 	onActivity: (at) => catalog.activity(id, at),
 	onBusy: (busy) => catalog.busy(id, busy),
 	onRun: (ran) => catalog.ran(id, ran),
-	onIdle: (chat) => {
-		void isolated?.idle(chat).catch((error: unknown) => log("warn", "isolate.stop.failed", { chat, ...failure(error) }));
-	},
+	...(isolated && pushOutcomes ? {
+		feed: (harness, submitInput) => {
+			isolated.bindPushOutcomes(harness);
+			return pushOutcomes.feed(harness, submitInput);
+		},
+		onIdle: chat => { void pushOutcomes.onIdle(chat); },
+	} : {}),
 	onSaid: (said) => catalog.said(id, said),
 	owner: record.owner,
 	project: record.project,
@@ -212,11 +223,9 @@ const channel: Channel = await openChannel({
 
 const clients = new Set<Socket>();
 let quiet = Date.now();
-let exiting = false;
 /** Requests between admission and reply; a move waits for them so none lands after its snapshot. */
 let admitting = 0;
 let drained = Promise.withResolvers<void>();
-let frozen = false;
 
 /** Stop admitting requests, let admitted ones finish, then exit if no work remains for the move. */
 async function freeze(): Promise<void> {
