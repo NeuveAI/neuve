@@ -45,7 +45,8 @@ import {
   validateStorageProfile,
   type StorageProfile,
 } from "../../../scripts/pi-storage";
-import { closeChild } from "./workspace-child";
+import { deskDirectoryIn } from "./review-desk-config.ts";
+import { closeChild, laneWorkspaceCommand } from "./workspace-child";
 import { placeWorkspaceGraph } from "./workspace-graph";
 import { requireWorkspaceBun } from "./workspace-runtime";
 
@@ -396,6 +397,18 @@ export async function keep(
       { cwd: lane, env: childEnvironment, signal },
       scratch,
     );
+    await runBuildStep(
+      "Review desk build",
+      [
+        process.execPath,
+        "--no-env-file",
+        join(lane, "apps/neuve-cli/scripts/build-desk.ts"),
+        "--out",
+        deskDirectoryIn(scratch),
+      ],
+      { cwd: lane, env: childEnvironment, signal },
+      scratch,
+    );
 
     const records = await Effect.runPromise(resolveStoreLocation(repository));
     if (records.directory !== join(repository, ".git", "neuve"))
@@ -419,21 +432,7 @@ export async function keep(
     } = childEnvironment;
     const ready = Promise.withResolvers<z.infer<typeof HostReady>>();
     launcher = spawnLogged(
-      [
-        neuve,
-        "workspace",
-        "--source",
-        lane,
-        "--profile",
-        profileFile,
-        "--repo",
-        repository,
-        "--web-port",
-        "0",
-        "--port",
-        "0",
-        "--loopback",
-      ],
+      laneWorkspaceCommand(neuve, lane, profileFile, repository),
       {
         cwd: lane,
         env: launcherEnvironment,

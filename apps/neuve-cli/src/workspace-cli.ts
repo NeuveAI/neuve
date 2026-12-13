@@ -51,7 +51,12 @@ import {
   type ValidatedStorage,
 } from "../../../scripts/pi-storage.ts";
 import { webEnvironment } from "../../../scripts/web-command.ts";
-import { announcedChild, closeChild } from "./workspace-child.ts";
+import {
+  announcedChild,
+  closeChild,
+  reviewWebCheckout,
+  reviewWebProcess,
+} from "./workspace-child.ts";
 import { buildReviewWeb, ReviewWebs } from "./workspace-review-build.ts";
 import { requestRangeReview } from "./review-cli.ts";
 import { parseWorkspaceOptions, workspaceReady } from "./workspace-launch.ts";
@@ -313,23 +318,23 @@ async function workspace(args: readonly string[]): Promise<number> {
           .slice(0, 16);
         const log = join(home, `web-${key}.log`);
         const base = reviewBase(actual);
-        const directory =
-          code.kind === "installed"
-            ? undefined
-            : await buildReviewWeb({
-                source: code.source,
-                repository: actual,
-                lifetime: buildLifetime.signal,
-                processSignal: abort.signal,
-                base,
-                builds: storage.paths.builds,
-                cache: storage.paths.cache,
-                temporary: storage.paths.tmp,
-                executable: code.executable,
-                environment,
-                log,
-                signal: abort.signal,
-              });
+        const checkout = reviewWebCheckout(compiled, code);
+        const built = checkout && {
+          ...checkout,
+          directory: await buildReviewWeb({
+            ...checkout,
+            repository: actual,
+            lifetime: buildLifetime.signal,
+            processSignal: abort.signal,
+            base,
+            builds: storage.paths.builds,
+            cache: storage.paths.cache,
+            temporary: storage.paths.tmp,
+            environment,
+            log,
+            signal: abort.signal,
+          }),
+        };
         const env = {
           ...webEnvironment({
             ...environment,
@@ -356,21 +361,8 @@ async function workspace(args: readonly string[]): Promise<number> {
               }
             : {}),
         };
-        const webRoot =
-          code.kind === "source"
-            ? join(code.source, "apps/neuve-web/apps/web")
-            : actual;
         const started = await announcedChild({
-          command:
-            code.kind === "source" && directory !== undefined
-              ? [
-                  code.executable,
-                  "--no-env-file",
-                  join(webRoot, "serve.ts"),
-                  directory,
-                ]
-              : [process.execPath, "workspace", "review-web"],
-          cwd: webRoot,
+          ...reviewWebProcess(actual, built),
           env,
           base,
           log,
