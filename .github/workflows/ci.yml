@@ -2,7 +2,7 @@
 # A change that touches only documentation runs no build and no test: release-scope reports it, the
 # heavy jobs are skipped, and portable still reports success so the required check is met.
 # Graph is public; each native platform builds it once and shares it with every test shard.
-# Release archive tests use five shards per native target for release dependencies, main pushes or manual runs.
+# Native release cases run for release dependencies, main pushes and manual runs.
 # Mac storage and WAL lifetime tests remain local (docs/ci-gates.md, Cases kept off Linux).
 name: Portable checks
 on:
@@ -55,13 +55,10 @@ jobs:
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           else
             paths=$(git diff --name-only "$BASE" "$HEAD" -- \
-              scripts/install.sh 'scripts/release/**' 'tests/release/**' \
-              'apps/neuve-cli/src/release*' apps/neuve-cli/src/install-manifest.ts \
-              apps/neuve-cli/scripts/build.ts apps/neuve-cli/scripts/build-desk.ts \
-              'apps/neuve-cli/src/workspace*' apps/neuve-cli/src/apple-container.ts \
-              apps/neuve-cli/src/worker-cli.ts apps/neuve-cli/src/upgrade-cli.ts \
-              apps/neuve-cli/src/installation.ts packages/records-core/src/systemd.ts \
-              packages/records-core/src/launchd.ts apps/neuve-graph package.json bun.lock '.github/**')
+              scripts/install.sh 'scripts/release/**' 'tests/release/**' 'apps/desktop/licenses/**' \
+              'apps/neuve-cli/**' 'apps/neuve-host/**' 'apps/app/**' 'apps/neuve-web/**' \
+              'packages/**' apps/website/src/build/installer.ts scripts/pi-storage.ts \
+              apps/neuve-graph LICENSE services/NOTICE package.json bun.lock '.github/**')
             if [ -n "$paths" ]; then
               echo 'changed=true' >> "$GITHUB_OUTPUT"
             else
@@ -74,9 +71,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(needs.release-scope.outputs.changed == 'true' && '["macos-15","ubuntu-22.04","ubuntu-22.04-arm"]' || '["ubuntu-latest"]') }}
+        runner: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15"]' || needs.release-scope.outputs.changed == 'true' && '["ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -97,26 +94,6 @@ jobs:
         with:
           name: graph-${{ matrix.runner }}
           path: apps/neuve-graph/entire-graph
-          if-no-files-found: error
-          retention-days: 1
-      # Each Linux shard installs the same native archive, including the real systemd sweep.
-      - if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-      - name: Build Linux release archives
-        if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
-        env:
-          NEUVE_MODE: check
-        run: |
-          bun --no-env-file install --frozen-lockfile
-          bun --no-env-file scripts/release/build.ts --graph apps/neuve-graph/entire-graph --version 0.1.0-test.archive --out "$RUNNER_TEMP/archives"
-      - if: runner.os == 'Linux' && needs.release-scope.outputs.changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: archives-${{ matrix.runner }}
-          path: ${{ runner.temp }}/archives/*.tar.gz
-          compression-level: 0
           if-no-files-found: error
           retention-days: 1
   portable-checks:
@@ -159,7 +136,7 @@ jobs:
       - uses: ./.github/actions/graph-source
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: graph-${{ needs.release-scope.outputs.changed == 'true' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+          name: graph-ubuntu-latest
           path: apps/neuve-graph
       - name: Enable the native Graph artifact
         run: |
@@ -235,8 +212,8 @@ jobs:
             }
           '
   portable:
-    needs: [portable-checks, release-scope, release-archive]
-    if: always() && github.event_name != 'workflow_dispatch'
+    needs: [portable-checks, release-scope, release-archive, linux-build, linux-release]
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require portable groups and selected release archives
@@ -247,18 +224,25 @@ jobs:
           CHANGED: ${{ needs.release-scope.outputs.changed }}
           CODE: ${{ needs.release-scope.outputs.code }}
           ARCHIVE: ${{ needs.release-archive.result }}
+          BUILD: ${{ needs.linux-build.result }}
+          LINUX: ${{ needs.linux-release.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           test "$SCOPE" = success
           if [ "$CODE" = false ]; then
             test "$PORTABLE" = skipped
-            test "$ARCHIVE" = skipped
+            test "$ARCHIVE:$BUILD:$LINUX" = skipped:skipped:skipped
             echo 'Documentation only: no build or test ran.'
             exit 0
           fi
-          test "$PORTABLE" = success
-          case "$CHANGED:$ARCHIVE" in
-            true:success|false:skipped) ;;
-            *) echo "::error::Unexpected release result: $CHANGED:$ARCHIVE"; exit 1 ;;
+          if [ "$EVENT" = workflow_dispatch ]; then
+            test "$PORTABLE" = skipped
+          else
+            test "$PORTABLE" = success
+          fi
+          case "$CHANGED:$ARCHIVE:$BUILD:$LINUX" in
+            true:success:success:success|false:skipped:skipped:skipped) ;;
+            *) echo "::error::Unexpected release result: $CHANGED:$ARCHIVE:$BUILD:$LINUX"; exit 1 ;;
           esac
   release-archive:
     needs: [release-scope, graph-build]
@@ -266,9 +250,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-22.04, ubuntu-22.04-arm]
         shard: [1, 2, 3, 4, 5]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 50
     env:
       NEUVE_MODE: check
@@ -291,23 +274,8 @@ jobs:
           cache-dependency-path: apps/neuve-graph/go.sum
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: graph-${{ matrix.runner }}
+          name: graph-macos-15
           path: apps/neuve-graph
-      - if: runner.os == 'Linux'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: archives-${{ matrix.runner }}
-          path: ${{ runner.temp }}/archives
-      - name: Require Linux archives and a systemd user manager
-        if: runner.os == 'Linux'
-        run: |
-          target="linux-$(bun -p 'process.arch')"
-          test -s "$RUNNER_TEMP/archives/neuve-$target.tar.gz"
-          test -s "$RUNNER_TEMP/archives/neuve-ace-$target.tar.gz"
-          echo "NEUVE_RELEASE_ARCHIVE=$RUNNER_TEMP/archives/neuve-$target.tar.gz" >> "$GITHUB_ENV"
-          sudo systemctl start "user@$UID.service"
-          echo "XDG_RUNTIME_DIR=/run/user/$UID" >> "$GITHUB_ENV"
-          echo "NEUVE_RELEASE_SYSTEMD=1" >> "$GITHUB_ENV"
       - name: Enable the native Graph artifact
         run: |
           chmod +x apps/neuve-graph/entire-graph
@@ -334,3 +302,139 @@ jobs:
         run: |
           bun run test:release --shard="$RELEASE_SHARD/5" --path-ignore-patterns='tests/release/{distribution,systemd-installer}.test.ts'
           NEUVE_RELEASE_CASE_SHARD="$RELEASE_SHARD/5" NEUVE_TEST_SUITE_TIMEOUT_MS=2400000 bun scripts/test-budget.ts ./tests/release/distribution.test.ts ./tests/release/systemd-installer.test.ts
+  linux-build:
+    needs: release-scope
+    if: needs.release-scope.outputs.code == 'true' && needs.release-scope.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: &linux-runners [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      NEUVE_MODE: check
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/graph-source
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: apps/neuve-graph/go.mod
+          cache-dependency-path: apps/neuve-graph/go.sum
+      - run: bun --no-env-file install --frozen-lockfile
+      - name: Build once per version and reuse the pinned engine for the upgrade
+        run: |
+          target=linux-$(bun -p 'process.arch')
+          test "$target" = "${{ matrix.runner == 'ubuntu-22.04-arm' && 'linux-arm64' || 'linux-x64' }}"
+          out="$RUNNER_TEMP/releases"
+          bun --no-env-file scripts/release/build.ts --version 0.1.0-test.release --out "$out/current"
+          tar -xzf "$out/current/neuve-$target.tar.gz" -C "$RUNNER_TEMP" "neuve-$target/lib/neuve/entire-graph"
+          bun --no-env-file scripts/release/build.ts --version 0.1.1-test.upgrade --out "$out/upgrade" \
+            --graph "$RUNNER_TEMP/neuve-$target/lib/neuve/entire-graph"
+          for version in current upgrade; do
+            cd "$out/$version"
+            sha256sum "neuve-$target.tar.gz" "neuve-ace-$target.tar.gz" > SHA256SUMS
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: releases-${{ matrix.runner }}
+          path: ${{ runner.temp }}/releases
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  linux-release:
+    needs: linux-build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: *linux-runners
+        shard: [1, 2, 3, 4, 5, native]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      NEUVE_MODE: check
+      NEUVE_TEST_SUITE_TIMEOUT_MS: "2400000"
+      RELEASE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: releases-${{ matrix.runner }}
+          path: ${{ runner.temp }}/releases
+      - name: Verify both pairs and use private homes and short socket paths
+        run: |
+          target=linux-$(bun -p 'process.arch')
+          for version in current upgrade; do
+            cd "$RUNNER_TEMP/releases/$version"
+            test -s "neuve-$target.tar.gz"
+            test -s "neuve-ace-$target.tar.gz"
+            sha256sum --check SHA256SUMS
+          done
+          mkdir -m 700 /tmp/neuve-home /tmp/nt
+          echo "HOME=/tmp/neuve-home" >> "$GITHUB_ENV"
+          echo "TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
+          echo "BUN_TMPDIR=/tmp/nt" >> "$GITHUB_ENV"
+          echo "NEUVE_RELEASE_ARCHIVE=$RUNNER_TEMP/releases/current/neuve-$target.tar.gz" >> "$GITHUB_ENV"
+          echo "NEUVE_UPGRADE_ARCHIVE=$RUNNER_TEMP/releases/upgrade/neuve-$target.tar.gz" >> "$GITHUB_ENV"
+      - run: bun --no-env-file install --frozen-lockfile
+      - name: Run installer and distribution cases
+        if: matrix.shard != 'native'
+        run: |
+          bun run test:release --shard="$RELEASE_SHARD/5" --path-ignore-patterns='tests/release/{archive,distribution,systemd-installer,systemd-native}.test.ts'
+          NEUVE_RELEASE_CASE_SHARD="$RELEASE_SHARD/5" bun scripts/test-budget.ts ./tests/release/distribution.test.ts ./tests/release/systemd-installer.test.ts
+      - name: Install on glibc 2.34 with distribution Git
+        if: matrix.shard == 'native'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/releases:/releases:ro" -v "$PWD/scripts/install.sh:/install.sh:ro" \
+            -v "$PWD/tests/release/linux-install.sh:/test.sh:ro" amazonlinux:2023 bash /test.sh
+      - name: Run Ace in an assigned Linux worktree
+        if: matrix.shard == 'native'
+        run: bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/ace.xml"
+      - name: Exercise the installed CLI and the real user manager
+        if: matrix.shard == 'native'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-user-session
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show-environment > /dev/null
+          # The manager searches the runner's login home. Keep the installation in a scratch home.
+          login_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+          export XDG_CONFIG_HOME="${login_home:?}/.config"
+          timer=dev.neuve.worker.timer
+          unit="$XDG_CONFIG_HOME/systemd/user/$timer"
+          test ! -e "$unit"
+          install_cli() {
+            sh scripts/install.sh --no-modify-path --no-skills --archive "$1" --checksums "$(dirname "$1")/SHA256SUMS" "${@:2}"
+          }
+          install_cli "$NEUVE_RELEASE_ARCHIVE" --no-agent
+          test ! -e "$unit"
+          install_cli "$NEUVE_RELEASE_ARCHIVE"
+          systemctl --user is-enabled "$timer"
+          systemctl --user is-active "$timer"
+          install_cli "$NEUVE_UPGRADE_ARCHIVE"
+          systemctl --user is-active "$timer"
+          sh scripts/install.sh --uninstall
+          test ! -e "$unit"
+          test ! -e "${unit%.timer}.service"
+          unset XDG_CONFIG_HOME
+          NEUVE_RELEASE_SYSTEMD=1 bun scripts/test-budget.ts ./tests/release/systemd-native.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/systemd.xml"
+          bun scripts/test-budget.ts ./tests/release/archive.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/archive.xml"
+          python3 - "$RUNNER_TEMP"/{ace,systemd,archive}.xml <<'PY'
+          import sys, xml.etree.ElementTree as xml
+          for report in sys.argv[1:]:
+              suite = xml.parse(report)
+              if not suite.findall(".//testcase") or suite.findall(".//skipped"):
+                  sys.exit(f"Missing or skipped native release tests in {report}")
+          PY

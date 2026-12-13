@@ -72,7 +72,7 @@ async function spawn(
 ): Promise<Terminal> {
 	const id = crypto.randomUUID();
 	const dir = await cwd(request.channel, request.chat);
-	const shell = process.env.SHELL || "/bin/zsh";
+	const shell = process.env.SHELL || (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh");
 	let terminal!: Terminal;
 	const child = Bun.spawn([shell, "-l"], {
 		cwd: dir,

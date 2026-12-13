@@ -1,8 +1,8 @@
 # CI coverage gates
 
-The [PR workflow](../.github/workflows/ci.yml) checks out the public pinned Graph source over HTTPS on every run, including fork PRs. It uses no deploy key. Each native platform builds the engine once with the release flags `CGO_ENABLED=1` and `-trimpath`. The build job has 30 minutes, including the Linux archive build when selected. The portable checks use the Linux x64 engine. Test shards restore execute permission and run the engine before testing; a missing or broken engine fails the job.
+The [PR workflow](../.github/workflows/ci.yml) checks out the public pinned Graph source over HTTPS on every run, including fork PRs. It uses no deploy key. The portable Linux jobs and Mac release jobs share pinned Graph builds. The Linux release builders compile Graph natively with cgo and `-trimpath` and share the resulting archives with their test jobs.
 
-The required check remains `portable`. It needs all Linux groups, `release-scope` and `release-archive`. It fails unless the Linux groups and scope job succeeded, and archives succeeded when selected or were skipped when `changed=false`. A failed scope diff fails its job. An empty portable plan selection fails its shard. Main pushes are never cancelled by a newer run.
+The required check remains `portable`. It checks the scope result and requires all selected portable groups, Mac archives, Linux builds and Linux archive jobs to succeed. Manual CI runs the release jobs alone. Documentation-only changes skip builds and tests. Main pushes are never cancelled by a newer run.
 
 ## Graph cases
 
@@ -38,18 +38,10 @@ Linux runners also skip these, by their own environment gates:
 
 ## Release archives
 
-Apple silicon, Linux x64 and Linux arm64 each run five shards when a PR changes any of these release dependencies. The Linux jobs use the same Ubuntu 22.04 images as the [release workflow](../.github/workflows/release.yml), so each archive runs on its target architecture.
+The [release scope in CI](../.github/workflows/ci.yml) covers the installer, release scripts and tests, CLI, workspace host, browser app, review desk, packages, website installer, storage profile, pinned Graph source, root package manifest, lockfile and workflow changes. Main pushes with code and manual runs also select these jobs.
 
-- `scripts/install.sh`, `scripts/release/**` or `tests/release/**`.
-- The CLI and desk builders in `apps/neuve-cli/scripts`, `apps/neuve-cli/src/workspace*` and `apps/neuve-cli/src/apple-container.ts`.
-- `apps/neuve-cli/src/release*`, `install-manifest.ts`, `worker-cli.ts`, `upgrade-cli.ts` or `installation.ts` in that source folder.
-- `packages/records-core/src/systemd.ts` or `launchd.ts`.
-- The `apps/neuve-graph` gitlink, root `package.json`, `bun.lock` or `.github/**`, including workflows and the shared Graph checkout action.
+Apple silicon runs five shards including launchd handoff and rollback. Ubuntu 22.04 x64 and arm64 each build a Neuve and Ace pair plus an upgrade pair with the same Graph engine. Five shards per architecture verify checksums and use `NEUVE_RELEASE_ARCHIVE` and `NEUVE_UPGRADE_ARCHIVE`. Bun divides the small files and the two large installer suites divide their cases separately.
 
-Main pushes and `workflow_dispatch` always run release archives as a backstop. Each job has a 50-minute limit, with 30 minutes for the small files and 40 minutes for the two large installer files. The large-file budget covers 1.7 times the slowest normal shard runtime with a 25% margin, and the job allows time for the other steps so the suite can report a timeout first. Graph is compiled before these jobs.
-
-Each platform divides the distribution and systemd installer cases across its five runners. Bun divides the other files by shard. The Linux shards share one pair of Neuve and Ace archives per architecture. The [archive tests](../tests/release/archive.test.ts) check the glibc requirements and start the installed desk and Ace on loopback without Bun or Go on the command path. The [native systemd tests](../tests/release/systemd-native.test.ts) require a real user manager on both Linux targets. A missing manager fails the run.
-
-All launchd handoff and rollback cases run on Actions.
+Each Linux architecture also runs a native job. The [clean installation case](../tests/release/linux-install.sh) checks library dependencies and runs the binaries on glibc 2.34 with distribution Git and no user manager. The [workspace case](../apps/neuve-host/tests/linux-release.test.ts) stages a public download, starts Ace on loopback and commits from a terminal in an assigned Git worktree. The [archive test](../tests/release/archive.test.ts) starts the standalone review desk before adding Ace. Both run without Bun or Go on PATH. The installer registers, upgrades and removes a real user timer and checks the `--no-agent` opt-out. The [systemd cases](../tests/release/systemd-native.test.ts) require a reachable user manager and `NEUVE_RELEASE_SYSTEMD=1`. They check the real sweep, job completion and idle exit. Missing artifacts and empty or skipped native suites fail the job. See the [release rehearsal](development.md#rehearse-a-release) for the signed-in and browser evidence still needed.
 
 The [recorded installer durations](../tests/release/installer-case-timings.json) are each case's measured time on these runners; the [collector](../scripts/release/collect-case-timings.ts) refreshes them from downloaded job logs and prints each runner's measured work. The case divider assigns each registration to the least loaded of the five runners using those estimates, with ten seconds for a new case.

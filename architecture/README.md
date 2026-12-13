@@ -27,7 +27,7 @@ External coding harnesses such as Claude Code and Codex are reached through the 
 | --- | --- | --- |
 | 1. Capture | Git hooks and agent hooks call the CLI. It writes the event, the agent's fingerprint and the commit to a spool, then returns. The worker ingests the spool. | CLI → spool → Records |
 | 2. Queue | Records turns events into background jobs: embeddings for new blobs, graph updates, and pipeline runs for review requests. | Records |
-| 3. Work | A worker starts when jobs are queued and exits when idle. A launchd agent from the release install makes sure queued work is picked up. | Worker (harness and graph) |
+| 3. Work | A worker starts when jobs are queued and exits when idle. A launchd agent or systemd user timer picks up queued work. | Worker (harness and graph) |
 | 4. Reuse | Every computation is looked up by its input hash before it runs. Ranges are immutable, so finished work is never redone. A partial hit reuses what exists and reranks the rest. | Computation store |
 | 5. Review | The harness writes the batch package. The web app shows it to humans, and the CLI shows it to agents. Dispositions are appended as records. | Records → web app and CLI |
 | 6. Cycle | When every needed disposition is in, the cycle ends. Comments, including those on approvals, become context for the next cycle. | Records |
@@ -39,7 +39,7 @@ See [0002](decisions/0002-event-driven-processes.md) for the process model and [
 | # | Decision |
 | --- | --- |
 | [0001](decisions/0001-layers-and-responsibilities.md) | Six layers with their own abstractions. Records stores and coordinates; the harness computes. |
-| [0002](decisions/0002-event-driven-processes.md) | Event-driven. Hooks capture quickly, jobs queue, and a worker runs on demand with a launchd backstop. No always-on service. |
+| [0002](decisions/0002-event-driven-processes.md) | Event-driven. Hooks capture quickly, jobs queue, and a worker runs on demand with a launchd or systemd backstop. No always-on service. |
 | [0004](decisions/0004-persistence-and-range-immutability.md) | An append-only record log plus a content-addressed computation store. Ranges are immutable, nothing is recomputed, and full session data is kept for 30 days. |
 | [0005](decisions/0005-harness-pipeline.md) | Frame and Map set the goal and batches. Lane review checks each batch, and Verify checks defect claims before code settles and publishes batches. |
 | [0006](decisions/0006-hybrid-retrieval-and-context-references.md) | The semantic layer, then procedural enrichment, then agentic refinement, with one context-reference contract feeding the context margin. |

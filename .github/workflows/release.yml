@@ -142,7 +142,7 @@ jobs:
           - target: linux-arm64
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       NEUVE_MODE: check
       CI: "1"
@@ -204,8 +204,20 @@ jobs:
           merge-multiple: true
           path: release-out
       # The installer ships stamped with the release's version, so it installs its own release by default.
+      - run: bun --no-env-file install --frozen-lockfile
       - run: bun --no-env-file scripts/release/stamp.ts release-out
+        env:
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       - run: bun --no-env-file scripts/release/checksums.ts release-out
+      - name: Verify the stamped installer and all six archive checksums
+        working-directory: release-out
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          grep -Fx "shipped_version=$RELEASE_VERSION" install.sh
+          diff -u <(printf '%s\n' install.sh *.tar.gz | LC_ALL=C sort) <(cut -c67- SHA256SUMS)
+          sha256sum --strict --check SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: neuve-release
@@ -229,6 +241,9 @@ jobs:
         with:
           name: release-notes
           path: notes
+      - name: Verify downloaded release files before tagging
+        working-directory: release-out
+        run: sha256sum --strict --check SHA256SUMS
       - name: Attest public release files
         if: github.event.repository.private == false
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0

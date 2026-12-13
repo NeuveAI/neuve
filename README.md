@@ -34,7 +34,7 @@ I wanted large changes to stop being something to be overwhelmed by or hard to p
 
 ## Quick start
 
-The installer supports Macs with Apple silicon and Linux on x64 or arm64 with glibc 2.34 or later. On Windows, run these commands inside a supported Linux distribution in WSL.
+One line installs Neuve, Graph, the Neuve skill and the review desk on Macs with Apple silicon. The [Linux builds](apps/neuve-cli/SETUP.md#linux-release-checks) target x64 and arm64 with glibc 2.34 or later. On Windows, use a Linux distribution in WSL. Linux and WSL verification is pending, and older releases may have no Linux archive.
 
 ```sh
 curl -fsSL https://neuve.ai/install.sh | sh

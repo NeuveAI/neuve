@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   ACE_RELEASE_PATH,
+  RELEASE_TARGETS,
   releaseSchema,
   releaseVersionSchema,
 } from "../../apps/neuve-cli/src/release-metadata.ts";
@@ -18,8 +19,14 @@ export const stampInstaller = (script: string, version: string) => {
   return script.replace(line, `\nshipped_version=${version}\n`);
 };
 
+type Publication = { version: string; commit: string; graph: string };
+
 /** Read the version from the archive's own release record. */
-const archiveVersion = async (archive: string, name: string) => {
+const archiveVersion = async (
+  archive: string,
+  name: string,
+  expected?: Publication,
+) => {
   const top = name.replace(/\.tar\.gz$/, "");
   const ace = name.startsWith("neuve-ace-");
   const record = ace ? `${ACE_RELEASE_PATH}/version` : "lib/neuve/release.json";
@@ -32,16 +39,25 @@ const archiveVersion = async (archive: string, name: string) => {
     child.exited,
   ]);
   if (code !== 0) throw new Error(`${name} has no readable ${record}.`);
-  return ace
-    ? releaseVersionSchema.parse(text.trimEnd())
-    : releaseSchema.parse(JSON.parse(text)).version;
+  if (ace) return releaseVersionSchema.parse(text.trimEnd());
+  const release = releaseSchema.parse(JSON.parse(text));
+  if (top !== `neuve-${release.target}`)
+    throw new Error(`${name} has the wrong target.`);
+  if (
+    expected &&
+    (release.commit !== expected.commit ||
+      release.graphRevision !== expected.graph ||
+      release.dirty)
+  )
+    throw new Error(`${name} does not match the prepared source.`);
+  return release.version;
 };
 
 /**
  * Writes `<folder>/install.sh`: `scripts/install.sh` stamped with the version every release archive
  * in `<folder>` holds. A stamped installer installs its own release by default.
  */
-export const stampFolder = async (folder: string) => {
+export const stampFolder = async (folder: string, expected?: Publication) => {
   const archives = (await readdir(folder))
     .filter((name) => /^neuve-.*\.tar\.gz$/.test(name))
     .sort();
@@ -49,9 +65,21 @@ export const stampFolder = async (folder: string) => {
     throw new Error(
       `${folder} has no release archives to stamp an installer for.`,
     );
+  if (expected) {
+    const required = RELEASE_TARGETS.flatMap((target) => [
+      `neuve-${target}.tar.gz`,
+      `neuve-ace-${target}.tar.gz`,
+    ]).sort();
+    if (archives.join("\n") !== required.join("\n"))
+      throw new Error(
+        `Expected exactly these archives: ${required.join(", ")}`,
+      );
+  }
   const versions = new Set(
     await Promise.all(
-      archives.map((name) => archiveVersion(join(folder, name), name)),
+      archives.map((name) =>
+        archiveVersion(join(folder, name), name, expected),
+      ),
     ),
   );
   if (versions.size !== 1)
@@ -59,6 +87,8 @@ export const stampFolder = async (folder: string) => {
       `The release archives in ${folder} hold different versions: ${[...versions].join(", ")}.`,
     );
   const [version] = versions;
+  if (expected && version !== expected.version)
+    throw new Error(`Expected neuve ${expected.version}, got ${version}.`);
   const script = await readFile(join(root, "scripts/install.sh"), "utf8");
   await writeFile(
     join(folder, "install.sh"),
@@ -71,6 +101,16 @@ export const stampFolder = async (folder: string) => {
 if (import.meta.main) {
   if (Bun.argv.length !== 3)
     throw new Error("Usage: bun scripts/release/stamp.ts <folder>");
-  const version = await stampFolder(resolve(Bun.argv[2] ?? "."));
+  const commit = process.env.RELEASE_SHA;
+  const prepared = process.env.RELEASE_VERSION;
+  if (!commit || !prepared)
+    throw new Error("Set RELEASE_SHA and RELEASE_VERSION before stamping.");
+  const graph = Bun.spawnSync(["git", "rev-parse", "HEAD:apps/neuve-graph"]);
+  if (graph.exitCode !== 0) throw new Error("Missing Graph revision.");
+  const version = await stampFolder(resolve(Bun.argv[2] ?? "."), {
+    commit,
+    graph: graph.stdout.toString().trim(),
+    version: prepared,
+  });
   await Bun.write(Bun.stdout, `install.sh stamped with ${version}\n`);
 }

@@ -60,11 +60,8 @@ export const removeAllScratch = async () => {
 };
 
 /**
- * Links `folder/git` to the Git first on this test process's PATH, for a release test that runs
- * `neuve setup` on a PATH built from /usr/bin. Neuve's Git reads start every command with
- * `git --no-lazy-fetch` (Git 2.44 or newer) and refuse an older Git. GitHub's macOS 15 runners keep
- * Apple Git 2.39.5 in /usr/bin and a newer Homebrew Git first on PATH, so without this link setup
- * fails there with "Local Git preparation qualification refused". It refuses an older host Git.
+ * Links the first Git on PATH into a fixture built from /usr/bin. Mac runners keep a newer Git
+ * with --no-lazy-fetch support ahead of Apple's. The clean Linux install uses its distribution's Git.
  */
 export const linkHostGit = async (folder: string) => {
   const git = Bun.which("git");
@@ -75,11 +72,22 @@ export const linkHostGit = async (folder: string) => {
   });
   if (checked.exitCode !== 0)
     throw new Error(
-      `The release tests need Git 2.44 or newer first on PATH (neuve runs git --no-lazy-fetch), and ${git} is older.`,
+      `These fixtures need Git with --no-lazy-fetch first on PATH. ${git} lacks it.`,
     );
   await mkdir(folder, { recursive: true });
   await symlink(git, join(folder, "git"));
   return folder;
+};
+
+/** A system PATH for installed commands without a build toolchain or graphical opener. */
+export const installedTools = async (directory: string) => {
+  const tools = await linkHostGit(directory);
+  const omit = new Set(["bun", "go", "gofmt", "git", "xdg-open", "open"]);
+  for (const folder of ["/usr/bin", "/bin"])
+    for (const name of await readdir(folder).catch(() => []))
+      if (!omit.has(name))
+        await symlink(join(folder, name), join(tools, name)).catch(() => {});
+  return tools;
 };
 
 export interface TinyRelease {
@@ -99,6 +107,7 @@ export const tinyRelease = async (
   options: Readonly<{
     skills?: boolean;
     ace?: boolean;
+    source?: { target: string; commit: string; graph: string };
     /** Answers `setup --help` naming `neuve setup upgrade`, and `setup upgrade` (exiting 1 for `fails`). */
     setupSteps?: boolean | "fails";
     /** Changes the staged tree before it is packed: a way to plant bad members. */
@@ -108,7 +117,8 @@ export const tinyRelease = async (
 ): Promise<TinyRelease> => {
   const directory = await scratchDirectory("neuve-tiny-release-");
   const content = join(directory, "content");
-  const name = `neuve-${TARGET}`;
+  const target = options.source?.target ?? TARGET;
+  const name = `neuve-${target}`;
   const stage = join(content, name);
   const neuve = [
     "#!/bin/sh",
@@ -162,9 +172,9 @@ export const tinyRelease = async (
     graph: {
       ...(await entry("lib/neuve/entire-graph")),
       version,
-      workspaceRevision: null,
+      workspaceRevision: options.source?.graph ?? null,
     },
-    source: { commit: null, dirty: false },
+    source: { commit: options.source?.commit ?? null, dirty: false },
     semantic: {
       encoder: await entry("lib/neuve/semantic/worker.py"),
       reranker: await entry("lib/neuve/semantic/reranker_worker.py"),
@@ -177,12 +187,12 @@ export const tinyRelease = async (
   const release = releaseSchema.parse({
     schemaVersion: 1,
     version,
-    target: TARGET,
+    target,
     repository: "NeuveAI/neuve",
     cliSha256: await hash(join(stage, "bin/neuve")),
-    commit: null,
+    commit: options.source?.commit ?? null,
     dirty: false,
-    graphRevision: null,
+    graphRevision: options.source?.graph ?? null,
     files: [
       "bin/neuve",
       "lib/neuve",
@@ -197,7 +207,7 @@ export const tinyRelease = async (
   await options.plant?.(stage);
   const assets = join(directory, "assets");
   await mkdir(assets);
-  const archive = join(assets, ASSET);
+  const archive = join(assets, `${name}.tar.gz`);
   const packed = Bun.spawnSync(
     [
       "tar",
@@ -213,7 +223,7 @@ export const tinyRelease = async (
   );
   if (packed.exitCode !== 0) throw new Error(packed.stderr.toString());
   if (options.ace) {
-    const aceName = `neuve-ace-${TARGET}`;
+    const aceName = `neuve-ace-${target}`;
     const ace = join(content, aceName, "lib/neuve/ace");
     await mkdir(join(ace, "app"), { recursive: true });
     await writeFile(
@@ -226,7 +236,7 @@ export const tinyRelease = async (
         "tar",
         "--no-xattrs",
         "-czf",
-        join(assets, ACE_ASSET),
+        join(assets, `${aceName}.tar.gz`),
         "-C",
         content,
         aceName,

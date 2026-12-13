@@ -11,7 +11,6 @@ import {
   readdir,
   readFile,
   realpath,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -33,7 +32,7 @@ import {
   ASSET,
   TARGET,
   install,
-  linkHostGit,
+  installedTools,
   removeAllScratch,
   root,
   run,
@@ -61,6 +60,13 @@ const git = (...args: Array<string>) =>
 
 afterAll(removeAllScratch, 60_000);
 
+test("rejects cross compilation before writing a release", async () => {
+  const target = TARGET === "linux-x64" ? "linux-arm64" : "linux-x64";
+  await expect(
+    buildArchive({ version: VERSION, out: root, target }),
+  ).rejects.toThrow("needs a native host");
+});
+
 // A complete archive can still fail at startup when the checkout and build tools are gone.
 async function checkInstalledPage(
   command: string[],
@@ -70,7 +76,7 @@ async function checkInstalledPage(
   const child = Bun.spawn(command, {
     cwd,
     env,
-    stdin: "ignore",
+    stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
     timeout: 60_000,
@@ -173,7 +179,8 @@ describe.skipIf(!available)("the native release archive", () => {
       !process.env.NEUVE_RELEASE_ARCHIVE ||
       process.env.GITHUB_ACTIONS === "true"
     ) {
-      expect(version).toBe(VERSION);
+      if (!process.env.NEUVE_RELEASE_ARCHIVE) expect(version).toBe(VERSION);
+      if (process.env.GITHUB_ACTIONS) expect(release.dirty).toBe(false);
       expect(release.commit).toBe(git("rev-parse", "HEAD"));
       expect(release.graphRevision).toBe(
         git("ls-tree", "HEAD", "apps/neuve-graph").split(/\s+/)[2] ?? "",
@@ -419,19 +426,7 @@ describe.skipIf(!available)("the native release archive", () => {
       NEUVE_BUDGET_DIRECTORY: join(home, "budget"),
       ENTIRE_GRAPH_SERVICE: "off",
     };
-    // Linux runners keep go in /usr/bin. A PATH of links to /usr/bin and /bin without bun or go
-    // keeps "neither Bun nor Go" true on every host. Git is the host's first one, which may not be
-    // /usr/bin's (linkHostGit says why).
-    const tools = await linkHostGit(join(context.directory, "tools"));
-    for (const folder of ["/usr/bin", "/bin"])
-      for (const name of await readdir(folder).catch(() => []))
-        if (
-          name !== "bun" &&
-          name !== "go" &&
-          name !== "gofmt" &&
-          name !== "git"
-        )
-          await symlink(join(folder, name), join(tools, name)).catch(() => {});
+    const tools = await installedTools(join(context.directory, "tools"));
     context.env = { ...context.env, PATH: tools };
     for (const tool of ["bun", "go"])
       expect(
@@ -519,6 +514,8 @@ describe.skipIf(!available)("the native release archive", () => {
         cli,
         "workspace",
         "--loopback",
+        "--repo",
+        repository,
         "--web-port",
         "0",
         "--user",

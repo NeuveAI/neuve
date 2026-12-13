@@ -1,4 +1,4 @@
-// Why: the installer is the only path a release reaches a friend's Mac. These cases pin what it must
+// Why: the installer is the path a release takes to a user's machine. These cases pin what it must
 // never get wrong, on tiny releases whose CLI is a shell script so each case takes milliseconds:
 // the checksum and archive checks before anything is written, the refusals that protect a source
 // copy and the shared .local, the one marked PATH line, rollback after a failure or a signal, the
@@ -393,25 +393,44 @@ describe.each(shells)("installer under %s", (shell) => {
 
   test("a TERM after the CLI is replaced puts the previous release back, and a plain retry works", async () => {
     const context = await scratch();
-    ok(await install(context, await tinyRelease("0.1.0"), [], shell));
+    const first = await tinyRelease("0.1.0", { ace: true });
+    const companion = (archive: string) => join(dirname(archive), ACE_ASSET);
+    ok(
+      await install(
+        context,
+        first,
+        ["--with", "ace", "--ace-archive", companion(first.archive)],
+        shell,
+      ),
+    );
     const before = await snapshot(context.home);
     const pidFile = join(context.directory, "installer.pid");
     // mv runs the real move, then signals the installer: the signal lands mid-transaction.
     const shim = await stubs({
       mv: `#!/bin/sh\n/bin/mv "$@"; status=$?\ncase "$*" in *bin/neuve) kill -TERM "$(cat "${pidFile}")" ;; esac\nexit $status\n`,
     });
-    const next = await tinyRelease("0.2.0");
+    const next = await tinyRelease("0.2.0", { ace: true });
     const interrupted = await run(
       [
         shell,
         "-c",
-        `echo $$ > "${pidFile}"; exec ${shell} "${installer}" --archive "${next.archive}" --checksums "${next.sums}"`,
+        `echo $$ > "${pidFile}"; exec ${shell} "${installer}" --archive "${next.archive}" --checksums "${next.sums}" --ace-archive "${companion(next.archive)}"`,
       ],
       { ...context.env, PATH: `${shim}:${context.env.PATH}` },
     );
     expect(interrupted.code, interrupted.output).toBe(143);
     expect(await snapshot(context.home)).toEqual(before);
-    ok(await install(context, next, [], shell));
+    ok(
+      await install(
+        context,
+        next,
+        ["--ace-archive", companion(next.archive)],
+        shell,
+      ),
+    );
+    expect(await read(join(context.prefix, "lib/neuve/ace/version"))).toBe(
+      "0.2.0\n",
+    );
     expect((await run([context.cli, "--version"], context.env)).stdout).toBe(
       "neuve 0.2.0\n",
     );
