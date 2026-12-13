@@ -154,7 +154,13 @@ const channel: Channel = await openChannel({
 	onActivity: (at) => catalog.activity(id, at),
 	onBusy: (busy) => catalog.busy(id, busy),
 	onRun: (ran) => catalog.ran(id, ran),
-	...(pushOutcomes ? { feed: pushOutcomes.feed, onIdle: chat => { void pushOutcomes.onIdle(chat); } } : {}),
+	...(isolated && pushOutcomes ? {
+		feed: (harness, submitInput) => {
+			isolated.bindPushOutcomes(harness);
+			return pushOutcomes.feed(harness, submitInput);
+		},
+		onIdle: chat => { void pushOutcomes.onIdle(chat); },
+	} : {}),
 	onSaid: (said) => catalog.said(id, said),
 	owner: record.owner,
 	project: record.project,

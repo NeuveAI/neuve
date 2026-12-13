@@ -18,20 +18,24 @@ import { join, resolve } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord";
+import type { ConversationId, Session } from "@earendil-works/pi-durable";
 import { err, type ExecutionEnv, ExecutionError, FileError } from "@earendil-works/pi-durable/env";
+import { Effect } from "effect";
 import { z } from "zod";
 
 import type { Log } from "@ace/channel";
 import { laneAt, pushBranch } from "@ace/channel/external-lanes";
 import { quote } from "@ace/channel/git";
 import { FileReadError, Link, PING, PING_INTERVAL, PONG, type Reply, STALE } from "@ace/channel/workspace";
+import { resolveStoreLocation } from "@neuve/records-core/capture";
 import { SharedWork } from "@neuve/records-core/shared-work";
 
 import { agentRef, type DoorResult, receiveFromIsolate } from "./door";
 import { tail } from "./tail";
 
 import { MAX_LINE, MAX_NEUVE_LINE } from "./isolate-wire";
-import { answerNeuve, NeuveCall, type NeuveHost } from "./isolate-neuve";
+import { answerNeuve, NeuveCall, redactNeuveOutput, type NeuveHost } from "./isolate-neuve";
+import { boundPushOutput, pushOutcomeLog } from "./push-outcomes";
 import { isolateScript } from "./isolate-bundle" with { type: "macro" };
 
 const SERVER = isolateScript("isolate-server");
@@ -63,7 +67,6 @@ const STOP_WAIT = 2_000;
 const RECEIVE_WAIT = 2_000;
 const PUSH_FAILED_AGAIN = "\nThe commit push failed again.\n";
 const PUSH_REACHED = "\nYour commits reached the host.\n";
-const OUTBOX_NOTICE = "neuve.untold";
 
 /** A line the server may send: an object naming the call it answers. */
 const isReply = (line: unknown): line is Reply =>
@@ -205,10 +208,14 @@ export type Isolates = {
 	 * `existingOnly` a call never makes a new one and fails with a 410 read error once it is gone.
 	 */
 	env(cwd: string, chat: number, existingOnly?: true): ExecutionEnv;
-	/** Pushes the ended turn's work, runs `beforeStop`, then stops the isolate unless a call or a newer relay is active. */
-	idle(chat: number, beforeStop?: () => Promise<void>): Promise<void>;
+	/** Binds the channel history used to store and acknowledge remote push failures. */
+	bindPushOutcomes(harness: Pick<Session, "commit" | "snapshot">): void;
+	/** Pushes the ended turn's work and stops the isolate unless a call or a newer relay is active. */
+	idle(chat: number): Promise<void>;
 	/** Takes the completed failures selected by `take`. Successes stay for the next command. */
 	untold(chat: number, take?: (failure: PushFailure) => boolean): PushFailure[];
+	/** Waits for the chat's in-flight push acknowledgements to settle. */
+	waitPushAcknowledgements(chat: number): Promise<void>;
 	/** Stop every isolate this host started. */
 	close(): Promise<void>;
 	/** The project's repository, where a chat's commits arrive and a plan's branch moves. */
@@ -235,7 +242,6 @@ export type Isolates = {
 export type PushFailure = { cwd: string; id: string; text: string };
 type OutboxNotice = { text: string; remoteId?: string };
 type PushLine = OutboxNotice & { notify?: true };
-const outboxNoticeValue = (id: string, text: string): string => `${id}:${Buffer.from(text).toString("base64")}`;
 type PushOutput = { say(text: string): boolean | void | Promise<boolean>; started?: number };
 const NeuveDelivery = z.strictObject({ neuve: NeuveCall.shape.neuve, written: z.boolean() });
 
@@ -322,7 +328,12 @@ export function cloneScript(mirror: string, published?: { branch: string; tip: s
 		'git config remote.origin.pushurl "$1/$outbox"',
 		'git config push.autoSetupRemote true',
 		// The clone notes the snapshot it restored, so a teardown knows that snapshot is its own.
-		'if [ -n "$6" ]; then git restore --quiet --source="$6" --worktree -- .; printf "%s" "$6" > .git/neuve-restored; fi',
+		'if [ -n "$6" ]; then',
+		'	head_tree=$(git rev-parse "$2^{tree}")',
+		'	saved_tree=$(git rev-parse "$6^{tree}")',
+		'	[ "$head_tree" = "$saved_tree" ] || git restore --quiet --source="$6" --worktree -- .',
+		'	printf "%s" "$6" > .git/neuve-restored',
+		'fi',
 		"submodules() {",
 		"	[ $# -gt 6 ] || return 0",
 		"	shift 6",
@@ -797,6 +808,7 @@ async function channelChats(channel: string, container: string, running: boolean
 }
 
 export function isolates({ root, channel, project, lanes, shared = [], container = "container", ping = PING_INTERVAL, door, neuve, log }: IsolateOptions): Isolates {
+	let pushLog: ReturnType<typeof pushOutcomeLog> | undefined;
 	const image = `neuve-isolate:${digest(IMAGE)}`;
 	const server = `${digest(SERVER + SHIM)}.js`;
 	const mirror = mirrorOf(root, project);
@@ -894,7 +906,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#stopping = false;
 		#cut = new AbortController();
 
-		constructor(readonly chat: number) {
+		constructor(readonly chat: ConversationId) {
 			this.name = isolateName(channel, chat);
 		}
 
@@ -1186,10 +1198,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			return true;
 		}
 
-		#pushing = new Map<string, Promise<unknown>>();
+		#pushing = new Map<string, Promise<void>>();
 		#delivering = new Map<string, Promise<void>>();
-		#outboxConfig = new Map<string, Promise<unknown>>();
-		#loadedOutboxNotices = new Set<string>();
+		#pushAcknowledgements = new Set<Promise<void>>();
+		#loadedPushOutcomes?: Promise<void>;
 		#pushRepeats = new Map<string, number>();
 		#notices = new Map<string, string>();
 		#pushFailures = new Map<string, { reported: string | undefined; pending: string | undefined; toldAt: number | undefined; noted?: boolean }>();
@@ -1208,10 +1220,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		}
 
 		/** Forgets the clones of a VM that no longer exists, so the next call makes them again. */
-		forget(): void {
+		async forget(): Promise<void> {
+			await this.waitPushAcknowledgements();
 			this.#clones.clear();
 			this.#pushing.clear();
-			this.#loadedOutboxNotices.clear();
 			this.closeRelays();
 		}
 
@@ -1524,44 +1536,44 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		push(cwd: string, carrier?: PushOutput, defer?: true, received?: (failure: string | undefined, output: PushLine[]) => void): Promise<void> {
 			if (!door) return Promise.resolve();
 			const signal = this.#cut.signal;
-			return this.#queueClone(this.#pushing, cwd, async () => {
+			return this.#queuePush(cwd, async () => {
 				if (carrier && !defer) await this.#delivering.get(cwd);
 				if (!signal.aborted) await this.#pushOnce(cwd, carrier, door, signal, defer, received);
 			});
 		}
 
-		#queueClone<T>(queue: Map<string, Promise<unknown>>, cwd: string, work: () => Promise<T>): Promise<T> {
-			const next = (queue.get(cwd) ?? Promise.resolve()).catch(() => {})
+		#queuePush(cwd: string, work: () => Promise<void>): Promise<void> {
+			const next = (this.#pushing.get(cwd) ?? Promise.resolve()).catch(() => {})
 				.then(work).finally(() => {
-					if (queue.get(cwd) === next) queue.delete(cwd);
+					if (this.#pushing.get(cwd) === next) this.#pushing.delete(cwd);
 				});
-			queue.set(cwd, next);
+			this.#pushing.set(cwd, next);
 			return next;
 		}
 
-		#outboxCommand(cwd: string, ...args: string[]): Promise<Run> {
-			return this.#queueClone(this.#outboxConfig, cwd, () =>
-				run([container, "exec", this.name, "git", "config", "--file", join(cwd, ".git", "neuve-outbox", "config"), ...args]));
+		async #loadPushOutcomes(): Promise<void> {
+			if (!pushLog) return;
+			await this.waitPushAcknowledgements();
+			await (this.#loadedPushOutcomes ??= pushLog.owed(this.chat).then(outcomes => {
+				for (const { cwd, id, text } of outcomes) this.#keepPushText(cwd, [{ text, remoteId: id }]);
+			}).catch((error: unknown) => {
+				this.#loadedPushOutcomes = undefined;
+				log("warn", "isolate.push.outcomes.unread", { chat: this.chat, message: String(error) });
+			}));
 		}
 
-		async #loadOutboxNotice(cwd: string): Promise<void> {
-			if (this.#loadedOutboxNotices.has(cwd)) return;
-			try {
-				const { code, stdout, stderr } = await this.#outboxCommand(cwd, "--get", OUTBOX_NOTICE);
-				if (code !== 0 && (code !== 1 || stderr)) throw new Error(stderr.trim());
-				const [remoteId, encoded] = stdout.trim().split(":", 2);
-				if (remoteId && encoded) this.#keepPushText(cwd, [{ text: Buffer.from(encoded, "base64").toString(), remoteId }]);
-				this.#loadedOutboxNotices.add(cwd);
-			} catch (error) {
-				log("warn", "isolate.outbox.notice.unread", { chat: this.chat, cwd, message: String(error) });
-			}
+		#markTold(lines: OutboxNotice[]): void {
+			const ids = lines.flatMap(({ remoteId }) => remoteId === undefined ? [] : [remoteId]);
+			if (!pushLog || !ids.length) return;
+			const done = pushLog.told(this.chat, ids).catch((error: unknown) => {
+				log("warn", "isolate.push.outcomes.unacknowledged", { chat: this.chat, message: String(error) });
+			}).finally(() => { this.#pushAcknowledgements.delete(done); });
+			this.#pushAcknowledgements.add(done);
 		}
 
-		#clearOutboxNotice(cwd: string, { text, remoteId }: OutboxNotice): void {
-			if (remoteId === undefined) return;
-			void this.#outboxCommand(cwd, "--fixed-value", "--unset-all", OUTBOX_NOTICE, outboxNoticeValue(remoteId, text))
-				.then(({ code, stderr }) => { if (code !== 0 && code !== 5) throw new Error(stderr.trim()); })
-				.catch((error: unknown) => log("warn", "isolate.outbox.notice.uncleared", { chat: this.chat, cwd, message: String(error) }));
+		async waitPushAcknowledgements(cwd?: string): Promise<void> {
+			if (cwd !== undefined) await this.#delivering.get(cwd);
+			while (this.#pushAcknowledgements.size) await Promise.all(this.#pushAcknowledgements);
 		}
 
 		#afterDelivery(cwd: string, report: () => void): void {
@@ -1577,7 +1589,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const kept = pending ? [] : this.#untoldPushes.get(cwd)?.lines ?? [];
 				const untold = this.#pushTexts(cwd, kept, started);
 				if (send([...untold].join("") + "\nYour commits are still being sent to the host.\n") && !pending) {
-					for (const line of kept) if (untold.has(line.text)) this.#clearOutboxNotice(cwd, line);
+					this.#markTold(kept.filter(line => untold.has(line.text)));
 					const repeated = untold.has(PUSH_FAILED_AGAIN);
 					if (repeated) this.#pushRepeats.set(cwd, performance.now());
 					this.#untoldPushes.set(cwd, { lines: [], failed: false });
@@ -1607,10 +1619,10 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#keepPushText(cwd: string, lines: PushLine[], failed?: boolean): void {
 			if (!lines.length) return;
 			const kept = this.#untoldPushes.get(cwd);
-			const distinct = new Map(kept?.lines.map((line) => [line.text, line]));
+			const distinct = new Map(kept?.lines.map((line) => [line.remoteId ?? line.text, line]));
 			for (const { text, notify, remoteId } of lines) {
 				const prior = distinct.get(text);
-				if (remoteId !== undefined) distinct.set(text, { text, remoteId, id: remoteId });
+				if (remoteId !== undefined) distinct.set(remoteId, { text, remoteId, id: remoteId });
 				else if (!prior || (notify && prior.id === undefined)) distinct.set(text, notify ? { text, id: randomUUID() } : { text });
 			}
 			this.#untoldPushes.set(cwd, { lines: [...distinct.values()], failed: failed ?? kept?.failed ?? false });
@@ -1618,6 +1630,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		untold(take: (failure: PushFailure) => boolean = () => true): PushFailure[] {
 			const failures: PushFailure[] = [];
+			const told: OutboxNotice[] = [];
 			for (const [cwd, kept] of this.#untoldPushes) {
 				if (this.#delivering.has(cwd)) continue;
 				const remaining = kept.lines.filter(line => {
@@ -1626,7 +1639,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					const failure = { cwd, id, text };
 					failures.push(failure);
 					if (!take(failure)) return true;
-					this.#clearOutboxNotice(cwd, line);
+					told.push(line);
 					const reported = this.#pushFailures.get(cwd);
 					if (reported?.reported === text) reported.noted = true;
 					return false;
@@ -1635,6 +1648,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (remaining.length) this.#untoldPushes.set(cwd, { ...kept, lines: remaining });
 				else this.#untoldPushes.delete(cwd);
 			}
+			this.#markTold(told);
 			return failures;
 		}
 
@@ -1679,7 +1693,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const texts = this.#pushTexts(cwd, notices, carrier?.started);
 			const finish = (delivered: boolean) => {
 				if (delivered) {
-					for (const line of notices) if (texts.has(line.text)) this.#clearOutboxNotice(cwd, line);
+					this.#markTold(notices.filter(line => texts.has(line.text)));
 					if (texts.has(PUSH_FAILED_AGAIN)) this.#pushRepeats.set(cwd, performance.now());
 					this.#untoldPushes.delete(cwd);
 				} else this.#keepPushText(cwd, lines, failure !== undefined || (!reached && kept?.failed === true));
@@ -1703,7 +1717,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		changed(cwd: string): Promise<void> {
 			if (!door) return Promise.resolve();
 			const ref = chatRefs(channel, this.chat, cwd).work;
-			return this.#queueClone(this.#pushing, cwd, async () => {
+			return this.#queuePush(cwd, async () => {
 				await must(["git", "-C", project, "update-ref", "-d", ref]);
 			});
 		}
@@ -1721,7 +1735,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			let stage: "receive" | "arrival" | "outbox" | "work" = "receive";
 			let refusal: string | undefined;
 			try {
-				if (door.outbox) await this.#loadOutboxNotice(cwd);
+				await this.#loadPushOutcomes();
 				const started = performance.now();
 				const result = await receiveFromIsolate({
 					isolate: this.name, clone: cwd, container, repository: mirror,
@@ -1763,20 +1777,20 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				return;
 			}
 			if (!result.stdout.trim()) return;
+			const store = await Effect.runPromise(resolveStoreLocation(project)).catch(() => undefined);
 			const remoteFailures = new Map<string, PushLine>();
 			const lines = await forward({
 				cwd,
 				chat: this.chat,
 				lines: result.stdout,
 				remoteFailure: async (reason) => {
-					const text = `\n${reason}\n`;
+					const text = `\n${boundPushOutput(redactNeuveOutput(reason, store ? [store.directory] : []), "", 1998)}\n`;
 					const remoteId = randomUUID();
 					remoteFailures.set(reason, { text, remoteId, notify: true });
 					try {
-						const { code, stderr } = await this.#outboxCommand(cwd, "--replace-all", OUTBOX_NOTICE, outboxNoticeValue(remoteId, text));
-						if (code !== 0) throw new Error(stderr.trim());
+						await pushLog?.failed(this.chat, remoteId, { cwd, text });
 					} catch (error) {
-						log("warn", "isolate.outbox.notice.unsaved", { chat: this.chat, cwd, message: String(error) });
+						log("warn", "isolate.push.outcomes.unsaved", { chat: this.chat, cwd, message: String(error) });
 					}
 				},
 				move: async (ref, expected, next) => {
@@ -1795,8 +1809,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					return moved.code === 0;
 				},
 				mark: async (ref, tip) => {
-					const marked = await this.#queueClone(this.#outboxConfig, cwd, () =>
-						run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal));
+					const marked = await run([container, "exec", this.name, "sh", "-c", MARK_OUTBOX_SCRIPT, "sh", cwd, ref, tip], undefined, signal);
 					if (marked.code !== 0) log("warn", "isolate.outbox.unmarked", { chat: this.chat, cwd, ref, stderr: marked.stderr.trim() });
 				},
 			}).catch((error: unknown) => {
@@ -1846,7 +1859,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
-				if (!force && (this.calls || this.#pushing.size || [...this.#sockets].some((ws) => !ws.data.closed))) return;
+				if (!force && (this.calls || this.#pushing.size || [...this.#sockets].some((ws) => !ws.data.closed))) return this.waitPushAcknowledgements();
 				this.disconnectRelays();
 				this.#stopping = true;
 				const started = performance.now();
@@ -1857,13 +1870,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						// The VM is the server's to answer for, so a server that won't exit is cut off.
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
-					await Promise.allSettled(this.#outboxConfig.values());
 					// A server that died leaves its VM running, so the VM's own state decides.
 					if (await this.#state(this.#cut.signal) !== "running") return;
 					await must([container, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
 					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
 				} finally {
 					this.#stopping = false;
+					await this.waitPushAcknowledgements();
 				}
 			});
 		}
@@ -1872,7 +1885,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	const chats = new Map<number, Isolate>();
 	const isolate = (chat: number) => {
 		let found = chats.get(chat);
-		if (!found) chats.set(chat, found = new Isolate(chat));
+		if (!found) chats.set(chat, found = new Isolate(chat as ConversationId));
 		return found;
 	};
 
@@ -1914,7 +1927,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			const target = isolate(chat);
 			const inner = target.link.env(`isolate:${target.name}`, cwd);
 			const call = (method: string) => (...args: unknown[]) => {
-				let complete: ((returned: boolean) => void) | undefined;
+				let complete: ((returned: boolean) => Promise<void>) | undefined;
 				return within(
 					target, cwd, method,
 					async () => {
@@ -1930,10 +1943,13 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 							if (notice) options?.onOutput?.(notice, context);
 							const delivery = Promise.withResolvers<boolean>();
 							const active = () => !context.abortSignal?.aborted && connected();
-							complete = returned => delivery.resolve(returned && active());
 							await target.push(cwd, { started, say(text) {
 								if (!options?.onOutput || !active()) return false;
 								options.onOutput(text, context);
+								complete = returned => {
+									delivery.resolve(returned && active());
+									return target.waitPushAcknowledgements(cwd);
+								};
 								return delivery.promise;
 							} }).catch((error: unknown) => {
 								log("warn", "isolate.push.failed", { chat, isolate: target.name, cwd, message: String(error) });
@@ -1944,11 +1960,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 					(message) => err(method === "exec" ? new ExecutionError("unknown", message) : new FileError("unknown", message)),
 					(args.at(-1) as Context | undefined)?.abortSignal,
 					existingOnly,
-				).then(result => {
-					complete?.(true);
+				).then(async result => {
+					await complete?.(true);
 					return result;
-				}, (error: unknown) => {
-					complete?.(false);
+				}, async (error: unknown) => {
+					await complete?.(false);
 					throw error;
 				});
 			};
@@ -1961,18 +1977,16 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 			});
 			return env;
 		},
-		async idle(chat, beforeStop) {
+		bindPushOutcomes(harness) { pushLog = pushOutcomeLog(harness); },
+		async idle(chat) {
 			const target = chats.get(chat);
 			target?.disconnectRelays();
 			// File edits make no shell call, so the turn's last working tree leaves before the VM stops.
 			if (target && !target.calls) await target.pushAll();
-			try {
-				await beforeStop?.();
-			} finally {
-				await target?.stop();
-			}
+			await target?.stop();
 		},
 		untold: (chat, take) => chats.get(chat)?.untold(take) ?? [],
+		async waitPushAcknowledgements(chat) { await chats.get(chat)?.waitPushAcknowledgements(); },
 		async executor(cwd, chat) {
 			return isolate(chat).executor(cwd);
 		},
@@ -1995,7 +2009,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
 				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(lanes ? { lanes } : {}), container, log, signal: shared }));
-				target.forget();
+				await target.forget();
 				return { kind: "succeeded", value };
 			} });
 			if (outcome.kind === "failed") throw outcome.error;

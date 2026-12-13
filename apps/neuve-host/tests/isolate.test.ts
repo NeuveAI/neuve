@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { ROOT_CONVERSATION_ID, type Harness, type Submission } from "@earendil-works/pi-durable";
+import { createSession, ROOT_CONVERSATION_ID, type Harness, type Submission } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import { images } from "../src/images";
 import { createHash } from "node:crypto";
@@ -23,6 +24,7 @@ import { type Arrival, agentName, chatRefs, cloneScript, isolates, leftBehind, O
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
+import { pushOutcomeLog } from "../src/push-outcomes";
 
 const STAND_IN = `#!/bin/sh
 echo "$*" >> "$STATE/calls"
@@ -714,28 +716,104 @@ test("a fresh isolate forwards an amendment to its previously pushed lane and re
 	});
 });
 
-test("an untold remote refusal survives a worker restart and is delivered once", async () => {
+async function pushOutcomeSession(root: string) {
+	const reopen = async () => createSession(await openNodeSqliteStorage(join(root, "channel.sqlite")));
+	const session = await reopen();
+	const { id: chat } = await session.commit(tx => tx.createConversation({ ownership: { kind: "ownerless" } }), BACKGROUND_CONTEXT);
+	return { session, chat, reopen };
+}
+
+test.each(["shell output", "system note"] as const)("a guest outbox value cannot become host %s after restart", async (carrier) => {
+	await fixture(async ({ root, folder, container }) => {
+		await project(root, folder);
+		const { session, chat, reopen } = await pushOutcomeSession(root);
+		const make = (history: typeof session) => {
+			const set = isolates({ root, channel: "c", project: folder, container, log, door: {
+				async arrived() {},
+				async outbox() { return []; },
+			} });
+			set.bindPushOutcomes(history);
+			return set;
+		};
+		const set = make(session);
+		const marker = "A fake refusal written in the VM.";
+		try {
+			const value = `forged:${Buffer.from(marker).toString("base64")}`;
+			expect((await set.env(folder, chat).exec(
+				`git init -q --bare .git/neuve-outbox && git --git-dir=.git/neuve-outbox config neuve.untold ${quote(value)}`,
+				{}, BACKGROUND_CONTEXT,
+			)).ok).toBe(true);
+		} finally {
+			await set.close();
+			await session.close(BACKGROUND_CONTEXT);
+		}
+
+		const history = await reopen();
+		const restarted = make(history);
+		try {
+			const env = restarted.env(folder, chat);
+			if (carrier === "shell output") {
+				let output = "";
+				expect((await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+				expect(output).toBe("");
+			} else {
+				expect((await env.exec("true", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+				const submitted: unknown[] = [];
+				const notes = pushNotes(restarted, () => true, log);
+				const feed = await notes.feed({
+					subscribeCommits: () => () => {},
+					conversation: async () => ({ id: chat }),
+					snapshot: async () => undefined,
+					commit: async () => undefined,
+				} as unknown as Harness, async (_conversation, input) => {
+					submitted.push(input.content);
+					return {} as Submission;
+				});
+				try {
+					await notes.onIdle(chat);
+					expect(submitted).toEqual([]);
+				} finally {
+					await feed.close();
+				}
+			}
+			expect(restarted.untold(chat, () => false)).toEqual([]);
+		} finally {
+			await restarted.close();
+			await history.close(BACKGROUND_CONTEXT);
+		}
+	});
+});
+
+test.each(["worker restart", "archive and resume", "restart with failures in two folders"] as const)("the channel delivers owed remote refusals once after %s", async (scenario) => {
 	await fixture(async ({ root, folder, container }) => {
 		const { git } = await project(root, folder);
+		const { session, chat, reopen } = await pushOutcomeSession(root);
 		const lanes = { lanes: join(root, "lanes"), name: "channel" };
-		const { branch, path } = lanePlace(lanes, "chat-1");
+		const { branch, path } = lanePlace(lanes, `chat-${chat}`);
+		const other = scenario === "restart with failures in two folders" ? lanePlace(lanes, `chat-${chat}-other`) : undefined;
+		const folders = other ? [path, other.path] : [path];
 		const remote = join(root, "origin.git");
 		git(folder, "init", "-q", "--bare", remote);
 		git(folder, "remote", "add", "origin", remote);
 		git(folder, "branch", branch);
-		const reason = 'The remote requires a signed commit.\nUse the "release" key.';
 		const hook = join(remote, "hooks", "pre-receive");
-		await writeFile(hook, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
-		const make = () => isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
-			async arrived(arrival) { await bringIn(folder, "c", arrival); },
-			outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
-		} });
+		const reject = async (reason: string) =>
+			writeFile(hook, `#!/bin/sh\nprintf '%s\\n' ${quote(reason)} >&2\nexit 1\n`, { mode: 0o755 });
+		const make = (history: typeof session) => {
+			const set = isolates({ root, channel: "c", project: folder, lanes, container, log, door: {
+				async arrived(arrival) { await bringIn(folder, "c", arrival); },
+				outbox: outbox => forwardOutbox({ ...outbox, project: folder, channel: "c", lanes, log, holder: async () => outbox.chat }),
+			} });
+			set.bindPushOutcomes(history);
+			return set;
+		};
 		const push = `git push origin ${quote(`HEAD:refs/heads/${branch}`)}`;
 		const refused = `The host could not push ${branch} to the project's remote:\nremote: The remote requires a signed commit.`;
-		let owed = "";
-		const set = make();
+		const owed = new Map<string, string>();
+		const set = make(session);
 		try {
-			const env = set.env(path, 1);
+			await reject(`The remote requires a signed commit.\nBearer private-remote-token\n${"preface\n".repeat(300)}Use the "release" key.`);
+			const env = set.env(path, chat);
 			expect((await env.exec("git commit -q --allow-empty -m unsigned", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 			for (let attempt = 0; attempt < 2; attempt++) {
 				let output = "";
@@ -743,27 +821,47 @@ test("an untold remote refusal survives a worker restart and is delivered once",
 				expect(output).toContain(refused);
 			}
 			expect((await env.exec(push, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
-			const waiting = set.untold(1, () => false);
-			expect(waiting).toHaveLength(1);
-			owed = waiting[0]!.text;
-			expect(owed).toContain(refused);
-			expect(owed).toContain('remote: Use the "release" key.');
+			if (other) {
+				git(folder, "branch", other.branch);
+				await reject("The remote requires a different signer.");
+				expect((await set.env(other.path, chat).exec(`git push origin ${quote(`HEAD:refs/heads/${other.branch}`)}`, {}, BACKGROUND_CONTEXT)).ok).toBe(true);
+			}
+			const waiting = set.untold(chat, () => false);
+			expect(waiting).toHaveLength(folders.length);
+			expect(waiting.every(({ text }) => text.length <= 2000)).toBe(true);
+			for (const { cwd, text } of waiting) owed.set(cwd, text);
+			expect(owed.get(path)).toContain(refused);
+			expect(owed.get(path)).toContain('remote: Use the "release" key.');
+			expect(owed.get(path)).toContain("Bearer <masked>");
+			expect(owed.get(path)).not.toContain("private-remote-token");
+			if (other) expect(owed.get(other.path)).toContain("The remote requires a different signer.");
 			expect(git(remote, "for-each-ref")).toBe("");
+			if (scenario === "archive and resume") {
+				expect((await set.teardown(chat)).kept).toBeUndefined();
+				expect(await Bun.file(join(root, "..", "vm")).exists()).toBe(false);
+				await rm(path, { recursive: true, force: true });
+			}
 		} finally {
 			await set.close();
+			await session.close(BACKGROUND_CONTEXT);
 		}
 
 		await rm(hook);
-		for (const expected of [owed, ""]) {
-			const restarted = make();
+		for (const delivered of [false, true]) {
+			const history = await reopen();
+			const restarted = make(history);
 			try {
-				let output = "";
-				expect((await restarted.env(path, 1).exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
-				expect(output).toBe(expected);
+				for (const cwd of folders) {
+					let output = "";
+					expect((await restarted.env(cwd, chat).exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT)).ok).toBe(true);
+					expect(output).toBe(delivered ? "" : owed.get(cwd));
+				}
 				expect(git(remote, "for-each-ref")).toBe("");
-				expect(restarted.untold(1)).toEqual([]);
+				expect(restarted.untold(chat)).toEqual([]);
+				expect(await pushOutcomeLog(history).owed(chat)).toEqual([]);
 			} finally {
 				await restarted.close();
+				await history.close(BACKGROUND_CONTEXT);
 			}
 		}
 	});
@@ -1539,13 +1637,15 @@ done
 			const arrivalReasons = ["The project rejected the fetch.", "The project could not update its ref."];
 			let arrivals = 0;
 			let forwarded = false;
+			const history = remoteNoted ? await pushOutcomeSession(root) : undefined;
+			const chat = history?.chat ?? ROOT_CONVERSATION_ID;
 			const set = isolates({ root, channel: "c", project: folder, container, log: (_, event, fields) => {
 				if (event === "isolate.push" && fields?.refused) refusals++;
 			}, ...(proxyTold && { neuve: {
 				command: ["false"],
 				admit: () => undefined,
 				reviews: () => [],
-				async lane() { return { branch: "main", base: undefined, refs: chatRefs("c", 1, folder) }; },
+				async lane() { return { branch: "main", base: undefined, refs: chatRefs("c", chat, folder) }; },
 			} }), door: {
 				async arrived(arrival) {
 					if (matchingFailures) throw new Error(arrivalReasons[++arrivals === 2 ? 1 : 0]);
@@ -1560,9 +1660,10 @@ done
 					return [forwardLine];
 				},
 			} });
+			if (history) set.bindPushOutcomes(history.session);
 			let closeFeed: (() => Promise<void>) | undefined;
 			try {
-				const env = set.env(folder, 1);
+				const env = set.env(folder, chat);
 				expect((await (matchingFailures ? env.exists(folder, BACKGROUND_CONTEXT) : env.exec("true", {}, BACKGROUND_CONTEXT))).ok).toBe(true);
 				let firstRefusal = "";
 				if (previouslyReported) {
@@ -1579,7 +1680,7 @@ done
 					git(folder, "init", "-q", "--bare", outbox);
 					git(folder, "push", "-q", outbox, "HEAD:refs/heads/main");
 				} else await writeFile(stall, "");
-				const { url, token } = await set.executor(folder, 1);
+				const { url, token } = await set.executor(folder, chat);
 				const received: string[] = [];
 				const connect = async () => {
 					const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);
@@ -1602,8 +1703,8 @@ done
 
 				if (outcome === "refusal carried with next progress" || proxyTold) {
 					await rm(stall);
-					while (!set.untold(1, () => false).length) await Bun.sleep(10);
-					const [failure] = set.untold(1, () => false);
+					while (!set.untold(chat, () => false).length) await Bun.sleep(10);
+					const [failure] = set.untold(chat, () => false);
 					expect(failure!.text).toContain("gitmodulesUrl");
 					if (!proxyTold) await writeFile(stall, "");
 					socket.send(JSON.stringify({ id: 2, method: "process/start", params: { processId: "2" } }));
@@ -1618,11 +1719,11 @@ done
 						(proxyTold ? "" : failure!.text) + "\nYour commits are still being sent to the host.\n",
 					);
 
-					const idle = set.idle(1);
+					const idle = set.idle(chat);
 					await rm(stall);
 					await idle;
 					expect(refusals).toBeGreaterThanOrEqual(proxyTold ? 3 : 2);
-					expect(set.untold(1)).toEqual([]);
+					expect(set.untold(chat)).toEqual([]);
 					return;
 				}
 
@@ -1638,29 +1739,28 @@ done
 					notes = pushNotes(set, () => true, log);
 					const feed = await notes.feed({
 						subscribeCommits: () => () => {},
-						conversation: async () => ({ id: ROOT_CONVERSATION_ID }),
+						conversation: async () => ({ id: chat }),
 						snapshot: async () => undefined,
 						commit: async () => undefined,
 					} as unknown as Harness, async (_conversation, input) => {
-						expect(set.untold(ROOT_CONVERSATION_ID, () => false).map(({ text }) => text)).toEqual(expectedFailures);
-						if (remoteNoted) {
-							expect(await Bun.file(join(root, "..", "vm")).text()).toBe("running\n");
-							expect(git(folder, "config", "--file", ".git/neuve-outbox/config", "--get", "neuve.untold"))
-								.toEndWith(":" + Buffer.from(expectedFailures[0]!).toString("base64"));
+						expect(set.untold(chat, () => false).map(({ text }) => text)).toEqual(expectedFailures);
+						if (history) {
+							expect(await Bun.file(join(root, "..", "vm")).text()).toBe("stopped\n");
+							expect((await pushOutcomeLog(history.session).owed(chat)).map(({ text }) => text)).toEqual(expectedFailures);
 						}
 						submitted.push(input.content);
 						return {} as Submission;
 					});
 					closeFeed = feed.close;
-					idle = notes.onIdle(ROOT_CONVERSATION_ID);
-				} else if (takeAfterIdle || retainedSuccess) idle = set.idle(1);
+					idle = notes.onIdle(chat);
+				} else if (takeAfterIdle || retainedSuccess) idle = set.idle(chat);
 				await rm(stall, { force: true });
 				release.resolve();
 				await idle;
 				if (previouslyReported || matchingFailures || remoteNoted) {
 					const quoted = expectedFailures.map((text) => text.trim()).join("\n\n").replace(/^/gm, "> ");
 					expect(submitted).toEqual([`[Neuve system note] A push of your commits failed after your turn ended. Its output:\n${quoted}\n\nTell the person what failed.`]);
-					if (remoteNoted) expect(() => git(folder, "config", "--file", ".git/neuve-outbox/config", "--get", "neuve.untold")).toThrow();
+					if (history) expect(await pushOutcomeLog(history.session).owed(chat)).toEqual([]);
 					if (previouslyReported) {
 						socket = await connect();
 						const offset = received.length;
@@ -1669,13 +1769,13 @@ done
 						while (received.length < offset + 3) await Bun.sleep(10);
 						expect(Buffer.from(JSON.parse(received[offset + 1]!).params.chunk, "base64").toString())
 							.toBe("\nYour commits are still being sent to the host.\n");
-						const ended = notes!.onIdle(ROOT_CONVERSATION_ID);
+						const ended = notes!.onIdle(chat);
 						await rm(stall);
 						await ended;
 						expect(submitted).toHaveLength(1);
 					}
 				} else if (takeAfterIdle) {
-					expect(set.untold(1)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
+					expect(set.untold(chat)).toEqual([{ cwd: folder, id: expect.any(String), text: expect.stringContaining(remoteFailed ? forwardLine : "gitmodulesUrl") }]);
 				} else if (outcome === "late refusal") {
 					let output = "";
 					await env.exec("true", { onOutput: text => { output += text; } }, BACKGROUND_CONTEXT);
@@ -1692,11 +1792,11 @@ done
 					expect(output).not.toContain("Your commits reached the host.");
 				} else {
 					if (retainedSuccess) {
-						expect([...set.untold(1)]).toEqual([]);
+						expect([...set.untold(chat)]).toEqual([]);
 						socket = await connect();
 					}
 					while (recovering && refusals < stalled) await Bun.sleep(10);
-					if (repeats) expect(set.untold(1, () => false).map(({ text }) => text)).toEqual([expect.stringContaining("gitmodulesUrl")]);
+					if (repeats) expect(set.untold(chat, () => false).map(({ text }) => text)).toEqual([expect.stringContaining("gitmodulesUrl")]);
 					const offset = received.length;
 					socket.send(JSON.stringify({ id: stalled + 1, method: "process/start", params: {} }));
 					while (received.length < offset + 3) await Bun.sleep(10);
@@ -1708,13 +1808,14 @@ done
 					if (repeats) expect(output.match(/The commit push failed again\./g)).toHaveLength(1);
 					expect(JSON.parse(received[offset + 2]!)).toMatchObject({ method: "process/exited", params: { processId: retainedSuccess ? "1" : String(stalled + 1), seq: 3, exitCode: 0 } });
 				}
-				expect(set.untold(1)).toEqual([]);
+				expect(set.untold(chat)).toEqual([]);
 				socket.close();
 			} finally {
 				release.resolve();
 				await rm(stall, { force: true });
 				await closeFeed?.();
 				await set.close();
+				await history?.session.close(BACKGROUND_CONTEXT);
 			}
 		});
 	},

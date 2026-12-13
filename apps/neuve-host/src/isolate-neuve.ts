@@ -194,6 +194,16 @@ async function bindCommits({ command, clone, lane, git, source, say }: {
 	return { head, worktree };
 }
 
+/** Masks host credentials and private paths in output passed to a chat. */
+export function redactNeuveOutput(text: string, paths: string[]): string {
+	const secrets = Object.entries(workerEnv()).flatMap(([key, value]) => value && secretName(key) ? [value] : []);
+	return maskCredentials(text, [...paths, ...secrets])
+		.replace(/\bBearer\s+[^\s"']+/gi, "Bearer <masked>")
+		.replace(/(https?:\/\/)[^/\s"']+@/gi, "$1<masked>@")
+		.replace(/([?&](?:access_token|token|key)=)[^&\s"']+/gi, "$1<masked>")
+		.replace(/\.git\/neuve(?=\/|[\s"']|$)/g, "<store>");
+}
+
 /** The pipe fixes the caller. The CLI opens only copies of the files read through that pipe. */
 export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], source: Source): Promise<Result> {
 	const { chat, channel, project, clone, host, log, signal, run } = source;
@@ -202,14 +212,7 @@ export async function answerNeuve({ argv, cwd, stdin }: NeuveCall["request"], so
 	let directory: string | undefined;
 	let storeDirectory = "";
 	let notices = "";
-	const redact = (text: string) => {
-		const secrets = Object.entries(workerEnv()).flatMap(([key, value]) => value && secretName(key) ? [value] : []);
-		return maskCredentials(text, [storeDirectory, directory ?? "", ...secrets])
-			.replace(/\bBearer\s+[^\s"']+/gi, "Bearer <masked>")
-			.replace(/(https?:\/\/)[^/\s"']+@/gi, "$1<masked>@")
-			.replace(/([?&](?:access_token|token|key)=)[^&\s"']+/gi, "$1<masked>")
-			.replace(/\.git\/neuve(?=\/|[\s"']|$)/g, "<store>");
-	};
+	const redact = (text: string) => redactNeuveOutput(text, [storeDirectory, directory ?? ""]);
 	try {
 		if (!name) throw new Refusal("This command is unavailable in an isolate.");
 		const parsed = parse(argv, name);
