@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -43,6 +44,7 @@ import {
   recordsReviewFeed,
   readReviewFeedSnapshot,
 } from "../src/workspace-native-review";
+import { setupDirectoryIn } from "../src/installation";
 import { execute, withStore } from "../src/records-cli";
 import { requestRangeReview } from "../src/review-cli";
 import {
@@ -74,6 +76,33 @@ const git = (...args: string[]) => {
   if (r.exitCode) throw new Error(r.stderr.toString());
   return r.stdout.toString().trim();
 };
+const cliIn =
+  (cwd: string) =>
+  (env: NodeJS.ProcessEnv, ...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../src/cli.ts"),
+        ...args,
+      ],
+      {
+        cwd,
+        env: {
+          ...process.env,
+          NEUVE_SESSION: "",
+          NEUVE_WORKSPACE_PROJECT: "",
+          ...env,
+        },
+      },
+    );
+    return {
+      code: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
+
 const mockProcessTable = (rows: string, owner?: number) => {
   const bin = mkdtempSync(join(tmpdir(), "native-review-process-table-"));
   const path = process.env.PATH;
@@ -645,6 +674,68 @@ test("the Records request feed advances past a missing presentation", async () =
     warning.mockRestore();
   }
 }, 15000);
+
+test("a chat opened after setup can record and list proof once the database exists", async () => {
+  const project = mkdtempSync(join(tmpdir(), "native-review-setup-"));
+  const channel = "setup-fixture";
+  const open = () =>
+    Sessions.openAceChannelSession(project, channel, (error) => {
+      throw error;
+    });
+  const restore = mockProcessTable(
+    `${process.pid} 1 Sat Oct 17 13:30:35 2026 bun`,
+    process.pid,
+  );
+  try {
+    git("clone", "--quiet", root, project);
+    const location = await execute(resolveStoreLocation(project));
+    expect(await open()).toBeUndefined();
+    expect(existsSync(location.directory)).toBe(false);
+
+    mkdirSync(setupDirectoryIn(location), { recursive: true });
+    expect(existsSync(location.database)).toBe(false);
+    const close = await open();
+    try {
+      expect(close).toBeFunction();
+      await execute(withStore(project, "create", Effect.void));
+      const cli = cliIn(project);
+      const env = {
+        ...Identity.aceChatEnvironment(channel, 7),
+        NEUVE_ISOLATE_LANE: "",
+      };
+      const { actorId } = Identity.aceChatIdentity(channel, 7);
+      const range = `${base}..${head}`;
+      const recorded = cli(
+        env,
+        "proof",
+        "record",
+        range,
+        "--kind",
+        "log",
+        "--text",
+        "output",
+        "--claim",
+        "First chat",
+        "--requirement",
+        "Keep the chat's proof",
+        "--json",
+      );
+      expect(recorded.code).toBe(0);
+      const proof = JSON.parse(recorded.stdout);
+      expect(proof).toMatchObject({ status: "recorded", caller: { actorId } });
+      const listed = cli(env, "proof", "list", range, "--json");
+      expect(listed.code).toBe(0);
+      expect(JSON.parse(listed.stdout).records).toMatchObject([
+        { id: proof.id, recorder: { actorId } },
+      ]);
+    } finally {
+      await close?.();
+    }
+  } finally {
+    restore();
+    rmSync(project, { recursive: true, force: true });
+  }
+}, 30_000);
 
 // A missing worker process row must leave channel startup available.
 test("a channel worker with no process row opens without a live session", async () => {
@@ -1794,30 +1885,7 @@ test("only a build's reviewer can list its implementers' proof across chats shar
   );
   git("-C", mirror, "update-ref", otherRef, other);
   git("fetch", "--quiet", mirror, `${otherRef}:${otherRef}`);
-  const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => {
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        "--no-env-file",
-        join(import.meta.dir, "../src/cli.ts"),
-        ...args,
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          NEUVE_SESSION: "",
-          NEUVE_WORKSPACE_PROJECT: "",
-          ...env,
-        },
-      },
-    );
-    return {
-      code: result.exitCode,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-    };
-  };
+  const cli = cliIn(root);
   const landed = git(
     "commit-tree",
     `${head}^{tree}`,

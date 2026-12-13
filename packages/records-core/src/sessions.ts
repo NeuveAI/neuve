@@ -229,7 +229,11 @@ export const openAceChannelSession = (
         Effect.orElseSucceed(() => undefined),
       );
       const fs = yield* FileSystem;
-      if (location === undefined || !(yield* fs.exists(location.database)))
+      if (location === undefined) return;
+      if (
+        !(yield* fs.exists(location.database)) &&
+        !(yield* fs.exists(join(location.directory, "setup")))
+      )
         return;
       const row = snapshotProcesses()?.get(process.pid);
       if (row === undefined)
