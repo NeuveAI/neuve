@@ -293,6 +293,8 @@ Without the GitHub CLI: download install.sh from the release's page on GitHub, s
 GitHub token that can read $repo, then run sh install.sh. The token is sent only to GitHub, in a
 request header. It never appears in a command line, a file or the output.
 
+Options taking a value also accept --option=value.
+
 Options:
   --version <version>  The release to install, such as 0.1.0-preview.1, or latest for the newest
                        release, previews included. Default: $default_note
@@ -313,15 +315,19 @@ HELP
 }
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --version|--prefix|--archive|--checksums|--with|--ace-archive)
-            [ "$#" -ge 2 ] || fail "$1 needs a value."
+        --version|--version=*|--prefix|--prefix=*|--archive|--archive=*|--checksums|--checksums=*|--with|--with=*|--ace-archive|--ace-archive=*)
+            option=${1%%=*}
             case "$1" in
-                --version) version=$2; version_option="The version" ;; --prefix) prefix=$2 ;;
-                --archive) archive=$2 ;; --checksums) checksums=$2 ;;
-                --with) [ "$2" = ace ] || fail '--with accepts ace.'; with_ace=$2 ;;
-                --ace-archive) ace_archive=$2 ;;
+                *=*) value=${1#*=}; shift ;;
+                *) [ "$#" -ge 2 ] || fail "$1 needs a value."
+                   value=$2; shift 2 ;;
             esac
-            shift 2 ;;
+            case "$option" in
+                --version) version=$value; version_option="The version" ;; --prefix) prefix=$value ;;
+                --archive) archive=$value ;; --checksums) checksums=$value ;;
+                --with) [ "$value" = ace ] || fail '--with accepts ace.'; with_ace=$value ;;
+                --ace-archive) ace_archive=$value ;;
+            esac ;;
         --no-modify-path) no_path=1; shift ;;
         --no-skills) no_skills=1; shift ;;
         --force) force=1; shift ;;
