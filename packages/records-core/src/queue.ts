@@ -233,8 +233,9 @@ export class JobQueue extends Context.Service<
       readonly states: ReadonlyArray<JobState>;
       readonly limit: number;
     }) => Effect.Effect<ReadonlyArray<Job>, QueueError>;
+    /** Returns no job when it is absent or its kind belongs to a newer build. */
     readonly inspect: (
-      seq: number,
+      by: number | { readonly dedupeKey: string },
     ) => Effect.Effect<Option.Option<Job>, QueueError>;
     /**
      * Ends a waiting or delayed job as failed with cause `Dropped`; an active job is refused. A
@@ -523,11 +524,11 @@ export const layer = Layer.effect(
     const write = <A, E, R>(program: Effect.Effect<A, E, R>) =>
       sql.withTransaction(Effect.andThen(assertCompatible, program));
 
-    /** A job by its sequence; none when absent or of a newer build's kind, left to it. */
-    const read = (seq: number) =>
+    const read = (by: number | { readonly dedupeKey: string }) =>
       Effect.gen(function* () {
         const [row] = yield* sql`SELECT ${sql.literal(COLUMNS)} FROM jobs
-          WHERE job_seq = ${seq} AND ${sql.in("kind", KNOWN_JOB_KINDS)}`;
+          WHERE ${typeof by === "number" ? sql`job_seq = ${by}` : sql`dedupe_key = ${by.dedupeKey}`}
+            AND ${sql.in("kind", KNOWN_JOB_KINDS)}`;
         if (row === undefined) return Option.none<Job>();
         return Option.some(yield* decode(row));
       });
@@ -885,8 +886,8 @@ export const layer = Layer.effect(
         return yield* Effect.forEach(rows, decode);
       });
 
-    const inspect = (seq: number) =>
-      Effect.andThen(assertCompatible, read(seq));
+    const inspect = (by: number | { readonly dedupeKey: string }) =>
+      Effect.andThen(assertCompatible, read(by));
 
     /** Whether no worker holds the store; false when that cannot be told. */
     const unheld = Effect.gen(function* () {

@@ -33,7 +33,11 @@ import { tabs } from "./tabs";
 import { config } from "./host-config";
 import { config as hostHome } from "./config";
 import { isolates, leftBehind } from "./isolate";
+import { neuveAdmission } from "./isolate-neuve";
+import { isolatedLane } from "./review";
+import { runtimeHooks } from "./runtime-hooks";
 import { bringIn, forwardOutbox } from "./arrivals";
+import { pushNotes } from "./push-notes";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
@@ -91,11 +95,23 @@ const envs = new Map<string, NodeExecutionEnv>();
 /** With isolates set up, a chat's calls run only in its isolate; the host's own Git calls name no chat. */
 const isolatesRoot = record.isolated ? config.isolates : undefined;
 const isolationLanes = config.lanes && paths.lanes ? { lanes: paths.lanes, name: record.prefix || record.name } : undefined;
+const neuve = runtimeHooks().worker?.neuve;
 const isolated = isolatesRoot ? isolates({
 	root: isolatesRoot,
 	channel: id,
 	project: record.project,
 	...(isolationLanes ? { lanes: isolationLanes } : {}),
+	...(neuve ? { neuve: {
+		command: neuve.command,
+		admit: neuveAdmission(chat => neuve.holdsAgent(id, chat)),
+		reviews: chat => channel.reviewed(chat),
+		async lane(chat: number, cwd: string) {
+			const held = await channel.laneAt(cwd);
+			if (held?.chat !== chat) return;
+			const lane = await isolatedLane(record, chat, held.name);
+			if (lane.path === cwd) return { ...lane, base: held.base };
+		},
+	} } : {}),
 	shared: [
 		{ source: join(homedir(), ".agents", "skills"), target: "/root/.agents/skills" },
 		...(config.skills ? [{ source: config.skills, target: config.skills }] : []),
@@ -107,7 +123,7 @@ const isolated = isolatesRoot ? isolates({
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
 		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log,
-			holder: async (cwd): Promise<number | undefined> => await channel.laneHolder(cwd) }),
+			holder: async (cwd): Promise<number | undefined> => (await channel.laneAt(cwd))?.chat }),
 	},
 	log,
 }) : undefined;
@@ -121,7 +137,13 @@ const storage = await workerStorage(id, paths.base, paths.storage);
 const closeSession = await Sessions.openAceChannelSession(record.project, id, (error) =>
 	log("warn", "worker.session.unavailable", failure(error)),
 );
-const channel = await openChannel({
+let exiting = false;
+let frozen = false;
+const pushOutcomes = isolated && pushNotes(isolated, () => {
+	const current = catalog.read(id);
+	return !exiting && !frozen && !current.archived && !current.moving && !current.hosted;
+}, log);
+const channel: Channel = await openChannel({
 	id,
 	name: record.name,
 	prefix: record.prefix,
@@ -132,9 +154,13 @@ const channel = await openChannel({
 	onActivity: (at) => catalog.activity(id, at),
 	onBusy: (busy) => catalog.busy(id, busy),
 	onRun: (ran) => catalog.ran(id, ran),
-	onIdle: (chat) => {
-		void isolated?.idle(chat).catch((error: unknown) => log("warn", "isolate.stop.failed", { chat, ...failure(error) }));
-	},
+	...(isolated && pushOutcomes ? {
+		feed: (harness, submitInput) => {
+			isolated.bindPushOutcomes(harness);
+			return pushOutcomes.feed(harness, submitInput);
+		},
+		onIdle: chat => { void pushOutcomes.onIdle(chat); },
+	} : {}),
 	onSaid: (said) => catalog.said(id, said),
 	owner: record.owner,
 	project: record.project,
@@ -197,11 +223,9 @@ const channel = await openChannel({
 
 const clients = new Set<Socket>();
 let quiet = Date.now();
-let exiting = false;
 /** Requests between admission and reply; a move waits for them so none lands after its snapshot. */
 let admitting = 0;
 let drained = Promise.withResolvers<void>();
-let frozen = false;
 
 /** Stop admitting requests, let admitted ones finish, then exit if no work remains for the move. */
 async function freeze(): Promise<void> {

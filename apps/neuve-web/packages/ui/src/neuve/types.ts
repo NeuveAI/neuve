@@ -915,12 +915,13 @@ export interface ReviewDeskData {
     /** With `sections`, only the lead before them. */
     briefing: Array<BriefingSegment>
     /**
-     * What Records wrote about the unit, in its words (a briefing that
-     * failed or was cut, lines that didn't read, what couldn't be carried):
-     * the text `briefing` leads with, kept apart for the stops that don't
+     * That the unit's lines didn't read in full, in Records' words: the
+     * text `briefing` leads with, kept apart for the stops that don't
      * show the briefing as text, Facts and Explained without rows.
      */
     briefingNotes?: Array<string>
+    /** The gaps Records disclosed about the unit, in its words, each listed as a gap above the briefing at every stop. */
+    gaps?: Array<string>
     /** A joined unit's changes, in file order; only when there are two or more. */
     sections?: Array<BriefingSection>
     stats: string

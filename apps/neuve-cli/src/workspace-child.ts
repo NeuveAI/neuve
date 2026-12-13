@@ -1,5 +1,63 @@
 import { closeSync, openSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
+
+/** Returns the command to run the lane's compiled workspace on its project clone. */
+export function laneWorkspaceCommand(
+  neuve: string,
+  lane: string,
+  profileFile: string,
+  repository: string,
+) {
+  return [
+    neuve,
+    "workspace",
+    "--source",
+    lane,
+    "--profile",
+    profileFile,
+    "--repo",
+    repository,
+    "--web-port",
+    "0",
+    "--port",
+    "0",
+    "--loopback",
+  ];
+}
+
+type Checkout = { executable: string; source: string };
+
+/** Compiled workspaces serve the bundled review desk even with --source. */
+export function reviewWebCheckout(
+  compiled: boolean,
+  code: { kind: "installed" } | ({ kind: "source" } & Checkout),
+): Checkout | undefined {
+  if (compiled || code.kind === "installed") return undefined;
+  return { executable: code.executable, source: code.source };
+}
+
+/** Returns the review server's command and working directory for a binary or checkout. */
+export function reviewWebProcess(
+  project: string,
+  checkout?: Checkout & { directory: string },
+) {
+  if (checkout === undefined)
+    return {
+      command: [process.execPath, "workspace", "review-web"],
+      cwd: project,
+    };
+  const cwd = join(checkout.source, "apps/neuve-web/apps/web");
+  return {
+    command: [
+      checkout.executable,
+      "--no-env-file",
+      join(cwd, "serve.ts"),
+      checkout.directory,
+    ],
+    cwd,
+  };
+}
 
 export async function closeChild(child: Bun.Subprocess): Promise<void> {
   if (child.exitCode !== null) return;

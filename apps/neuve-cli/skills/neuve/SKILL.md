@@ -48,7 +48,7 @@ Read the one you need, when you need it:
 | [references/request-review.md](references/request-review.md) | Requesting a review of a range and reading its receipt, jobs and worker |
 | [references/lanes-and-dispositions.md](references/lanes-and-dispositions.md) | What a review says, who decides each lane, and what you do with it |
 | [references/desk.md](references/desk.md) | Sending a person to the batch overview and review desk |
-| [references/proof.md](references/proof.md) | As the implementer, recording proof of your work before you hand it over; saying what makes your session hard |
+| [references/proof.md](references/proof.md) | As the implementer, recording proof of your work before you hand it over; justifying your position on a finding; saying what makes your session hard |
 | [references/inner-loop-scope.md](references/inner-loop-scope.md) | Reading code and scope before implementing or reviewing |
 | [references/inner-loop-reviewer.md](references/inner-loop-reviewer.md) | Reviewing an implementer's work before a Neuve review: how you work, what you own, and your report |
 | [references/final-reviewer.md](references/final-reviewer.md) | Reviewing a finished range in final review: what your verdict becomes on each lane, and suggested reviews |

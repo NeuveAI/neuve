@@ -1650,6 +1650,165 @@ export const FeedbackRecordedV2 = event(
   }),
 ).extend({ refs: z.never().optional() });
 
+/** Longest text of one turn of a disagreement, in characters. */
+export const DISAGREEMENT_TEXT_MAX = 2_000;
+const DisagreementText = boundedText(DISAGREEMENT_TEXT_MAX);
+const RepositoryPath = z.string().min(1).max(4_096);
+
+/**
+ * What a turn of a disagreement cites, read at the head of its record's range: lines of code, a
+ * done-when condition by its id, or a line of a committed decisions file with its words as they
+ * stood at that commit.
+ */
+export const DisagreementCite = z.discriminatedUnion("kind", [
+  z
+    .strictObject({
+      kind: z.literal("lines"),
+      path: RepositoryPath,
+      startLine: z.int().min(1),
+      endLine: z.int().min(1),
+    })
+    .refine(
+      (lines) => lines.endLine >= lines.startLine,
+      "endLine precedes startLine",
+    ),
+  z.strictObject({ kind: z.literal("condition"), conditionId: ScopeItemId }),
+  z.strictObject({
+    kind: z.literal("decision"),
+    path: RepositoryPath,
+    line: z.int().min(1),
+    quote: boundedText(512),
+  }),
+]);
+export type DisagreementCite = z.infer<typeof DisagreementCite>;
+const DisagreementCites = z.array(DisagreementCite).max(32);
+
+/** What a disagreement is about: a code defect, the scope, or a recorded decision. */
+export const DisagreementSubject = z.enum(["bug", "scope", "decision"]);
+export type DisagreementSubject = z.infer<typeof DisagreementSubject>;
+
+/** Every record of a disagreement names the range its writer was on and, for an agent, its session. */
+const DisagreementAttribution = Attribution.extend({ range: Range });
+
+/**
+ * An implementer disputes one finding the inner-loop reviewer gave, and says why. The finding is
+ * quoted as the reviewer gave it, with its kind and lines; `findingId` is a hash of its lines, kind
+ * and words. A bug is disputed over the finding itself; a scope disagreement over a done-when
+ * condition; a decision disagreement over a line of a decisions file. The answer cites code, a
+ * condition or a decision, unless the target already is one. The reviewed commit is the range's
+ * head, and one finding is disputed once per reviewed commit. Nothing else of the review is
+ * recorded. Text is held inline and kept, as a person's feedback note is.
+ */
+export const DisagreementRecorded = event(
+  "review.disagreement-recorded@1",
+  z
+    .strictObject({
+      source: z.literal("inner-loop"),
+      subject: DisagreementSubject,
+      target: z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("finding") }),
+        DisagreementCite.options[1],
+        DisagreementCite.options[2],
+      ]),
+      /** The cycle's position among its branch's cycles; null with no cycle on the branch. */
+      branchCycle: z.int().positive().nullable(),
+      positions: z.strictObject({
+        raised: z.strictObject({
+          by: z.literal("reviewer"),
+          findingId: Sha256,
+          kind: FindingKindV3,
+          about: FindingAbout,
+          anchor: SidedLineRange,
+          text: DisagreementText,
+          evidence: DisagreementCites,
+        }),
+        answered: z.strictObject({
+          by: z.literal("implementer"),
+          text: DisagreementText,
+          evidence: DisagreementCites,
+        }),
+      }),
+    })
+    .refine(
+      (p) =>
+        ({ bug: "finding", scope: "condition", decision: "decision" })[
+          p.subject
+        ] === p.target.kind,
+      "a bug is over the finding, a scope disagreement over a condition, a decision disagreement over a decision",
+    )
+    .refine(
+      (p) =>
+        p.target.kind !== "finding" || p.positions.answered.evidence.length > 0,
+      "a justification cites code lines, a condition or a decision",
+    ),
+  DisagreementAttribution.extend({ sessionId: SessionId }),
+).extend({ causation: z.never().optional(), refs: z.never().optional() });
+
+/**
+ * A later turn of a disagreement, by either side, caused by its opening. The reviewer's side names
+ * `statedIn`: its own `turn.ended@1` from before the disagreement was opened, so its verdict was
+ * given before the answer to it was on record.
+ */
+export const DisagreementReplied = event(
+  "review.disagreement-replied@1",
+  z
+    .strictObject({
+      by: z.enum(["reviewer", "implementer"]),
+      text: DisagreementText,
+      evidence: DisagreementCites,
+      statedIn: Ulid.optional(),
+    })
+    .refine(
+      (p) => (p.by === "reviewer") === (p.statedIn !== undefined),
+      "the reviewer's side names its turn, and only it",
+    ),
+  DisagreementAttribution.extend({ sessionId: SessionId }),
+).extend({
+  causation: Causation.extend({
+    causedBy: Ulid,
+    supersedes: z.never().optional(),
+  }),
+  refs: z.never().optional(),
+});
+
+/**
+ * How a disagreement ended: the raised finding `held`, was `withdrawn`, or was `sent-to-person`
+ * where the record does not say which side wins. The reviewer settles it (naming its turn, as a
+ * reply does); a person settles only one sent to them. A later settlement supersedes the current
+ * one; every settlement stays in the log. A withdrawal by the reviewer cites what showed it wrong.
+ * It says how the disagreement ended, never who was right.
+ */
+export const DisagreementSettled = event(
+  "review.disagreement-settled@1",
+  z
+    .strictObject({
+      resolution: z.enum(["held", "withdrawn", "sent-to-person"]),
+      settledBy: z.enum(["reviewer", "person"]),
+      reason: DisagreementText,
+      evidence: DisagreementCites,
+      statedIn: Ulid.optional(),
+    })
+    .refine(
+      (p) => (p.settledBy === "reviewer") === (p.statedIn !== undefined),
+      "the reviewer names its turn, and only it",
+    )
+    .refine(
+      (p) => p.settledBy === "reviewer" || p.resolution !== "sent-to-person",
+      "a person holds or withdraws",
+    )
+    .refine(
+      (p) =>
+        p.settledBy !== "reviewer" ||
+        p.resolution !== "withdrawn" ||
+        p.evidence.length > 0,
+      "a withdrawal cites what showed the finding wrong",
+    ),
+  DisagreementAttribution,
+).extend({
+  causation: Causation.extend({ causedBy: Ulid }),
+  refs: z.never().optional(),
+});
+
 /**
  * A person cleared the Reviews page's default list ("Clear"), or undid it (`restore`). The
  * repository's latest one decides: after a clear, "Waiting on you" lists only the reviews run after
@@ -1882,6 +2041,9 @@ export const RecordEvent = z.discriminatedUnion("kind", [
   VentRecorded,
   QueryRecorded,
   FeedbackRecordedV2,
+  DisagreementRecorded,
+  DisagreementReplied,
+  DisagreementSettled,
   ReviewListCleared,
   TurnRecoveryRecorded,
   TurnRecoveryPublished,

@@ -6,6 +6,7 @@ import {NativeSourceRequestSchema, NativeAuthorityReceiptSchema, type NativeSour
 import * as privateLog from "./private-log";
 import {buildBranch, buildWorktree, lanes as externalLanes, isPlaced} from "@ace/channel/external-lanes";
 import { SharedWork } from "@neuve/records-core/shared-work";
+import { Starter } from "@neuve/records-core/capture";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -20,7 +21,7 @@ import { usable } from "@ace/channel/models";
 import { channelOperations, ExtensionRequestSchema, MUTATING } from "@ace/channel/operations";
 import type { Planning } from "@ace/channel/planning";
 import type { Review } from "@ace/channel/review";
-import { config, configure, CONFIG_VARIABLE, GIT_LOCAL, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
+import { config, configure, CONFIG_VARIABLE, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
 import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
@@ -58,6 +59,10 @@ type ScopeResult = {
 
 /** What root's worker entry provides: the provider lane's models, built in the worker's process. */
 export type WorkerSetup = {
+	neuve?: {
+		command: readonly string[];
+		holdsAgent(channel: string, chat: number): boolean;
+	};
 	extensions?(context: WorkerContext): {
 		extensions: readonly Extension[];
 		ownTools?: Options["ownTools"];
@@ -154,7 +159,7 @@ export async function openWorkerStorage(
 export async function runWorker(setup: WorkerSetup): Promise<void> {
 	configure(JSON.parse(process.env[CONFIG_VARIABLE] || "null"));
 	applyWorkerEnvironment();
-	for (const name of GIT_LOCAL) delete process.env[name];
+	for (const name of Starter.GIT_LOCAL) delete process.env[name];
 	const id = process.argv.at(-1)!;
 	process.argv[2] = id;
 	configureRuntime({worker: setup});
@@ -215,7 +220,8 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,
 			...config.build,
-			neuve: await installedNeuve(),
+			isolated: !!isolates,
+			neuve: isolates ? undefined : await installedNeuve(),
 			readBranch,
 		},
 		...(build ? { build } : {}),
@@ -257,14 +263,18 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 			...(additional?.ownTools ? { ownTools: additional.ownTools } : {}),
 			...(setup.review ? {
 				feed: async (harness, submitInput) => {
+					const additionalFeed = await options.feed?.(harness, submitInput);
 					const adapter = nativeReview(options.id);
 					try {
 						const feed = await startReviewFeed(harness, adapter.source, submitInput, {
 							log: privateLog.log,
 							enabled: () => { const record = catalog.read(options.id); return !record.archived && !record.moving && !record.hosted; },
 						});
-						return { pending: feed.pending, close: async () => { adapter.close(); await feed.close(); } };
-					} catch (error) { adapter.close(); throw error; }
+						return {
+							pending: () => feed.pending() || additionalFeed?.pending() === true,
+							close: async () => { adapter.close(); await Promise.all([feed.close(), additionalFeed?.close()]); },
+						};
+					} catch (error) { adapter.close(); await additionalFeed?.close(); throw error; }
 				},
 			} : {}),
 			defaultModel: async () => {
@@ -471,5 +481,5 @@ export function applyWorkerEnvironment(): void {
 	process.env.ACE_PORT = String(config.port);
 	process.env.ACE_USER = config.user;
 	process.env[CONFIG_VARIABLE] = JSON.stringify(config);
-	for (const name of GIT_LOCAL) delete process.env[name];
+	for (const name of Starter.GIT_LOCAL) delete process.env[name];
 }

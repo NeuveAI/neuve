@@ -78,8 +78,9 @@ test("an Ace chat needs its own live worker as the nearest session owner", async
         subagentId: "7",
       }),
     },
-    mismatched: { _tag: "None" },
-    missing: { _tag: "None" },
+    // No chat of the channel is named, but the channel still encloses the call.
+    mismatched: { _tag: "None", aceChannel: "channel-a" },
+    missing: { _tag: "None", aceChannel: "channel-a" },
     unavailable: { _tag: "Unavailable" },
     nearer: {
       _tag: "Linked",

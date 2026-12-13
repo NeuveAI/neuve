@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { agentRef, pushCommand, receiveFromIsolate, receivePush } from "../src/door";
 
 // These drive the door with the same push command an isolate runs, from a local clone over pipes,
@@ -61,6 +61,23 @@ test("a commit lands at the chat's own ref and the push ends by itself", async (
 		await git(clone, ["commit", "--quiet", "-am", "second"]);
 		const next = await git(clone, ["rev-parse", "HEAD"]);
 		expect(await push(clone, door, "chat-1")).toMatchObject({ before: head, after: next, ended: true });
+	});
+});
+
+// A rejecting mirror hook makes a missing core.hooksPath override observable on a valid push.
+test("a relative mirror runs only the door's hook and accepts only the chat's own ref", async () => {
+	await fixture(async ({ clone, door }) => {
+		await git(clone, ["init", "--quiet", "--bare", door]);
+		const update = join(door, "hooks", "update");
+		await Bun.write(update, "#!/bin/sh\nexit 1\n");
+		await chmod(update, 0o755);
+
+		const repository = relative(process.cwd(), door);
+		const head = await git(clone, ["rev-parse", "HEAD"]);
+		expect((await push(clone, repository, "chat-1")).after).toBe(head);
+		const other = await push(clone, repository, "chat-1", pushCommand("chat-2"));
+		expect(other.pushed).toContain("The door takes no push to refs/neuve/agents/chat-2.");
+		expect(await git(door, ["for-each-ref", "--format=%(refname)"])).toBe(agentRef("chat-1"));
 	});
 });
 

@@ -1,3 +1,4 @@
+import { isolated, isolateLane } from "./isolate-lane.ts";
 import { resolve } from "node:path";
 import {
   parseCliArgs,
@@ -10,12 +11,15 @@ import type { SqlClient } from "effect/sql/SqlClient";
 import { ProofInput } from "@neuve/records-schema";
 import {
   Blobs,
+  Caller,
+  Identity,
   Proofs,
   PublishedPackets,
   ReviewStats,
 } from "@neuve/records-core";
 import { ProofTools } from "@neuve/harness";
-import { execute, withStore, write } from "./records-cli.ts";
+import { execute, write } from "./records-cli.ts";
+import { withProjectStore } from "./setup-status.ts";
 
 export const PROOF_HELP = `Usage:
   neuve proof record <base>..<head> --kind <kind> --claim <text> --requirement <text>
@@ -72,7 +76,6 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
       repo: { type: "string" },
     },
   });
-  const repository = resolve(values.repo ?? process.cwd());
   const text = values.stdin === true ? await readStdin() : values.text;
   const parsed = ProofInput.safeParse({
     kind: values.kind,
@@ -95,12 +98,16 @@ const recordCommand = async (args: ReadonlyArray<string>) => {
       `Not recorded: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ")}`,
     );
   }
+  const directory = resolve(values.repo ?? process.cwd());
   const override = values.session ?? process.env["NEUVE_SESSION"];
   const result = await execute(
-    withStore(repository, "write", (location) =>
+    withProjectStore(directory, "write", (location, repository) =>
       Proofs.recordAsCaller(location, {
         repository,
         input: parsed.data,
+        ...(isolateLane?.worktree && {
+          lane: { branch: isolateLane.branch, worktree: isolateLane.worktree },
+        }),
         mask: ProofTools.maskText,
         override: override === "" ? undefined : override,
       }).pipe(Effect.provide(Blobs.layer(location))),
@@ -144,17 +151,36 @@ const listCommand = async (args: ReadonlyArray<string>) => {
     strict: true,
     options: listOptions,
   });
-  const repository = resolve(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const proofs = await execute(
-    withStore(repository, "read", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,
           positionals[0] ?? "",
         );
+        let actorIds: string[] | undefined;
+        if (isolated) {
+          const caller = yield* Caller.resolveCaller(location);
+          if (
+            caller._tag !== "Linked" ||
+            caller.harness !== Identity.ACE_CHANNEL_HARNESS
+          )
+            return yield* Effect.fail(
+              usageFailure("Records could not identify this chat."),
+            );
+          actorIds = [
+            caller.actorId,
+            ...(isolateLane?.reviews ?? []).map(
+              (chat) =>
+                Identity.aceChatIdentity(caller.sessionId, chat).actorId,
+            ),
+          ];
+        }
         return yield* Proofs.list({
           repository,
           range,
+          actorIds,
           ownedPaths: values.path,
         });
       }).pipe(Effect.provide(Blobs.layer(location))),
@@ -178,10 +204,10 @@ const readerCommand = async (args: ReadonlyArray<string>) => {
       repo: { type: "string" },
     },
   });
-  const repository = resolve(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const page = values.page === undefined ? undefined : Number(values.page);
   const text = await execute(
-    withStore(repository, "read", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,
@@ -218,9 +244,9 @@ const statsCommand = async (args: ReadonlyArray<string>) => {
     strict: true,
     options: listOptions,
   });
-  const repository = resolve(values.repo ?? process.cwd());
+  const directory = resolve(values.repo ?? process.cwd());
   const stats = await execute(
-    withStore(repository, "read", (location) =>
+    withProjectStore(directory, "read", (location, repository) =>
       Effect.gen(function* () {
         const range = yield* Proofs.resolveRange(
           repository,

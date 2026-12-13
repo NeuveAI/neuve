@@ -347,9 +347,7 @@ test("a recorded condition this review's Frame has no row for is not called past
   expect(rows[1]!["judgedBy"]).toBeNull();
 });
 
-// Why: a condition shown on two units can be met on one and have no evidence on the other. A log
-// that gave only the worst across them read a met condition as not met, with nothing to show it was
-// met where it was proven. Each unit's own result must be in the row; a summary must say it is one.
+// Each unit keeps its result even when a partial success reads no evidence overall.
 test("conditions.judged gives each unit's own result for a condition, and its overall figure as overall", () => {
   const row = conditionsJudged({
     decision: "d",
@@ -423,24 +421,31 @@ test("conditions.judged gives each unit's own result for a condition, and its ov
         proofIds: ["p1"],
       },
     ],
-    // The overall figure: met on greet.ts, and the note, which holds no attachment and read no
-    // evidence, lowers neither the status nor the proof state.
-    overall: { status: "met", proofState: "proven" },
+    // The unattached note counts for status but has no bearing on the proof state.
+    overall: { status: "no-evidence", proofState: "proven" },
   });
   // No unlabelled verdict sits beside the units' own.
   expect(entry!["status"]).toBeUndefined();
   expect(entry!["proofState"]).toBeUndefined();
 });
 
-// Why: the overall figure is one condition's result across the files that showed it. Evidence of
-// it need not be in every file, so a bystander's no evidence must not cancel met; but a file the
-// condition is attached to is a file it was found on, and its proof counts against the figure.
-test("a condition's overall figure: not met wins, then met, and proof state is the weakest where it is attached, or where shown while attached nowhere", () => {
+// All shown units count for status. Only attachments narrow which units count for proof state.
+test("a condition needs every unit to read met and keeps the weakest proof where attached", () => {
   const unit = (
     path: string,
     status: "met" | "not-met" | "no-evidence",
     proofState: "proven" | "thin" | "out-of-date" | "missing" | null,
   ) => ({ path, status, proofState });
+  expect(overallFigure([], new Set())).toEqual({
+    status: "no-evidence",
+    proofState: null,
+  });
+  expect(
+    overallFigure(
+      [unit("a.ts", "met", "proven"), unit("b.ts", "met", "proven")],
+      new Set(),
+    ),
+  ).toEqual({ status: "met", proofState: "proven" });
   // Not met anywhere is not met overall, whatever else is met.
   expect(
     overallFigure(
@@ -458,8 +463,8 @@ test("a condition's overall figure: not met wins, then met, and proof state is t
       ],
       new Set(["a.ts"]),
     ),
-  ).toEqual({ status: "met", proofState: "out-of-date" });
-  // The same file with no attachment is a bystander, and lowers nothing.
+  ).toEqual({ status: "no-evidence", proofState: "out-of-date" });
+  // Without an attachment the same file still counts for status alone.
   expect(
     overallFigure(
       [
@@ -468,7 +473,7 @@ test("a condition's overall figure: not met wins, then met, and proof state is t
       ],
       new Set(),
     ),
-  ).toEqual({ status: "met", proofState: "proven" });
+  ).toEqual({ status: "no-evidence", proofState: "proven" });
   // Attached nowhere yet, and found on none: each file showing it is judged on its own proof, so
   // the weakest of them is the figure.
   expect(

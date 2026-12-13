@@ -710,6 +710,7 @@ export const readLocalScope = (
   revision: string,
   names: readonly string[],
   checked = false,
+  sourceNames?: readonly string[],
 ) =>
   Effect.gen(function* () {
     const [base, top, directory] = yield* Effect.all(
@@ -735,10 +736,13 @@ export const readLocalScope = (
       [localTree(repository, base), readNamedFiles(root, paths, checked)],
       { concurrency: 2 },
     );
-    const resolved = files.map((file) => {
-      const entry = entries.get(file.path);
+    const resolved = files.map((file, index) => {
+      const path = sourceNames?.[index] ?? file.path;
+      const entry = entries.get(path);
       return {
         ...file,
+        path,
+        namedAs: sourceNames ? [path] : file.namedAs,
         entry: entry?.mode === "120000" ? undefined : entry,
       };
     });

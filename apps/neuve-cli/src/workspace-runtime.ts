@@ -17,14 +17,13 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { config as native } from "@ace/host/config";
 import { settingsRoute, type AnyRouteConfig } from "@neuve/harness/coding";
-import { Starter } from "@neuve/records-core";
+import { Starter } from "@neuve/records-core/capture";
 import { configureRuntime } from "@ace/host/runtime-hooks";
 import { workspaceNativeSources } from "./workspace-native-sources.ts";
 import { routeCodingDefaults } from "./workspace-models.ts";
 import { writeSkillShare } from "./skill-bundle.ts";
 import { findSkillSource } from "./skills-cli.ts";
 import {
-  GIT_LOCAL,
   HostConfigSchema,
   configure,
   bindConfiguredCatalog,
@@ -47,7 +46,7 @@ export function useWorkspaceProject(): void {
   if (!project) return;
   // Consumed here, so channels and workers this command starts keep their own folders.
   delete process.env.NEUVE_WORKSPACE_PROJECT;
-  for (const key of GIT_LOCAL) delete process.env[key];
+  for (const key of Starter.GIT_LOCAL) delete process.env[key];
   process.chdir(project);
 }
 

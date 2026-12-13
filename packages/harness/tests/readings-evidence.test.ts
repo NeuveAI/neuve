@@ -89,7 +89,8 @@ import {
   type RelationsSide,
 } from "../src/relations.ts";
 import type { LaneReviewJudgement } from "../src/readings/answers.ts";
-import { claimVerifyStep } from "../src/readings/claims.ts";
+import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
+import { claimKey, claimVerifyStep, metClaim } from "../src/readings/claims.ts";
 import { codeGaps } from "../src/readings/decide.ts";
 import {
   EVIDENCE_RECIPE,
@@ -3112,6 +3113,81 @@ const PARENT = {
   claim: "2e1f21570f0dc9d0da9e20ad3bd84caedd89e2a797b50af54c9ac72787a1e980",
 };
 
+// Two sections can repeat the same observation with different spacing, cite order or line cites.
+test("a met claim shares its check only for the same file, row, reading and cited records", () => {
+  const path = "count.ts";
+  const row = {
+    row: "D1",
+    status: "met",
+    reading: "Count matches.",
+    cites: ["test", "log"],
+  } as const;
+  const listed = {
+    rowProofs: [
+      { row: "D1", state: "proven", proofIds: ["test", "log", "other"] },
+    ],
+  } as const;
+  const met = metClaim(path, row, listed);
+  expect(met.key).toBe(
+    metClaim(
+      path,
+      {
+        ...row,
+        reading: " COUNT  matches. ",
+        cites: ["log", "count.ts:new:1-1", "test"],
+      },
+      listed,
+    ).key,
+  );
+  expect(met.key).not.toBe(
+    claimKey({
+      path,
+      side: "new",
+      startLine: 1,
+      endLine: 1,
+      text: row.reading,
+    }),
+  );
+  expect(met.key).not.toBe(metClaim("other.ts", row, listed).key);
+  expect(met.key).not.toBe(metClaim(path, { ...row, row: "D2" }, listed).key);
+  expect(met.key).not.toBe(
+    metClaim(path, { ...row, reading: "Count differs." }, listed).key,
+  );
+  expect(met.key).not.toBe(
+    metClaim(path, { ...row, cites: ["log", "other"] }, listed).key,
+  );
+});
+
+// The first large log must leave an excerpt of every other record inside Verify's input.
+test("a met check bounds each artefact and shows where it was cut", () => {
+  const cites = ["log", "test"];
+  const met = metClaim(
+    "count.ts",
+    { row: "D1", status: "met", cites },
+    {
+      rowProofs: [{ row: "D1", state: "proven", proofIds: cites }],
+    },
+  );
+  const step = claimVerifyStep({
+    key: met.key,
+    section: "count",
+    met,
+    condition: "Count all items.",
+    excerpts: met.proofIds.map((id) => ({
+      heading: id + "\n",
+      text: id + " observed " + "x".repeat(VERIFY_INPUT_CHARS),
+    })),
+    turnLimit: 1,
+  });
+  const { task } = step.spec;
+  expect(step.opVersion).toBe(2);
+  expect(step.spec.tools).toEqual([]);
+  expect(task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(task).toContain("log observed");
+  expect(task).toContain("test observed");
+  expect(task.match(/\[context truncated\]/g)).toHaveLength(2);
+});
+
 // Reason: stored answers must be shared exactly when the question is the same.
 test("equal reading evidence shares step keys across runs, and changed evidence moves the keys of steps that read it", async () => {
   const slices = slicesOf(await indexOf());
@@ -3186,6 +3262,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   expect(
     keyOf({
       ...claimWithoutOffered,
+      opVersion: 1,
       inputs: {
         ...claimWithoutOffered.inputs,
         task: sha256Hex(dataBlock("verify-evidence", {}, parentBody)),

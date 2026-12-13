@@ -1128,8 +1128,8 @@ export const briefingGapDeskFixture: ReviewDeskData = {
     ...RECORDS_SUGGESTED,
     lane: "human-suggested",
     position: { index: 3, of: 3 },
-    briefing: text(BRIEFING_GAP_NOTE),
-    briefingNotes: [BRIEFING_GAP_NOTE],
+    briefing: [],
+    gaps: [BRIEFING_GAP_NOTE],
     sections: [
       sectionOf(
         RECORDS_SUGGESTED_SECTIONS[0]!,

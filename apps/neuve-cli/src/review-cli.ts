@@ -1,3 +1,4 @@
+import { cliRequester, isolateLane } from "./isolate-lane.ts";
 import {
   closest,
   parseCliArgs,
@@ -86,7 +87,11 @@ import { thisBuild } from "./cli-command.ts";
 import { startCaptureWorker } from "./worker-cli.ts";
 import { deskLinkLine } from "./review-desk-claim.ts";
 import { REVIEW_DESK_COMMAND } from "./review-desk-config.ts";
-import { requireRepositorySetup, requireReviewGit } from "./setup-status.ts";
+import {
+  requireRepositorySetup,
+  requireReviewGit,
+  withProjectStore,
+} from "./setup-status.ts";
 import { hasRangeSyntax } from "./boundary.ts";
 
 export const REVIEW_HELP = `Usage:
@@ -943,6 +948,7 @@ export const follow = async (
 export type RangeReviewOptions = {
   readonly branch?: string | undefined;
   readonly branchCheckout?: string | undefined;
+  readonly branchHeadRef?: string | undefined;
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
   readonly frozenConfig?: Config.PipelineConfig | undefined;
@@ -1009,6 +1015,7 @@ export const requestRangeReview = async (
             range: rangeText,
             branch: values.branch,
             branchCheckout: values.branchCheckout,
+            branchHeadRef: values.branchHeadRef,
             ...(values.requestId ? { requestId: values.requestId } : {}),
             ...(values.frozenConfig
               ? { frozenConfig: values.frozenConfig }
@@ -1018,8 +1025,7 @@ export const requestRangeReview = async (
               ? { externalSources: values.externalSources }
               : {}),
             requester:
-              values.requester ??
-              (yield* Request.resolveRequester(store, repository)),
+              values.requester ?? (yield* cliRequester(store, repository)),
             stub,
             route,
             ...(values["hybrid-search"] ? { hybridSearch: true } : {}),
@@ -1033,15 +1039,8 @@ export const requestRangeReview = async (
             ),
           );
           const queue = yield* JobQueue.JobQueue;
-          const jobs = yield* queue.list({
-            states: ["waiting", "delayed", "active", "completed", "failed"],
-            limit: 10_000,
-          });
-          const job = jobs.find(
-            (candidate) => candidate.dedupeKey === request.dedupeKey,
-          );
-          if (job === undefined) {
-            // A newer build queued this range's review under its own job kind.
+          const job = yield* queue.inspect({ dedupeKey: request.dedupeKey });
+          if (Option.isNone(job)) {
             const newer = yield* JobQueue.newerJob({
               dedupeKey: request.dedupeKey,
             });
@@ -1058,7 +1057,7 @@ export const requestRangeReview = async (
               : yield* Effect.result(
                   HarnessCommitHybrid.pendingHybrid(repository, request.range),
                 );
-          return { request, job, pending, newer: false as const };
+          return { request, job: job.value, pending, newer: false as const };
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -1451,8 +1450,13 @@ const show = async (
       repository,
       "read",
       Effect.gen(function* () {
-        if (!parsedRun.success)
-          return Option.getOrUndefined(yield* ReviewStats.latestRun(wanted));
+        if (isolateLane || !parsedRun.success)
+          return Option.getOrUndefined(
+            yield* ReviewStats.latestRun(
+              wanted,
+              isolateLane && { ...isolateLane, run: parsedRun.data },
+            ),
+          );
         const id = parsedRun.data;
         const sql = yield* SqlClient;
         const jobs = yield* sql`SELECT 1 FROM jobs
@@ -1685,7 +1689,7 @@ const showStats = async (
   const stats =
     cycleId === undefined
       ? await execute(
-          withStore(repository, "read", (store) =>
+          withProjectStore(repository, "read", (store) =>
             Effect.gen(function* () {
               // Store-wide, too, only every cycle's packet of record counts.
               const units = yield* PublishedPackets.recordUnits();
@@ -1896,7 +1900,13 @@ export const runReviewCli = async (
       throw unknownCommandRefusal(range, "neuve review", known);
     if (!hasRangeSyntax(range) || positionals.length !== 1)
       throw usageFailure("neuve review needs a range: <base>..<head>");
-    return runRequest(repository, range, values);
+    return runRequest(repository, range, {
+      ...values,
+      ...(isolateLane && {
+        branch: isolateLane.branch,
+        branchHeadRef: isolateLane.headRef,
+      }),
+    });
   }
   requireReviewGit();
   if (first === "show")

@@ -41,6 +41,10 @@
 			"types": "./.types/src/config.d.ts",
 			"default": "./src/config.ts"
 		},
+		"./door": {
+			"types": "./.types/src/door.d.ts",
+			"default": "./src/door.ts"
+		},
 		"./auth": {
 			"types": "./.types/src/auth.d.ts",
 			"default": "./src/auth.ts"

@@ -1,3 +1,4 @@
+import { cliRequester } from "./isolate-lane.ts";
 import { readInstallation } from "./installation.ts";
 import { viewFolder } from "./graph-views.ts";
 import { Cause, Data, Effect, Layer, Logger, Option } from "effect";
@@ -14,11 +15,7 @@ import {
 } from "@neuve/records-core";
 import { budgetDirectory } from "@neuve/records-core/budget-directory";
 import type { QueryRecorded } from "@neuve/records-schema";
-import {
-  requesterAttribution,
-  resolveRequester,
-  type Requester,
-} from "@neuve/harness/request";
+import { requesterAttribution, type Requester } from "@neuve/harness/request";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
 import {
   AGENT_GUIDE,
@@ -61,6 +58,7 @@ import {
   type GraphContainedCallable,
   type GraphDiagnostic,
   type GraphEndpoint,
+  type GraphEngineUnavailable,
   type GraphEvidence,
   type GraphFrontierSummary,
   type GraphFocus,
@@ -103,6 +101,10 @@ import type {
   PublicReadQualification,
   QueryRequest,
 } from "./domain.ts";
+
+/** What a scope read says when the Graph engine is unavailable. */
+export const scopeReadUnavailable = (error: GraphEngineUnavailable) =>
+  `No scope or code was read. ${error.message}`;
 
 const publicPreparedRead = (value: GraphPreparedRead) => {
   const base = {
@@ -706,7 +708,7 @@ const recordQuery = async (
       return Effect.gen(function* () {
         const requester =
           explicitRequester ??
-          (yield* resolveRequester(location, request.repository));
+          (yield* cliRequester(location, request.repository));
         const { actor, registration } = requesterAttribution(requester);
         const revision =
           payload.revision ??
@@ -884,6 +886,7 @@ export const runQueryGraph = async (
     signal?: AbortSignal;
     requester?: Requester;
     checkedScope?: boolean;
+    scopeNames?: readonly string[];
     trustWorkingTree?: boolean;
     plan?: Readonly<{ path: string; sha256: string }>;
   }>,
@@ -912,6 +915,7 @@ export const runQueryGraph = async (
       request.revision,
       request.scope ?? [],
       input.checkedScope,
+      input.scopeNames,
     ),
     { signal: input.signal },
   );

@@ -2,13 +2,9 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { Cause, Effect, Exit, Option } from "effect";
-import {
-  Actors,
-  Caller,
-  Store,
-  resolveStoreLocation,
-} from "@neuve/records-core";
-import { describeFailure } from "../records-cli.ts";
+import { Actors, Caller, resolveStoreLocation } from "@neuve/records-core";
+import { withProjectStore } from "../setup-status.ts";
+import { describeFailure, execute } from "../records-cli.ts";
 
 export const AGENTS_HELP = `Usage:
   neuve agents [--json] [--repo <path>]
@@ -66,11 +62,9 @@ export const runAgentsCli = async (
     await Bun.write(Bun.stdout, `${AGENTS_HELP}\n`);
     return 0;
   }
-  const location = await run(
-    resolveStoreLocation(resolve(values.repo ?? process.cwd())),
-  );
-
+  const repository = resolve(values.repo ?? process.cwd());
   if (current) {
+    const location = await run(resolveStoreLocation(repository));
     const resolution = await run(
       Caller.resolveCaller(location, { override: values.session }).pipe(
         Effect.provide(BunFileSystem.layer),
@@ -91,16 +85,9 @@ export const runAgentsCli = async (
     return resolution._tag === "Linked" ? 0 : 1;
   }
 
-  const { actors, unresolved } = await run(
-    Effect.gen(function* () {
-      yield* Store.prepareForRead;
-      return {
-        actors: yield* Actors.list,
-        unresolved: yield* Actors.unresolvedCommits,
-      };
-    }).pipe(
-      Effect.provide(Store.layer(location, { create: false })),
-      Effect.provide(BunFileSystem.layer),
+  const { actors, unresolved } = await execute(
+    withProjectStore(repository, "read", () =>
+      Effect.all({ actors: Actors.list, unresolved: Actors.unresolvedCommits }),
     ),
   );
   if (values.json === true) {

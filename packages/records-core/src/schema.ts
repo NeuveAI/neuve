@@ -12,7 +12,7 @@ import { rawCapturePartsMigration } from "./raw-capture-parts.ts";
  */
 export const SCHEMA_VERSION = 21;
 export const PROJECTOR_VERSION = 11;
-export const WRITER_VERSION = 22;
+export const WRITER_VERSION = 23;
 
 /**
  * The oldest projector whose rows, for the event kinds it knows, are this build's. It is what

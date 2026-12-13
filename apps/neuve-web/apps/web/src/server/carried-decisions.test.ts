@@ -585,8 +585,8 @@ test("a carried approval held back leaves the unit waiting, and the gap that say
   expect(overview.contextualBriefing?.limitations).not.toContain(
     "Something about expiry."
   )
-  // And first on the unit's own page.
-  expect(desk.unit.briefing[0]).toEqual({ kind: "text", text: detail })
+  // And among the unit's own gaps.
+  expect(desk.unit.gaps).toEqual([detail])
 })
 
 test("every note Records writes about a unit reaches its page, never why no agent decided it", () => {
@@ -632,10 +632,10 @@ test("every note Records writes about a unit reaches its page, never why no agen
     },
   } as unknown as PacketContext
   const { overview, desk } = asked(context, factsOf({}), admins)
-  expect(desk.unit.briefing[0]).toEqual({
-    kind: "text",
-    text: "A person decides it again. A finding wasn't shown.",
-  })
+  expect(desk.unit.gaps).toEqual([
+    "A person decides it again.",
+    "A finding wasn't shown.",
+  ])
   const page = JSON.stringify(desk)
   for (const text of [
     "Why it went undecided.",

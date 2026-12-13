@@ -387,6 +387,8 @@ for (const [end, name] of [
           "the first Claude process",
         );
         expect(child.poolsHeld).toBe("agent");
+        const firstChat = first.build.agents[0]!.chat;
+        expect(runtime.holdsAgent(firstChat)).toBe(true);
         await waitForChannel(
           () =>
             markerEvents(fake.marker).some((event) => event.type === "prompt"),
@@ -406,6 +408,7 @@ for (const [end, name] of [
           agentWaiting: 1,
         });
         expect((await budget.capacity()).agentCap).toBe(1);
+        expect(runtime.holdsAgent(secondChat)).toBe(false);
         expect(launches()).toHaveLength(1);
 
         if (end === "stop") {
@@ -479,6 +482,8 @@ for (const [end, name] of [
           "the admitted Claude process",
         );
         expect(admitted.poolsHeld).toBe("agent");
+        expect(runtime.holdsAgent(firstChat)).toBe(false);
+        expect(runtime.holdsAgent(secondChat)).toBe(true);
         expect(() => process.kill(child.pid, 0)).toThrow();
         if (end === "close") {
           expect(

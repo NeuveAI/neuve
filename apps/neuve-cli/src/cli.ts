@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 
 import { homedir } from "node:os";
+import { isolateLane } from "./isolate-lane.ts";
+import { GraphEngineUnavailable } from "@neuve/graph-client";
 import { publicCloseReason } from "../../../packages/harness/src/pi/capture/close-diagnostic.ts";
 import { resolveCommit } from "../../../packages/harness/src/git.ts";
 import { resolveStoreLocation } from "@neuve/records-core";
@@ -10,7 +12,11 @@ import {
   QUERY_DEFAULTS,
   assumedRepositoryLine,
 } from "./boundary.ts";
-import { collectPublicQueryResult, runQueryGraph } from "./graph-query.ts";
+import {
+  collectPublicQueryResult,
+  runQueryGraph,
+  scopeReadUnavailable,
+} from "./graph-query.ts";
 import type { PublicQueryEvent } from "./domain.ts";
 import { execute, runRecordsCli } from "./records-cli.ts";
 import {
@@ -25,6 +31,7 @@ import { runRelationsCli } from "./relations-cli.ts";
 import { runReviewCli, PublicReviewError } from "./review-cli.ts";
 import { runMcp } from "./mcp.ts";
 import { runProofCli } from "./proof-cli.ts";
+import { runLoopCli } from "./loop-cli.ts";
 import { runSemanticCli } from "./semantic-cli.ts";
 import { runHybridCli } from "./hybrid-cli.ts";
 import { runVentCli, runVentsCli } from "./vent-cli.ts";
@@ -120,8 +127,11 @@ Commands:
               Record observed proof for a range (test runs, type checks, logs, telemetry,
               screenshots, video) and list it with each record's currency. Run neuve proof
               --help for the options.
+  loop justify|reply|settle|decide|show|export <base>..<head> [--repo <path>]
+              Record a disagreement between an implementer and the inner-loop reviewer, its
+              turns and how it ended, and read them. Run neuve loop --help for the options.
   mcp [--repo <path>]
-              Serve the vent, record_proof and query tools over MCP on stdio, for the agent session
+              Serve the vent, record_proof, loop and query tools over MCP on stdio, for the agent session
               that starts it.
   semantic --input <json> --python <absolute-path> --snapshot <absolute-path>
     --worker <absolute-path> --variant BASE|TUNED [--artifact-reference <ref>]
@@ -172,6 +182,11 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
       resolveCommit(invocation.request.repository, invocation.request.revision),
     );
     await runQueryGraph(invocation.request, {
+      ...(isolateLane && {
+        checkedScope: true,
+        scopeNames: isolateLane.scope,
+        trustWorkingTree: false,
+      }),
       signal: controller.signal,
       emit: async (event) => {
         if (invocation.output === "ndjson") {
@@ -202,8 +217,16 @@ const runQuery = async (args: readonly string[]): Promise<number> => {
         `interrupted by ${interrupted}`,
       );
     }
-    if (assumedRepository === undefined) throw error;
-    const failure = asCliFailure(error);
+    const queryError =
+      error instanceof GraphEngineUnavailable
+        ? new CliFailure(
+            "failed",
+            "graph_engine_unavailable",
+            scopeReadUnavailable(error),
+          )
+        : error;
+    if (assumedRepository === undefined) throw queryError;
+    const failure = asCliFailure(queryError);
     throw new CliFailure(
       failure.kind,
       failure.reason,
@@ -304,6 +327,10 @@ const main = async (args: readonly string[]): Promise<number> => {
       return (await import("./workspace-worker.ts")).runWorkspaceWorker();
     if (args[1] === "review-web")
       return (await import("./review-desk-server.ts")).runWorkspaceReviewWeb();
+    if (args[1] === "door")
+      return (await import("./workspace-door.ts")).runWorkspaceDoor(
+        args.slice(2),
+      );
     const { runWorkspaceCli } = await import("./workspace-cli.ts");
     return runWorkspaceCli(args.slice(1));
   }
@@ -322,6 +349,7 @@ const main = async (args: readonly string[]): Promise<number> => {
   if (command === "vent") return runVentCli(args.slice(1));
   if (command === "vents") return runVentsCli(args.slice(1));
   if (command === "proof") return runProofCli(args.slice(1));
+  if (command === "loop") return runLoopCli(args.slice(1));
   if (command === "mcp") return runMcp(args.slice(1));
   if (command === "semantic") return runSemanticCli(args.slice(1));
   if (command === "hybrid") return runHybridCli(args.slice(1));

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { RecordEvent } from "@neuve/records-schema";
-import { Admin, Blobs, Log, Proofs, mintUlid } from "../src/index.ts";
+import { Admin, Blobs, Identity, Log, Proofs, mintUlid } from "../src/index.ts";
 import {
   actor,
   freshLocation,
@@ -216,6 +216,50 @@ const history = () => {
   git("checkout", "-q", "main");
   return { repository, a, b, c, s };
 };
+
+test("only the requested actors' same-base and in-range proof is listed across channels", async () => {
+  const { repository, a, b, c, s } = history();
+  const location = freshLocation();
+  const own = Identity.aceChatIdentity("first", 1);
+  const implementer = Identity.aceChatIdentity("first", 2);
+  const other = Identity.aceChatIdentity("second", 1);
+  const actorIds = [own.actorId, implementer.actorId];
+  const { scoped, none, all } = await runOn(
+    location,
+    Effect.gen(function* () {
+      for (const { actorId, sessionId } of [own, implementer, other]) {
+        for (const range of [`${b}..${s}`, `${a}..${c}`]) {
+          yield* Proofs.record({
+            repository,
+            actorId,
+            sessionId,
+            mask: (text) => text,
+            input: {
+              kind: "log",
+              range,
+              claim: "Build passed",
+              requirement: "Build",
+              text: "ok",
+            },
+          });
+        }
+      }
+      const range = yield* Proofs.resolveRange(repository, `${b}..${c}`);
+      return {
+        scoped: yield* Proofs.list({ repository, range, actorIds }),
+        none: yield* Proofs.list({ repository, range, actorIds: [] }),
+        all: yield* Proofs.list({ repository, range }),
+      };
+    }).pipe(Effect.provide(Blobs.layer(location))),
+  );
+  for (const id of actorIds) {
+    const records = scoped.records.filter((row) => row.recorder.actorId === id);
+    expect(records.map((row) => row.revision).sort()).toEqual([s, c].sort());
+  }
+  expect(scoped.records).toHaveLength(4);
+  expect(none.records).toEqual([]);
+  expect(all.records).toHaveLength(6);
+});
 
 test("a record is current for a unit only if none of its owned files changed after its commit", async () => {
   const { repository, a, b, c, s } = history();

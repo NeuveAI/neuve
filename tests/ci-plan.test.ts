@@ -115,6 +115,11 @@ test("the plan runs each checked package's tests and typecheck, holding Mac-only
       cwd: ".",
       command: ["bun", "--no-env-file", "./scripts/check-ace.ts"],
     },
+    {
+      id: "check-lookups",
+      cwd: ".",
+      command: ["bun", "--no-env-file", "./scripts/check-source-lookups.ts"],
+    },
   ]);
   const held = new RegExp(cli[3]!);
   expect(

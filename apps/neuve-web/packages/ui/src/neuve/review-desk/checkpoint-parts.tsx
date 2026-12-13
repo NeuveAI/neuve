@@ -18,7 +18,10 @@ import {
 import { Button } from "@workspace/ui/components/button"
 import { REDUCED_TRANSITION, SCALE, SPRING } from "@workspace/ui/lib/motion"
 import { cn } from "@workspace/ui/lib/utils"
-import { FAMILY_STYLE } from "@workspace/ui/neuve/shared/marker-kind"
+import {
+  FAMILY_STYLE,
+  MARKER_KINDS,
+} from "@workspace/ui/neuve/shared/marker-kind"
 import type { MarkerFamily } from "@workspace/ui/neuve/shared/marker-kind"
 import {
   closeCardAtom,
@@ -631,8 +634,17 @@ export function CheckpointMark({
 const ROW =
   "grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 rounded-lg px-2 py-1.5 text-left sm:grid-cols-[auto_minmax(0,1fr)_auto]"
 
-function StateTag({ proof }: { proof: CheckpointProof }) {
-  const style = FAMILY_STYLE[proofFamily(proof)]
+/** A briefing row's tag: its icon and word on its family's tint. */
+function RowTag({
+  family,
+  icon: Icon,
+  label,
+}: {
+  family: MarkerFamily
+  icon: LucideIcon
+  label: string
+}) {
+  const style = FAMILY_STYLE[family]
   return (
     <span
       className={cn(
@@ -640,9 +652,36 @@ function StateTag({ proof }: { proof: CheckpointProof }) {
         style.tint
       )}
     >
-      <ProofIcon proof={proof} className={cn("size-[11px]", style.icon)} />
-      {PROOF_LABEL[proof]}
+      <Icon
+        aria-hidden="true"
+        strokeWidth={2.2}
+        className={cn("size-[11px] shrink-0", style.icon)}
+      />
+      {label}
     </span>
+  )
+}
+
+/**
+ * The gaps Records disclosed about the unit, one row each under the "Gap"
+ * tag, as the briefing lists a checkpoint no line meets.
+ */
+export function GapBriefing({ gaps }: { gaps: ReadonlyArray<string> }) {
+  const { family, icon, label } = MARKER_KINDS.gap
+  return (
+    <ul
+      aria-label="Gaps"
+      className="m-0 -mx-2 flex max-w-[676px] list-none flex-col p-0"
+    >
+      {gaps.map((gap) => (
+        <li key={gap} className={ROW}>
+          <RowTag family={family} icon={icon} label={label} />
+          <span className="text-[14px] leading-5 wrap-anywhere text-ink-2">
+            {gap}
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -669,7 +708,11 @@ export function CheckpointBriefing({
         const proof = proofOf(marker)
         return (
           <li key={marker.key} className={ROW}>
-            <StateTag proof={proof} />
+            <RowTag
+              family={proofFamily(proof)}
+              icon={PROOF_ICON[proof]}
+              label={PROOF_LABEL[proof]}
+            />
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-[14px] leading-5 wrap-anywhere text-ink-2">
                 {marker.checkpoint?.requirement}

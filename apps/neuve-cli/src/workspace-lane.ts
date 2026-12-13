@@ -17,7 +17,6 @@ import {
   signInWorkspaceTab,
 } from "@ace/host/browser";
 import { config } from "@ace/host/config";
-import { GIT_LOCAL } from "@ace/host/host-config";
 import {
   currentProcess,
   laneWorkspaceEnvironment,
@@ -30,7 +29,7 @@ import {
   writeLaneWorkspace,
   type LaneWorkspace,
 } from "@ace/host/lane-workspace";
-import { resolveStoreLocation } from "@neuve/records-core";
+import { resolveStoreLocation, Starter } from "@neuve/records-core/capture";
 import { Effect } from "effect";
 import { z } from "zod";
 import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
@@ -46,7 +45,8 @@ import {
   validateStorageProfile,
   type StorageProfile,
 } from "../../../scripts/pi-storage";
-import { closeChild } from "./workspace-child";
+import { deskDirectoryIn } from "./review-desk-config.ts";
+import { closeChild, laneWorkspaceCommand } from "./workspace-child";
 import { placeWorkspaceGraph } from "./workspace-graph";
 import { requireWorkspaceBun } from "./workspace-runtime";
 
@@ -80,7 +80,7 @@ function recordProcess(pid: number) {
 
 function environmentOfCaller() {
   const env = { ...process.env };
-  for (const key of GIT_LOCAL) delete env[key];
+  for (const key of Starter.GIT_LOCAL) delete env[key];
   for (const key of [
     "ACE_HOME",
     "ACE_CONFIG_HOME",
@@ -378,7 +378,7 @@ export async function keep(
     });
     const environment = {
       ...laneWorkspaceEnvironment(scratch, env.PATH),
-      // The source host runs scope reads with Bun as its executable, so it needs the path too.
+      // `bun ace` runs from source and needs an explicit path to Graph.
       NEUVE_GRAPH_BINARY: graph,
     };
     const childEnvironment = {
@@ -393,6 +393,18 @@ export async function keep(
         join(lane, "apps/neuve-cli/scripts/build.ts"),
         "--outfile",
         neuve,
+      ],
+      { cwd: lane, env: childEnvironment, signal },
+      scratch,
+    );
+    await runBuildStep(
+      "Review desk build",
+      [
+        process.execPath,
+        "--no-env-file",
+        join(lane, "apps/neuve-cli/scripts/build-desk.ts"),
+        "--out",
+        deskDirectoryIn(scratch),
       ],
       { cwd: lane, env: childEnvironment, signal },
       scratch,
@@ -413,22 +425,14 @@ export async function keep(
       );
 
     // Only commands run from the lane change into the clone; the build's own channels keep their lanes.
-    const { NEUVE_WORKSPACE_PROJECT: _, ...launcherEnvironment } =
-      childEnvironment;
+    const {
+      NEUVE_WORKSPACE_PROJECT: _project,
+      NEUVE_GRAPH_BINARY: _graph,
+      ...launcherEnvironment
+    } = childEnvironment;
     const ready = Promise.withResolvers<z.infer<typeof HostReady>>();
     launcher = spawnLogged(
-      sourceCommand(
-        lane,
-        "--profile",
-        profileFile,
-        "--repo",
-        repository,
-        "--web-port",
-        "0",
-        "--port",
-        "0",
-        "--loopback",
-      ),
+      laneWorkspaceCommand(neuve, lane, profileFile, repository),
       {
         cwd: lane,
         env: launcherEnvironment,

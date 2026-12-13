@@ -563,3 +563,7 @@ export const inForceOnBranch = (branch: string) =>
     const newest = [...(yield* cyclesOf(branch))].sort().at(-1);
     return newest === undefined ? undefined : yield* inForce(newest);
   });
+
+/** The branch's newest cycle, the one its next record belongs to; none when no read opened one. */
+export const newestCycleOnBranch = (branch: string) =>
+  Effect.map(cyclesOf(branch), (ids) => [...ids].sort().at(-1));

@@ -15,9 +15,10 @@ import { join } from "node:path";
 
 import { channelNameFromPrefix, type Metadata, type ModelRef, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
 import { gitArgs } from "@ace/channel/git";
+import { Starter } from "@neuve/records-core/capture";
 
 import { config } from "./config";
-import { config as host, GIT_LOCAL, inside, settleIsolates } from "./host-config";
+import { config as host, inside, settleIsolates } from "./host-config";
 import { lanePreferences } from "./preferences";
 import { identity } from "./tailnet";
 
@@ -206,7 +207,7 @@ function lanePrefix(project: string, name: string, branchPrefix: string, channel
 	// Cloud channels may have no checkout on this host.
 	if (existsSync(join(project, ".git"))) {
 		const env = { ...process.env };
-		for (const key of GIT_LOCAL) delete env[key];
+		for (const key of Starter.GIT_LOCAL) delete env[key];
 		const args = gitArgs(["for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${branchPrefix}`]);
 		const refs = Bun.spawnSync(["git", "-C", project, ...args], { env });
 		if (!refs.success) throw new Error(refs.stderr.toString().trim() || "Could not read the project's Git branches.");

@@ -1,29 +1,29 @@
+import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { resolveStoreLocation } from "@neuve/records-core";
+import { Effect } from "effect";
+import type { FileSystem } from "effect/FileSystem";
+import type { SqlClient } from "effect/sql/SqlClient";
+import { resolveStoreLocation, type StoreLocation } from "@neuve/records-core";
 import { CliFailure } from "@neuve/runtime/failure";
-import { readInstallation } from "./installation.ts";
-import { execute } from "./records-cli.ts";
+import { repositorySetup } from "./installation.ts";
+import { hostSetup, isolated } from "./isolate-lane.ts";
+import { execute, withStore } from "./records-cli.ts";
 import {
   gitAvailability,
   gitRefusal,
   gitUnavailable,
 } from "./git-available.ts";
 
-/**
- * Whether `neuve setup` ran in this repository, as doctor and the review commands decide it. State
- * that can't be read safely (a link, a relocated repository) counts as not set up: setup itself
- * then says what is wrong.
- */
-export const repositorySetup = async (repository: string) =>
-  readInstallation(repository).catch(() => undefined);
+export { repositorySetup };
 
 export const requireReviewGit = () => {
   const available = gitAvailability();
   if (!available.usable) throw gitUnavailable(gitRefusal(available).trimEnd());
 };
 
-export const setupRequired = (root: string) =>
-  new CliFailure(
+export const setupRequired = (root: string) => {
+  if (isolated) return new CliFailure("refused", "setup_required", hostSetup);
+  return new CliFailure(
     "refused",
     "setup_required",
     `Neuve isn't set up in ${root}.`,
@@ -34,6 +34,7 @@ export const setupRequired = (root: string) =>
       },
     ],
   );
+};
 
 /** Returns the repository's top level or refuses before creating a store or job. */
 export const requireRepositorySetup = async (repository: string) => {
@@ -59,3 +60,28 @@ export const requireRepositorySetup = async (repository: string) => {
   if ((await repositorySetup(root)) !== undefined) return root;
   throw setupRequired(root);
 };
+
+/** Opens an existing store in the caller's mode. Only creation requires repository setup. */
+export const withProjectStore = <A, E>(
+  repository: string,
+  mode: "read" | "write",
+  program: (
+    location: StoreLocation,
+    repository: string,
+  ) => Effect.Effect<A, E, SqlClient | FileSystem>,
+) =>
+  Effect.gen(function* () {
+    const location = yield* resolveStoreLocation(repository);
+    if (existsSync(location.database))
+      return yield* withStore(
+        repository,
+        mode,
+        program(location, repository),
+        location,
+      );
+    const root = yield* Effect.tryPromise({
+      try: () => requireRepositorySetup(repository),
+      catch: (error) => error,
+    });
+    return yield* withStore(root, "create", program(location, root), location);
+  });

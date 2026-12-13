@@ -18,10 +18,15 @@ import {
   Log,
   Proofs,
   mintUlid,
-  type Blobs,
+  Blobs,
 } from "@neuve/records-core";
 import { z } from "zod";
-import { runReview, toolTurn, type Answer } from "./fixtures/pi-review.ts";
+import {
+  runReview,
+  textOf,
+  toolTurn,
+  type Answer,
+} from "./fixtures/pi-review.ts";
 
 /** Set to keep what each case read back from the store and the run log. */
 const evidence = process.env.CONDITIONS_EVIDENCE_DIRECTORY;
@@ -105,6 +110,11 @@ const answerer = (script: {
         unsure: [],
         notAsked: [],
         crossBatchClaims: [],
+      });
+    if (agent.startsWith("verify.claim."))
+      return submit("submit_verify", {
+        decision: "keep",
+        reason: "The records show the greeting check.",
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
@@ -193,7 +203,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       ids = opening.payload.conditions.map((entry) => entry.conditionId);
       const prove = async (
         name: string,
-        kind: "test-run" | "static-analysis",
+        kind: "test-run" | "static-analysis" | "log",
         scopeItem: string | undefined,
       ) => {
         const recorded = await run(
@@ -215,7 +225,16 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         );
         proofs[name] = recorded.id;
       };
-      // Two kinds for the first condition, one for the second, and one that names no condition.
+      // A pruned record keeps its claim. The two other kinds still have readable observations.
+      await prove("name-log", "log", ids[0]);
+      await run(
+        Effect.flatMap(Blobs.BlobStore, (blobs) =>
+          blobs.prune({
+            cutoff: new Date(Date.now() + 1000).toISOString(),
+            limit: 100,
+          }),
+        ),
+      );
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
       await prove("exit-test", "test-run", ids[1]);
@@ -235,7 +254,11 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
           row: "D1",
           reading: "The function returns the name in the greeting.",
           status: "met",
-          cites: [proofs["name-test"]!, proofs["name-types"]!],
+          cites: [
+            proofs["name-test"]!,
+            proofs["name-types"]!,
+            proofs["name-log"]!,
+          ],
         },
         {
           row: "D2",
@@ -270,14 +293,48 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   // Frame is asked once, for the goal: recording the conditions adds no model call.
   expect(callsOf(result)["frame"]).toBe(1);
 
+  // Only a request made from the stored answer can show which observations reached Verify.
+  const checks = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  expect(checks).toHaveLength(1);
+  const task = checks[0]!.messages.find(({ role }) => role === "user")?.content;
+  if (typeof task !== "string") throw new Error("Missing claim text");
+  expect(task).toContain(STATED[0]!);
+  expect(task).toContain("The function returns the name in the greeting.");
+  for (const [name, kind] of [
+    ["name-test", "test-run"],
+    ["name-types", "static-analysis"],
+    ["name-log", "log"],
+  ] as const) {
+    expect(task).toContain(proofs[name]!);
+    expect(task).toContain(`"kind":"${kind}"`);
+    expect(task).toContain(`Check ${name}`);
+    expect(task).toContain(`${name}: the check passed.`);
+    expect(task).toContain(name === "name-log" ? "Unavailable." : `${name} ok`);
+  }
+  expect(task).toContain(
+    JSON.stringify([
+      proofs["name-test"],
+      proofs["name-types"],
+      proofs["name-log"],
+    ]),
+  );
+  expect(task).not.toContain("name-log ok");
+  expect(task).not.toContain(proofs["exit-test"]!);
+  keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
-  // Two kinds that name the condition: met, Proven.
+  // Verify confirms the records that name this condition.
   expect(row("D1")).toMatchObject({
     status: "met",
     proofState: "proven",
     conditionId: ids[0],
-    proofIds: [proofs["name-test"], proofs["name-types"]].sort(),
+    proofIds: [
+      proofs["name-test"],
+      proofs["name-types"],
+      proofs["name-log"],
+    ].sort(),
   });
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
@@ -428,7 +485,13 @@ test("a met row that cites proof recorded for another condition is refused", asy
     conditionId: ids[0],
     units: [{ proofIds: [] }],
   });
-  expect(statusOf(verdicts[0]!)).not.toBe("met");
+  expect(statusOf(verdicts[0]!)).toBe("no-evidence");
+  // A met refused by the record checks must never reach Verify.
+  const checks = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  expect(checks).toHaveLength(1);
+  expect(textOf(checks[0]!.messages)).toContain(STATED[1]!);
   expect(verdicts[1]).toMatchObject({
     conditionId: ids[1],
     units: [{ status: "met", proofState: "proven" }],
@@ -740,6 +803,11 @@ const carryAnswerer = (script: {
         crossBatchClaims: [],
       });
     }
+    if (agent.startsWith("verify.claim."))
+      return submit("submit_verify", {
+        decision: "keep",
+        reason: "The records show the greeting check.",
+      });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
     throw new Error(`No fixture answer for ${agent}`);
@@ -911,8 +979,8 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   const secondRows = judgedRows(second);
   expect(secondRows.map((row) => row["conditionId"])).toEqual([...ids]);
   expect(judgedRow(second)[0]!["statedIn"]).toBe(cycles[0]);
-  // Each unit's own result: met on greet.ts, no evidence on the note. The overall figure is met
-  // and Proven: the note holds no attachment, so its no evidence lowers neither.
+  // Status counts every file showing the condition, so the note's no evidence keeps it from
+  // reading met. Proof counts only attached files, so it stays Proven on greet.ts.
   const byPath = (units: unknown) =>
     [...(units as Array<Record<string, unknown>>)].sort((a, b) =>
       String(a["path"]) < String(b["path"]) ? -1 : 1,
@@ -922,7 +990,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
     { path: GREET, status: "met", proofState: "proven" },
   ]);
   expect(secondRows[0]!["overall"]).toEqual({
-    status: "met",
+    status: "no-evidence",
     proofState: "proven",
   });
   // The note's unit read no evidence on both rows, so it holds no attachment.
@@ -1253,7 +1321,7 @@ test("on a branch of several files, a fix to one keeps its condition in force an
   );
   // On b.ts the same records are out of date for the greeting (it is attached to a.ts, which
   // changed), so the met finding is refused. The greeting is not attached to b.ts, so its row there
-  // shows no proof state and does not count in the overall figure; the farewell's own proof is still
+  // shows no proof state and counts only for status; the farewell's own proof is still
   // current there.
   expect(rows[0]!["units"]).toContainEqual(
     expect.objectContaining({

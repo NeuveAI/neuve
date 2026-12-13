@@ -257,3 +257,87 @@ test("archive stops only its recorded lanes and logs cleanup failure without und
 		expect(log).toContain("workspace cleanup refused");
 	});
 });
+
+test("container disposal runs after writers stop, reports uncertainty before scratch removal, and does not prevent disposal", async () => {
+	await fixture(async root => {
+		const home = join(root, "host");
+		await mkdir(home);
+		const lanes = join(root, "lanes");
+		await mkdir(lanes);
+		configure({ home, lanes, user: "owner", port: 0, environment: {}, worker: [process.execPath] });
+		await bindConfiguredCatalog();
+		openLog("host");
+		const scratch = await mkdtemp(join(root, "workspace-"));
+		const keeper = { pid: 49102, start: "keeper start", host: hostname() };
+		await writeLaneWorkspace({ version: 1, scratch, lane: join(root, "lane"), keeper, ready: true });
+		await mkdir(join(scratch, "bin"));
+		await writeFile(join(scratch, "bin", "neuve"), "");
+		await mkdir(join(scratch, "project", ".git"), { recursive: true });
+		const live = new Map([[keeper.pid, keeper]]);
+		const events: string[] = [];
+		const monitor = { read: (pid: number) => live.get(pid), terminate(pid: number) { live.delete(pid); events.push("process stopped"); } };
+		const run = async (args: string[]) => { events.push(`worker ${args[2]}`); return args[2] === "status" ? 3 : 0; };
+		const previous = process.stderr.write;
+		const warnings: string[] = [];
+		process.stderr.write = ((text: string) => {
+			warnings.push(text);
+			expect(existsSync(scratch)).toBe(true);
+			events.push("warning");
+			return true;
+		}) as typeof process.stderr.write;
+		try {
+			expect(await stopLaneWorkspace(root, scratch, monitor, run, undefined, async () => { events.push("keychain"); return 44; }, async home => {
+				expect(home).toBe(join(scratch, "state", "neuve-host"));
+				expect(live.size).toBe(0);
+				expect(existsSync(scratch)).toBe(true);
+				events.push("containers");
+				return { remaining: [], unconfirmed: [{ name: "neuve-owned-1", reason: "service unavailable" }], issues: [] };
+			})).toBe(true);
+		} finally { process.stderr.write = previous; }
+		expect(events).toEqual(["process stopped", "worker stop", "worker status", "containers", "warning", "keychain"]);
+		expect(warnings.join("")).toContain("Container not confirmed removed: neuve-owned-1");
+		const log = await readFile(join(home, "logs", "host.jsonl"), "utf8");
+		expect(log).toContain('"event":"lane.workspace.containers"');
+		expect(log).toContain("neuve-owned-1");
+		expect(existsSync(scratch)).toBe(false);
+	});
+});
+
+test("stopping one workspace through the command boundary deletes only its exact running and stopped chat containers", async () => {
+	await fixture(async root => {
+		const before = process.env.PATH;
+		const bin = join(root, "bin");
+		await mkdir(bin);
+		const containers = join(root, "containers.json");
+		const { isolateName } = await import("../src/isolate");
+		const ids = ["0123456789abcdef", "fedcba9876543210"];
+		const scratches: string[] = [];
+		for (const id of ids) {
+			const scratch = await mkdtemp(join(root, "workspace-"));
+			scratches.push(scratch);
+			const channel = join(scratch, "state", "neuve-host", "channels", id);
+			await mkdir(channel, { recursive: true });
+			await writeFile(join(channel, "channel.json"), JSON.stringify({ version: 2, id, archived: true }));
+			await writeLaneWorkspace({ version: 1, scratch, lane: join(root, id), keeper: { pid: 49102, start: "gone", host: hostname() }, ready: true });
+		}
+		const owned = [1, 2].map(chat => ({ configuration: { id: isolateName(ids[0]!, chat), labels: { "neuve.channel": ids[0], "neuve.chat": String(chat) } }, status: { state: chat === 1 ? "running" : "stopped" } }));
+		const sentinels = [
+			{ configuration: { id: isolateName(ids[1]!, 1), labels: { "neuve.channel": ids[1], "neuve.chat": "1" } } },
+			{ configuration: { id: `${isolateName(ids[0]!, 1)}-other`, labels: { "neuve.channel": ids[0], "neuve.chat": "1" } } },
+			{ configuration: { id: "unrelated", labels: {} } },
+		];
+		await writeFile(containers, JSON.stringify([...owned, ...sentinels]));
+		await writeFile(join(bin, "container"), `#!${process.execPath}\nconst file = ${JSON.stringify(containers)};\nconst entries = await Bun.file(file).json();\nconst args = process.argv.slice(2);\nif (args[0] === "list") console.log(JSON.stringify(entries));\nelse if (args[0] === "delete" && args[1] === "--force") await Bun.write(file, JSON.stringify(entries.filter(e => e.configuration.id !== args[2])));\nelse process.exit(1);\n`, { mode: 0o700 });
+		try {
+			process.env.PATH = bin;
+			expect(await stopLaneWorkspace(root, scratches[0]!, { read: () => undefined, terminate() {} }, undefined, undefined, noKeychainEntries)).toBe(true);
+			expect(await Bun.file(containers).json()).toEqual(sentinels);
+			expect(existsSync(scratches[0]!)).toBe(false);
+			expect(existsSync(scratches[1]!)).toBe(true);
+			expect(await stopLaneWorkspace(root, scratches[0]!, undefined, undefined, undefined, noKeychainEntries)).toBe(false);
+		} finally {
+			if (before === undefined) delete process.env.PATH;
+			else process.env.PATH = before;
+		}
+	});
+});

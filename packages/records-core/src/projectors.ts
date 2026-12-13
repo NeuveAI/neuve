@@ -434,6 +434,10 @@ export const project = (event: RecordEvent) =>
       case "query.recorded@1":
       // Read from the log: the latest one decides (`ReviewList.cleared`).
       case "review-list.cleared@1":
+      // Read from the log (`Disagreements.list`); a settlement's supersession is projected above.
+      case "review.disagreement-recorded@1":
+      case "review.disagreement-replied@1":
+      case "review.disagreement-settled@1":
         return;
       default:
         // Every kind has a case, so a new kind without a projector fails to typecheck.
