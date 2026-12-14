@@ -34,11 +34,13 @@ I wanted large changes to stop being something to be overwhelmed by or hard to p
 
 ## Quick start
 
-One line installs Neuve, Graph, the Neuve skill and the review desk on Macs with Apple silicon. The [Linux builds](apps/neuve-cli/SETUP.md#linux-release-checks) target x64 and arm64 with glibc 2.34 or later. On Windows, use a Linux distribution in WSL. Linux and WSL verification is pending, and older releases may have no Linux archive.
+On Macs with Apple silicon, one command installs Neuve, Graph, the Neuve skill and the review desk.
 
 ```sh
 curl -fsSL https://neuve.ai/install.sh | sh
 ```
+
+Native Linux builds target x64 and arm64 and require glibc 2.34 or later. Installation requires a release that includes a Linux archive for your architecture. Windows through WSL remains unverified, so support is deferred.
 
 Reviews run on your own model account. Choose one of three:
 
@@ -96,9 +98,11 @@ curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace
 neuve workspace --repo /path/to/your/repository
 ```
 
-`neuve workspace` prints a JSON line whose `web` field is the app's address, `http://127.0.0.1:4141/` by default. Open it in your browser. Run the install line with `--with ace` again to add the app to an existing install. `neuve upgrade` keeps it, and `--uninstall` removes it with Neuve. `neuve ace --help` lists Ace's own commands.
+`neuve workspace` prints the app's address in the `web` field of its JSON output. Opening that address alone doesn't sign you in. See the CLI guide's [Linux release checks](apps/neuve-cli/SETUP.md#linux-release-checks) for browser sign-in instructions.
 
-On Linux and WSL, Ace runs chat commands in Git worktrees on the host with your user account's permissions. A worktree separates file changes. It provides no VM isolation.
+On Linux, Ace runs chat commands in Git worktrees on the host with your user account's permissions. A worktree separates file changes. It provides no VM isolation.
+
+Run the install line with `--with ace` again to add the app to an existing install. `neuve upgrade` keeps it, and `--uninstall` removes it with Neuve. `neuve ace --help` lists Ace's own commands.
 
 ### If an install was cut off
 
@@ -120,7 +124,7 @@ If you installed into another folder with `NEUVE_INSTALL_DIR`, delete `.install.
 
 Each user account has one launchd agent on macOS, or one systemd timer on Linux, that starts background workers. If you install into two folders, the install that finishes last takes it over. Running two installs into different folders at the same time isn't supported.
 
-Use `--no-agent` to skip registration. If Linux or WSL has no systemd user manager, installation continues without the timer. Run `neuve worker start` in your repository to start its worker.
+Use `--no-agent` to skip registration. On Linux without a systemd user manager, installation continues without the timer. Run `neuve worker start` in your repository to start its worker.
 
 ### Working on Neuve itself
 
