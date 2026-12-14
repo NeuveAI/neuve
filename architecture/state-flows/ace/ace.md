@@ -105,6 +105,7 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | A review requested in any chat of a channel also shows as a card in the main chat, and only the chat that requested it is woken | The same card in both chats | [`review-feed.test.ts`]: "a review requested in another chat shows in the main chat too, and only its own chat is woken" | `share` in [`native-review.ts`] |
 | A review that finishes with human-required units waiting on a person brings the Review tab into view once, at its batch overview; one with none does not | The Review tab beside the chat | [`review-card.test.ts`]: "only finished reviews that need a person wait, whichever chat requested them" covers which reviews. **None today** for the tab itself | `waitingReviews` in [`review-card.ts`]; the Review tab effect in [`layout.tsx`] |
 | The main chat's agent reads the channel's latest review when it names none; any other chat's agent reads its own | The review's status or result | [`workspace-native-review.test.ts`]: "request-only lookup resolves the chat's latest job/run and the Records watch reports queue and stage progression" | `resolveReview` in [`workspace-native-review.ts`] |
+| The main chat's agent is told, with its next request, which review another chat of the channel requested last | The instruction names the review and its branch; it changes only when another chat requests a review | [`channel review.test.ts`]: "the main chat's agent is told which review another chat requested" | The `neuve-review` section in [`review.ts`] |
 
 ## Work lanes
 
@@ -204,6 +205,8 @@ stateDiagram-v2
 [`contract-refused-account.test.ts`]: ../../../packages/harness/tests/contract-refused-account.test.ts
 [`app.tsx`]: ../../../apps/app/src/app.tsx
 [`layout.tsx`]: ../../../apps/app/src/layout/layout.tsx
+[`review.ts`]: ../../../packages/channel/src/review.ts
+[`channel review.test.ts`]: ../../../packages/channel/tests/review.test.ts
 [`review-card.ts`]: ../../../apps/app/src/review-card.ts
 [`review-card.test.ts`]: ../../../apps/app/tests/review-card.test.ts
 [`native-review.ts`]: ../../../apps/neuve-host/src/native-review.ts

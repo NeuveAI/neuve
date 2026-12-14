@@ -264,8 +264,16 @@ export function review(adapter?: Review): Extension {
 		sections: [
 			{
 				key: "neuve-review",
-				render: () =>
-					"When asked to review code, changes, a branch or a pull request, you MUST use the Neuve review tools. Never substitute a chat review for a Neuve review.",
+				async render({ conversationId, read }, context) {
+					const cards = Object.values((await read.snapshot(ReviewCardsDoc, conversationId, context))?.cards ?? {});
+					const shared = cards.findLast(card => card.kind === "review" && card.chat !== undefined);
+					return [
+						"When asked to review code, changes, a branch or a pull request, you MUST use the Neuve review tools. Never substitute a chat review for a Neuve review.",
+						...(shared?.kind === "review"
+							? [`Another chat of this channel requested Neuve review ${shared.review} of ${shared.range.branch}. Read it with neuve_review_status or neuve_review_outcome before you answer about it.`]
+							: []),
+					].join("\n");
+				},
 			},
 		],
 		tools: [

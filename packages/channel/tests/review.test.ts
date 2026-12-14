@@ -2,12 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import {
 	fauxAssistantMessage,
 	fauxToolCall,
+	getCurrentSystemPrompt,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type {
-	JsonObject,
-	ToolExecutionResult,
+import {
+	type Harness,
+	type JsonObject,
+	ROOT_CONVERSATION_ID,
+	type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Fixture, isolateClaudeConfig, MODEL, OWNER } from "./helpers";
 import {
 	ReviewBranchInputSchema,
@@ -25,7 +29,7 @@ import {
 	REVIEW_CLOSING,
 	REVIEW_NO_SUBSTITUTE,
 } from "../src/review";
-import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
+import { admittedReviewCard, ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
 
 let fixture: Fixture | undefined;
 let toolErrors: unknown[] = [];
@@ -959,4 +963,28 @@ test("a typed missing-base PR refusal produces the same actionable model result 
 		detail,
 		fix: "Open the pull request's project on this host",
 	});
+});
+
+test("the main chat's agent is told which review another chat requested", async () => {
+	let harness: Harness | undefined;
+	const prompts: string[] = [];
+	fixture = await createFixture({ review: adapter(), extension: { extensions: [], attach: (value) => { harness = value; } } });
+	const observe = () => fixture!.script((request) => {
+		prompts.push(getCurrentSystemPrompt(request.messages));
+		return fauxAssistantMessage("observed");
+	});
+	const save = (review: string, chat?: number) => harness!.commit(async (tx) => {
+		(await tx.doc(ReviewCardsDoc, ROOT_CONVERSATION_ID)).cards[review] = {
+			...admittedReviewCard({ outcome: "admitted", review, recovered: false, range, notify: false }, "branch", "main", 1),
+			...(chat === undefined ? {} : { chat }),
+		} as ReviewCard;
+	}, BACKGROUND_CONTEXT);
+	await save(id);
+	observe();
+	await ask();
+	await save(other, 7);
+	observe();
+	await ask();
+	expect(prompts[0]).not.toContain("Another chat of this channel requested");
+	expect(prompts[1]).toContain(`Another chat of this channel requested Neuve review ${other} of one/work.`);
 });
