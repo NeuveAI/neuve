@@ -102,6 +102,9 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | A runtime asks for permission only when it has tools of its own and supports approval requests, the chat is attended, and the chat is not planning | Request cards in the chat | [`runtime-tools.test.ts`]: "an unattended runtime with its own sandbox is served only the tools that cannot widen it, and told which are withheld"; [`runtime-work.test.ts`]: "plan mode limits tools and workspace access on a $runtimeName runtime" | `approvalPolicy` in [`transcript.ts`] |
 | A request left open when the runtime ends, or when Neuve restarts, is closed with its reason | "This request closed when Neuve restarted." | [`workspace-chat-runtime-approvals.test.ts`]: "attach closes approvals left open in the stored channel before any turn starts" | `closedReason` in [`approvals.ts`] |
 | A review requested from a shell that carries its chat's variable, which Ace sets in the shells it starts, is tied to that chat and shows as a review card | A card with links to the batch and the desk | [`workspace-native-review.test.ts`]: "CLI review and vent and MCP proof and query record their owning Ace chats". [`session.test.ts`]: "an Ace chat reaches the Codex process and its restricted shell environment" and [`runtime.test.ts`]: "a Claude Code subprocess inherits its Ace chat" check that the two runtimes pass on a chat's variable they are given. **None today** for Ace setting it, in the worker's shell environment or in a runtime chat's settings | `aceChatEnvironment` in [`identity.ts`] |
+| A review requested in any chat of a channel also shows as a card in the main chat, and only the chat that requested it is woken | The same card in both chats | [`review-feed.test.ts`]: "a review requested in another chat shows in the main chat too, and only its own chat is woken" | `share` in [`native-review.ts`] |
+| A review that finishes with human-required units waiting on a person brings the Review tab into view once, at its batch overview; one with none does not | The Review tab beside the chat | [`review-card.test.ts`]: "only finished reviews that need a person wait, whichever chat requested them" covers which reviews. **None today** for the tab itself | `waitingReviews` in [`review-card.ts`]; the Review tab effect in [`layout.tsx`] |
+| The main chat's agent reads the channel's latest review when it names none; any other chat's agent reads its own | The review's status or result | [`workspace-native-review.test.ts`]: "request-only lookup resolves the chat's latest job/run and the Records watch reports queue and stage progression" | `resolveReview` in [`workspace-native-review.ts`] |
 
 ## Work lanes
 
@@ -200,6 +203,12 @@ stateDiagram-v2
 [`budget-generations.test.ts`]: ../../../packages/harness/tests/budget-generations.test.ts
 [`contract-refused-account.test.ts`]: ../../../packages/harness/tests/contract-refused-account.test.ts
 [`app.tsx`]: ../../../apps/app/src/app.tsx
+[`layout.tsx`]: ../../../apps/app/src/layout/layout.tsx
+[`review-card.ts`]: ../../../apps/app/src/review-card.ts
+[`review-card.test.ts`]: ../../../apps/app/tests/review-card.test.ts
+[`native-review.ts`]: ../../../apps/neuve-host/src/native-review.ts
+[`review-feed.test.ts`]: ../../../apps/neuve-host/tests/review-feed.test.ts
+[`workspace-native-review.ts`]: ../../../apps/neuve-cli/src/workspace-native-review.ts
 [`runtime-tools.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-tools.test.ts
 [`runtime-work.test.ts`]: ../../../packages/harness/tests/chat-runtime/runtime-work.test.ts
 [`runtime-branch.test.ts`]: ../../../packages/harness/tests/pi/stages/runtime-branch.test.ts

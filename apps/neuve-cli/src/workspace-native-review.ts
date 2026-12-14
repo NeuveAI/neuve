@@ -5,6 +5,7 @@ import {
   ReviewRefusalError,
   type ReviewLookup,
 } from "@ace/channel/review-protocol";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { ReviewProgress } from "@neuve/records-core";
 import {
   ReviewFeedSnapshotSchema,
@@ -413,7 +414,10 @@ async function admissionDetails(
   };
 }
 
-/** The request is the only public handle. Resolve its canonical deduplicated job/run in Records. */
+/**
+ * The request is the only public handle. Resolve its canonical deduplicated job/run in Records.
+ * Without one, a chat gets its own latest request, and the channel's main chat the latest of any chat.
+ */
 const resolveReview = (
   channel: string,
   query: { review?: string | undefined; chat?: number | undefined },
@@ -421,7 +425,9 @@ const resolveReview = (
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const actor =
-      query.review === undefined && query.chat !== undefined
+      query.review === undefined &&
+      query.chat !== undefined &&
+      query.chat !== ROOT_CONVERSATION_ID
         ? Identity.aceChatIdentity(channel, query.chat).actorId
         : null;
     const [row] = yield* sql<{

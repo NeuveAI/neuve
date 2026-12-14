@@ -63,7 +63,7 @@ export const ApprovalRequestSchema = z.union([
 
 const ReviewCardSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("refused"), reason: RefusalReasonSchema, title: text, detail: text, fix: text }),
-	z.object({ kind: z.literal("review"), review: text, source: z.enum(["branch", "pull_request", "lane"]), label: text,
+	z.object({ kind: z.literal("review"), review: text, chat: id.optional(), source: z.enum(["branch", "pull_request", "lane"]), label: text,
 		range: ReviewRangeSchema, recovered: z.boolean(), notify: z.boolean(),
 		phase: z.enum(["queued", "running", "finished", "stopped", "connection_lost"]),
 		stage: ReviewStatusSchema.shape.stage.unwrap().nullable(), stages: z.array(text),

@@ -52,17 +52,31 @@ export function reviewEntry(path: string): boolean {
 /** A review and its batch overview route. */
 export type NewestReview = { review: string; path: string };
 
+/** What a Review tab opens for: the chat's `newest` own review, and each review `waiting` on a person. */
+export type ShownReviews = { newest: NewestReview | null; waiting: NewestReview[] };
+
 /**
- * The chat's newest admitted review whose batch overview is a review entry route. Review ids are
+ * The newest review this chat requested whose batch overview is a review entry route. Review ids are
  * time-ordered, so the greatest is the newest; `updatedAt` moves with every progress update.
  */
 export function newestReview(cards: ReviewCards): NewestReview | null {
 	let newest: NewestReview | null = null;
 	for (const card of Object.values(cards)) {
-		if (card.kind !== "review" || !card.links || !reviewEntry(card.links.batch)) continue;
+		if (card.kind !== "review" || card.chat !== undefined || !card.links || !reviewEntry(card.links.batch)) continue;
 		if (!newest || card.review > newest.review) newest = { review: card.review, path: card.links.batch };
 	}
 	return newest;
+}
+
+/** The finished reviews with human-required units that wait on a person, oldest first. */
+export function waitingReviews(cards: ReviewCards): NewestReview[] {
+	return Object.values(cards)
+		.flatMap((card) =>
+			card.kind === "review" && card.finished?.needJudgment && card.links && reviewEntry(card.links.batch)
+				? [{ review: card.review, path: card.links.batch }]
+				: []
+		)
+		.sort((a, b) => a.review < b.review ? -1 : 1);
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

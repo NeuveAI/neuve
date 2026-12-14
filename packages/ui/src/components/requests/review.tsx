@@ -293,8 +293,9 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 						{ kind: "link", label: "Open review desk", path: card.links.desk },
 					]
 					: [];
-				// The batch overview stays first; with newer commits, the new review is the primary.
-				if (card.newCommits) {
+				// The batch overview stays first; with newer commits, the new review is the primary. Only
+				// the chat that requested a review can ask its agent for the same one again.
+				if (card.newCommits && card.chat === undefined) {
 					actions.push({
 						kind: "again",
 						label: "Request a new review",

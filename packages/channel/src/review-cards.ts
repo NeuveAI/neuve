@@ -17,6 +17,8 @@ export type ReviewCard =
 	| {
 			kind: "review";
 			review: string;
+			/** The chat that requested the review, on the copy its channel's main chat shows. */
+			chat?: number;
 			source: "branch" | "pull_request" | "lane";
 			label: string;
 			range: ReviewRange;

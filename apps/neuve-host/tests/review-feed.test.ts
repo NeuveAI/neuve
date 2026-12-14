@@ -157,6 +157,59 @@ test("CLI requests post one entry and card per review across restart", async () 
 	expect(f.logs.filter(event => event === "review.card.requested")).toHaveLength(2);
 }, 15000);
 
+// The person reads the main chat, while a plan's reviewer requests the review from its own chat.
+test("a review requested in another chat shows in the main chat too, and only its own chat is woken", async () => {
+	const f = await fixture();
+	const asked = "01K00000000000000000000002";
+	const called = "01K00000000000000000000003";
+	const before = "01K00000000000000000000004";
+	const saved = await f.card();
+	if (saved.kind !== "review") throw new Error("Missing admitted fixture review");
+	const reviewer = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	await f.harness.commit(async tx => {
+		const { cards } = await tx.doc(ReviewCardsDoc, reviewer);
+		cards.call = { ...saved, review: called, notify: true };
+		cards.old = { ...saved, review: before, phase: "finished", finished };
+	}, context);
+	const sources = new Map([review, asked, called, before].map(id => [id, new Source({ ...f.source.current, review: id, chat: id === review ? chat : reviewer,
+		...(id === before ? { progress: { phase: "finished", finished } } : {}) })]));
+	const lines: { event: string; fields: unknown }[] = [];
+	const start = () => f.openFeed({
+		watch: (id, receive) => sources.get(id)!.watch(id, receive),
+		async requests(after, signal) {
+			if (!after) return ReviewRequestsReplySchema.parse({ after: 1, requests: [{ review: asked, chat: reviewer, at: 120, range: saved.range, baseRef: "refs/heads/main", pullRequest: null }] });
+			return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+		},
+	}, { log: (_level, event, fields) => lines.push({ event, fields }), branchIntervalMs: 100000 });
+	const cards = async (id: typeof chat) => (await f.harness.snapshot(ReviewCardsDoc, id, context))!.cards;
+	const rows = async () => (await f.harness.commit(tx => tx.scanEntries({ conversationId: chat }, 100), context)).items
+		.filter(entry => entry.kind === "neuve:review:requested").map(entry => (entry.data as { review: string }).review).sort();
+	const feed = await start();
+	closes.push(() => feed.close());
+	await until(async () => [asked, called].every(id => sources.get(id)!.receivers.size === 2));
+	expect(await rows()).toEqual([asked, called]);
+	expect((await cards(chat))[`request:${before}`]).toBeUndefined();
+	for (const id of [review, asked, called]) await sources.get(id)!.emit({ phase: "finished", finished });
+	for (const id of [asked, called]) expect((await cards(chat))[`request:${id}`]).toMatchObject({
+		review: id, chat: reviewer, phase: "finished", finished, notify: false, links: { batch: expect.stringContaining(`/cycles/${cycle}`) },
+	});
+	const own = (await cards(reviewer)).call;
+	expect(own).toMatchObject({ phase: "finished" });
+	expect(own).not.toHaveProperty("chat");
+	const notices = async (id: typeof chat) => Object.keys((await f.harness.snapshot(FeedDoc, id, context))?.notices ?? {});
+	expect(await notices(reviewer)).toEqual([called]);
+	expect(await notices(chat)).toEqual([]);
+	expect(lines).toContainEqual({ event: "review.card.shared", fields: { chat, review: asked, from: reviewer } });
+	expect(lines).toContainEqual({ event: "review.card.updated", fields: expect.objectContaining({ chat, review: asked, phase: "finished" }) });
+	await until(async () => !feed.pending());
+	await feed.close();
+	await f.restart();
+	const restarted = await start();
+	closes.push(() => restarted.close());
+	await until(async () => !restarted.pending());
+	expect(await rows()).toEqual([asked, called]);
+}, 15000);
+
 // A review can finish after the chat's provider has been removed.
 test("a finished review notice wakes the chat on Automatic when its stored provider is gone", async () => {
 	const f = await fixture(true);

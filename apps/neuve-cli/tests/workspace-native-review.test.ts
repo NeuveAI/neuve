@@ -1310,6 +1310,13 @@ test("request-only lookup resolves the chat's latest job/run and the Records wat
   expect(
     await callbacks.reviewLookup(root, "native-fixture", { chat: 0 }),
   ).toMatchObject({ review: intent.requestId, state: "queued" });
+  // The main chat, which requested nothing, reads the channel's latest; another chat does not.
+  expect(
+    await callbacks.reviewLookup(root, "native-fixture", { chat: 1 }),
+  ).toMatchObject({ review: intent.requestId, state: "queued" });
+  await expect(
+    callbacks.reviewLookup(root, "native-fixture", { chat: 2 }),
+  ).rejects.toThrow("does not hold this review request");
   await expect(
     callbacks.reviewLookup(root, "other-channel", {
       chat: 0,

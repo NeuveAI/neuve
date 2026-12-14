@@ -1,7 +1,7 @@
 import { ReviewAdmissionSchema, ReviewStatusSchema, ReviewOutcomeSchema, ReviewRefusalSchema, ReviewRefusalError, reviewRefusal } from "@ace/channel/review-protocol";
 import { ReviewFeedReplySchema, ReviewRequestsReplySchema, ReviewSubmissionSchema, reviewFeedFailure } from "./review-protocol";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { defineDoc, type Harness, type Cursor, type ConversationId } from "@earendil-works/pi-durable";
+import { defineDoc, ROOT_CONVERSATION_ID, type Harness, type Cursor, type ConversationId } from "@earendil-works/pi-durable";
 import type { Channel, Log } from "@ace/channel";
 import { z } from "zod";
 import type { ReviewFeedSource } from "./review-protocol";
@@ -297,6 +297,18 @@ export async function startReviewFeed(
 			scheduleRetry();
 		}
 	};
+	/** Shows a live review requested in another chat in the channel's main chat too, once. */
+	const share = async (chat: ConversationId, card: Extract<ReviewCard, { kind: "review" }>) => {
+		const { review } = card;
+		const posted = await harness.commit(async tx => {
+			const { cards } = await tx.doc(ReviewCardsDoc, ROOT_CONVERSATION_ID);
+			if (Object.values(cards).some(held => held.kind === "review" && held.review === review)) return false;
+			await tx.appendEntry(ROOT_CONVERSATION_ID, { kind: "neuve:review:requested", data: { review, at: Date.now() } });
+			cards[`request:${review}`] = { ...card, chat, notify: false };
+			return true;
+		}, BACKGROUND_CONTEXT);
+		if (posted) options.log("info", "review.card.shared", { chat: ROOT_CONVERSATION_ID, review, from: chat });
+	};
 	const fail = (watch: FeedWatch, error: unknown) => {
 		if (!enabled() || watches.get(key(watch)) !== watch) return;
 		detach(watch);
@@ -399,6 +411,7 @@ export async function startReviewFeed(
 						const terminal = card.phase === "finished" || card.phase === "stopped";
 						const notice = feed?.notices[card.review];
 						const pendingWake = !!notice && !notice.delivered && notice.chat === conversation.id;
+						if (conversation.id !== ROOT_CONVERSATION_ID && !terminal && !feed?.ended?.[card.review]) await share(conversation.id, card);
 						watch = { chat: conversation.id, call, review: card.review, state: "opening", mode: "records", refusal: feed?.ended?.[card.review], passive: terminal && !pendingWake, failures: 0, nextAt: 0, generation: 0 };
 						watches.set(id, watch);
 						if (pendingWake) {
