@@ -1090,18 +1090,34 @@ const SELECT = `SELECT e.seq, e.recorded_at, e.envelope, a.alias, a.harness, a.s
   LEFT JOIN projection_actors a ON a.actor_id = p.actor_id
   LEFT JOIN blobs b ON b.hash = p.artefact_hash`;
 
+const readViews = (sql: SqlClient, ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const records = new Map<string, ProofRecordView>();
+    for (let index = 0; index < ids.length; index += 500) {
+      const page = ids.slice(index, index + 500);
+      const rows = yield* sql.unsafe<Row>(
+        `${SELECT} WHERE p.event_id IN (${page.map(() => "?").join(", ")})`,
+        page,
+      );
+      for (const row of rows) {
+        const view = yield* viewOf(row);
+        records.set(view.id, view);
+      }
+    }
+    return records;
+  });
+
+/** The proof records held for these event IDs, without a range or currency check. */
+export const byIds = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    if (ids.length === 0) return new Map<string, ProofRecordView>();
+    yield* assertCompatible;
+    return yield* readViews(yield* SqlClient, [...new Set(ids)]);
+  });
+
 /** One proof record by its event ID. */
 export const get = (id: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    yield* assertCompatible;
-    const [row] = yield* sql.unsafe<Row>(`${SELECT} WHERE p.event_id = ?`, [
-      id,
-    ]);
-    return row === undefined
-      ? Option.none<ProofRecordView>()
-      : Option.some(yield* viewOf(row));
-  });
+  Effect.map(byIds([id]), (records) => Option.fromNullishOr(records.get(id)));
 
 /** A record in a range's listing, with where it sits and, given a unit's paths, its currency. */
 export interface ListedProof extends ProofRecordView {
@@ -1173,24 +1189,19 @@ export const list = (options: {
             headOid: range.headOid,
           });
     const records: Array<ListedProof> = [];
-    for (let index = 0; index < chosen.length; index += 500) {
-      const page = chosen.slice(index, index + 500);
-      const rows = yield* sql.unsafe<Row>(
-        `${SELECT} WHERE p.event_id IN (${page.map(() => "?").join(", ")}) ORDER BY p.event_id DESC`,
-        page,
-      );
-      for (const row of rows) {
-        const view = yield* viewOf(row);
-        records.push({
-          ...view,
-          atHead: view.revision === range.headOid,
-          inRange: inRange.has(view.revision),
-          currency:
-            check === undefined
-              ? null
-              : yield* check(view.revision, options.ownedPaths!),
-        });
-      }
+    const views = yield* readViews(sql, chosen);
+    for (const id of chosen) {
+      const view = views.get(id);
+      if (!view) continue;
+      records.push({
+        ...view,
+        atHead: view.revision === range.headOid,
+        inRange: inRange.has(view.revision),
+        currency:
+          check === undefined
+            ? null
+            : yield* check(view.revision, options.ownedPaths!),
+      });
     }
     return {
       range,

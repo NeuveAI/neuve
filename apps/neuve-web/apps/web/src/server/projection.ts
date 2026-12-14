@@ -4,9 +4,9 @@ import type {
   RecordEvent,
   ReviewOrigin,
 } from "@neuve/records-schema"
-import { Checkpoints } from "@neuve/records-core"
+import { Checkpoints, Identity } from "@neuve/records-core"
 import { anchorWithinOwned, pathOfSide, textLines } from "@neuve/review-rules"
-import type { PublishedPackets } from "@neuve/records-core"
+import type { Proofs, PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
 import {
@@ -34,6 +34,8 @@ import type {
   BranchAgent,
   BriefingSection,
   BriefingSegment,
+  Checkpoint as DeskCheckpoint,
+  CheckpointRecord,
   ContextualMarker,
   DecidedUnit,
   DeskBatchContext,
@@ -89,7 +91,12 @@ import type {
 
 type Packet = DeskPacket
 type Batch = DeskBatch
-type Unit = DeskUnit
+type Unit = DeskUnit & {
+  readonly proofs?: {
+    readonly byId: ReadonlyMap<string, Proofs.ProofRecordView>
+    readonly base: string
+  }
+}
 type Citations = PublishedPackets.Citations
 type Of<TKind extends RecordEvent["kind"]> = Extract<
   RecordEvent,
@@ -2969,6 +2976,62 @@ const checkpointKey = (
 const checkpointLines = (checkpoint: Checkpoint) =>
   mergedLines(checkpoint.anchors.map(recordsLines))
 
+const recordedBy = ({
+  harness,
+  agentType,
+  subagent,
+}: Proofs.ProofRecordView["recorder"]) => {
+  if (harness === Identity.ACE_CHANNEL_HARNESS) return "Ace"
+  const name =
+    harness === "claude-code"
+      ? "Claude Code"
+      : harness === "codex"
+        ? "Codex"
+        : "Agent"
+  if (!subagent) return name
+  const role =
+    agentType === "reviewer" || agentType === "implementer"
+      ? agentType + " "
+      : ""
+  return `${name}, ${role}subagent`
+}
+
+const checkpointView = (unit: Unit, checkpoint: Checkpoint): DeskCheckpoint => {
+  const view: DeskCheckpoint = {
+    number: checkpoint.number,
+    requirement: withoutLocalIds(checkpoint.requirement),
+    proof: checkpoint.proof,
+    note: checkpoint.note,
+  }
+  if (!unit.proofs) return view
+  const records: Array<CheckpointRecord> = []
+  for (const { eventId, currency } of checkpoint.records) {
+    const proof = unit.proofs.byId.get(eventId)
+    if (!proof) continue
+    const { hash, mediaType, bytes, prunedAt } = proof.artefact
+    const status = currency?.status
+    records.push({
+      kind: proof.kind,
+      claim: withoutLocalIds(proof.claim),
+      revision: proof.revision,
+      dirty: proof.worktree.dirty,
+      current: status === "current" ? true : status === "stale" ? false : null,
+      recordedBy: recordedBy(proof.recorder),
+      recordedAt: proof.recordedAt,
+      artefact:
+        prunedAt === null
+          ? {
+              href: `${unit.proofs.base}api/proof/${unit.unitId}/${hash}`,
+              mediaType,
+              bytes,
+            }
+          : null,
+    })
+  }
+  if (records.length) view.records = records
+  return view
+}
+
 /**
  * The unit's checkpoints as Records gives them, as markers:
  * one per line a checkpoint is anchored to (so each line's pin, tint and
@@ -2983,7 +3046,8 @@ export const checkpointsOf = (
   anchor?: { path: string; range: LineRange }
 }> =>
   unit.checkpoints.flatMap((checkpoint) => {
-    const text = withoutLocalIds(checkpoint.requirement)
+    const view = checkpointView(unit, checkpoint)
+    const text = view.requirement
     const marker = (
       key: string,
       anchor: { path: string; range: LineRange } | undefined
@@ -3001,12 +3065,7 @@ export const checkpointsOf = (
         meta: where,
         quote: text,
         applies: checkpoint.note,
-        checkpoint: {
-          number: checkpoint.number,
-          requirement: text,
-          proof: checkpoint.proof,
-          note: checkpoint.note,
-        },
+        checkpoint: view,
         source: {
           kind: SHEET_KIND.checkpoint,
           chips: [{ text: KIND_LABEL.checkpoint, tone: "neutral" }],
@@ -3129,10 +3188,7 @@ export const guidedCheckpoints = (
   for (const checkpoint of unit.checkpoints) {
     const first = checkpointLines(checkpoint).at(0)
     const entry: DeliveryCheckpoint = {
-      number: checkpoint.number,
-      requirement: withoutLocalIds(checkpoint.requirement),
-      proof: checkpoint.proof,
-      note: checkpoint.note,
+      ...checkpointView(unit, checkpoint),
       unmet: isUnmetCheckpoint(checkpoint),
       ...(first
         ? { lines: linesPin(first, checkpointKey(unit, checkpoint), sources) }
