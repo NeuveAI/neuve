@@ -271,6 +271,7 @@ export async function configureWorkspaceCli(
   args: readonly string[],
   command = args[0],
 ): Promise<boolean> {
+  if (RELEASE_BUILD && command === "open") native.command = "neuve ace";
   const checkout = RELEASE_BUILD
     ? undefined
     : await realpath(resolve(import.meta.dirname, "../../.."));

@@ -452,6 +452,7 @@ describe("systemd registration through an isolated user manager", () => {
     "service-fragment",
     "timer-fragment",
     "exec-extra",
+    "exec-missing",
     "exec-duplicate",
     "kill-mode",
     "timer-target",
@@ -470,6 +471,7 @@ describe("systemd registration through an isolated user manager", () => {
       if (kind === "timer-fragment")
         process.env.NEUVE_TIMER_FRAGMENT = elsewhere;
       const exec = `{ path=${options.command} ; argv[]=${options.command} worker sweep ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0 }`;
+      if (kind === "exec-missing") process.env.NEUVE_EXEC_START = "";
       if (kind === "exec-extra")
         process.env.NEUVE_EXEC_START = exec.replace(
           "worker sweep ;",

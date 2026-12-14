@@ -10,7 +10,7 @@ Git leads ingestion, following entire-cli's approach as a reference rather than 
 | --- | --- |
 | Capture | Git hooks and agent hooks call the CLI. It records the event, the agent's fingerprint and the commit, then returns quickly (6.9) |
 | Queue | Records turns events into durable background jobs, such as embedding a new blob or updating the graph (5.2) |
-| Work | A worker starts when jobs are queued and exits when idle. The release install registers a macOS launchd agent, so queued work is picked up even without a hook firing (6.9). There is no always-on service |
+| Work | A worker starts when jobs are queued and exits when idle. The release install registers a macOS launchd agent or a Linux systemd user timer where available, so queued work is picked up even without a hook firing (6.9). There is no always-on service |
 | Precompute | Work attached to agent activity and commits, such as embeddings, runs in the background rather than cold at review time (2.10) |
 
 The index follows commits incrementally, and hash metadata resolves ranges (3.9). Each commit extends the [durable committed graph](../vocabulary.md) rather than replacing it with the repository's latest tree. Commit and blob identities keep the historical and review attribution available to later queries. Hooks never wait for long jobs.
@@ -35,4 +35,4 @@ Users can begin working while background pre-population is still running. Neuve 
 - How do users actively add or refresh material, especially information outside the repository?
 - How are changes, deletions, and superseded planning decisions reflected in later retrieval?
 
-The Records rebuild's scope schedules the event queue, on-demand worker and launchd backstop as part of rebuilding Records.
+The Records rebuild's scope schedules the event queue, on-demand worker and scheduled sweep as part of rebuilding Records.

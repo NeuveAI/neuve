@@ -1045,18 +1045,23 @@ describe.skipIf(!available)(
       releaseVersion = z
         .object({ version: z.string() })
         .parse(JSON.parse(result.stdout)).version;
-      // Build B with A's shipped engine, including when CI supplies no workspace engine.
-      const extracted = join(directory, "release-a");
-      await mkdir(extracted);
-      success(
-        await run(["tar", "-xzf", archive, "-C", extracted], context.env),
-      );
       // B must be newer than A whatever A is: a tagged release is a plain version, and a prerelease
       // of the same version sorts below it, so B takes the next patch.
       const core = /^(\d+)\.(\d+)\.(\d+)/.exec(releaseVersion);
       if (!core) throw new Error(`Release A has no version: ${releaseVersion}`);
       nextVersion = `${core[1]}.${core[2]}.${Number(core[3]) + 1}-test.upgrade`;
       expect(Bun.semver.order(nextVersion, releaseVersion)).toBe(1);
+      if (process.env.NEUVE_UPGRADE_ARCHIVE) {
+        nextArchive = resolve(process.env.NEUVE_UPGRADE_ARCHIVE);
+        nextSums = join(dirname(nextArchive), "SHA256SUMS");
+        return;
+      }
+      // A local upgrade uses the exact engine in the first archive.
+      const extracted = join(directory, "release-a");
+      await mkdir(extracted);
+      success(
+        await run(["tar", "-xzf", archive, "-C", extracted], context.env),
+      );
       const nextAssets = join(directory, "release-b");
       success(
         await run(
@@ -5788,7 +5793,31 @@ test("release.yml only publishes main with a manual non-dry run", async () => {
   expect(workflow.jobs.publish).toBeDefined();
   expect(workflow.jobs.build?.strategy?.matrix.include).toEqual([
     { target: "darwin-arm64", runner: "macos-15" },
+    { target: "linux-x64", runner: "ubuntu-22.04" },
+    { target: "linux-arm64", runner: "ubuntu-22.04-arm" },
   ]);
+  const ci = Bun.YAML.parse(
+    await readFile(join(root, ".github/workflows/ci.yml"), "utf8"),
+  );
+  expect(ci).toMatchObject({
+    jobs: {
+      "release-archive": { "runs-on": "macos-15" },
+      "linux-build": {
+        "runs-on": "${{ matrix.runner }}",
+        strategy: { matrix: { runner: ["ubuntu-22.04", "ubuntu-22.04-arm"] } },
+      },
+      "linux-release": {
+        "runs-on": "${{ matrix.runner }}",
+        strategy: {
+          "fail-fast": false,
+          matrix: {
+            runner: ["ubuntu-22.04", "ubuntu-22.04-arm"],
+            shard: [1, 2, 3, 4, 5, "glibc", "worker", "workspace", "archive"],
+          },
+        },
+      },
+    },
+  });
 
   const preparation = workflow.jobs.prepare?.steps.find(
     (step) => step.id === "prepare",

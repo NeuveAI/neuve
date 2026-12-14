@@ -17,6 +17,7 @@ import {
 	judge,
 	key,
 	KEYCHAIN_WAITING,
+	KEYCHAIN_RETRY,
 	latest,
 	models as keyed,
 	overriding,
@@ -155,7 +156,7 @@ export async function setPluginKey(plugin: string, name: string, value: string):
 	try {
 		await store(name, value.trim());
 	} catch {
-		throw new Error("Could not save the plugin credential. Unlock the keychain and allow Neuve Helper, then retry.");
+		throw new Error(`Could not save the plugin credential. ${KEYCHAIN_RETRY}`);
 	}
 }
 
@@ -164,7 +165,7 @@ export async function removePluginKey(plugin: string, name: string): Promise<voi
 	try {
 		await forget(name);
 	} catch {
-		throw new Error("Could not remove the plugin credential. Unlock the keychain and allow Neuve Helper, then retry.");
+		throw new Error(`Could not remove the plugin credential. ${KEYCHAIN_RETRY}`);
 	}
 }
 
@@ -177,7 +178,7 @@ export async function setKey(id: ProviderId, value: string): Promise<void> {
 		await store(selected.key, value);
 	} catch {
 		throw new Error(
-			`Could not save the ${selected.name} key. Unlock the keychain and allow Neuve Helper, then retry.`,
+			`Could not save the ${selected.name} key. ${KEYCHAIN_RETRY}`,
 		);
 	}
 }
@@ -202,7 +203,7 @@ export async function removeKey(id: ProviderId): Promise<void> {
 		await forget(selected.key);
 	} catch {
 		throw new Error(
-			`Could not remove the ${selected.name} key. Unlock the keychain and allow Neuve Helper, then retry.`,
+			`Could not remove the ${selected.name} key. ${KEYCHAIN_RETRY}`,
 		);
 	}
 }
@@ -334,7 +335,7 @@ export async function storeKey(name: string, value: string): Promise<void> {
 		await store(name, value.trim());
 	} catch {
 		throw new Error(
-			`Could not save ${name}. Unlock the keychain and allow Neuve Helper, then retry.`,
+			`Could not save ${name}. ${KEYCHAIN_RETRY}`,
 		);
 	}
 }
@@ -345,7 +346,7 @@ export async function forgetKey(name: string): Promise<boolean> {
 		return await forget(name);
 	} catch {
 		throw new Error(
-			`Could not remove ${name}. Unlock the keychain and allow Neuve Helper, then retry.`,
+			`Could not remove ${name}. ${KEYCHAIN_RETRY}`,
 		);
 	}
 }

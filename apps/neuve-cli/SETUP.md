@@ -12,6 +12,18 @@ Keep a from-source copy out of `~/.neuve`, where the one-line installer puts rel
 
 Graph's `mise.toml` selects its Go toolchain. `mise run build` is the equivalent configured build when mise is installed. The [root command table](../../docs/development.md#commands) says where `install:cli` puts the copies and what it refuses to replace; rebuilding or testing the workspace does not change them. If its manifest `<prefix>/lib/neuve/install.json` is corrupt or incomplete, remove it, `<prefix>/bin/neuve` and `<prefix>/lib/neuve/entire-graph`, then install again.
 
+## Linux release checks
+
+The candidate builds target x64 and arm64. The installer checks for glibc 2.34 or later. Native release verification is pending. Use Git and a full clone. For a partial clone use Git with `--no-lazy-fetch` and make sure the required objects are already local. Check the result with `neuve doctor`. The binaries run without Bun or Go. Semantic inference separately needs Python, the workers' libraries and matching model snapshots. A successful setup alone does not verify inference.
+
+Install with `--with ace` and start `neuve workspace --loopback --repo "$PWD"`. Leave it running and run `neuve ace open` in another terminal to sign in to that workspace in your browser. The printed `web` address alone works once the browser is signed in.
+
+If there is no graphical opener or the browser doesn't open, run `neuve ace open link` in a private terminal. Paste the entire link into a browser on the same machine. It grants owner access. Keep it out of logs, chat and screenshots. The command refuses redirected input or output and `--json`.
+
+Commands and edits run in Git worktrees with your Linux user permissions. There is no VM boundary. Only give trusted people access. Use `neuve auth list` to check accounts. Saving keys in the desktop keyring requires libsecret and an unlocked Secret Service on the session bus.
+
+With a reachable systemd user manager the installer registers `dev.neuve.worker.timer`. Check it with `systemctl --user status dev.neuve.worker.timer`. Use `--no-agent` to skip registration. Without a user manager you can still start work on demand. Run `neuve worker start` in the repository to pick up pending jobs. The worker exits when idle.
+
 ## Set up a repository
 
 Run setup in an existing Git repository:

@@ -11,7 +11,6 @@ import {
   readdir,
   readFile,
   realpath,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -20,6 +19,7 @@ import { installManifestSchema } from "../../apps/neuve-cli/src/install-manifest
 import { releaseSchema } from "../../apps/neuve-cli/src/release-metadata.ts";
 import { readDeskMetadata } from "../../apps/neuve-cli/src/review-desk-config.ts";
 import { readSharedSkill } from "../../apps/neuve-cli/src/skill-bundle.ts";
+import { closeChild } from "../../apps/neuve-cli/src/workspace-child.ts";
 import { pushCommand } from "../../apps/neuve-host/src/door.ts";
 import { buildArchive } from "../../scripts/release/build.ts";
 import { writeChecksums } from "../../scripts/release/checksums.ts";
@@ -32,13 +32,15 @@ import {
   ACE_ASSET,
   ASSET,
   TARGET,
+  announcement,
   install,
-  linkHostGit,
+  installedTools,
   removeAllScratch,
   root,
   run,
   scratch,
   scratchDirectory,
+  workspaceAnnouncement,
   type Scratch,
 } from "./release-fixture.ts";
 
@@ -60,6 +62,67 @@ const git = (...args: Array<string>) =>
     .trim();
 
 afterAll(removeAllScratch, 60_000);
+
+test("the workspace readiness record can follow text and span output chunks", async () => {
+  const stdout = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        Buffer.from('Neuve starting\n{"event":"start"}\n{"neuve-'),
+      );
+      controller.enqueue(
+        Buffer.from(
+          'host":"ready","web":"http://127.0.0.1:1234/","url":"ws://127.0.0.1:1235/","tokenFile":"host.token","repository":"project","pid":123}\n',
+        ),
+      );
+      controller.close();
+    },
+  });
+  expect((await announcement(stdout, workspaceAnnouncement)).web).toBe(
+    "http://127.0.0.1:1234/",
+  );
+  await expect(announcement(stdout, workspaceAnnouncement)).rejects.toThrow(
+    "before announcing readiness",
+  );
+});
+
+test("rejects cross compilation before writing a release", async () => {
+  const target = TARGET === "linux-x64" ? "linux-arm64" : "linux-x64";
+  await expect(
+    buildArchive({ version: VERSION, out: root, target }),
+  ).rejects.toThrow("needs a native host");
+});
+
+// A complete archive can still fail at startup when the checkout and build tools are gone.
+async function checkInstalledPage(
+  command: string[],
+  cwd: string,
+  env: Scratch["env"],
+) {
+  const child = Bun.spawn(command, {
+    cwd,
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "inherit",
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
+  try {
+    const address = await announcement(child.stdout, (line) =>
+      command[1] === "workspace"
+        ? workspaceAnnouncement(line)?.web
+        : /^Review desk: (.+)$/.exec(line)?.[1],
+    );
+    expect(address).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
+    const response = await fetch(address, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Neuve");
+  } finally {
+    await closeChild(child);
+  }
+}
 
 describe.skipIf(!available)("the native release archive", () => {
   beforeAll(async () => {
@@ -121,12 +184,15 @@ describe.skipIf(!available)("the native release archive", () => {
     const release = releaseSchema.parse(
       JSON.parse(await readFile(inside("lib/neuve/release.json"), "utf8")),
     );
+    expect(TARGET).toBe(release.target);
     expect(release).not.toHaveProperty("terms");
-    const version = process.env.NEUVE_RELEASE_ARCHIVE
-      ? release.version
-      : VERSION;
-    expect(release.version).toBe(version);
-    if (!process.env.NEUVE_RELEASE_ARCHIVE) {
+    const version = release.version;
+    if (
+      !process.env.NEUVE_RELEASE_ARCHIVE ||
+      process.env.GITHUB_ACTIONS === "true"
+    ) {
+      if (!process.env.NEUVE_RELEASE_ARCHIVE) expect(version).toBe(VERSION);
+      if (process.env.GITHUB_ACTIONS) expect(release.dirty).toBe(false);
       expect(release.commit).toBe(git("rev-parse", "HEAD"));
       expect(release.graphRevision).toBe(
         git("ls-tree", "HEAD", "apps/neuve-graph").split(/\s+/)[2] ?? "",
@@ -161,6 +227,31 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(help.stdout).toContain("review desk");
     expect(help.stdout).not.toContain("workspace [--profile");
   });
+
+  // The runner can have a newer libc than the oldest version accepted by the installer.
+  test.skipIf(process.platform !== "linux")(
+    "both binaries work within the glibc 2.34 symbol versions",
+    async () => {
+      for (const path of ["bin/neuve", "lib/neuve/entire-graph"]) {
+        const versions = await run(
+          ["readelf", "--version-info", inside(path)],
+          {
+            PATH: "/usr/bin:/bin",
+            LC_ALL: "C",
+          },
+        );
+        expect(versions.code, versions.stderr).toBe(0);
+        const requirements = [
+          ...versions.stdout.matchAll(/Name: GLIBC_(\d+)\.(\d+)/g),
+        ];
+        expect(requirements.length, path).toBeGreaterThan(0);
+        for (const [symbol, major, minor] of requirements) {
+          expect(Number(major), `${path}: ${symbol}`).toBe(2);
+          expect(Number(minor), `${path}: ${symbol}`).toBeLessThanOrEqual(34);
+        }
+      }
+    },
+  );
 
   // Why: the archive goes to other machines, so no member, binary or text, may name the build
   // machine's folders or account: the checkout, the temporary folder, the home folder, the user.
@@ -347,19 +438,7 @@ describe.skipIf(!available)("the native release archive", () => {
       NEUVE_BUDGET_DIRECTORY: join(home, "budget"),
       ENTIRE_GRAPH_SERVICE: "off",
     };
-    // Linux runners keep go in /usr/bin. A PATH of links to /usr/bin and /bin without bun or go
-    // keeps "neither Bun nor Go" true on every host. Git is the host's first one, which may not be
-    // /usr/bin's (linkHostGit says why).
-    const tools = await linkHostGit(join(context.directory, "tools"));
-    for (const folder of ["/usr/bin", "/bin"])
-      for (const name of await readdir(folder).catch(() => []))
-        if (
-          name !== "bun" &&
-          name !== "go" &&
-          name !== "gofmt" &&
-          name !== "git"
-        )
-          await symlink(join(folder, name), join(tools, name)).catch(() => {});
+    const tools = await installedTools(join(context.directory, "tools"));
     context.env = { ...context.env, PATH: tools };
     for (const tool of ["bun", "go"])
       expect(
@@ -445,7 +524,7 @@ describe.skipIf(!available)("the native release archive", () => {
     });
   }, 180_000);
 
-  test("installs into a scratch home and runs neuve setup with neither Bun nor Go on PATH", async () => {
+  test("sets up the installed desk and starts optional Ace without Bun or Go on PATH", async () => {
     const { context, cli } = await installInScratchHome();
     const repository = join(context.directory, "repository");
     await mkdir(repository);
@@ -457,7 +536,7 @@ describe.skipIf(!available)("the native release archive", () => {
       expect((await run(argv, context.env, { cwd: repository })).code).toBe(0);
     await writeFile(
       join(repository, "example.ts"),
-      "export const answer = 42;\n",
+      "export function answer() { return 42; }\n",
     );
     expect(
       (await run(["git", "add", "."], context.env, { cwd: repository })).code,
@@ -476,6 +555,26 @@ describe.skipIf(!available)("the native release archive", () => {
     expect(refused.stderr).toContain(
       "curl -fsSL https://neuve.ai/install.sh | sh -s -- --with ace",
     );
+    const setup = await run([cli, "setup", "--repo", repository], context.env, {
+      cwd: repository,
+    });
+    // On a failure, show the engine's own record of why, which setup names but doesn't print.
+    const observation = await readFile(
+      join(repository, ".git/neuve/setup/initial-index.json"),
+      "utf8",
+    ).catch(() => "");
+    try {
+      expect(setup.code, `${setup.output}\n${observation}`).toBe(0);
+      await checkInstalledPage(
+        [cli, "review", "desk", "--port", "0"],
+        repository,
+        context.env,
+      );
+    } finally {
+      await run([cli, "worker", "stop", "--repo", repository], context.env, {
+        cwd: repository,
+      });
+    }
     const withAce = await install(
       context,
       { directory: "", archive, sums, version: VERSION },
@@ -491,17 +590,88 @@ describe.skipIf(!available)("the native release archive", () => {
       code: 0,
       stdout: "NAME\tID\tSTATE\tMODEL\tPROJECT\n",
     });
-    const setup = await run([cli, "setup", "--repo", repository], context.env, {
-      cwd: repository,
-    });
-    // On a failure, show the engine's own record of why, which setup names but doesn't print.
-    const observation = await readFile(
-      join(repository, ".git/neuve/setup/initial-index.json"),
-      "utf8",
-    ).catch(() => "");
-    expect(setup.code, `${setup.output}\n${observation}`).toBe(0);
-    await run([cli, "worker", "stop", "--repo", repository], context.env, {
-      cwd: repository,
-    });
+    context.env.PATH = `${dirname(cli)}:${context.env.PATH}`;
+    const invoke = async (args: string[], code = 0) => {
+      const result = await run(args, context.env, { cwd: repository });
+      expect(result.code, result.output).toBe(code);
+      return result.stdout.trim();
+    };
+    try {
+      await checkInstalledPage(
+        [
+          cli,
+          "workspace",
+          "--loopback",
+          "--repo",
+          repository,
+          "--web-port",
+          "0",
+          "--user",
+          "release-test",
+        ],
+        repository,
+        context.env,
+      );
+      await invoke([cli, "setup", "hooks"]);
+      for (const hook of ["post-commit", "post-rewrite"])
+        expect(
+          await Bun.file(join(repository, ".git/hooks", hook)).exists(),
+        ).toBe(true);
+      const doctor = JSON.parse(await invoke([cli, "doctor", "--json"], 1));
+      for (const check of [
+        "Graph engine",
+        "review desk",
+        "Ace's coding app",
+        "setup",
+        "offline Git reads",
+      ])
+        expect(doctor.checks).toContainEqual(
+          expect.objectContaining({ check, status: "ok" }),
+        );
+      expect(doctor.checks).toContainEqual(
+        expect.objectContaining({ check: "sign-in", status: "missing" }),
+      );
+      const accounts = JSON.parse(
+        await invoke([cli, "auth", "list", "--json"]),
+      );
+      for (const name of ["anthropic", "chatgpt", "claude", "codex"])
+        expect(accounts).toContainEqual(expect.objectContaining({ name }));
+
+      const revision = await invoke(["git", "rev-parse", "HEAD"]);
+      const query = await invoke([
+        cli,
+        "query",
+        "--revision",
+        revision,
+        "--question",
+        "answer",
+        "--refresh-cache",
+      ]);
+      const result = JSON.parse(query);
+      expect(result.source.revision).toBe(revision);
+      expect(result.retrieval.status).toBe("ok");
+      expect(result.retrieval.candidates).toContainEqual(
+        expect.objectContaining({
+          source: expect.objectContaining({ path: "example.ts" }),
+        }),
+      );
+
+      // Both workers must reject an unrelated snapshot before loading any optional ML libraries.
+      if (process.platform === "linux") {
+        for (const name of ["worker.py", "reranker_worker.py"]) {
+          const script = join(context.prefix, "lib/neuve/semantic", name);
+          const failure = await invoke(
+            ["python3", "-I", script, "--snapshot", repository],
+            1,
+          );
+          expect(JSON.parse(failure)).toEqual({
+            kind: "fatal",
+            reason: "wrong-model-revision",
+          });
+        }
+      }
+    } finally {
+      await invoke([cli, "worker", "stop"]);
+    }
   }, 300_000);
 });

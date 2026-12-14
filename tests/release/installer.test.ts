@@ -1,4 +1,4 @@
-// Why: the installer is the only path a release reaches a friend's Mac. These cases pin what it must
+// Why: the installer is the path a release takes to a user's machine. These cases pin what it must
 // never get wrong, on tiny releases whose CLI is a shell script so each case takes milliseconds:
 // the checksum and archive checks before anything is written, the refusals that protect a source
 // copy and the shared .local, the one marked PATH line, rollback after a failure or a signal, the
@@ -61,7 +61,11 @@ describe.each(shells)("installer under %s", (shell) => {
   test("installs a release, writes one PATH block, and says what comes next", async () => {
     const context = await scratch();
     const release = await tinyRelease("0.1.0-preview.1");
-    await writeFile(join(context.home, ".zshrc"), "export EDITOR=vi");
+    const mac = process.platform === "darwin";
+    const login = mac ? "/bin/zsh" : "/bin/bash";
+    const startup = join(context.home, mac ? ".zshrc" : ".bashrc");
+    context.env.SHELL = login;
+    await writeFile(startup, "export EDITOR=vi");
     const first = await install(context, release, [], shell);
     ok(first);
     expect(first.output).toContain(
@@ -95,16 +99,12 @@ describe.each(shells)("installer under %s", (shell) => {
     ).toBe(false);
     // The existing last line had no newline; the block starts on its own line, once.
     const line = `export PATH="${prefix}/bin:$PATH"`;
-    expect(await read(join(context.home, ".zshrc"))).toBe(
-      `export EDITOR=vi\n${MARKER}\n${line}\n`,
-    );
+    expect(await read(startup)).toBe(`export EDITOR=vi\n${MARKER}\n${line}\n`);
     ok(await install(context, release, ["--force"], shell));
-    expect(await read(join(context.home, ".zshrc"))).toBe(
-      `export EDITOR=vi\n${MARKER}\n${line}\n`,
-    );
+    expect(await read(startup)).toBe(`export EDITOR=vi\n${MARKER}\n${line}\n`);
     // A new shell reading that file runs this install.
     const fresh = await run(
-      ["/bin/zsh", "-c", `source "${context.home}/.zshrc"; command -v neuve`],
+      [login, "-c", 'source "$1"; command -v neuve', login, startup],
       context.env,
     );
     expect(fresh.stdout.trim()).toBe(join(prefix, "bin/neuve"));
@@ -393,25 +393,44 @@ describe.each(shells)("installer under %s", (shell) => {
 
   test("a TERM after the CLI is replaced puts the previous release back, and a plain retry works", async () => {
     const context = await scratch();
-    ok(await install(context, await tinyRelease("0.1.0"), [], shell));
+    const first = await tinyRelease("0.1.0", { ace: true });
+    const companion = (archive: string) => join(dirname(archive), ACE_ASSET);
+    ok(
+      await install(
+        context,
+        first,
+        ["--with", "ace", "--ace-archive", companion(first.archive)],
+        shell,
+      ),
+    );
     const before = await snapshot(context.home);
     const pidFile = join(context.directory, "installer.pid");
     // mv runs the real move, then signals the installer: the signal lands mid-transaction.
     const shim = await stubs({
       mv: `#!/bin/sh\n/bin/mv "$@"; status=$?\ncase "$*" in *bin/neuve) kill -TERM "$(cat "${pidFile}")" ;; esac\nexit $status\n`,
     });
-    const next = await tinyRelease("0.2.0");
+    const next = await tinyRelease("0.2.0", { ace: true });
     const interrupted = await run(
       [
         shell,
         "-c",
-        `echo $$ > "${pidFile}"; exec ${shell} "${installer}" --archive "${next.archive}" --checksums "${next.sums}"`,
+        `echo $$ > "${pidFile}"; exec ${shell} "${installer}" --archive "${next.archive}" --checksums "${next.sums}" --ace-archive "${companion(next.archive)}"`,
       ],
       { ...context.env, PATH: `${shim}:${context.env.PATH}` },
     );
     expect(interrupted.code, interrupted.output).toBe(143);
     expect(await snapshot(context.home)).toEqual(before);
-    ok(await install(context, next, [], shell));
+    ok(
+      await install(
+        context,
+        next,
+        ["--ace-archive", companion(next.archive)],
+        shell,
+      ),
+    );
+    expect(await read(join(context.prefix, "lib/neuve/ace/version"))).toBe(
+      "0.2.0\n",
+    );
     expect((await run([context.cli, "--version"], context.env)).stdout).toBe(
       "neuve 0.2.0\n",
     );
