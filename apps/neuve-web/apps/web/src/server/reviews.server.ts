@@ -23,7 +23,7 @@ import { repositoryName } from "./git-source.server"
 import { git } from "./git.server"
 import { excludedSections, LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
+import { rangeReads } from "./range-done.server"
 import type { RangeEnd } from "./range-done.server"
 import { NoStore, readRecords, repository } from "./records.server"
 
@@ -562,6 +562,7 @@ export async function reviewsRead(options: {
   /** A cycle's own address: that one review, wherever it stands. */
   readonly cycle?: string | undefined
 }): Promise<ReviewsRead> {
+  const { ancestryOf, rangeEnds, rangePatchesOf } = rangeReads()
   const at = repository()
   const cycle = options.cycle
   const read = await readRecords("web.load.reviews", () =>

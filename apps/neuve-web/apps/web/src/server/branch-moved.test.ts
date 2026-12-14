@@ -13,13 +13,18 @@
 // forked is not that branch landing. A branch rebased with a changed commit leaves its older head
 // gone, which is how only the newest review of a rebased branch counts. A rebase keeps each
 // commit's patch-id, which is how a rebased review a later one carries says a newer one replaced it.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, expect, spyOn, test } from "bun:test"
 
 import { movedPast } from "./branch-moved.server"
-import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
+import {
+  ancestryOf,
+  rangeEnds,
+  rangePatchesOf,
+  rangeReads,
+} from "./range-done.server"
 import { orNone } from "./reviews.server"
 
 const directories: Array<string> = []
@@ -76,16 +81,22 @@ test("only a head that descends from the reviewed one is new work", async () => 
   expect(await movedPast(at, "f".repeat(40), later)).toBe(false)
 })
 
-test("a range is done when it landed on the default branch, by merge or by squash, or its head is gone", async () => {
+// A cold load must batch overlapping histories without hiding open work or counting a rebase twice.
+test("one history answers ancestry, merges, squashes, deleted branches and rebased ranges", async () => {
   const at = mkdtempSync(join(tmpdir(), "range-done-"))
   directories.push(at)
   git(at, "init", "--quiet", "-b", "main")
-  commit(at, "base")
+  const base = commit(at, "base")
   // Merged: its head is in the default branch.
   git(at, "checkout", "--quiet", "-b", "merged")
   const merged = commit(at, "merged")
   git(at, "checkout", "--quiet", "main")
   git(at, "merge", "--quiet", "--no-ff", "-m", "merge", "merged")
+  const fork = git(at, "rev-parse", "HEAD")
+  git(at, "checkout", "--quiet", "-b", "topic")
+  commit(at, "first")
+  const before = commit(at, "second")
+  git(at, "checkout", "--quiet", "main")
   // Squashed from a later tip: the reviewed head is behind the branch's tip.
   git(at, "checkout", "--quiet", "-b", "squashed")
   const squashedHead = commit(at, "squashed-1")
@@ -100,6 +111,10 @@ test("a range is done when it landed on the default branch, by merge or by squas
     git(at, "merge", "--quiet", "--squash", branch)
     git(at, "commit", "--quiet", "-m", `squash ${branch}`)
   }
+  const tip = git(at, "rev-parse", "HEAD")
+  git(at, "rebase", "--quiet", "main", "topic")
+  const after = git(at, "rev-parse", "HEAD")
+  git(at, "checkout", "--quiet", "main")
   // Gone: rebased away, kept only by a ref of Neuve's own.
   git(at, "checkout", "--quiet", "-b", "gone")
   const gone = commit(at, "gone")
@@ -131,19 +146,68 @@ test("a range is done when it landed on the default branch, by merge or by squas
     range("gone", gone),
     range("missing", "f".repeat(40)),
     range("open", open),
+    range("before", before),
+    range("after", after),
   ]
   const ended = async (of: typeof ranges) =>
     Object.fromEntries(await rangeEnds(at, of)) as Record<string, string>
-  const expected: Record<string, string> = {
+  const expected = {
     merged: "landed",
     squashed: "landed",
     lower: "landed",
     upper: "landed",
     gone: "gone",
     missing: "gone",
+    before: "gone",
+  } as const
+  const changes = [
+    { baseOid: fork, headOid: before },
+    { baseOid: tip, headOid: after },
+    { baseOid: base, headOid: after },
+    { baseOid: base, headOid: fork },
+    { baseOid: base, headOid: "f".repeat(40) },
+  ]
+  const spawn = spyOn(Bun, "spawn")
+  try {
+    const { ancestryOf, rangeEnds, rangePatchesOf } = rangeReads()
+    const descends = await ancestryOf(at, [
+      ...ranges.map((range) => range.headOid),
+      base,
+      fork,
+      tip,
+    ])
+    expect(descends(merged, after)).toBe(true)
+    expect(descends(before, after)).toBe(false)
+    expect(descends(squashedHead, tip)).toBe(false)
+    expect(Object.fromEntries(await rangeEnds(at, ranges))).toEqual(expected)
+    const patches = await rangePatchesOf(at, changes)
+    expect(patches.size).toBe(4)
+    expect(patches.get(`${base}..${fork}`)).toHaveLength(1)
+    expect(patches.get(`${base}..${after}`)).toHaveLength(5)
+    expect(patches.get(`${fork}..${before}`)).toHaveLength(2)
+    expect(new Set(patches.get(`${fork}..${before}`))).toEqual(
+      new Set(patches.get(`${tip}..${after}`))
+    )
+    const commands = spawn.mock.calls.flatMap(([args]) =>
+      Array.isArray(args) && args[0] === "git" && args[2] === at
+        ? [args[3]]
+        : []
+    )
+    expect(commands).toHaveLength(27)
+    expect(commands.filter((command) => command === "rev-list")).toHaveLength(1)
+    expect(
+      commands.filter((command) => command === "for-each-ref")
+    ).toHaveLength(1)
+    expect(commands.filter((command) => command === "log")).toHaveLength(2)
+  } finally {
+    spawn.mockRestore()
   }
-  expect(await ended(ranges)).toEqual(expected)
   // The second read answers from what the first kept, the same.
+  expect(await ended(ranges)).toEqual(expected)
+
+  git(at, "tag", "-a", "-m", "retained", "retained", gone)
+  expect((await ended(ranges)).gone).toBeUndefined()
+  git(at, "tag", "-d", "retained")
   expect(await ended(ranges)).toEqual(expected)
 
   // Without origin/HEAD, a base ref that names a branch is the default branch; one that doesn't
@@ -198,8 +262,12 @@ test("a change the default branch had before the branch forked is not the branch
   directories.push(at)
   git(at, "init", "--quiet", "-b", "main")
   commit(at, "base")
+  git(at, "checkout", "--quiet", "-b", "earlier")
+  const earlier = commit(at, "readded")
+  git(at, "checkout", "--quiet", "main")
   // The default branch adds a file, then removes it.
-  commit(at, "readded")
+  git(at, "merge", "--quiet", "--squash", "earlier")
+  git(at, "commit", "--quiet", "-m", "squash earlier")
   git(at, "rm", "--quiet", "readded")
   git(at, "commit", "--quiet", "-m", "remove readded")
   // A branch forked after that adds the same file back: the same patch-id as the first commit.
@@ -217,10 +285,11 @@ test("a change the default branch had before the branch forked is not the branch
   expect(
     Object.fromEntries(
       await rangeEnds(at, [
+        { cycleId: "earlier", baseRef: "main", headOid: earlier },
         { cycleId: "again", baseRef: "main", headOid: again },
       ])
     )
-  ).toEqual({})
+  ).toEqual({ earlier: "landed" })
 })
 
 test("a branch rebased with a changed commit leaves the older head gone, and the rebased head open", async () => {
@@ -258,6 +327,27 @@ test("a branch rebased with a changed commit leaves the older head gone, and the
       ])
     )
   ).toEqual({ before: "gone" })
+})
+
+// A damaged patch must not hide another range in the batch or become a cached empty answer.
+test("an unreadable change is absent until its blob is restored", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-blob-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  const base = commit(at, "base")
+  const good = commit(at, "good")
+  const bad = commit(at, "bad")
+  const blob = git(at, "rev-parse", "HEAD:bad")
+  const path = join(at, ".git", "objects", blob.slice(0, 2), blob.slice(2))
+  const ranges = [good, bad].map((headOid) => ({ baseOid: base, headOid }))
+  renameSync(path, path + ".saved")
+  const partial = await rangePatchesOf(at, ranges)
+  expect(partial.get(`${base}..${good}`)).toHaveLength(1)
+  expect(partial.has(`${base}..${bad}`)).toBe(false)
+  renameSync(path + ".saved", path)
+  expect(
+    (await rangePatchesOf(at, ranges)).get(`${base}..${bad}`)
+  ).toHaveLength(2)
 })
 
 test("a rebase keeps each commit's patch-id; a changed commit doesn't", async () => {
