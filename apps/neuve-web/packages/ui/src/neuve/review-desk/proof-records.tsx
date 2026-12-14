@@ -58,7 +58,8 @@ function KindLabel({ kind }: { kind: ProofKind }) {
 }
 
 /** Whether the record counts for the unit now: never colour alone. */
-function Currency({ current }: { current: boolean }) {
+function Currency({ current }: { current: boolean | null }) {
+  if (current === null) return null
   if (current)
     return <span className="font-mono text-[11px] text-ink-2">Current</span>
   const style = FAMILY_STYLE.sug

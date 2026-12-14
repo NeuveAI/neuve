@@ -103,8 +103,8 @@ export interface CheckpointRecord {
   revision: string
   /** The recorder's tracked files differed from that commit when it recorded. */
   dirty: boolean
-  /** It counts for the unit at this read. False when stale or not checkable. */
-  current: boolean
+  /** It counts for the unit at this read: false when stale, null when it could not be checked. */
+  current: boolean | null
   /** Where the artefact is served, or null once retention pruned its bytes. */
   artefact: { href: string; mediaType: string; bytes: number } | null
 }
