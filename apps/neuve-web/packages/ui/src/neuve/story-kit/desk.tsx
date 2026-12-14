@@ -38,15 +38,27 @@ import type {
 import { ReviewDeskScreen } from "@workspace/ui/neuve/review-desk/review-desk-screen"
 import type { ReviewDeskScreenProps } from "@workspace/ui/neuve/review-desk/review-desk-screen"
 import { sampleDeliverySettings } from "@workspace/ui/fixtures/delivery-languages.fixtures"
+import {
+  useDeliverySettings,
+  withDeliveryStop,
+} from "@workspace/ui/neuve/shared/delivery"
 import type {
   DeliverySettings,
   DeliveryStop,
 } from "@workspace/ui/neuve/shared/delivery"
-import { withDeliverySettings } from "@workspace/ui/neuve/story-kit/settings"
+import {
+  WithDeliverySettings,
+  withDeliverySettings,
+} from "@workspace/ui/neuve/story-kit/settings"
 import { useStoryRepository } from "@workspace/ui/neuve/story-kit/store"
 import type { ReviewDeskData, ReviewLane } from "@workspace/ui/neuve/types"
 
 export interface DeskAtProps extends ReviewDeskScreenProps {
+  /**
+   * The reader's stop for the unit: written into the story's in-memory
+   * setting where it resolves for the unit's language.
+   */
+  initialDeliveryStop?: DeliveryStop
   /** Records the fresh per-mount comment store starts with. */
   comments?: ReadonlyArray<ReviewCommentRecord>
   /**
@@ -63,10 +75,21 @@ export function DeskAt({
   comments,
   wrap,
   commentRepository,
+  initialDeliveryStop,
   ...props
 }: DeskAtProps) {
   const repository = useStoryRepository(comments, commentRepository)
-  const desk = <ReviewDeskScreen {...props} commentRepository={repository} />
+  const settings = useDeliverySettings()
+  const language = props.data.delivery?.language
+  const seeded = React.useMemo(
+    () =>
+      initialDeliveryStop &&
+      withDeliveryStop(settings, language, initialDeliveryStop),
+    [settings, language, initialDeliveryStop]
+  )
+  let desk = <ReviewDeskScreen {...props} commentRepository={repository} />
+  if (seeded)
+    desk = <WithDeliverySettings settings={seeded}>{desk}</WithDeliverySettings>
   return wrap ? wrap(desk) : desk
 }
 

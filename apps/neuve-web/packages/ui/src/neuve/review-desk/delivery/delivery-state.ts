@@ -1,4 +1,4 @@
-import { atom, useAtomValue } from "jotai"
+import { atom } from "jotai"
 
 import {
   DELIVERY_STOPS,
@@ -6,20 +6,21 @@ import {
   deliveryStopIndex,
   offeredStops,
   resolveDeliveryStop,
-  unitDeliveryOverrideAtom,
   useDeliverySettings,
+  withDeliveryStop,
 } from "@workspace/ui/neuve/shared/delivery"
 import type {
   DeliveryLanguage,
   DeliveryPayload,
   DeliverySettings,
+  DeliverySettingsAtom,
   DeliveryStop,
 } from "@workspace/ui/neuve/shared/delivery"
 
 /**
- * Desk-side state for review delivery. The stop resolves from the workspace
- * setting (refined by the payload's declared language) unless the reader
- * moved the dial for this unit. Nothing here is persisted or recorded.
+ * Desk-side state for review delivery. The stop resolves from the stored
+ * setting, refined by the payload's declared language; the desk dial writes
+ * that same setting. Nothing here is recorded in review history.
  */
 
 /**
@@ -153,12 +154,12 @@ export const toggleExcerptAtom = atom(null, (get, set, key: string) => {
 })
 
 /**
- * The reader moves the dial for one unit. Moving back to the stop the
- * workspace resolves (or the stop it shows on this unit, when the unit
- * doesn't offer that one) clears the override, so the unit follows the
- * setting again.
+ * The reader moves the dial: the stop is stored in the setting where it
+ * resolved for the unit's language (`withDeliveryStop`), so every unit
+ * resolving through that entry opens on it. The stop chosen is stored, not
+ * the one a unit shows; picking the stop already shown stores nothing.
  */
-export const setUnitDeliveryStopAtom = atom(
+export const setDeliveryStopAtom = atom(
   null,
   (
     get,
@@ -167,25 +168,19 @@ export const setUnitDeliveryStopAtom = atom(
       unitId: string
       language: DeliveryLanguage | undefined
       stop: DeliveryStop
-      /** The workspace setting the desk reads (its settings atom's value). */
-      settings: DeliverySettings
+      /** The settings atom the desk reads (`useDeliverySettingsAtom`). */
+      source: DeliverySettingsAtom
       /** The stops the unit offers (`offeredStops`); absent, all four. */
       offered?: ReadonlyArray<DeliveryStop>
     }
   ) => {
-    const settings = input.settings
-    const offered = input.offered ?? DELIVERY_STOPS
-    const overrides = get(unitDeliveryOverrideAtom)
+    const settings = get(input.source)
     const from = clampDeliveryStop(
-      resolveDeliveryStop(settings, input.language, overrides[input.unitId]),
-      offered
+      resolveDeliveryStop(settings, input.language),
+      input.offered ?? DELIVERY_STOPS
     )
-    const base = resolveDeliveryStop(settings, input.language)
-    const next = { ...overrides }
-    if (input.stop === base || input.stop === clampDeliveryStop(base, offered))
-      delete next[input.unitId]
-    else next[input.unitId] = input.stop
-    set(unitDeliveryOverrideAtom, next)
+    if (input.stop === from) return
+    set(input.source, withDeliveryStop(settings, input.language, input.stop))
     set(deliveryMoveAtom, { unitId: input.unitId, from, to: input.stop })
     if (input.stop !== "guided") {
       set(openExcerptAtom, null)
@@ -197,43 +192,34 @@ export const setUnitDeliveryStopAtom = atom(
 )
 
 /**
- * The stop a unit shows: the reader's override, else the setting (refined
- * by language), held to the stops the payload offers. A stop the unit
- * doesn't offer shows the deepest offered stop below it, so no unit opens on
- * a stop with nothing to show; what the reader stored is untouched, and a
- * unit that offers it opens there.
+ * The stop a unit shows: the setting (refined by language), held to the
+ * stops the payload offers. A stop the unit doesn't offer shows the deepest
+ * offered stop below it, so no unit opens on a stop with nothing to show;
+ * the stored setting is untouched, and a unit that offers it opens there.
  */
 export function shownDeliveryStop(
   settings: DeliverySettings,
-  overrides: Readonly<Record<string, DeliveryStop>>,
-  unitId: string,
   payload: DeliveryPayload
 ): DeliveryStop {
   return clampDeliveryStop(
-    resolveDeliveryStop(settings, payload.language, overrides[unitId]),
+    resolveDeliveryStop(settings, payload.language),
     offeredStops(payload)
   )
 }
 
 /**
  * The unit's shown stop and its index (the storyboard's stage), with the
- * stop the reader's override or setting asked for before it was held to
- * the offered stops. Every reader of the stop (briefing, layers, diff,
- * dock, dial ticks) reads it here, so they all see the same one.
+ * stop the setting asked for before it was held to the offered stops.
+ * Every reader of the stop (briefing, layers, diff, dock, dial ticks) reads
+ * it here, so they all see the same one.
  */
 export function useDeliveryStop(
-  unitId: string,
   payload: DeliveryPayload | undefined
 ): { stop: DeliveryStop; stage: number; asked: DeliveryStop } | null {
   // Sees a storage-backed setting read on mount (jotai 3, see the contract).
   const settings = useDeliverySettings()
-  const overrides = useAtomValue(unitDeliveryOverrideAtom)
   if (!payload) return null
-  const stop = shownDeliveryStop(settings, overrides, unitId, payload)
-  const asked = resolveDeliveryStop(
-    settings,
-    payload.language,
-    overrides[unitId]
-  )
+  const stop = shownDeliveryStop(settings, payload)
+  const asked = resolveDeliveryStop(settings, payload.language)
   return { stop, stage: deliveryStopIndex(stop), asked }
 }

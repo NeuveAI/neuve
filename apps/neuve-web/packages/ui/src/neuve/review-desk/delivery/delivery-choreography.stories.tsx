@@ -67,6 +67,7 @@ import {
   DELIVERY_STOPS,
   DeliverySettingsAtomProvider,
   deliveryStopIndex,
+  withDeliveryStop,
 } from "@workspace/ui/neuve/shared/delivery"
 import type {
   DeliverySettingsAtom,
@@ -430,6 +431,21 @@ const PLAY_SEQUENCE: ReadonlyArray<DeliveryStop> = [
 ]
 
 const storySettingsAtom = atom(sampleDeliverySettings)
+/** The in-memory setting with the reader's stop for the Go unit. */
+const settingsAt = (stop: DeliveryStop): DeliverySettingsAtom =>
+  atom(
+    withDeliveryStop(
+      sampleDeliverySettings,
+      goDeliveryDeskFixture.delivery!.language,
+      stop
+    )
+  )
+const settingsAtStop: Record<DeliveryStop, DeliverySettingsAtom> = {
+  facts: settingsAt("facts"),
+  briefed: settingsAt("briefed"),
+  explained: settingsAt("explained"),
+  guided: settingsAt("guided"),
+}
 /** The title's slot for the glyph, once the desk has rendered its title. */
 const titleSlotAtom = atom<HTMLElement | null>(null)
 const copiedAtom = atom(false)
@@ -556,13 +572,14 @@ function DeliveryJig({
           }
         }}
       >
-        <DeliverySettingsAtomProvider value={settings}>
+        <DeliverySettingsAtomProvider
+          value={initialStop ? settingsAtStop[initialStop] : settings}
+        >
           <DeliveryChoreographyAtomProvider value={deskChoreography}>
             <ReviewDeskScreen
               data={goDeliveryDeskFixture}
               commentRepository={createMemoryReviewCommentRepository()}
               initialState={{ railCollapsed: true }}
-              initialDeliveryStop={initialStop}
             />
           </DeliveryChoreographyAtomProvider>
         </DeliverySettingsAtomProvider>
@@ -1274,16 +1291,7 @@ export const BarsRetarget: Story = {
  * substituted atom) morphs its stack and fades its layers by blocks.
  */
 export const PhasedIsTheDefault: StoryObj = {
-  render: () => (
-    <DeliverySettingsAtomProvider value={storySettingsAtom}>
-      <ReviewDeskScreen
-        data={goDeliveryDeskFixture}
-        commentRepository={createMemoryReviewCommentRepository()}
-        initialState={{ railCollapsed: true }}
-        initialDeliveryStop="briefed"
-      />
-    </DeliverySettingsAtomProvider>
-  ),
+  render: () => plainDesk("briefed"),
   play: async ({ canvasElement }) => {
     await dialShown(canvasElement)
     await userEvent.click(dial(canvasElement).getByLabelText("Explained"))
@@ -1301,12 +1309,11 @@ export const PhasedIsTheDefault: StoryObj = {
 /** A plain desk (no jig) at `stop`. */
 function plainDesk(stop: DeliveryStop) {
   return (
-    <DeliverySettingsAtomProvider value={storySettingsAtom}>
+    <DeliverySettingsAtomProvider value={settingsAtStop[stop]}>
       <ReviewDeskScreen
         data={goDeliveryDeskFixture}
         commentRepository={createMemoryReviewCommentRepository()}
         initialState={{ railCollapsed: true }}
-        initialDeliveryStop={stop}
       />
     </DeliverySettingsAtomProvider>
   )
@@ -1616,7 +1623,7 @@ function pickInDesk(stop: DeliveryStop) {
         unitId: goDeliveryDeskFixture.unit.id,
         language: goDeliveryDeskFixture.delivery!.language,
         stop,
-        settings: sampleDeliverySettings,
+        source: settingsAtStop.explained,
       }),
   })
 }

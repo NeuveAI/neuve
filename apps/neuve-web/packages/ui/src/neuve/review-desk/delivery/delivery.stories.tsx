@@ -1,3 +1,4 @@
+import * as React from "react"
 import { atomWithStorage } from "jotai/utils"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, userEvent, waitFor, within } from "storybook/test"
@@ -22,10 +23,19 @@ import {
   unlinkedSuggestedDeliveryDeskFixture,
   unlinkedSuggestedNoReviewerDeskFixture,
 } from "@workspace/ui/fixtures/review-batch.fixtures"
-import { sampleDeliverySettings } from "@workspace/ui/fixtures/delivery-languages.fixtures"
+import {
+  sampleDeliverySettings,
+  sampleWorkspaceLanguages,
+} from "@workspace/ui/fixtures/delivery-languages.fixtures"
 import { noAgentDecisionDeskFixture } from "@workspace/ui/fixtures/lanes-desk.fixtures"
-import { deskMeta } from "@workspace/ui/neuve/story-kit/desk"
-import type { DeskAt } from "@workspace/ui/neuve/story-kit/desk"
+import { ReviewDeliverySection } from "@workspace/ui/neuve/settings/review-delivery-section"
+import {
+  DeliverySettingsAtomProvider,
+  deliverySettingsStorage,
+} from "@workspace/ui/neuve/shared/delivery"
+import type { DeliverySettings } from "@workspace/ui/neuve/shared/delivery"
+import { DeskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
+import type { ReviewDeskData } from "@workspace/ui/neuve/types"
 import { mainColumn, seenText } from "@workspace/ui/neuve/story-kit/dom"
 import { CriteriaCardFrame } from "@workspace/ui/neuve/story-kit/frames"
 import {
@@ -43,7 +53,7 @@ import { withDeliverySettings } from "@workspace/ui/neuve/story-kit/settings"
  * Guided trades the diff for the change checked against its ticket. Stories
  * read an in-memory workspace setting (never the one stored in this
  * browser), seeded from the sample (Go refined to Explained); most also seed
- * the reader's stop for the unit.
+ * the reader's stop for the unit's language.
  */
 const meta = {
   title: "Screens/Review desk/Delivery",
@@ -73,9 +83,8 @@ export const Briefed: Story = { args: { initialDeliveryStop: "briefed" } }
 export const Explained: Story = {}
 
 /**
- * No reader override: the stop comes from the workspace setting refined by
- * the payload's declared language (the sample refines Go to Explained).
- * Moving the dial away and back to that stop clears the override.
+ * No seeded stop: the stop comes from the workspace setting refined by the
+ * payload's declared language (the sample refines Go to Explained).
  */
 export const FollowsWorkspace: Story = {
   play: async ({ canvasElement }) => {
@@ -1320,5 +1329,185 @@ export const FactsPlusGuided: Story = {
     await expect(await stopRadio(canvasElement, "facts")).toBeChecked()
     await userEvent.keyboard("{ArrowRight}")
     await expect(await stopRadio(canvasElement, "guided")).toBeChecked()
+  },
+}
+
+/**
+ * A storage-backed setting under a story-only key, cleared before the story
+ * so every run starts from `settings`. Each desk mount builds its own store
+ * and reads the setting from storage, as a new unit, revision or reload does.
+ */
+function storedSettings(key: string, settings: DeliverySettings) {
+  return {
+    atom: atomWithStorage(key, settings, deliverySettingsStorage),
+    loaders: [
+      () => {
+        localStorage.removeItem(key)
+        return {}
+      },
+    ],
+    stored: (): DeliverySettings => JSON.parse(localStorage.getItem(key)!),
+  }
+}
+
+/** Opens the next screen of `screens` (a host's navigation, in a story). */
+function Switcher({
+  screens,
+}: {
+  screens: ReadonlyArray<{ name: string; render: () => React.ReactNode }>
+}) {
+  const [at, setAt] = React.useState(0)
+  const next = screens[(at + 1) % screens.length]!
+  return (
+    <>
+      <button
+        type="button"
+        className="fixed top-2 right-2 z-50 rounded-sm bg-ink px-2 py-1 text-xs text-paper"
+        onClick={() => setAt((at + 1) % screens.length)}
+      >
+        Open {next.name}
+      </button>
+      <React.Fragment key={at}>{screens[at]!.render()}</React.Fragment>
+    </>
+  )
+}
+
+const deskOf = (data: ReviewDeskData) => () => (
+  <DeskAt data={data} initialState={{ railCollapsed: true }} />
+)
+
+/** The trigger's name carries the stop the desk shows. */
+async function showsStop(canvasElement: HTMLElement, label: string) {
+  await waitFor(() =>
+    expect(
+      canvasElement.querySelector("[data-delivery-trigger]")
+    ).toHaveAccessibleName(`Review delivery: ${label}`)
+  )
+}
+
+const HOLDS = storedSettings("neuve.review-delivery.story-holds", {
+  workspaceDefault: "briefed",
+  byLanguage: {},
+})
+
+/**
+ * A stop picked on the desk's dial is stored: the next unit opens on it.
+ * Explained is picked on the Go unit; the TypeScript unit offers no
+ * Explained, so it shows Briefed and the stored stop stays Explained, which
+ * the Go unit opens on again. Guided, picked from the dock's dial once the
+ * title has scrolled away, is where the TypeScript unit opens.
+ */
+export const StopHoldsAcrossUnits: Story = {
+  globals: { viewport: { value: "short", isRotated: false } },
+  loaders: HOLDS.loaders,
+  render: () => (
+    <DeliverySettingsAtomProvider value={HOLDS.atom}>
+      <Switcher
+        screens={[
+          { name: "the Go unit", render: deskOf(goDeliveryDeskFixture) },
+          {
+            name: "the TypeScript unit",
+            render: deskOf(scopeDeliveryDeskFixture),
+          },
+        ]}
+      />
+    </DeliverySettingsAtomProvider>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const next = () =>
+      userEvent.click(canvas.getByRole("button", { name: /^Open / }))
+    await showsStop(canvasElement, "Briefed")
+    await chooseStop(canvasElement, "explained")
+    await showsStop(canvasElement, "Explained")
+    await expect(HOLDS.stored().workspaceDefault).toBe("explained")
+
+    await next()
+    await showsStop(canvasElement, "Briefed")
+    await expect(HOLDS.stored().workspaceDefault).toBe("explained")
+
+    await next()
+    await showsStop(canvasElement, "Explained")
+    const column =
+      canvasElement.querySelector<HTMLElement>("[data-desk-scroll]")!
+    column.scrollTop = column.scrollHeight
+    const dock = await waitFor(() => {
+      const trigger = canvasElement.querySelector<HTMLElement>(
+        "[data-delivery-dock-trigger]"
+      )
+      expect(
+        canvasElement.querySelector("[data-dock-delivery]")
+      ).toHaveAttribute("data-shown")
+      return trigger!
+    })
+    await userEvent.click(dock)
+    const dial = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        "[data-delivery-dock-dial]"
+      )
+      expect(found).toBeTruthy()
+      return within(found!)
+    })
+    await userEvent.click(dial.getByLabelText("Guided"))
+    await expect(HOLDS.stored().workspaceDefault).toBe("guided")
+
+    await next()
+    await showsStop(canvasElement, "Guided")
+  },
+}
+
+const AGREE = storedSettings("neuve.review-delivery.story-agree", {
+  workspaceDefault: "briefed",
+  byLanguage: { go: "explained" },
+})
+
+/**
+ * Settings and the desk's dial hold one setting: Settings sets Go to
+ * Guided and the Go unit opens there; Facts picked on the desk is what the
+ * Go row then shows. Go has its own stop, so the desk writes that, never
+ * the workspace default.
+ */
+export const SettingsAndDialAgree: Story = {
+  loaders: AGREE.loaders,
+  render: () => (
+    <DeliverySettingsAtomProvider value={AGREE.atom}>
+      <Switcher
+        screens={[
+          {
+            name: "Settings",
+            render: () => (
+              <div className="p-8">
+                <ReviewDeliverySection
+                  languages={sampleWorkspaceLanguages}
+                  sampleLanguages
+                />
+              </div>
+            ),
+          },
+          { name: "the Go unit", render: deskOf(goDeliveryDeskFixture) },
+        ]}
+      />
+    </DeliverySettingsAtomProvider>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const next = () =>
+      userEvent.click(canvas.getByRole("button", { name: /^Open / }))
+    const goRow = () =>
+      within(canvas.getByRole("radiogroup", { name: "Go delivery" }))
+    await userEvent.click(goRow().getByLabelText("Guided"))
+    await expect(goRow().getByLabelText("Guided")).toBeChecked()
+
+    await next()
+    await showsStop(canvasElement, "Guided")
+    await chooseStop(canvasElement, "facts")
+    await showsStop(canvasElement, "Facts")
+    await expect(AGREE.stored()).toEqual({
+      workspaceDefault: "briefed",
+      byLanguage: { go: "facts" },
+    })
+
+    await next()
+    await expect(goRow().getByLabelText("Facts")).toBeChecked()
   },
 }

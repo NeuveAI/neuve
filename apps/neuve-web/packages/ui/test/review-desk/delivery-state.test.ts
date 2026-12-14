@@ -4,10 +4,10 @@
  * another, and leaving Guided closes it for that unit only.
  */
 import { describe, expect, test } from "bun:test"
-import { createStore } from "jotai"
+import { atom, createStore } from "jotai"
 
 import {
-  setUnitDeliveryStopAtom,
+  setDeliveryStopAtom,
   toggleWhyAtom,
   whyOpenAtom,
 } from "@workspace/ui/neuve/review-desk/delivery/delivery-state"
@@ -30,11 +30,11 @@ describe("whyOpenAtom", () => {
     const store = createStore()
     store.set(toggleWhyAtom, "a")
     store.set(toggleWhyAtom, "b")
-    store.set(setUnitDeliveryStopAtom, {
+    store.set(setDeliveryStopAtom, {
       unitId: "a",
       language: undefined,
-      stop: "briefed",
-      settings: DEFAULT_DELIVERY_SETTINGS,
+      stop: "facts",
+      source: atom(DEFAULT_DELIVERY_SETTINGS),
     })
     expect(isOpen(store, "a")).toBe(false)
     expect(isOpen(store, "b")).toBe(true)
