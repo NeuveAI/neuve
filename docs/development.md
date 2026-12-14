@@ -70,9 +70,23 @@ Wait for the selected commit's Mac and Linux checks. Run **Release** with that c
 
 On clean x64 and arm64 Linux hosts, install each pair with the stamped script's `--archive`, `--checksums`, `--with ace` and `--ace-archive` options. Also stage the same assets under the latest and versioned download paths used by the [website installer](../apps/website/src/build/installer.ts). Point `NEUVE_GITHUB_DOWNLOADS` at that loopback server and check the same version and assets in another fresh home without GitHub credentials.
 
-Use an authorized model account to run a chat and review in the installed workspace. Match the installed version and source revisions with the worker log, telemetry, review result and browser captures. Keep credentials out of evidence.
+Run the [signed-in Linux check](#signed-in-linux-check) on both architectures before claiming support.
 
-Repeat the install in a Windows WSL distribution with glibc 2.34 or later. Check the installed version, the desk and the optional Ace workspace there. If a systemd user manager is available, check the timer as described in [Linux setup](../apps/neuve-cli/SETUP.md#linux-release-checks).
+**WSL is unverified.** Before claiming coverage, repeat the install in a WSL distribution with glibc 2.34 or later. Check the installed version, the desk and the optional Ace workspace there. If a systemd user manager is available, check the timer as described in [Linux setup](../apps/neuve-cli/SETUP.md#linux-release-checks).
+
+### Signed-in Linux check
+
+The [live check](../tests/release/linux-live.ts) spends model usage for one Ace turn and one Neuve review. Run it only with authorization, outside CI, on each native Linux host with the verified release pair first on `PATH`. Use a dedicated test user with an existing [Neuve ChatGPT sign-in and OpenAI review route](../apps/neuve-cli/SETUP.md#review-settings). Check `neuve auth status openai` locally. The check never signs in or changes the review route. Linux chats have the user's host permissions.
+
+From the prepared release checkout with the pinned Bun and dependencies installed, run the following command. Bun drives the check. The installed binary runs the workspace, chat and review.
+
+```sh
+bun --no-env-file tests/release/linux-live.ts --live "$(git rev-parse HEAD)" > "$HOME/linux-live-$(uname -m).json"
+```
+
+Keep the JSON only on exit zero. The check creates a disposable clone, starts Ace on loopback, asks for a fresh value and waits for the matching final reply. It requires a completed review of the exact change, a complete publication with units, model usage and matching worker and run logs. It removes the workspace and repository on exit. Completion says nothing about approval.
+
+Record the JSON with the release rehearsal for that architecture. Compare the version, CLI checksum, source commit and Graph revision with the verified pair. Keep the model, chat entries, reviewed range, run, unit and call counts and log checks together. Separately capture the installed browser session and review desk with Chrome DevTools screenshots and video on that build. Exclude credentials, sign-in links, account details, raw command output, session dumps and unfiltered logs. A missing run or capture remains an evidence gap.
 
 ## Install Ace's coding app
 
