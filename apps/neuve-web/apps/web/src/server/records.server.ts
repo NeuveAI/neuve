@@ -115,7 +115,8 @@ const run = async <TResult>(
   program: (
     location: StoreLocation
   ) => Effect.Effect<TResult, unknown, Services>,
-  name: string
+  name: string,
+  signal = mode === "read" ? requestSignal() : undefined
 ): Promise<TResult> => {
   const effect = Effect.gen(function* () {
     const location = yield* locate(repository())
@@ -136,7 +137,6 @@ const run = async <TResult>(
     Effect.provide(BunFileSystem.layer),
     Effect.withSpan(name, { attributes: { "neuve.records.mode": mode } })
   )
-  const signal = mode === "read" ? requestSignal() : undefined
   const exit = await Effect.runPromiseExit(effect, { signal })
   if (Exit.isSuccess(exit)) {
     // Committed: the desk hears its own commands without waiting on the file system.
@@ -285,6 +285,27 @@ export const readRecords = <TResult>(
     location: StoreLocation
   ) => Effect.Effect<TResult, unknown, Services>
 ) => run("read", program, name)
+
+/** Concurrent subscribers share the read and its connection until the last subscriber leaves. */
+export const sharedRecordsRead = <TInput, TResult>(
+  name: string,
+  program: (input: TInput) => Effect.Effect<TResult, unknown, Services>
+) => {
+  const work = new SharedWork<TResult>()
+  return async (input: TInput, key: ReadonlyArray<unknown>) => {
+    const { outcome } = await work.run({
+      scope: name,
+      key: JSON.stringify([repository(), key]),
+      signal: requestSignal(),
+      run: async (signal) => ({
+        kind: "succeeded",
+        value: await run("read", () => program(input), name, signal),
+      }),
+    })
+    if (outcome.kind === "failed") throw outcome.error
+    return outcome.value
+  }
+}
 
 /** Runs a command over this repository's Records; the store must already exist. */
 export const writeRecords = <TResult>(

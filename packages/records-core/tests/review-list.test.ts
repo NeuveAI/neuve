@@ -8,6 +8,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { Effect, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
+import { CurrentTransformer } from "effect/sql/Statement";
 import {
   Blobs,
   HumanCommands,
@@ -639,4 +640,79 @@ test("the default list's latest clear decides, and an undo restores it", async (
   expect(event.actor).toBe(ownerId);
   expect(steps.afterUndo).toBeUndefined();
   expect(steps.afterSecond).toBe(steps.second.occurredAt);
+});
+
+// A list read must cost one set of statements per page even when every review has a packet.
+test("listing twelve published reviews uses the same SQL budget as listing one", async () => {
+  const location = freshLocation();
+  const reviews = Array.from({ length: 12 }, (_, i) =>
+    cycle(String(i), [{ title: String(i), lanes: ["human-required"] }]),
+  );
+  await runOn(
+    location,
+    Effect.gen(function* () {
+      yield* Log.append([
+        envelope("actor.registered@1", `actor:${agent}`, agent, undefined, {
+          actorKind: "agent",
+          harness: "neuve",
+          sessionId: "s",
+        }),
+      ]);
+      for (const review of reviews) {
+        const request = review.request(review.cycleId);
+        const packet = yield* review.packet(request.id, [0]);
+        yield* Log.append([
+          ...review.structure,
+          request,
+          packet.event,
+          review.completed(request.id, "completed", "2026-10-20T09:00:00.000Z"),
+        ]);
+      }
+    }).pipe(Effect.provide(Blobs.layer(location))),
+  );
+  for (const limit of [1, reviews.length]) {
+    let count = 0;
+    const page = await runOn(
+      location,
+      ReviewList.reviews({ limit }).pipe(
+        Effect.provideService(CurrentTransformer, (statement) => {
+          count++;
+          return Effect.succeed(statement);
+        }),
+        Effect.provide(Blobs.layer(location)),
+      ),
+    );
+    expect(page.reviews.map((review) => review.batches[0]?.title)).toEqual(
+      reviews
+        .toReversed()
+        .slice(0, limit)
+        .map((review) => review.batches[0]!.title),
+    );
+    console.info(
+      `[measured] ReviewList.reviews limit=${limit} statements=${count}`,
+    );
+    expect(count).toBe(9);
+  }
+});
+
+// A corrupt blob affects its own review only. A corrupt lane must still fail the page.
+test("batched reviews isolate manifest issues and reject invalid lanes", async () => {
+  const location = freshLocation();
+  const { a, b, hashes } = await runOn(location, scenario(location));
+  await runOn(
+    location,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`DROP TRIGGER blobs_guarded_update`;
+      yield* sql`UPDATE blobs SET content = X'00' WHERE hash = ${hashes[0]!}`;
+      const { reviews } = yield* ReviewList.reviews({ limit: 10 });
+      expect(reviews[0]?.cycleId).toBe(a.cycleId);
+      expect(reviews[0]?.manifestIssue).toContain("corrupt");
+      expect(reviews[0]?.batches).toEqual([]);
+      expect(reviews[2]?.batches[0]?.title).toBe("Only");
+      yield* sql`UPDATE projection_units SET lane = 'unknown' WHERE unit_id = ${b.batches[0]!.units[0]!.unitId}`;
+      const failure = yield* Effect.flip(ReviewList.reviews({ limit: 10 }));
+      expect(failure._tag).toBe("CorruptRecord");
+    }).pipe(Effect.provide(Blobs.layer(location))),
+  );
 });

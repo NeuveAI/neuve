@@ -463,6 +463,19 @@ export const opening = (unitId: string) =>
  */
 export type OpensCache = Map<string, ReadonlyMap<string, string> | undefined>
 
+/** Each unit's batch in the standing manifest, also available on a listed review. */
+export const batchesByUnit = (
+  batches: ReadonlyArray<{
+    batchId: string
+    units: ReadonlyArray<{ unitId: string }>
+  }>
+) =>
+  new Map(
+    batches.flatMap((batch) =>
+      batch.units.map((unit) => [unit.unitId, batch.batchId] as const)
+    )
+  )
+
 /** Whether a unit opens on the desk, and in which review and batch. */
 export interface Opens {
   readonly opens: boolean
@@ -478,9 +491,15 @@ export interface Opens {
  * read whole: the redirect, the "Newer review" link and the Reviews page
  * decide by this, and only the unit then opened is read in full.
  */
-export const opensAt = (unitId: string, cache: OpensCache = new Map()) =>
+export const opensAt = (
+  unitId: string,
+  cache: OpensCache = new Map(),
+  cycles?: ReadonlyMap<string, string | undefined>
+) =>
   Effect.gen(function* () {
-    const cycleId = yield* PublishedPackets.cycleOfUnit(unitId)
+    const cycleId = cycles?.has(unitId)
+      ? cycles.get(unitId)
+      : yield* PublishedPackets.cycleOfUnit(unitId)
     const closed: Opens = { opens: false }
     if (cycleId === undefined) return closed
     if (!cache.has(cycleId)) {
@@ -489,13 +508,7 @@ export const opensAt = (unitId: string, cache: OpensCache = new Map()) =>
       const range = manifest ? yield* rangeOf(cycleId) : undefined
       cache.set(
         cycleId,
-        manifest && range
-          ? new Map(
-              manifest.batches.flatMap((batch) =>
-                batch.units.map((unit) => [unit.unitId, batch.batchId] as const)
-              )
-            )
-          : undefined
+        manifest && range ? batchesByUnit(manifest.batches) : undefined
       )
     }
     const batchId = cache.get(cycleId)?.get(unitId)
@@ -524,6 +537,8 @@ export const successorOf = (
     readonly laterThan?: string | undefined
     /** What the walk has read of each review, shared across one load's walks. */
     readonly cache?: OpensCache
+    /** Recorded cycles with ranges, including negative answers for the named units. */
+    readonly cycles?: ReadonlyMap<string, string | undefined>
     /**
      * Lineage already read for some units (`Lineage.successorsMany`, which
      * holds for every unit it was asked about exactly what
@@ -552,7 +567,7 @@ export const successorOf = (
               ? "unchanged"
               : "changed",
         }
-        const opened = yield* opensAt(next.unitId, cache)
+        const opened = yield* opensAt(next.unitId, cache, options.cycles)
         if (
           opened.opens &&
           (options.laterThan === undefined ||

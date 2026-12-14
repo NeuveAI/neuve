@@ -222,6 +222,41 @@ export class BlobStore extends Context.Service<
 const COLUMNS =
   "hash, size, media_type, retention, placement, captured_at, pruned_at";
 
+type StoredBlob = BlobRow & { readonly content: Uint8Array | null };
+
+/** A single input to get, selected by the batch instead of its first point read. */
+const SelectedBlob = Context.Reference<
+  { sql: SqlClient; hash: string; row: StoredBlob | undefined } | undefined
+>("@neuve/records-core/SelectedBlob", { defaultValue: () => undefined });
+
+/** Read independent blobs in bounded sets, so a caller can handle each missing or corrupt blob separately. */
+export const readEach = <A, E, R>(
+  hashes: ReadonlyArray<string>,
+  read: (hash: string) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const found = new Map<string, A>();
+    const unique = [...new Set(hashes)];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const page = unique.slice(offset, offset + 500);
+      const rows = yield* sql<StoredBlob>`SELECT
+      hash, size, media_type, retention, placement, captured_at, pruned_at, content
+      FROM blobs WHERE ${sql.in("hash", page)}`;
+      const byHash = new Map(rows.map((row) => [row.hash, row]));
+      for (const hash of page)
+        found.set(
+          hash,
+          yield* Effect.provideService(read(hash), SelectedBlob, {
+            sql,
+            hash,
+            row: byHash.get(hash),
+          }),
+        );
+    }
+    return found;
+  });
+
 const decodeRow = (row: unknown) => {
   const parsed = safeRead(BlobRow, row);
   return parsed.success
@@ -397,7 +432,7 @@ export const layerOnStorage = (location: StoreLocation) =>
         });
 
       const readRow = (
-        row: BlobRow & { readonly content: Uint8Array | null },
+        row: StoredBlob,
       ): Effect.Effect<
         BlobRead,
         StoreError | BlobMissing | BlobCorrupt,
@@ -442,9 +477,10 @@ export const layerOnStorage = (location: StoreLocation) =>
 
       const readOnce = (hash: string) =>
         Effect.gen(function* () {
-          const [row] = yield* sql.unsafe<
-            BlobRow & { content: Uint8Array | null }
-          >(`SELECT ${COLUMNS}, content FROM blobs WHERE hash = ?`, [hash]);
+          const [row] = yield* sql.unsafe<StoredBlob>(
+            `SELECT ${COLUMNS}, content FROM blobs WHERE hash = ?`,
+            [hash],
+          );
           if (row === undefined) return yield* new BlobMissing({ hash });
           return yield* readRow(row);
         });
@@ -455,32 +491,12 @@ export const layerOnStorage = (location: StoreLocation) =>
        * Bytes that are still wrong on the second read are corrupt.
        */
       const get = (hash: string) =>
-        readOnce(hash).pipe(
-          Effect.catchTag("BlobCorrupt", () => readOnce(hash)),
-        );
-
-      const getMany = (hashes: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const found = new Map<string, BlobRead>();
-          const unique = [...new Set(hashes)];
-          for (let offset = 0; offset < unique.length; offset += 500) {
-            const page = unique.slice(offset, offset + 500);
-            const rows = yield* sql<
-              BlobRow & { content: Uint8Array | null }
-            >`SELECT
-              hash, size, media_type, retention, placement, captured_at, pruned_at, content
-              FROM blobs WHERE ${sql.in("hash", page)}`;
-            for (const row of rows) {
-              const read = yield* readRow(row).pipe(
-                Effect.catchTag("BlobCorrupt", () => readOnce(row.hash)),
-              );
-              found.set(read.blob.hash, read);
-            }
-            for (const hash of page)
-              if (!found.has(hash)) return yield* new BlobMissing({ hash });
-          }
-          return found;
-        });
+        Effect.flatMap(SelectedBlob, (selected) => {
+          if (selected?.sql !== sql || selected.hash !== hash)
+            return readOnce(hash);
+          if (!selected.row) return Effect.fail(new BlobMissing({ hash }));
+          return readRow(selected.row);
+        }).pipe(Effect.catchTag("BlobCorrupt", () => readOnce(hash)));
 
       /**
        * Deletes the bytes of each hash whose row reads pruned, under the write lock: a put that
@@ -616,7 +632,7 @@ export const layerOnStorage = (location: StoreLocation) =>
         put: (request) => Effect.provideService(put(request), SqlClient, sql),
         get: (hash) => Effect.provideService(get(hash), SqlClient, sql),
         getMany: (hashes) =>
-          Effect.provideService(getMany(hashes), SqlClient, sql),
+          Effect.provideService(readEach(hashes, get), SqlClient, sql),
         inspect: (hash) => Effect.provideService(inspect(hash), SqlClient, sql),
         promote: (hash) => Effect.provideService(promote(hash), SqlClient, sql),
         prune: (options) =>

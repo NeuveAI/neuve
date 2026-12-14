@@ -8,8 +8,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { PacketManifest } from "@neuve/records-schema"
 import {
   Blobs,
+  Computations,
   HumanCommands,
   Lineage,
   Log,
@@ -34,6 +36,7 @@ import {
 } from "../../../../../../packages/records-core/tests/support"
 
 import { deskRead, successorOf } from "./desk.server"
+import { homeLoad } from "./home.server"
 import { REPOSITORY_VARIABLE } from "./records.server"
 import {
   cycleEntry,
@@ -399,8 +402,10 @@ test("Records' closure decides what waits: an agent's disposition closes human-s
 })
 
 /** A new-shape review from records-core's review fixture, stored with its content. */
-const seedNewShape = async (options: Parameters<typeof newShapeReview>[0]) => {
-  const location = freshLocation()
+const seedNewShape = async (
+  options: Parameters<typeof newShapeReview>[0],
+  location = freshLocation()
+) => {
   const fixture = newShapeReview(options)
   await read(
     location,
@@ -1048,6 +1053,97 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
       expect(
         all.data.reviews.find((review) => review.id === ended.cycleId)
       ).toMatchObject({ gate: [], batches: [{ needYou: 0 }] })
+  } finally {
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+// Concurrent home loads must pair each digest and removal with its own listed batch and see a later clear.
+test("home reads both packet shapes together and refreshes after a change", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "home-digests-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  try {
+    const [head] = liveHeads(repo, 1)
+    const location = storeLocationIn(join(repo, ".git"))
+    const { fixture } = await seedNewShape({}, location)
+    const review = oldReview(head, [{ lane: "human-required" }])
+    const manifest = PacketManifest.parse(JSON.parse(review.manifest))
+    const batch = manifest.batches[0]
+    const spec = {
+      op: "test.digest",
+      opVersion: 1,
+      inputs: { label: batch.batchId },
+    }
+    const digest = {
+      ...envelope(
+        "delivery.recorded@1",
+        `delivery:${batch.batchId}:digest`,
+        agent,
+        { cycleId: review.cycleId, batchId: batch.batchId },
+        { content: "batch-digest" }
+      ),
+      refs: [
+        {
+          ref: `computation:${Computations.computationKey(spec).key}`,
+          role: "content",
+        },
+      ],
+    }
+    await read(
+      location,
+      storeContent({
+        blobs: [],
+        computations: [
+          {
+            label: "digest",
+            spec,
+            text: canonicalJson({
+              digest: "Check the [retry](b1.u1).",
+              verification: "Run the test.",
+            }),
+          },
+        ],
+      })
+    )
+    batch.events.push({ kind: digest.kind, id: digest.id })
+    await seed(
+      [
+        {
+          ...review,
+          structure: [...review.structure, digest],
+          manifest: canonicalJson(manifest),
+        },
+      ],
+      location
+    )
+    process.env[REPOSITORY_VARIABLE] = repo
+    const loadHome = () => homeLoad({ page: 1, filter: "all" })
+    const [first, second] = await Promise.all([loadHome(), loadHome()])
+    expect(first).toEqual(second)
+    if (first.status !== "ready") throw new Error("no reviews read")
+    expect(first.data.reviews.map((r) => r.id)).toEqual([
+      review.cycleId,
+      fixture.cycleId,
+    ])
+    expect(first.data.reviews[0].batches[0]).toMatchObject({
+      digest: "Check the retry.",
+      toCheck: "Run the test.",
+    })
+    expect(first.data.reviews[1].batches[0].removes).toEqual([
+      "Retries stop after two attempts instead of five.",
+    ])
+    await read(
+      location,
+      HumanCommands.clearReviewList({
+        person: { email: "owner@example.com", displayName: "Owner" },
+      })
+    )
+    expect(await loadHome()).toMatchObject({
+      status: "ready",
+      data: { reviews: [], counts: { all: 0, waiting: 0 } },
+    })
   } finally {
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before

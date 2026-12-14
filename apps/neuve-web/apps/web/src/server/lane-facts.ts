@@ -111,7 +111,7 @@ export interface LaneFacts {
    * parts are before the projection links them), and the unit it is on.
    */
   readonly removedSegments: (
-    batch: DeskBatch
+    batch: PublishedPackets.DigestBatch
   ) => ReadonlyArray<{ readonly text: string; readonly unitId: string }>
   /**
    * A unit's facts (its sections) or findings (its comments), with what
