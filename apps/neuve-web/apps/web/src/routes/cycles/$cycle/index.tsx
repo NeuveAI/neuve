@@ -47,7 +47,7 @@ function CycleRoute() {
         void navigate({
           to: "/",
           search: { filter: filter === "all" ? "all" : undefined, returnTo },
-          hash: "reviews",
+          resetScroll: false,
         })
       }
     />

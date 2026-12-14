@@ -3,8 +3,9 @@
  *
  *    0ms   a page of the list opens (a page number, Previous or Next, or
  *          the filter): its reviews and their batches fade in where they
- *          stand (contentFade 160ms); the page returns to the list's top
- *          under its bar
+ *          stand (contentFade 160ms); a page number, Previous or Next
+ *          returns the page to the list's top under its bar, the filter
+ *          leaves the window where it is
  *    0ms   a batch card hovered: see the batch card's storyboard
  *    0ms   a review's "Show all" opened: see the disclosure's storyboard
  *  rest    a running review's mark turns (pendingSpin), static under
