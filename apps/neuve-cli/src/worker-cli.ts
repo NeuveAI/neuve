@@ -1325,16 +1325,19 @@ export const runWorkerCli = async (
           Effect.provide(BunFileSystem.layer),
         ),
       );
+      const reported = entries.filter(
+        ({ outcome }) =>
+          outcome.status !== "idle" && outcome.status !== "missing",
+      );
+      if (reported.length === 0) return 0;
       const at = new Date().toISOString();
       await write(
-        entries.length === 0
-          ? `${at} sweep: no registered repositories`
-          : entries
-              .map(
-                (entry) =>
-                  `${at} sweep ${entry.repository}: ${entry.spoolFiles} spool file(s), ${entry.queuedJobs} job(s)${entry.pruneWanted ? ", raw captures due for pruning" : ""}; ${entry.outcome.status}${"message" in entry.outcome ? ` ${entry.outcome.message}` : ""}`,
-              )
-              .join("\n"),
+        reported
+          .map(
+            (entry) =>
+              `${at} sweep ${entry.repository}: ${entry.spoolFiles} spool file(s), ${entry.queuedJobs} job(s)${entry.pruneWanted ? ", raw captures due for pruning" : ""}; ${entry.outcome.status}${"message" in entry.outcome ? ` ${entry.outcome.message}` : ""}`,
+          )
+          .join("\n"),
       );
       return 0;
     }
