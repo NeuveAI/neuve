@@ -17,6 +17,8 @@ import { HistorySource } from "./history-source"
 import { BeforeYouDecide, PathLabel, ReferenceWhy } from "./reference-parts"
 import { withoutSharedIndent } from "./reference-tie"
 import { ThreadCard } from "./thread-card"
+import { StateLabel } from "./checkpoint-parts"
+import { ProofRecordsSheet } from "./proof-records"
 import { reviewThreadsAtom } from "@workspace/ui/neuve/review-comments/threads"
 import { useAtomValue, useSetAtom } from "jotai"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
@@ -668,6 +670,21 @@ export function SourceSheet({
                           </div>
                         ))}
                       </dl>
+                    )}
+                    {marker.checkpoint && (
+                      <div className="flex flex-col gap-4 border-b border-line-2 px-[22px] pt-4 pb-5">
+                        <div className="flex flex-col gap-1">
+                          <StateLabel proof={marker.checkpoint.proof} />
+                          <p className="m-0 max-w-[62ch] text-[13.5px] leading-5 text-ink-2">
+                            {marker.checkpoint.note}
+                          </p>
+                        </div>
+                        {marker.checkpoint.records && (
+                          <ProofRecordsSheet
+                            records={marker.checkpoint.records}
+                          />
+                        )}
+                      </div>
                     )}
                     <div className="flex flex-col gap-3 px-[22px] pt-4">
                       {source.blocks.map((block, i) => (
