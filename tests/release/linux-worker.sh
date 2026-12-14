@@ -4,8 +4,8 @@ set -Eeuo pipefail
 trap 'echo "::error file=tests/release/linux-worker.sh,line=$LINENO::Failed: $BASH_COMMAND"' ERR
 
 completed() {
-    local seq=$1
-    for attempt in {1..30}; do
+    local seq=$1 state
+    for _ in {1..30}; do
         state=$(neuve jobs inspect "$seq" --json | jq -er '.state')
         case "$state" in
             completed) echo "Worker completed job $seq"; return 0 ;;

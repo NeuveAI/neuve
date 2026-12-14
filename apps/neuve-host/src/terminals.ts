@@ -38,7 +38,8 @@ function emit(terminal: Terminal, frame: TerminalFrame) {
 
 function release(terminal: Terminal, listener: Listener) {
 	terminal.listeners.delete(listener);
-	if (terminal.listeners.size || terminal.orphaned) return;
+	// A gateway client can disconnect after the shell has already exited.
+	if (!terminals.has(terminal.id) || terminal.listeners.size || terminal.orphaned) return;
 	terminal.orphaned = setTimeout(() => close(terminal.id), ORPHANED);
 }
 
@@ -114,6 +115,7 @@ async function spawn(
 		emit(terminal, { terminal: id, exit: code });
 		clearTimeout(terminal.orphaned);
 		terminals.delete(id);
+		terminal.pty.close();
 	});
 	return terminal;
 }

@@ -94,6 +94,7 @@ const target = text.split("\\n").find((line) => line.startsWith("Unit="))?.slice
 const array = ${systemctlArray.toString()};
 const list = (value) => value ? (value.startsWith("[") ? JSON.parse(value) : [value]) : [];
 const properties = {
+  LoadState: text ? "loaded" : "not-found",
   FragmentPath: !text ? "" : (isService ? process.env.NEUVE_SERVICE_FRAGMENT : process.env.NEUVE_TIMER_FRAGMENT) ?? fragment,
   DropInPaths: process.env.NEUVE_RAW_DROPINS ?? array(list((isService ? process.env.NEUVE_SERVICE_DROPINS : process.env.NEUVE_TIMER_DROPINS) ?? "")),
   ExecStart: process.env.NEUVE_EXEC_START ?? (command ? \`{ path=\${command} ; argv[]=\${command} worker sweep ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0 }\` : ""),
@@ -102,7 +103,11 @@ const properties = {
   NeedDaemonReload: loaded && loaded !== disk || process.env.NEUVE_NEED_RELOAD === "yes" && !(await read(join(state, "reloaded"))) ? "yes" : "no",
 };
 const keys = Bun.argv[Bun.argv.indexOf("-p") + 1]?.split(",") ?? [];
-for (const key of keys) console.log(\`\${key}=\${properties[key] ?? ""}\`);
+// systemctl prints one line per command, so an empty command array has no line.
+for (const key of keys) {
+  if (key === "ExecStart" && !properties.ExecStart) continue;
+  console.log(\`\${key}=\${properties[key] ?? ""}\`);
+}
 `,
   );
   await writeFile(

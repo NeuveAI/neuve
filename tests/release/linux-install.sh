@@ -6,7 +6,9 @@ dnf install -qy git-core tar gzip findutils diffutils procps-ng gawk binutils gl
 test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.34'
 git --version
 if command -v bun || command -v go; then exit 1; fi
-export HOME=$(mktemp -d) USER="$(id -un)"
+HOME=$(mktemp -d)
+USER=$(id -un)
+export HOME USER
 export PATH="$HOME/.neuve/bin:/usr/bin:/bin"
 cd "$HOME"
 install_pair() {

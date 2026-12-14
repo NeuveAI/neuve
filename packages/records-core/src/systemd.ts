@@ -422,6 +422,15 @@ const showUnit = async (unit: string, properties: string[]) => {
     if (index < 1 || values.has(key)) return null;
     values.set(key, line.slice(index + 1));
   }
+  // systemctl prints one ExecStart line per command. After removal the array
+  // is empty. A missing command on a loaded service still fails the check.
+  if (
+    unit === SERVICE &&
+    values.get("LoadState") === "not-found" &&
+    values.get("FragmentPath") === "" &&
+    !values.has("ExecStart")
+  )
+    values.set("ExecStart", "");
   return properties.every((key) => values.has(key)) ? values : null;
 };
 // systemd 249 bus-print-properties.c uses shell_maybe_quote(s, 0) for arrays.
@@ -516,6 +525,7 @@ const loadedOwnership = async (
   try {
     const service = await showUnit(SERVICE, [
       "FragmentPath",
+      "LoadState",
       "DropInPaths",
       "ExecStart",
       "KillMode",
@@ -544,6 +554,7 @@ const loadedOwnership = async (
         );
     const unloadedService =
       allowUnloaded &&
+      service.get("LoadState") === "not-found" &&
       service.get("FragmentPath") === "" &&
       service.get("ExecStart") === "";
     const unloadedTimer =

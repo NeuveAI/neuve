@@ -423,7 +423,8 @@ jobs:
           trap 'echo "::error::Worker lifecycle failed at $BASH_COMMAND"' ERR
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
           systemctl --user show-environment > /dev/null
           # The manager searches the runner's login home. Keep the installation in a scratch home.
@@ -450,7 +451,12 @@ jobs:
           (cd "$HOME/project" && bash "$GITHUB_WORKSPACE/tests/release/linux-worker.sh" systemd)
           systemctl --user unset-environment XDG_STATE_HOME
           unset XDG_STATE_HOME
-          sh scripts/install.sh --uninstall
+          if ! sh scripts/install.sh --uninstall >"$RUNNER_TEMP/uninstall.log" 2>&1; then
+            sed 's/^/::error::/' "$RUNNER_TEMP/uninstall.log"
+            systemctl --user show -p LoadState,FragmentPath,ExecStart,KillMode,Triggers,NeedDaemonReload \
+              dev.neuve.worker.service "$timer" | sed 's/^/::error::/'
+            exit 1
+          fi
           test ! -e "$unit"
           test ! -e "${unit%.timer}.service"
           unset XDG_CONFIG_HOME
