@@ -153,10 +153,15 @@ export const runUpgradeCli = async (
     download(`${base}/${location}/SHA256SUMS`),
   ]);
   verifyChecksum(script, new TextDecoder().decode(sums), "install.sh");
+  const controller = new AbortController();
+  const stop = () => controller.abort();
   const temporary = await mkdtemp(join(tmpdir(), "neuve-upgrade-"));
   try {
     const path = join(temporary, "install.sh");
     await writeFile(path, script, { mode: 0o600 });
+    // The installer can write to inherited stdout before spawn returns.
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
     const child = Bun.spawn(
       [
         "sh",
@@ -172,47 +177,38 @@ export const runUpgradeCli = async (
           NEUVE_VERSION: version,
           NEUVE_NO_MODIFY_PATH: "1",
         },
+        signal: controller.signal,
         stdin: "inherit",
         stdout: "inherit",
         stderr: values.json ? "pipe" : "inherit",
       },
     );
-    let interrupted = false;
-    const stop = () => {
-      interrupted = true;
-      child.kill("SIGTERM");
-    };
-    process.once("SIGTERM", stop);
-    process.once("SIGINT", stop);
-    try {
-      let stderr = "";
-      if (child.stderr) {
-        const decoder = new TextDecoder();
-        for await (const chunk of child.stderr)
-          stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(
-            -4096,
-          );
-        stderr += decoder.decode();
-      }
-      const code = await child.exited;
-      if (interrupted || child.signalCode !== null)
-        throw new CliFailure(
-          "interrupted",
-          "interrupted",
-          "Upgrade interrupted.",
+    let stderr = "";
+    if (child.stderr) {
+      const decoder = new TextDecoder();
+      for await (const chunk of child.stderr)
+        stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(
+          -4096,
         );
-      if (code === 0) return 0;
-      const details = stderr.trimEnd().split(/\r?\n/).slice(-5).join("\n");
-      throw new CliFailure(
-        "failed",
-        "upgrade_failed",
-        `Installer exited with code ${code}.${details ? `\n${details}` : ""}`,
-      );
-    } finally {
-      process.off("SIGTERM", stop);
-      process.off("SIGINT", stop);
+      stderr += decoder.decode();
     }
+    const code = await child.exited;
+    if (controller.signal.aborted || child.signalCode !== null)
+      throw new CliFailure(
+        "interrupted",
+        "interrupted",
+        "Upgrade interrupted.",
+      );
+    if (code === 0) return 0;
+    const details = stderr.trimEnd().split(/\r?\n/).slice(-5).join("\n");
+    throw new CliFailure(
+      "failed",
+      "upgrade_failed",
+      `Installer exited with code ${code}.${details ? `\n${details}` : ""}`,
+    );
   } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
     await rm(temporary, { recursive: true, force: true });
   }
 };
