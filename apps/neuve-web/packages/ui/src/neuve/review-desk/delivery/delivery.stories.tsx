@@ -1362,10 +1362,11 @@ function Switcher({
     <>
       <button
         type="button"
+        data-story-switch=""
         className="fixed top-2 right-2 z-50 rounded-sm bg-ink px-2 py-1 text-xs text-paper"
         onClick={() => setAt((at + 1) % screens.length)}
       >
-        Open {next.name}
+        Switch to {next.name}
       </button>
       <React.Fragment key={at}>{screens[at]!.render()}</React.Fragment>
     </>
@@ -1414,9 +1415,10 @@ export const StopHoldsAcrossUnits: Story = {
     </DeliverySettingsAtomProvider>
   ),
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
     const next = () =>
-      userEvent.click(canvas.getByRole("button", { name: /^Open / }))
+      userEvent.click(
+        canvasElement.querySelector<HTMLElement>("[data-story-switch]")!
+      )
     await showsStop(canvasElement, "Briefed")
     await chooseStop(canvasElement, "explained")
     await showsStop(canvasElement, "Explained")
@@ -1492,7 +1494,9 @@ export const SettingsAndDialAgree: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     const next = () =>
-      userEvent.click(canvas.getByRole("button", { name: /^Open / }))
+      userEvent.click(
+        canvasElement.querySelector<HTMLElement>("[data-story-switch]")!
+      )
     const goRow = () =>
       within(canvas.getByRole("radiogroup", { name: "Go delivery" }))
     await userEvent.click(goRow().getByLabelText("Guided"))
