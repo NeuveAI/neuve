@@ -5808,7 +5808,13 @@ test("release.yml only publishes main with a manual non-dry run", async () => {
       },
       "linux-release": {
         "runs-on": "${{ matrix.runner }}",
-        strategy: { matrix: { runner: ["ubuntu-22.04", "ubuntu-22.04-arm"] } },
+        strategy: {
+          "fail-fast": false,
+          matrix: {
+            runner: ["ubuntu-22.04", "ubuntu-22.04-arm"],
+            shard: [1, 2, 3, 4, 5, "glibc", "worker", "workspace", "archive"],
+          },
+        },
       },
     },
   });

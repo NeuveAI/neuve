@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs inside a disposable native Amazon Linux container with only the archives and installer mounted.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error file=tests/release/linux-install.sh,line=$LINENO::Failed: $BASH_COMMAND"' ERR
 dnf install -qy git-core tar gzip findutils diffutils procps-ng gawk binutils glibc-common jq
 test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.34'
 git --version
@@ -25,29 +26,23 @@ done
 neuve --version
 jq '{version, target, commit, graphRevision}' .neuve/lib/neuve/release.json
 .neuve/lib/neuve/entire-graph version
-neuve ace ls
 git init -q -b main project
 cd project
-echo 'original' > README.md
-git add README.md
-git -c user.name=Fixture -c user.email=fixture@example.test commit -qm initial
-neuve setup </dev/null
-neuve jobs enqueue worker.probe '{"sleepMs":1}' --no-start --json > "$HOME/job"
-seq=$(jq -er '.job.seq' "$HOME/job")
-neuve worker start
-for attempt in {1..30}; do
-    if neuve jobs inspect "$seq" --json | jq -e '.state == "completed"'; then break; fi
-    sleep 1
-done
-neuve jobs inspect "$seq" --json | jq -e '.state == "completed"'
+git config user.name Fixture
+git config user.email fixture@example.test
+echo 'export const original = true;' > example.ts
+git add example.ts
+git commit -qm initial
+neuve ace ls
+neuve setup --agents none --no-skills </dev/null
 neuve worker stop
-cat .git/neuve/worker.log
+bash /tests/linux-worker.sh manual
 cd "$HOME"
 initial=$(neuve --version)
 install_pair upgrade --no-agent
 test "$(neuve --version)" != "$initial"
 test "$(neuve --version)" = "neuve $(cat .neuve/lib/neuve/ace/version)"
-neuve ace ls
+(cd project && neuve ace ls)
 sh /install.sh --uninstall
 test ! -e .neuve/bin/neuve
 test ! -e .neuve/lib/neuve/ace
