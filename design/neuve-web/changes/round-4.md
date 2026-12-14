@@ -54,7 +54,7 @@ Rules, from the Rules board:
 5. Guided describes and doesn't show code. Code appears only on demand: a Source pin's short excerpt, or a flow box opening its lines in the source sheet.
 6. A suggestion is unrecorded until sent.
 7. The lane decides the dock. Guided never adds or removes dock actions: the dock offers exactly the lane's actions as the [decision dock entry](../../../vocabulary.md) defines them.
-8. The workspace sets the stop, refined by language. A reader's change applies to one unit only, isn't recorded and doesn't change anyone else's view.
+8. The workspace sets the stop, refined by language. A reader's change on the desk stays chosen for the units that follow, isn't recorded and doesn't change anyone else's view ([amended on 14 December 2026](../../../process/decisions.md#the-desks-dial-keeps-its-choice-14-december-2026)).
 9. Never assume the reader.
 10. **Language is data.** Under the constitution's [repository-language neutrality](../../../CONSTITUTION.md) rule, a unit's language is provider-declared observation metadata. The settings list shows the languages observed in the workspace. Neuve never ships a closed list, an extension allowlist, or its own inference of a unit's language. The four rows on the board (TypeScript, Go, SQL, HCL) are sample data, and so are their file types. How a multi-language unit gets its language is open, and the board's "most of their changed lines" line is only a proposal.
 
