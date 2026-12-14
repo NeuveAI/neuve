@@ -820,16 +820,14 @@ agent_without_owned_plist() {
     agent_unowned_unchanged || { agent_unload_refused; return 1; }
 }
 
-agent_files_safe() {
-    agent_parents_safe && writable_file "$plist" && writable_file "$agent_log" && plain_file "$plist"
-}
 agent_final_unchanged() {
-    agent_files_safe && agent_is_ours && cmp -s "$temporary/agent-final" "$plist"
+    agent_parents_safe && writable_file "$plist" && writable_file "$agent_log" &&
+        agent_is_ours && cmp -s "$temporary/agent-final" "$plist"
 }
 agent_final() {
     [ "$platform" = darwin ] || return 0
     [ "${NEUVE_AGENT_NO_LOAD:-0}" != 1 ] || return 0
-    agent_files_safe || return 0
+    agent_parents_safe && writable_file "$plist" && writable_file "$agent_log" && plain_file "$plist" || return 0
     if ! agent_is_ours; then agent_other_owner; return 0; fi
     protected cp -p "$plist" "$temporary/agent-final" || return 1
     if agent_loaded; then
@@ -931,27 +929,8 @@ agent_command() {
     fi
 }
 reuse_agent() {
-    if [ "${NEUVE_AGENT_NO_LOAD:-0}" = 1 ]; then
+    if [ "${NEUVE_AGENT_NO_LOAD:-0}" = 1 ] || agent_loaded; then
         say 'The launchd agent already runs this install.'
-    elif agent_loaded; then
-        agent_loaded_command && [ "$loaded_command" = "$prefix/bin/neuve" ] || {
-            say "The installer couldn't confirm that the loaded launchd agent runs this install, so it left the agent alone."
-            return 0
-        }
-        agent_files_safe && agent_is_ours || {
-            say "The installer couldn't safely reload the launchd agent with this plist and log, so it left the agent alone."
-            return 0
-        }
-        # Cleanup loads the unchanged plist against whichever binary survives the transaction.
-        protected launchctl bootout "gui/$(id -u)/dev.neuve.worker" >"$temporary/agent-output" 2>&1 || :
-        if agent_unloaded; then
-            say 'The launchd agent will be reloaded to run the new build.'
-        else
-            domain=gui/$(id -u)
-            shell_plist=$(printf '%s' "$plist" | LC_ALL=C sed 's/["\\`$]/\\&/g')
-            say 'The launchd agent dev.neuve.worker is still loaded. Run these commands to reload it.'
-            say "  launchctl bootout $domain/dev.neuve.worker && launchctl bootstrap $domain \"$shell_plist\""
-        fi
     else
         [ "$?" = 1 ] || { agent_unload_refused; exit 1; }
         # An interrupted install may have written its plist without registering it.
