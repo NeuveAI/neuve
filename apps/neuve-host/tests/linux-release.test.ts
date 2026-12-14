@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { copyInstaller } from "../../website/src/build/installer";
 import { closeChild } from "../../neuve-cli/src/workspace-child";
 import { ACE_ASSET, ASSET, TARGET, announcement, installedTools, run, workspaceAnnouncement } from "../../../tests/release/release-fixture";
-import { GatewayClient } from "../src/private-gateway-client";
+import type { GatewayClient } from "../src/gateway-client";
+import { inTerminal, withSignedInBrowser } from "./fixtures/browser-sign-in";
 import type { Listing } from "../src/catalog";
 import type { ChannelInfo, ReviewReceipt, Settings, TerminalOpened } from "../src/extension-protocol";
 
@@ -51,9 +52,11 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			env: { ...env, DBUS_SESSION_BUS_ADDRESS: address, ACE_OPENAI_API_KEY: "fixture-only" },
 			cwd: project, stdin: "pipe", stdout: "pipe", stderr: "inherit", timeout: 150_000,
 		});
-		let client: GatewayClient | undefined;
 		try {
-			const ready = await announcement(child.stdout, workspaceAnnouncement);
+			const ready = await announcement(child.stdout, line => {
+				expect(/token=|[a-f0-9]{64}/.test(line)).toBe(false);
+				return workspaceAnnouncement(line);
+			});
 			expect(ready).toMatchObject({ "neuve-host": "ready", repository: project, pid: child.pid });
 			const web = new URL(ready.web);
 			expect(web.hostname).toBe("127.0.0.1");
@@ -61,20 +64,27 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const page = await fetch(web, { signal: AbortSignal.timeout(10_000) });
 			expect(page.ok).toBe(true);
 			expect(await page.text()).toContain("/assets/");
-			client = new GatewayClient(ready.url, await readFile(ready.tokenFile, "utf8"));
-			const opened = Promise.withResolvers<void>();
-			client.onOpen = () => opened.resolve();
-			await Promise.race([opened.promise, child.exited.then(() => { throw new Error("Host exited"); })]);
-			await exercise(client, web);
-			client.close();
+			const refused = await fetch(new URL("/ws", web), { headers: { Origin: web.origin } });
+			expect(refused.status).toBe(401);
+			expect(await refused.text()).toBe("neuve ace");
+			const open = [cli, "ace", "open"];
+			const missing = await run(open, env, { cwd: home });
+			expect(missing.code).toBe(1);
+			expect(/token=|[a-f0-9]{64}/.test(missing.output)).toBe(false);
+			expect(missing.stderr.includes("neuve ace open link")).toBe(true);
+			const manual = await inTerminal([...open, "link"], env, home);
+			expect(manual.code).toBe(0);
+			const secret = await withSignedInBrowser(web, manual.output, client => exercise(client, web));
 			await child.stdin.end();
 			expect(await child.exited).toBe(0);
 			await expect(fetch(web)).rejects.toThrow();
-			const log = await readFile(join(dirname(ready.tokenFile), "logs/host.jsonl"), "utf8");
-			expect(log).not.toContain("fixture-only");
+			const state = dirname(ready.tokenFile);
+			const log = await readFile(join(state, "logs/host.jsonl"), "utf8");
+			const cliLog = await readFile(join(state, "logs/cli.jsonl"), "utf8");
+			const receipt = await readFile(join(state, "workspace-runtime.json"), "utf8");
+			expect([log, cliLog, receipt].some(text => text.includes(secret) || text.includes("token=") || text.includes("fixture-only"))).toBe(false);
 			console.info(log.split("\n").filter(line => /"event":"(host.start|terminal.open|terminal.exit|review.handoff|host.stop)"/.test(line)).join("\n"));
 		} finally {
-			client?.close();
 			await closeChild(child);
 		}
 	};

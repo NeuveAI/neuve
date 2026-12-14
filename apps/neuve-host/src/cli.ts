@@ -114,6 +114,7 @@ const USAGE = `ace — channels on this host
   ace logs [--channel <ref>] [--trace <id>] [--level warn] [--since 10m] [--grep <text>]
            [-n 200] [--follow] [--json]              every process's logs, merged in time order
   ace open [--port ${config.port}]                          open this host's authenticated app
+  ace open link [--port ${config.port}]                     show the private owner sign-in link in a terminal
   ace archive <channel> | unarchive <channel> | delete <channel> [--yes]
                                                 delete asks first while a run is in progress
   ace --version
@@ -591,7 +592,7 @@ async function main(args: string[]) {
 	if (command !== "serve") process.on("SIGINT", () => process.exit(130));
 	if (command !== "serve" && command !== "logs") {
 		openLog("cli");
-		log("info", "cli.command", { command, ...(ref ? { ref } : {}) });
+		log("info", "cli.command", { command, ...(ref && command !== "open" ? { ref } : {}) });
 	}
 	switch (command) {
 		case "tabs":
@@ -759,16 +760,32 @@ async function main(args: string[]) {
 			return;
 		}
 		case "open": {
+			if ((ref !== undefined && ref !== "link") || rest.length)
+				throw usageFailure(`${config.command} open [link] [--port <port>]`);
+			if (ref === "link" && (flags.json || !process.stdin.isTTY || !process.stdout.isTTY))
+				throw new CliFailure("refused", "private_terminal_required", "Show the owner sign-in link in a private terminal without --json or redirection.");
 			const port = Number(flags.port || config.port);
 			const info = await health(port);
 			if (!info || info.home !== config.home) {
+				if (config.command === "neuve ace")
+					throw new CliFailure("refused", "host_not_running", "Start neuve workspace in your project first.");
 				throw loopback.hostNotRunning(port, "Start this host with ace serve first");
 			}
 			const url = appUrl(port);
 			url.hash = new URLSearchParams({ token: token() }).toString();
-			const result = Bun.spawnSync([process.platform === "darwin" ? "open" : "xdg-open", url.href]);
-			if (!result.success) throw new Error("Could not open Neuve in your browser");
-			return console.log(`Opened ${url.origin} in your browser, signed in to this host.`);
+			if (ref === "link")
+				return console.log(`Open this link in your browser. Keep it private. It grants owner access.\n${url.href}`);
+			// An opener can echo its arguments in diagnostics or in a spawn error.
+			let opened = false;
+			try {
+				opened = Bun.spawnSync([process.platform === "darwin" ? "open" : "xdg-open", url.href], {
+					stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000,
+				}).success;
+			} catch {}
+			const link = `${config.command} open link${flags.port ? ` --port ${port}` : ""}`;
+			if (!opened) throw new CliFailure("refused", "browser_open_failed",
+				`Could not open Neuve in your browser. Run ${link} in a private terminal to sign in manually.`);
+			return console.log(`Asked your browser to open ${url.origin}. If it didn't open, run ${link} in a private terminal.`);
 		}
 		case "serve":
 			return serve(Number(flags.port || config.port), !!flags.loopback, flags.demo);

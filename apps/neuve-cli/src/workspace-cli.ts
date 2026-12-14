@@ -16,6 +16,7 @@ import {
   productionChatSources,
 } from "./workspace-chat-runtime.ts";
 import { configureRuntime } from "@ace/host/runtime-hooks";
+import { config as native } from "@ace/host/config";
 import { workspaceSettingsEnvironment } from "@ace/host/host-config";
 import { startHost, type Host } from "@ace/host/host";
 import {
@@ -528,6 +529,8 @@ async function workspace(args: readonly string[]): Promise<number> {
       ...configuration,
       ...(await writeCarriedSkill(configuration.home)),
     };
+    // The signed-out browser asks the running host which command opens it.
+    if (installed) native.command = "neuve ace";
     host = await startHost({
       loopback: values.loopback ?? false,
       ...nativeReviewCallbacks(
@@ -644,7 +647,6 @@ async function workspace(args: readonly string[]): Promise<number> {
       port: webPort,
       review: resolveReview,
     });
-    await writeWorkspaceRuntime(profile, source, config, coding.url);
     // Reviews this build queued before the host last stopped get a worker of this build again.
     if (!profile.isolatedProject)
       void rearmWaitingReviews({
@@ -694,6 +696,7 @@ async function workspace(args: readonly string[]): Promise<number> {
       project,
       repo: values.repo,
     });
+    await writeWorkspaceRuntime(profile, source, config, ready.web);
     writeSync(1, `${JSON.stringify(ready)}\n`);
     if (profile.isolatedProject && process.connected) process.send?.(ready);
     void chatSources.checkAccounts().catch((error: unknown) => {
