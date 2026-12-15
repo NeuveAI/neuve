@@ -1,7 +1,11 @@
 import { realPacketDeskFixtures } from "@workspace/ui/fixtures/real-packet.fixtures"
+import { scopeDeliveryDeskFixture } from "@workspace/ui/fixtures/review-batch.fixtures"
+import screenshotUrl from "@workspace/ui/fixtures/proof/batch-overview.png"
+import videoUrl from "@workspace/ui/fixtures/proof/batch-overview.webm"
 import type {
   Checkpoint,
   CheckpointProof,
+  CheckpointRecord,
   ContextualMarker,
   DiffSide,
   LineRange,
@@ -84,7 +88,10 @@ export const sharedLineDesk = desks.find(
  */
 function restated(
   desk: ReviewDeskData,
-  states: Record<number, { proof: CheckpointProof; note: string }>
+  states: Record<
+    number,
+    { proof: CheckpointProof; note: string; records?: Array<CheckpointRecord> }
+  >
 ): ReviewDeskData {
   const markers = Object.fromEntries(
     Object.entries(desk.markers).map(([key, marker]) => {
@@ -221,3 +228,256 @@ export const allStatesDesk = withCheckpoints(
 
 /** The line where the unit's own two checkpoints lead, beside its references. */
 export const allStatesLeadLine = firstLine!
+
+/* ── Proof records ─────────────────────────────────────── */
+
+const text = (body: string) => ({
+  href: `data:text/plain;charset=utf-8,${encodeURIComponent(body)}`,
+  mediaType: "text/plain; charset=utf-8",
+  bytes: new TextEncoder().encode(body).length,
+})
+
+const hoursAgo = (hours: number) =>
+  new Date(Date.now() - hours * 3_600_000).toISOString()
+
+const HEAD = twoLinesDesk.revision
+
+const TEST_OUTPUT = `bun test v1.3.4
+
+tests/ticket-judge.test.ts:
+✓ an excerpt whose window omits its heading gains it [3.12ms]
+✓ a deep list item keeps every parent heading [1.04ms]
+✓ heading-like text inside a fence is not a heading [0.61ms]
+✓ an excerpt already holding its heading gets no second copy [0.48ms]
+✓ an excerpt over the byte limit is refused, never cut [0.77ms]
+
+ 5 pass
+ 0 fail
+ 14 expect() calls
+Ran 5 tests across 1 file. [212.00ms]`
+
+const TYPECHECK_OUTPUT = `$ tsgo --noEmit -p packages/harness
+packages/harness: no errors (1,284 files)`
+
+const RUN_LOG = `{"at":"2026-12-14T15:02:11.204Z","event":"judge.excerpt","side":"standing","heading":"## Done when","added":true,"bytes":1873}
+{"at":"2026-12-14T15:02:11.206Z","event":"judge.excerpt","side":"changed","heading":"## Done when","added":true,"bytes":1911}
+{"at":"2026-12-14T15:02:11.207Z","event":"judge.excerpt","side":"changed","heading":"### Out of scope","added":false,"reason":"in-window","bytes":1406}`
+
+const SPANS = `{"name":"harness.judge.excerpt","durationMs":0.42,"attributes":{"heading.added":true,"excerpt.bytes":1873}}
+{"name":"harness.judge.excerpt","durationMs":0.39,"attributes":{"heading.added":true,"excerpt.bytes":1911}}
+{"name":"harness.judge.excerpt","durationMs":0.31,"attributes":{"heading.added":false,"excerpt.bytes":1406}}`
+
+/** Every kind of proof record, each current at the head. */
+export const everyKindRecords: Array<CheckpointRecord> = [
+  {
+    kind: "test-run",
+    claim:
+      "The judge's excerpt tests pass: a window that omits its heading gains it, deep lists keep their parents, fenced text is not a heading.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(5),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: text(TEST_OUTPUT),
+  },
+  {
+    kind: "static-analysis",
+    claim: "The harness typechecks with the heading context added.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(5),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: text(TYPECHECK_OUTPUT),
+  },
+  {
+    kind: "log",
+    claim:
+      "A real ticket change judged on this build: both excerpts gained the Done when heading; the third already held its own.",
+    recordedBy: "Claude Code, reviewer subagent",
+    recordedAt: hoursAgo(3),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: {
+      ...text(RUN_LOG),
+      mediaType: "application/x-ndjson",
+    },
+  },
+  {
+    kind: "telemetry",
+    claim:
+      "The judge's excerpt spans from the same run: each excerpt stays under the byte limit with its heading.",
+    recordedBy: "Claude Code, reviewer subagent",
+    recordedAt: hoursAgo(3),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: { ...text(SPANS), mediaType: "application/x-ndjson" },
+  },
+  {
+    kind: "screenshot",
+    claim:
+      "The batch overview opens on the change with its briefing and what to check.",
+    recordedBy: "Claude Code",
+    recordedAt: hoursAgo(2),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: { href: screenshotUrl, mediaType: "image/png", bytes: 68_902 },
+  },
+  {
+    kind: "video",
+    claim: "Reading the batch overview from its title to its limitations.",
+    recordedBy: "Claude Code",
+    recordedAt: hoursAgo(2),
+    revision: HEAD,
+    dirty: true,
+    current: true,
+    artefact: { href: videoUrl, mediaType: "video/webm", bytes: 55_615 },
+  },
+]
+
+/** A test run taken before an owned file changed, and a log whose artefact retention pruned. */
+export const staleAndPrunedRecords: Array<CheckpointRecord> = [
+  {
+    kind: "test-run",
+    claim: "The excerpt byte-limit test passes.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(52),
+    revision: "4f0c9e1b7a2d83c5e6f9a01b2c3d4e5f60718293",
+    dirty: false,
+    current: false,
+    artefact: text(TEST_OUTPUT),
+  },
+  {
+    kind: "log",
+    claim:
+      "A ticket change over the byte limit was refused whole, with its size in the log.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(24 * 34),
+    revision: HEAD,
+    dirty: false,
+    current: true,
+    artefact: null,
+  },
+]
+
+/**
+ * The plan unit's two checkpoints with the proof they rest on: the first
+ * Proven on every kind of record, the second Out of date on a stale test run
+ * and a log whose artefact is no longer kept.
+ */
+export const provenDesk = restated(twoLinesDesk, {
+  1: {
+    proof: "proven",
+    note: "Its kinds of proof agree and are current: a test run, a static check, logs, telemetry, a screenshot and a video.",
+    records: everyKindRecords,
+  },
+  2: {
+    proof: "out-of-date",
+    note: "Out of date: the files it covers changed after a proof record it rests on was taken.",
+    records: staleAndPrunedRecords,
+  },
+})
+
+/**
+ * The proven desk with its second checkpoint Out of date on a test run whose
+ * currency could not be checked at this read.
+ */
+export const uncheckedDesk = restated(provenDesk, {
+  2: {
+    proof: "out-of-date",
+    note: "Out of date: whether a proof record it rests on is still current couldn't be checked.",
+    records: [{ ...staleAndPrunedRecords[0]!, current: null }],
+  },
+})
+
+/**
+ * The proven desk with a third checkpoint on the unit as a whole, Thin on
+ * one test run: the briefing lists it, with its record.
+ */
+export const unitProofDesk = withCheckpoints(provenDesk, [
+  {
+    checkpoint: {
+      requirement: "Heading context is described in the ticket-change runbook.",
+      proof: "thin",
+      note: "One kind of proof alone: a test run; not recorded: logs.",
+      records: [everyKindRecords[0]!],
+    },
+  },
+])
+
+/** The Scope unit's Conflicting checkpoint, as its own marker carries it. */
+const SCOPE_CONFLICT_KEY = "checkpoint:scope:4"
+
+const scopeConflictRecords: Array<CheckpointRecord> = [
+  {
+    kind: "test-run",
+    claim:
+      "The revoke test passes: an open document's next request for its content is refused.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(6),
+    revision: scopeDeliveryDeskFixture.revision,
+    dirty: false,
+    current: true,
+    artefact: text(TEST_OUTPUT),
+  },
+  {
+    kind: "log",
+    claim:
+      "A live session kept loading the document's content for a minute after its link was revoked.",
+    recordedBy: "Claude Code, reviewer subagent",
+    recordedAt: hoursAgo(2),
+    revision: scopeDeliveryDeskFixture.revision,
+    dirty: false,
+    current: true,
+    artefact: { ...text(RUN_LOG), mediaType: "application/x-ndjson" },
+  },
+]
+
+/**
+ * Guided's Scope card with its Conflicting checkpoint carrying the two
+ * records that disagree, and the marker whose sheet they open.
+ */
+export const scopeProofDesk: ReviewDeskData = (() => {
+  const check = scopeDeliveryDeskFixture.delivery!.check!
+  const conflict = check.criteria
+    .flatMap((criterion) => criterion.checkpoints ?? [])
+    .find((checkpoint) => checkpoint.proof === "conflicting")!
+  const marker = checkpointMarker(
+    SCOPE_CONFLICT_KEY,
+    { ...conflict, records: scopeConflictRecords },
+    undefined
+  )
+  return {
+    ...scopeDeliveryDeskFixture,
+    markers: { ...scopeDeliveryDeskFixture.markers, [marker.key]: marker },
+    delivery: {
+      ...scopeDeliveryDeskFixture.delivery!,
+      check: {
+        ...check,
+        criteria: check.criteria.map((criterion) => ({
+          ...criterion,
+          ...(criterion.checkpoints && {
+            checkpoints: criterion.checkpoints.map((checkpoint) =>
+              checkpoint.number === conflict.number
+                ? {
+                    ...checkpoint,
+                    records: scopeConflictRecords,
+                    // Its pin opens the marker's sheet, as a pin with no excerpt does.
+                    lines: checkpoint.lines && {
+                      kind: checkpoint.lines.kind,
+                      label: checkpoint.lines.label,
+                      target: checkpoint.lines.target,
+                      markerKey: SCOPE_CONFLICT_KEY,
+                    },
+                  }
+                : checkpoint
+            ),
+          }),
+        })),
+      },
+    },
+  }
+})()

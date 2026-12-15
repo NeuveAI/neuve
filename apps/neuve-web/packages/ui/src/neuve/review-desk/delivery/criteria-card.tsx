@@ -29,6 +29,7 @@ import {
   StateLabel,
   proofFamily,
 } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
+import { ProofRecordList } from "@workspace/ui/neuve/review-desk/proof-records"
 import { Disclosure } from "@workspace/ui/neuve/shared/disclosure"
 import { ReviewMark, VerdictIcon } from "@workspace/ui/neuve/shared/review-mark"
 import type { ReviewVerdict } from "@workspace/ui/neuve/shared/review-mark"
@@ -479,6 +480,14 @@ function CheckpointItem({
   const key = checkpointExcerpt(checkpoint)
   const open = openExcerpt === key
   const lines = checkpoint.lines
+  // Its sheet is its marker's: the one on its lines, or the unit's own.
+  const markerKey =
+    lines?.markerKey ??
+    Object.values(markers).find(
+      (marker) =>
+        marker.tone === "checkpoint" &&
+        marker.checkpoint?.number === checkpoint.number
+    )?.key
   return (
     <li className="flex flex-col gap-[3px] border-t border-line-2 px-3 py-2.5 first:border-t-0">
       <p className="m-0 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1">
@@ -505,6 +514,9 @@ function CheckpointItem({
         <p className="m-0 text-[12px] leading-[17px] text-ink-muted">
           {checkpoint.note}
         </p>
+      )}
+      {checkpoint.records && markerKey && (
+        <ProofRecordList records={checkpoint.records} markerKey={markerKey} />
       )}
       <Excerpt
         lines={open && lines?.excerpt?.length ? lines.excerpt : undefined}
