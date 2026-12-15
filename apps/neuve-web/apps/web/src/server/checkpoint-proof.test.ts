@@ -199,17 +199,26 @@ test("markers and Guided share one read of the held proof, with currency and ret
 // A hash alone cannot grant access to unmasked bytes, and an expired artefact must remain distinguishable.
 test("the route serves only this unit's cited artefacts to local readers", async () => {
   const { location, unitId, other, current } = await seed()
-  const invalid = await runOn(
+  const { invalid, video } = await runOn(
     location,
     Effect.gen(function* () {
       const proof = Option.getOrThrow(yield* Proofs.get(current))
-      return yield* artefactResponse(location, {
+      const invalid = yield* artefactResponse(location, {
         ...proof,
         artefact: { ...proof.artefact, mediaType: "text/html" },
       })
+      const video = yield* artefactResponse(location, {
+        ...proof,
+        kind: "video",
+        artefact: { ...proof.artefact, mediaType: "video/mp4" },
+      })
+      return { invalid, video }
     }).pipe(Effect.provide(contentLayer(location)))
   )
   expect(invalid.status).toBe(404)
+  expect(video.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; media-src 'self'"
+  )
   const root = dirname(location.directory)
   expect(
     Bun.spawnSync(["git", "init", "--bare", "--quiet", root]).exitCode

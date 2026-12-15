@@ -18,7 +18,7 @@ export const artefactResponse = (
     if (!proof || !mediaTypeFits(proof.kind, proof.artefact.mediaType))
       return missing()
 
-    const { hash } = proof.artefact
+    const { hash, mediaType } = proof.artefact
     const blobs = yield* Blobs.BlobStore
     const row = yield* blobs.inspect(hash)
     if (Option.isNone(row)) return missing()
@@ -39,10 +39,13 @@ export const artefactResponse = (
     }
     return new Response(body, {
       headers: {
-        "Content-Type": proof.artefact.mediaType,
+        "Content-Type": mediaType,
         "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Resource-Policy": "same-origin",
-        "Content-Security-Policy": "sandbox; default-src 'none'",
+        // A video opened in its own tab needs its origin for playback range requests.
+        "Content-Security-Policy": mediaType.startsWith("video/")
+          ? "default-src 'none'; media-src 'self'"
+          : "sandbox; default-src 'none'",
         "Content-Disposition": "inline",
         "Cache-Control": "private, max-age=31536000, immutable",
         Vary: "Sec-Fetch-Site",
