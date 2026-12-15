@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, expect, spyOn, test } from "bun:test"
 import { Effect } from "effect"
 import { PacketManifest } from "@neuve/records-schema"
 import {
@@ -992,6 +992,7 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
   // a commit leaves the older review's head on no branch; a branch closed unmerged but still pushed
   // keeps its work live. Only git decides this, so it runs on a real repository.
   const repo = mkdtempSync(join(tmpdir(), "reviews-ended-"))
+  const spawn = spyOn(Bun, "spawn")
   const before = process.env[REPOSITORY_VARIABLE]
   const git = gitIn(repo)
   const commit = (file: string, text = file) => {
@@ -1039,7 +1040,9 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
     )
     process.env[REPOSITORY_VARIABLE] = repo
 
-    const read = await reviewsRead({ page: 1, filter: "waiting" })
+    const waiting = () => reviewsRead({ page: 1, filter: "waiting" })
+    const [read, joined] = await Promise.all([waiting(), waiting()])
+    expect(joined).toEqual(read)
     if (read.status !== "ready") throw new Error("no reviews read")
     expect(read.data.reviews.map((review) => review.id).sort()).toEqual(
       [replay.cycleId, ofClosed.cycleId].sort()
@@ -1049,11 +1052,21 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
     // Under All, a review whose work ended asks for nothing.
     const all = await reviewsRead({ page: 1, filter: "all" })
     if (all.status !== "ready") throw new Error("no reviews read")
+    expect(
+      spawn.mock.calls.filter(
+        ([args]) =>
+          Array.isArray(args) &&
+          args[0] === "git" &&
+          args[2] === repo &&
+          args[3] === "rev-list"
+      )
+    ).toHaveLength(1)
     for (const ended of [ofSquash, rebased, missing])
       expect(
         all.data.reviews.find((review) => review.id === ended.cycleId)
       ).toMatchObject({ gate: [], batches: [{ needYou: 0 }] })
   } finally {
+    spawn.mockRestore()
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before
     rmSync(repo, { recursive: true, force: true })

@@ -21,7 +21,8 @@ import { git as run, spawnGit } from "./git.server"
  *
  * One bounded parent graph answers ancestry, range membership and which
  * tips hold each head. One log reads the distinct uncached range commits,
- * and one first-parent log per default tip covers all its squash checks.
+ * and one first-parent log per default tip covers forks that descend from
+ * the graph's bound. Git reads each remaining fork's range directly.
  *
  * Only branches, remote branches and tags count as refs: Neuve's own refs
  * (`refs/neuve/reviews/<head>`) and other tools' refs keep
@@ -163,6 +164,7 @@ async function present(at: string, oids: ReadonlyArray<string>, refs: string) {
 }
 
 type History = {
+  bound: string | undefined
   held: Set<string>
   tips: string[]
   parents: Map<string, string[]>
@@ -230,6 +232,7 @@ async function historyOf(
         return seen
       }
       return {
+        bound,
         held,
         tips,
         parents,
@@ -412,30 +415,40 @@ const firstParentPatches = (
     key,
     memo.firstParent,
     async () => {
+      const log = (fork: string) =>
+        patchIds(at, [
+          "log",
+          "--first-parent",
+          "-m",
+          ...logOptions,
+          "--end-of-options",
+          `${fork}..${tip}`,
+        ])
       const after = new Map<string, Set<string>>()
-      let oldest = forks[0]
+      let oldest: string | undefined
       let commit: string | undefined = tip
       for (const fork of forks) {
         const excluded = graph.ancestors(fork)
+        if (graph.bound && !excluded.has(graph.bound)) {
+          after.set(fork, new Set((await log(fork)).map(({ patch }) => patch)))
+          continue
+        }
+        oldest ??= fork
         // The included first-parent commits form a prefix. Extend it only for an older fork.
         while (commit && graph.parents.has(commit) && !excluded.has(commit)) {
           oldest = fork
           commit = graph.parents.get(commit)?.[0]
         }
-        after.set(fork, new Set())
       }
-      const ids = await patchIds(at, [
-        "log",
-        "--first-parent",
-        "-m",
-        ...logOptions,
-        "--end-of-options",
-        `${oldest}..${tip}`,
-      ])
-      for (const [fork, patches] of after) {
+      if (!oldest) return after
+      const ids = await log(oldest)
+      for (const fork of forks) {
+        if (after.has(fork)) continue
+        const patches = new Set<string>()
         const excluded = graph.ancestors(fork)
         for (const { commit, patch } of ids)
           if (!excluded.has(commit)) patches.add(patch)
+        after.set(fork, patches)
       }
       return after
     }

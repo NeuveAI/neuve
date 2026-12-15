@@ -37,7 +37,8 @@ afterAll(() => {
 const home = mkdtempSync(join(tmpdir(), "branch-moved-home-"))
 directories.push(home)
 
-const git = (at: string, ...args: Array<string>) => {
+/** Fixed dates keep fork IDs stable and let a merge choose the newer of two merge bases. */
+const gitAt = (at: string, date: string, ...args: Array<string>) => {
   const run = Bun.spawnSync(["git", "-C", at, ...args], {
     env: {
       PATH: process.env["PATH"] ?? "",
@@ -48,11 +49,16 @@ const git = (at: string, ...args: Array<string>) => {
       GIT_AUTHOR_EMAIL: "test@example.com",
       GIT_COMMITTER_NAME: "Test",
       GIT_COMMITTER_EMAIL: "test@example.com",
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_DATE: date,
     },
   })
   if (run.exitCode !== 0) throw new Error(run.stderr.toString())
   return run.stdout.toString().trim()
 }
+
+const git = (at: string, ...args: Array<string>) =>
+  gitAt(at, "2025-01-01T00:00:00Z", ...args)
 
 const commit = (at: string, file: string) => {
   writeFileSync(join(at, file), file)
@@ -290,6 +296,43 @@ test("a change the default branch had before the branch forked is not the branch
       ])
     )
   ).toEqual({ earlier: "landed" })
+})
+
+test("a fork below the history bound excludes patches already reverted there", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-bound-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  const base = commit(at, "base")
+  commit(at, "readded")
+  git(at, "revert", "--no-edit", "HEAD")
+  const fork = git(at, "rev-parse", "HEAD")
+  git(at, "checkout", "--quiet", "-b", "topic")
+  git(at, "commit", "--allow-empty", "-m", "bound")
+  const bound = git(at, "rev-parse", "HEAD")
+  const head = commit(at, "readded")
+
+  git(at, "checkout", "--quiet", "-b", "side", base)
+  gitAt(at, "2025-01-01T00:00:04Z", "commit", "--allow-empty", "-m", "side")
+  const side = git(at, "rev-parse", "HEAD")
+  git(at, "checkout", "--quiet", "-b", "holding")
+  git(at, "merge", "--quiet", "-m", "hold topic", "topic")
+  commit(at, "extra")
+  git(at, "checkout", "--quiet", "main")
+  git(at, "merge", "--quiet", "-m", "merge side", "side")
+
+  expect(git(at, "merge-base", head, "main")).toBe(fork)
+  expect(git(at, "merge-base", "holding", "main")).toBe(side)
+  expect(
+    git(at, "log", "--first-parent", "-m", "-p", "--format=", `${fork}..main`)
+  ).toBe("")
+
+  const reads = rangeReads()
+  await reads.ancestryOf(at, [bound, head])
+  expect(
+    await reads.rangeEnds(at, [
+      { cycleId: "open", baseRef: "main", headOid: head },
+    ])
+  ).toEqual(new Map())
 })
 
 test("a branch rebased with a changed commit leaves the older head gone, and the rebased head open", async () => {
