@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { afterAll, expect, spyOn, test } from "bun:test"
 import { Effect } from "effect"
 import { PacketManifest } from "@neuve/records-schema"
+import { SharedWork } from "@neuve/records-core/shared-work"
 import {
   Blobs,
   Computations,
@@ -760,6 +761,68 @@ test("a cycle's address reads that one review from Records, and its desk opens o
     expect(none.status === "ready" && none.data.reviews).toEqual([])
     expect(await cycleEntry(unknown)).toBeUndefined()
   } finally {
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test("reviews share one list read only while it runs at the same log position", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "reviews-shared-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  const listed = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let calls = 0
+  let runs = 0
+  const run = SharedWork.prototype.run
+  const spy = spyOn(SharedWork.prototype, "run").mockImplementation(function (
+    this: SharedWork<unknown, unknown>,
+    options
+  ) {
+    if (options.scope !== "web.load.reviews" || options.crossProcess)
+      return run.call(this, options)
+    // Both loads after the clear must overlap the first read to distinguish the two log positions.
+    if (++calls === 3) release.resolve()
+    return run.call(this, {
+      ...options,
+      async run(signal) {
+        runs++
+        const result = await options.run(signal)
+        listed.resolve()
+        await release.promise
+        return result
+      },
+    })
+  })
+  try {
+    const [head] = liveHeads(repo, 1)
+    const location = storeLocationIn(join(repo, ".git"))
+    await seed([oldReview(head, [{ lane: "human-required" }])], location)
+    process.env[REPOSITORY_VARIABLE] = repo
+    const loadReviews = () => reviewsRead({ page: 1, filter: "all" })
+    const first = loadReviews()
+    await listed.promise
+    await read(
+      location,
+      HumanCommands.clearReviewList({
+        person: { email: "owner@example.com", displayName: "Owner" },
+      })
+    )
+    const [original, cleared, joined] = await Promise.all([
+      first,
+      loadReviews(),
+      loadReviews(),
+    ])
+    expect(original).toMatchObject({ data: { counts: { all: 1 } } })
+    expect(cleared).toMatchObject({ data: { reviews: [], cleared: true } })
+    expect(joined).toEqual(cleared)
+    expect(runs).toBe(2)
+
+    expect(await loadReviews()).toEqual(cleared)
+    expect(runs).toBe(3)
+  } finally {
+    release.resolve()
+    spy.mockRestore()
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before
     rmSync(repo, { recursive: true, force: true })

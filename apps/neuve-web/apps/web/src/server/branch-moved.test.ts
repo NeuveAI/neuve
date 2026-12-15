@@ -19,12 +19,7 @@ import { join } from "node:path"
 import { afterAll, expect, spyOn, test } from "bun:test"
 
 import { movedPast } from "./branch-moved.server"
-import {
-  ancestryOf,
-  rangeEnds,
-  rangePatchesOf,
-  rangeReads,
-} from "./range-done.server"
+import { rangeReads } from "./range-done.server"
 import { orNone } from "./reviews.server"
 
 const directories: Array<string> = []
@@ -156,7 +151,10 @@ test("one history answers ancestry, merges, squashes, deleted branches and rebas
     range("after", after),
   ]
   const ended = async (of: typeof ranges) =>
-    Object.fromEntries(await rangeEnds(at, of)) as Record<string, string>
+    Object.fromEntries(await rangeReads().rangeEnds(at, of)) as Record<
+      string,
+      string
+    >
   const expected = {
     merged: "landed",
     squashed: "landed",
@@ -199,7 +197,7 @@ test("one history answers ancestry, merges, squashes, deleted branches and rebas
         ? [args[3]]
         : []
     )
-    expect(commands).toHaveLength(27)
+    expect(commands).toHaveLength(26)
     expect(commands.filter((command) => command === "rev-list")).toHaveLength(1)
     expect(
       commands.filter((command) => command === "for-each-ref")
@@ -237,7 +235,13 @@ test("which reviewed commits descend from which", async () => {
   git(at, "checkout", "--quiet", "-b", "side", base)
   const side = commit(at, "side")
   const missing = "e".repeat(40)
-  const descends = await ancestryOf(at, [base, middle, head, side, missing])
+  const descends = await rangeReads().ancestryOf(at, [
+    base,
+    middle,
+    head,
+    side,
+    missing,
+  ])
   expect(descends(base, head)).toBe(true)
   expect(descends(middle, head)).toBe(true)
   expect(descends(head, head)).toBe(true)
@@ -251,15 +255,21 @@ test("a directory git can't read says nothing: no range is gone, and the load fa
   const at = mkdtempSync(join(tmpdir(), "range-silent-"))
   directories.push(at)
   const ranges = [{ cycleId: "c", baseRef: "main", headOid: "a".repeat(40) }]
-  await expect(rangeEnds(at, ranges)).rejects.toThrow()
+  await expect(rangeReads().rangeEnds(at, ranges)).rejects.toThrow()
   await expect(
-    ancestryOf(at, ["a".repeat(40), "b".repeat(40)])
+    rangeReads().ancestryOf(at, ["a".repeat(40), "b".repeat(40)])
   ).rejects.toThrow()
   await expect(
-    rangePatchesOf(at, [{ baseOid: "a".repeat(40), headOid: "b".repeat(40) }])
+    rangeReads().rangePatchesOf(at, [
+      { baseOid: "a".repeat(40), headOid: "b".repeat(40) },
+    ])
   ).rejects.toThrow()
   expect(
-    await orNone(rangeEnds(at, ranges), new Map(), "how the ranges ended")
+    await orNone(
+      rangeReads().rangeEnds(at, ranges),
+      new Map(),
+      "how the ranges ended"
+    )
   ).toEqual(new Map())
 })
 
@@ -290,12 +300,46 @@ test("a change the default branch had before the branch forked is not the branch
   )
   expect(
     Object.fromEntries(
-      await rangeEnds(at, [
+      await rangeReads().rangeEnds(at, [
         { cycleId: "earlier", baseRef: "main", headOid: earlier },
         { cycleId: "again", baseRef: "main", headOid: again },
       ])
     )
   ).toEqual({ earlier: "landed" })
+})
+
+test("both squashes stay landed when main moves between ancestry and range ends", async () => {
+  const at = mkdtempSync(join(tmpdir(), "range-moved-"))
+  directories.push(at)
+  git(at, "init", "--quiet", "-b", "main")
+  const oldFork = commit(at, "before")
+  const squash = (branch: string) => {
+    git(at, "checkout", "--quiet", "-b", branch)
+    const headOid = commit(at, branch)
+    git(at, "checkout", "--quiet", "main")
+    git(at, "merge", "--quiet", "--squash", branch)
+    git(at, "commit", "--quiet", "-m", `squash ${branch}`)
+    return { cycleId: branch, baseRef: "main", headOid }
+  }
+  const old = squash("old")
+  const newFork = commit(at, "c2")
+  const newer = squash("new")
+  expect(newFork < oldFork).toBe(true)
+
+  const ranges = [old, newer]
+  const commits = [oldFork, old.headOid, newFork, newer.headOid]
+  const reads = rangeReads()
+  await reads.ancestryOf(at, commits)
+  commit(at, "moved")
+
+  const landed = { new: "landed", old: "landed" } as const
+  expect(Object.fromEntries(await reads.rangeEnds(at, ranges))).toEqual(landed)
+  expect(Object.fromEntries(await rangeReads().rangeEnds(at, ranges))).toEqual(
+    landed
+  )
+  const fresh = rangeReads()
+  await fresh.ancestryOf(at, commits)
+  expect(Object.fromEntries(await fresh.rangeEnds(at, ranges))).toEqual(landed)
 })
 
 test("a fork below the history bound excludes patches already reverted there", async () => {
@@ -364,7 +408,7 @@ test("a branch rebased with a changed commit leaves the older head gone, and the
   )
   expect(
     Object.fromEntries(
-      await rangeEnds(at, [
+      await rangeReads().rangeEnds(at, [
         { cycleId: "before", baseRef: "main", headOid: before },
         { cycleId: "after", baseRef: "main", headOid: after },
       ])
@@ -384,12 +428,12 @@ test("an unreadable change is absent until its blob is restored", async () => {
   const path = join(at, ".git", "objects", blob.slice(0, 2), blob.slice(2))
   const ranges = [good, bad].map((headOid) => ({ baseOid: base, headOid }))
   renameSync(path, path + ".saved")
-  const partial = await rangePatchesOf(at, ranges)
+  const partial = await rangeReads().rangePatchesOf(at, ranges)
   expect(partial.get(`${base}..${good}`)).toHaveLength(1)
   expect(partial.has(`${base}..${bad}`)).toBe(false)
   renameSync(path + ".saved", path)
   expect(
-    (await rangePatchesOf(at, ranges)).get(`${base}..${bad}`)
+    (await rangeReads().rangePatchesOf(at, ranges)).get(`${base}..${bad}`)
   ).toHaveLength(2)
 })
 
@@ -414,7 +458,7 @@ test("a rebase keeps each commit's patch-id; a changed commit doesn't", async ()
   git(at, "add", "two")
   git(at, "commit", "--quiet", "-m", "two, changed")
   const changed = git(at, "rev-parse", "HEAD")
-  const patches = await rangePatchesOf(at, [
+  const patches = await rangeReads().rangePatchesOf(at, [
     { baseOid: base, headOid: before },
     { baseOid: moved, headOid: after },
     { baseOid: moved, headOid: changed },

@@ -46,7 +46,7 @@ const COUNTED_REFS = ["refs/heads", "refs/remotes", "refs/tags"]
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 /** Git exited with an error: it said nothing about the ranges. */
-export class GitSilent extends Error {
+class GitSilent extends Error {
   override readonly name = "GitSilent"
 
   constructor(
@@ -134,11 +134,15 @@ const presentWork = new SharedWork<string>()
 /** Peel tags recursively in the same batch that checks the reviewed object IDs. */
 async function present(at: string, oids: ReadonlyArray<string>, refs: string) {
   const asked = [...new Set(oids)].filter((oid) => OID.test(oid)).sort()
+  const branches = new Map<string, string>()
   const tips = new Set<string>()
   const tags = new Set<string>()
   for (const ref of lines(refs)) {
-    const [oid, type] = ref.split(" ")
-    if (type === "commit") tips.add(oid)
+    const [oid, type, name] = ref.split(" ")
+    if (type === "commit") {
+      tips.add(oid)
+      if (!name.startsWith("refs/tags/")) branches.set(name, oid)
+    }
     if (type === "tag") tags.add(`${oid}^{commit}`)
   }
   const input = [...asked, ...tags].join("\n")
@@ -160,12 +164,13 @@ async function present(at: string, oids: ReadonlyArray<string>, refs: string) {
       if (type === "commit") (index < asked.length ? held : tips).add(oid)
     })
   }
-  return { held, tips: [...tips].sort() }
+  return { held, branches, tips: [...tips].sort() }
 }
 
 type History = {
   bound: string | undefined
   held: Set<string>
+  branches: ReadonlyMap<string, string>
   tips: string[]
   parents: Map<string, string[]>
   ancestors: (from: string) => Set<string>
@@ -175,13 +180,13 @@ type History = {
 const ancestryWork = new SharedWork<History>()
 let ancestryMemo = new Map<string, History>()
 
-/** The common ancestor bounds the reviewed ranges, even when a ref has moved past them. */
+/** Read branch tips and their parent graph together, bounded by the reviewed commits' common ancestor. */
 async function historyOf(
   at: string,
   oids: ReadonlyArray<string>
 ): Promise<History> {
   const refs = await countedRefs(at)
-  const { held, tips } = await present(at, oids, refs)
+  const { held, branches, tips } = await present(at, oids, refs)
   const commits = [...held].sort()
   const key = `${at}\0${commits.join(",")}\0${refs}`
   if (!ancestryMemo.has(key)) ancestryMemo = new Map()
@@ -234,6 +239,7 @@ async function historyOf(
       return {
         bound,
         held,
+        branches,
         tips,
         parents,
         ancestors,
@@ -259,10 +265,6 @@ export function rangeReads() {
     rangePatchesOf: (at: string, ranges: ReadonlyArray<Range>) =>
       rangePatchesOf(at, ranges, history),
   }
-}
-
-export async function ancestryOf(at: string, oids: ReadonlyArray<string>) {
-  return (await historyOf(at, oids)).descends
 }
 
 type Range = { readonly baseOid: string; readonly headOid: string }
@@ -313,7 +315,7 @@ async function readPatches(
 }
 
 /** Each readable base..head's non-merge changes, in no particular order. */
-export async function rangePatchesOf(
+async function rangePatchesOf(
   at: string,
   ranges: ReadonlyArray<Range>,
   history?: History
@@ -457,46 +459,31 @@ const firstParentPatches = (
 
 const refWork = new SharedWork<string | undefined>()
 
-/** A ref's commit, or undefined when there is no such ref. */
-const commitOf = (at: string, ref: string) =>
-  shared(
+/** Resolve a recorded branch name with Git, but take its tip from the history's refs. */
+const defaultTipOf = async (
+  at: string,
+  baseRef: string,
+  branches: History["branches"]
+) => {
+  const origin = branches.get("refs/remotes/origin/HEAD")
+  if (origin) return origin
+  const name = await shared(
     refWork,
-    "web.range.commit",
-    `${at}\0${ref}`,
+    "web.range.default",
+    `${at}\0${baseRef}`,
     async () =>
       lines(
         await maybe(at, [
           "rev-parse",
           "--verify",
           "--quiet",
+          "--symbolic-full-name",
           "--end-of-options",
-          `${ref}^{commit}`,
+          baseRef,
         ])
       )[0]
   )
-
-/** The default branch's tip: `origin/HEAD`, else `baseRef` when it names a branch. */
-const defaultTipOf = async (
-  at: string,
-  baseRef: string,
-  origin: string | undefined
-) => {
-  if (origin) return origin
-  return shared(refWork, "web.range.default", `${at}\0${baseRef}`, async () => {
-    const name = lines(
-      await maybe(at, [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "--symbolic-full-name",
-        "--end-of-options",
-        baseRef,
-      ])
-    )[0]
-    if (!name?.startsWith("refs/heads/") && !name?.startsWith("refs/remotes/"))
-      return undefined
-    return commitOf(at, name)
-  })
+  return name && branches.get(name)
 }
 
 const refsWork = new SharedWork<string>()
@@ -518,19 +505,17 @@ type ReviewedHead = {
 }
 
 /** A range still open, or with no default branch to judge it by, is absent. */
-export async function rangeEnds(
+async function rangeEnds(
   at: string,
   ranges: ReadonlyArray<ReviewedHead>,
   history?: History
 ): Promise<ReadonlyMap<string, RangeEnd>> {
-  const [origin, graph] = await Promise.all([
-    commitOf(at, "refs/remotes/origin/HEAD"),
+  const graph =
     history ??
-      historyOf(
-        at,
-        ranges.map((range) => range.headOid)
-      ),
-  ])
+    (await historyOf(
+      at,
+      ranges.map((range) => range.headOid)
+    ))
   const ends = new Map<string, RangeEnd>()
   const byTip = new Map<string, Map<string, string[]>>()
   await Promise.all(
@@ -542,7 +527,7 @@ export async function rangeEnds(
         ends.set(cycleId, "gone")
         return
       }
-      const tip = await defaultTipOf(at, baseRef, origin)
+      const tip = await defaultTipOf(at, baseRef, graph.branches)
       if (!tip) return
       if (holding.includes(tip)) {
         ends.set(cycleId, "landed")

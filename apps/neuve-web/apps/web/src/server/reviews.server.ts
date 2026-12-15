@@ -548,7 +548,7 @@ const everyReview = Effect.gen(function* () {
   return all
 }).pipe(Effect.withSpan("web.reviews.every-review"))
 
-const readStanding = sharedRecordsRead(
+const readReviewsAndStanding = sharedRecordsRead(
   "web.load.reviews",
   ({ at, cycle }: { at: string; cycle: string | undefined }) =>
     Effect.gen(function* () {
@@ -609,7 +609,9 @@ export async function reviewsRead(options: {
   const read = await readRecords("web.reviews.position", () =>
     Effect.all([Log.currentSequence, ReviewProgress.openReviewJobs(-1)])
   )
-    .then((position) => readStanding({ at, cycle }, [cycle, position]))
+    .then((position) =>
+      readReviewsAndStanding({ at, cycle }, [cycle, position])
+    )
     .catch((error: unknown) => {
       if (error instanceof NoStore) return undefined
       throw error
