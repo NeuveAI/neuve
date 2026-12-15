@@ -42,10 +42,13 @@ class Source implements ReviewFeedSource {
 	started = 0;
 	initialized = 0;
 	stopped = 0;
+	/** The most watches open at once. */
+	peak = 0;
 	constructor(public current: ReviewFeedSnapshot) {}
 	async watch(_review: string, receive: (value: unknown) => Promise<void>) {
 		this.started++;
 		this.receivers.add(receive);
+		this.peak = Math.max(this.peak, this.receivers.size);
 		try { await receive(this.current); } catch (error) { this.receivers.delete(receive); throw error; }
 		this.initialized++;
 		return () => { if (this.receivers.delete(receive)) this.stopped++; };
@@ -190,7 +193,7 @@ test("a review requested in another chat shows in the main chat too, and only it
 	await f.channel.handle({ op: "watch", chat: third }, event => watched.push(EventSchema.parse(event)));
 	const feed = await start();
 	closes.push(() => feed.close());
-	await until(async () => [asked, called].every(id => sources.get(id)!.receivers.size === 2));
+	await until(async () => [asked, called].every(id => sources.get(id)!.receivers.size === 1));
 	expect(await rows()).toEqual([asked, called]);
 	expect((await cards(chat))[`request:${before}`]).toBeUndefined();
 	for (const id of [review, asked, called]) await sources.get(id)!.emit({ phase: "finished", finished });
@@ -202,6 +205,17 @@ test("a review requested in another chat shows in the main chat too, and only it
 		return sent?.kind === "review-cards" && sent.chat === third
 			&& [asked, called].every(id => { const card = sent.main?.[`request:${id}`]; return card?.kind === "review" && card.phase === "finished"; });
 	});
+	// The one watch per review keeps the main chat's copy current: decisions and newer commits reach it.
+	await writeFile(join(f.project, "a"), "after review"); git(f.project, "commit", "-qam", "after review");
+	for (const id of [asked, called]) await sources.get(id)!.emit({ phase: "finished", finished: { ...finished, needJudgment: 0 } });
+	await until(async () => {
+		const main = await cards(chat);
+		return [asked, called].every(id => {
+			const copy = main[`request:${id}`];
+			return sources.get(id)!.receivers.size === 0 && copy?.kind === "review" && copy.finished?.needJudgment === 0 && copy.newCommits !== null;
+		});
+	});
+	for (const id of [asked, called]) expect(sources.get(id)!.peak).toBe(1);
 	const own = (await cards(reviewer)).call;
 	expect(own).toMatchObject({ phase: "finished" });
 	expect(own).not.toHaveProperty("chat");
@@ -209,7 +223,7 @@ test("a review requested in another chat shows in the main chat too, and only it
 	expect(await notices(reviewer)).toEqual([called]);
 	expect(await notices(chat)).toEqual([]);
 	expect(lines).toContainEqual({ event: "review.card.shared", fields: { chat, review: asked, from: reviewer } });
-	expect(lines).toContainEqual({ event: "review.card.updated", fields: expect.objectContaining({ chat, review: asked, phase: "finished" }) });
+	expect(lines).toContainEqual({ event: "review.card.updated", fields: expect.objectContaining({ chat: reviewer, review: asked, phase: "finished" }) });
 	await until(async () => !feed.pending());
 	await feed.close();
 	await f.restart();
@@ -275,12 +289,19 @@ test("Records stage progression and finished counts update the durable card with
 });
 
 test("a finished card's undecided count follows the person's decisions", async () => {
-	const f = await fixture(); const feed = await f.start();
+	const f = await fixture();
+	const states: unknown[] = [];
+	const feed = await f.openFeed(f.source, { log: (_level, event, fields) => { if (event === "review.feed.state") states.push((fields as { state: string }).state); }, branchIntervalMs: 100000 });
+	closes.push(() => feed.close());
+	await until(async () => f.source.receivers.size === 1);
 	await f.source.emit({ phase: "finished", finished });
-	await until(async () => !feed.pending());
+	// The watch is kept while a unit waits on a person, without holding the worker open.
+	await until(async () => states.at(-1) === "following" && !feed.pending());
+	expect(f.source.receivers.size).toBe(1);
 	await f.source.emit({ phase: "finished", finished: { ...finished, needJudgment: 0 } });
 	await until(async () => f.source.receivers.size === 0);
 	expect(await f.card()).toMatchObject({ phase: "finished", finished: { needJudgment: 0 } });
+	expect(states.at(-1)).toBe("settled");
 	expect(feed.pending()).toBe(false);
 });
 

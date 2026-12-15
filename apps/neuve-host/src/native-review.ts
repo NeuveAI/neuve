@@ -1,7 +1,7 @@
 import { ReviewAdmissionSchema, ReviewStatusSchema, ReviewOutcomeSchema, ReviewRefusalSchema, ReviewRefusalError, reviewRefusal } from "@ace/channel/review-protocol";
 import { ReviewFeedReplySchema, ReviewRequestsReplySchema, ReviewSubmissionSchema, reviewFeedFailure } from "./review-protocol";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { defineDoc, ROOT_CONVERSATION_ID, type Harness, type Cursor, type ConversationId } from "@earendil-works/pi-durable";
+import { defineDoc, ROOT_CONVERSATION_ID, type Harness, type Cursor, type ConversationId, type Tx } from "@earendil-works/pi-durable";
 import type { Channel, Log } from "@ace/channel";
 import { z } from "zod";
 import type { ReviewFeedSource } from "./review-protocol";
@@ -176,7 +176,17 @@ type FeedWatch = {
 	branch?: () => Promise<void>;
 };
 
-/** Records watches end at terminal delivery, or once a finished review waits on no person. Branch checks only run while this worker is open. */
+/** The main chat's copy of a review requested in `chat` follows that chat's card, so one Records watch serves both. */
+async function mirror(tx: Tx, chat: ConversationId, card: ReviewCard | undefined): Promise<void> {
+	if (chat === ROOT_CONVERSATION_ID || card?.kind !== "review") return;
+	const { cards } = await tx.doc(ReviewCardsDoc, ROOT_CONVERSATION_ID);
+	const key = `request:${card.review}`;
+	const copy = cards[key];
+	const next = { ...card, chat, notify: false };
+	if (copy?.kind === "review" && copy.review === card.review && copy.chat === chat && JSON.stringify(copy) !== JSON.stringify(next)) cards[key] = next;
+}
+
+/** One Records watch per review: the requesting chat's, which keeps the main chat's copy current. It ends at terminal delivery, or once a finished review waits on no person. Branch checks only run while this worker is open. */
 export async function startReviewFeed(
 	harness: Harness,
 	source: ReviewFeedSource,
@@ -332,14 +342,13 @@ export async function startReviewFeed(
 		try {
 			await notify(watch.chat, watch.review);
 			if (!enabled() || watches.get(key(watch)) !== watch) return;
-			state(watch, watch.refusal ? "ended" : "settled", watch.refusal);
 			detach(watch);
 			const card = (await harness.snapshot(ReviewCardsDoc, watch.chat, BACKGROUND_CONTEXT))?.cards[watch.call];
 			if (!watch.refusal && ((!watch.branch && watch.generation === 0) || (card?.kind === "review" && card.finished?.needJudgment))) {
 				watch.passive = true;
 				watch.mode = "records";
 				track(follow(watch));
-			}
+			} else state(watch, watch.refusal ? "ended" : "settled", watch.refusal);
 		} catch (error) { fail(watch, error); }
 		finally { watch.waking = false; }
 	};
@@ -366,6 +375,7 @@ export async function startReviewFeed(
 						doc.cards[watch.call] = { ...next, updatedAt: Date.now() };
 						feed.positions[watch.call] = snapshot.sequence;
 					}
+					await mirror(tx, watch.chat, doc.cards[watch.call]);
 					const phase = next.phase;
 					if (card.notify && snapshot.chat === watch.chat && (phase === "finished" || phase === "stopped") && !feed.notices[watch.review])
 						feed.notices[watch.review] = { phase, delivered: false, chat: watch.chat };
@@ -381,8 +391,10 @@ export async function startReviewFeed(
 				if (updated) options.log("info", "review.card.updated", { chat: watch.chat, review: watch.review, phase: snapshot.progress.phase, sequence: snapshot.sequence });
 				const { progress } = snapshot;
 				if (watch.passive && (progress.phase === "finished" || progress.phase === "stopped")) {
-					if (progress.phase === "stopped" || !progress.finished.needJudgment) detach(watch);
-					state(watch, "settled");
+					if (progress.phase === "stopped" || !progress.finished.needJudgment) {
+						detach(watch);
+						state(watch, "settled");
+					} else state(watch, "following");
 				} else if (progress.phase === "finished" || progress.phase === "stopped") {
 					watch.mode = "wake";
 					await wake(watch);
@@ -410,6 +422,8 @@ export async function startReviewFeed(
 				const feed = await harness.snapshot(ReviewFeedDoc, conversation.id, BACKGROUND_CONTEXT);
 				for (const [call, card] of Object.entries(doc?.cards || {})) {
 					if (card.kind !== "review") continue;
+					if (card.chat !== undefined && card.chat !== conversation.id
+						&& Object.values((await harness.snapshot(ReviewCardsDoc, card.chat as ConversationId, BACKGROUND_CONTEXT))?.cards ?? {}).some(held => held.kind === "review" && held.review === card.review)) continue;
 					const id = `${conversation.id}:${call}`;
 					let watch = watches.get(id);
 					if (!watch) {
@@ -520,6 +534,7 @@ export async function updateReviewBranch(harness: Harness, chat: ConversationId,
 		const feed = await tx.doc(ReviewFeedDoc, chat);
 		current.newCommits = { head: parsed };
 		current.updatedAt = Date.now();
+		await mirror(tx, chat, current);
 		if (!emit || feed.rows[current.review]) return;
 		await tx.appendEntry(chat, {
 			kind: "neuve:review:new-commits",
