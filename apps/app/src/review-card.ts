@@ -102,11 +102,11 @@ export function reviewInView(
 }
 
 /**
- * The waiting review to mark raised next, and whether the Review tab must come `forward` for it: not
- * when the tab already shows its page in `open`. Otherwise the newest not yet `raised` whose page and
- * range no raised review already showed, as when several requests join one run. None while the
- * person is `busy`, with the keyboard inside a review or `held`, or while the tab shows a raised
- * review that still waits.
+ * The waiting review to mark raised next, and whether the Review tab must come `forward` for it. A
+ * review is marked only once the tab shows its page in `open`; until then it comes forward. Otherwise
+ * the newest not yet `raised` whose page and range no raised review already showed, as when several
+ * requests join one run. None while the person is `busy`, with the keyboard inside a review or
+ * `held`, or while the tab shows a raised review that still waits.
  */
 export function nextRaised(
 	finished: FinishedReview[],
@@ -114,12 +114,12 @@ export function nextRaised(
 	open: string | undefined,
 	busy: boolean,
 ): { review: FinishedReview; forward: boolean } | undefined {
-	if (busy) return undefined;
 	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
 	const waiting = finished.filter(({ waits }) => waits);
 	const unraised = waiting.filter(({ review }) => !raised.includes(review));
 	const seen = unraised.find(({ path }) => within(path));
 	if (seen) return { review: seen, forward: false };
+	if (busy) return undefined;
 	if (waiting.some(({ path }) => within(path))) return undefined;
 	const key = ({ path, range }: FinishedReview) => `${path} ${range}`;
 	const shown = new Set(finished.filter(({ review }) => raised.includes(review)).map(key));
@@ -131,19 +131,20 @@ export function nextRaised(
  * Whether the Review `tab` coming forward waits for the keyboard, `typing` in one pane, to leave the
  * pane whose front tab it would change: the tab's own pane when the `chat` tab's pane isn't it, else
  * the chat's pane unless the tab has room `beside` the chat. A new tab, `tab` undefined, opens beside
- * the chat or in front of it. The narrow layout's one pane never waits.
+ * the chat or in front of it. A screen showing a `single` pane never waits: there it could wait until
+ * the person leaves the channel.
  */
 export function held(
 	state: Split.State,
-	{ tab, chat, beside, flat, typing }: {
+	{ tab, chat, beside, single, typing }: {
 		tab: string | undefined;
 		chat: string;
 		beside: boolean;
-		flat: boolean;
+		single: boolean;
 		typing: string | undefined;
 	},
 ): boolean {
-	if (flat || !typing) return false;
+	if (single || !typing) return false;
 	const home = tab && Split.host(state, tab)?.uid;
 	const pane = Split.host(state, chat)?.uid;
 	const changes = home && home !== pane ? home : beside ? undefined : pane;

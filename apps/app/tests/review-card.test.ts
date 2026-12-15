@@ -242,17 +242,18 @@ test("a decided review never brings the tab forward", () => {
 });
 
 // Why: the person typing in a pane must not lose keystrokes to the Review tab coming forward over
-// it; it waits, unshown, until the keyboard leaves that pane. In the narrow layout there is one pane,
-// so it comes forward at once.
+// it; it waits, unshown, until the keyboard leaves that pane. A screen showing one pane, narrow or
+// not, has nowhere else for the keyboard to go, so there it comes forward at once.
 test("a finished review waits while the keyboard is in the pane it would change", () => {
-  const wide = { width: 1600, height: 900 };
-  const narrow = { width: 500, height: 900, min: 400 };
+  const wide = { width: 1600, height: 900, min: 500 };
+  const medium = { width: 1000, height: 900, min: 500 };
   const pane = (api: Split.Api, tab: string) => Split.host(api.get(), tab)!.uid;
   const holds = (api: Split.Api, tab: string | undefined, fit: Split.Fit, typing: string | undefined, flat = false) => {
     const state = api.get();
     const to: Split.Target = { pane: Split.host(state, "chat")?.uid, side: "right" };
     const beside = Split.can(state, { ...fit, ...(tab ? { move: { tab, to } } : { open: { to } }) });
-    return cards.held(state, { tab, chat: "chat", beside, flat, typing });
+    const single = Split.view(state, { ...fit, flat }).panes.length < 2;
+    return cards.held(state, { tab, chat: "chat", beside, single, typing });
   };
 
   // The Review tab behind a terminal in its own pane, beside the chat.
@@ -266,21 +267,33 @@ test("a finished review waits while the keyboard is in the pane it would change"
   // The narrow layout's one pane: at once, over whatever is typed in.
   expect(holds(split, "review", wide, pane(split, "terminal"), true)).toBe(false);
 
-  // The Review tab behind the chat in its pane: it waits only when there is no room beside the chat.
+  // A window wider than the narrow layout with room for one pane: also at once.
   const one = Split.create(Split.initial("chat"));
   one.open({ tab: "review", to: { pane: pane(one, "chat") }, background: true });
-  expect(holds(one, "review", narrow, pane(one, "chat"))).toBe(true);
+  expect(holds(one, "review", medium, pane(one, "chat"))).toBe(false);
   expect(holds(one, "review", wide, pane(one, "chat"))).toBe(false);
-  // No Review tab yet: a new one opens beside the chat, or in front of it.
   const none = Split.create(Split.initial("chat"));
-  expect(holds(none, undefined, narrow, pane(none, "chat"))).toBe(true);
-  expect(holds(none, undefined, wide, pane(none, "chat"))).toBe(false);
+  expect(holds(none, undefined, medium, pane(none, "chat"))).toBe(false);
 
-  // Held, the review isn't marked shown; once the keyboard leaves the pane it comes forward.
+  // Two panes and no room for a third: the Review tab behind the chat, or a new one, comes in front
+  // of the chat, so it waits while the keyboard is in the chat's pane; with room it opens beside.
+  const two = Split.create(Split.initial("chat"));
+  two.open({ tab: "terminal", to: { pane: pane(two, "chat"), side: "right" } });
+  expect(holds(two, undefined, medium, pane(two, "chat"))).toBe(true);
+  expect(holds(two, undefined, medium, pane(two, "terminal"))).toBe(false);
+  expect(holds(two, undefined, wide, pane(two, "chat"))).toBe(false);
+  expect(holds(two, undefined, wide, undefined)).toBe(false);
+  two.open({ tab: "review", to: { pane: pane(two, "chat") }, background: true });
+  expect(holds(two, "review", medium, pane(two, "chat"))).toBe(true);
+  expect(holds(two, "review", wide, pane(two, "chat"))).toBe(false);
+
+  // Held, the review isn't marked shown; once the keyboard leaves the pane it comes forward, and it
+  // is marked only once the tab shows its page, also if the keyboard then goes back into that pane.
   const waits = { review: cycle, path: `${base}/cycles/${cycle}`, range: "b..h", waits: true };
   const typing = pane(split, "terminal");
   expect(cards.nextRaised([waits], [], undefined, holds(split, "review", wide, typing))).toBeUndefined();
   expect(cards.nextRaised([waits], [], undefined, holds(split, "review", wide, pane(split, "chat")))).toEqual({ review: waits, forward: true });
+  expect(cards.nextRaised([waits], [], waits.path, true)).toEqual({ review: waits, forward: false });
 });
 
 // Why: `withCards` reads one event per item and then the draft, so a request whose card hasn't

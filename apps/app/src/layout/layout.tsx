@@ -70,6 +70,7 @@ import {
 	write,
 } from "./storage";
 import { type DndDrag, type DndDrop, useDnd } from "./use-dnd";
+import { subscribe as onTyping, typingIn } from "./typing";
 import { useResize } from "./use-resize";
 
 export { CHAT, type Content };
@@ -241,12 +242,6 @@ function focus(uid: string, ring = false) {
 
 /** Whether the keyboard is inside a Review tab's embedded review. */
 const isReviewing = () => !!document.activeElement?.hasAttribute("data-review-frame");
-
-/** The layout pane holding the keyboard, while this window has it. */
-const typingIn = () =>
-	document.hasFocus()
-		? document.activeElement?.closest<HTMLElement>("[data-layout-pane]")?.dataset.layoutPane
-		: undefined;
 
 /** Moves focus into a Review tab's embedded review, or onto the tab while it lists reviews. */
 function enter(uid: string) {
@@ -1151,7 +1146,7 @@ function useLayout(
 	// at a time, as `nextRaised` picks it, once the keyboard is out of the review and out of the pane
 	// whose front tab it would change.
 	const reviewing = useSyncExternalStore(onFocus, isReviewing);
-	const typing = useSyncExternalStore(onFocus, typingIn);
+	const typing = useSyncExternalStore(onTyping, typingIn);
 	const tabs = state.tabs.filter((uid) => meta[uid]?.type === "review");
 	const front = new Set(state.panes.map((pane) => pane.active));
 	const tab = tabs.find((uid) => front.has(uid)) || tabs[0];
@@ -1161,7 +1156,7 @@ function useLayout(
 		tab,
 		chat: CHAT,
 		beside: Split.can(state, { ...fit, ...(tab ? { move: { tab, to } } : { open: { to } }) }),
-		flat,
+		single: view.panes.length < 2,
 		typing,
 	});
 	const open = reviewInView(view.panes, (uid) => {
@@ -1176,10 +1171,9 @@ function useLayout(
 		const started = last === undefined || next > last;
 		if (started) setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
 		const waits = nextRaised(finished, raised, open, busy);
-		if (waits) {
-			setRaised((raised) => [...raised, waits.review.review]);
-			if (waits.forward) review(waits.review.path, true, true);
-		} else if (started && last !== undefined && newest) review(newest.path, true);
+		if (waits?.forward) review(waits.review.path, true, true);
+		else if (waits) setRaised((raised) => [...raised, waits.review.review]);
+		else if (started && last !== undefined && newest) review(newest.path, true);
 	}, [chat, reviews, reviewed, raised, open, busy]);
 	const [link] = useState(() => (path: string) => review(path));
 
