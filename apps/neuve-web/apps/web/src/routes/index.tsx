@@ -139,14 +139,14 @@ function ReviewsRoute() {
         await requestClear({ data: { restore } })
         await router.invalidate()
       }}
-      // A new filter starts at its first page, at the top of the list.
+      // A new filter starts at its first page; the window stays where it is.
       onFilterChange={(filter) =>
         void navigate({
           search: {
             filter: filter === "all" ? "all" : undefined,
             returnTo,
           },
-          hash: "reviews",
+          resetScroll: false,
         })
       }
     />
