@@ -283,11 +283,19 @@ function CodingReturnLink() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const live = Route.useRouteContext({ select: (context) => context.live })
+  // A page whose data keeps the mark it was read at answers with that mark.
+  const read = useRouterState({
+    select: (state) =>
+      (
+        state.matches.at(-1)?.loaderData as
+          { live?: LiveMark | null } | undefined
+      )?.live,
+  })
   const redirecting = useLocation({
     select: (location) => isCodingRedirect(location.pathname),
   })
   useLiveRecords(!redirecting)
-  useReloadOnMark(live)
+  useReloadOnMark(read === undefined ? live : read)
   // Embedded in Ace's Review tab: each settled route, the title and a spare
   // Escape go to Ace. On the app's own address it does nothing.
   useAceBridge(

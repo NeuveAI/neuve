@@ -510,11 +510,24 @@ const answers = (
  */
 export type ReviewsRead =
   | { readonly status: "empty" }
+  | ({ readonly status: "ready"; readonly standing: UnitStanding } & ListRead)
+
+/** One filter's page: what the page shows, and the reviews it read them from. */
+interface ListRead {
+  readonly data: ReviewsData
+  readonly onPage: ReadonlyArray<Listed>
+}
+
+/**
+ * The same page of both lists, All and "Waiting on you", from one read:
+ * a page holds both, so switching between them needs no load.
+ */
+export type ReviewsLists =
+  | { readonly status: "empty" }
   | {
       readonly status: "ready"
-      readonly data: ReviewsData
-      readonly onPage: ReadonlyArray<Listed>
       readonly standing: UnitStanding
+      readonly lists: Readonly<Record<ReviewsFilter, ListRead>>
     }
 
 export async function reviewsLoad(options: {
@@ -597,12 +610,11 @@ const readReviewsAndStanding = sharedRecordsRead(
     })
 )
 
-export async function reviewsRead(options: {
+export async function reviewsLists(options: {
   readonly page: number
-  readonly filter: ReviewsFilter
   /** A cycle's own address: that one review, wherever it stands. */
   readonly cycle?: string | undefined
-}): Promise<ReviewsRead> {
+}): Promise<ReviewsLists> {
   const at = repository()
   const cycle = options.cycle
   // A new event or a job changing state must start a fresh read, even during another load.
@@ -679,48 +691,94 @@ export async function reviewsRead(options: {
   // so the headline and the tabs agree; whether a clear also reaches it is
   // this one choice.
   const across = waitingOf(waiting, standing)
-  const listed = options.filter === "waiting" && !cycle ? waiting : shown
-  const total = listed.length
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const page = Math.min(Math.max(1, Math.trunc(options.page) || 1), pageCount)
-  const offset = (page - 1) * PAGE_SIZE
-  const onPage = listed.slice(offset, offset + PAGE_SIZE)
+  const pageOf = (listed: ReadonlyArray<Listed>) => {
+    const pageCount = Math.max(1, Math.ceil(listed.length / PAGE_SIZE))
+    const page = Math.min(Math.max(1, Math.trunc(options.page) || 1), pageCount)
+    const offset = (page - 1) * PAGE_SIZE
+    return { listed, page, onPage: listed.slice(offset, offset + PAGE_SIZE) }
+  }
+  // A cycle's address lists its one review under either filter.
+  const pages = {
+    all: pageOf(shown),
+    waiting: pageOf(cycle ? shown : waiting),
+  }
+  // The two pages may share reviews: each review's subject is read once.
+  const onEither = [
+    ...new Map(
+      [...pages.all.onPage, ...pages.waiting.onPage].map((review) => [
+        review.cycleId,
+        review,
+      ])
+    ).values(),
+  ]
   const [subjects, repo] = await Promise.all([
-    Promise.all(onPage.map((review) => subjectOf(at, review.range.headOid))),
+    Promise.all(
+      onEither.map(
+        async (review) =>
+          [review.cycleId, await subjectOf(at, review.range.headOid)] as const
+      )
+    ).then((pairs) => new Map(pairs)),
     repositoryName(at),
   ])
-  const data: ReviewsData = {
-    ...(cycle ? { cycle } : {}),
-    repo,
-    reviews: onPage.map((review, index) =>
-      summaryOf(review, standing, feedback, subjects[index])
-    ),
-    filter: cycle ? "all" : options.filter,
-    // Undo stays offered only while the clear still empties the list shown;
-    // once it lists a newer review, Clear clears it.
-    ...(read?.cleared && !cycle && total === 0
-      ? { cleared: true as const }
-      : {}),
-    page,
-    pageSize: PAGE_SIZE,
-    total,
-    counts: { all: shown.length, waiting: waiting.length },
-    waiting: {
-      units: across.units,
-      reviews: across.waiting.length,
-      nextUnitId: across.nextUnitId,
-    },
-    // A failed or running review reviewed nothing yet: new work counts from
-    // the newest review that finished, cleared or not. A cycle's address
-    // offers none.
-    newestHead: cycle
-      ? undefined
-      : reviews.find(
-          (review) =>
-            review.state === "completed" || review.state === "timed-out"
-        )?.range.headOid,
+  const dataOf = (filter: ReviewsFilter): ReviewsData => {
+    const { listed, page, onPage } = pages[filter]
+    return {
+      ...(cycle ? { cycle } : {}),
+      repo,
+      reviews: onPage.map((review) =>
+        summaryOf(review, standing, feedback, subjects.get(review.cycleId))
+      ),
+      filter: cycle ? "all" : filter,
+      // Undo stays offered only while the clear still empties the list;
+      // once it lists a newer review, Clear clears it.
+      ...(read?.cleared && !cycle && listed.length === 0
+        ? { cleared: true as const }
+        : {}),
+      page,
+      pageSize: PAGE_SIZE,
+      total: listed.length,
+      counts: { all: shown.length, waiting: waiting.length },
+      waiting: {
+        units: across.units,
+        reviews: across.waiting.length,
+        nextUnitId: across.nextUnitId,
+      },
+      // A failed or running review reviewed nothing yet: new work counts from
+      // the newest review that finished, cleared or not. A cycle's address
+      // offers none.
+      newestHead: cycle
+        ? undefined
+        : reviews.find(
+            (review) =>
+              review.state === "completed" || review.state === "timed-out"
+          )?.range.headOid,
+    }
   }
-  return { status: "ready", data, onPage, standing }
+  return {
+    status: "ready",
+    standing,
+    lists: {
+      all: { data: dataOf("all"), onPage: pages.all.onPage },
+      waiting: { data: dataOf("waiting"), onPage: pages.waiting.onPage },
+    },
+  }
+}
+
+/** One filter's page of the Reviews load, with what it read it from (`reviewsLists`). */
+export async function reviewsRead(options: {
+  readonly page: number
+  readonly filter: ReviewsFilter
+  /** A cycle's own address: that one review, wherever it stands. */
+  readonly cycle?: string | undefined
+}): Promise<ReviewsRead> {
+  const read = await reviewsLists(options)
+  return read.status === "empty"
+    ? read
+    : {
+        status: "ready",
+        ...read.lists[options.filter],
+        standing: read.standing,
+      }
 }
 
 /**

@@ -42,11 +42,12 @@ beforeAll(async () => {
 describe("/cycles/<cycle>", () => {
   test("is the home list scoped to the cycle, not a redirect to its first batch", () => {
     expect(results.cycle).toEqual({
-      returned: { status: "ready", data: { reviews: [{ id: CYCLE }] } },
+      returned: {
+        status: "ready",
+        data: { lists: { all: { reviews: [{ id: CYCLE }] } } },
+      },
     })
-    expect(results.cycleAsked).toEqual({
-      data: { page: 1, filter: "all", cycle: CYCLE },
-    })
+    expect(results.cycleAsked).toEqual({ data: { page: 1, cycle: CYCLE } })
   })
 
   test("a malformed cycle, or one Records doesn't hold, is not found", () => {
@@ -93,5 +94,16 @@ describe("the search they accept", () => {
       { returnTo: undefined },
       { returnTo: undefined },
     ])
+  })
+})
+
+describe("/", () => {
+  // Why: the router keys a page's load by these deps; were the filter one of
+  // them, a press on All or "Waiting on you" would wait on a new load again.
+  test("a switch between the lists keeps the page's load: the filter is no part of its key", () => {
+    const [first, firstAll, second, secondAll] = results.homeKeys
+    expect(firstAll).toEqual(first)
+    expect(secondAll).toEqual(second)
+    expect(second).not.toEqual(first)
   })
 })
