@@ -277,7 +277,9 @@ export const ScreenshotOpens: Story = {
       name: /The batch overview opens/,
     }) as HTMLImageElement
     // Loaded and decoded, not a broken image with its alt text.
-    await waitFor(() => expect(image.complete && image.naturalWidth).toBeGreaterThan(0))
+    await waitFor(() =>
+      expect(image.complete && image.naturalWidth).toBeGreaterThan(0)
+    )
     await visible(image)
   },
 }
