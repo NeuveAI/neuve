@@ -1,3 +1,4 @@
+import * as Split from "@ace/split-tabs";
 import type { BuildCardView, Event, PlanCardView, ReviewActions, ReviewCardView } from "@ace/ui";
 
 import { AGENT_ALIAS } from "./agent-mention";
@@ -104,15 +105,16 @@ export function reviewInView(
  * The waiting review to mark raised next, and whether the Review tab must come `forward` for it: not
  * when the tab already shows its page in `open`. Otherwise the newest not yet `raised` whose page and
  * range no raised review already showed, as when several requests join one run. None while the
- * person is `reviewing` inside a review, or while the tab shows a raised review that still waits.
+ * person is `busy`, with the keyboard inside a review or `held`, or while the tab shows a raised
+ * review that still waits.
  */
 export function nextRaised(
 	finished: FinishedReview[],
 	raised: readonly string[],
 	open: string | undefined,
-	reviewing: boolean,
+	busy: boolean,
 ): { review: FinishedReview; forward: boolean } | undefined {
-	if (reviewing) return undefined;
+	if (busy) return undefined;
 	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
 	const waiting = finished.filter(({ waits }) => waits);
 	const unraised = waiting.filter(({ review }) => !raised.includes(review));
@@ -123,6 +125,29 @@ export function nextRaised(
 	const shown = new Set(finished.filter(({ review }) => raised.includes(review)).map(key));
 	const next = unraised.findLast((review) => !shown.has(key(review)));
 	return next && { review: next, forward: true };
+}
+
+/**
+ * Whether the Review `tab` coming forward waits for the keyboard, `typing` in one pane, to leave the
+ * pane whose front tab it would change: the tab's own pane when the `chat` tab's pane isn't it, else
+ * the chat's pane unless the tab has room `beside` the chat. A new tab, `tab` undefined, opens beside
+ * the chat or in front of it. The narrow layout's one pane never waits.
+ */
+export function held(
+	state: Split.State,
+	{ tab, chat, beside, flat, typing }: {
+		tab: string | undefined;
+		chat: string;
+		beside: boolean;
+		flat: boolean;
+		typing: string | undefined;
+	},
+): boolean {
+	if (flat || !typing) return false;
+	const home = tab && Split.host(state, tab)?.uid;
+	const pane = Split.host(state, chat)?.uid;
+	const changes = home && home !== pane ? home : beside ? undefined : pane;
+	return changes === typing;
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

@@ -1,4 +1,4 @@
-const EVENTS = ["focus", "blur", "visibilitychange"];
+const EVENTS = ["focus", "blur", "focusin", "focusout", "visibilitychange"];
 
 /** For `useSyncExternalStore` with `isFocused`. */
 export function subscribe(listener: () => void) {

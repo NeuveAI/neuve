@@ -53,7 +53,7 @@ import {
 } from "@ace/ui/icons";
 
 import { isFocused, subscribe as onFocus } from "../focus";
-import { nextRaised, reviewInView, type ShownReviews } from "../review-card";
+import { held, nextRaised, reviewInView, type ShownReviews } from "../review-card";
 import { host } from "../host";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
@@ -241,6 +241,12 @@ function focus(uid: string, ring = false) {
 
 /** Whether the keyboard is inside a Review tab's embedded review. */
 const isReviewing = () => !!document.activeElement?.hasAttribute("data-review-frame");
+
+/** The layout pane holding the keyboard, while this window has it. */
+const typingIn = () =>
+	document.hasFocus()
+		? document.activeElement?.closest<HTMLElement>("[data-layout-pane]")?.dataset.layoutPane
+		: undefined;
 
 /** Moves focus into a Review tab's embedded review, or onto the tab while it lists reviews. */
 function enter(uid: string) {
@@ -1105,14 +1111,15 @@ function useLayout(
 				const chat = Split.host(current, CHAT)?.uid;
 				const to: Split.Target = { pane: chat, side: "right" };
 				// A single-pane layout shows the focused pane's tab, so there selecting is what brings it
-				// forward; keyboard focus stays put, since nothing enters the review.
+				// forward.
 				if (flat) return void api.select({ tab: open });
 				if (home !== chat) {
 					if (!shown.has(open)) api.select({ tab: open, pane: home });
 				} else if (Split.can(current, { ...fit, move: { tab: open, to } })) {
+					const front = Split.host(current, CHAT)?.active;
 					api.move({ tab: open, to, fit });
-					// The pane it leaves would show its first tab; the chat stays in front there.
-					api.select({ tab: CHAT, pane: chat });
+					// The pane it leaves would show its first tab; its front tab stays in front there.
+					api.select({ tab: front && front !== open ? front : CHAT, pane: chat });
 				} else if (waits) api.select({ tab: open, pane: home });
 				api.focus({ pane: current.focus });
 				return;
@@ -1141,8 +1148,22 @@ function useLayout(
 	// does; a closed one stays closed until the next review. Reviews a chat holds the first time it
 	// loads here are only noted, so an upgrade doesn't open a tab in every channel with old reviews.
 	// Each finished review of the channel that waits on the person brings the tab into view once, one
-	// at a time, as `nextRaised` picks it.
+	// at a time, as `nextRaised` picks it, once the keyboard is out of the review and out of the pane
+	// whose front tab it would change.
 	const reviewing = useSyncExternalStore(onFocus, isReviewing);
+	const typing = useSyncExternalStore(onFocus, typingIn);
+	const tabs = state.tabs.filter((uid) => meta[uid]?.type === "review");
+	const front = new Set(state.panes.map((pane) => pane.active));
+	const tab = tabs.find((uid) => front.has(uid)) || tabs[0];
+	const chatPane = Split.host(state, CHAT)?.uid;
+	const to: Split.Target = { pane: chatPane, side: "right" };
+	const busy = reviewing || held(state, {
+		tab,
+		chat: CHAT,
+		beside: Split.can(state, { ...fit, ...(tab ? { move: { tab, to } } : { open: { to } }) }),
+		flat,
+		typing,
+	});
 	const open = reviewInView(view.panes, (uid) => {
 		const content = meta[uid];
 		return content?.type === "review" ? content.path : undefined;
@@ -1154,12 +1175,12 @@ function useLayout(
 		const next = newest?.review ?? "";
 		const started = last === undefined || next > last;
 		if (started) setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
-		const waits = nextRaised(finished, raised, open, reviewing);
+		const waits = nextRaised(finished, raised, open, busy);
 		if (waits) {
 			setRaised((raised) => [...raised, waits.review.review]);
 			if (waits.forward) review(waits.review.path, true, true);
 		} else if (started && last !== undefined && newest) review(newest.path, true);
-	}, [chat, reviews, reviewed, raised, open, reviewing]);
+	}, [chat, reviews, reviewed, raised, open, busy]);
 	const [link] = useState(() => (path: string) => review(path));
 
 	function nav(event: KeyboardEvent<HTMLElement>, pane: Split.Pane) {

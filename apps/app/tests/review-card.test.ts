@@ -233,6 +233,56 @@ test("only a Review tab a pane shows in front counts as open", () => {
   expect(cards.nextRaised([waits], [], `${base}/cycles/01M67KE42FHX345RCRHW57DRQ9`, false)).toEqual({ review: waits, forward: true });
 });
 
+// Why: only a review with units waiting on the person may pull the tab forward; a decided one is
+// weighed only so that a joined request of its run stays shown.
+test("a decided review never brings the tab forward", () => {
+  const decided = { review: cycle, path: `${base}/cycles/${cycle}`, range: "b..h", waits: false };
+  expect(cards.nextRaised([decided], [], undefined, false)).toBeUndefined();
+  expect(cards.nextRaised([decided], [], `${base}/cycles/01M67KE42FHX345RCRHW57DRQ9`, false)).toBeUndefined();
+});
+
+// Why: the person typing in a pane must not lose keystrokes to the Review tab coming forward over
+// it; it waits, unshown, until the keyboard leaves that pane. In the narrow layout there is one pane,
+// so it comes forward at once.
+test("a finished review waits while the keyboard is in the pane it would change", () => {
+  const wide = { width: 1600, height: 900 };
+  const narrow = { width: 500, height: 900, min: 400 };
+  const pane = (api: Split.Api, tab: string) => Split.host(api.get(), tab)!.uid;
+  const holds = (api: Split.Api, tab: string | undefined, fit: Split.Fit, typing: string | undefined, flat = false) => {
+    const state = api.get();
+    const to: Split.Target = { pane: Split.host(state, "chat")?.uid, side: "right" };
+    const beside = Split.can(state, { ...fit, ...(tab ? { move: { tab, to } } : { open: { to } }) });
+    return cards.held(state, { tab, chat: "chat", beside, flat, typing });
+  };
+
+  // The Review tab behind a terminal in its own pane, beside the chat.
+  const split = Split.create(Split.initial("chat"));
+  split.open({ tab: "review", to: { pane: pane(split, "chat"), side: "right" } });
+  split.open({ tab: "terminal", to: { pane: pane(split, "review") } });
+  expect(holds(split, "review", wide, pane(split, "terminal"))).toBe(true);
+  // The composer beside it, or no pane at all: it comes forward at once.
+  expect(holds(split, "review", wide, pane(split, "chat"))).toBe(false);
+  expect(holds(split, "review", wide, undefined)).toBe(false);
+  // The narrow layout's one pane: at once, over whatever is typed in.
+  expect(holds(split, "review", wide, pane(split, "terminal"), true)).toBe(false);
+
+  // The Review tab behind the chat in its pane: it waits only when there is no room beside the chat.
+  const one = Split.create(Split.initial("chat"));
+  one.open({ tab: "review", to: { pane: pane(one, "chat") }, background: true });
+  expect(holds(one, "review", narrow, pane(one, "chat"))).toBe(true);
+  expect(holds(one, "review", wide, pane(one, "chat"))).toBe(false);
+  // No Review tab yet: a new one opens beside the chat, or in front of it.
+  const none = Split.create(Split.initial("chat"));
+  expect(holds(none, undefined, narrow, pane(none, "chat"))).toBe(true);
+  expect(holds(none, undefined, wide, pane(none, "chat"))).toBe(false);
+
+  // Held, the review isn't marked shown; once the keyboard leaves the pane it comes forward.
+  const waits = { review: cycle, path: `${base}/cycles/${cycle}`, range: "b..h", waits: true };
+  const typing = pane(split, "terminal");
+  expect(cards.nextRaised([waits], [], undefined, holds(split, "review", wide, typing))).toBeUndefined();
+  expect(cards.nextRaised([waits], [], undefined, holds(split, "review", wide, pane(split, "chat")))).toEqual({ review: waits, forward: true });
+});
+
 // Why: `withCards` reads one event per item and then the draft, so a request whose card hasn't
 // arrived must leave nothing at its entry without shifting the draft or the rows after it.
 test("a command-line request's card shows at its entry once the host writes it", () => {
