@@ -1137,12 +1137,13 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
 })
 
 // Concurrent home loads must pair each digest and removal with its own listed batch and see a later clear.
-// The page switches filters from the one load, so both lists must match their filtered reads.
+// The page switches filters from the one load, so both lists must match their filtered reads, and
+// the waiting page, holding reviews All's page does not, must still pair each review with its own.
 test("home reads both packet shapes together, holds both lists as each filter reads them, and refreshes after a change", async () => {
   const repo = mkdtempSync(join(tmpdir(), "home-digests-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
-    const [head] = liveHeads(repo, 1)
+    const [head, ...newer] = liveHeads(repo, 11)
     const location = storeLocationIn(join(repo, ".git"))
     const { fixture } = await seedNewShape({}, location)
     const review = oldReview(head, [{ lane: "human-required" }])
@@ -1195,21 +1196,31 @@ test("home reads both packet shapes together, holds both lists as each filter re
       ],
       location
     )
+    // Ten newer reviews that wait on no one fill All's first page, so the
+    // waiting page holds reviews All's page does not, in its own order.
+    const fillers = newer.map((at) => oldReview(at, [{ lane: "agentic" }]))
+    await seed(fillers, location)
     process.env[REPOSITORY_VARIABLE] = repo
     const loadHome = () => homeLoad({ page: 1 })
     const [first, second] = await Promise.all([loadHome(), loadHome()])
     expect(first).toEqual(second)
     if (first.status !== "ready") throw new Error("no reviews read")
     const { all, waiting } = first.data.lists
-    expect(all.reviews.map((r) => r.id)).toEqual([
-      review.cycleId,
-      fixture.cycleId,
-    ])
-    expect(all.reviews[0].batches[0]).toMatchObject({
+    expect(all.reviews.map((r) => r.id)).toEqual(
+      fillers.map((filler) => filler.cycleId).reverse()
+    )
+    expect(waiting.reviews.map((r) => r.id)).toEqual([review.cycleId])
+    expect(waiting.reviews[0].batches[0]).toMatchObject({
       digest: "Check the retry.",
       toCheck: "Run the test.",
     })
-    expect(all.reviews[1].batches[0].removes).toEqual([
+    const older = await homeLoad({ page: 2 })
+    if (older.status !== "ready") throw new Error("no reviews read")
+    expect(older.data.lists.all.reviews.map((r) => r.id)).toEqual([
+      review.cycleId,
+      fixture.cycleId,
+    ])
+    expect(older.data.lists.all.reviews[1].batches[0].removes).toEqual([
       "Retries stop after two attempts instead of five.",
     ])
     // One load holds both lists, so the page switches with no load: each
@@ -1231,8 +1242,6 @@ test("home reads both packet shapes together, holds both lists as each filter re
       expect(first.data.counts).toEqual(list.counts)
       expect(first.data.waiting).toEqual(list.waiting)
     }
-    for (const shared of waiting.reviews)
-      expect(all.reviews.find((r) => r.id === shared.id)).toEqual(shared)
     // Clear and its undo reach both lists the page holds.
     const owner = { email: "owner@example.com", displayName: "Owner" }
     await read(location, HumanCommands.clearReviewList({ person: owner }))

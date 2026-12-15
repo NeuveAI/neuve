@@ -154,8 +154,7 @@ function ReviewsRoute() {
         await requestClear({ data: { restore } })
         await router.invalidate()
       }}
-      // A new filter starts at its first page; the window stays where it
-      // is, and the list swaps with no page transition.
+      // A new filter starts at its first page; the window stays where it is.
       onFilterChange={(next) =>
         void navigate({
           search: {
@@ -163,7 +162,6 @@ function ReviewsRoute() {
             returnTo,
           },
           resetScroll: false,
-          viewTransition: false,
         })
       }
     />
