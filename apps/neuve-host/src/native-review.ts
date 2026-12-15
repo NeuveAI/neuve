@@ -186,7 +186,7 @@ async function mirror(tx: Tx, chat: ConversationId, card: ReviewCard | undefined
 	if (copy?.kind === "review" && copy.review === card.review && copy.chat === chat && JSON.stringify(copy) !== JSON.stringify(next)) cards[key] = next;
 }
 
-/** One Records watch per review: the requesting chat's, which keeps the main chat's copy current. It ends at terminal delivery, or once a finished review waits on no person. Branch checks only run while this worker is open. */
+/** One Records watch per card, except the main chat's copy, which shares its requesting chat's watch while that chat holds the card. A watch ends at terminal delivery, or once a finished review waits on no person. Branch checks only run while this worker is open. */
 export async function startReviewFeed(
 	harness: Harness,
 	source: ReviewFeedSource,

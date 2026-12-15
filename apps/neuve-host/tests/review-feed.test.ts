@@ -288,6 +288,18 @@ test("Records stage progression and finished counts update the durable card with
 	expect(await f.card()).toMatchObject({ phase: "finished" });
 });
 
+// Why: the main chat's copy shares its requesting chat's watch. When that chat no longer holds the
+// card, the copy must still be followed, or it keeps counting as waiting.
+test("a copy whose requesting chat holds no card keeps its own watch", async () => {
+	const f = await fixture();
+	const saved = await f.card();
+	const other = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	await f.harness.commit(async tx => { (await tx.doc(ReviewCardsDoc, chat)).cards.start = { ...saved, chat: other, notify: false } as typeof saved; }, context);
+	await f.start();
+	await f.source.emit({ phase: "finished", finished });
+	expect(await f.card()).toMatchObject({ phase: "finished", chat: other });
+});
+
 test("a finished card's undecided count follows the person's decisions", async () => {
 	const f = await fixture();
 	const states: unknown[] = [];
