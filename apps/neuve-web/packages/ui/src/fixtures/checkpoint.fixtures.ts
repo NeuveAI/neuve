@@ -324,7 +324,7 @@ export const everyKindRecords: Array<CheckpointRecord> = [
     revision: HEAD,
     dirty: false,
     current: true,
-    artefact: { href: screenshotUrl, mediaType: "image/png", bytes: 211_482 },
+    artefact: { href: screenshotUrl, mediaType: "image/png", bytes: 68_902 },
   },
   {
     kind: "video",
@@ -334,7 +334,7 @@ export const everyKindRecords: Array<CheckpointRecord> = [
     revision: HEAD,
     dirty: true,
     current: true,
-    artefact: { href: videoUrl, mediaType: "video/webm", bytes: 144_823 },
+    artefact: { href: videoUrl, mediaType: "video/webm", bytes: 55_615 },
   },
 ]
 
@@ -378,6 +378,18 @@ export const provenDesk = restated(twoLinesDesk, {
     proof: "out-of-date",
     note: "Out of date: the files it covers changed after a proof record it rests on was taken.",
     records: staleAndPrunedRecords,
+  },
+})
+
+/**
+ * The proven desk with its second checkpoint Out of date on a test run whose
+ * currency could not be checked at this read.
+ */
+export const uncheckedDesk = restated(provenDesk, {
+  2: {
+    proof: "out-of-date",
+    note: "Out of date: whether a proof record it rests on is still current couldn't be checked.",
+    records: [{ ...staleAndPrunedRecords[0]!, current: null }],
   },
 })
 

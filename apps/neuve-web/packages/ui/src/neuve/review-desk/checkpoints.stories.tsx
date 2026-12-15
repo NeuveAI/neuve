@@ -9,6 +9,7 @@ import {
   scopeProofDesk,
   sharedLineDesk,
   twoLinesDesk,
+  uncheckedDesk,
   unitProofDesk,
 } from "@workspace/ui/fixtures/checkpoint.fixtures"
 import { DEFAULT_DELIVERY_SETTINGS } from "@workspace/ui/neuve/shared/delivery"
@@ -265,6 +266,26 @@ export const ProofInTheCard: Story = {
     // The video's recorder had uncommitted changes.
     await expect(provenRows[5]).toMatch(/with uncommitted changes$/)
     await expect(provenRows[2]).toContain("Claude Code, reviewer subagent · ")
+  },
+}
+
+/** A record whose currency could not be checked says so in the card and the sheet. */
+export const ProofUnchecked: Story = {
+  args: deskAt(uncheckedDesk),
+  play: async ({ canvasElement }) => {
+    const card = await openProofCard(canvasElement)
+    const [unchecked] = within(card).getAllByRole("list", { name: "Proof" })
+    const rows = rowsOf(unchecked!)
+    await expect(rows).toHaveLength(1)
+    await expect(rows[0]).toMatch(/^Test runCouldn’t be checked/)
+    await userEvent.click(
+      within(unchecked!).getByRole("button", { name: /byte-limit test/ })
+    )
+    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog",
+      { name: /./, description: /./ }
+    )
+    await visible(await within(sheet).findByText("Couldn’t be checked"))
   },
 }
 
