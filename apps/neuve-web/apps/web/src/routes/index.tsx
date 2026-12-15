@@ -155,6 +155,8 @@ function ReviewsRoute() {
         await router.invalidate()
       }}
       // A new filter starts at its first page; the window stays where it is.
+      // No view transition: while one runs it takes pointer input, so a
+      // quick second press would be lost.
       onFilterChange={(next) =>
         void navigate({
           search: {
@@ -162,6 +164,7 @@ function ReviewsRoute() {
             returnTo,
           },
           resetScroll: false,
+          viewTransition: false,
         })
       }
     />
