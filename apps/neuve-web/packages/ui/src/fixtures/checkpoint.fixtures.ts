@@ -1,4 +1,5 @@
 import { realPacketDeskFixtures } from "@workspace/ui/fixtures/real-packet.fixtures"
+import { scopeDeliveryDeskFixture } from "@workspace/ui/fixtures/review-batch.fixtures"
 import screenshotUrl from "@workspace/ui/fixtures/proof/batch-overview.png"
 import videoUrl from "@workspace/ui/fixtures/proof/batch-overview.webm"
 import type {
@@ -327,8 +328,7 @@ export const everyKindRecords: Array<CheckpointRecord> = [
   },
   {
     kind: "video",
-    claim:
-      "Reading the batch overview from its title to its limitations.",
+    claim: "Reading the batch overview from its title to its limitations.",
     recordedBy: "Claude Code",
     recordedAt: hoursAgo(2),
     revision: HEAD,
@@ -380,3 +380,92 @@ export const provenDesk = restated(twoLinesDesk, {
     records: staleAndPrunedRecords,
   },
 })
+
+/**
+ * The proven desk with a third checkpoint on the unit as a whole, Thin on
+ * one test run: the briefing lists it, with its record.
+ */
+export const unitProofDesk = withCheckpoints(provenDesk, [
+  {
+    checkpoint: {
+      requirement: "Heading context is described in the ticket-change runbook.",
+      proof: "thin",
+      note: "One kind of proof alone: a test run; not recorded: logs.",
+      records: [everyKindRecords[0]!],
+    },
+  },
+])
+
+/** The Scope unit's Conflicting checkpoint, as its own marker carries it. */
+const SCOPE_CONFLICT_KEY = "checkpoint:scope:4"
+
+const scopeConflictRecords: Array<CheckpointRecord> = [
+  {
+    kind: "test-run",
+    claim:
+      "The revoke test passes: an open document's next request for its content is refused.",
+    recordedBy: "Codex",
+    recordedAt: hoursAgo(6),
+    revision: scopeDeliveryDeskFixture.revision,
+    dirty: false,
+    current: true,
+    artefact: text(TEST_OUTPUT),
+  },
+  {
+    kind: "log",
+    claim:
+      "A live session kept loading the document's content for a minute after its link was revoked.",
+    recordedBy: "Claude Code, reviewer subagent",
+    recordedAt: hoursAgo(2),
+    revision: scopeDeliveryDeskFixture.revision,
+    dirty: false,
+    current: true,
+    artefact: { ...text(RUN_LOG), mediaType: "application/x-ndjson" },
+  },
+]
+
+/**
+ * Guided's Scope card with its Conflicting checkpoint carrying the two
+ * records that disagree, and the marker whose sheet they open.
+ */
+export const scopeProofDesk: ReviewDeskData = (() => {
+  const check = scopeDeliveryDeskFixture.delivery!.check!
+  const conflict = check.criteria
+    .flatMap((criterion) => criterion.checkpoints ?? [])
+    .find((checkpoint) => checkpoint.proof === "conflicting")!
+  const marker = checkpointMarker(
+    SCOPE_CONFLICT_KEY,
+    { ...conflict, records: scopeConflictRecords },
+    undefined
+  )
+  return {
+    ...scopeDeliveryDeskFixture,
+    markers: { ...scopeDeliveryDeskFixture.markers, [marker.key]: marker },
+    delivery: {
+      ...scopeDeliveryDeskFixture.delivery!,
+      check: {
+        ...check,
+        criteria: check.criteria.map((criterion) => ({
+          ...criterion,
+          ...(criterion.checkpoints && {
+            checkpoints: criterion.checkpoints.map((checkpoint) =>
+              checkpoint.number === conflict.number
+                ? {
+                    ...checkpoint,
+                    records: scopeConflictRecords,
+                    // Its pin opens the marker's sheet, as a pin with no excerpt does.
+                    lines: checkpoint.lines && {
+                      kind: checkpoint.lines.kind,
+                      label: checkpoint.lines.label,
+                      target: checkpoint.lines.target,
+                      markerKey: SCOPE_CONFLICT_KEY,
+                    },
+                  }
+                : checkpoint
+            ),
+          }),
+        })),
+      },
+    },
+  }
+})()

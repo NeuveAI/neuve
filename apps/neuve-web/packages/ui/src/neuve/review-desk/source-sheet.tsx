@@ -675,7 +675,7 @@ export function SourceSheet({
                       <div className="flex flex-col gap-4 border-b border-line-2 px-[22px] pt-4 pb-5">
                         <div className="flex flex-col gap-1">
                           <StateLabel proof={marker.checkpoint.proof} />
-                          <p className="m-0 max-w-[62ch] text-[13.5px] leading-5 text-ink-2">
+                          <p className="m-0 max-w-[62ch] text-[13.5px] leading-5 text-ink">
                             {marker.checkpoint.note}
                           </p>
                         </div>

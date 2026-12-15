@@ -426,9 +426,11 @@ export const openProofAtom = atom(
   }
 )
 
+/** The open card's sheet, from its top: no record was chosen. */
 export const openSheetAtom = atom(null, (get, set) => {
   const open = get(openMarkerAtom)
   set(sheetMarkerAtom, open === null ? null : recordedMarkerKey(open))
+  set(sheetRecordAtom, null)
 })
 
 /** "Back to unit": the sheet closes and the card it came from stays open. */

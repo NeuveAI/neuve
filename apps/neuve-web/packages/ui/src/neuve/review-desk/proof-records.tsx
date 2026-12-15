@@ -19,10 +19,7 @@ import {
   sheetRecordAtom,
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { FAMILY_STYLE } from "@workspace/ui/neuve/shared/marker-kind"
-import type {
-  CheckpointRecord,
-  ProofKind,
-} from "@workspace/ui/neuve/types"
+import type { CheckpointRecord, ProofKind } from "@workspace/ui/neuve/types"
 
 /**
  * The proof records a checkpoint rests on: in its card, one row each that
@@ -50,7 +47,7 @@ const shortRevision = (revision: string) => revision.slice(0, 7)
 function KindLabel({ kind }: { kind: ProofKind }) {
   const { label, icon: Icon } = KIND[kind]
   return (
-    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-2">
+    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink">
       <Icon aria-hidden="true" strokeWidth={2} className="size-3 shrink-0" />
       {label}
     </span>
@@ -61,7 +58,7 @@ function KindLabel({ kind }: { kind: ProofKind }) {
 function Currency({ current }: { current: boolean | null }) {
   if (current === null) return null
   if (current)
-    return <span className="font-mono text-[11px] text-ink-2">Current</span>
+    return <span className="font-mono text-[11px] text-ink">Current</span>
   const style = FAMILY_STYLE.sug
   return (
     <span
@@ -118,7 +115,7 @@ export function ProofRecordList({
             <span className="line-clamp-3 text-[12.5px] leading-[18px] wrap-anywhere text-ink">
               {record.claim}
             </span>
-            <span className="font-mono text-[10.5px] leading-4 wrap-anywhere text-ink-muted">
+            <span className="font-mono text-[11px] leading-4 wrap-anywhere text-ink">
               {record.recordedBy} · {relativeTime(record.recordedAt)} ·{" "}
               {revisionWords(record)}
             </span>
@@ -198,7 +195,7 @@ export function ProofRecordsSheet({
               { label: "Revision", value: revisionWords(record), mono: true },
             ].map((fact) => (
               <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
-                <dt className="text-[11.5px] text-ink-muted">{fact.label}</dt>
+                <dt className="text-[11.5px] text-ink">{fact.label}</dt>
                 <dd
                   className={cn(
                     "m-0 wrap-anywhere text-ink",
@@ -225,7 +222,7 @@ function Artefact({ record }: { record: CheckpointRecord }) {
   const artefact = record.artefact
   if (!artefact)
     return (
-      <p className="m-0 rounded-lg bg-raised px-3 py-2.5 text-[13px] text-ink-2">
+      <p className="m-0 rounded-lg bg-raised px-3 py-2.5 text-[13px] text-ink">
         The artefact is no longer kept.
       </p>
     )
@@ -314,14 +311,15 @@ function TextArtefact({ href }: { href: string }) {
   }, [href])
   if (load.state === "failed")
     return (
-      <p className="m-0 rounded-lg bg-raised px-3 py-2.5 text-[13px] text-ink-2">
+      <p className="m-0 rounded-lg bg-raised px-3 py-2.5 text-[13px] text-ink">
         {load.why}
       </p>
     )
   return (
     <pre
+      tabIndex={0}
       aria-busy={load.state === "loading"}
-      className="m-0 max-h-[360px] min-h-[72px] overflow-auto rounded-lg bg-paper px-3 py-2.5 font-mono text-[11.5px] leading-[17px] whitespace-pre text-ink shadow-[inset_0_0_0_1px_var(--nv-line-2)]"
+      className="m-0 max-h-[360px] min-h-[72px] overflow-auto rounded-lg bg-paper px-3 py-2.5 font-mono text-[11.5px] leading-[17px] whitespace-pre text-ink shadow-[inset_0_0_0_1px_var(--nv-line-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus focus-visible:outline-solid"
     >
       {load.state === "read" ? load.text : ""}
       {load.state === "read" && load.cut ? "\n…" : ""}
