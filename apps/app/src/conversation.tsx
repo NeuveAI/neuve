@@ -34,7 +34,7 @@ import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
-import { newestReview, reviewActions, reviewTab, waitingReviews, withCards } from "./review-card";
+import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
 import { AGENT, credit, linkedFile, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript, useTyping } from "./transcript";
 import { Usage } from "./usage";
@@ -131,7 +131,7 @@ export function Conversation(
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);
 	// Neuve review cards sit in the timeline under the turn whose start call made them.
 	const { reviews, main } = transcript;
-	const shown = useMemo(() => ({ newest: newestReview(reviews), waiting: waitingReviews(main, reviews) }), [reviews, main]);
+	const shown = useMemo(() => ({ newest: newestReview(reviews), finished: finishedReviews(main, reviews) }), [reviews, main]);
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	const plans = useMemo(

@@ -52,11 +52,14 @@ export function reviewEntry(path: string): boolean {
 /** A review and its batch overview route. */
 export type NewestReview = { review: string; path: string };
 
-/** A finished review waiting on a person, with the range its units were found in. */
-export type WaitingReview = NewestReview & { range: string };
+/**
+ * A finished review the Review tab weighs, with the range its units were found in, and whether units
+ * of it still `waits` on a person.
+ */
+export type FinishedReview = NewestReview & { range: string; waits: boolean };
 
-/** What a Review tab opens for: the chat's `newest` own review, and each review `waiting` on a person. */
-export type ShownReviews = { newest: NewestReview | null; waiting: WaitingReview[] };
+/** What a Review tab opens for: the chat's `newest` own review, and the `finished` ones it weighs. */
+export type ShownReviews = { newest: NewestReview | null; finished: FinishedReview[] };
 
 /**
  * The newest review this chat requested whose batch overview is a review entry route. Review ids are
@@ -71,32 +74,55 @@ export function newestReview(cards: ReviewCards): NewestReview | null {
 	return newest;
 }
 
-/** The finished reviews with human-required units that wait on a person, oldest first, each once. */
-export function waitingReviews(...held: ReviewCards[]): WaitingReview[] {
-	const waiting = new Map<string, WaitingReview>();
+/**
+ * The finished reviews the Review tab weighs, oldest first, each once: each with human-required
+ * units that wait on a person, and each complete one, whose run a later request of its range joins.
+ */
+export function finishedReviews(...held: ReviewCards[]): FinishedReview[] {
+	const finished = new Map<string, FinishedReview>();
 	for (const card of held.flatMap((cards) => Object.values(cards))) {
-		if (card.kind === "review" && card.finished?.needJudgment && card.links && reviewEntry(card.links.batch)) {
-			waiting.set(card.review, { review: card.review, path: card.links.batch, range: `${card.range.base}..${card.range.head}` });
-		}
+		if (card.kind !== "review" || !card.finished || !card.links || !reviewEntry(card.links.batch)) continue;
+		const waits = card.finished.needJudgment > 0;
+		if (!waits && !card.finished.complete) continue;
+		finished.set(card.review, { review: card.review, path: card.links.batch, range: `${card.range.base}..${card.range.head}`, waits });
 	}
-	return [...waiting.values()].sort((a, b) => a.review < b.review ? -1 : 1);
+	return [...finished.values()].sort((a, b) => a.review < b.review ? -1 : 1);
+}
+
+/** The page of the Review tab a pane shows in front; a tab behind another in its pane shows none. */
+export function reviewInView(
+	panes: readonly { active?: string }[],
+	page: (tab: string) => string | undefined,
+): string | undefined {
+	for (const { active } of panes) {
+		const path = active && page(active);
+		if (path) return path;
+	}
 }
 
 /**
- * The waiting review that brings the Review tab forward: the newest not yet `raised`, whose page and
- * range no raised review already showed, as when several requests join one run. None while the person
- * is `reviewing` inside a review, or while the tab is `open` at a page of a review that still waits.
+ * The waiting review to mark raised next, and whether the Review tab must come `forward` for it: not
+ * when the tab already shows its page in `open`. Otherwise the newest not yet `raised` whose page and
+ * range no raised review already showed, as when several requests join one run. None while the
+ * person is `reviewing` inside a review, or while the tab shows a raised review that still waits.
  */
 export function nextRaised(
-	waiting: WaitingReview[],
+	finished: FinishedReview[],
 	raised: readonly string[],
 	open: string | undefined,
 	reviewing: boolean,
-): WaitingReview | undefined {
+): { review: FinishedReview; forward: boolean } | undefined {
+	if (reviewing) return undefined;
 	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
-	if (reviewing || waiting.some(({ path }) => within(path))) return undefined;
-	const shown = new Set(waiting.filter(({ review }) => raised.includes(review)).map(({ path, range }) => `${path} ${range}`));
-	return waiting.findLast(({ review, path, range }) => !raised.includes(review) && !shown.has(`${path} ${range}`));
+	const waiting = finished.filter(({ waits }) => waits);
+	const unraised = waiting.filter(({ review }) => !raised.includes(review));
+	const seen = unraised.find(({ path }) => within(path));
+	if (seen) return { review: seen, forward: false };
+	if (waiting.some(({ path }) => within(path))) return undefined;
+	const key = ({ path, range }: FinishedReview) => `${path} ${range}`;
+	const shown = new Set(finished.filter(({ review }) => raised.includes(review)).map(key));
+	const next = unraised.findLast((review) => !shown.has(key(review)));
+	return next && { review: next, forward: true };
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

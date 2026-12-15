@@ -53,7 +53,7 @@ import {
 } from "@ace/ui/icons";
 
 import { isFocused, subscribe as onFocus } from "../focus";
-import { nextRaised, type ShownReviews } from "../review-card";
+import { nextRaised, reviewInView, type ShownReviews } from "../review-card";
 import { host } from "../host";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
@@ -1143,21 +1143,21 @@ function useLayout(
 	// Each finished review of the channel that waits on the person brings the tab into view once, one
 	// at a time, as `nextRaised` picks it.
 	const reviewing = useSyncExternalStore(onFocus, isReviewing);
-	const open = state.tabs.flatMap((uid) => {
+	const open = reviewInView(view.panes, (uid) => {
 		const content = meta[uid];
-		return content?.type === "review" ? [content.path] : [];
-	})[0];
+		return content?.type === "review" ? content.path : undefined;
+	});
 	useEffect(() => {
 		if (!reviews) return;
-		const { newest, waiting } = reviews;
+		const { newest, finished } = reviews;
 		const last = reviewed[chat];
 		const next = newest?.review ?? "";
 		const started = last === undefined || next > last;
 		if (started) setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
-		const waits = nextRaised(waiting, raised, open, reviewing);
+		const waits = nextRaised(finished, raised, open, reviewing);
 		if (waits) {
-			setRaised((raised) => [...raised, waits.review]);
-			review(waits.path, true, true);
+			setRaised((raised) => [...raised, waits.review.review]);
+			if (waits.forward) review(waits.review.path, true, true);
 		} else if (started && last !== undefined && newest) review(newest.path, true);
 	}, [chat, reviews, reviewed, raised, open, reviewing]);
 	const [link] = useState(() => (path: string) => review(path));

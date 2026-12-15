@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Event } from "@ace/ui";
 import type { ReviewCard } from "@ace/channel/review-cards";
+import * as Split from "@ace/split-tabs";
 
 import type { Item } from "../src/transcript";
 
@@ -83,8 +84,8 @@ test("the newest review is the greatest review id whose batch overview is a revi
   } as never)).toEqual({ review: newer, path: `${base}/cycles/${newer}` });
 });
 
-// Why: the Review tab comes forward by itself for what `waitingReviews` returns. A review with no
-// unit waiting on a person must not be there, and the main chat's copy of a build chat's review must
+// Why: the Review tab comes forward by itself for what `finishedReviews` marks as waiting. A review
+// with no unit waiting on a person must not wait, and the main chat's copy of a build chat's review must
 // be, though that copy doesn't open the tab when the review starts.
 test("only finished reviews that need a person wait, whichever chat requested them", () => {
   const at = (review: string) => ({ batch: `${base}/cycles/${review}`, desk: `${base}/cycles/${review}/desk` });
@@ -115,54 +116,121 @@ test("only finished reviews that need a person wait, whichever chat requested th
   });
   const [own, none, copy, running] = ["5", "6", "7", "8"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string, string, string];
   const held = { d: card(running, undefined, 5), c: card(copy, 2, 5), b: card(none, 0), a: card(own, 1) };
-  expect(cards.waitingReviews(held).map(({ review }) => review)).toEqual([own, copy]);
-  expect(cards.waitingReviews(held).at(-1)!.path).toBe(`${base}/cycles/${copy}`);
+  const waiting = (...held: Record<string, ReviewCard>[]) => cards.finishedReviews(...held).filter(({ waits }) => waits).map(({ review }) => review);
+  expect(waiting(held)).toEqual([own, copy]);
+  expect(cards.finishedReviews(held).at(-1)!.path).toBe(`${base}/cycles/${copy}`);
+  // A complete review with nothing waiting is kept, so the page it showed counts as shown.
+  expect(cards.finishedReviews(held).map(({ review, waits }) => [review, waits])).toEqual([[own, true], [none, false], [copy, true]]);
   expect(cards.newestReview(held)?.review).toBe(none);
   // A build chat holds neither card; the main chat's cards it is sent still wait, each review once.
-  expect(cards.waitingReviews(held, { [`request:${own}`]: card(own, 1, 5) }).map(({ review }) => review)).toEqual([own, copy]);
-  expect(cards.waitingReviews({}, held).map(({ review }) => review)).toEqual([own, copy]);
+  expect(waiting(held, { [`request:${own}`]: card(own, 1, 5) })).toEqual([own, copy]);
+  expect(waiting({}, held)).toEqual([own, copy]);
 });
 
 // Why: the Review tab must show the person every review that waits on them. Opening each at once
 // would replace the one just shown, and marking a review shown without opening it would hide it.
 test("waiting reviews bring the tab forward one at a time, newest first", () => {
   const [older, newer] = ["5", "6"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string];
-  const at = (review: string) => ({ review, path: `${base}/cycles/${review}`, range: "b..h" });
+  const at = (review: string) => ({ review, path: `${base}/cycles/${review}`, range: "b..h", waits: true });
+  const forward = (review: string) => ({ review: at(review), forward: true });
   const waiting = [at(older), at(newer)];
   // A layout saved before the list was kept reads as an empty list, so the newest opens.
-  expect(cards.nextRaised(waiting, [], undefined, false)).toEqual(at(newer));
+  expect(cards.nextRaised(waiting, [], undefined, false)).toEqual(forward(newer));
   // Not while the person is working inside a review.
   expect(cards.nextRaised(waiting, [], undefined, true)).toBeUndefined();
   // The tab now shows the newest, anywhere in it: the older one holds.
   expect(cards.nextRaised(waiting, [newer], at(newer).path, false)).toBeUndefined();
   expect(cards.nextRaised(waiting, [newer], `${at(newer).path}/desk?unit=u1`, false)).toBeUndefined();
   // The tab closed, or the shown review no longer waits: the older one comes forward.
-  expect(cards.nextRaised(waiting, [newer], undefined, false)).toEqual(at(older));
-  expect(cards.nextRaised([at(older)], [newer], at(newer).path, false)).toEqual(at(older));
+  expect(cards.nextRaised(waiting, [newer], undefined, false)).toEqual(forward(older));
+  expect(cards.nextRaised([at(older)], [newer], at(newer).path, false)).toEqual(forward(older));
   // Once each has come forward, nothing opens again, closed tab or not.
   expect(cards.nextRaised(waiting, [newer, older], undefined, false)).toBeUndefined();
   // A route that only shares a prefix is another page.
-  expect(cards.nextRaised([at(older)], [], `${at(older).path}X`, false)).toEqual(at(older));
+  expect(cards.nextRaised([at(older)], [], `${at(older).path}X`, false)).toEqual(forward(older));
 });
 
 // Why: two requests of one range share one run and one page. Closing the tab on that page must not
-// bring it straight back for the other request, while a new head in the same cycle still opens it.
+// bring it straight back for the other request, also once the run's units are decided, while a new
+// head in the same cycle still opens it.
 test("requests that share one run's page come forward once", () => {
   const [first, joined, later, elsewhere] = ["5", "6", "7", "8"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string, string, string];
   const page = `${base}/cycles/${first}`;
-  const run = (review: string, range = "b..h", path = page) => ({ review, path, range });
+  const run = (review: string, range = "b..h", path = page, waits = true) => ({ review, path, range, waits });
+  const forward = (review: ReturnType<typeof run>) => ({ review, forward: true });
   const shared = [run(first), run(joined)];
-  expect(cards.nextRaised(shared, [], undefined, false)).toEqual(run(joined));
+  expect(cards.nextRaised(shared, [], undefined, false)).toEqual(forward(run(joined)));
   // The tab closed: the other request of the same run opens nothing.
   expect(cards.nextRaised(shared, [joined], undefined, false)).toBeUndefined();
   // A request that joins the run after the close opens nothing either.
   expect(cards.nextRaised([...shared, run(later)], [joined], undefined, false)).toBeUndefined();
+  // The raised request's units are decided while the other's card still counts them: its page is
+  // decided, and it doesn't open.
+  expect(cards.nextRaised([run(first), run(joined, "b..h", page, false)], [joined], undefined, false)).toBeUndefined();
   // Another page, or another range in the same cycle, still comes forward: a new head, or the same
-  // head from an earlier base.
+  // head from an earlier base, even with the shown review decided.
   const other = run(elsewhere, "b..h", `${base}/cycles/${elsewhere}`);
-  expect(cards.nextRaised([run(first), other, run(joined)], [joined], undefined, false)).toEqual(other);
-  expect(cards.nextRaised([...shared, run(later, "b..h2")], [joined], undefined, false)).toEqual(run(later, "b..h2"));
-  expect(cards.nextRaised([...shared, run(later, "a..h")], [joined], undefined, false)).toEqual(run(later, "a..h"));
+  expect(cards.nextRaised([run(first), other, run(joined)], [joined], undefined, false)).toEqual(forward(other));
+  expect(cards.nextRaised([...shared, run(later, "b..h2")], [joined], undefined, false)).toEqual(forward(run(later, "b..h2")));
+  expect(cards.nextRaised([...shared, run(later, "a..h")], [joined], undefined, false)).toEqual(forward(run(later, "a..h")));
+  expect(cards.nextRaised([run(joined, "b..h", page, false), run(later, "b..h2")], [joined], undefined, false)).toEqual(forward(run(later, "b..h2")));
+});
+
+// Why: a decided review that was incomplete is a run Records doesn't join; a new request of its
+// range starts another run with its own units, which must still come forward.
+test("a decided incomplete review doesn't hide a new run of its range", () => {
+  const [incomplete, again] = ["5", "6"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string];
+  const card = (review: string, needJudgment: number, complete: boolean): ReviewCard => ({
+    kind: "review",
+    review,
+    source: "branch",
+    label: "b against main",
+    range: { branch: "b", base: "main", head: "h", commits: 1 },
+    recovered: false,
+    notify: false,
+    phase: "finished",
+    stage: null,
+    stages: [],
+    finished: { units: 2, byReviewLane: { humanRequired: 2, humanSuggested: 0, agentic: 0, static: 0 }, needJudgment, complete, gaps: complete ? 0 : 1, undecoded: 0 },
+    stopped: null,
+    newCommits: null,
+    links: { batch, desk: `${batch}/desk` },
+    updatedAt: 1,
+  });
+  const finished = cards.finishedReviews({ a: card(incomplete, 0, false), b: card(again, 2, true) });
+  expect(cards.nextRaised(finished, [incomplete], undefined, false)?.review.review).toBe(again);
+});
+
+// Why: the Review tab comes forward only when the person can't see it. A tab behind another, in its
+// own pane or in the narrow layout, hides the review, and a review already in view when it finishes
+// is shown: switching away from it must not bring it back.
+test("only a Review tab a pane shows in front counts as open", () => {
+  const review = `${base}/cycles/${cycle}`;
+  const page = (tab: string) => tab === "review" ? review : undefined;
+  const fit = { width: 1600, height: 900 };
+  const api = Split.create(Split.initial("chat"));
+  api.open({ tab: "review", to: { pane: Split.host(api.get(), "chat")!.uid, side: "right" } });
+  const beside = api.get();
+  expect(beside.panes).toHaveLength(2);
+  expect(cards.reviewInView(Split.view(beside, fit).panes, page)).toBe(review);
+  // The narrow layout shows only the focused pane's tab.
+  api.focus({ pane: Split.host(beside, "chat")!.uid });
+  expect(cards.reviewInView(Split.view(api.get(), { ...fit, flat: true }).panes, page)).toBeUndefined();
+  expect(cards.reviewInView(Split.view(api.get(), fit).panes, page)).toBe(review);
+  // Behind another tab in its pane.
+  api.open({ tab: "plan", to: { pane: Split.host(api.get(), "review")!.uid } });
+  expect(cards.reviewInView(Split.view(api.get(), fit).panes, page)).toBeUndefined();
+  api.select({ tab: "review" });
+  expect(cards.reviewInView(Split.view(api.get(), { ...fit, flat: true }).panes, page)).toBe(review);
+
+  const waits = { review: cycle, path: review, range: "b..h", waits: true };
+  // Hidden on its page, the review that finished waiting comes forward.
+  expect(cards.nextRaised([waits], [], undefined, false)).toEqual({ review: waits, forward: true });
+  // In view when it finished: marked raised without moving the tab, and nothing more once marked.
+  expect(cards.nextRaised([waits], [], `${review}/desk`, false)).toEqual({ review: waits, forward: false });
+  expect(cards.nextRaised([waits], [cycle], undefined, false)).toBeUndefined();
+  // The tab shows another review: this one comes forward.
+  expect(cards.nextRaised([waits], [], `${base}/cycles/01M67KE42FHX345RCRHW57DRQ9`, false)).toEqual({ review: waits, forward: true });
 });
 
 // Why: `withCards` reads one event per item and then the draft, so a request whose card hasn't
