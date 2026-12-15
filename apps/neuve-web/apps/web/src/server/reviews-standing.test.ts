@@ -6,10 +6,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, expect, spyOn, test } from "bun:test"
 import { Effect } from "effect"
+import { PacketManifest } from "@neuve/records-schema"
+import { SharedWork } from "@neuve/records-core/shared-work"
 import {
   Blobs,
+  Computations,
   HumanCommands,
   Lineage,
   Log,
@@ -34,6 +37,7 @@ import {
 } from "../../../../../../packages/records-core/tests/support"
 
 import { deskRead, successorOf } from "./desk.server"
+import { homeLoad } from "./home.server"
 import { REPOSITORY_VARIABLE } from "./records.server"
 import {
   cycleEntry,
@@ -399,8 +403,10 @@ test("Records' closure decides what waits: an agent's disposition closes human-s
 })
 
 /** A new-shape review from records-core's review fixture, stored with its content. */
-const seedNewShape = async (options: Parameters<typeof newShapeReview>[0]) => {
-  const location = freshLocation()
+const seedNewShape = async (
+  options: Parameters<typeof newShapeReview>[0],
+  location = freshLocation()
+) => {
   const fixture = newShapeReview(options)
   await read(
     location,
@@ -761,6 +767,68 @@ test("a cycle's address reads that one review from Records, and its desk opens o
   }
 })
 
+test("reviews share one list read only while it runs at the same log position", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "reviews-shared-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  const listed = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let calls = 0
+  let runs = 0
+  const run = SharedWork.prototype.run
+  const spy = spyOn(SharedWork.prototype, "run").mockImplementation(function (
+    this: SharedWork<unknown, unknown>,
+    options
+  ) {
+    if (options.scope !== "web.load.reviews" || options.crossProcess)
+      return run.call(this, options)
+    // Both loads after the clear must overlap the first read to distinguish the two log positions.
+    if (++calls === 3) release.resolve()
+    return run.call(this, {
+      ...options,
+      async run(signal) {
+        runs++
+        const result = await options.run(signal)
+        listed.resolve()
+        await release.promise
+        return result
+      },
+    })
+  })
+  try {
+    const [head] = liveHeads(repo, 1)
+    const location = storeLocationIn(join(repo, ".git"))
+    await seed([oldReview(head, [{ lane: "human-required" }])], location)
+    process.env[REPOSITORY_VARIABLE] = repo
+    const loadReviews = () => reviewsRead({ page: 1, filter: "all" })
+    const first = loadReviews()
+    await listed.promise
+    await read(
+      location,
+      HumanCommands.clearReviewList({
+        person: { email: "owner@example.com", displayName: "Owner" },
+      })
+    )
+    const [original, cleared, joined] = await Promise.all([
+      first,
+      loadReviews(),
+      loadReviews(),
+    ])
+    expect(original).toMatchObject({ data: { counts: { all: 1 } } })
+    expect(cleared).toMatchObject({ data: { reviews: [], cleared: true } })
+    expect(joined).toEqual(cleared)
+    expect(runs).toBe(2)
+
+    expect(await loadReviews()).toEqual(cleared)
+    expect(runs).toBe(3)
+  } finally {
+    release.resolve()
+    spy.mockRestore()
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 test("a clear empties both lists and offers Undo only while the list shown is empty; a newer review offers Clear again", async () => {
   // Why: once a newer review is listed after a clear, the page offers Clear again rather than only
   // Undo, so clearing again takes one press. One clear applies to both lists, All included.
@@ -987,6 +1055,7 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
   // a commit leaves the older review's head on no branch; a branch closed unmerged but still pushed
   // keeps its work live. Only git decides this, so it runs on a real repository.
   const repo = mkdtempSync(join(tmpdir(), "reviews-ended-"))
+  const spawn = spyOn(Bun, "spawn")
   const before = process.env[REPOSITORY_VARIABLE]
   const git = gitIn(repo)
   const commit = (file: string, text = file) => {
@@ -1034,7 +1103,9 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
     )
     process.env[REPOSITORY_VARIABLE] = repo
 
-    const read = await reviewsRead({ page: 1, filter: "waiting" })
+    const waiting = () => reviewsRead({ page: 1, filter: "waiting" })
+    const [read, joined] = await Promise.all([waiting(), waiting()])
+    expect(joined).toEqual(read)
     if (read.status !== "ready") throw new Error("no reviews read")
     expect(read.data.reviews.map((review) => review.id).sort()).toEqual(
       [replay.cycleId, ofClosed.cycleId].sort()
@@ -1044,10 +1115,111 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
     // Under All, a review whose work ended asks for nothing.
     const all = await reviewsRead({ page: 1, filter: "all" })
     if (all.status !== "ready") throw new Error("no reviews read")
+    expect(
+      spawn.mock.calls.filter(
+        ([args]) =>
+          Array.isArray(args) &&
+          args[0] === "git" &&
+          args[2] === repo &&
+          args[3] === "rev-list"
+      )
+    ).toHaveLength(1)
     for (const ended of [ofSquash, rebased, missing])
       expect(
         all.data.reviews.find((review) => review.id === ended.cycleId)
       ).toMatchObject({ gate: [], batches: [{ needYou: 0 }] })
+  } finally {
+    spawn.mockRestore()
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+// Concurrent home loads must pair each digest and removal with its own listed batch and see a later clear.
+test("home reads both packet shapes together and refreshes after a change", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "home-digests-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  try {
+    const [head] = liveHeads(repo, 1)
+    const location = storeLocationIn(join(repo, ".git"))
+    const { fixture } = await seedNewShape({}, location)
+    const review = oldReview(head, [{ lane: "human-required" }])
+    const manifest = PacketManifest.parse(JSON.parse(review.manifest))
+    const batch = manifest.batches[0]
+    const spec = {
+      op: "test.digest",
+      opVersion: 1,
+      inputs: { label: batch.batchId },
+    }
+    const digest = {
+      ...envelope(
+        "delivery.recorded@1",
+        `delivery:${batch.batchId}:digest`,
+        agent,
+        { cycleId: review.cycleId, batchId: batch.batchId },
+        { content: "batch-digest" }
+      ),
+      refs: [
+        {
+          ref: `computation:${Computations.computationKey(spec).key}`,
+          role: "content",
+        },
+      ],
+    }
+    await read(
+      location,
+      storeContent({
+        blobs: [],
+        computations: [
+          {
+            label: "digest",
+            spec,
+            text: canonicalJson({
+              digest: "Check the [retry](b1.u1).",
+              verification: "Run the test.",
+            }),
+          },
+        ],
+      })
+    )
+    batch.events.push({ kind: digest.kind, id: digest.id })
+    await seed(
+      [
+        {
+          ...review,
+          structure: [...review.structure, digest],
+          manifest: canonicalJson(manifest),
+        },
+      ],
+      location
+    )
+    process.env[REPOSITORY_VARIABLE] = repo
+    const loadHome = () => homeLoad({ page: 1, filter: "all" })
+    const [first, second] = await Promise.all([loadHome(), loadHome()])
+    expect(first).toEqual(second)
+    if (first.status !== "ready") throw new Error("no reviews read")
+    expect(first.data.reviews.map((r) => r.id)).toEqual([
+      review.cycleId,
+      fixture.cycleId,
+    ])
+    expect(first.data.reviews[0].batches[0]).toMatchObject({
+      digest: "Check the retry.",
+      toCheck: "Run the test.",
+    })
+    expect(first.data.reviews[1].batches[0].removes).toEqual([
+      "Retries stop after two attempts instead of five.",
+    ])
+    await read(
+      location,
+      HumanCommands.clearReviewList({
+        person: { email: "owner@example.com", displayName: "Owner" },
+      })
+    )
+    expect(await loadHome()).toMatchObject({
+      status: "ready",
+      data: { reviews: [], counts: { all: 0, waiting: 0 } },
+    })
   } finally {
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before

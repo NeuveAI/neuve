@@ -1,5 +1,5 @@
 import { safeRead } from "@neuve/records-schema";
-import { Effect, Option } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { z } from "zod";
 import {
@@ -23,7 +23,7 @@ import {
   type RecordEvent,
   type UnitSectionsRead,
 } from "@neuve/records-schema";
-import { BlobStore } from "./blobs.ts";
+import { BlobStore, readEach } from "./blobs.ts";
 import {
   checkerFor,
   sectionCheckpoints,
@@ -294,9 +294,24 @@ const blobJson = (hash: string, what: string) =>
     }
   });
 
-/** A computation's stored value, or why it could not be read. */
-const computationValue = (key: string) =>
+/** Resolve the outputs of a set of computations once, including unreadable outputs. */
+const computationValues = (keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
+    const store = yield* ComputationStore;
+    const held = yield* store.lookupMany(keys);
+    const outputs = yield* readEach(
+      [...held.values()].map((row) => row.outputHash),
+      (hash) => blobJson(hash, "its output"),
+    );
+    return new Map(
+      [...held].map(([key, row]) => [key, outputs.get(row.outputHash)!]),
+    );
+  });
+
+/** A computation's stored value, or why it could not be read. */
+const computationValue = (key: string, values?: ReadonlyMap<string, Read>) =>
+  Effect.gen(function* () {
+    if (values) return values.get(key) ?? { missing: "not held in this store" };
     const store = yield* ComputationStore;
     const held = yield* store.lookup(key);
     if (Option.isNone(held))
@@ -351,6 +366,23 @@ export const cycleOfBatch = (batchId: string) =>
     return row?.cycleId;
   });
 
+/** Recorded unit cycles that have a range. A missing unit or unopened cycle cannot open on the desk. */
+export const openedUnitCycles = (unitIds: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const cycles = new Map<string, string | undefined>(
+      unitIds.map((id) => [id, undefined]),
+    );
+    for (const page of Arr.chunksOf(cycles.keys(), 500)) {
+      const rows = yield* sql<{ unitId: string; cycleId: string }>`
+        SELECT u.unit_id, c.cycle_id FROM projection_units u
+        JOIN projection_cycles c ON c.cycle_id = u.cycle_id
+        WHERE ${sql.in("u.unit_id", page)}`;
+      for (const row of rows) cycles.set(row.unitId, row.cycleId);
+    }
+    return cycles;
+  });
+
 export const cycleOfUnit = (unitId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
@@ -360,6 +392,17 @@ export const cycleOfUnit = (unitId: string) =>
     return row?.cycleId ?? undefined;
   });
 
+const standingIds = (sql: SqlClient, cycles: ReadonlyArray<string>) =>
+  sql<{
+    cycleId: string;
+    id: string;
+  }>`SELECT c.cycle_id, max(e.id) AS id FROM events e
+    JOIN event_cycles c ON c.event_seq = e.seq
+    WHERE ${sql.in("c.cycle_id", cycles)}
+      AND e.kind IN ('packet.published@1', 'packet.published@2')
+      AND NOT EXISTS (SELECT 1 FROM projection_supersessions s WHERE s.target_id = e.id)
+    GROUP BY c.cycle_id`;
+
 /**
  * A cycle's packet of record: its newest packet, `packet.published@1` or `@2`, that no later packet
  * supersedes. Readers of the version 1 shape (`standingPacket`) read nothing for a cycle whose
@@ -368,29 +411,85 @@ export const cycleOfUnit = (unitId: string) =>
 export const standingPacketId = (cycleId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
-    const [row] = yield* sql<{ id: string }>`SELECT e.id FROM events e
-      JOIN event_cycles c ON c.event_seq = e.seq AND c.cycle_id = ${cycleId}
-      WHERE e.kind IN ('packet.published@1', 'packet.published@2')
-        AND NOT EXISTS (SELECT 1 FROM projection_supersessions s WHERE s.target_id = e.id)
-      ORDER BY e.id DESC LIMIT 1`;
+    const [row] = yield* standingIds(sql, [cycleId]);
     return row?.id;
   });
 
+type Publication = Of<"packet.published@1" | "packet.published@2">;
+
+const manifestHash = (packet: Publication) => {
+  const ref = packet.refs[0].ref;
+  return ref.slice(ref.indexOf(":") + 1);
+};
+
+const decodeManifest = (hash: string, read: Read) => {
+  if ("missing" in read)
+    return { hash, manifest: undefined, issue: read.missing };
+  const parsed = safeRead(PacketManifest, read.value);
+  return parsed.success
+    ? { hash, manifest: parsed.data, issue: undefined }
+    : { hash, manifest: undefined, issue: firstIssue(parsed.error) };
+};
+
 const manifestOf = (
-  packet: Of<"packet.published@1"> | Of<"packet.published@2">,
+  packet: Publication,
+  selected?: ReadonlyMap<string, Read>,
 ) =>
   Effect.gen(function* () {
-    const ref = packet.refs[0].ref;
-    const hash = ref.slice(ref.indexOf(":") + 1);
-    if (!ref.startsWith("blob:"))
-      return { hash, manifest: undefined, issue: "the manifest is not a blob" };
-    const read = yield* blobJson(hash, "the manifest");
-    if ("missing" in read)
-      return { hash, manifest: undefined, issue: read.missing };
-    const parsed = safeRead(PacketManifest, read.value);
-    return parsed.success
-      ? { hash, manifest: parsed.data, issue: undefined }
-      : { hash, manifest: undefined, issue: firstIssue(parsed.error) };
+    const hash = manifestHash(packet);
+    if (!packet.refs[0].ref.startsWith("blob:"))
+      return decodeManifest(hash, { missing: "the manifest is not a blob" });
+    const read = selected
+      ? selected.get(hash)!
+      : yield* blobJson(hash, "the manifest");
+    return decodeManifest(hash, read);
+  });
+
+export type StandingManifest = ReturnType<typeof decodeManifest> & {
+  readonly packetId: string;
+  readonly packet: Publication;
+};
+
+/** The packet of record for each cycle with a readable publication, including any manifest issue. */
+export const standingManifests = (cycleIds: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const packets = new Map<string, Publication>();
+    for (const page of Arr.chunksOf(new Set(cycleIds), 500)) {
+      const rows = yield* sql<{
+        cycleId: string;
+        seq: number;
+        recordedAt: string;
+        kind: string;
+        envelope: string;
+      }>`SELECT p.cycle_id, e.seq, e.recorded_at, e.kind, e.envelope
+        FROM (${standingIds(sql, page)}) p JOIN events e ON e.id = p.id`;
+      for (const row of rows) {
+        const held = yield* toStored(row);
+        if (Option.isNone(held)) continue;
+        const packet = held.value.event;
+        if (
+          packet.kind === "packet.published@1" ||
+          packet.kind === "packet.published@2"
+        )
+          packets.set(row.cycleId, packet);
+      }
+    }
+    const hashes = [...packets.values()]
+      .filter((p) => p.refs[0].ref.startsWith("blob:"))
+      .map(manifestHash);
+    const reads = yield* readEach(hashes, (hash) =>
+      blobJson(hash, "the manifest"),
+    );
+    const standings = new Map<string, StandingManifest>();
+    for (const [cycleId, packet] of packets) {
+      standings.set(cycleId, {
+        packetId: packet.id,
+        packet,
+        ...(yield* manifestOf(packet, reads)),
+      });
+    }
+    return standings;
   });
 
 /**
@@ -400,19 +499,9 @@ const manifestOf = (
  * event, of either version.
  */
 export const standingManifest = (cycleId: string) =>
-  Effect.gen(function* () {
-    const id = yield* standingPacketId(cycleId);
-    if (id === undefined) return undefined;
-    const held = yield* get(id);
-    if (
-      Option.isNone(held) ||
-      (held.value.event.kind !== "packet.published@1" &&
-        held.value.event.kind !== "packet.published@2")
-    )
-      return undefined;
-    const packet = held.value.event;
-    return { packetId: id, packet, ...(yield* manifestOf(packet)) };
-  });
+  Effect.map(standingManifests([cycleId]), (manifests) =>
+    manifests.get(cycleId),
+  );
 
 /**
  * The units of a cycle's packet of record, from its manifest: the read rule `review show`, `review
@@ -995,18 +1084,21 @@ const SOURCE_STATUSES: ReadonlyArray<string> = [
   "unchecked",
 ];
 
-/** Every event a manifest batch names, its units' included, once each, in the manifest's order. */
+/** Every event ID a manifest batch names, its units' included, once each, in manifest order. */
+const batchEventIds = (entry: ManifestBatch) => [
+  ...new Set(
+    [
+      ...entry.events,
+      ...entry.units.flatMap((unit) => unit.events ?? []),
+    ].flatMap((named) => (typeof named.id === "string" ? [named.id] : [])),
+  ),
+];
+
 const batchEventsOf = (entry: ManifestBatch) =>
   Effect.gen(function* () {
     const events: Array<RecordEvent> = [];
-    const seen = new Set<string>();
-    for (const named of [
-      ...entry.events,
-      ...entry.units.flatMap((unit) => unit.events ?? []),
-    ]) {
-      if (typeof named.id !== "string" || seen.has(named.id)) continue;
-      seen.add(named.id);
-      const held = yield* get(named.id);
+    for (const id of batchEventIds(entry)) {
+      const held = yield* get(id);
       if (Option.isSome(held)) events.push(held.value.event);
     }
     return events;
@@ -1047,7 +1139,7 @@ const referenceLocalsOf = (entry: ManifestBatch) => {
 
 /** A delivery stop's content, decoded; undefined and disclosed when it is not held or does not decode. */
 const contentReader =
-  (undecoded: Array<Undecoded>) =>
+  (undecoded: Array<Undecoded>, values?: ReadonlyMap<string, Read>) =>
   <S extends z.ZodType>(
     event: Of<"delivery.recorded@1">,
     schema: S,
@@ -1056,7 +1148,10 @@ const contentReader =
   ) =>
     Effect.gen(function* () {
       const ref = event.refs[0].ref;
-      const read = yield* computationValue(ref.slice("computation:".length));
+      const read = yield* computationValue(
+        ref.slice("computation:".length),
+        values,
+      );
       if (!("value" in read)) {
         undecoded.push({ what, ref, issue: read.missing, ...of });
         return { raw: undefined, decoded: undefined };
@@ -1069,6 +1164,100 @@ const contentReader =
         decoded: parsed.success ? (parsed.data as z.infer<S>) : undefined,
       };
     });
+
+const digestEventOf = (events: ReadonlyArray<RecordEvent>) =>
+  events.find(
+    (e): e is Of<"delivery.recorded@1"> =>
+      e.kind === "delivery.recorded@1" && e.payload.content === "batch-digest",
+  );
+
+const digestOf = (
+  entry: ManifestBatch,
+  event: Of<"delivery.recorded@1"> | undefined,
+  read: ReturnType<typeof contentReader>,
+) =>
+  event === undefined
+    ? Effect.succeed({ raw: undefined, decoded: undefined })
+    : read(event, BatchDigestContent, `batch digest of ${entry.batch}`, {
+        part: "batch-digest",
+        batch: entry.batch,
+      });
+
+/** The batch digest and the comments that can contribute removal summaries to the list. */
+export interface DigestBatch extends Pick<PacketBatch, "batchId" | "digest"> {
+  readonly units: ReadonlyArray<Pick<ReadUnit, "unitId" | "comments">>;
+}
+
+/** Read just the digest deliveries and impact comments for the page's frozen manifests. */
+export const digests = (
+  publications: ReadonlyArray<StandingManifest | undefined>,
+) =>
+  Effect.gen(function* () {
+    const entries = publications.flatMap((p) =>
+      (p?.manifest?.batches ?? []).map((entry) => ({
+        entry,
+        ids: batchEventIds(entry),
+        withFindings: p?.packet.kind === "packet.published@2",
+      })),
+    );
+    const ids = new Set(entries.flatMap((batch) => batch.ids));
+    const held = new Map<string, RecordEvent>();
+    const sql = yield* SqlClient;
+    for (const page of Arr.chunksOf(ids, 500)) {
+      // Unary + keeps SQLite on the ID index. The kind index scans every review's deliveries.
+      const rows = yield* sql<{
+        id: string;
+        seq: number;
+        recordedAt: string;
+        kind: string;
+        envelope: string;
+      }>`
+        SELECT id, seq, recorded_at, kind, envelope FROM events
+        WHERE ${sql.in("id", page)} AND +kind IN ('delivery.recorded@1', 'comment.recorded@3')`;
+      for (const row of rows) {
+        const stored = yield* toStored(row);
+        if (Option.isSome(stored)) held.set(row.id, stored.value.event);
+      }
+    }
+    const batches = entries.map(({ entry, ids, withFindings }) => {
+      const events = ids.flatMap((id) => held.get(id) ?? []);
+      return {
+        entry,
+        event: digestEventOf(events),
+        comments: withFindings
+          ? events.filter(
+              (e): e is Of<"comment.recorded@3"> =>
+                e.kind === "comment.recorded@3",
+            )
+          : [],
+      };
+    });
+    const values = yield* computationValues(
+      batches.flatMap(({ event }) =>
+        event ? [event.refs[0].ref.slice("computation:".length)] : [],
+      ),
+    );
+    const read = contentReader([], values);
+    const byEntry = new Map<ManifestBatch, DigestBatch>();
+    for (const { entry, event, comments } of batches) {
+      byEntry.set(entry, {
+        batchId: entry.batchId,
+        digest: (yield* digestOf(entry, event, read)).decoded,
+        units: entry.units.map(({ unitId }) => ({
+          unitId,
+          comments: comments.filter((comment) =>
+            comment.attribution.unitIds.includes(unitId),
+          ),
+        })),
+      });
+    }
+    return publications.map(
+      (p) =>
+        p?.manifest && {
+          batches: p.manifest.batches.map((entry) => byEntry.get(entry)!),
+        },
+    );
+  });
 
 /** Reads one published packet, resolving what it cites. */
 const readPacket = (
@@ -1130,20 +1319,7 @@ const readPacket = (
             e.attribution as { unitIds?: ReadonlyArray<string> } | undefined
           )?.unitIds?.includes(unitId),
         );
-      const digestEvent = events.find(
-        (e): e is Of<"delivery.recorded@1"> =>
-          e.kind === "delivery.recorded@1" &&
-          e.payload.content === "batch-digest",
-      );
-      const digest =
-        digestEvent === undefined
-          ? { raw: undefined, decoded: undefined }
-          : yield* contentOf(
-              digestEvent,
-              BatchDigestContent,
-              `batch digest of ${entry.batch}`,
-              { part: "batch-digest", batch: entry.batch },
-            );
+      const digest = yield* digestOf(entry, digestEventOf(events), contentOf);
       const units: Array<PacketUnit> = [];
       for (const unit of entry.units) {
         const mine = on(unit.unitId);
@@ -1496,11 +1672,15 @@ const judgementsOf = (
   assessment: Of<"assessment.recorded@4">,
   undecoded: Array<ReadUndecoded>,
   of: { readonly batch?: string; readonly unit: string },
+  values?: ReadonlyMap<string, Read>,
 ) =>
   Effect.gen(function* () {
     const ref = assessment.refs[0].ref;
     const what = `judgements of ${of.unit}`;
-    const read = yield* computationValue(ref.slice("computation:".length));
+    const read = yield* computationValue(
+      ref.slice("computation:".length),
+      values,
+    );
     if (!("value" in read)) {
       undecoded.push({
         what,
@@ -1571,9 +1751,8 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;
     const byUnit = new Map<string, ReadonlyArray<AssessedSection>>();
-    const pageSize = 500;
-    for (let start = 0; start < unitIds.length; start += pageSize) {
-      const page = unitIds.slice(start, start + pageSize);
+    const assessments = new Map<string, Of<"assessment.recorded@4">>();
+    for (const page of Arr.chunksOf(unitIds, 500)) {
       const rows = yield* sql<{
         unitId: string;
         seq: number;
@@ -1588,12 +1767,19 @@ export const latestJudgements = (unitIds: ReadonlyArray<string>) =>
         if (Option.isNone(stored)) continue;
         const assessment = stored.value.event;
         if (assessment.kind !== "assessment.recorded@4") continue;
-        const judged = yield* judgementsOf(assessment, [], {
-          unit: row.unitId,
-        });
-        if (judged !== undefined && judged.entries.size > 0)
-          byUnit.set(row.unitId, [...judged.entries.values()]);
+        assessments.set(row.unitId, assessment);
       }
+    }
+    if (!assessments.size) return byUnit;
+    const values = yield* computationValues(
+      [...assessments.values()].map((a) =>
+        a.refs[0].ref.slice("computation:".length),
+      ),
+    );
+    for (const [unit, assessment] of assessments) {
+      const judged = yield* judgementsOf(assessment, [], { unit }, values);
+      if (judged !== undefined && judged.entries.size > 0)
+        byUnit.set(unit, [...judged.entries.values()]);
     }
     return byUnit;
   });
@@ -1698,20 +1884,7 @@ const readPacketV2 = (
             e.attribution as { unitIds?: ReadonlyArray<string> } | undefined
           )?.unitIds?.includes(unitId),
         );
-      const digestEvent = events.find(
-        (e): e is Of<"delivery.recorded@1"> =>
-          e.kind === "delivery.recorded@1" &&
-          e.payload.content === "batch-digest",
-      );
-      const digest =
-        digestEvent === undefined
-          ? { raw: undefined, decoded: undefined }
-          : yield* contentOf(
-              digestEvent,
-              BatchDigestContent,
-              `batch digest of ${entry.batch}`,
-              { part: "batch-digest", batch: entry.batch },
-            );
+      const digest = yield* digestOf(entry, digestEventOf(events), contentOf);
       const units: Array<ReadUnit> = [];
       for (const unit of entry.units) {
         const of = { batch: entry.batch, unit: unit.unit };

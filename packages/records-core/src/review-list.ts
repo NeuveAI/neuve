@@ -1,10 +1,13 @@
-import { Effect, Option } from "effect";
+import { Array as Arr, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Lane } from "@neuve/records-schema";
 import { dispositionRowsOn, liveDisposition } from "./dispositions.ts";
 import { CorruptRecord } from "./errors.ts";
 import { toStored } from "./log.ts";
-import { standingManifest } from "./published-packets.ts";
+import {
+  standingManifests,
+  type StandingManifest,
+} from "./published-packets.ts";
 import { assertCompatible } from "./store.ts";
 
 /**
@@ -59,29 +62,26 @@ export interface ListedReview {
    */
   readonly pendingBatches?: number;
   readonly pendingSections?: number;
+  /** Included only when the caller will read more of this publication after paging. */
+  readonly publication?: StandingManifest;
 }
 
 /** The most reviews one read returns. */
 export const LIMIT_MAX = 200;
 
-/** IDs per `IN` list, well under SQLite's bound on host parameters. */
-const PAGE = 500;
+const pages = Arr.chunksOf(500);
 
-const pages = <T>(items: ReadonlyArray<T>) =>
-  Array.from({ length: Math.ceil(items.length / PAGE) }, (_, index) =>
-    items.slice(index * PAGE, (index + 1) * PAGE),
-  );
-
-const stateOf = (
-  receipt: { readonly outcome: string } | undefined,
-  job: { readonly state: string } | undefined,
-): ReviewState | undefined => {
-  if (receipt?.outcome === "completed" || receipt?.outcome === "timed-out")
-    return receipt.outcome;
-  if (job === undefined) return undefined;
-  if (job.state === "failed") return "failed";
-  // A finished job whose receipt is not in yet still has work to append.
-  return job.state === "completed" ? "completed" : "running";
+const stateOf = ({
+  outcome,
+  state,
+}: {
+  outcome: string | null;
+  state: string | null;
+}): ReviewState | undefined => {
+  if (outcome === "completed" || outcome === "timed-out") return outcome;
+  if (state === null) return undefined;
+  if (state === "failed" || state === "completed") return state;
+  return "running";
 };
 
 const corrupt = (message: string) =>
@@ -108,6 +108,7 @@ export interface ReviewPage {
  * `total` and paging count only them.
  */
 export const reviews = (options: {
+  readonly includePublication?: boolean;
   readonly limit: number;
   readonly before?: number | undefined;
   readonly offset?: number | undefined;
@@ -170,72 +171,76 @@ export const reviews = (options: {
               GROUP BY json_extract(e.envelope, '$.attribution.cycleId')
               HAVING ${before} IS NULL OR max(e.seq) < ${before}) n
               WHERE ${ended}`)[0]?.total ?? 0));
+    const requests = yield* sql<{
+      seq: number;
+      id: string;
+      occurredAt: string;
+      baseRef: string;
+      baseOid: string;
+      headOid: string;
+      outcome: string | null;
+      endedAt: string | null;
+      state: string | null;
+      startedAt: string | null;
+      finishedAt: string | null;
+    }>`SELECT e.seq, e.id, e.occurred_at,
+        json_extract(e.envelope, '$.attribution.range.baseRef') AS base_ref,
+        json_extract(e.envelope, '$.attribution.range.baseOid') AS base_oid,
+        json_extract(e.envelope, '$.attribution.range.headOid') AS head_oid,
+        r.outcome, r.ended_at, j.state, j.started_at, j.finished_at
+      FROM events e
+      LEFT JOIN projection_runs r ON r.run_id = e.id
+      LEFT JOIN jobs j ON j.job_seq = (SELECT max(job_seq) FROM jobs
+        WHERE event_id = e.id AND kind IN ('review.run', 'review.run@2'))
+      WHERE ${sql.in(
+        "e.seq",
+        page.map((run) => run.seq),
+      )}`;
+    const bySeq = new Map(requests.map((row) => [row.seq, row]));
+    const standings = yield* standingManifests(page.map((run) => run.cycleId));
+    const batches = [...standings.values()].flatMap(
+      (standing) => standing.manifest?.batches ?? [],
+    );
+    const titles = new Map<string, string>();
+    for (const ids of pages(batches.map((batch) => batch.batchId))) {
+      const rows = yield* sql<{
+        batchId: string;
+        title: string;
+      }>`SELECT batch_id, title FROM projection_batches WHERE ${sql.in("batch_id", ids)}`;
+      for (const row of rows) titles.set(row.batchId, row.title);
+    }
+    const lanes = new Map<string, Lane>();
+    for (const ids of pages(
+      batches.flatMap((batch) => batch.units.map((unit) => unit.unitId)),
+    )) {
+      const rows = yield* sql<{
+        unitId: string;
+        lane: string | null;
+      }>`SELECT unit_id, lane FROM projection_units WHERE ${sql.in("unit_id", ids)}`;
+      for (const row of rows) {
+        if (row.lane === null) continue;
+        const lane = Lane.safeParse(row.lane);
+        if (!lane.success)
+          return yield* corrupt(`unit ${row.unitId} has lane ${row.lane}`);
+        lanes.set(row.unitId, lane.data);
+      }
+    }
     const listed: Array<ListedReview> = [];
     for (const { cycleId, seq } of page) {
-      const [request] = yield* sql<{
-        id: string;
-        occurredAt: string;
-        baseRef: string;
-        baseOid: string;
-        headOid: string;
-      }>`SELECT id, occurred_at,
-          json_extract(envelope, '$.attribution.range.baseRef') AS base_ref,
-          json_extract(envelope, '$.attribution.range.baseOid') AS base_oid,
-          json_extract(envelope, '$.attribution.range.headOid') AS head_oid
-        FROM events WHERE seq = ${seq}`;
+      const request = bySeq.get(seq);
       if (request === undefined) return yield* corrupt(`no event at ${seq}`);
-      const [receipt] = yield* sql<{
-        outcome: string;
-        endedAt: string;
-      }>`SELECT outcome, ended_at FROM projection_runs WHERE run_id = ${request.id}`;
-      const [job] = yield* sql<{
-        state: string;
-        startedAt: string | null;
-        finishedAt: string | null;
-      }>`SELECT state, started_at, finished_at FROM jobs
-        WHERE event_id = ${request.id} AND kind IN ('review.run', 'review.run@2') ORDER BY job_seq DESC LIMIT 1`;
-      const state = stateOf(receipt, job);
+      const state = stateOf(request);
       if (state === undefined)
         return yield* corrupt(
           `run ${request.id} has neither a job nor a receipt`,
         );
       const at =
-        receipt?.endedAt ??
-        job?.finishedAt ??
-        job?.startedAt ??
+        request.endedAt ??
+        request.finishedAt ??
+        request.startedAt ??
         request.occurredAt;
-      const standing = yield* standingManifest(cycleId);
-      const manifest = standing?.manifest;
-      const manifestBatches = manifest?.batches ?? [];
-      const batchIds = manifestBatches.map((batch) => batch.batchId);
-      const unitIds = manifestBatches.flatMap((batch) =>
-        batch.units.map((unit) => unit.unitId),
-      );
-      const titles = new Map<string, string>();
-      for (const page of pages(batchIds)) {
-        const rows = yield* sql<{
-          batchId: string;
-          title: string;
-        }>`SELECT batch_id, title FROM projection_batches WHERE ${sql.in("batch_id", page)}`;
-        for (const row of rows) titles.set(row.batchId, row.title);
-      }
-      const lanes = new Map<string, Lane | null>();
-      for (const page of pages(unitIds)) {
-        const rows = yield* sql<{
-          unitId: string;
-          lane: string | null;
-        }>`SELECT unit_id, lane FROM projection_units WHERE ${sql.in("unit_id", page)}`;
-        for (const row of rows) {
-          if (row.lane === null) {
-            lanes.set(row.unitId, null);
-            continue;
-          }
-          const lane = Lane.safeParse(row.lane);
-          if (!lane.success)
-            return yield* corrupt(`unit ${row.unitId} has lane ${row.lane}`);
-          lanes.set(row.unitId, lane.data);
-        }
-      }
+      const standing = standings.get(cycleId);
+      const manifestBatches = standing?.manifest?.batches ?? [];
       listed.push({
         cycleId,
         range: {
@@ -254,6 +259,9 @@ export const reviews = (options: {
             lane: lanes.get(unit.unitId) ?? null,
           })),
         })),
+        ...(options.includePublication && standing
+          ? { publication: standing }
+          : {}),
         manifestIssue: standing?.issue,
         pendingBatches:
           standing?.packet.kind === "packet.published@2"
@@ -271,6 +279,39 @@ export const reviews = (options: {
       total,
     } satisfies ReviewPage;
   }).pipe(Effect.withSpan("records.review-list.reviews"));
+
+/** Actors whose last registration among their first ten is human, as the list reads their history. */
+export const people = (actorIds: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const people = new Set<string>();
+    for (const page of pages(new Set(actorIds))) {
+      const rows = yield* sql<{
+        actorId: string;
+        seq: number;
+        recordedAt: string;
+        kind: string;
+        envelope: string;
+      }>`
+        SELECT actor_id, seq, recorded_at, kind, envelope FROM (
+          SELECT actor_id, seq, recorded_at, kind, envelope,
+            row_number() OVER (PARTITION BY actor_id ORDER BY seq) AS position
+          FROM events WHERE kind = 'actor.registered@1' AND ${sql.in("actor_id", page)}
+        ) WHERE position <= 10 ORDER BY seq`;
+      for (const row of rows) {
+        const held = yield* toStored(row);
+        if (Option.isNone(held)) continue;
+        const event = held.value.event;
+        if (
+          event.kind === "actor.registered@1" &&
+          event.payload.actorKind === "human"
+        )
+          people.add(row.actorId);
+        else people.delete(row.actorId);
+      }
+    }
+    return people;
+  });
 
 export interface Decided {
   readonly unitId: string;

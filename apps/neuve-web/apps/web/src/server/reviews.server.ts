@@ -5,6 +5,7 @@ import {
   Log,
   PublishedPackets,
   ReviewList,
+  ReviewProgress,
 } from "@neuve/records-core"
 import type {
   ReviewBatch,
@@ -17,15 +18,20 @@ import type {
   ReviewsLoad,
 } from "@workspace/ui/neuve/types"
 
-import { successorOf } from "./desk.server"
+import { batchesByUnit, successorOf } from "./desk.server"
 import type { OpensCache } from "./desk.server"
 import { repositoryName } from "./git-source.server"
 import { git } from "./git.server"
 import { excludedSections, LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
+import { rangeReads } from "./range-done.server"
 import type { RangeEnd } from "./range-done.server"
-import { NoStore, readRecords, repository } from "./records.server"
+import {
+  NoStore,
+  readRecords,
+  repository,
+  sharedRecordsRead,
+} from "./records.server"
 
 /**
  * The Reviews page's load (`/`): every review of the repository, newest run
@@ -332,25 +338,6 @@ export const summaryOf = (
   }
 }
 
-type PersonKinds = Map<string, boolean>
-
-/** Whether `actorId` is a registered person, as `projection_actors` says (one read per actor). */
-const isPerson = (actorId: string, known: PersonKinds) =>
-  Effect.gen(function* () {
-    const held = known.get(actorId)
-    if (held !== undefined) return held
-    const registered = (yield* Log.history({
-      kind: "actor.registered@1",
-      actorId,
-      limit: 10,
-    })).at(-1)?.event
-    const person =
-      registered?.kind === "actor.registered@1" &&
-      registered.payload.actorKind === "human"
-    known.set(actorId, person)
-    return person
-  })
-
 /**
  * What Records says of `reviews`' human units:
  * - taken over: the desk's own `successorOf` with `laterThan` (the rule the
@@ -371,8 +358,6 @@ export const standingOf = (
   replaced: ReadonlySet<string> = new Set()
 ) =>
   Effect.gen(function* () {
-    // One shared cache: each later review's manifest and range read once.
-    const cache: OpensCache = new Map()
     const taken = new Set<string>()
     // One batched lineage read: only a unit lineage names as an earlier one
     // can have a successor, so only those walk the desk's rule.
@@ -384,6 +369,15 @@ export const standingOf = (
     const named = yield* Lineage.successorsMany(
       human.map(({ unit }) => unit.unitId)
     )
+    const cycles = yield* PublishedPackets.openedUnitCycles(
+      [...named.values()].flatMap((links) => links.map((link) => link.unitId))
+    )
+    const laterCycles = new Set(cycles.values())
+    const cache: OpensCache = new Map()
+    for (const review of reviews) {
+      if (!laterCycles.has(review.cycleId)) continue
+      cache.set(review.cycleId, batchesByUnit(review.batches))
+    }
     let walks = 0
     for (const { review, unit } of human) {
       if (replaced.has(review.cycleId)) {
@@ -398,6 +392,7 @@ export const standingOf = (
         laterThan: review.cycleId,
         cache,
         successors: named,
+        cycles,
       })
       if (later !== undefined) taken.add(unit.unitId)
     }
@@ -411,29 +406,21 @@ export const standingOf = (
     // Each asked unit's dispositions in force, of any actor (Records'
     // `liveDisposition`), judged against its lane: a person's decision on
     // human-required work, anyone's on human-suggested work.
-    const inForce = new Map<string, Array<Dispositions.JudgedDisposition>>()
-    const people: PersonKinds = new Map()
-    const cycleOf = new Map(
-      asked.map(({ review, unit }) => [unit.unitId, review.cycleId])
+    const dispositions = yield* Dispositions.currentMany(
+      asked.map(({ unit }) => unit.unitId)
     )
-    for (const [unitId, rows] of yield* Dispositions.currentMany([
-      ...cycleOf.keys(),
-    ])) {
-      const own: Array<Dispositions.JudgedDisposition> = []
-      // A unit belongs to one review: only its rows there count.
-      for (const row of rows)
-        if (row.cycleId === cycleOf.get(unitId))
-          own.push({
-            ...row,
-            actorKind: (yield* isPerson(row.actorId, people))
-              ? "human"
-              : "agent",
-            beforeAssessment: true,
-          })
-      inForce.set(unitId, own)
-    }
+    const own = asked.map(({ review, unit }) => ({
+      review,
+      unit,
+      rows: (dispositions.get(unit.unitId) ?? []).filter(
+        (row) => row.cycleId === review.cycleId
+      ),
+    }))
+    const people = yield* ReviewList.people(
+      own.flatMap(({ rows }) => rows.map((row) => row.actorId))
+    )
     const decided = new Map<string, Verdict>()
-    for (const { review, unit } of asked) {
+    for (const { review, unit, rows } of own) {
       const judgement = Dispositions.judgeDispositions(
         {
           unitId: unit.unitId,
@@ -441,7 +428,11 @@ export const standingOf = (
           lane: unit.lane,
           assessmentEventId: null,
         },
-        inForce.get(unit.unitId) ?? []
+        rows.map((row) => ({
+          ...row,
+          actorKind: people.has(row.actorId) ? "human" : "agent",
+          beforeAssessment: true,
+        }))
       )
       if (judgement.closed && judgement.standing)
         decided.set(unit.unitId, judgement.standing.verdict)
@@ -547,6 +538,7 @@ const everyReview = Effect.gen(function* () {
   let before: number | undefined
   do {
     const page = yield* ReviewList.reviews({
+      includePublication: true,
       limit: ReviewList.LIMIT_MAX,
       before,
     })
@@ -556,15 +548,9 @@ const everyReview = Effect.gen(function* () {
   return all
 }).pipe(Effect.withSpan("web.reviews.every-review"))
 
-export async function reviewsRead(options: {
-  readonly page: number
-  readonly filter: ReviewsFilter
-  /** A cycle's own address: that one review, wherever it stands. */
-  readonly cycle?: string | undefined
-}): Promise<ReviewsRead> {
-  const at = repository()
-  const cycle = options.cycle
-  const read = await readRecords("web.load.reviews", () =>
+const readReviewsAndStanding = sharedRecordsRead(
+  "web.load.reviews",
+  ({ at, cycle }: { at: string; cycle: string | undefined }) =>
     Effect.gen(function* () {
       // A cycle's address reads the newest reviews, with the cycle on its
       // own when it is past them: the later ones hold what replaced it.
@@ -573,20 +559,25 @@ export async function reviewsRead(options: {
           ? yield* everyReview
           : yield* Effect.gen(function* () {
               const recent = (yield* ReviewList.reviews({
+                includePublication: true,
                 limit: ReviewList.LIMIT_MAX,
               })).reviews.filter((review) => review.cycleId >= cycle)
               return recent.some((review) => review.cycleId === cycle)
                 ? recent
                 : [
                     ...recent,
-                    ...(yield* ReviewList.reviews({ limit: 1, cycleId: cycle }))
-                      .reviews,
+                    ...(yield* ReviewList.reviews({
+                      includePublication: true,
+                      limit: 1,
+                      cycleId: cycle,
+                    })).reviews,
                   ]
             })
       yield* Effect.annotateCurrentSpan("neuve.reviews.read", reviews.length)
+      const ranges = rangeReads()
       const descends = yield* Effect.promise(() =>
         orNone(
-          ancestryOf(
+          ranges.ancestryOf(
             at,
             reviews.flatMap((review) => [
               review.range.baseOid,
@@ -599,15 +590,34 @@ export async function reviewsRead(options: {
       )
       return {
         reviews,
+        ranges,
         cleared: yield* ReviewList.cleared,
         ...(yield* answers(reviews, replacedOf(reviews, descends))),
       }
     })
-  ).catch((error: unknown) => {
-    if (error instanceof NoStore) return undefined
-    throw error
-  })
+)
+
+export async function reviewsRead(options: {
+  readonly page: number
+  readonly filter: ReviewsFilter
+  /** A cycle's own address: that one review, wherever it stands. */
+  readonly cycle?: string | undefined
+}): Promise<ReviewsRead> {
+  const at = repository()
+  const cycle = options.cycle
+  // A new event or a job changing state must start a fresh read, even during another load.
+  const read = await readRecords("web.reviews.position", () =>
+    Effect.all([Log.currentSequence, ReviewProgress.openReviewJobs(-1)])
+  )
+    .then((position) =>
+      readReviewsAndStanding({ at, cycle }, [cycle, position])
+    )
+    .catch((error: unknown) => {
+      if (error instanceof NoStore) return undefined
+      throw error
+    })
   if (!cycle && (!read || read.reviews.length === 0)) return { status: "empty" }
+  const { rangeEnds, rangePatchesOf } = read?.ranges ?? rangeReads()
   const reviews = read?.reviews ?? []
   const feedback = new Set(read?.feedback)
   let standing = read?.standing ?? NO_STANDING

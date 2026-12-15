@@ -9,10 +9,10 @@ import type {
 import type { ReviewLane, ReviewSummary } from "@workspace/ui/neuve/types"
 
 import { LANE_FACTS } from "./lane-facts"
-import type { DeskBatch, LaneFacts } from "./lane-facts"
+import type { LaneFacts } from "./lane-facts"
 import { withoutLocalIds } from "./projection"
 import { gitPerson } from "./feedback.server"
-import { readRecords, writeRecords } from "./records.server"
+import { sharedRecordsRead, writeRecords } from "./records.server"
 import { ClientClosed } from "./client-closed"
 import {
   LANE_ORDER,
@@ -32,9 +32,8 @@ import type { UnitStanding } from "./reviews.server"
  * until a person decides it, a human-suggested one until anyone does, and
  * nothing a newer review took over.
  *
- * The digests come from each listed review's packet of record, one read per
- * review on the page (`PublishedPackets.readStanding`). A packet that can't
- * be read leaves its batches without a digest; the page still opens.
+ * Digests and removal summaries use the same publications as the list.
+ * A packet that cannot be read leaves its batches without a digest.
  */
 
 type Listed = ReviewList.ListedReview
@@ -59,7 +58,7 @@ export const plainDigest = (text: string | undefined): string | undefined => {
 export const homeBatchOf = (
   listed: ReviewList.ListedBatch,
   summary: ReviewSummary["batches"][number],
-  packet: DeskBatch | undefined,
+  packet: PublishedPackets.DigestBatch | undefined,
   standing: UnitStanding,
   newer: boolean,
   facts: LaneFacts = LANE_FACTS
@@ -97,20 +96,31 @@ export const homeBatchOf = (
   }
 }
 
-/** Each review's packet of record, or none when it has no batch or can't be read. */
-const packetsOf = (reviews: ReadonlyArray<Listed>) =>
-  readRecords("web.load.home.digests", () =>
-    Effect.forEach(reviews, (review) =>
-      review.batches.length === 0
-        ? Effect.succeed(undefined)
-        : PublishedPackets.readStanding(review.cycleId).pipe(
-            Effect.orElseSucceed(() => undefined)
-          )
-    ).pipe(
+const readDigests = sharedRecordsRead(
+  "web.load.home.digests",
+  (reviews: ReadonlyArray<Listed>) =>
+    PublishedPackets.digests(reviews.map((review) => review.publication)).pipe(
+      // Isolate a failed packet so the other reviews keep their digests.
+      Effect.catch(() =>
+        Effect.forEach(reviews, (review) =>
+          review.publication === undefined
+            ? Effect.succeed(undefined)
+            : PublishedPackets.readExact(review.publication.packetId).pipe(
+                Effect.orElseSucceed(() => undefined)
+              )
+        )
+      ),
       Effect.withSpan("web.home.digests", {
         attributes: { "neuve.home.reviews": reviews.length },
       })
     )
+)
+
+/** The page's publications, in order, identify one digest read. */
+const packetsOf = (reviews: ReadonlyArray<Listed>) =>
+  readDigests(
+    reviews,
+    reviews.map((review) => review.publication?.packetId)
   ).catch((error: unknown) => {
     if (error instanceof ClientClosed) throw error
     console.warn("the home page could not read the batch digests", error)
@@ -125,7 +135,9 @@ const packetsOf = (reviews: ReadonlyArray<Listed>) =>
 export const homeBatchesOf = (
   summary: ReviewSummary,
   listed: Listed | undefined,
-  packet: { readonly batches: ReadonlyArray<DeskBatch> } | undefined,
+  packet:
+    | { readonly batches: ReadonlyArray<PublishedPackets.DigestBatch> }
+    | undefined,
   standing: UnitStanding,
   requiredFirst: boolean
 ): Array<HomeBatch> => {
