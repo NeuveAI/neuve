@@ -176,7 +176,7 @@ type FeedWatch = {
 	branch?: () => Promise<void>;
 };
 
-/** Records watches end at terminal delivery. Branch checks only run while this worker is open. */
+/** Records watches end at terminal delivery, or once a finished review waits on no person. Branch checks only run while this worker is open. */
 export async function startReviewFeed(
 	harness: Harness,
 	source: ReviewFeedSource,
@@ -334,7 +334,8 @@ export async function startReviewFeed(
 			if (!enabled() || watches.get(key(watch)) !== watch) return;
 			state(watch, watch.refusal ? "ended" : "settled", watch.refusal);
 			detach(watch);
-			if (!watch.refusal && !watch.branch && watch.generation === 0) {
+			const card = (await harness.snapshot(ReviewCardsDoc, watch.chat, BACKGROUND_CONTEXT))?.cards[watch.call];
+			if (!watch.refusal && ((!watch.branch && watch.generation === 0) || (card?.kind === "review" && card.finished?.needJudgment))) {
 				watch.passive = true;
 				watch.mode = "records";
 				track(follow(watch));
@@ -378,7 +379,11 @@ export async function startReviewFeed(
 				}
 				track(watch.branch().catch(() => { watch.branch = undefined; }));
 				if (updated) options.log("info", "review.card.updated", { chat: watch.chat, review: watch.review, phase: snapshot.progress.phase, sequence: snapshot.sequence });
-				if (snapshot.progress.phase === "finished" || snapshot.progress.phase === "stopped") {
+				const { progress } = snapshot;
+				if (watch.passive && (progress.phase === "finished" || progress.phase === "stopped")) {
+					if (progress.phase === "stopped" || !progress.finished.needJudgment) detach(watch);
+					state(watch, "settled");
+				} else if (progress.phase === "finished" || progress.phase === "stopped") {
 					watch.mode = "wake";
 					await wake(watch);
 				} else state(watch, "following");

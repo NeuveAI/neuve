@@ -130,8 +130,8 @@ export function Conversation(
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);
 	// Neuve review cards sit in the timeline under the turn whose start call made them.
-	const reviews = transcript.reviews;
-	const shown = useMemo(() => ({ newest: newestReview(reviews), waiting: waitingReviews(reviews) }), [reviews]);
+	const { reviews, main } = transcript;
+	const shown = useMemo(() => ({ newest: newestReview(reviews), waiting: waitingReviews(main, reviews) }), [reviews, main]);
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	const plans = useMemo(

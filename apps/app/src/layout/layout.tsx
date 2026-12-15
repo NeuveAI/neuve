@@ -53,7 +53,7 @@ import {
 } from "@ace/ui/icons";
 
 import { isFocused, subscribe as onFocus } from "../focus";
-import type { ShownReviews } from "../review-card";
+import { nextRaised, type ShownReviews } from "../review-card";
 import { host } from "../host";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
@@ -1140,24 +1140,26 @@ function useLayout(
 	// The Review tab moves to each new review the chat starts, opening beside the chat as a Plan tab
 	// does; a closed one stays closed until the next review. Reviews a chat holds the first time it
 	// loads here are only noted, so an upgrade doesn't open a tab in every channel with old reviews.
-	// A finished review that waits on the person brings the tab into view once, closed or not, and
-	// not while they are working inside another review.
+	// Each finished review of the channel that waits on the person brings the tab into view once, one
+	// at a time, as `nextRaised` picks it.
 	const reviewing = useSyncExternalStore(onFocus, isReviewing);
+	const open = state.tabs.flatMap((uid) => {
+		const content = meta[uid];
+		return content?.type === "review" ? [content.path] : [];
+	})[0];
 	useEffect(() => {
 		if (!reviews) return;
 		const { newest, waiting } = reviews;
 		const last = reviewed[chat];
 		const next = newest?.review ?? "";
 		const started = last === undefined || next > last;
-		const unseen = reviewing ? [] : waiting.filter(({ review }) => !raised?.includes(review));
 		if (started) setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
-		if (unseen.length || (!raised && !reviewing)) {
-			setRaised([...(raised ?? []), ...unseen.map(({ review }) => review)]);
-		}
-		const waits = raised && unseen.at(-1);
-		if (waits) review(waits.path, true, true);
-		else if (started && last !== undefined && newest) review(newest.path, true);
-	}, [chat, reviews, reviewed, raised, reviewing]);
+		const waits = nextRaised(waiting, raised, open, reviewing);
+		if (waits) {
+			setRaised((raised) => [...raised, waits.review]);
+			review(waits.path, true, true);
+		} else if (started && last !== undefined && newest) review(newest.path, true);
+	}, [chat, reviews, reviewed, raised, open, reviewing]);
 	const [link] = useState(() => (path: string) => review(path));
 
 	function nav(event: KeyboardEvent<HTMLElement>, pane: Split.Pane) {

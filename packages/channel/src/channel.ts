@@ -2341,25 +2341,31 @@ export class Channel {
 		const tools = request.progress ? progress(conversation.id, send) : undefined;
 		const harness = this.#harness;
 		let reviews: DocumentWatch<{ cards: Record<string, ReviewCard> }> | undefined;
+		let main: DocumentWatch<{ cards: Record<string, ReviewCard> }> | undefined;
 		let plans: DocumentWatch<PlansState> | undefined;
 		let builds: DocumentWatch<BuildsState> | undefined;
 		let approvals: Awaited<ReturnType<typeof watchApprovals>> | undefined;
 		let recovery: Awaited<ReturnType<typeof watchTurnRecovery>> | undefined;
-		const stopDocs = () => Promise.all([reviews?.stop(), plans?.stop(), builds?.stop(), approvals?.stop(), recovery?.stop()]);
+		const stopDocs = () => Promise.all([reviews?.stop(), main?.stop(), plans?.stop(), builds?.stop(), approvals?.stop(), recovery?.stop()]);
 		try {
 			if (request.planComments) await this.#flushPlanDeliveries();
 			await harness.commit(async tx => {
 				await tx.doc(ReviewCardsDoc, conversation.id);
+				if (conversation.id !== ROOT_CONVERSATION_ID) await tx.doc(ReviewCardsDoc, ROOT_CONVERSATION_ID);
 				if (request.plans || request.planComments) await tx.doc(PlansDoc);
 				if (request.builds) await tx.doc(BuildsDoc);
 			}, context);
 			reviews = await harness.watchDoc(ReviewCardsDoc, conversation.id, context);
+			// The main chat's cards hold every live review of the channel, whichever chat requested it.
+			if (conversation.id !== ROOT_CONVERSATION_ID) main = await harness.watchDoc(ReviewCardsDoc, ROOT_CONVERSATION_ID, context);
 			if (request.plans || request.planComments) plans = await harness.watchDoc(PlansDoc, context);
 			if (request.builds) builds = await harness.watchDoc(BuildsDoc, context);
-			const sendReviews = (value: Readonly<{ cards: Record<string, ReviewCard> }> | null | undefined) =>
-				send({ kind: "review-cards", chat: conversation.id, cards: value?.cards || {} });
-			sendReviews(reviews?.value);
-			reviews?.start(async value => { sendReviews(value); });
+			let own = reviews?.value?.cards || {};
+			let channelCards = main?.value?.cards || {};
+			const sendReviews = () => send({ kind: "review-cards", chat: conversation.id, cards: own, ...(main ? { main: channelCards } : {}) });
+			sendReviews();
+			reviews?.start(async value => { own = value?.cards || {}; sendReviews(); });
+			main?.start(async value => { channelCards = value?.cards || {}; sendReviews(); });
 			if (builds) {
 				const sendBuilds = (value: Readonly<BuildsState> | null) => send({
 					kind: "builds", chat: conversation.id,

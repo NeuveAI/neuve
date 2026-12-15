@@ -120,6 +120,8 @@ export type Transcript = {
 	reactions: Reactions;
 	/** The chat's Neuve review cards, keyed by the start call that made each, as the host last sent. */
 	reviews: Record<string, ReviewCard>;
+	/** In any chat but the main chat, the main chat's cards, which hold the channel's live reviews. */
+	main: Record<string, ReviewCard>;
 	/** The chat's plans, oldest first, as the host last sent them. */
 	plans: Plan[];
 	/** The chat's approval requests, open, answered and closed, oldest first, as the host last sent them. */
@@ -158,6 +160,7 @@ const EMPTY: Transcript = {
 	recaps: {},
 	reactions: {},
 	reviews: {},
+	main: {},
 	plans: [],
 	approvals: [],
 	planComments: [],
@@ -175,7 +178,7 @@ const EMPTY: Transcript = {
 export function apply(state: Transcript, event: Event): Transcript {
 	switch (event.kind) {
 		case "review-cards":
-			return { ...state, reviews: event.cards };
+			return { ...state, reviews: event.cards, main: event.main ?? {} };
 		case "plans":
 			return { ...state, plans: event.plans };
 		case "approval-requests":

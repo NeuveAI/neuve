@@ -68,15 +68,31 @@ export function newestReview(cards: ReviewCards): NewestReview | null {
 	return newest;
 }
 
-/** The finished reviews with human-required units that wait on a person, oldest first. */
-export function waitingReviews(cards: ReviewCards): NewestReview[] {
-	return Object.values(cards)
-		.flatMap((card) =>
-			card.kind === "review" && card.finished?.needJudgment && card.links && reviewEntry(card.links.batch)
-				? [{ review: card.review, path: card.links.batch }]
-				: []
-		)
-		.sort((a, b) => a.review < b.review ? -1 : 1);
+/** The finished reviews with human-required units that wait on a person, oldest first, each once. */
+export function waitingReviews(...held: ReviewCards[]): NewestReview[] {
+	const waiting = new Map<string, NewestReview>();
+	for (const card of held.flatMap((cards) => Object.values(cards))) {
+		if (card.kind === "review" && card.finished?.needJudgment && card.links && reviewEntry(card.links.batch)) {
+			waiting.set(card.review, { review: card.review, path: card.links.batch });
+		}
+	}
+	return [...waiting.values()].sort((a, b) => a.review < b.review ? -1 : 1);
+}
+
+/**
+ * The waiting review that brings the Review tab forward: the newest not yet `raised`. None while the
+ * person is `reviewing` inside a review, or while the tab is `open` at a page of a review that still
+ * waits.
+ */
+export function nextRaised(
+	waiting: NewestReview[],
+	raised: readonly string[],
+	open: string | undefined,
+	reviewing: boolean,
+): NewestReview | undefined {
+	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
+	if (reviewing || waiting.some(({ path }) => within(path))) return undefined;
+	return waiting.findLast(({ review }) => !raised.includes(review));
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

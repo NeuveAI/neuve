@@ -118,6 +118,31 @@ test("only finished reviews that need a person wait, whichever chat requested th
   expect(cards.waitingReviews(held).map(({ review }) => review)).toEqual([own, copy]);
   expect(cards.waitingReviews(held).at(-1)!.path).toBe(`${base}/cycles/${copy}`);
   expect(cards.newestReview(held)?.review).toBe(none);
+  // A build chat holds neither card; the main chat's cards it is sent still wait, each review once.
+  expect(cards.waitingReviews(held, { [`request:${own}`]: card(own, 1, 5) }).map(({ review }) => review)).toEqual([own, copy]);
+  expect(cards.waitingReviews({}, held).map(({ review }) => review)).toEqual([own, copy]);
+});
+
+// Why: the Review tab must show the person every review that waits on them. Opening each at once
+// would replace the one just shown, and marking a review shown without opening it would hide it.
+test("waiting reviews bring the tab forward one at a time, newest first", () => {
+  const [older, newer] = ["5", "6"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string];
+  const at = (review: string) => ({ review, path: `${base}/cycles/${review}` });
+  const waiting = [at(older), at(newer)];
+  // A layout saved before the list was kept reads as an empty list, so the newest opens.
+  expect(cards.nextRaised(waiting, [], undefined, false)).toEqual(at(newer));
+  // Not while the person is working inside a review.
+  expect(cards.nextRaised(waiting, [], undefined, true)).toBeUndefined();
+  // The tab now shows the newest, anywhere in it: the older one holds.
+  expect(cards.nextRaised(waiting, [newer], at(newer).path, false)).toBeUndefined();
+  expect(cards.nextRaised(waiting, [newer], `${at(newer).path}/desk?unit=u1`, false)).toBeUndefined();
+  // The tab closed, or the shown review no longer waits: the older one comes forward.
+  expect(cards.nextRaised(waiting, [newer], undefined, false)).toEqual(at(older));
+  expect(cards.nextRaised([at(older)], [newer], at(newer).path, false)).toEqual(at(older));
+  // Once each has come forward, nothing opens again, closed tab or not.
+  expect(cards.nextRaised(waiting, [newer, older], undefined, false)).toBeUndefined();
+  // A route that only shares a prefix is another page.
+  expect(cards.nextRaised([at(older)], [], `${at(older).path}X`, false)).toEqual(at(older));
 });
 
 // Why: `withCards` reads one event per item and then the draft, so a request whose card hasn't

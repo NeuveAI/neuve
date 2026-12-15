@@ -38,7 +38,7 @@ export type Meta = Record<string, Content>;
  * newest plan a Plan tab opened for, by chat, `work` how much of the work log was seen, once a
  * Work log tab opened, and `reviews` the newest review a Review tab opened for, by chat; an empty
  * id marks a chat seen with no review. `raised` lists the finished reviews waiting on a person that
- * the Review tab already came forward for; a layout saved before it was kept has none.
+ * the Review tab already came forward for.
  */
 export type Planned = Record<string, string>;
 type Layout = {
@@ -48,7 +48,7 @@ type Layout = {
 	plans: Planned;
 	work?: number;
 	reviews: Planned;
-	raised?: string[];
+	raised: string[];
 };
 
 type Saved = {
@@ -157,7 +157,7 @@ export function read(id: string): Layout {
 				plans: planned(data.plans),
 				work,
 				reviews: planned(data.reviews),
-				raised: Array.isArray(data.raised) ? data.raised.filter((id) => typeof id === "string") : undefined,
+				raised: Array.isArray(data.raised) ? data.raised.filter((id) => typeof id === "string") : [],
 			};
 		} catch {
 			remove(`${STORAGE}:${id}`);
@@ -175,7 +175,7 @@ export function write(
 	plans: Planned = {},
 	work?: number,
 	reviews: Planned = {},
-	raised?: string[],
+	raised: string[] = [],
 ) {
 	const data = {
 		version: VERSION,
@@ -185,7 +185,7 @@ export function write(
 		plans,
 		...(work === undefined ? {} : { work }),
 		reviews,
-		...(raised ? { raised } : {}),
+		raised,
 	} satisfies Saved;
 	save(`${STORAGE}:${id}`, JSON.stringify(data));
 }

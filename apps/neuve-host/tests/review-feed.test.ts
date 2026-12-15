@@ -184,6 +184,10 @@ test("a review requested in another chat shows in the main chat too, and only it
 	const cards = async (id: typeof chat) => (await f.harness.snapshot(ReviewCardsDoc, id, context))!.cards;
 	const rows = async () => (await f.harness.commit(tx => tx.scanEntries({ conversationId: chat }, 100), context)).items
 		.filter(entry => entry.kind === "neuve:review:requested").map(entry => (entry.data as { review: string }).review).sort();
+	// A third chat of the channel, the one the person is reading.
+	const third = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	const watched: Event[] = [];
+	await f.channel.handle({ op: "watch", chat: third }, event => watched.push(EventSchema.parse(event)));
 	const feed = await start();
 	closes.push(() => feed.close());
 	await until(async () => [asked, called].every(id => sources.get(id)!.receivers.size === 2));
@@ -192,6 +196,11 @@ test("a review requested in another chat shows in the main chat too, and only it
 	for (const id of [review, asked, called]) await sources.get(id)!.emit({ phase: "finished", finished });
 	for (const id of [asked, called]) expect((await cards(chat))[`request:${id}`]).toMatchObject({
 		review: id, chat: reviewer, phase: "finished", finished, notify: false, links: { batch: expect.stringContaining(`/cycles/${cycle}`) },
+	});
+	await until(async () => {
+		const sent = watched.findLast(event => event.kind === "review-cards");
+		return sent?.kind === "review-cards" && sent.chat === third
+			&& [asked, called].every(id => { const card = sent.main?.[`request:${id}`]; return card?.kind === "review" && card.phase === "finished"; });
 	});
 	const own = (await cards(reviewer)).call;
 	expect(own).toMatchObject({ phase: "finished" });
@@ -263,6 +272,16 @@ test("Records stage progression and finished counts update the durable card with
 	await f.source.emit({ phase: "queued" }, 1);
 	expect(f.logs.filter(event => event === "review.card.updated")).toHaveLength(updates);
 	expect(await f.card()).toMatchObject({ phase: "finished" });
+});
+
+test("a finished card's undecided count follows the person's decisions", async () => {
+	const f = await fixture(); const feed = await f.start();
+	await f.source.emit({ phase: "finished", finished });
+	await until(async () => !feed.pending());
+	await f.source.emit({ phase: "finished", finished: { ...finished, needJudgment: 0 } });
+	await until(async () => f.source.receivers.size === 0);
+	expect(await f.card()).toMatchObject({ phase: "finished", finished: { needJudgment: 0 } });
+	expect(feed.pending()).toBe(false);
 });
 
 test("stopped uses the recorded reason, with notify false producing no wake", async () => {
@@ -373,7 +392,7 @@ test("an archived channel stays unchanged and catches up once observation resume
 
 for (const phase of ["finished", "stopped"] as const) test(`a ${phase} card releases its Records watch and allows retirement`, async () => {
 	const f = await fixture(true); const feed = await f.start(undefined, 10);
-	await f.source.emit(phase === "finished" ? { phase, finished } : { phase, reason: "The review reached its time limit." });
+	await f.source.emit(phase === "finished" ? { phase, finished: { ...finished, needJudgment: 0 } } : { phase, reason: "The review reached its time limit." });
 	await until(async () => f.source.receivers.size === 0 && !feed.pending());
 	expect(f.source.stopped).toBe(1);
 	const started = f.source.started;
@@ -495,7 +514,7 @@ test("an unreachable project is retried at the next open and delivers its reques
 for (const phase of ["finished", "stopped"] as const) test(`a failed ${phase} refresh retries while open without preventing retirement`, async () => {
 	const f = await fixture();
 	const first = await f.start();
-	await f.source.emit(phase === "finished" ? { phase, finished } : { phase, reason: "Recorded deadline" });
+	await f.source.emit(phase === "finished" ? { phase, finished: { ...finished, needJudgment: 0 } } : { phase, reason: "Recorded deadline" });
 	await first.close(); await f.restart();
 	let time = 0, calls = 0;
 	const source: ReviewFeedSource = { async watch(review, receive, context, failed) {

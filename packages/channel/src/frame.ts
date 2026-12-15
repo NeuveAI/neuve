@@ -162,7 +162,7 @@ const WorkMessageSchema = z.union([
 ]) satisfies z.ZodType<WorkMessage>;
 
 export const EventSchema = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("review-cards"), ...base, cards: z.record(text, ReviewCardSchema) }),
+	z.object({ kind: z.literal("review-cards"), ...base, cards: z.record(text, ReviewCardSchema), main: z.record(text, ReviewCardSchema).optional() }),
 	z.object({ kind: z.literal("plans"), ...base, plans: z.array(PlanSchema) }),
 	z.object({ kind: z.literal("plan-comments"), ...base, comments: z.array(PlanCommentSchema) }),
 	z.object({ kind: z.literal("builds"), ...base, builds: z.array(BuildSchema), messages: z.array(WorkMessageSchema) }),
