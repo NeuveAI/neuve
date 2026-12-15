@@ -82,14 +82,14 @@ function mount(id: string, waiting: boolean, one = false) {
 		act(() =>
 			root!.render(
 				<Shell>
-				<Layout
-					id={id}
-					name="channel"
-					chat={1}
-					terminals
-					reviews={props.reviews}
-					render={(data, uid) => data.type === "review" ? <div>review</div> : <textarea data-input={uid} />}
-				/>
+					<Layout
+						id={id}
+						name="channel"
+						chat={1}
+						terminals
+						reviews={props.reviews}
+						render={(data, uid) => data.type === "review" ? <div>review</div> : <textarea data-input={uid} />}
+					/>
 				</Shell>,
 			)
 		);
@@ -109,6 +109,7 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
  * at once.
  */
 async function click(from: HTMLElement, to: HTMLElement) {
+	to.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
 	to.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
 	Object.defineProperty(document, "activeElement", { configurable: true, get: () => document.body });
 	from.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true, relatedTarget: to }));
@@ -116,10 +117,24 @@ async function click(from: HTMLElement, to: HTMLElement) {
 	delete (document as { activeElement?: Element }).activeElement;
 	act(() => {
 		to.focus();
+		to.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
 		to.click();
 	});
 	await settle();
 }
+
+/** A press on something that takes no focus: the keyboard falls to the page body during it. */
+async function press(from: HTMLElement, on: Element) {
+	act(() => {
+		on.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }));
+		from.blur();
+		on.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
+	});
+	await settle();
+}
+
+const zone = (pane: string) => document.querySelector(`[data-layout-zone][data-layout-pane="${pane}"]`)!;
+const strip = (pane: string) => document.querySelector(`[data-layout-tabs][data-layout-pane="${pane}"]`)!;
 
 test("a click inside the Review tab's pane keeps the waiting review held", async () => {
 	const { finish } = mount("a", true);
@@ -149,6 +164,24 @@ test("a click inside the Review tab's pane keeps the waiting review held", async
 	expect(front("review")).toBe(true);
 	expect(document.activeElement).toBe(input("chat"));
 	expect(raised("a")).toEqual([review]);
+});
+
+test("a press on something that takes no focus counts where it lands", async () => {
+	const { finish } = mount("d", true);
+	act(() => input("terminal").focus());
+	finish();
+	await settle();
+	const home = label("terminal").dataset.layoutPane!;
+	const chat = label("chat").dataset.layoutPane!;
+	// In the Review tab's pane, such as the empty end of its tab strip: still held.
+	await press(input("terminal"), strip(home));
+	expect(front("terminal")).toBe(true);
+	expect(raised("d")).toEqual([]);
+	// In the chat's pane: it comes forward.
+	act(() => input("terminal").focus());
+	await press(input("terminal"), zone(chat));
+	expect(front("review")).toBe(true);
+	expect(raised("d")).toEqual([review]);
 });
 
 test("the keyboard falling to the page body lets a held review come forward", async () => {
