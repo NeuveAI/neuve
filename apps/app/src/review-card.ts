@@ -52,8 +52,11 @@ export function reviewEntry(path: string): boolean {
 /** A review and its batch overview route. */
 export type NewestReview = { review: string; path: string };
 
+/** A finished review waiting on a person, with the head its units were found at. */
+export type WaitingReview = NewestReview & { head: string };
+
 /** What a Review tab opens for: the chat's `newest` own review, and each review `waiting` on a person. */
-export type ShownReviews = { newest: NewestReview | null; waiting: NewestReview[] };
+export type ShownReviews = { newest: NewestReview | null; waiting: WaitingReview[] };
 
 /**
  * The newest review this chat requested whose batch overview is a review entry route. Review ids are
@@ -69,30 +72,31 @@ export function newestReview(cards: ReviewCards): NewestReview | null {
 }
 
 /** The finished reviews with human-required units that wait on a person, oldest first, each once. */
-export function waitingReviews(...held: ReviewCards[]): NewestReview[] {
-	const waiting = new Map<string, NewestReview>();
+export function waitingReviews(...held: ReviewCards[]): WaitingReview[] {
+	const waiting = new Map<string, WaitingReview>();
 	for (const card of held.flatMap((cards) => Object.values(cards))) {
 		if (card.kind === "review" && card.finished?.needJudgment && card.links && reviewEntry(card.links.batch)) {
-			waiting.set(card.review, { review: card.review, path: card.links.batch });
+			waiting.set(card.review, { review: card.review, path: card.links.batch, head: card.range.head });
 		}
 	}
 	return [...waiting.values()].sort((a, b) => a.review < b.review ? -1 : 1);
 }
 
 /**
- * The waiting review that brings the Review tab forward: the newest not yet `raised`. None while the
- * person is `reviewing` inside a review, or while the tab is `open` at a page of a review that still
- * waits.
+ * The waiting review that brings the Review tab forward: the newest not yet `raised`, whose page and
+ * head no raised review already showed, as when several requests join one run. None while the person
+ * is `reviewing` inside a review, or while the tab is `open` at a page of a review that still waits.
  */
 export function nextRaised(
-	waiting: NewestReview[],
+	waiting: WaitingReview[],
 	raised: readonly string[],
 	open: string | undefined,
 	reviewing: boolean,
-): NewestReview | undefined {
+): WaitingReview | undefined {
 	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
 	if (reviewing || waiting.some(({ path }) => within(path))) return undefined;
-	return waiting.findLast(({ review }) => !raised.includes(review));
+	const shown = new Set(waiting.filter(({ review }) => raised.includes(review)).map(({ path, head }) => `${path} ${head}`));
+	return waiting.findLast(({ review, path, head }) => !raised.includes(review) && !shown.has(`${path} ${head}`));
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

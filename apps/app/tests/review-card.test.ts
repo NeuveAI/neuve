@@ -127,7 +127,7 @@ test("only finished reviews that need a person wait, whichever chat requested th
 // would replace the one just shown, and marking a review shown without opening it would hide it.
 test("waiting reviews bring the tab forward one at a time, newest first", () => {
   const [older, newer] = ["5", "6"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string];
-  const at = (review: string) => ({ review, path: `${base}/cycles/${review}` });
+  const at = (review: string) => ({ review, path: `${base}/cycles/${review}`, head: "h" });
   const waiting = [at(older), at(newer)];
   // A layout saved before the list was kept reads as an empty list, so the newest opens.
   expect(cards.nextRaised(waiting, [], undefined, false)).toEqual(at(newer));
@@ -143,6 +143,24 @@ test("waiting reviews bring the tab forward one at a time, newest first", () => 
   expect(cards.nextRaised(waiting, [newer, older], undefined, false)).toBeUndefined();
   // A route that only shares a prefix is another page.
   expect(cards.nextRaised([at(older)], [], `${at(older).path}X`, false)).toEqual(at(older));
+});
+
+// Why: two requests of one range share one run and one page. Closing the tab on that page must not
+// bring it straight back for the other request, while a new head in the same cycle still opens it.
+test("requests that share one run's page come forward once", () => {
+  const [first, joined, later, elsewhere] = ["5", "6", "7", "8"].map((end) => `01M67KE42FHX345RCRHW57DRQ${end}`) as [string, string, string, string];
+  const page = `${base}/cycles/${first}`;
+  const run = (review: string, head = "h", path = page) => ({ review, path, head });
+  const shared = [run(first), run(joined)];
+  expect(cards.nextRaised(shared, [], undefined, false)).toEqual(run(joined));
+  // The tab closed: the other request of the same run opens nothing.
+  expect(cards.nextRaised(shared, [joined], undefined, false)).toBeUndefined();
+  // A request that joins the run after the close opens nothing either.
+  expect(cards.nextRaised([...shared, run(later)], [joined], undefined, false)).toBeUndefined();
+  // Another page, or a new head in the same cycle, still comes forward.
+  const other = run(elsewhere, "h", `${base}/cycles/${elsewhere}`);
+  expect(cards.nextRaised([run(first), other, run(joined)], [joined], undefined, false)).toEqual(other);
+  expect(cards.nextRaised([...shared, run(later, "h2")], [joined], undefined, false)).toEqual(run(later, "h2"));
 });
 
 // Why: `withCards` reads one event per item and then the draft, so a request whose card hasn't
