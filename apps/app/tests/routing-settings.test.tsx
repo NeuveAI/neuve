@@ -90,6 +90,11 @@ mock.module("../src/host", () => ({
 					const endpoint = request.endpoint as Endpoint;
 					return view({ config: { ...current.config, endpoints: [...current.config.endpoints, endpoint] }, version: "v2" });
 				}
+				case "routing-remove":
+					return view({
+						config: { ...current.config, endpoints: current.config.endpoints.filter((e) => e.id !== request.endpointId) },
+						version: "v3",
+					});
 				case "routing-policy":
 					return view({ config: { ...current.config, policy: request.policy as RoutingPolicy }, version: "v2" });
 			}
@@ -179,6 +184,69 @@ test("an empty usage page offers to connect a server and lists models only on re
 	});
 	expect(element.textContent).toContain("gateway");
 	expect(element.querySelector("input[type=password]")).toBeNull();
+});
+
+test("an empty server list offers one way to connect", async () => {
+	current = view({ config: { version: 1, endpoints: [], policy } });
+	const element = await page();
+	await click("Servers");
+	const servers = element.querySelector("section[aria-label='Servers']")!;
+	expect([...servers.querySelectorAll("button")].filter((value) => value.textContent === "Connect a server"))
+		.toHaveLength(1);
+});
+
+test("a typed key is dropped when the destination changes", async () => {
+	await page();
+	await click("Connect a server");
+	await type(field("Name"), "gateway");
+	await type(field("Base URL"), "https://llm.example.com/v1");
+	await click("API key");
+	await type(field("API key"), "sk-secret");
+	await type(field("Base URL"), "https://other.example.com/v1");
+	expect(field("API key").value).toBe("");
+	await type(field("API key"), "sk-secret");
+	await type(field("Name"), "elsewhere");
+	expect(field("API key").value).toBe("");
+	await click("List models");
+	expect(sent.at(-1)).not.toHaveProperty("key");
+});
+
+test("a server form opened before another change saves only after loading the latest", async () => {
+	await page();
+	await click("Connect a server");
+	await type(field("Name"), "box");
+	await type(field("Base URL"), "http://127.0.0.1:9000/v1");
+	await type(field("Model"), "qwen");
+	await type(field("Context window"), "8192");
+	await type(field("Output cap"), "1024");
+	await click("Routing");
+	await click("Move Big plans up");
+	await click("Save");
+	await settle();
+	await click("Servers");
+	expect(button("Test and save").disabled).toBe(true);
+	await click("Load latest");
+	await click("Test and save");
+	await settle();
+	expect(sent.filter((request) => request.op === "routing-endpoint")).toMatchObject([{ version: "v2" }]);
+});
+
+test("a removal asked before another change needs the latest version first", async () => {
+	await page();
+	await click("Servers");
+	await click("Remove studio…");
+	await click("Routing");
+	await click("Move Big plans up");
+	await click("Save");
+	await settle();
+	await click("Servers");
+	expect(() => button("Remove server")).toThrow();
+	await click("Load latest");
+	await click("Remove server");
+	await settle();
+	expect(sent.filter((request) => request.op === "routing-remove")).toEqual([
+		{ op: "routing-remove", endpointId: "studio", version: "v2" },
+	]);
 });
 
 test("a remote URL cannot be marked as running on this machine", async () => {

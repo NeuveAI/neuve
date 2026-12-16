@@ -100,8 +100,20 @@ function Provider({ provider, disabled }: { provider: ProviderSettings; disabled
 	);
 }
 
-function DefaultModel({ settings, disabled }: { settings?: HostSettings; disabled: boolean }) {
+function DefaultModel({ settings, disabled, onRouting }: {
+	settings?: HostSettings;
+	disabled: boolean;
+	onRouting: () => void;
+}) {
 	const [action, setAction] = useState<{ busy?: boolean; error?: string }>({});
+	// Routing's own default or Automatic models decide new chats, so the saved pick here has no effect.
+	if (settings?.routingDefault && !settings.modelOverride) {
+		return (
+			<Row id="default-model-label" label="Default model" description="Set in Usage & routing">
+				<Button variant="outline" onClick={onRouting}>Open Usage & routing</Button>
+			</Row>
+		);
+	}
 	const chosen = settings?.modelOverride || settings?.model;
 	const value = chosen ? `${chosen.provider}/${chosen.modelId}` : "";
 	const available = new Set(settings?.models.map((model) => `${model.provider}/${model.modelId}`));
@@ -441,7 +453,7 @@ export function Settings(
 										/>
 									</Group>
 									<Group title="Models">
-										<DefaultModel settings={result.settings} disabled={offline} />
+										<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
 									</Group>
 									<Group title="About">
 										<Row

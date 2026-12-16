@@ -143,14 +143,16 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 	onAdding: (adding: boolean) => void;
 }) {
 	const [editing, setEditing] = useState<string>();
-	const [removing, setRemoving] = useState<string>();
+	// A removal carries the version it was asked on, so a change made meanwhile is never overwritten.
+	const [removing, setRemoving] = useState<{ id: string; version: string }>();
 	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
 	const endpoints = view.config.endpoints;
+	const forms = !disabled;
 
-	async function remove(id: string) {
+	async function remove({ id, version }: { id: string; version: string }) {
 		setAction({ busy: true });
 		try {
-			onView(await host.request<RoutingView>({ op: "routing-remove", endpointId: id, version: view.version }));
+			onView(await host.request<RoutingView>({ op: "routing-remove", endpointId: id, version }));
 			setRemoving(undefined);
 			setAction({ message: `Removed ${id}.` });
 		} catch (error) {
@@ -162,7 +164,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 		<div className="flex flex-col gap-6">
 			<Group
 				title="Servers"
-				action={!adding && !disabled && (
+				action={!adding && forms && endpoints.length > 0 && (
 					<Button variant="outline" size="sm" onClick={() => {
 						setEditing(undefined);
 						onAdding(true);
@@ -171,14 +173,14 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 					</Button>
 				)}
 			>
-				{!endpoints.length && !adding && (
+				{!endpoints.length && !(adding && forms) && (
 					<div className="flex flex-col items-start gap-3 py-4">
 						<p className="text-xs/relaxed text-muted-foreground">No servers connected.</p>
-						{!disabled && <Button onClick={() => onAdding(true)}>Connect a server</Button>}
+						{forms && <Button onClick={() => onAdding(true)}>Connect a server</Button>}
 					</div>
 				)}
 				{endpoints.map((endpoint) =>
-					editing === endpoint.id
+					forms && editing === endpoint.id
 						? (
 							<ServerForm
 								key={endpoint.id}
@@ -212,15 +214,24 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 										</span>
 									</>
 								}
-								footer={removing === endpoint.id && (
-									<Confirm
-										action="Remove server"
-										busy={action.busy}
-										onConfirm={() => void remove(endpoint.id)}
-										onCancel={() => setRemoving(undefined)}
-									>
-										Remove {endpoint.id}? Clear it from the default, Automatic and rules first.
-									</Confirm>
+								footer={forms && removing?.id === endpoint.id && (
+									removing.version === view.version
+										? (
+											<Confirm
+												action="Remove server"
+												busy={action.busy}
+												onConfirm={() => void remove(removing)}
+												onCancel={() => setRemoving(undefined)}
+											>
+												Remove {endpoint.id}? Clear it from the default, Automatic and rules first.
+											</Confirm>
+										)
+										: (
+											<Stale
+												onReload={() => setRemoving({ id: endpoint.id, version: view.version })}
+												onCancel={() => setRemoving(undefined)}
+											/>
+										)
 								)}
 							>
 								<Button
@@ -234,12 +245,12 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 								>
 									Edit
 								</Button>
-								{removing !== endpoint.id && (
+								{removing?.id !== endpoint.id && (
 									<Button
 										variant="ghost"
 										aria-label={`Remove ${endpoint.id}…`}
 										disabled={disabled || action.busy}
-										onClick={() => setRemoving(endpoint.id)}
+										onClick={() => setRemoving({ id: endpoint.id, version: view.version })}
 									>
 										Remove…
 									</Button>
@@ -247,7 +258,7 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 							</Row>
 						)
 				)}
-				{adding && (
+				{adding && forms && (
 					<ServerForm
 						view={view}
 						onDone={(next) => {
@@ -259,6 +270,19 @@ export function Servers({ view, onView, disabled, adding, onAdding }: {
 			</Group>
 			{action.error && <Problem>{action.error}</Problem>}
 			{action.message && <Status>{action.message}</Status>}
+		</div>
+	);
+}
+
+/** Says routing changed since an edit began, with a way to continue from the latest version. */
+function Stale({ onReload, onCancel }: { onReload: () => void; onCancel: () => void }) {
+	return (
+		<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
+			<Problem>Routing changed since you started. Load the latest to continue.</Problem>
+			<div className="flex shrink-0 gap-2">
+				<Button variant="outline" onClick={onReload}>Load latest</Button>
+				<Button variant="ghost" onClick={onCancel}>Cancel</Button>
+			</div>
 		</div>
 	);
 }
@@ -293,7 +317,21 @@ export function ServerForm({ view, initial, onDone }: {
 	const [found, setFound] = useState<string[]>();
 	const [action, setAction] = useState<{ busy?: "test" | "list"; error?: string }>({});
 	const [more, setMore] = useState(() => !!(initial?.revision || initial?.rates));
+	// The form saves against the version it opened on, so a change made meanwhile is never overwritten.
+	const [version, setVersion] = useState(view.version);
+	const stale = version !== view.version;
 	const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((last) => ({ ...last, [key]: value }));
+	// A typed key belongs to one destination, so a new name, URL or no-key choice drops it.
+	const destination = (next: Partial<Pick<Draft, "id" | "baseUrl" | "auth">>) => {
+		setDraft((last) => ({ ...last, ...next, key: "" }));
+		setFound(undefined);
+	};
+	function reload() {
+		if (initial) setDraft(draftOf(initial));
+		setVersion(view.version);
+		setFound(undefined);
+		setAction({});
+	}
 	// A saved key is kept for the same name and URL, so leaving the field empty keeps it.
 	const keeps = !!initial && initial.auth === "key" && draft.auth === "key"
 		&& initial.baseUrl === draft.baseUrl.trim().replace(/\/+$/, "");
@@ -317,6 +355,7 @@ export function ServerForm({ view, initial, onDone }: {
 	}
 
 	async function save() {
+		if (stale) return;
 		const checked = endpointOf(draft);
 		if ("problem" in checked) return setAction({ error: checked.problem });
 		if (draft.auth === "key" && !draft.key && !keeps) return setAction({ error: "Enter the API key." });
@@ -326,7 +365,7 @@ export function ServerForm({ view, initial, onDone }: {
 				op: "routing-endpoint",
 				endpoint: checked.endpoint,
 				...(draft.auth === "key" && draft.key ? { key: draft.key } : {}),
-				version: view.version,
+				version,
 			});
 			// The key lives only in the host's keychain from here on.
 			setDraft((last) => ({ ...last, key: "" }));
@@ -363,7 +402,7 @@ export function ServerForm({ view, initial, onDone }: {
 						maxLength={48}
 						disabled={!!initial || busy}
 						value={draft.id}
-						onChange={(event) => set("id", event.target.value.toLowerCase())}
+						onChange={(event) => destination({ id: event.target.value.toLowerCase() })}
 					/>
 				</Field>
 				<Field id={`${id}-url`} label="Base URL" hint="Include the API prefix, such as /v1.">
@@ -377,13 +416,9 @@ export function ServerForm({ view, initial, onDone }: {
 						value={draft.baseUrl}
 						onChange={(event) => {
 							const value = event.target.value;
-							setDraft((last) => ({
-								...last,
-								baseUrl: value,
-								// Only loopback can be local, so a URL elsewhere goes back to remote.
-								location: loopback(value) ? last.location : "remote",
-							}));
-							setFound(undefined);
+							destination({ baseUrl: value });
+							// Only loopback can be local, so a URL elsewhere goes back to remote.
+							if (!loopback(value)) set("location", "remote");
 						}}
 					/>
 				</Field>
@@ -405,7 +440,7 @@ export function ServerForm({ view, initial, onDone }: {
 						aria-labelledby={`${id}-auth`}
 						value={draft.auth}
 						options={AUTHS}
-						onChange={(value) => set("auth", value)}
+						onChange={(value) => value === "none" ? destination({ auth: value }) : set("auth", value)}
 					/>
 				</div>
 			</div>
@@ -546,13 +581,14 @@ export function ServerForm({ view, initial, onDone }: {
 				)}
 			</div>
 
+			{stale && !busy && <Stale onReload={reload} onCancel={() => onDone()} />}
 			<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
 				<p className="text-xs/relaxed">
 					Testing can incur charges. It makes up to four synthetic calls of 192 output tokens each, and may
 					repeat once with reasoning off.
 				</p>
 				<div className="flex shrink-0 gap-2">
-					<Button type="submit" disabled={busy}>
+					<Button type="submit" disabled={busy || stale}>
 						{action.busy === "test" ? "Testing…" : "Test and save"}
 					</Button>
 					<Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>Cancel</Button>

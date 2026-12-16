@@ -22,7 +22,24 @@ export const WORK: Record<Work, string> = {
 	recap: "Recaps",
 };
 
-export const routeKey = (model: RouteRef) => `${model.provider}/${model.modelId}`;
+const usd = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 2,
+});
+const fine = new Intl.NumberFormat("en-US", {
+	style: "currency",
+	currency: "USD",
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 4,
+});
+
+/** Dollars that never round a positive amount down to zero. */
+export const dollars = (value: number) =>
+	value > 0 && value < 0.0001 ? "<$0.0001" : value > 0 && value < 0.01 ? fine.format(value) : usd.format(value);
+
+export const routeKey =(model: RouteRef) => `${model.provider}/${model.modelId}`;
 
 /** How usage groups a route. A server's model is one group across its tests and edits, and any other route is its own. */
 export function usageKey(model: RouteRef) {
@@ -171,14 +188,19 @@ export function ledger(rows: readonly RoutingUsageRow[], measure: Measure): Ledg
 	const lines = new Map<string, RoutingUsageRow[]>();
 	for (const row of rows) {
 		const key = usageKey(row.model);
-		lines.set(key, [...lines.get(key) ?? [], row]);
+		const line = lines.get(key);
+		if (line) line.push(row);
+		else lines.set(key, [row]);
 	}
 	return [...lines.entries()]
 		.map(([key, values]) => ({
 			key,
 			model: values[0]!.model,
 			accounts: [...new Set(values.flatMap((value) => value.account ? [value.account] : []))],
-			rows: [...values].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+			rows: values
+				.map((row) => ({ row, time: Date.parse(row.at) }))
+				.sort((a, b) => b.time - a.time)
+				.map(({ row }) => row),
 			totals: totals(values),
 		}))
 		.sort((a, b) =>

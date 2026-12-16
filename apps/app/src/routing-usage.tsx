@@ -9,6 +9,7 @@ import {
 	choices,
 	costText,
 	daily,
+	dollars,
 	filterRows,
 	ledger,
 	type Ledger,
@@ -28,19 +29,6 @@ import { Problem, Segmented, Select, Status } from "./settings-layout";
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat("en-US");
-const usd = new Intl.NumberFormat("en-US", {
-	style: "currency",
-	currency: "USD",
-	minimumFractionDigits: 2,
-	maximumFractionDigits: 2,
-});
-const fine = new Intl.NumberFormat("en-US", {
-	style: "currency",
-	currency: "USD",
-	minimumFractionDigits: 2,
-	maximumFractionDigits: 4,
-});
-const dollars = (value: number) => value > 0 && value < 0.01 ? fine.format(value) : usd.format(value);
 const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
@@ -187,7 +175,7 @@ export function UsageView({ active, models, onConnect }: {
 						{measure === "tokens" ? "Tokens" : "Charged and estimated, USD"}
 					</p>
 					<p className="text-2xl font-semibold tracking-tight tabular-nums">
-						{measure === "tokens" ? exact.format(sum.tokens) : totalCost(sum, usd.format)}
+						{measure === "tokens" ? exact.format(sum.tokens) : totalCost(sum, dollars)}
 					</p>
 					<Coverage sum={sum} />
 				</div>

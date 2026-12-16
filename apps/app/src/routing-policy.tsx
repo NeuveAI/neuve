@@ -488,11 +488,13 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 					label="Default model"
 					description={override
 						? `ACE_MODEL starts new chats on ${modelName(override, models)}`
+						: policy.enabled && policy.automatic.length
+						? "Used before Automatic models when a task's complexity is unknown"
 						: "For work no rule matches"}
 				>
 					<RouteSelect
 						label="Default model"
-						empty="Host default"
+						empty={policy.enabled && policy.automatic.length ? "None, Automatic models decide" : "Host default"}
 						models={models}
 						policy={policy}
 						disabled={locked}

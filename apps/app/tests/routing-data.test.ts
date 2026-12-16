@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { daily, day, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
+import { daily, day, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -85,6 +85,21 @@ test("each day holds its own calls, and the lightest routes fold into one series
 
 test("cost series leave out routes with no price", () => {
 	expect(series(rows, "cost").map((line) => line.key)).toEqual(["anthropic/claude-x"]);
+});
+
+test("a small positive cost never reads as zero", () => {
+	expect(dollars(0.004)).toBe("$0.004");
+	expect(dollars(0.00001)).toBe("<$0.0001");
+	expect(dollars(0)).toBe("$0.00");
+	expect(totalCost(totals([row({ pricing: "reported", costUsd: 0.003 })]), dollars)).toBe("$0.003");
+});
+
+test("one busy route keeps every call, newest first", () => {
+	const busy = Array.from({ length: 12_000 }, (_, index) => row({ at: new Date(NOW - index * 1000).toISOString() }));
+	const [line] = ledger(busy.toReversed(), "tokens");
+	expect(line!.totals.calls).toBe(12_000);
+	expect(line!.rows[0]!.at).toBe(busy[0]!.at);
+	expect(line!.rows.at(-1)!.at).toBe(busy.at(-1)!.at);
 });
 
 test("the ledger lists each route once, heaviest first, newest call first", () => {
