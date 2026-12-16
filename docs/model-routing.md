@@ -36,6 +36,8 @@ Pick a model for one chat or set the default for new chats in General. If you re
 
 For task-specific choices, open Routing. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains. Enabling a routing default or Automatic pool supersedes the General default. With rules alone, the General default still handles unmatched chats.
 
+Choose caption and recap destinations with the same care as the chat model. Captions can include tool arguments, status, narration and earlier labels. Recaps also use the request and final answer. These can contain code. Use local-only routing or an allowlist to keep all of them on approved deployments.
+
 Use the name shown by `neuve ace models` to start a channel from the project directory. The chat remembers the tested deployment even if you reuse the name later.
 
 ```sh

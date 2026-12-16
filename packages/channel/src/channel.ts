@@ -2068,7 +2068,7 @@ export class Channel {
 				if (!isStale(group, captions[key])) continue;
 				const previous = segment.groups.slice(Math.max(0, index - 3), index)
 					.flatMap((earlier) => captions[earlier.calls[0]!.id]?.text || []);
-				const result = await caption(pickFor, segment.request, group, previous, signal);
+				const result = await caption(pickFor, group, previous, signal);
 				if (!result) continue;
 				const { text, receipt } = result;
 				const value = { calls: group.calls.map((call) => call.id), text, done: group.closed };

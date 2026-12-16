@@ -322,11 +322,19 @@ test("caption and recap choices are scoped, independent and recorded without tra
 		{ name: "Summaries", purpose: "recap", prefer: [endpointRef(other)], fallback: "hold" },
 	];
 	const watch = await run.watch();
-	labels.setResponses([fauxAssistantMessage("Inspecting repository"), fauxAssistantMessage("Inspected repository")]);
-	recaps.setResponses([fauxAssistantMessage("Read the project description")]);
+	const prompts: string[] = [];
+	labels.setResponses(["Inspecting repository", "Inspected repository"].map(text => request => {
+		prompts.push(JSON.stringify(request.messages));
+		return fauxAssistantMessage(text);
+	}));
+	recaps.setResponses([fauxAssistantMessage('Read "README.md"')]);
 	run.script(fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
 	expect(await wait(await run.request({ ...ask, text: "Confidential request" }))).toBe("done");
-	await watch.until("recap");
+	expect((await watch.until("recap")).text).toBe('Read "README.md"');
+	// A separate caption deployment needs the action and status, without the original request or tool output.
+	expect(prompts.join(" ")).toContain("README.md");
+	expect(prompts.join(" ")).not.toContain("Confidential request");
+	expect(prompts.join(" ")).not.toContain("hello");
 	const rows = (await entries()).filter(entry => entry.kind === "neuve.auxiliary-usage").map(entry => entry.data);
 	expect(server.state.callCount).toBe(0);
 	expect(rows).toHaveLength(labels.state.callCount + recaps.state.callCount);
