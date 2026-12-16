@@ -148,9 +148,9 @@ function paths(): string[] {
 }
 
 /** Existing CLI channels remain visible without having to open their projects again. */
-export async function list(): Promise<Project[]> {
+export async function list(channels: readonly catalog.Listing[] = catalog.list()): Promise<Project[]> {
 	const found = await Promise.all(
-		[...new Set([...paths(), ...catalog.list().map((channel) => channel.project)])].map(project),
+		[...new Set([...paths(), ...channels.map((channel) => channel.project)])].map(project),
 	);
 	return [...new Map(found.map((value) => [value.path, value])).values()];
 }

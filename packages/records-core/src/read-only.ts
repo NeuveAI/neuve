@@ -105,17 +105,11 @@ export const openAsItStands = (path: string) => {
  * Some file systems, HFS+ among them, keep modification times in whole seconds, so a change within
  * the second the file last changed wouldn't show. Starting after that second means any later change does.
  */
-const waitOutLastChange = (path: string) => {
-  const wait =
-    (Math.floor(statSync(path).mtimeMs / 1_000) + 1) * 1_000 - Date.now();
-  if (wait > 0)
-    Atomics.wait(
-      new Int32Array(new SharedArrayBuffer(4)),
-      0,
-      0,
-      Math.min(wait, 1_000),
-    );
-};
+const settleDelay = (path: string) =>
+  Math.min(
+    1_000,
+    (Math.floor(statSync(path).mtimeMs / 1_000) + 1) * 1_000 - Date.now(),
+  );
 
 /**
  * A check that a file with no WAL still is what it was. A writer creates the WAL and its checkpoint
@@ -144,16 +138,19 @@ export class StoreChangedDuringRead extends Error {
  * One read of a database as it stands. With no WAL the read takes no locks, so a writer arriving
  * during it could mix states. A file that didn't change was read whole; anything else is refused.
  */
-export const readAsItStands = <A>(
+const readSnapshot = <A>(
   path: string,
   read: (database: DatabaseSync) => A,
+  wait: boolean,
 ): { readonly value: A; readonly withoutLog: boolean } => {
   const { database, withoutLog } = openAsItStands(path);
   let unchanged = () => true;
   let value: A;
   try {
     if (withoutLog) {
-      waitOutLastChange(path);
+      const delay = wait ? settleDelay(path) : 0;
+      if (delay > 0)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
       unchanged = watchUnchanged(path);
     }
     value = read(database);
@@ -162,6 +159,23 @@ export const readAsItStands = <A>(
     if (!unchanged()) throw new StoreChangedDuringRead(path);
   }
   return { value, withoutLog };
+};
+
+export const readAsItStands = <A>(
+  path: string,
+  read: (database: DatabaseSync) => A,
+) => readSnapshot(path, read, true);
+
+/** Leave the host free during a closed file's timestamp guard. Open and check the file after yielding. */
+export const readAsItStandsAsync = async <A>(
+  path: string,
+  read: (database: DatabaseSync) => A,
+) => {
+  if (walWithoutLog(path)) {
+    const delay = settleDelay(path);
+    if (delay > 0) await Bun.sleep(delay);
+  }
+  return readSnapshot(path, read, false);
 };
 
 /** What a reader says when `withoutLog` is true. */
