@@ -351,7 +351,9 @@ export type RoutingView = {
 	warnings: string[];
 	version: string;
 };
-export type RoutingRequest =
+export type RoutingRequest = Extract<HostRequest, { op: "routing" | `routing-${string}` }>;
+
+export type HostRequest =
 	| { op: "routing" }
 	| { op: "routing-limits" }
 	| { op: "routing-discover"; baseUrl: string; endpointId: string; auth: "key" | "none"; key?: string }
@@ -359,10 +361,7 @@ export type RoutingRequest =
 	| { op: "routing-remove"; endpointId: string; version: string }
 	| { op: "routing-policy"; policy: RoutingPolicy; version: string }
 	| { op: "routing-preview"; task: RoutingTask; policy?: RoutingPolicy }
-	| { op: "routing-usage" };
-
-export type HostRequest =
-	| RoutingRequest
+	| { op: "routing-usage" }
 	| { op: "hello" }
 	/** Publish this local client's current channel layout, or unregister it. */
 	| { op: "window"; value: WindowState | null }
