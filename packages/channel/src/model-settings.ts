@@ -224,7 +224,7 @@ export class ModelSettings {
 				const tools = agent.tools.filter(tool => !deferredPluginTool(tool) &&
 					(task.purpose === "plan" ? planTools.has(tool.name) : aceTool(tool.name, !this.role(chat))));
 				// Only render Ace's own sections before binding. Pi runs extension hooks during generation.
-				const sections = routed ? agent.extensions.find(extension => extension.name === "ace-channel")?.sections ?? [] : [];
+				const sections = agent.extensions.find(extension => extension.name === "ace-channel")?.sections ?? [];
 				const target = { conversationId: chat, read: harness, ...(agent.cwd ? { cwd: agent.cwd } : {}) };
 				const env = sections.length ? await this.environmentFor?.(target, context) : undefined;
 				const parts = [agent.instructions];

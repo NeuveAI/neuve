@@ -162,13 +162,17 @@ test("the first chat chooses a window large enough for its tools before binding 
 	expect(server.state.callCount).toBe(1);
 });
 
-test("Automatic counts project instructions before choosing a first chat model", async () => {
-	const { run, config, server, wait } = await setup();
+test("the General default and Automatic count project instructions before binding a first chat", async () => {
 	const small = { ...local, id: "small", contextWindow: 8192, maxOutputTokens: 1024 };
+	const { run, config, server, wait, entries } = await setup({ defaultModel: async () => endpointRef(small) });
 	const smallServer = offer(run, small);
 	config.endpoints.push(small);
-	config.policy.automatic = [endpointRef(small), route];
 	await writeFile(join(run.lane.path, "AGENTS.md"), "Use this project convention.\n".repeat(1100));
+	config.policy.enabled = false;
+	await expect(run.request(ask)).rejects.toThrow("context window");
+	expect((await entries()).some(entry => entry.model?.[0]?.role === "user")).toBe(false);
+	config.policy.enabled = true;
+	config.policy.automatic = [endpointRef(small), route];
 	server.setResponses([fauxAssistantMessage("Checked")]);
 	expect(await wait(await run.request(ask))).toBe("done");
 	const decision = (await run.channel.info()).chats[0]?.decision;
