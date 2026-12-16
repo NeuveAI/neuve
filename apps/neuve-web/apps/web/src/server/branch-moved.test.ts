@@ -291,6 +291,7 @@ test("an isolated chat's commit on its door ref stays open until the chat rewrit
   const chat = "refs/neuve/agents/0eeb3a94e21d-1-6c1f2a"
   const reviewed = commit(at, "chat")
   git(at, "update-ref", chat, reviewed)
+  git(at, "update-ref", `${chat}-work`, reviewed)
   git(at, "update-ref", `refs/neuve/reviews/${reviewed}`, reviewed)
   git(at, "checkout", "--quiet", "main")
   const ended = async () =>
@@ -301,7 +302,8 @@ test("an isolated chat's commit on its door ref stays open until the chat rewrit
     )
   expect(await ended()).toEqual({})
 
-  // The chat amends its commit: the door's ref moves, and the reviewed head is on no ref that counts.
+  // The chat amends its commit: the door's ref moves, and the reviewed head is on no ref that
+  // counts, even while a stale copy of its working tree still sits on it.
   git(at, "checkout", "--quiet", "--detach", reviewed)
   git(at, "commit", "--quiet", "--amend", "-m", "chat, amended")
   git(at, "update-ref", chat, "HEAD")

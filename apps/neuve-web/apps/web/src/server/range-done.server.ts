@@ -26,7 +26,7 @@ import { git as run, spawnGit } from "./git.server"
  *
  * Only branches, remote branches, tags and an isolated chat's head
  * (`refs/neuve/agents/<chat>`, where its commits arrive in place of a
- * branch) count as refs: Neuve's other refs (`refs/neuve/reviews/<head>`)
+ * branch; not its working tree's `-work` ref) count as refs: Neuve's other refs (`refs/neuve/reviews/<head>`)
  * and other tools' refs keep commits from pruning, not a range open.
  *
  * A git failure (a repository git refuses, a broken object database, a git
@@ -47,6 +47,9 @@ const COUNTED_REFS = [
   "refs/tags",
   "refs/neuve/agents",
 ]
+
+/** The door's copy of a chat's uncommitted working tree: never what holds its commits. */
+const WORKING_TREE = /^refs\/neuve\/agents\/.*-work$/
 
 /** A full commit ID; anything else from the store is never handed to git. */
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -145,6 +148,7 @@ async function present(at: string, oids: ReadonlyArray<string>, refs: string) {
   const tags = new Set<string>()
   for (const ref of lines(refs)) {
     const [oid, type, name] = ref.split(" ")
+    if (WORKING_TREE.test(name)) continue
     if (type === "commit") {
       tips.add(oid)
       if (!name.startsWith("refs/tags/")) branches.set(name, oid)
