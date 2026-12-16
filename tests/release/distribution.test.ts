@@ -2006,10 +2006,10 @@ if [ "$destination" = "$NEUVE_KILL_FOLDER" ]; then kill -KILL "$PPID"; fi
     }, 30_000);
 
     // A claim is not an installed agent. Retry must bootstrap it, and other prefixes must leave it alone.
-    test.skipIf(process.platform !== "darwin")(
-      "reclaims only its own killed agent claim and rolls it back on failure",
-      async () => {
-        for (const shell of installerShells) {
+    for (const shell of installerShells)
+      test.skipIf(process.platform !== "darwin")(
+        `reclaims only its own killed agent claim and rolls it back on failure: ${shell}`,
+        async () => {
           await using context = await fresh();
           const wrappers = join(context.directory, "wrappers");
           const calls = join(context.directory, "calls");
@@ -2108,10 +2108,9 @@ shift
           expect(await snapshot(context.prefix)).toEqual(previous);
           success(await install({ ...context, env }, [], shell));
           expect(await readFile(plist, "utf8")).toBe(complete);
-        }
-      },
-      120_000,
-    );
+        },
+        120_000,
+      );
 
     // Ownership may change in mkdir itself, after it succeeds and before the under-lock check.
     test("uninstall refuses ownership lost during lock creation without changing the prefix", async () => {

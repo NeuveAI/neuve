@@ -143,11 +143,18 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 		});
 		await session(bus, async client => {
 			await client.request(save);
-			const settings = await client.request<Settings>({ op: "settings", fresh: true });
-			expect(JSON.stringify(settings)).not.toContain(save.value);
-			expect(settings.plugins.find(plugin => plugin.name === key.plugin)?.credentials).toContainEqual(
-				expect.objectContaining({ name: key.name, stored: true }),
-			);
+			// Settings never waits on a slow keychain read; like the app, poll while the key is waiting.
+			const credential = async (fresh?: true) => {
+				const settings = await client.request<Settings>({ op: "settings", ...fresh && { fresh } });
+				expect(JSON.stringify(settings)).not.toContain(save.value);
+				return settings.plugins.find(plugin => plugin.name === key.plugin)?.credentials.find(found => found.name === key.name);
+			};
+			let saved = await credential(true);
+			for (const deadline = Date.now() + 15_000; saved?.waiting && Date.now() < deadline;) {
+				await Bun.sleep(250);
+				saved = await credential();
+			}
+			expect(saved).toEqual({ name: key.name, source: "keychain", stored: true });
 			await client.request({ op: "plugin-key-remove", ...key });
 			const info = await client.channel<ChannelInfo>(channel, { op: "info" });
 			expect(info.chats[0]?.cwd).toBe(lane);
