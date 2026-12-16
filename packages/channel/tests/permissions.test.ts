@@ -25,6 +25,24 @@ test("only complete, understood commands receive an automatic grant", () => {
 	expect(commandDecision("echo 'curl example.org'", full, false)).toBe("allow");
 });
 
+test("wrapping a command preserves built-in blocks, Deny and Ask in Full access", () => {
+	for (const prefix of ["timeout 60", "timeout -k 2 -s TERM 30s", "gtimeout --signal=TERM -- 5", "nice -n 2",
+		"time", "time -p", "/usr/bin/time -p", "stdbuf -o L -e0", "xargs", "xargs -0 -P 2 -n 1", "env TEST=x timeout 10 nice"]) {
+		for (const command of ["git push --force", "git push origin main", "rm -rf ~"])
+			expect(commandDecision(prefix + " " + command, full, false)).toHaveProperty("deny");
+		expect(commandDecision(prefix + " git push origin feature", full, false)).toBe("ask");
+		expect(commandDecision(prefix + " git status", full, false)).toBe("allow");
+	}
+	for (const command of ["eval 'git push -f'", "eval 'git push' 'origin main'", "timeout 1 sh -c 'git push origin main'", "builtin eval 'echo ok; curl example.org'"])
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+	expect(commandDecision("eval 'git push origin feature'", full, false)).toBe("ask");
+	expect(commandDecision("timeout 2 sudo git status", { ...full, deny: ["sudo *"] }, false)).toHaveProperty("deny");
+	expect(commandDecision("command -v curl", full, false)).toBe("allow");
+	expect(commandDecision("echo timeout 2 git push -f", full, false)).toBe("allow");
+	for (const command of ["timeout 3 echo unknown", "eval 'echo unknown'", "env xargs echo unknown"])
+		expect(commandDecision(command, { ...rules, allow: ["timeout *", "eval *", "env *"] }, false)).toBe("default");
+});
+
 test("destructive defaults hold in Full access and coordinator status only changes forced pushes", () => {
 	for (const option of ["--force", "-f", "-uf", "--force-with-lease", "--force-with-lease=main:x", "--force-if-includes", "+HEAD:feature"]) {
 		const command = "git -C repo push origin " + option;
@@ -36,6 +54,19 @@ test("destructive defaults hold in Full access and coordinator status only chang
 		expect(commandDecision(command, full, true)).toHaveProperty("deny");
 	}
 	expect(commandDecision("rm -rf build", full, false)).toBe("allow");
+});
+
+test("the channel also checks the push options supplied by Git configuration", () => {
+	for (const command of ["git -c remote.origin.push=+HEAD:main push origin", "git -cremote.origin.push=+HEAD:main push origin"]) {
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+		expect(commandDecision(command, full, true)).toBe("ask");
+	}
+	for (const command of ["git -c remote.origin.mirror=true push", "git -c remote.origin.push=:main push origin", "git -c remote.origin.push=main push origin"])
+		expect(commandDecision(command, full, true)).toHaveProperty("deny");
+	expect(commandDecision("git -c color.ui=false push origin feature", full, false)).toBe("ask");
+	for (const command of ["F=-f; git push $F", 'git -c remote.origin.push="$branch" -C "$PWD" push', "git --config-env=remote.origin.push=PUSH push origin"])
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+	expect(commandDecision('git -C "$PWD" push origin feature', full, false)).toBe("ask");
 });
 
 test("a pasted command keeps its quotes, and a grant still covers only that command", () => {

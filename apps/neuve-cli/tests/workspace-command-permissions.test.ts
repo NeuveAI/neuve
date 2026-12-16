@@ -27,6 +27,7 @@ import { approvalRecords } from "../src/workspace-chat-runtime.ts";
 const commands = [
   "touch ../allowed",
   "touch ../denied",
+  "nice touch wrapped",
   "touch ask",
   "touch after",
   undefined,
@@ -103,7 +104,7 @@ async function exercise(
       permissions: {
         mode: fullAccess ? "full-access" : "ask",
         allow: ["touch ../allowed", "touch after"],
-        deny: ["touch ../denied"],
+        deny: ["touch ../denied", "touch wrapped"],
         ask: ["touch ask"],
       },
       previous: {
@@ -148,11 +149,12 @@ async function exercise(
         channel.log
           .filter((entry) => entry.event === "command.permission")
           .map((entry) => entry.fields?.decision);
-      expect(decisions()).toEqual(["allow", "deny", "ask", "allow"]);
+      expect(decisions()).toEqual(["allow", "deny", "deny", "ask", "allow"]);
       const files = await readdir(channel.lane.path);
       const parent = await readdir(join(channel.lane.path, ".."));
       expect(parent).toContain("allowed");
       expect(files).toContain("after");
+      expect(files).not.toContain("wrapped");
       expect(files.includes("ask")).toBe(fullAccess);
       expect(parent).not.toContain("denied");
 
@@ -168,7 +170,14 @@ async function exercise(
       expect(
         await channel.request({ op: "wait", submission: next.submission }),
       ).toBe("done");
-      expect(decisions()).toEqual(["allow", "deny", "ask", "allow", "deny"]);
+      expect(decisions()).toEqual([
+        "allow",
+        "deny",
+        "deny",
+        "ask",
+        "allow",
+        "deny",
+      ]);
       expect(await readdir(channel.lane.path)).not.toContain("revoked");
     } finally {
       await watch.stop();
