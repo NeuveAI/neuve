@@ -15,17 +15,25 @@ const usage = z.looseObject({
 	prompt_tokens: z.int().positive(),
 	completion_tokens: z.int().positive(),
 });
-const names = z.looseObject({data: z.array(z.looseObject({id: z.string().trim().min(1).max(256).regex(/^[^\p{Cc}]+$/u)})).max(4096)});
+const names = z.object({data: z.array(z.object({
+	id: z.string().trim().min(1).max(256).regex(/^[^\p{Cc}]+$/u),
+	max_model_len: z.int().positive().optional().catch(undefined),
+})).max(4096)});
 
-export async function discover(baseUrl: string, key?: string, transport = fetch) {
+async function listModels(baseUrl: string, key: string | undefined, transport: typeof fetch, signal?: AbortSignal) {
+	const timeout = AbortSignal.timeout(10_000);
 	const result = await transport(baseUrl + "/models", {
 		headers: key ? {authorization: "Bearer " + key} : {},
-		redirect: "error", credentials: "omit", signal: AbortSignal.timeout(10_000),
+		redirect: "error", credentials: "omit", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 	}).catch(() => undefined);
 	if (!result?.ok) throw new Error("Cannot list models. Check the URL and key, or enter the model manually.");
 	const list = names.safeParse(await result.json().catch(() => null));
 	if (!list.success) throw new Error("Expected a list of model names. Enter the model manually.");
-	return [...new Set(list.data.data.map(model => model.id))].sort();
+	return list.data.data;
+}
+
+export async function discover(baseUrl: string, key?: string, transport = fetch) {
+	return [...new Set((await listModels(baseUrl, key, transport)).map(model => model.id))].sort();
 }
 
 function observation() {
@@ -79,6 +87,14 @@ const format = { type: "json_schema", json_schema: {
 export async function probe(endpoint: Endpoint, key?: string, transport = fetch, signal?: AbortSignal): Promise<NonNullable<Endpoint["verified"]>> {
 	const timeout = AbortSignal.timeout(90_000);
 	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	// The catalog is optional. vLLM advertises the deployed window, which can be below the training limit.
+	const models = await listModels(endpoint.baseUrl, endpoint.auth === "key" ? key : undefined, transport, deadline).catch(() => []);
+	if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
+	for (const model of models) {
+		if (model.id === endpoint.modelId && model.max_model_len && endpoint.contextWindow > model.max_model_len) {
+			throw new Error("The server reports a context window of " + model.max_model_len + " tokens. Enter that limit or less.");
+		}
+	}
 	// A reasoning model can spend the whole small test allowance before answering. Only the synthetic
 	// checks may try a different setting. Every capability must pass under the same wire options.
 	const target = {...endpoint, verified: undefined};

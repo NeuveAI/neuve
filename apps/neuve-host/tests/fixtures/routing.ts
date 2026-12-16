@@ -27,7 +27,8 @@ const server = Bun.serve({
 		const sent = {path, key: request.headers.get("authorization"), project: request.headers.get("OpenAI-Project")};
 		if (request.method === "GET") {
 			attempts.push(sent);
-			return Response.json({data:[{id:"team/model"},{id:"team/model"}]});
+			if (behavior === "manual") return new Response(null, {status:404});
+			return Response.json({data:[{id:"team/model"},{id:"team/model",max_model_len:32000}]});
 		}
 		const body = await request.json() as {max_tokens?: number; tools?: unknown; messages: {role: string}[]; response_format?: unknown; reasoning_effort?: string};
 		attempts.push({...sent, max: body.max_tokens, effort: body.reasoning_effort});
@@ -86,9 +87,10 @@ try {
 		assert.rejects(client.request({...connect, key:"concurrent-replacement"}), /changed/),
 	]);
 	assert.equal(saved.version,duplicate.version);
-	assert.equal(attempts.length,5);
+	assert.equal(attempts.length,6);
 	assert.equal(calls.set,1);
-	assert(attempts.slice(1).every(req=>req.path === "/tenant/v1/chat/completions"));
+	assert.equal(attempts[1]?.path, "/tenant/v1/models");
+	assert(attempts.slice(2).every(req=>req.path === "/tenant/v1/chat/completions"));
 	assert(attempts.every(req=>req.key === "Bearer " + key && req.project === null));
 	const tested = saved.config.endpoints[0]!;
 	assert(tested.verified?.structured && tested.verified.tools && tested.verified.usage);
@@ -115,7 +117,7 @@ try {
 	assert.equal(calls.set,1);
 	await assert.rejects(cli(["discover"],{...discover,baseUrl:server.url.origin+"/moved/v1"}),/Enter an API key/);
 	await assert.rejects(cli(["remove",endpoint.id],{}),/Remove this endpoint/);
-	assert.equal(attempts.length,5);
+	assert.equal(attempts.length,6);
 	const ask = () => catalog.completeSimple(model,{messages:[{role:"user",content:"test",timestamp:Date.now()}]}, {maxTokens:9000});
 	const message = await ask();
 	assert.equal(message.stopReason,"stop",message.errorMessage);
@@ -156,6 +158,11 @@ try {
 	refreshEndpoints(catalog);
 	assert(!catalog.getModel(ref.provider,ref.modelId));
 	const keyless = {...endpoint,auth:"none" as const,rates:{input:0,output:0,cacheRead:0,cacheWrite:0}};
+	const larger = {...keyless,contextWindow:32001};
+	await assert.rejects(probe(larger),/32000 tokens/);
+	assert.deepEqual(attempts.slice(count).map(req=>req.path), ["/tenant/v1/models"]);
+	behavior = "manual";
+	assert((await probe(larger)).tools);
 	behavior = "no-usage";
 	assert.equal((await probe(keyless)).usage,false);
 	assert(attempts.slice(count).every(req=>!req.key));

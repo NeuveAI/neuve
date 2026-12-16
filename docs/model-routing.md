@@ -19,7 +19,7 @@ neuve ace routing discover <<'JSON'
 JSON
 ```
 
-**Testing can incur charges.** Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. The host relies on the operator for window size and model quality.
+**Testing can incur charges.** The host first checks the window against the served model's `max_model_len` when available. Otherwise it relies on the limits you enter. Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. It does not measure model quality.
 
 ```sh
 neuve ace routing connect <<'JSON'
