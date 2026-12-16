@@ -13,6 +13,14 @@
       "types": "./.types/src/account.d.ts",
       "default": "./src/account.ts"
     },
+    "./routing": {
+      "types": "./.types/src/routing.d.ts",
+      "default": "./src/routing.ts"
+    },
+    "./routing-store": {
+      "types": "./.types/src/routing-store.d.ts",
+      "default": "./src/routing-store.ts"
+    },
     "./approval": {
       "types": "./.types/src/approval.d.ts",
       "default": "./src/approval.ts"
@@ -43,6 +51,7 @@
     }
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "@neuve/records-core": "workspace:*",
     "@neuve/records-schema": "workspace:*",
     "effect": "4.0.0",

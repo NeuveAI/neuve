@@ -1,0 +1,303 @@
+import { expect, test } from "bun:test";
+import { AccountStatus, type LimitWindow } from "../src/status.ts";
+import {
+  chooseRoute,
+  emptyRouting,
+  Endpoint,
+  endpointRef,
+  policyModels,
+  reviewReady,
+  RouteDecision,
+  ruleWarnings,
+  type RoutingInput,
+  type RouteCandidate,
+  type RouteRule,
+} from "../src/routing.ts";
+
+const now = Date.parse("2026-07-12T10:00:00Z");
+const at = (age = 0) => new Date(now - age * 60_000).toISOString();
+const local: Endpoint = {
+  id: "office",
+  baseUrl: "http://127.0.0.1:8000/inference/v1",
+  auth: "none",
+  location: "local",
+  modelId: "team/open",
+  contextWindow: 32000,
+  maxOutputTokens: 4000,
+  revision: "release",
+  verified: {
+    at: at(),
+    tools: true,
+    usage: true,
+    structured: true,
+    modelId: "open-2",
+  },
+};
+const workstation = endpointRef(local);
+const fast = { provider: "account:fast", modelId: "fast" };
+const large = { provider: "account:large", modelId: "opus" };
+const fastModel: RouteCandidate = {
+  ...fast,
+  account: "fast",
+  efforts: ["low"],
+  contextWindow: 128000,
+  maxOutputTokens: 8192,
+  images: true,
+};
+const largeModel: RouteCandidate = {
+  ...large,
+  account: "large",
+  efforts: ["low", "high"],
+  contextWindow: 200000,
+  maxOutputTokens: 128000,
+  images: true,
+  review: true,
+};
+const models: RouteCandidate[] = [
+  fastModel,
+  largeModel,
+  { ...workstation, review: true },
+];
+const rule: RouteRule = {
+  name: "Save large calls",
+  purpose: "implement",
+  complexity: "bounded",
+  below: { model: large, remainingPercent: 20 },
+  prefer: [workstation, fast],
+  fallback: "hold",
+};
+const config = () => ({
+  ...emptyRouting(),
+  endpoints: [local],
+  policy: {
+    enabled: true,
+    localOnly: false,
+    defaultModel: large,
+    reviews: true,
+    automatic: [fast, large, workstation],
+    rules: [rule],
+  },
+});
+const input = (overrides: Partial<RoutingInput> = {}): RoutingInput => ({
+  config: config(),
+  task: { purpose: "implement", complexity: "bounded" },
+  now,
+  candidates: models,
+  ...overrides,
+});
+const window = (utilization: number, age = 0): LimitWindow => ({
+  window: "five-hour",
+  status: "allowed",
+  utilization,
+  observedAt: at(age),
+});
+const account = (name: string, ...limits: LimitWindow[]) =>
+  AccountStatus.parse({
+    name,
+    kind: "claude-subscription",
+    signIn: { state: "signed-in" },
+    checkedAt: at(),
+    limits,
+    models: [
+      {
+        id: "opus",
+        resolvedModel: "full-name",
+        displayName: "Opus",
+        description: "",
+      },
+    ],
+  });
+
+test("preview and replay honor every applicable window, including a resolved alias, independent of catalog order", () => {
+  const statuses = [
+    account(
+      "large",
+      window(0.5),
+      { ...window(0.88), window: "weekly-model", model: "full-name" },
+      { ...window(0.99), window: "weekly-model", model: "other" },
+      { ...window(0.95), window: "overage" },
+    ),
+  ];
+  const decision = chooseRoute(input({ statuses }));
+  expect(decision).toMatchObject({
+    source: "rule",
+    rule: rule.name,
+    model: workstation,
+  });
+  expect(decision.reason).toContain("12%");
+  expect(
+    chooseRoute(input({ statuses, candidates: [...models].reverse() })),
+  ).toEqual(decision);
+  expect(RouteDecision.parse(JSON.parse(JSON.stringify(decision)))).toEqual(
+    decision,
+  );
+  expect(policyModels(config().policy)).toEqual([large, fast, workstation]);
+});
+
+test("capacity comparisons require a fresh applicable window, below excludes equality", () => {
+  for (const item of [
+    window(0.8),
+    window(0.95, 16),
+    window(0.93, -1),
+    { ...window(1), resetsAt: at() },
+    { ...window(0.99), model: "other" },
+    { window: "weekly" as const, status: "allowed" as const },
+  ]) {
+    const decision = chooseRoute(input({ statuses: [account("large", item)] }));
+    expect(decision.rule).toBeUndefined();
+    expect(decision.model).toEqual(workstation);
+  }
+});
+
+test("a pin and an existing conversation never fall through on exhaustion or policy revocation", () => {
+  const statuses = [account("large", { ...window(0), status: "rejected" })];
+  for (const selected of [
+    { pin: large },
+    { bound: large },
+    { bound: large, pin: workstation },
+  ]) {
+    const decision = chooseRoute(input({ statuses, ...selected }));
+    expect(decision.model).toBeUndefined();
+    expect(decision.reason).toContain("limit");
+    const restricted = config();
+    restricted.policy.localOnly = true;
+    expect(
+      chooseRoute(input({ ...selected, config: restricted })).reason,
+    ).toContain("local");
+  }
+  expect(chooseRoute(input({ pin: fast })).source).toBe("pin");
+  expect(chooseRoute(input({ bound: large })).source).toBe("session");
+});
+
+test("first matching rule owns fallback, thresholds and shadow warnings", () => {
+  const narrow = { ...rule, name: "Size", minInputTokens: 500 };
+  const configNow = config();
+  configNow.policy.rules = [rule, narrow];
+  expect(ruleWarnings(configNow.policy)).toHaveLength(1);
+  configNow.policy.rules = [narrow, rule];
+  expect(ruleWarnings(configNow.policy)).toHaveLength(0);
+  const state = input({
+    config: configNow,
+    statuses: [account("large", window(0.95))],
+    candidates: [largeModel],
+  });
+  expect(chooseRoute(state)).toMatchObject({ source: "hold", rule: rule.name });
+  configNow.policy.rules = [{ ...narrow, fallback: "default" }, rule];
+  expect(
+    chooseRoute({ ...state, task: { ...state.task, inputTokens: 500 } }),
+  ).toMatchObject({ source: "default", rule: "Size", model: large });
+});
+
+test("unknown work uses the explicit default, Automatic without an explicit default uses the chosen pool", () => {
+  const state = input({ task: { purpose: "chat" }, preferred: large });
+  expect(chooseRoute(state)).toMatchObject({ source: "default", model: large });
+  delete state.config.policy.defaultModel;
+  state.config.policy.automatic = [workstation];
+  expect(chooseRoute(state)).toMatchObject({
+    source: "automatic",
+    model: workstation,
+  });
+  state.config.policy.enabled = false;
+  expect(chooseRoute(state)).toMatchObject({ source: "default", model: large });
+});
+
+test("among peers the router compares available capacity, then comparable prices, then configured order", () => {
+  const cheap = {
+    ...largeModel,
+    rates: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+  };
+  const dear = {
+    ...fastModel,
+    rates: { input: 8, output: 12, cacheRead: 2, cacheWrite: 0 },
+  };
+  const state = input({
+    task: {
+      purpose: "implement",
+      complexity: "complex",
+      inputTokens: 3500,
+      outputTokens: 500,
+    },
+    candidates: [cheap, dear],
+  });
+  expect(chooseRoute(state).model).toEqual(large);
+  expect(
+    chooseRoute({
+      ...state,
+      statuses: [account("large", window(0.93)), account("fast", window(0.4))],
+    }).model,
+  ).toEqual(fast);
+  expect(
+    chooseRoute({ ...state, candidates: [largeModel, dear] }).model,
+  ).toEqual(fast);
+  expect(
+    chooseRoute({
+      ...state,
+      candidates: [cheap, fastModel],
+      statuses: [account("fast", window(1))],
+    }).model,
+  ).toEqual(large);
+});
+
+test("context, image, reasoning and final review requirements cannot be overridden by a pin", () => {
+  for (const task of [
+    { purpose: "chat", inputTokens: 28001 },
+    { purpose: "chat", outputTokens: 4001 },
+    { purpose: "chat", images: true },
+    { purpose: "chat", effort: "high" },
+    { purpose: "review", inputTokens: 16001 },
+  ] as const)
+    expect(chooseRoute(input({ task, pin: workstation })).source).toBe("hold");
+  expect(
+    chooseRoute(
+      input({
+        task: { purpose: "review", inputTokens: 16000 },
+        pin: workstation,
+      }),
+    ).model,
+  ).toEqual(workstation);
+  expect(
+    chooseRoute(input({ task: { purpose: "review" }, pin: fast })).source,
+  ).toBe("hold");
+  expect(
+    chooseRoute(input({ task: { purpose: "chat", effort: "high" } })).model,
+  ).toEqual(large);
+  expect(reviewReady({ ...local, revision: undefined })).toBe(false);
+  for (const key of ["usage", "tools", "structured"] as const) {
+    const downgraded = {
+      ...local,
+      verified: { ...local.verified!, [key]: false },
+    };
+    expect(reviewReady(downgraded)).toBe(false);
+    expect(endpointRef(downgraded)).not.toEqual(workstation);
+  }
+});
+
+test("endpoint identity freezes the destination, limits, alias and revision but ignores prices and probe dates", () => {
+  const same = endpointRef({
+    ...local,
+    rates: { input: 2, output: 3, cacheRead: 0, cacheWrite: 0 },
+    verified: { ...local.verified!, at: at(60) },
+  });
+  expect(same).toEqual(workstation);
+  for (const change of [
+    { baseUrl: "http://localhost/v1" },
+    { revision: "2" },
+    { modelId: "open" },
+    { maxOutputTokens: 3000 },
+    { verified: { ...local.verified!, modelId: "another" } },
+  ])
+    expect(endpointRef({ ...local, ...change })).not.toEqual(workstation);
+  expect(
+    Endpoint.parse({ ...local, baseUrl: "http://localhost:5521/prefix/v1/" })
+      .baseUrl,
+  ).toBe("http://localhost:5521/prefix/v1");
+  for (const baseUrl of [
+    "http://cloud.example/v1",
+    "http://user:pass@localhost/v1",
+    "https://api.example/v1?q=token",
+    "https://localhost/v1#key",
+    "file:///tmp/server",
+    "https://x.example/v1",
+  ])
+    expect(Endpoint.safeParse({ ...local, baseUrl }).success).toBe(false);
+});

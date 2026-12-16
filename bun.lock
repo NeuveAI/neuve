@@ -332,6 +332,7 @@
       "dependencies": {
         "@neuve/records-core": "workspace:*",
         "@neuve/records-schema": "workspace:*",
+        "@noble/hashes": "2.4.0",
         "effect": "4.0.0",
         "zod": "4",
       },

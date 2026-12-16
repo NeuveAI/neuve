@@ -1,0 +1,588 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { z } from "zod";
+import type { AccountStatus } from "./status.ts";
+
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .regex(/^[^\p{Cc}]+$/u);
+export const RouteRef = z.strictObject({ provider: label, modelId: label });
+export type RouteRef = z.infer<typeof RouteRef>;
+export const RoutePurpose = z.enum([
+  "chat",
+  "plan",
+  "implement",
+  "review",
+  "caption",
+  "recap",
+]);
+export type RoutePurpose = z.infer<typeof RoutePurpose>;
+export const Complexity = z.enum(["bounded", "complex", "unknown"]);
+export type Complexity = z.infer<typeof Complexity>;
+export const RoutingTask = z.strictObject({
+  purpose: RoutePurpose,
+  complexity: Complexity.optional(),
+  inputTokens: z.int().nonnegative().optional(),
+  outputTokens: z.int().positive().optional(),
+  effort: label.optional(),
+  images: z.boolean().optional(),
+  tools: z.boolean().optional(),
+});
+export type RoutingTask = z.infer<typeof RoutingTask>;
+
+const rate = z.number().nonnegative().max(1_000_000);
+export const Rates = z.strictObject({
+  input: rate,
+  output: rate,
+  cacheRead: rate,
+  cacheWrite: rate,
+});
+export type Rates = z.infer<typeof Rates>;
+export const EndpointName = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+export const loopback = (url: URL) =>
+  ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+export const EndpointUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .url()
+  .refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return (
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !/[?#\\\s]/.test(value) &&
+      (url.protocol === "https:" || (url.protocol === "http:" && loopback(url)))
+    );
+  }, "Use HTTPS or loopback HTTP without credentials, query or fragment.")
+  .transform((value) => new URL(value).href.replace(/\/+$/, ""));
+export const Endpoint = z
+  .strictObject({
+    id: EndpointName,
+    baseUrl: EndpointUrl,
+    modelId: label,
+    location: z.enum(["local", "remote"]),
+    auth: z.enum(["none", "key"]),
+    contextWindow: z.int().positive().max(100_000_000),
+    maxOutputTokens: z.int().positive().max(100_000_000),
+    revision: label.optional(),
+    rates: Rates.optional(),
+    verified: z
+      .strictObject({
+        at: z.iso.datetime({ offset: true }),
+        tools: z.boolean(),
+        usage: z.boolean(),
+        structured: z.boolean(),
+        modelId: label,
+      })
+      .optional(),
+  })
+  .refine(
+    (e) =>
+      e.location !== "local" ||
+      (URL.canParse(e.baseUrl) && loopback(new URL(e.baseUrl))),
+    "Only a loopback server can be marked local.",
+  )
+  .refine(
+    (e) => e.maxOutputTokens < e.contextWindow,
+    "Leave room in the context window for the prompt.",
+  );
+export type Endpoint = z.infer<typeof Endpoint>;
+
+export const sameRoute = (a: RouteRef, b: RouteRef) =>
+  a.provider === b.provider && a.modelId === b.modelId;
+const identity = (ref: RouteRef) => JSON.stringify([ref.provider, ref.modelId]);
+export function routingVersion(value: unknown) {
+  return bytesToHex(
+    sha256(new TextEncoder().encode(JSON.stringify(value))),
+  ).slice(0, 20);
+}
+
+/** A stored chat cannot silently follow an edited destination or a remapped alias. */
+export function endpointRef(endpoint: Endpoint): RouteRef {
+  const {
+    id,
+    baseUrl,
+    modelId,
+    revision,
+    location,
+    auth,
+    contextWindow,
+    maxOutputTokens,
+    verified,
+  } = endpoint;
+  const fingerprint = routingVersion([
+    baseUrl,
+    modelId,
+    revision,
+    location,
+    auth,
+    contextWindow,
+    maxOutputTokens,
+    verified?.modelId,
+    verified?.tools,
+    verified?.usage,
+    verified?.structured,
+  ]);
+  return { provider: "endpoint:" + id + ":" + fingerprint, modelId };
+}
+export const isEndpoint = (provider: string) =>
+  provider.startsWith("endpoint:");
+export function reviewReady(endpoint: Endpoint) {
+  return !!(
+    endpoint.revision &&
+    endpoint.verified?.structured &&
+    endpoint.verified.tools &&
+    endpoint.verified.usage
+  );
+}
+const uniqueRefs = z
+  .array(RouteRef)
+  .max(128)
+  .refine(
+    (refs) => new Set(refs.map(identity)).size === refs.length,
+    "A route may appear only once.",
+  );
+export const RouteRule = z.strictObject({
+  name: label.max(80),
+  purpose: RoutePurpose.optional(),
+  complexity: Complexity.optional(),
+  minInputTokens: z.int().nonnegative().optional(),
+  below: z
+    .strictObject({
+      model: RouteRef,
+      remainingPercent: z.number().positive().max(100),
+    })
+    .optional(),
+  prefer: uniqueRefs.refine((refs) => refs.length > 0),
+  fallback: z.enum(["default", "hold"]),
+});
+export type RouteRule = z.infer<typeof RouteRule>;
+export const RoutingPolicy = z
+  .strictObject({
+    enabled: z.boolean(),
+    localOnly: z.boolean(),
+    defaultModel: RouteRef.optional(),
+    automatic: uniqueRefs,
+    rules: z.array(RouteRule).max(64),
+    reviews: z.boolean(),
+  })
+  .refine(
+    (p) => new Set(p.rules.map((r) => r.name)).size === p.rules.length,
+    "Give each rule a unique name.",
+  );
+export type RoutingPolicy = z.infer<typeof RoutingPolicy>;
+export function policyModels(policy: RoutingPolicy): RouteRef[] {
+  const refs = [
+    policy.defaultModel,
+    ...policy.automatic,
+    ...policy.rules.flatMap((r) => [...r.prefer, r.below?.model]),
+  ];
+  return [
+    ...new Map(
+      refs.flatMap((ref) => (ref ? [[identity(ref), ref] as const] : [])),
+    ).values(),
+  ];
+}
+
+export function ruleWarnings(policy: RoutingPolicy) {
+  return policy.rules.flatMap((rule, index) => {
+    const prior = policy.rules
+      .slice(0, index)
+      .find(
+        (first) =>
+          (!first.purpose || first.purpose === rule.purpose) &&
+          (!first.complexity || first.complexity === rule.complexity) &&
+          (first.minInputTokens === undefined ||
+            (rule.minInputTokens !== undefined &&
+              first.minInputTokens <= rule.minInputTokens)) &&
+          (!first.below ||
+            (rule.below &&
+              sameRoute(first.below.model, rule.below.model) &&
+              first.below.remainingPercent >= rule.below.remainingPercent)),
+      );
+    return prior
+      ? [
+          "“" +
+            rule.name +
+            "” will never run because “" +
+            prior.name +
+            "” matches first.",
+        ]
+      : [];
+  });
+}
+export const RoutingConfig = z
+  .strictObject({
+    version: z.literal(1),
+    endpoints: z.array(Endpoint).max(64),
+    policy: RoutingPolicy,
+  })
+  .refine(
+    (c) => new Set(c.endpoints.map((e) => e.id)).size === c.endpoints.length,
+    "Give each endpoint a unique name.",
+  );
+export type RoutingConfig = z.infer<typeof RoutingConfig>;
+export const emptyRouting = (): RoutingConfig => ({
+  version: 1,
+  endpoints: [],
+  policy: {
+    enabled: false,
+    localOnly: false,
+    automatic: [],
+    rules: [],
+    reviews: false,
+  },
+});
+
+export type RouteCandidate = RouteRef & {
+  account?: string | undefined;
+  efforts?: readonly string[] | undefined;
+  contextWindow?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  images?: boolean | undefined;
+  tools?: boolean | undefined;
+  review?: boolean | undefined;
+  available?: boolean | undefined;
+  rates?: Rates | undefined;
+};
+export function routeCandidate(
+  model: {
+    id: string;
+    provider: string;
+    contextWindow?: number;
+    maxTokens?: number;
+    input?: readonly string[];
+  },
+  option?: {
+    account?: string | undefined;
+    efforts?: readonly string[] | undefined;
+  },
+): RouteCandidate {
+  return {
+    provider: model.provider,
+    modelId: model.id,
+    account: option?.account,
+    efforts: option?.efforts,
+    contextWindow: model.contextWindow,
+    maxOutputTokens: model.maxTokens,
+    images: model.input?.includes("image"),
+  };
+}
+
+export const RouteDecision = z.strictObject({
+  model: RouteRef.optional(),
+  reason: z.string(),
+  rule: z.string().optional(),
+  excluded: z.array(z.strictObject({ model: RouteRef, reason: z.string() })),
+  task: RoutingTask,
+  source: z.enum(["pin", "session", "rule", "automatic", "default", "hold"]),
+  policyVersion: z.string(),
+});
+export type RouteDecision = z.infer<typeof RouteDecision>;
+export type RoutingInput = {
+  config: RoutingConfig;
+  task: RoutingTask;
+  candidates: readonly RouteCandidate[];
+  statuses?: readonly AccountStatus[] | undefined;
+  pin?: RouteRef | undefined;
+  bound?: RouteRef | undefined;
+  preferred?: RouteRef | undefined;
+  now: number;
+};
+export type RoutingUsageRow = {
+  at: string;
+  workspace: string;
+  work: "chat" | "review" | "caption" | "recap";
+  label: string;
+  model: RouteRef;
+  account?: string;
+  actualModel?: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number | null;
+  pricing: "reported" | "estimated" | "subscription" | "unknown";
+  partial?: boolean;
+  decision?: RouteDecision;
+};
+export type RoutingUsage = { rows: RoutingUsageRow[]; gaps: string[] };
+
+export function classifyTask(task: RoutingTask): Complexity {
+  if (task.complexity) return task.complexity;
+  if (task.purpose === "caption" || task.purpose === "recap") return "bounded";
+  if (
+    task.purpose === "review" ||
+    (task.effort && ["high", "xhigh", "max"].includes(task.effort))
+  )
+    return "complex";
+  return "unknown";
+}
+
+/** Window reports are snapshots. A reset invalidates the old report, never a promise of full capacity. */
+function allowance(
+  status: AccountStatus | undefined,
+  model: RouteRef,
+  now: number,
+) {
+  const aliases = new Set([model.modelId]);
+  for (const row of status?.models ?? []) {
+    if (
+      row.resolvedModel &&
+      (row.resolvedModel === model.modelId || row.id === model.modelId)
+    ) {
+      aliases.add(row.resolvedModel);
+      aliases.add(row.id);
+    }
+  }
+  const relevant = (status?.limits ?? []).filter(
+    (w) =>
+      (w.model === undefined || aliases.has(w.model)) &&
+      w.window !== "overage" &&
+      (!w.resetsAt || Date.parse(w.resetsAt) > now),
+  );
+  const rejected = relevant.find((w) => w.status === "rejected");
+  const values = relevant.flatMap((w) => {
+    const age = w.observedAt ? now - Date.parse(w.observedAt) : Infinity;
+    if (age < 0 || age > 15 * 60_000 || w.utilization === undefined) return [];
+    return [Math.round((1 - w.utilization) * 10000) / 100];
+  });
+  return {
+    rejected,
+    remaining: values.length ? Math.min(...values) : undefined,
+  };
+}
+
+function eligibility(
+  candidate: RouteCandidate,
+  endpoint: Endpoint | undefined,
+  task: RoutingTask,
+  localOnly: boolean,
+) {
+  if (localOnly && endpoint?.location !== "local")
+    return "Only local inference is allowed.";
+  if (candidate.available === false)
+    return "This model or account is unavailable.";
+  if (isEndpoint(candidate.provider) && !endpoint?.verified)
+    return "Test this endpoint before using it.";
+  if (
+    task.purpose === "review" &&
+    (!candidate.review || (endpoint && !reviewReady(endpoint)))
+  )
+    return "This route is not qualified for final review.";
+  if (task.images && !candidate.images) return "Image input is unavailable.";
+  const tools = task.tools ?? !["caption", "recap"].includes(task.purpose);
+  if (
+    tools &&
+    (endpoint ? !endpoint.verified?.tools : candidate.tools === false)
+  )
+    return "Tool calls have not been verified.";
+  if (
+    task.effort &&
+    task.effort !== "off" &&
+    !candidate.efforts?.includes(task.effort)
+  )
+    return "The required reasoning effort is unavailable.";
+  const window = endpoint?.contextWindow ?? candidate.contextWindow;
+  const maxOutput = endpoint?.maxOutputTokens ?? candidate.maxOutputTokens;
+  if (task.purpose === "review" && (!window || !maxOutput))
+    return "Review limits are unknown.";
+  if (task.outputTokens && (!maxOutput || task.outputTokens > maxOutput))
+    return "The requested output exceeds the verified limit.";
+  if (
+    task.inputTokens !== undefined &&
+    (!window ||
+      task.inputTokens + (task.outputTokens ?? endpoint?.maxOutputTokens ?? 1) >
+        window ||
+      (task.purpose === "review" && task.inputTokens > Math.floor(window / 2)))
+  )
+    return "The input and output do not fit the context window.";
+}
+
+/** Pure admission and preview over the same snapshots. Preference cannot override eligibility. */
+export function chooseRoute(input: RoutingInput): RouteDecision {
+  const { config, now, statuses = [], pin, bound, preferred } = input;
+  const { policy } = config;
+  const task = { ...input.task, complexity: classifyTask(input.task) };
+  const excluded: RouteDecision["excluded"] = [];
+  const version = routingVersion(config);
+  const candidates = new Map(input.candidates.map((c) => [identity(c), c]));
+  const endpoints = new Map(
+    config.endpoints.map((e) => [identity(endpointRef(e)), e]),
+  );
+  const accounts = new Map<string, AccountStatus>(
+    statuses.map((s) => [s.name, s]),
+  );
+  const capacity = new Map<string, number>();
+  const eligible = new Map<string, RouteCandidate>();
+  const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  for (const key of [...candidates.keys()].sort(byKey)) {
+    const candidate = candidates.get(key)!;
+    const model = { provider: candidate.provider, modelId: candidate.modelId };
+    const endpoint = endpoints.get(key);
+    const status = candidate.account
+      ? accounts.get(candidate.account)
+      : undefined;
+    const { remaining, rejected } = allowance(status, model, now);
+    if (remaining !== undefined) capacity.set(key, remaining);
+    const reason =
+      eligibility(candidate, endpoint, task, policy.localOnly) ??
+      (status &&
+      status.signIn.state !== "signed-in" &&
+      status.signIn.state !== "unknown"
+        ? "The account is not signed in."
+        : rejected || remaining === 0
+          ? "The account has reached a usage limit."
+          : undefined);
+    if (reason) excluded.push({ model, reason });
+    else eligible.set(key, candidate);
+  }
+  function finish(
+    source: RouteDecision["source"],
+    reason: string,
+    ref?: RouteRef,
+    rule?: string,
+  ): RouteDecision {
+    return {
+      task,
+      source,
+      reason,
+      policyVersion: version,
+      excluded,
+      ...(rule ? { rule } : {}),
+      ...(ref
+        ? { model: { provider: ref.provider, modelId: ref.modelId } }
+        : {}),
+    };
+  }
+  const rejectedReason = (ref: RouteRef) =>
+    excluded.find((e) => sameRoute(e.model, ref))?.reason ??
+    "This route is unavailable.";
+  const selected = bound ?? pin;
+  if (selected) {
+    if (!eligible.has(identity(selected)))
+      return finish("hold", rejectedReason(selected));
+    return bound
+      ? finish("session", "Continue the existing session.", bound)
+      : finish("pin", "Explicit model selection.", selected);
+  }
+  const fallback = policy.enabled
+    ? (policy.defaultModel ?? preferred)
+    : preferred;
+  const rule =
+    policy.enabled &&
+    policy.rules.find(
+      (r) =>
+        (!r.purpose || r.purpose === task.purpose) &&
+        (!r.complexity || r.complexity === task.complexity) &&
+        (r.minInputTokens === undefined ||
+          (task.inputTokens !== undefined &&
+            task.inputTokens >= r.minInputTokens)) &&
+        (!r.below ||
+          (capacity.get(identity(r.below.model)) ?? Infinity) <
+            r.below.remainingPercent),
+    );
+  if (rule) {
+    const first = rule.prefer.find((ref) => eligible.has(identity(ref)));
+    const remaining = rule.below
+      ? capacity.get(identity(rule.below.model))
+      : undefined;
+    const detail = rule.below
+      ? " " +
+        remaining +
+        "% remains, below " +
+        rule.below.remainingPercent +
+        "%."
+      : "";
+    if (first)
+      return finish(
+        "rule",
+        "Matched " + rule.name + "." + detail,
+        first,
+        rule.name,
+      );
+    if (
+      rule.fallback === "default" &&
+      fallback &&
+      eligible.has(identity(fallback))
+    )
+      return finish(
+        "default",
+        "No preferred route qualifies. Use the default.",
+        fallback,
+        rule.name,
+      );
+    return finish(
+      "hold",
+      "No eligible route for " +
+        rule.name +
+        ". " +
+        rejectedReason(rule.prefer[0]!),
+      undefined,
+      rule.name,
+    );
+  }
+  const pool = policy.enabled
+    ? policy.automatic.filter((ref) => eligible.has(identity(ref)))
+    : [];
+  if (
+    fallback &&
+    eligible.has(identity(fallback)) &&
+    ((task.complexity === "unknown" && policy.defaultModel) || !pool.length)
+  )
+    return finish("default", "Use the configured default.", fallback);
+  if (pool.length) {
+    const ranked = pool.map((ref, index) => {
+      const key = identity(ref);
+      const endpoint = endpoints.get(key);
+      const rates = endpoint?.rates ?? eligible.get(key)?.rates;
+      const price =
+        rates &&
+        task.inputTokens !== undefined &&
+        task.outputTokens !== undefined
+          ? rates.input * task.inputTokens + rates.output * task.outputTokens
+          : undefined;
+      return {
+        ref,
+        index,
+        local: endpoint?.location === "local",
+        remaining: capacity.get(key),
+        price,
+      };
+    });
+    const local = task.complexity === "bounded" && ranked.some((c) => c.local);
+    const peers = local ? ranked.filter((c) => c.local) : ranked;
+    const comparable = peers.every((c) => c.price !== undefined);
+    const knownCapacity = peers.every((c) => c.remaining !== undefined);
+    const [best, second] = peers.sort(
+      (a, b) =>
+        (knownCapacity ? b.remaining! - a.remaining! : 0) ||
+        (comparable ? a.price! - b.price! : 0) ||
+        a.index - b.index,
+    );
+    if (best) {
+      const reason =
+        second && knownCapacity && best.remaining !== second.remaining
+          ? best.remaining + "% remaining, the most available capacity."
+          : second && comparable && best.price !== second.price
+            ? "Lowest estimated cost for the specified input and output."
+            : local
+              ? "Prefer qualified local inference for bounded work."
+              : "First eligible model in Automatic.";
+      return finish("automatic", reason, best.ref);
+    }
+  }
+  if (fallback) return finish("hold", rejectedReason(fallback));
+  return finish(
+    "hold",
+    excluded[0]?.reason ??
+      "Choose a default or add eligible models to Automatic.",
+  );
+}
