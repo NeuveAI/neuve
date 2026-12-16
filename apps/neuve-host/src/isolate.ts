@@ -60,6 +60,8 @@ const IMAGE = [
 ].join("\n");
 /** This repository's test suite needed 8 GiB inside a micro-VM; 4 GiB was killed for memory. */
 const MEMORY = "8G";
+/** A cold Bun process under nested KVM can take over twenty seconds to answer its first ping. */
+const SERVER_START = 60_000;
 /**
  * How long a server has to exit after its input closes, or to settle a call the person stopped.
  * pi's exec kills a stopped command's process group at once, so a working server answers in
@@ -93,7 +95,7 @@ export type IsolateOptions = {
 	neuve?: NeuveHost;
 	/** The local container command. */
 	container?: string;
-	/** How often the host pings an isolate's server: by default Ace's workspace schedule, cut off after three misses. */
+	/** How often the host pings an isolate's server, by default on Ace's workspace schedule. */
 	ping?: number;
 	/** Where a chat's commits go after each shell call. Without it, nothing leaves an isolate. */
 	door?: {
@@ -898,7 +900,8 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 	 * Once the server runs, a call ends when its reply arrives or when the link to the server ends,
 	 * which fails every call in flight in the chat. The link ends when the server exits, or when the
 	 * host cuts the isolate off: when the server's output or error output can't be read, when a line
-	 * it sends is neither a pong nor a reply naming a call, when it misses three pings, or when a call
+	 * it sends is neither a pong nor a reply naming a call, when it misses the first minute of
+	 * pings or three pings after its first pong, or when a call
 	 * the person stopped is still unsettled two seconds later. A cut-off also kills the chat's
 	 * container commands in flight. The next call starts a new server.
 	 */
@@ -1045,9 +1048,9 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (bytes <= 0 && flushed <= 0) throw new Error("The isolate server's input is closed.");
 			};
 			// A frozen server keeps its pipe open, so only its answers to pings show it is alive.
-			let missed = 0;
+			let remaining = SERVER_START / PING_INTERVAL;
 			const pinger = setInterval(() => {
-				if (missed++ >= STALE / PING_INTERVAL) {
+				if (remaining-- <= 0) {
 					clearInterval(pinger);
 					return this.cutOff("it stopped answering pings", child);
 				}
@@ -1081,7 +1084,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						prefix = "";
 						if (!line) continue;
 						if (line === PONG) {
-							missed = 0;
+							remaining = STALE / PING_INTERVAL;
 							continue;
 						}
 						try {

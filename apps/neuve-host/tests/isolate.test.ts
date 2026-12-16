@@ -57,6 +57,10 @@ case "$1" in
 				disguised) printf '{"call":1,"neuve":1,"request":"'; head -c 6356992 /dev/zero | tr '\\0' a; echo '"}'; exec sleep 30 ;;
 				flood) printf '{"neuve":1,"request":{"argv":["'; head -c 8000000 /dev/zero | tr '\\0' a; exec sleep 30 ;;
 				stubborn) bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve"; exec sleep 30 ;;
+				cold|paused)
+					[ "$SERVER" = paused ] && echo '{"pong":true}'
+					sleep 0.6
+					exec bun "$ROOT/server/$(basename "$2")" "$ROOT/shims/neuve" ;;
 				frozen) exec sleep 30 ;;
 				deaf) exec bun -e 'process.stdin.on("data", (d) => { if (String(d).includes("ping")) process.stdout.write("{\\"pong\\":true}\\n"); })' ;;
 				badbytes) exec bun -e 'process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) if (l.includes("method")) process.stdout.write(JSON.stringify({ call: JSON.parse(l).call, result: { ok: true, value: { $bytes: "!" } } }) + "\\n"); })' ;;
@@ -335,6 +339,18 @@ test("a call stopped while the shared image builds ends without waiting for the 
 		expect((await waiting).ok).toBe(false);
 		expect(performance.now() - started).toBeLessThan(5_000);
 	});
+});
+
+test("a cold guest gets time to load, but the same pause after its first pong cuts it off", async () => {
+	for (const server of ["cold", "paused"]) {
+		await fixture(async ({ root, folder, container }) => {
+			process.env.SERVER = server;
+			const set = isolates({ root, channel: "c", project: folder, container, ping: 100, log });
+			try {
+				expect((await set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT)).ok).toBe(server === "cold");
+			} finally { await set.close(); }
+		});
+	}
 });
 
 test("a server that stops answering is cut off, so its call fails and the turn's end stops the isolate", async () => {
