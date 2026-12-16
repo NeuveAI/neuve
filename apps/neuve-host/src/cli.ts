@@ -996,9 +996,10 @@ async function main(args: string[]) {
 			}
 			const shared = rest[0] === "on";
 			await request(record.id, { op: "share", author: authorFor(record.id), shared });
+			const reach = record.isolated || record.compute || record.hosted ? "with this channel's permissions" : "as you on this machine";
 			return console.log(
 				shared
-					? `Agent access is on for ${record.name}. Teammates can run commands as you on this machine.`
+					? `Agent access is on for ${record.name}. Teammates can run commands ${reach}.`
 					: `Agent access is off for ${record.name}. Only you can ask its agents.`,
 			);
 		}

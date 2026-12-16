@@ -17,7 +17,7 @@ import {
 } from "@ace/ui";
 import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
-import { ASK_FIRST, fullAccessReach, PermissionsDialog, sameAccess } from "./channel-permissions";
+import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
 import { placement } from "./placement";
@@ -282,9 +282,11 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 							{copy.desktop && desktop
 								&& " Desktop tools are on, so they can also operate your apps."}
 							{confirming?.access?.permissions.mode === "full-access"
-								&& ` Full access is on, so their commands and file changes run without asking, ${
-									fullAccessReach(channel, isolated, owner, people)
-								}.`}
+								&& ` Full access is on. Commands and file changes run automatically${
+									!confirming.access.isolated && placement(channel).kind !== "cloud"
+										? ", with your files, credentials and network,"
+										: ","
+								} subject to Ask and Deny rules and built-in blocks.`}
 						</DialogDescription>
 					</DialogHeader>
 					{shareStale && (
