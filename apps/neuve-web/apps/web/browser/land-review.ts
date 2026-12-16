@@ -35,14 +35,19 @@ const event = (
   payload,
 })
 
+const repository = process.argv.at(-1) ?? "."
+// The repository's own commit, so the page can read the range from Git.
+const head = Bun.spawnSync(["git", "-C", repository, "rev-parse", "HEAD"])
+  .stdout.toString()
+  .trim()
 const cycleId = mintUlid()
 const batchId = mintUlid()
 const unitId = mintUlid()
 const runId = mintUlid()
 const range = {
   baseRef: "refs/heads/main",
-  baseOid: "b".repeat(40),
-  headOid: "a".repeat(40),
+  baseOid: head,
+  headOid: head,
 }
 const unit = [
   event(
@@ -95,7 +100,6 @@ const manifest = canonicalJson({
   ],
 })
 
-const repository = process.argv.at(-1) ?? "."
 await Effect.runPromise(
   Effect.gen(function* () {
     const location = yield* resolveStoreLocation(repository)
