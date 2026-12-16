@@ -79,7 +79,9 @@ async function preview(config: RoutingConfig, task: RoutingTask) {
 		if (!input) throw new Error("Start the Neuve workspace to preview a review.");
 		return chooseRoute(input);
 	}
-	const {choices, preferred} = await catalog(config);
+	const {choices, preferred: hostDefault} = await catalog(config);
+	const {policy} = config;
+	const preferred = policy.enabled && (policy.defaultModel || policy.automatic.length) ? undefined : hostDefault;
 	const refs = [...policyModels(config.policy), ...(preferred ? [preferred] : [])];
 	const candidates = refs.map(ref => choices.get(identity(ref)) ?? {...ref, available: false});
 	return chooseRoute({config, task, candidates, preferred, now: Date.now(), statuses: accounts.frame().accounts});

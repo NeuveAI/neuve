@@ -1,15 +1,17 @@
 import { isJsonValue, type Context, type JsonRepresentation } from "@earendil-works/chord";
 import { getSupportedThinkingLevels, type Api, type Message, type Model, type Models } from "@earendil-works/pi-ai";
-import { estimateContextTokens, estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { estimateContextTokens, estimateMessageTokens, estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 import { AgentDoc, configure, defineDoc, defineExtension, GenerationTask, hook,
 	type ConversationId, type Harness, type InputSubmissionDraft, LiveDoc, type Tx } from "@earendil-works/pi-durable";
-import { chooseRoute, emptyRouting, isEndpoint, routeCandidate,
+import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate,
 	type RouteCandidate, type RouteDecision, type RoutingConfig, type RoutingInput, type RoutingTask } from "@neuve/runtime/routing";
 
 import type { AccountStatus } from "@neuve/runtime/status";
 import { selectableEfforts } from "./effort";
 import { accountForModel, available, choose, sameModel, usable } from "./models";
-import { ChatModesDoc } from "./plan-mode";
+import { aceTool, ChatModesDoc, planTools } from "./plan-mode";
+import { deferredPluginTool } from "./plugin-search";
 import type { AgentRole, ChatMode, Effort, ModelOption, ModelRef, PendingModel } from "./protocol";
 import { type Attached, checkContext } from "./room";
 
@@ -91,7 +93,7 @@ export class ModelSettings {
 	}
 
 	async #preferred(config: RoutingConfig) {
-		if (config.policy.enabled && config.policy.defaultModel) return;
+		if (config.policy.enabled && (config.policy.defaultModel || config.policy.automatic.length)) return;
 		return (this.options.defaultModel?.() ?? choose(this.models)).catch(() => undefined);
 	}
 
@@ -197,6 +199,14 @@ export class ModelSettings {
 			const history = (await conversation?.context(context))?.messages ?? [];
 			const task = this.#task(mode ?? (await harness.snapshot(ChatModesDoc, context))?.chats[chat], chat);
 			task.inputTokens = estimateContextTokens(history).tokens + estimateTextAndImageContentTokens(input.content);
+			// Pi writes the first tool declarations after admission. Include them before choosing a window.
+			if (conversation && !history.some(message => message.role === "system")) {
+				const agent = await conversation.agent(context);
+				const tools = agent.tools.filter(tool => !deferredPluginTool(tool) &&
+					(task.purpose === "plan" ? planTools.has(tool.name) : aceTool(tool.name, !this.role(chat))));
+				const prompt = createInitialSystemMessage(undefined, tools.map(toToolDeclaration));
+				if (prompt) task.inputTokens += estimateMessageTokens(prompt);
+			}
 			if (hasImages(history) || typeof input.content !== "string" && input.content.some(block => block.type === "image")) task.images = true;
 			selection = { ...selection, task, initial: !history.length };
 		}
@@ -310,8 +320,7 @@ export class ModelSettings {
 	}: Pick<RoutingInput, "pin" | "bound" | "preferred"> & { current?: ModelRef | undefined }) {
 		const { policy } = config;
 		const fixed = bound ?? pin;
-		const targets = fixed ? [fixed] : [preferred, policy.defaultModel, ...policy.automatic,
-			...policy.rules.flatMap(rule => [...rule.prefer, rule.below?.model])];
+		const targets = fixed ? [fixed] : [preferred, ...policyModels(policy)];
 		const groups = Map.groupBy(targets.filter((target): target is ModelRef => !!target), target => target.provider);
 		const sandboxed = current && this.options.ownTools?.(current.provider);
 		const candidates = await Promise.all([...groups].map(async ([provider, refs]) => {

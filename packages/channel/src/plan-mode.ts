@@ -45,6 +45,10 @@ export const planTools: ReadonlySet<string> = new Set([
 	"runtime_work",
 ]);
 
+export function aceTool(name: string, canEnter: boolean) {
+	return name !== PLAN_COMMENT_TOOL && name !== PLAN_TOOL && (canEnter || name !== PLAN_ENTER_TOOL);
+}
+
 export type IsPlanning = (chat: ConversationId, context: Context) => Promise<boolean>;
 
 export async function isPlanning(
@@ -178,8 +182,7 @@ export function planModeModels(
 			keepAttendance || message.role !== "system" || !Object.hasOwn(message.sections ?? {}, ATTENDED_SECTION)
 		)).map(message =>
 			mode === "ace" && message.role === "system" && message.toolsAdded
-				? { ...message, toolsAdded: message.toolsAdded.filter(tool =>
-					tool.name !== PLAN_COMMENT_TOOL && tool.name !== PLAN_TOOL && (canEnter || tool.name !== PLAN_ENTER_TOOL)) }
+				? { ...message, toolsAdded: message.toolsAdded.filter(tool => aceTool(tool.name, canEnter)) }
 				: message);
 		if (mode === "plan" || ((attended || keepAttendance) && plugins?.nativeTool)) {
 			// Add the marker after all request hooks, which may copy the transcript.

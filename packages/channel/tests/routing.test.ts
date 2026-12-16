@@ -144,6 +144,22 @@ test("a capacity rule may choose a new chat while an exhausted binding holds", a
 	expect(server.state.callCount).toBe(1);
 });
 
+test("the first chat chooses a window large enough for its tools before binding the session", async () => {
+	const { run, config, server, wait } = await setup();
+	const tiny = { ...local, id: "tiny", contextWindow: 2048, maxOutputTokens: 512 };
+	const smallServer = offer(run, tiny);
+	config.endpoints.push(tiny);
+	config.policy.rules = [{ name: "Editors", purpose: "chat", prefer: [endpointRef(tiny), route], fallback: "hold" }];
+	await expect(run.request({ ...ask, model: endpointRef(tiny) })).rejects.toThrow("context window");
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request(ask))).toBe("done");
+	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({
+		model: route, rule: "Editors", excluded: [{ model: endpointRef(tiny), reason: expect.stringContaining("context") }],
+	});
+	expect(smallServer.state.callCount).toBe(0);
+	expect(server.state.callCount).toBe(1);
+});
+
 // An endpoint can fit the attachment by itself while leaving too little room for the deployment's answer.
 test("Automatic skips a route whose verified output allowance will not fit", async () => {
 	const { run, config, wait } = await setup();
