@@ -945,7 +945,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
               matches(active, grant.turnId) &&
               (grant.environmentId ?? "local") ===
                 (executor ? "isolate" : "local") &&
-              policy.commands.allows(grant.command)
+              policy.commands.allows(grant.command, grant.cwd)
             )
               return { result: { decision: "accept" } };
           }
@@ -1594,7 +1594,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
             !refusal &&
             !commands.fullAccess &&
             commands.hasAllow &&
-            commands.allows(command)
+            commands.allows(command, cwd)
           )
             active.checked.add(call);
           return refusal;

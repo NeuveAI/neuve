@@ -119,14 +119,15 @@ export class Approvals {
 	}
 
 	commands(chat: ConversationId): NonNullable<SessionPolicy["commands"]> {
-		const { harness, permissions, coordinates, log } = this.channel();
-		const decide = (command: string) => commandDecision(command, this.channel().permissions, coordinates(chat));
+		const { harness, permissions, coordinates, project, log } = this.channel();
+		const decide = (command: string, folder: string) =>
+			commandDecision(command, this.channel().permissions, coordinates(chat), { folder, project });
 		return {
 			fullAccess: permissions.mode === "full-access",
 			hasAllow: permissions.allow.length > 0,
-			allows: command => decide(command) === "allow",
+			allows: (command, folder) => decide(command, folder) === "allow",
 			check: async (command, folder, call, signal) => {
-				const decision = decide(command);
+				const decision = decide(command, folder);
 				if (decision === "default") return;
 				log("info", "command.permission", { chat, call, decision: typeof decision === "string" ? decision : "deny" });
 				if (typeof decision !== "string") return decision.deny;

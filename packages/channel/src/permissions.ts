@@ -1,6 +1,6 @@
 import { parse, type SimpleCommand, type WordPart } from "@aliou/sh";
 import { homedir } from "node:os";
-import { basename, normalize } from "node:path";
+import { basename, normalize, resolve } from "node:path";
 import type { ChannelPermissions } from "./protocol";
 
 export type CommandDecision = "allow" | "ask" | "default" | { deny: string };
@@ -23,16 +23,21 @@ function matches(command: string, pattern: string): boolean {
 }
 
 const roots = new Set([
-	"/", ".", "..", "*", "~", "$HOME", homedir(), "/root", "/Users", "/home",
+	"/", ".", "..", "*", "~", "$HOME", "$PWD", homedir(), "/root", "/Users", "/home",
 	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
 ]);
 
-function protectedFolder(arg: string) {
+type Workspace = { folder: string; project: string };
+
+function protectedFolder(arg: string, workspace?: Workspace) {
 	const path = normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
-	return roots.has(path) || basename(path) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(path);
+	if (roots.has(path) || basename(path) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(path)) return true;
+	if (!workspace) return false;
+	const target = resolve(workspace.folder, path);
+	return [workspace.folder, workspace.project].some(root => root === target || root.startsWith(target + "/"));
 }
 
-function destructive([program, ...args]: string[], coordinator: boolean): string | undefined {
+function destructive([program, ...args]: string[], coordinator: boolean, workspace?: Workspace): string | undefined {
 	if (program === "git" && args[0] === "push") {
 		if (args.some(arg => /^(?:--(?:mirror|delete|prune)|-[^-]*d.*|:.*)$/.test(arg)))
 			return "Deleting remote branches is blocked. Push only your lane branch.";
@@ -40,7 +45,7 @@ function destructive([program, ...args]: string[], coordinator: boolean): string
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
 	if (program === "rm" && args.some(arg => arg === "--recursive" || /^-[^-]*[rR]/.test(arg))) {
-		if (args.some(protectedFolder))
+		if (args.some(arg => protectedFolder(arg, workspace)))
 			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
 	if (program?.startsWith("mkfs.") || program === "mkfs" ||
@@ -50,7 +55,7 @@ function destructive([program, ...args]: string[], coordinator: boolean): string
 }
 
 /** Parse shell structure without expanding variables or executing any part of the command. */
-export function commandDecision(source: string, rules: ChannelPermissions, coordinator: boolean): CommandDecision {
+export function commandDecision(source: string, rules: ChannelPermissions, coordinator: boolean, workspace?: Workspace): CommandDecision {
 	let ask = false;
 	let allowed = true;
 	let calls = 0;
@@ -72,9 +77,11 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			if (!("type" in node)) continue;
 			if (node.type === "Redirect" || node.type === "Assignment") allowed = false;
 			if (node.type !== "SimpleCommand") continue;
-			const args = (node as SimpleCommand).words?.map(w => word(w.parts));
+			const { words, pos, end } = node as SimpleCommand;
+			const args = words?.map(w => word(w.parts));
 			if (!args?.length) continue;
 			const original = args.join(" ");
+			const written = pos && end ? text.slice(pos.offset, end.offset) : original;
 			let first = 0;
 			while (["command", "exec", "env", "sudo", "nohup"].includes(basename(args[first] ?? ""))) {
 				allowed = false;
@@ -93,10 +100,11 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				}
 			}
 			const command = [program, ...args.slice(i)];
-			const block = destructive(command, coordinator);
+			const block = destructive(command, coordinator, workspace);
 			if (block) return block;
 			const normalized = command.join(" ");
-			const match = (pattern: string) => matches(original, pattern) || matches(normalized, pattern);
+			const exact = (pattern: string) => matches(written, pattern) || matches(original, pattern);
+			const match = (pattern: string) => exact(pattern) || matches(normalized, pattern);
 			if (rules.deny.some(match)) return "A channel permission blocks this command. Choose a permitted operation.";
 			ask ||= rules.ask.some(match);
 			// Inspect a nested shell's command string before considering any automatic grant.
@@ -112,7 +120,7 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 				}
 			}
 			calls++;
-			allowed &&= rules.allow.some(pattern => matches(original, pattern));
+			allowed &&= rules.allow.some(exact);
 		}
 	}
 	try {

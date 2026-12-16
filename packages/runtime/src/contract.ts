@@ -141,7 +141,7 @@ export interface SessionPolicy {
         readonly fullAccess: boolean;
         readonly hasAllow: boolean;
         /** Whether a native request to run this command can proceed without a person. */
-        allows(command: string): boolean;
+        allows(command: string, folder: string): boolean;
         /** Returns the reason to refuse, or undefined when the call may continue. */
         check(
           command: string,

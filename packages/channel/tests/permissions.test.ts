@@ -38,6 +38,21 @@ test("destructive defaults hold in Full access and coordinator status only chang
 	expect(commandDecision("rm -rf build", full, false)).toBe("allow");
 });
 
+test("a pasted command keeps its quotes, and a grant still covers only that command", () => {
+	const quoted = { ...rules, allow: ['echo "a b"'], ask: ['echo "check first"'], deny: ['echo "never"'] };
+	expect(commandDecision('echo "a b"', quoted, false)).toBe("allow");
+	expect(commandDecision('echo "a b" && echo more', quoted, false)).toBe("default");
+	expect(commandDecision('echo "a b" && echo "check first"', quoted, false)).toBe("ask");
+	expect(commandDecision('echo "a b" && echo "never"', quoted, false)).toHaveProperty("deny");
+});
+
+test("a command cannot remove the work lane or the project by naming their paths", () => {
+	const workspace = { folder: "/work/lanes/my lane", project: "/work/checkout" };
+	for (const target of ['"/work/lanes/my lane"', '"$PWD"', "/work/checkout/*", "../../checkout", "/work"])
+		expect(commandDecision("rm -rf " + target, full, false, workspace)).toHaveProperty("deny");
+	expect(commandDecision("rm -rf /work/checkout/build", full, false, workspace)).toBe("allow");
+});
+
 test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {
 	const fixture = await Fixture.create();
 	try {

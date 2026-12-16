@@ -244,7 +244,7 @@ export function policy(
     prompt.push(
       planning
         ? unavailable
-        : `${unavailable} Where these instructions ask you to use one of them first, such as starting a lane before changing files, work in your working folder with your own tools instead: it is the only folder you can write, and this chat's work belongs there. If the work needs one of them, say so in your reply.`,
+        : `${unavailable} Where these instructions ask you to use one of them first, such as starting a lane before changing files, use your own tools instead. Keep this chat's work in its working folder. If the work needs a withheld tool, say so in your reply.`,
     );
   }
   if (sandboxed && planning && served.some((tool) => tool.name === PLAN_TOOL)) {
