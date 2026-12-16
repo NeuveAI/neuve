@@ -131,9 +131,23 @@ try {
 	ace.model = "endpoint:llama";
 	assert((await client.request<RoutingView>({op:"routing"})).warnings.some(w => w.includes("ACE_MODEL selects team/model · llama")));
 	ace.model = undefined;
+	// A change from the shell must reach the open composer's settings subscription.
+	const cliDefault = async (target: string) => {
+		const seen = client.settingsVersion;
+		const child = Bun.spawn(["bun", "--no-env-file", "--preload", join(import.meta.dir, "memory-secrets.ts"),
+			join(import.meta.dir, "../../src/cli.ts"), "model", target, "--port", String(host.port)], {
+			env: { ...process.env, ACE_HOME: ace.home, ACE_CONFIG_HOME: ace.settings },
+			stdin: "ignore", stdout: "pipe", stderr: "pipe",
+		});
+		const [code, out, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+		assert.equal(code, 0, error);
+		await client.request({op:"routing"});
+		assert(client.settingsVersion > seen);
+		return out.trim();
+	};
 	// A saved server is the new-chat default even when the workspace has its own signed-in account.
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
-	await client.request({op:"preferences", model:ref});
+	assert.equal(await cliDefault("endpoint:llama"), "endpoint:llama");
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, ref);
 	const settings = () => client.request<Settings>({op:"settings"});
 	assert.deepEqual((await settings()).automatic, ref);
@@ -214,7 +228,7 @@ try {
 	assert.equal(removed.config.endpoints.length,0);
 	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source,"hold");
 	assert.equal((await settings()).automatic, undefined);
-	await client.request({op:"preferences", model:null});
+	assert.equal(await cliDefault("auto"), "Automatic (account:workspace/workspace-default)");
 	assert.deepEqual((await settings()).automatic, workspace);
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
 	assert.throws(() => parseModel("endpoint:llama"), /tested endpoint/);

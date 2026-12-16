@@ -37,6 +37,7 @@ import {
 	type Person,
 	type Project,
 	type ProjectAccess,
+	type RouteDecision,
 	projectId,
 	TEAM,
 	type TerminalShell,
@@ -760,12 +761,19 @@ async function main(args: string[]) {
 			return console.log(web.app() ?? "No web app");
 		}
 		case "model": {
-			if (ref) await setModel(ref === "auto" ? null : parseModel(ref), await hostModels());
+			const running = await isHostRunning();
+			if (ref) {
+				const model = ref === "auto" ? null : parseModel(ref);
+				if (running) await local({ op: "preferences", model });
+				else await setModel(model);
+			}
 			const saved = preference();
 			if (saved) console.log(modelName(saved));
 			else {
-				// Without a usable key Automatic has nothing to pick yet.
-				const picked = await defaultModel().catch(() => undefined);
+				// The host owns the live account list and the keys. Resetting a preference needs no local credential read.
+				const picked = running
+					? (await local<RouteDecision>({ op: "routing-preview", task: { purpose: "chat" } })).model
+					: ref ? undefined : await defaultModel().catch(() => undefined);
 				console.log(picked ? `Automatic (${modelName(picked)})` : "Automatic");
 			}
 			if (config.model) console.log(`Overridden by ACE_MODEL=${config.model}`);
