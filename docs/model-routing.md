@@ -75,7 +75,19 @@ neuve ace routing --json |
 | `below` | Set `model` to a catalog reference with an account and `remainingPercent` to the threshold. Only a fresh reported allowance strictly below that threshold matches. |
 | `reviews` | Let the same policy choose for new final reviews when routing is enabled. |
 
-An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic for new chats. Existing sessions keep their model or stop if it loses access. Start a new chat to change providers. To remove a server, clear policy references first, then run `neuve ace routing remove studio`.
+### How Automatic chooses
+
+An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic for new chats. Otherwise the first matching rule decides. If no rule matches, work of unknown complexity uses the routing default when it qualifies. Other work uses the Automatic pool, falling back to the configured default when the pool has no eligible choice.
+
+Captions, recaps and low-effort tasks count as bounded. Final reviews, build reviewers and high-effort tasks count as complex. Other tasks stay unknown. The router uses the task description supplied by Ace or Neuve without sending your prompt to another model for classification.
+
+For bounded work the pool favors eligible local models. Among the remaining candidates it prefers more available capacity when every candidate reports it, more room for a review whose size is still unknown, then lower estimated cost when all prices and both token counts are known. Your order breaks ties.
+
+The router uses the least remaining share across applicable account and model windows reported in the last 15 minutes. A reset invalidates that observation. Missing data cannot trigger a reserve rule. A provider can still reject a call when a window is missing. To check a named account, run `neuve auth status claude --check` with its account name in place of `claude`.
+
+### When a model becomes unavailable
+
+Existing sessions keep their model or stop if it loses access. Start a new chat to change providers. To remove a server, clear policy references first, then run `neuve ace routing remove studio`.
 
 If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. A chat bound to it stays on hold. Try again after the wait shown in routing.
 
