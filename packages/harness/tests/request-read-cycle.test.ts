@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,8 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION, runKeyFor } from "../src/config.ts";
+import { AccountStore } from "@neuve/runtime";
+import { AccountStatus } from "@neuve/runtime/status";
 import { endpointRef } from "@neuve/runtime/routing";
 import { OPUS_ROUTE, compatibleRoute } from "../src/route.ts";
 import {
@@ -31,6 +33,8 @@ import {
 } from "./fixtures/review-routing.ts";
 import { publishSettled } from "../src/publish-sections.ts";
 import {
+  prepareReviewConfig,
+  previewReviewRoute,
   requestReview,
   type ReviewOptions,
   type ReviewRequest,
@@ -140,6 +144,65 @@ const reviewJobs = Effect.gen(function* () {
   const jobs = yield* queue.list({ states: ["waiting"], limit: 20 });
   return jobs.filter((job) => isReviewRun(job.kind));
 });
+
+// Admission freezes the resolved Claude model. Preview must enforce that same destination.
+test("an allowed alias cannot promise a review on a disallowed model", () =>
+  withReviewRouting(async (config, save) => {
+    const alias = { provider: "account:claude", modelId: "opus" };
+    const resolved = { ...alias, modelId: OPUS_ROUTE.model };
+    const local = endpointRef(reviewEndpoint);
+    const status = AccountStatus.parse({
+      name: "claude",
+      kind: "claude-subscription",
+      signIn: { state: "signed-in" },
+      checkedAt: new Date().toISOString(),
+      limits: [],
+      models: [
+        {
+          id: alias.modelId,
+          displayName: "Opus",
+          resolvedModel: resolved.modelId,
+          description: "",
+          supportsEffort: true,
+        },
+      ],
+    });
+    const snapshots = spyOn(AccountStore, "readStatuses").mockReturnValue([
+      status,
+    ]);
+    try {
+      config.policy = {
+        enabled: true,
+        reviews: true,
+        localOnly: false,
+        allowedModels: [alias, local],
+        automatic: [],
+        rules: [
+          {
+            name: "Review",
+            purpose: "review",
+            prefer: [alias, local],
+            fallback: "hold",
+          },
+        ],
+      };
+      save();
+      const preview = previewReviewRoute(config);
+      expect(preview.model).toEqual(local);
+      expect(preview.excluded).toContainEqual({
+        model: alias,
+        reason: "Routing policy does not allow the model behind this alias.",
+      });
+      const request = () => Effect.runPromise(prepareReviewConfig({}));
+      expect((await request()).route.provider).toBe("compatible");
+      config.policy.allowedModels = [alias, resolved, local];
+      save();
+      expect(previewReviewRoute(config).model).toEqual(alias);
+      expect((await request()).route.model).toBe(resolved.modelId);
+    } finally {
+      snapshots.mockRestore();
+    }
+  }));
 
 // An earlier route survives changed policy preferences. A revoked destination cannot resume.
 test(

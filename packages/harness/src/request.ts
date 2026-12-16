@@ -279,6 +279,7 @@ export function reviewRoutingInput(
       candidates.push({
         provider: "account:" + status.name,
         modelId,
+        resolvedModel: OPUS_ROUTE.model,
         account: status.name,
         efforts,
         review: supported,

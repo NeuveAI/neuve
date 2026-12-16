@@ -274,6 +274,8 @@ export const emptyRouting = (): RoutingConfig => ({
 
 export type RouteCandidate = RouteRef & {
   account?: string | undefined;
+  /** A native review can select an alias but always runs the resolved model. */
+  resolvedModel?: string | undefined;
   retryAt?: number | undefined;
   efforts?: readonly string[] | undefined;
   contextWindow?: number | undefined;
@@ -435,6 +437,17 @@ function eligibility(
 ) {
   const refusal = destinationRefusal(policy, candidate, endpoint);
   if (refusal) return refusal;
+  if (
+    candidate.resolvedModel &&
+    candidate.resolvedModel !== candidate.modelId
+  ) {
+    const resolved = destinationRefusal(policy, {
+      provider: candidate.provider,
+      modelId: candidate.resolvedModel,
+    });
+    if (resolved)
+      return "Routing policy does not allow the model behind this alias.";
+  }
   if (candidate.available === false)
     return "This model or account is unavailable.";
   if (isEndpoint(candidate.provider) && !endpoint?.verified)

@@ -87,7 +87,7 @@ Pin an immutable deployment revision and test tools, usage and structured output
 neuve review main..HEAD --route endpoint:studio
 ```
 
-Retries and recovery use the same deployment. Input must fit half its window and leave room for the output cap. Native Claude Code and Codex keep their sign-ins and tools. Native Codex currently lacks the capabilities needed for final review.
+Retries and recovery use the same deployment. Input must fit half its window and leave room for the output cap. Native Claude Code and Codex keep their sign-ins and tools. If you allowlist a Claude Code alias for reviews, include the full model name it resolves to. Native Codex currently lacks the capabilities needed for final review.
 
 ## Read the report
 
