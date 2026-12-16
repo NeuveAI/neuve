@@ -29,6 +29,8 @@ const commands = [
   "touch ../denied",
   "touch ask",
   "touch after",
+  undefined,
+  "touch revoked",
 ];
 const program = Bun.which("codex");
 
@@ -112,13 +114,15 @@ async function exercise(
     });
     const watch = await channel.watch({ op: "watch", approvals: true });
     try {
-      const { submission } = await channel.request<{ submission: number }>({
-        op: "ask",
-        model,
-        author: OWNER,
-        text: "Run the fixture.",
-        attended: fullAccess,
-      });
+      const start = (text: string) =>
+        channel.request<{ submission: number }>({
+          op: "ask",
+          model,
+          author: OWNER,
+          text,
+          attended: fullAccess,
+        });
+      const { submission } = await start("Run the fixture.");
       if (fullAccess) {
         const { requests } = await watch.until("approval-requests", (event) =>
           event.requests.some((r) => r.state.kind === "open"),
@@ -140,17 +144,32 @@ async function exercise(
       expect(watch.of("approval-requests").at(-1)?.requests).toHaveLength(
         fullAccess ? 1 : 0,
       );
-      expect(
+      const decisions = () =>
         channel.log
           .filter((entry) => entry.event === "command.permission")
-          .map((entry) => entry.fields?.decision),
-      ).toEqual(["allow", "deny", "ask", "allow"]);
+          .map((entry) => entry.fields?.decision);
+      expect(decisions()).toEqual(["allow", "deny", "ask", "allow"]);
       const files = await readdir(channel.lane.path);
       const parent = await readdir(join(channel.lane.path, ".."));
       expect(parent).toContain("allowed");
       expect(files).toContain("after");
       expect(files.includes("ask")).toBe(fullAccess);
       expect(parent).not.toContain("denied");
+
+      // The next turn must see a new denial even when the runtime can reuse its session.
+      const permissions = (await channel.channel.info()).permissions!;
+      await channel.request({
+        op: "permissions",
+        author: OWNER,
+        previous: { isolated: false, shared: false, permissions },
+        permissions: { ...permissions, mode: "ask", deny: ["touch *"] },
+      });
+      const next = await start("Continue.");
+      expect(
+        await channel.request({ op: "wait", submission: next.submission }),
+      ).toBe("done");
+      expect(decisions()).toEqual(["allow", "deny", "ask", "allow", "deny"]);
+      expect(await readdir(channel.lane.path)).not.toContain("revoked");
     } finally {
       await watch.stop();
     }
@@ -164,9 +183,15 @@ test("a Claude subscription fixture using Ace's shell waits for the channel answ
   const runtime = await fixture();
   try {
     runtime.fake.frames.push(
-      ...commands.map((command, i) => ({
-        calls: [{ callId: "call-" + i, toolName: "bash", input: { command } }],
-      })),
+      ...commands.map((command, i) =>
+        command === undefined
+          ? { text: "Done." }
+          : {
+              calls: [
+                { callId: "call-" + i, toolName: "bash", input: { command } },
+              ],
+            },
+      ),
       { text: "Done." },
     );
     await exercise(runtime, true);
