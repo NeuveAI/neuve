@@ -1,0 +1,97 @@
+# Choose a model and check usage
+
+[Start Ace](../README.md#aces-coding-app) and open routing beside Providers. The local owner can also use the commands below. Adding a server leaves existing defaults alone.
+
+## Connect a server
+
+Enter the API base URL, served model and limits of the running deployment. Include the API prefix and omit `/chat/completions`. Use HTTPS, or HTTP on loopback.
+
+* [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) serves a loaded model such as Llama or Qwen. Use the served alias and the context available to one request.
+* [vLLM](https://docs.vllm.ai/en/stable/serving/online_serving/) needs the model's matching chat template and [tool parser](https://docs.vllm.ai/en/stable/features/tool_calling/) for agent work.
+* [Ollama](https://docs.ollama.com/api/openai-compatibility) accepts Chat Completions through its `/v1` prefix. Include the tag shown by the server.
+* [LiteLLM](https://docs.litellm.ai/docs/simple_proxy) accepts a gateway alias. A proxy on this machine can send data to a hosted model. Choose remote unless every upstream and [fallback](https://docs.litellm.ai/docs/proxy/reliability) stays local. Use a fixed upstream for reviews.
+
+List the models or enter a name directly.
+
+```sh
+neuve ace routing discover <<'JSON'
+{"endpointId":"studio","baseUrl":"http://127.0.0.1:8080/v1","auth":"none"}
+JSON
+```
+
+**Testing can incur charges.** Synthetic prompts check streamed text, a tool round trip, per-call token counts and a JSON schema. The test makes up to four calls of 192 output tokens each. If reasoning consumes the allowance, it can repeat once with reasoning off. The host relies on the operator for window size and model quality.
+
+```sh
+neuve ace routing connect <<'JSON'
+{"endpoint":{"id":"studio","baseUrl":"http://127.0.0.1:8080/v1","modelId":"my-model",
+"location":"local","auth":"none","contextWindow":32768,"maxOutputTokens":2048}}
+JSON
+```
+
+Enter keys on the host. For CLI clients, pipe `{"endpoint":{…,"auth":"key"},"key":"…"}` on standard input. Keep keys out of arguments, URLs, history and repository files. The keychain binds each key to the endpoint name and base URL. Recheck after changing the deployment, template or parser.
+
+## Choose where work runs
+
+Pick a model for one chat, set a default for new work or add trusted models to Automatic. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains.
+
+Preview uses your estimates without running inference. Allow room for instructions, history, attachments, tools and the reply.
+
+```sh
+neuve ace routing
+neuve ace routing preview <<'JSON'
+{"task":{"purpose":"implement","role":"reviewer","inputTokens":18000,"tools":true}}
+JSON
+```
+
+This `jq` example enables routing and adds a recap rule. A save requires the current `version`, the complete `policy` and a unique name for every rule.
+
+```sh
+neuve ace routing --json |
+  jq -e '(.models[] | select(.provider | startswith("endpoint:studio:")) |
+           {provider,modelId}) as $studio |
+    {version,policy:(.config.policy | .enabled = true |
+      .rules = ([{name:"Local recaps",purpose:"recap",prefer:[$studio],fallback:"hold"}] + .rules))}' |
+  neuve ace routing policy
+```
+
+| Setting | Effect |
+| --- | --- |
+| `localOnly` and optional `allowedModels` | Enforce local inference or a list of permitted model references, even for an explicit choice or a resumed chat. An empty list blocks all models. |
+| `defaultModel` and `automatic` | Use references from the host catalog. A reference has `provider` and `modelId`. An explicit pool never silently falls back to an unlisted host default. |
+| `rules` | The first matching rule tries `prefer` in order. If none qualify, `fallback` is `hold` or `default`. A shadowed rule never runs. |
+| `purpose`, `role`, `complexity` and `minInputTokens` | Optional conditions on a rule. Purposes are `chat`, `plan`, `implement`, `review`, `caption` and `recap`. Build agents use `implement` with `implementer` or `reviewer`. Complexity is `bounded`, `complex` or `unknown`. |
+| `below` | Set `model` to a catalog reference with an account and `remainingPercent` to the threshold. Only a fresh reported allowance strictly below that threshold matches. |
+| `reviews` | Let the same policy choose for new final reviews when routing is enabled. |
+
+An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic for new chats. Existing sessions keep their model or stop if it loses access. Start a new chat to change providers. To remove a server, clear policy references first, then run `neuve ace routing remove studio`.
+
+## Review a change
+
+Pin an immutable deployment revision and test tools, usage and structured output. An alias alone cannot guarantee stable weights. A changed response model needs a new check. Compatible servers support effort off. Reviews requiring explicit effort need a route that supports it.
+
+```sh
+neuve review main..HEAD --route endpoint:studio
+```
+
+Retries and recovery use the same deployment. Input must fit half its window and leave room for the output cap. Native Claude Code and Codex keep their sign-ins and tools. Native Codex currently lacks the capabilities needed for final review.
+
+## Read the report
+
+```sh
+neuve ace routing usage
+neuve ace routing limits
+```
+
+The report uses the owner's channel entries and review receipts, including auxiliary calls. It flags gaps and undated totals. Output includes reasoning. Input excludes cache reads and writes. Account windows can include activity outside Ace. Other chat histories stay private.
+
+Enter `endpoint.rates` in USD per million tokens for `input`, `output`, `cacheRead` and `cacheWrite`. Omit unknown prices. Subscriptions have no API price.
+
+## Manage a deployment
+
+Save the tested `config` from `neuve ace routing --json` as a regular file owned by root or the host user with no group or other write access. Provision each host's keys separately. Point the private `routing/policy.json` under `~/Library/Application Support/Neuve` on macOS or `~/.config/neuve` on Linux to that file.
+
+```json
+{"version":1,"managed":"/etc/neuve/routing.json"}
+```
+
+Protect both files with host permissions. The page becomes read-only. An unreadable or invalid managed file blocks dispatch. Enforce upstream restrictions at the gateway too. The [route and budget record](../architecture/decisions/0008-model-routes-and-budgets.md#choose-a-deployment) explains how policy changes affect retries.
