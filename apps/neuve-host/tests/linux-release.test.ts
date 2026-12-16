@@ -83,7 +83,7 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 			const cliLog = await readFile(join(state, "logs/cli.jsonl"), "utf8");
 			const receipt = await readFile(join(state, "workspace-runtime.json"), "utf8");
 			expect([log, cliLog, receipt].some(text => text.includes(secret) || text.includes("token=") || text.includes("fixture-only"))).toBe(false);
-			console.info(log.split("\n").filter(line => /"event":"(host.start|terminal.open|terminal.exit|review.handoff|host.stop)"/.test(line)).join("\n"));
+			console.info(log.split("\n").filter(line => /"event":"(host.start|terminal.open|terminal.exit|review.handoff|host.stop|keychain.probe)"/.test(line)).join("\n"));
 		} finally {
 			await closeChild(child);
 		}

@@ -153,15 +153,18 @@ function look(name: string): Promise<Read> {
 		head = name;
 		const started = performance.now();
 		let prompted = false;
+		let fired = 0, settledAt = 0;
 		const timer = setTimeout(() => {
+			fired = performance.now() - started;
 			prompted = true;
 			stuck.resolve(undefined);
 		}, PROMPT);
 		const result: Read = await keychain(name).then(
-			(value) => ({ value }),
+			(value) => { settledAt = performance.now() - started; return { value }; },
 			(error: Error) => ({ error: error.message }),
 		);
 		clearTimeout(timer);
+		if (prompted) void import("./log").then(({ log }) => log("warn", "keychain.probe", { name, fired: Math.round(fired), settled: Math.round(settledAt), done: Math.round(performance.now() - started) }));
 		head = undefined;
 		if (prompted) stuck = Promise.withResolvers();
 		result.prompted = prompted;
