@@ -24,9 +24,10 @@ import { git as run, spawnGit } from "./git.server"
  * and one first-parent log per default tip covers forks that descend from
  * the graph's bound. Git reads each remaining fork's range directly.
  *
- * Only branches, remote branches and tags count as refs: Neuve's own refs
- * (`refs/neuve/reviews/<head>`) and other tools' refs keep
- * commits from pruning, not a range open.
+ * Only branches, remote branches, tags and an isolated chat's head
+ * (`refs/neuve/agents/<chat>`, where its commits arrive in place of a
+ * branch) count as refs: Neuve's other refs (`refs/neuve/reviews/<head>`)
+ * and other tools' refs keep commits from pruning, not a range open.
  *
  * A git failure (a repository git refuses, a broken object database, a git
  * past its deadline) is never an answer. Unreadable ranges have no patch
@@ -40,7 +41,12 @@ import { git as run, spawnGit } from "./git.server"
 
 export type RangeEnd = "landed" | "gone"
 
-const COUNTED_REFS = ["refs/heads", "refs/remotes", "refs/tags"]
+const COUNTED_REFS = [
+  "refs/heads",
+  "refs/remotes",
+  "refs/tags",
+  "refs/neuve/agents",
+]
 
 /** A full commit ID; anything else from the store is never handed to git. */
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
