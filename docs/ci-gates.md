@@ -8,6 +8,10 @@ The required check remains `portable`. It checks the scope result and requires a
 
 Every test that needs the Graph engine runs on every PR, forks included, against the pinned engine. The [Graph test prerequisite](../scripts/graph-test-prerequisite.ts) lets a local package run skip such a test when the engine is missing, and turns a missing engine into a failure in check mode.
 
+## Browser tests
+
+A package's `test:browser` script is its own part of the [CI plan](../scripts/ci-plan.ts), run in the `packages` group. The web app's [browser tests](../apps/neuve-web/apps/web/browser/open-pages.test.ts) build the desk, serve it as Ace does over a scratch repository and drive the runner's preinstalled Chrome over the DevTools protocol. In CI or check mode a missing Chrome fails the part; elsewhere the tests skip and say so. Set `CHROME_BIN` to choose another Chrome. Run them locally from `apps/neuve-web/apps/web` with `bun run test:browser`.
+
 ## Cases kept off Linux
 
 The [CI plan](../scripts/ci-plan.ts) holds these off its Linux runners:

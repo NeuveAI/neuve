@@ -89,6 +89,12 @@ export const ciPlan = async (root: string): Promise<Part[]> => {
         testArguments,
       });
     }
+    if (pkg.scripts?.["test:browser"])
+      plan.push({
+        id: id("test-browser"),
+        cwd,
+        command: ["bun", "--no-env-file", "run", "test:browser"],
+      });
     if (pkg.scripts?.typecheck)
       plan.push({
         id: id("typecheck"),

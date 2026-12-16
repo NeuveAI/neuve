@@ -128,6 +128,11 @@ const backoff = (attempt: number) =>
  * "reconnecting" from a drop until a mark arrives again. Each drop closes
  * the stream and reconnects with backoff, so a restarted BFF is found again
  * however long it was gone.
+ *
+ * Only a page on screen holds the stream. A browser gives one host six
+ * connections, shared by every tab, so a hidden page or one kept for the
+ * Back button closes its stream and keeps its status; shown again, it
+ * connects, and the connection's first mark brings it up to date.
  */
 function useLiveRecords(enabled: boolean) {
   const setStatus = useSetAtom(liveStatusAtom)
@@ -146,14 +151,21 @@ function useLiveRecords(enabled: boolean) {
     let attempt = 0
     let disposed = false
 
-    const drop = () => {
+    const shown = () => document.visibilityState === "visible"
+    /** Closes the stream and stops its timers; the status stays as it was. */
+    const close = () => {
+      clearTimeout(retry)
       clearTimeout(quiet)
       source?.close()
       source = undefined
+    }
+    const drop = () => {
+      close()
       if (disposed) return
       setStatus({ kind: "reconnecting", detail: RECONNECTING_DETAIL })
-      clearTimeout(retry)
-      retry = setTimeout(connect, backoff(attempt))
+      retry = setTimeout(() => {
+        if (shown()) connect()
+      }, backoff(attempt))
       attempt += 1
     }
     const listen = () => {
@@ -184,31 +196,34 @@ function useLiveRecords(enabled: boolean) {
       stream.addEventListener("heartbeat", listen)
       stream.addEventListener("error", drop)
     }
-    // The network is back, or the person returned to the tab: reconnect now
+    // The page is on screen again, or the network is back: connect now
     // rather than at the end of the backoff, unless the stream is live.
     const resume = () => {
+      if (!shown()) return
       if (source !== undefined && source.readyState !== EventSource.CLOSED)
         return
-      source?.close()
-      clearTimeout(retry)
+      close()
       attempt = 0
       connect()
     }
-    const visible = () => {
-      if (document.visibilityState === "visible") resume()
+    const visibility = () => {
+      if (shown()) resume()
+      else close()
     }
 
     setStatus({ kind: "connecting" })
-    connect()
+    resume()
     window.addEventListener("online", resume)
-    document.addEventListener("visibilitychange", visible)
+    window.addEventListener("pageshow", resume)
+    window.addEventListener("pagehide", close)
+    document.addEventListener("visibilitychange", visibility)
     return () => {
       disposed = true
-      clearTimeout(retry)
-      clearTimeout(quiet)
-      source?.close()
+      close()
       window.removeEventListener("online", resume)
-      document.removeEventListener("visibilitychange", visible)
+      window.removeEventListener("pageshow", resume)
+      window.removeEventListener("pagehide", close)
+      document.removeEventListener("visibilitychange", visibility)
     }
   }, [enabled, setChange, setMark, setStatus, setAccounts])
 }
