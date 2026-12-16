@@ -285,12 +285,12 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 					} catch (error) { adapter.close(); await additionalFeed?.close(); throw error; }
 				},
 			} : {}),
-			defaultModel: async () => {
+			defaultModel: () => defaultModel(models, async () => {
 				if (config.model) {
 					if (await usable(models, config.model).catch(() => false)) return config.model;
 				} else if (setup.defaultModel) return setup.defaultModel(worker);
-				return defaultModel(models);
-			},
+				return undefined;
+			}),
 		});
 		bound.set(channel, operations.handle);
 		workers.set(channel, worker);

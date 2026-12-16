@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { endpointRef, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
 import { endpointSecret, readRouting, writeRouting } from "@neuve/runtime/routing-store";
-import type { RoutingView, RoutingUsage } from "../../src/protocol";
+import type { RoutingView, RoutingUsage, Settings } from "../../src/protocol";
 
 const { startHost } = await import("../../src/host");
 const { GatewayClient } = await import("../../src/private-gateway-client");
@@ -63,7 +63,14 @@ const endpoint: Endpoint = {
 	auth:"key",location:"remote", contextWindow:32000,maxOutputTokens:2048, revision:"release",
 };
 const key = "test-endpoint-credential";
-const host = await startHost({loopback:true,config:{home,lanes,user:"owner",port:0,environment:{},worker:[process.execPath]},models:()=>[]});
+const workspace = {provider:"account:workspace",modelId:"workspace-default"};
+const host = await startHost({
+	loopback:true,config:{home,lanes,user:"owner",port:0,environment:{},worker:[process.execPath]},models:()=>[],
+	routing:{
+		chat:()=>[workspace], defaultModel:()=>workspace,
+		review:(config,task)=>({config,task:task ?? {purpose:"review"},candidates:[],now:Date.now()}),
+	},
+});
 const client = new GatewayClient(host.url,host.token);
 try {
 	await new Promise<void>((resolve, reject) => {
@@ -114,10 +121,18 @@ try {
 	refreshEndpoints(catalog);
 	const model = catalog.getModel(ref.provider,ref.modelId);
 	assert(model);
+	// A saved server is the new-chat default even when the workspace has its own signed-in account.
+	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
+	await client.request({op:"preferences", model:ref});
+	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, ref);
+	const settings = () => client.request<Settings>({op:"settings"});
+	assert.deepEqual((await settings()).automatic, ref);
 	const enabled = {...saved.config.policy, enabled:true, defaultModel:ref, automatic:[ref]};
 	await assert.rejects(client.request({op:"routing-policy",version:before.version,policy:enabled}),/changed/);
 	await assert.rejects(client.request({op:"routing-policy",version:saved.version,policy:{...enabled,defaultModel:{...ref,modelId:"absent"}}}),/configured/);
 	const active = await client.request<RoutingView>({op:"routing-policy",version:saved.version,policy:enabled});
+	assert.equal((await settings()).routingDefault, true);
+	assert.equal((await settings()).automatic, undefined);
 	const decision = await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision;
 	assert.deepEqual(decision.model,ref);
 	assert.equal(decision.policyVersion,active.version);
@@ -176,6 +191,11 @@ try {
 	const reset = await client.request<RoutingView>({op:"routing-policy",version:active.version,policy:before.config.policy});
 	const removed = await client.request<RoutingView>({op:"routing-remove",version:reset.version,endpointId:endpoint.id});
 	assert.equal(removed.config.endpoints.length,0);
+	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source,"hold");
+	assert.equal((await settings()).automatic, undefined);
+	await client.request({op:"preferences", model:null});
+	assert.deepEqual((await settings()).automatic, workspace);
+	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
 	assert.throws(() => parseModel("endpoint:llama"), /tested endpoint/);
 	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),null);
 	const count = attempts.length;
@@ -218,6 +238,9 @@ try {
 	assert(!entries.includes("private response"));
 	assert.equal(calls.externalFetch,0);
 	console.log("routing passed");
+} catch (error) {
+	console.error(error);
+	throw error;
 } finally {
 	client.close();
 	await host.close();

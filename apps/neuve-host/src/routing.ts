@@ -34,9 +34,10 @@ async function catalog(config: RoutingConfig) {
 	}
 	const hooks = runtimeHooks().host?.routing;
 	for (const candidate of hooks?.chat() ?? []) choices.set(identity(candidate), candidate);
-	let preferred: RouteRef | undefined;
-	try { preferred = hooks?.defaultModel(); } catch { /* The configured account is unavailable. */ }
-	if (!preferred) preferred = await defaultModel(native).catch(() => undefined);
+	const preferred = await defaultModel(native, () => hooks?.defaultModel(), ref => {
+		const candidate = choices.get(identity(ref));
+		return !!candidate && candidate.available !== false;
+	}).catch(() => undefined);
 	const reviews = hooks?.review(config).candidates ?? [];
 	const endpoints = new Map(config.endpoints.map(e => [identity(endpointRef(e)), e]));
 	const options = new Map<string, RoutingModel>();

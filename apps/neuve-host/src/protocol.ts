@@ -330,7 +330,9 @@ export type Settings = {
 	model: ModelRef | null;
 	modelOverride?: ModelRef;
 	models: ModelRef[];
-	/** What a new chat on Automatic runs: `modelOverride`, a usable `model`, or Ace's pick. */
+	/** Routing has its own new-chat default or pool, so the saved preference has no effect. */
+	routingDefault?: true;
+	/** Omitted when routing needs the task or the selected server is missing. */
 	automatic?: ModelRef;
 	/** Some keychain reads behind `models` are still under way; `models` uses their last finished reads. */
 	waiting?: string;

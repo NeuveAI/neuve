@@ -52,13 +52,17 @@ export function modelOverride() {
 	return config.model ? parseModel(config.model) : undefined;
 }
 
-/** `models` lets Settings resolve it without waiting on a keychain prompt. */
-export async function defaultModel(models: Models = providers()): Promise<ModelRef> {
-	const configured = modelOverride();
-	if (configured && await usable(models, configured).catch(() => false)) return configured;
-	const saved = preference();
-	if (saved && await usable(models, saved).catch(() => false)) return saved;
-	return choose(models);
+/** Keep a missing server's identity so admission holds instead of sending its work to another account. */
+export async function defaultModel(
+	models: Models = providers(),
+	workspace?: () => ModelRef | undefined | Promise<ModelRef | undefined>,
+	listed?: (ref: ModelRef) => boolean,
+): Promise<ModelRef> {
+	for (const ref of [modelOverride(), preference()]) {
+		if (!ref) continue;
+		if (isEndpoint(ref.provider) || (listed ? listed(ref) : await usable(models, ref).catch(() => false))) return ref;
+	}
+	return await workspace?.() ?? choose(models);
 }
 
 /** The Git top level containing `dir`, which needs a commit for lanes to start from. */

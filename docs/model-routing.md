@@ -1,6 +1,6 @@
 # Choose a model and check usage
 
-[Start Ace](../README.md#aces-coding-app) and open routing beside Providers. The local owner can also use the commands below. Adding a server leaves existing defaults alone.
+[Start Ace](../README.md#aces-coding-app) and open **Settings → Usage & routing**. The local owner can also use the commands below. Adding a server leaves existing defaults alone.
 
 ## Connect a server
 
@@ -32,7 +32,9 @@ Enter keys on the host. For CLI clients, pipe `{"endpoint":{…,"auth":"key"},"k
 
 ## Choose where work runs
 
-Pick a model for one chat, set a default for new work or add trusted models to Automatic. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains.
+Pick a model for one chat or set the default for new chats in General. If you remove a saved server, new chats wait for you to choose a replacement or reset the default to Automatic.
+
+For task-specific choices, open Routing. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains. Enabling a routing default or Automatic pool supersedes the General default. With rules alone, the General default still handles unmatched chats.
 
 Use the name shown by `neuve ace models` to start a channel from the project directory. The chat remembers the tested deployment even if you reuse the name later.
 

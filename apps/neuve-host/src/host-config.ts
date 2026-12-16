@@ -72,7 +72,7 @@ export const HostConfigSchema = z.strictObject({
 	),
 	/** The command that runs `runWorker`; the channel ID is appended. */
 	worker: z.tuple([z.string().min(1)], z.string().min(1)),
-	/** What a chat without a model runs, ahead of the provider's preference. */
+	/** The workspace fallback for a chat with no explicit choice or saved default. */
 	model: ModelRefSchema.optional(),
 	thinkingLevel: z.enum(["low", "medium", "high"]).optional(),
 	/**
