@@ -142,6 +142,17 @@ for (const choice of [
           }),
         ).rejects.toThrow("effort");
         settings.mockReturnValue(Option.none());
+        // A missing account status cannot redirect a bare account name to a server.
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: reviewEndpoint.id,
+          }),
+        ).rejects.toThrow("endpoint:<name>");
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: "endpoint:missing",
+          }),
+        ).rejects.toThrow("No such endpoint");
         const result = await requestRangeReview(repository, "HEAD..HEAD", {
           route: "endpoint:" + reviewEndpoint.id,
         });

@@ -142,15 +142,16 @@ export const resolveNamedRoute = (
   Effect.gen(function* () {
     const direct = RouteName.safeParse(name);
     if (direct.success) return namedRoute(direct.data, settings);
-    const qualified = name.startsWith("endpoint:");
-    const endpoint = readRouting().endpoints.find(
-      (e) => e.id === (qualified ? name.slice("endpoint:".length) : name),
-    );
-    if (
-      endpoint &&
-      (qualified ||
-        !AccountStore.readStatuses(homedir()).some((s) => s.name === name))
-    ) {
+    if (name.startsWith("endpoint:")) {
+      const endpoint = readRouting().endpoints.find(
+        (e) => e.id === name.slice("endpoint:".length),
+      );
+      if (!endpoint)
+        return yield* Effect.fail(
+          new Error(
+            "No such endpoint. Check the configured connections in Ace.",
+          ),
+        );
       if (!reviewReady(endpoint))
         return yield* Effect.fail(
           new Error(
