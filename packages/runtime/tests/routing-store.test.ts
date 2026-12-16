@@ -16,6 +16,7 @@ import {
   endpointFetch,
   endpointHeaders,
   endpointKeyName,
+  endpointRetryAt,
   endpointSchema,
   enforceRoute,
   readRouting,
@@ -165,6 +166,8 @@ test("a keyless POST strips ambient credentials, rejects redirects and refuses a
 });
 
 test("a failed request preserves retry delay without echoing provider content or response headers", async () => {
+  const { root, config } = storage();
+  const before = Date.now();
   const transport = Object.assign(
     async () =>
       new Response("private", {
@@ -173,7 +176,7 @@ test("a failed request preserves retry delay without echoing provider content or
       }),
     { preconnect: fetch.preconnect },
   );
-  const send = endpointFetch(server, transport);
+  const send = endpointFetch(server, transport, root);
   const url = server.baseUrl + "/chat/completions";
   await expect(send(url, { method: "POST" })).rejects.toThrow("key");
   const result = await send(url, {
@@ -182,6 +185,13 @@ test("a failed request preserves retry delay without echoing provider content or
   });
   expect(result.status).toBe(429);
   expect(result.headers.get("retry-after")).toBe("20");
+  expect(endpointRetryAt(endpointRef(server), root)).toBeGreaterThanOrEqual(
+    before + 20_000,
+  );
+  expect(
+    endpointRetryAt(endpointRef({ ...server, revision: "other" }), root),
+  ).toBeUndefined();
+  expect(readRouting(root)).toEqual(config);
   expect(result.headers.has("x-detail")).toBe(false);
   expect(await result.text()).toBe("");
 });

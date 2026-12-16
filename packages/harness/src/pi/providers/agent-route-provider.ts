@@ -26,7 +26,7 @@ import {
   type CredentialCapture,
 } from "./credential-evidence.ts";
 import { routeModel } from "./route-model.ts";
-import { retryAfterAt } from "./retry-admission.ts";
+import { retryAfterAt } from "@neuve/runtime/routing";
 import type { RouteAdmission } from "./route-admission.ts";
 export { routeModel } from "./route-model.ts";
 import { observeResponse, readRefusal } from "./response-observer.ts";

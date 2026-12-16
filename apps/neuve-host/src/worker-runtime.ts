@@ -24,6 +24,7 @@ import type { Review } from "@ace/channel/review";
 import { config, configure, CONFIG_VARIABLE, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
 import { refreshEndpoints } from "./endpoint";
+import { endpointRetryAt } from "@neuve/runtime/routing-store";
 import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
@@ -219,6 +220,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const planOptions = {
 		...options,
 		routing: () => refreshEndpoints(options.models),
+		endpointRetryAt,
 		modelOverride,
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,

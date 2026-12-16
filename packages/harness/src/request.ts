@@ -12,7 +12,11 @@ import {
   type RouteDecision,
   type RouteRef,
 } from "@neuve/runtime/routing";
-import { enforceRoute, readRouting } from "@neuve/runtime/routing-store";
+import {
+  endpointRetryAt,
+  enforceRoute,
+  readRouting,
+} from "@neuve/runtime/routing-store";
 import { Clock, type Duration, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -289,15 +293,18 @@ export function reviewRoutingInput(
         ),
       });
   }
-  for (const endpoint of config.endpoints)
+  for (const endpoint of config.endpoints) {
+    const ref = endpointRef(endpoint);
     candidates.push({
-      ...endpointRef(endpoint),
+      ...ref,
+      retryAt: endpointRetryAt(ref),
       review: reviewReady(endpoint) && !risk && !steps.length,
       efforts: ["off"],
       contextWindow: endpoint.contextWindow,
       maxOutputTokens: endpoint.maxOutputTokens,
       rates: endpoint.rates,
     });
+  }
   return {
     task: {
       ...task,

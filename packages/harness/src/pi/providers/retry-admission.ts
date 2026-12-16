@@ -65,22 +65,6 @@ export const nativeRetryAdmission = (settings: HarnessSettings) => ({
     retryAdmissionProvider(provider, { ...target, policy: settings.retry }),
 });
 
-/** Retry-After is measured at receipt, so reopening never starts its wait over. */
-export const retryAfterAt = (
-  header: string | null,
-  receivedAt: number,
-): number | undefined => {
-  if (header === null) return undefined;
-  const value = header.trim();
-  if (/^\d+(?:\.\d+)?$/.test(value))
-    return Math.min(
-      Number.MAX_SAFE_INTEGER,
-      receivedAt + Number(value) * 1_000,
-    );
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(receivedAt, at) : undefined;
-};
-
 const waitUntil = async (until: number, signal: AbortSignal | undefined) => {
   let remaining = until - Date.now();
   while (remaining > 0) {

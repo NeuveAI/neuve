@@ -5,9 +5,9 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
-import { type Endpoint, endpointRef, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
+import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointSchema, enforceRoute, readRouting, resolveEndpointKey,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, enforceRoute, readRouting, resolveEndpointKey,
 } from "@neuve/runtime/routing-store";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
@@ -182,7 +182,13 @@ function provider(endpoint: Endpoint) {
 						...event.message, content: [], stopReason: "error", errorMessage: "The server changed its model. Test the endpoint again.",
 					}});
 				} else if (event.type === "error" && event.reason !== "aborted") {
-					stream.push({...event, error: {...event.error, errorMessage: "The endpoint failed to return a complete response. Check its availability and limits."}});
+					const content = event.error.content.filter(part => part.type !== "toolCall");
+					let errorMessage = content.length < event.error.content.length
+						? "The server stopped while sending a tool call. Ace did not run that call."
+						: "The endpoint failed to return a complete response. Check its availability and limits.";
+					try { errorMessage = retryNotice(endpointRetryAt(ref), Date.now()) ?? errorMessage; }
+					catch { /* Report the original failure when no retry deadline can be read. */ }
+					stream.push({...event, error: {...event.error, content, errorMessage}});
 				} else stream.push(event);
 			}
 			stream.end();

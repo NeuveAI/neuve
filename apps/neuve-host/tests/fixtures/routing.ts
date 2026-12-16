@@ -34,6 +34,7 @@ const server = Bun.serve({
 		const body = await request.json() as {max_tokens?: number; tools?: unknown; messages: {role: string}[]; response_format?: unknown; reasoning_effort?: string};
 		attempts.push({...sent, max: body.max_tokens, effort: body.reasoning_effort});
 		if (behavior === "denied") return new Response("private response", {status: 401});
+		if (behavior === "throttled") return new Response("private response", {status:429, headers:{"retry-after":"60"}});
 		if (behavior === "redirect") return Response.redirect(new URL("/other", request.url),307);
 		const call = !!body.tools && !body.messages.some(m => m.role === "tool");
 		const chunk = (value: object) => "data: " + JSON.stringify({
@@ -41,6 +42,10 @@ const server = Bun.serve({
 		}) + "\n\n";
 		const emit = (delta: object, finish_reason: string | null = null) => chunk({choices:[{index:0,delta,finish_reason}]});
 		let events = emit({role:"assistant"});
+		if (behavior === "cut-tool") {
+			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":"blue"}'}}]});
+			return new Response(events + chunk({error:{message:"private response"}}), {headers:{"Content-Type":"text/event-stream"}});
+		}
 		if (behavior === "reasoning" && !body.reasoning_effort && call) {
 			events += emit({reasoning: "test"}, "length");
 		} else if (call) {
@@ -136,6 +141,21 @@ try {
 	behavior = "redirect";
 	assert.equal((await ask()).stopReason,"error");
 	assert(!attempts.some(req=>req.path === "/other"));
+	behavior = "cut-tool";
+	const cut = await ask();
+	assert.equal(cut.stopReason,"error");
+	assert.match(cut.errorMessage ?? "", /did not run/);
+	assert(!cut.content.some(part => part.type === "toolCall"));
+	behavior = "throttled";
+	const limitedReply = await ask();
+	assert.equal(limitedReply.stopReason,"error");
+	assert.match(limitedReply.errorMessage ?? "", /retry after/i);
+	const beforePreview = attempts.length;
+	const limited = await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision;
+	assert.equal(limited.source,"hold");
+	assert.match(limited.reason, /retry after/i);
+	assert.equal(limited.policyVersion,active.version);
+	assert.equal(attempts.length,beforePreview);
 	// A second host can publish a policy while the first is waiting for its keychain.
 	behavior = "good";
 	const set = Bun.secrets.set;

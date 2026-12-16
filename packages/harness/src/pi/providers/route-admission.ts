@@ -23,7 +23,7 @@ import {
   routeCredentialVariable,
   type AnyRouteConfig,
 } from "../../route.ts";
-import { retryAfterAt } from "./retry-admission.ts";
+import { retryAfterAt } from "@neuve/runtime/routing";
 import { routeModel } from "./route-model.ts";
 
 const Deadline = z.strictObject({

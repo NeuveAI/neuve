@@ -274,6 +274,7 @@ export const emptyRouting = (): RoutingConfig => ({
 
 export type RouteCandidate = RouteRef & {
   account?: string | undefined;
+  retryAt?: number | undefined;
   efforts?: readonly string[] | undefined;
   contextWindow?: number | undefined;
   maxOutputTokens?: number | undefined;
@@ -293,6 +294,7 @@ export function routeCandidate(
   },
   option?: {
     account?: string | undefined;
+    retryAt?: number | undefined;
     efforts?: readonly string[] | undefined;
   },
 ): RouteCandidate {
@@ -300,6 +302,7 @@ export function routeCandidate(
     provider: model.provider,
     modelId: model.id,
     account: option?.account,
+    retryAt: option?.retryAt,
     efforts: option?.efforts,
     contextWindow: model.contextWindow,
     maxOutputTokens: model.maxTokens,
@@ -393,6 +396,32 @@ function allowance(
   };
 }
 
+/** Retry-After is measured at receipt so a restart never restarts the delay. */
+export const retryAfterAt = (
+  header: string | null,
+  receivedAt: number,
+): number | undefined => {
+  if (header === null) return undefined;
+  const value = header.trim();
+  if (/^\d+(?:\.\d+)?$/.test(value))
+    return Math.min(
+      Number.MAX_SAFE_INTEGER,
+      receivedAt + Number(value) * 1_000,
+    );
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(receivedAt, at) : undefined;
+};
+
+export function retryNotice(retryAt: number | undefined, now: number) {
+  if (!retryAt || retryAt <= now) return;
+  const seconds = Math.ceil((retryAt - now) / 1000);
+  return (
+    "The server is busy. Retry after " +
+    seconds +
+    (seconds === 1 ? " second." : " seconds.")
+  );
+}
+
 /** A compatible server shares one window between input and its frozen output allowance. */
 export function reviewInputLimit(window: number, sharedOutput = 0) {
   return Math.min(Math.floor(window / 2), window - sharedOutput);
@@ -473,6 +502,7 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
     if (remaining !== undefined) capacity.set(key, remaining);
     const reason =
       eligibility(candidate, endpoint, task, policy) ??
+      retryNotice(candidate.retryAt, now) ??
       (status &&
       status.signIn.state !== "signed-in" &&
       status.signIn.state !== "unknown"

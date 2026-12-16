@@ -11,6 +11,8 @@ import {
   emptyRouting,
   endpointRef,
   isEndpoint,
+  retryAfterAt,
+  routingVersion,
   sameRoute,
 } from "./routing.ts";
 import {
@@ -18,6 +20,7 @@ import {
   missing,
   privateParents,
   privatePath,
+  readStoredJson,
   refuseCredentials,
   writeJson,
 } from "./store/files.ts";
@@ -243,10 +246,28 @@ export function endpointSchema(schema: unknown): unknown {
   );
 }
 
+const retryPath = (home: string, model: RouteRef) =>
+  join(
+    neuveFolder(home),
+    "routing",
+    "retry",
+    routingVersion([model.provider, model.modelId]) + ".json",
+  );
+
+/** Workers share the server's deadline for this deployment. A transient observation never changes the policy version. */
+export function endpointRetryAt(
+  model: RouteRef,
+  home = isolatedSettings() ?? homedir(),
+) {
+  if (!isEndpoint(model.provider)) return;
+  return readStoredJson(home, retryPath(home, model), z.int().positive())?.data;
+}
+
 /** Keep the SDK and the capture transport on the approved path. Redirects require a new explicit destination. */
 export function endpointFetch(
   endpoint: Endpoint,
   fetcher: typeof fetch = globalThis.fetch,
+  home = isolatedSettings() ?? homedir(),
 ): typeof fetch {
   return Object.assign(
     async (
@@ -280,10 +301,23 @@ export function endpointFetch(
       });
       if (!result.ok) {
         await result.body?.cancel().catch(() => {});
-        const after = result.headers.get("retry-after");
+        const received = Date.now();
+        const until = retryAfterAt(result.headers.get("retry-after"), received);
+        const delay =
+          until && until > received ? Math.ceil((until - received) / 1000) : 0;
+        if (
+          delay &&
+          until &&
+          endpoint.verified &&
+          (result.status === 429 || result.status === 503)
+        ) {
+          const model = endpointRef(endpoint);
+          if (until > (endpointRetryAt(model, home) ?? 0))
+            writeJson(home, retryPath(home, model), Math.ceil(until));
+        }
         return new Response(null, {
           status: result.status,
-          headers: after && /^\d+$/.test(after) ? { "retry-after": after } : {},
+          headers: delay ? { "retry-after": String(delay) } : {},
         });
       }
       return result;

@@ -2,11 +2,11 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { available } from "@ace/channel/models";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import {
-	chooseRoute, endpointRef, loopback, policyModels, routeCandidate, routingVersion, ruleWarnings, sameRoute,
+	chooseRoute, endpointRef, loopback, policyModels, retryNotice, routeCandidate, routingVersion, ruleWarnings, sameRoute,
 	type Endpoint, type RouteCandidate, type RouteRef, type RoutingConfig, type RoutingTask,
 } from "@neuve/runtime/routing";
 import {
-	checkEndpointKey, checkedRouting, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
+	checkEndpointKey, checkedRouting, endpointRetryAt, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
 } from "@neuve/runtime/routing-store";
 import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
 import * as accounts from "./accounts";
@@ -29,7 +29,7 @@ async function catalog(config: RoutingConfig) {
 	for (const item of offered) {
 		const model = native.getModel(item.provider, item.modelId);
 		if (!model) continue;
-		choices.set(identity(item), routeCandidate(model, {account: item.account, efforts: getSupportedThinkingLevels(model)}));
+		choices.set(identity(item), routeCandidate(model, {account: item.account, efforts: getSupportedThinkingLevels(model), retryAt: endpointRetryAt(item)}));
 		names.set(identity(item), model.name);
 	}
 	const hooks = runtimeHooks().host?.routing;
@@ -66,8 +66,12 @@ function ensureEditable(version: string) {
 
 async function view(): Promise<RoutingView> {
 	const {config, managed} = routingSettings();
-	const {options} = await catalog(config);
+	const {options, choices} = await catalog(config);
 	const warnings = ruleWarnings(config.policy);
+	for (const [id, model] of choices) {
+		const notice = retryNotice(model.retryAt, Date.now());
+		if (notice) warnings.push((options.get(id)?.name ?? model.modelId) + " · " + notice);
+	}
 	for (const model of policyModels(config.policy)) {
 		if (!options.has(identity(model))) warnings.push("Unavailable model “" + model.modelId + "”. Choose a replacement.");
 	}

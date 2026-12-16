@@ -149,6 +149,24 @@ test("capacity comparisons require a fresh applicable window, below excludes equ
   }
 });
 
+test("a server delay excludes new work and holds bound work until the original deadline", () => {
+  const state = input({
+    candidates: [
+      fastModel,
+      largeModel,
+      { ...workstation, retryAt: now + 2500 },
+    ],
+  });
+  const decision = chooseRoute(state);
+  expect(decision.model).toEqual(fast);
+  expect(decision.excluded).toEqual([
+    { model: workstation, reason: expect.stringContaining("3 seconds") },
+  ]);
+  expect(chooseRoute({ ...state, bound: workstation }).source).toBe("hold");
+  expect(chooseRoute({ ...state, pin: workstation }).source).toBe("hold");
+  expect(chooseRoute({ ...state, now: now + 2500 }).model).toEqual(workstation);
+});
+
 test("a pin and an existing conversation never fall through on exhaustion or policy revocation", () => {
   const statuses = [account("large", { ...window(0), status: "rejected" })];
   for (const selected of [

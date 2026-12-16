@@ -71,6 +71,8 @@ neuve ace routing --json |
 
 An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic for new chats. Existing sessions keep their model or stop if it loses access. Start a new chat to change providers. To remove a server, clear policy references first, then run `neuve ace routing remove studio`.
 
+If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. A chat bound to it stays on hold. Try again after the wait shown in routing.
+
 ## Review a change
 
 Pin an immutable deployment revision and test tools, usage and structured output. An alias alone cannot guarantee stable weights. A changed response model needs a new check. Compatible servers support effort off. Reviews requiring explicit effort need a route that supports it.

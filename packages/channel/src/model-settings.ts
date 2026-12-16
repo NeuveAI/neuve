@@ -70,6 +70,7 @@ export type ModelSettingsOptions = {
 	accountStatuses?(): readonly AccountStatus[];
 	/** Read at admission and dispatch so policy changes apply to running chats too. */
 	routing?(): RoutingConfig;
+	endpointRetryAt?(model: ModelRef): number | undefined;
 	ownTools?(provider: string): boolean;
 };
 
@@ -143,7 +144,10 @@ export class ModelSettings {
 	}
 
 	#candidate(model: Model<Api>) {
-		return routeCandidate(model, { account: this.#account(model), efforts: getSupportedThinkingLevels(model) });
+		return routeCandidate(model, {
+			account: this.#account(model), efforts: getSupportedThinkingLevels(model),
+			retryAt: this.options.endpointRetryAt?.({ provider: model.provider, modelId: model.id }),
+		});
 	}
 
 	/** Pi reports hook failures and continues. Check the actual request at the transport boundary. */

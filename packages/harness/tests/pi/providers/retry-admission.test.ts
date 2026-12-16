@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
+import { retryAfterAt } from "@neuve/runtime/routing";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { SOL_ROUTE } from "../../../src/route.ts";
@@ -13,7 +14,6 @@ import { createAgentRouteProvider } from "../../../src/pi/providers/agent-route-
 import {
   nativeRetryAdmission,
   NativeAttemptsDoc,
-  retryAfterAt,
 } from "../../../src/pi/providers/retry-admission.ts";
 import {
   completed,
