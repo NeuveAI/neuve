@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import type { Build, Change, Changes } from "@ace/channel/protocol";
-import type { ChannelInfo, Listing, TerminalShell } from "@ace/host/protocol";
+import type { ChannelInfo, Listing, RouteDecision, TerminalShell } from "@ace/host/protocol";
 import {
 	AgentModelProvider,
 	Badge,
@@ -42,6 +42,7 @@ import { Terminal } from "./panels/terminal";
 import { WorkLog } from "./panels/work-log";
 import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
+import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
 import type { Item } from "./transcript";
 
@@ -137,6 +138,15 @@ function where(channel: Listing): DetailsFact[] {
 	}];
 }
 
+/** Why the chat runs where it does, or why it waits, as the host decided it. */
+function routeFact(decision: RouteDecision): DetailsFact {
+	return {
+		label: decision.model ? "Routing" : "On hold",
+		value: decision.reason,
+		title: decisionSource(decision),
+	};
+}
+
 function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): DetailsFact[] {
 	const root = info?.chats.find((value) => value.id === chat);
 	const chosen = root?.model || channel.model;
@@ -164,13 +174,14 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 			? [{
 				label: "Model",
 				value: effort
-					? `${model.modelId} · ${EFFORTS[effort]}`
+					? `${routeLabel(model)} · ${EFFORTS[effort]}`
 					: chosen
-					? model.modelId
-					: `${model.modelId} (Automatic)`,
-				title: `${model.provider}/${model.modelId}${effort ? `, ${EFFORTS[effort]} effort` : ""}`,
+					? routeLabel(model)
+					: `${routeLabel(model)} (Automatic)`,
+				title: `${routeLabel(model)}${effort ? `, ${EFFORTS[effort]} effort` : ""}`,
 			}]
 			: []),
+		...(root?.decision ? [routeFact(root.decision)] : []),
 		...(usage?.tokens
 			? [
 				{ label: "Tokens", value: compact.format(usage.tokens) },

@@ -41,6 +41,7 @@ import { host } from "./host";
 import { InitGit } from "./open-project";
 import type { AppProject } from "./projects";
 import { pulse, type Teammate } from "./pulse";
+import { automaticName, pickerChoice, storedChoice } from "./route-label";
 import { byBranch, pickBackUp, type Work } from "./work";
 
 /**
@@ -420,20 +421,12 @@ export function Dashboard(
 	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
 	const { rows, picked: model } = listed(place === "local" && models || [], stored, accounts);
 	const choices = rows.length
-		? rows.map(({ provider, modelId, name }) => ({
-			id: `${provider}/${modelId}`,
-			name,
-			vendor: provider,
-		}))
+		? rows.map(pickerChoice)
 		: undefined;
 	if (choices && model !== "auto" && !choices.some((value) => value.id === model)) {
-		choices.unshift({ id: model, name: model.split("/").slice(1).join("/"), vendor: "" });
+		choices.unshift(storedChoice(model));
 	}
-	choices?.unshift({
-		id: "auto",
-		name: automatic ? `Automatic (${automatic.modelId})` : "Automatic",
-		vendor: "",
-	});
+	choices?.unshift({ id: "auto", name: automaticName(automatic), vendor: "" });
 	const hour = new Date().getHours();
 	const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 

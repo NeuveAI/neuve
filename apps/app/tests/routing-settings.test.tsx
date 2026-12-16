@@ -1,0 +1,355 @@
+// Why: the page drives the host's own routing operations and must send exactly what a person
+// chose. A server is listed and tested only on an explicit click, its key goes to the host and no
+// further, a rule reorder saves the whole policy with untouched restrictions kept, the preview
+// shows the host's reasons, a managed policy cannot be edited, and usage drills into decisions.
+import { afterEach, expect, mock, test } from "bun:test";
+import { JSDOM } from "jsdom";
+
+import type { Endpoint, RouteDecision, RoutingPolicy, RoutingUsage, RoutingView } from "@ace/host/protocol";
+
+const dom = new JSDOM("<!doctype html><body></body>");
+const { window } = dom;
+Object.assign(globalThis, {
+	window,
+	document: window.document,
+	navigator: window.navigator,
+	getComputedStyle: window.getComputedStyle.bind(window),
+	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+	cancelAnimationFrame: (id: number) => clearTimeout(id),
+	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
+for (const name of ["customElements", "HTMLElement", "Element", "Node", "Text", "Event", "MutationObserver"]) {
+	Object.assign(globalThis, { [name]: window[name as keyof typeof window] });
+}
+
+const studio: Endpoint = {
+	id: "studio",
+	baseUrl: "http://127.0.0.1:8080/v1",
+	modelId: "llama",
+	location: "local",
+	auth: "none",
+	contextWindow: 32768,
+	maxOutputTokens: 4096,
+	verified: { at: new Date().toISOString(), tools: true, usage: true, structured: true, modelId: "llama", reasoningEffort: "none" },
+};
+const local = { provider: "endpoint:studio:0a1b2c3d4e5f60718293", modelId: "llama" };
+const opus = { provider: "claude-code", modelId: "opus" };
+const policy: RoutingPolicy = {
+	enabled: true,
+	localOnly: false,
+	allowedModels: [local, opus],
+	automatic: [local],
+	reviews: true,
+	rules: [
+		{ name: "Local recaps", purpose: "recap", prefer: [local], fallback: "hold" },
+		{ name: "Big plans", purpose: "plan", minInputTokens: 50000, prefer: [opus], fallback: "default" },
+	],
+};
+const view = (fields: Partial<RoutingView> = {}): RoutingView => ({
+	config: { version: 1, endpoints: [studio], policy },
+	models: [
+		{ ...local, name: "studio · llama", local: true, available: true, review: false },
+		{ ...opus, name: "Opus", account: "work", local: false, available: true, review: true },
+	],
+	managed: false,
+	warnings: ["“Later” will never run because “Local recaps” matches first."],
+	version: "v1",
+	...fields,
+});
+const decision: RouteDecision = {
+	model: local,
+	reason: "Prefer qualified local inference for bounded work.",
+	excluded: [{ model: opus, reason: "The account has reached a usage limit." }],
+	task: { purpose: "implement", complexity: "bounded" },
+	source: "automatic",
+	policyVersion: "p1",
+};
+
+let current = view();
+let usage: RoutingUsage = { rows: [], gaps: [] };
+const sent: { op: string; [key: string]: unknown }[] = [];
+mock.module("../src/host", () => ({
+	host: {
+		status: "open",
+		accounts: [],
+		settingsVersion: 0,
+		subscribe: () => () => {},
+		request: async (request: { op: string; [key: string]: unknown }) => {
+			sent.push(request);
+			switch (request.op) {
+				case "routing":
+					return current;
+				case "routing-usage":
+					return usage;
+				case "routing-preview":
+					return decision;
+				case "routing-discover":
+					return ["llama", "qwen"];
+				case "routing-endpoint": {
+					const endpoint = request.endpoint as Endpoint;
+					return view({ config: { ...current.config, endpoints: [...current.config.endpoints, endpoint] }, version: "v2" });
+				}
+				case "routing-policy":
+					return view({ config: { ...current.config, policy: request.policy as RoutingPolicy }, version: "v2" });
+			}
+		},
+	},
+	onOpen: () => () => {},
+}));
+const { act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { RoutingSettings } = await import("../src/routing-settings");
+
+let root: ReturnType<typeof createRoot> | undefined;
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = undefined;
+	document.body.replaceChildren();
+	sent.length = 0;
+	current = view();
+	usage = { rows: [], gaps: [] };
+});
+
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 300)));
+async function page() {
+	const element = document.body.appendChild(document.createElement("div"));
+	root = createRoot(element);
+	await act(async () => root!.render(<RoutingSettings active />));
+	await settle();
+	return element;
+}
+const button = (name: string) => {
+	const found = [...document.querySelectorAll("button")].find((value) =>
+		value.getAttribute("aria-label") === name || value.textContent?.trim() === name
+	);
+	if (!found) throw new Error(`No button ${name}`);
+	return found;
+};
+const click = (name: string) => act(async () => button(name).click());
+const field = (label: string) => {
+	const found = [...document.querySelectorAll("label")].find((value) => value.textContent === label);
+	return document.getElementById(found!.htmlFor) as HTMLInputElement;
+};
+async function type(input: HTMLInputElement, value: string) {
+	const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+	await act(async () => {
+		setter.call(input, value);
+		input.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+}
+
+test("an empty usage page offers to connect a server and lists models only on request", async () => {
+	const element = await page();
+	expect(element.textContent).toContain("No usage recorded yet");
+	await click("Connect a server");
+	expect(element.querySelector("form[aria-label='Connect a server']")).not.toBeNull();
+	await type(field("Name"), "gateway");
+	await type(field("Base URL"), "https://llm.example.com/v1");
+	expect(sent.map((request) => request.op)).not.toContain("routing-discover");
+	await click("API key");
+	await type(field("API key"), "sk-secret");
+	await click("List models");
+	expect(sent.at(-1)).toEqual({
+		op: "routing-discover",
+		baseUrl: "https://llm.example.com/v1",
+		endpointId: "gateway",
+		auth: "key",
+		key: "sk-secret",
+	});
+	await click("qwen");
+	await type(field("Context window"), "65536");
+	await type(field("Output cap"), "8192");
+	expect(sent.map((request) => request.op)).not.toContain("routing-endpoint");
+	await click("Test and save");
+	await settle();
+	expect(sent.at(-1)).toEqual({
+		op: "routing-endpoint",
+		endpoint: {
+			id: "gateway",
+			baseUrl: "https://llm.example.com/v1",
+			modelId: "qwen",
+			location: "remote",
+			auth: "key",
+			contextWindow: 65536,
+			maxOutputTokens: 8192,
+		},
+		key: "sk-secret",
+		version: "v1",
+	});
+	expect(element.textContent).toContain("gateway");
+	expect(element.querySelector("input[type=password]")).toBeNull();
+});
+
+test("a remote URL cannot be marked as running on this machine", async () => {
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "https://llm.example.com/v1");
+	const where = element.querySelector("[aria-labelledby$='-where']")!;
+	expect([...where.querySelectorAll("button")].map((value) => value.textContent)).toEqual(["Remote or gateway"]);
+	await type(field("Base URL"), "http://127.0.0.1:8080/v1");
+	expect([...where.querySelectorAll("button")].map((value) => value.textContent)).toEqual([
+		"Remote or gateway",
+		"This machine",
+	]);
+});
+
+test("a tested server shows what passed, including reasoning off", async () => {
+	const element = await page();
+	await click("Servers");
+	expect(element.textContent).toContain("tools · token counts · structured output · reasoning off");
+	expect(element.textContent).not.toContain("0a1b2c3d4e5f60718293");
+});
+
+test("reordering rules saves the whole policy with its restrictions kept", async () => {
+	const element = await page();
+	await click("Routing");
+	expect(element.textContent).toContain("“Later” will never run");
+	expect(element.textContent).toContain("Recaps → llama · studio, else hold");
+	await click("Move Big plans up");
+	expect(element.textContent).toContain("Unsaved changes");
+	await click("Save");
+	await settle();
+	const saved = sent.find((request) => request.op === "routing-policy")!;
+	expect(saved.version).toBe("v1");
+	expect(saved.policy).toEqual({ ...policy, rules: [policy.rules[1]!, policy.rules[0]!] });
+	expect(element.textContent).not.toContain("Unsaved changes");
+});
+
+test("a new rule needs a model before it can be saved or previewed", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const before = sent.length;
+	await click("Add rule");
+	await settle();
+	expect(element.textContent).toContain("Add a model to “Rule 3”.");
+	expect(button("Save").disabled).toBe(true);
+	expect(sent.slice(before).map((request) => request.op)).not.toContain("routing-preview");
+	expect(element.textContent).toContain("Fix the change above to preview it.");
+});
+
+test("connecting a server keeps an unsaved policy edit and saves it on the new version", async () => {
+	const element = await page();
+	await click("Routing");
+	await click("Move Big plans up");
+	await click("Servers");
+	await click("Connect a server");
+	await type(field("Name"), "box");
+	await type(field("Base URL"), "http://127.0.0.1:9000/v1");
+	await type(field("Model"), "qwen");
+	await type(field("Context window"), "8192");
+	await type(field("Output cap"), "1024");
+	await click("Test and save");
+	await settle();
+	await click("Routing");
+	expect(element.textContent).toContain("Unsaved changes");
+	expect(element.textContent).not.toContain("Routing changed elsewhere");
+	await click("Save");
+	await settle();
+	const saved = sent.find((request) => request.op === "routing-policy")!;
+	expect(saved.version).toBe("v2");
+	expect((saved.policy as RoutingPolicy).rules.map((rule) => rule.name)).toEqual(["Big plans", "Local recaps"]);
+});
+
+test("the preview shows the host's choice, reason and excluded routes", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const asked = sent.filter((request) => request.op === "routing-preview");
+	expect(asked.at(-1)).toEqual({ op: "routing-preview", task: { purpose: "implement" } });
+	expect(element.textContent).toContain("Picked by Automatic");
+	expect(element.textContent).toContain("Prefer qualified local inference for bounded work.");
+	expect(element.textContent).toContain("Why not the others (1)");
+	expect(element.textContent).toContain("Opus · The account has reached a usage limit.");
+});
+
+test("a managed policy reads but cannot be edited", async () => {
+	current = view({ managed: true });
+	const element = await page();
+	await click("Routing");
+	expect(element.textContent).toContain("An administrator manages routing on this host.");
+	expect(element.querySelector("button[aria-label='Add rule']")).toBeNull();
+	expect([...element.querySelectorAll("[role=switch]")].every((value) => value.hasAttribute("data-disabled"))).toBe(true);
+	await click("Servers");
+	expect([...element.querySelectorAll("button")].some((value) => value.textContent === "Connect a server")).toBe(false);
+});
+
+const call = (fields: Partial<RoutingUsage["rows"][number]>): RoutingUsage["rows"][number] => ({
+	at: new Date().toISOString(),
+	workspace: "neuve",
+	work: "chat",
+	label: "Chat",
+	model: local,
+	input: 1000,
+	output: 0,
+	cacheRead: 0,
+	cacheWrite: 0,
+	costUsd: null,
+	pricing: "unknown",
+	...fields,
+});
+const measure = (name: string) =>
+	act(async () =>
+		[...document.querySelectorAll("[role=radio]")]
+			.find((value) => value.textContent === name)!
+			.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+	);
+
+test("in cost, unpriced work never reads as free and a zero estimate reads as an estimate", async () => {
+	usage = { rows: [call({}), call({ model: opus, pricing: "subscription", account: "work" })], gaps: [] };
+	let element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("Unpriced");
+	expect(element.textContent).not.toContain("$0.00");
+	expect(element.textContent).toContain("No call in this selection has a price.");
+	await act(async () => root?.unmount());
+	usage = { rows: [call({ pricing: "estimated", costUsd: 0 })], gaps: [] };
+	element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("$0.00 est.");
+	expect(element.textContent).toContain("Every priced call in this selection cost $0.00.");
+});
+
+test("one server's model is one usage line across its tests", async () => {
+	usage = {
+		rows: [call({}), call({ model: { provider: "endpoint:studio:ffffffffffffffffffff", modelId: "llama" } })],
+		gaps: [],
+	};
+	const element = await page();
+	const lines = [...element.querySelectorAll("button[aria-expanded]")].filter((value) =>
+		value.textContent?.includes("llama · studio")
+	);
+	expect(lines).toHaveLength(1);
+	expect(lines[0]!.textContent).toContain("2 calls");
+});
+
+test("usage drills from a route into each call's decision", async () => {
+	usage = {
+		rows: [{
+			at: new Date().toISOString(),
+			workspace: "neuve",
+			work: "recap",
+			label: "Fix the parser",
+			model: local,
+			input: 1200,
+			output: 300,
+			cacheRead: 0,
+			cacheWrite: 0,
+			costUsd: 0,
+			pricing: "estimated",
+			decision: { ...decision, source: "rule", rule: "Local recaps", reason: "Matched Local recaps." },
+		}],
+		gaps: ["One review receipt had no token counts."],
+	};
+	const element = await page();
+	expect(element.textContent).toContain("1,500");
+	expect(element.textContent).toContain("$0.00 estimated from your rates");
+	expect(element.textContent).toContain("One review receipt had no token counts.");
+	const line = [...element.querySelectorAll("button[aria-expanded]")].find((value) =>
+		value.textContent?.includes("llama · studio")
+	)!;
+	await act(async () => (line as HTMLButtonElement).click());
+	expect(element.textContent).toContain("Fix the parser");
+	expect(element.textContent).toContain("Matched a rule · Local recaps · Matched Local recaps.");
+});

@@ -7,6 +7,7 @@ import type { AccountStatus } from "@neuve/runtime/status";
 
 import { host } from "./host";
 import { key, listed } from "./listed-models";
+import { automaticName, pickerChoice, serverName, storedChoice } from "./route-label";
 
 export const EFFORTS: Record<Effort, string> = {
 	off: "Off",
@@ -83,7 +84,10 @@ function shown(
 	automatic?: ModelRef,
 ): Shown {
 	const { rows, picked: kept } = listed(models, picked, accounts);
-	const model = rows.length && !rows.some((value) => key(value) === kept) ? "auto" : kept;
+	// A chat on an earlier setup of a server stays on it and holds, so it keeps its own row.
+	const model = rows.length && !rows.some((value) => key(value) === kept) && !serverName(kept.split("/")[0]!)
+		? "auto"
+		: kept;
 	const levels = rows.find((value) => key(value) === model)?.efforts;
 	const effort = requested === "off" || levels?.includes(requested) ? requested : "off";
 	const efforts = levels && levels.some((level) => level !== "off")
@@ -92,16 +96,12 @@ function shown(
 			name: id === "off" && !levels.includes("off") ? "Default" : EFFORTS[id],
 		}))
 		: undefined;
-	const choices = rows.map((value) => ({ id: key(value), name: value.name, vendor: value.provider }));
+	const choices = rows.map(pickerChoice);
 	if (model !== "auto" && !choices.some((value) => value.id === model)) {
-		choices.unshift({ id: model, name: model.split("/").slice(1).join("/"), vendor: "" });
+		choices.unshift(storedChoice(model));
 	}
 	// Automatic stays offered so a chat whose model lost its key can hand the choice back.
-	choices.unshift({
-		id: "auto",
-		name: automatic ? `Automatic (${automatic.modelId})` : "Automatic",
-		vendor: "",
-	});
+	choices.unshift({ id: "auto", name: automaticName(automatic), vendor: "" });
 	return { choices, model, efforts, effort };
 }
 
