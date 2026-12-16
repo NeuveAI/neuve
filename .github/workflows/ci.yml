@@ -415,6 +415,7 @@ jobs:
           printf '%s' test-only | gnome-keyring-daemon --unlock --components=secrets
           gnome-keyring-daemon --start --components=secrets
           export NEUVE_TEST_SECRET_BUS="${DBUS_SESSION_BUS_ADDRESS:?}"
+          bun scripts/secret-probe.ts
           bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/workspace.xml"
           SH
       - name: Exercise the installed CLI and the real user manager
