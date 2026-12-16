@@ -104,7 +104,9 @@ const response =
 test(
   "a keyless compatible stage reopens after a tool, disables tools for final JSON and counts both calls once",
   () =>
-    compatible(async (profile, server) => {
+    compatible(async (profile, server, save) => {
+      profile.verified = { ...profile.verified!, reasoningEffort: "none" };
+      save(profile);
       const route = compatibleRoute(profile);
       const run = await world(
         "compatible",
@@ -152,12 +154,14 @@ test(
         expect(normal?.headers.get("authorization")).toBeNull();
         expect(normal?.body).toMatchObject({
           model: profile.modelId,
+          reasoning_effort: "none",
           max_tokens: 4096,
           stream_options: { include_usage: true },
         });
         expect(JSON.stringify(normal?.body.tools)).toContain("submit_frame");
         expect(JSON.stringify(normal?.body.tools)).not.toContain('"pattern":');
         expect(final?.body.tools).toBeUndefined();
+        expect(final?.body.reasoning_effort).toBe("none");
         expect(final?.body.response_format).toMatchObject({
           type: "json_schema",
           json_schema: { strict: true },

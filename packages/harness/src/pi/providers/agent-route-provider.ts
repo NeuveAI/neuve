@@ -1670,6 +1670,8 @@ const compatibleProvider = (
                 if (!isObject(payload))
                   throw new Error("Invalid Chat Completions payload");
                 const body = { ...payload };
+                if (endpoint.verified?.reasoningEffort)
+                  body.reasoning_effort = endpoint.verified.reasoningEffort;
                 if (final) {
                   delete body.tools;
                   delete body.tool_choice;

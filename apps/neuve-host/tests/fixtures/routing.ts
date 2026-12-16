@@ -18,7 +18,7 @@ const home = process.env.ACE_HOME!;
 const lanes = join(process.env.HOME!, "lanes");
 mkdirSync(home, {recursive: true});
 mkdirSync(lanes, {recursive: true});
-const attempts: {path: string; key: string | null; project: string | null; max?: number}[] = [];
+const attempts: {path: string; key: string | null; project: string | null; max?: number; effort?: string}[] = [];
 let behavior = "good";
 const server = Bun.serve({
 	hostname: "127.0.0.1", port: 0,
@@ -29,8 +29,8 @@ const server = Bun.serve({
 			attempts.push(sent);
 			return Response.json({data:[{id:"team/model"},{id:"team/model"}]});
 		}
-		const body = await request.json() as {max_tokens?: number; tools?: unknown; messages: {role: string}[]; response_format?: unknown};
-		attempts.push({...sent, max: body.max_tokens});
+		const body = await request.json() as {max_tokens?: number; tools?: unknown; messages: {role: string}[]; response_format?: unknown; reasoning_effort?: string};
+		attempts.push({...sent, max: body.max_tokens, effort: body.reasoning_effort});
 		if (behavior === "denied") return new Response("private response", {status: 401});
 		if (behavior === "redirect") return Response.redirect(new URL("/other", request.url),307);
 		const call = !!body.tools && !body.messages.some(m => m.role === "tool");
@@ -39,7 +39,9 @@ const server = Bun.serve({
 		}) + "\n\n";
 		const emit = (delta: object, finish_reason: string | null = null) => chunk({choices:[{index:0,delta,finish_reason}]});
 		let events = emit({role:"assistant"});
-		if (call) {
+		if (behavior === "reasoning" && !body.reasoning_effort && call) {
+			events += emit({reasoning: "test"}, "length");
+		} else if (call) {
 			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":'}}]});
 			events += emit({tool_calls:[{index:0,function:{arguments:'"blue"}'}}]}, "tool_calls");
 		} else {
@@ -136,6 +138,18 @@ try {
 	assert(attempts.slice(count).every(req=>!req.key));
 	behavior = "truncated";
 	await assert.rejects(probe(keyless),/complete/);
+	behavior = "reasoning";
+	const retried = await cli(["connect"],{endpoint:keyless}) as RoutingView;
+	const testedAgain = retried.config.endpoints[0]!;
+	assert.deepEqual(testedAgain.verified, {
+		tools:true, usage:true, structured:true, modelId:"fixed", reasoningEffort:"none", at:testedAgain.verified?.at,
+	});
+	assert(attempts.slice(-4).every(req => req.effort === "none"));
+	refreshEndpoints(catalog);
+	const selected = catalog.getModel(endpointRef(testedAgain).provider, testedAgain.modelId);
+	assert(selected);
+	await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	assert.equal(attempts.at(-1)?.effort, "none");
 	for (const identity of [{local:false,peer:false,user:"owner"},{local:true,peer:true,user:"owner"},{local:true,peer:false,user:"guest"}]) {
 		for (const request of [{op:"routing-usage"} as const, connect]) {
 			await assert.rejects(dispatchGateway(identity, request, "test", async()=>{ throw new Error("opened a channel") }, async()=>{ throw new Error("reached host operations") }),/owner/);

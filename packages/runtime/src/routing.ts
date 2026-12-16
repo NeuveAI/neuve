@@ -79,6 +79,7 @@ export const Endpoint = z
         tools: z.boolean(),
         usage: z.boolean(),
         structured: z.boolean(),
+        reasoningEffort: z.literal("none").optional(),
         modelId: label,
       })
       .optional(),
@@ -129,6 +130,7 @@ export function endpointRef(endpoint: Endpoint): RouteRef {
     verified?.tools,
     verified?.usage,
     verified?.structured,
+    ...(verified?.reasoningEffort ? [verified.reasoningEffort] : []),
   ]);
   return { provider: "endpoint:" + id + ":" + fingerprint, modelId };
 }

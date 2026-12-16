@@ -46,7 +46,7 @@ function observation() {
 	};
 }
 
-function optionsFor(endpoint: Endpoint, options: StreamOptions, key?: string): StreamOptions {
+function optionsFor(endpoint: Endpoint, options: StreamOptions, key?: string, effort = endpoint.verified?.reasoningEffort): StreamOptions {
 	if (!key && endpoint.auth === "key") throw new Error("Add the endpoint key and retry.");
 	return {
 		...options, apiKey: key ?? "keyless", headers: endpointHeaders(endpoint),
@@ -59,7 +59,7 @@ function optionsFor(endpoint: Endpoint, options: StreamOptions, key?: string): S
 					if (item.function?.parameters) item.function.parameters = endpointSchema(item.function.parameters);
 				}
 			}
-			return body;
+			return effort ? {...Object(body), reasoning_effort: effort} : body;
 		},
 	};
 }
@@ -77,26 +77,42 @@ const format = { type: "json_schema", json_schema: {
 
 /** Explicit synthetic tests use the same pi adapter as chats. A failed optional capability stays unavailable. */
 export async function probe(endpoint: Endpoint, key?: string, transport = fetch, signal?: AbortSignal): Promise<NonNullable<Endpoint["verified"]>> {
-	const model = endpointModel(endpoint);
 	const timeout = AbortSignal.timeout(90_000);
 	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	// A reasoning model can spend the whole small test allowance before answering. Only the synthetic
+	// checks may try a different setting. Every capability must pass under the same wire options.
+	const target = {...endpoint, verified: undefined};
+	const first = await qualify(target, key, transport, deadline);
+	if (first.limited) {
+		const retry = await qualify(target, key, transport, deadline, "none");
+		if (retry.modelId && retry.modelId !== first.modelId) throw new Error("The server changed its model during the check.");
+		if (retry.verified && (!first.verified?.tools || retry.verified.tools)) return retry.verified;
+	}
+	if (!first.verified) throw new Error("No complete streamed text reply. Check the endpoint, model, key and token limits.");
+	return first.verified;
+}
+
+async function qualify(endpoint: Endpoint, key: string | undefined, transport: typeof fetch, deadline: AbortSignal, effort?: "none") {
+	const model = endpointModel(endpoint);
 	let modelId: string | undefined;
 	let measured = true;
+	let limited = false;
 	async function run(context: Context, options: OpenAICompletionsOptions = {}) {
 		const seen = observation();
 		const message = await completions.stream(model, normalizeContext(context), {
-			...optionsFor(endpoint, {signal: deadline, maxTokens: 192, fetch: transport}, key),
-			...options, onProviderStreamEvent: seen.observe,
+			...optionsFor(endpoint, {...options, signal: deadline, maxTokens: 192, fetch: transport}, key, effort),
+			onProviderStreamEvent: seen.observe,
 		}).result();
 		if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
 		if (message.stopReason === "error" || message.stopReason === "aborted") return;
 		if (!seen.modelId || modelId && modelId !== seen.modelId) throw new Error("The server did not consistently identify its model.");
 		modelId = seen.modelId;
+		limited ||= message.stopReason === "length" && message.content.some(c => c.type === "thinking");
 		measured &&= seen.measured && message.usage.input + message.usage.cacheRead > 0 && message.usage.output > 0;
 		return message;
 	}
 	const text = await run({messages: [question("Reply with just the word OK.")]});
-	if (!text || !hasText(text) || !modelId) throw new Error("No complete streamed text reply. Check the endpoint, model, key and token limits.");
+	if (!text || !hasText(text) || !modelId) return {limited, modelId, verified: undefined};
 	const ask = question("Call the echo tool exactly once with value \"blue\". Then reply with its returned value.");
 	const call = await run({messages: [ask], tools: [tool]}, {temperature: 0});
 	const calls = call?.content.filter(part => part.type === "toolCall");
@@ -118,7 +134,9 @@ export async function probe(endpoint: Endpoint, key?: string, transport = fetch,
 		try { structured = z.strictObject({ok: z.literal(true)}).safeParse(JSON.parse(reply)).success; }
 		catch { /* An unconstrained text model can still run captions. */ }
 	}
-	return {at: new Date().toISOString(), tools, structured, usage: measured, modelId};
+	const verified = {at: new Date().toISOString(), tools, structured, usage: measured, modelId,
+		...(effort ? {reasoningEffort: effort} : {})};
+	return {limited, modelId, verified};
 }
 
 function provider(endpoint: Endpoint) {

@@ -298,6 +298,7 @@ test("endpoint identity freezes the destination, limits, alias and revision but 
     { modelId: "open" },
     { maxOutputTokens: 3000 },
     { verified: { ...local.verified!, modelId: "another" } },
+    { verified: { ...local.verified!, reasoningEffort: "none" as const } },
   ])
     expect(endpointRef({ ...local, ...change })).not.toEqual(workstation);
   expect(
