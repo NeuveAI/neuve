@@ -1042,6 +1042,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.221 | Switching the reviews list between All and "Waiting on you" only switches: it waits on no load (owner, 14 December 2026: "it snaps that section to the top instead of just performing the toggle"; then, on 15 December 2026, asked whether the old list should stay on screen until the new one is ready or the loading skeleton should stay: "There are a wealth of best practices and even /modern-web-guidance as a skill to help you. Hint, it's not what you suggested/recommended") | **The maintainers' reading, beyond the words:** he turned down both ways of showing a wait, so there is no wait. One load of the reviews page holds the same page of both lists, the first when the reader arrives, and the address picks which shows. A later page, or a single review's own address, still loads its list, with the control moving at once. The first load carries the second list's page as its cost |
 
+### Faults found by hand ship with a test, 16 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.222 | Neuve stopping with about six of its pages open is fixed now, and testing gets better (owner, 16 December 2026, told that each open page held a live-updates stream against the browser's six connections to one host, and that no test could see it: "fix it now, yes. We have to have better testing hygiene") | **The maintainers' reading, beyond the words:** a fault found by hand ships with an automated test that fails without the fix, and behaviour that belongs to the browser is tested in a browser in CI. The desk's browser tests drive the CI runner's own Chrome against the built desk, and a missing browser fails CI rather than skipping |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.

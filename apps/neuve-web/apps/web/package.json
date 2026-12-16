@@ -12,7 +12,8 @@
     "lint": "eslint",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
-    "test": "bun ../../../../scripts/test-budget.ts src"
+    "test": "bun ../../../../scripts/test-budget.ts src",
+    "test:browser": "bun ../../../../scripts/test-budget.ts browser --timeout 120000"
   },
   "dependencies": {
     "@effect/platform-bun": "4.0.0",
