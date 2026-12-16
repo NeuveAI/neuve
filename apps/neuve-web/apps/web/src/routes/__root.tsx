@@ -35,7 +35,7 @@ import { RouteError } from "@/components/route-states"
 import { loadLiveMark, mergeChanges, pageConcerned } from "@/server/live-events"
 import type { PageChange, PageEvent } from "@/server/live-events"
 import { codingReturnFrom } from "@/components/coding-return"
-import { liveReload } from "@/components/live-reload"
+import { liveReload, pageMark } from "@/components/live-reload"
 
 /** `/workspace` hands over to Ace: it shows nothing from Records. */
 const isCodingRedirect = (pathname: string) => pathname === "/workspace"
@@ -283,11 +283,14 @@ function CodingReturnLink() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const live = Route.useRouteContext({ select: (context) => context.live })
+  const pageData = useRouterState({
+    select: (state) => state.matches.at(-1)?.loaderData,
+  })
   const redirecting = useLocation({
     select: (location) => isCodingRedirect(location.pathname),
   })
   useLiveRecords(!redirecting)
-  useReloadOnMark(live)
+  useReloadOnMark(pageMark(pageData, live))
   // Embedded in Ace's Review tab: each settled route, the title and a spare
   // Escape go to Ace. On the app's own address it does nothing.
   useAceBridge(

@@ -1137,11 +1137,13 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
 })
 
 // Concurrent home loads must pair each digest and removal with its own listed batch and see a later clear.
-test("home reads both packet shapes together and refreshes after a change", async () => {
+// The page switches filters from the one load, so both lists must match their filtered reads, and
+// the waiting page, holding reviews All's page does not, must still pair each review with its own.
+test("home reads both packet shapes together, holds both lists as each filter reads them, and refreshes after a change", async () => {
   const repo = mkdtempSync(join(tmpdir(), "home-digests-"))
   const before = process.env[REPOSITORY_VARIABLE]
   try {
-    const [head] = liveHeads(repo, 1)
+    const [head, ...newer] = liveHeads(repo, 11)
     const location = storeLocationIn(join(repo, ".git"))
     const { fixture } = await seedNewShape({}, location)
     const review = oldReview(head, [{ lane: "human-required" }])
@@ -1194,32 +1196,68 @@ test("home reads both packet shapes together and refreshes after a change", asyn
       ],
       location
     )
+    // Ten newer reviews that wait on no one fill All's first page, so the
+    // waiting page holds reviews All's page does not, in its own order.
+    const fillers = newer.map((at) => oldReview(at, [{ lane: "agentic" }]))
+    await seed(fillers, location)
     process.env[REPOSITORY_VARIABLE] = repo
-    const loadHome = () => homeLoad({ page: 1, filter: "all" })
+    const loadHome = () => homeLoad({ page: 1 })
     const [first, second] = await Promise.all([loadHome(), loadHome()])
     expect(first).toEqual(second)
     if (first.status !== "ready") throw new Error("no reviews read")
-    expect(first.data.reviews.map((r) => r.id)).toEqual([
-      review.cycleId,
-      fixture.cycleId,
-    ])
-    expect(first.data.reviews[0].batches[0]).toMatchObject({
+    const { all, waiting } = first.data.lists
+    expect(all.reviews.map((r) => r.id)).toEqual(
+      fillers.map((filler) => filler.cycleId).reverse()
+    )
+    expect(waiting.reviews.map((r) => r.id)).toEqual([review.cycleId])
+    expect(waiting.reviews[0].batches[0]).toMatchObject({
       digest: "Check the retry.",
       toCheck: "Run the test.",
     })
-    expect(first.data.reviews[1].batches[0].removes).toEqual([
+    const older = await homeLoad({ page: 2 })
+    if (older.status !== "ready") throw new Error("no reviews read")
+    expect(older.data.lists.all.reviews.map((r) => r.id)).toEqual([
+      review.cycleId,
+      fixture.cycleId,
+    ])
+    expect(older.data.lists.all.reviews[1].batches[0].removes).toEqual([
       "Retries stop after two attempts instead of five.",
     ])
-    await read(
-      location,
-      HumanCommands.clearReviewList({
-        person: { email: "owner@example.com", displayName: "Owner" },
+    // One load holds both lists, so the page switches with no load: each
+    // list keeps its filter's reviews, order, page and counts through the
+    // home assembly, and a review on both pages carries the same batches.
+    expect(waiting.reviews.length).toBeGreaterThan(0)
+    for (const filter of ["all", "waiting"] as const) {
+      const alone = await reviewsRead({ page: 1, filter })
+      if (alone.status !== "ready") throw new Error("no reviews read")
+      const { reviews, ...list } = alone.data
+      const held = first.data.lists[filter]
+      expect(held.reviews.map(({ batches: _, ...facts }) => facts)).toEqual(
+        reviews.map(({ batches: _, ...facts }) => facts)
+      )
+      expect({ page: held.page, total: held.total }).toEqual({
+        page: list.page,
+        total: list.total,
       })
-    )
+      expect(first.data.counts).toEqual(list.counts)
+      expect(first.data.waiting).toEqual(list.waiting)
+    }
+    // Clear and its undo reach both lists the page holds.
+    const owner = { email: "owner@example.com", displayName: "Owner" }
+    await read(location, HumanCommands.clearReviewList({ person: owner }))
+    const cleared = { reviews: [], page: 1, total: 0, cleared: true }
     expect(await loadHome()).toMatchObject({
       status: "ready",
-      data: { reviews: [], counts: { all: 0, waiting: 0 } },
+      data: {
+        lists: { all: cleared, waiting: cleared },
+        counts: { all: 0, waiting: 0 },
+      },
     })
+    await read(
+      location,
+      HumanCommands.clearReviewList({ person: owner, restore: true })
+    )
+    expect(await loadHome()).toEqual(first)
   } finally {
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before

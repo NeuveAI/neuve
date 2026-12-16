@@ -1,11 +1,11 @@
+import { Provider, atom, useAtom } from "jotai"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { expect, within } from "storybook/test"
+import { expect, userEvent, within } from "storybook/test"
 
 import {
   HOME_NOW,
   HOME_TIME_ZONE,
   realHome,
-  realHomeWaiting,
 } from "@workspace/ui/fixtures/real-home.fixtures"
 import {
   startAfterFailureFixture,
@@ -13,6 +13,8 @@ import {
 } from "@workspace/ui/fixtures/review-start.fixtures"
 import type { HomeData, HomeReview } from "@workspace/ui/neuve/home/home-data"
 import { HomeScreen } from "@workspace/ui/neuve/home/home-screen"
+import type { HomeScreenProps } from "@workspace/ui/neuve/home/home-screen"
+import type { ReviewsFilter } from "@workspace/ui/neuve/types"
 import { visible } from "@workspace/ui/neuve/story-kit/play"
 
 /**
@@ -24,7 +26,12 @@ import { visible } from "@workspace/ui/neuve/story-kit/play"
 const meta = {
   title: "Screens/Home",
   component: HomeScreen,
-  args: { data: realHome, now: HOME_NOW, timeZone: HOME_TIME_ZONE },
+  args: {
+    data: realHome,
+    filter: "all",
+    now: HOME_NOW,
+    timeZone: HOME_TIME_ZONE,
+  },
   parameters: {
     layout: "fullscreen",
     viewport: {
@@ -44,10 +51,18 @@ type Story = StoryObj<typeof meta>
 
 const withFirst = (data: HomeData, change: Partial<HomeReview>): HomeData => ({
   ...data,
-  reviews: data.reviews.map((review, index) =>
-    index === 0 ? { ...review, ...change } : review
-  ),
+  lists: {
+    ...data.lists,
+    all: {
+      ...data.lists.all,
+      reviews: data.lists.all.reviews.map((review, index) =>
+        index === 0 ? { ...review, ...change } : review
+      ),
+    },
+  },
 })
+
+const allReviews = realHome.lists.all.reviews
 
 /**
  * The first page: what waits on you, then each review under its day with
@@ -84,7 +99,7 @@ export const FirstPagePhone: Story = {
 
 /** "Waiting on you": only the reviews with a unit that waits on you. */
 export const WaitingOnYou: Story = {
-  args: { data: realHomeWaiting },
+  args: { filter: "waiting" },
   play: async ({ canvas }) => {
     await expect(
       canvas.getByRole("radio", { name: /Waiting on you/ })
@@ -131,7 +146,7 @@ export const RunningWithBatches: Story = {
   args: {
     data: withFirst(realHome, {
       state: "running",
-      batches: realHome.reviews[0]!.batches.slice(0, 1),
+      batches: allReviews[0]!.batches.slice(0, 1),
       pendingBatches: 2,
     }),
   },
@@ -163,10 +178,16 @@ export const NothingWaits: Story = {
       ...realHome,
       counts: { ...realHome.counts, waiting: 0 },
       waiting: { units: 0, reviews: 0 },
-      reviews: realHome.reviews.map((review) => ({
-        ...review,
-        batches: review.batches.map((batch) => ({ ...batch, needYou: 0 })),
-      })),
+      lists: {
+        all: {
+          ...realHome.lists.all,
+          reviews: allReviews.map((review) => ({
+            ...review,
+            batches: review.batches.map((batch) => ({ ...batch, needYou: 0 })),
+          })),
+        },
+        waiting: { reviews: [], page: 1, total: 0 },
+      },
     },
   },
   play: async ({ canvas }) => {
@@ -178,12 +199,12 @@ export const NothingWaits: Story = {
 export const NothingWaitsUnderWaiting: Story = {
   args: {
     data: {
-      ...realHomeWaiting,
-      reviews: [],
-      total: 0,
-      counts: { ...realHomeWaiting.counts, waiting: 0 },
+      ...realHome,
+      counts: { ...realHome.counts, waiting: 0 },
       waiting: { units: 0, reviews: 0 },
+      lists: { ...realHome.lists, waiting: { reviews: [], page: 1, total: 0 } },
     },
+    filter: "waiting",
     onClear: async () => {},
   },
   play: async ({ canvas }) => {
@@ -200,4 +221,75 @@ export const NewWork: Story = {
 /** The newest review failed: Start a review again, with what went wrong. */
 export const StartAfterFailure: Story = {
   args: { start: startAfterFailureFixture, onStartReview: async () => {} },
+}
+
+/**
+ * The page's address as the route keeps it: a press on the filter names the
+ * other list, and the screen shows it from the lists it already holds.
+ */
+const addressAtom = atom<ReviewsFilter>("all")
+
+function AddressedHome(props: HomeScreenProps) {
+  const [filter, setFilter] = useAtom(addressAtom)
+  return <HomeScreen {...props} filter={filter} onFilterChange={setFilter} />
+}
+
+/**
+ * A press on the filter moves the control and shows the other list at once,
+ * from the page's own lists: no load. The checks run straight after each
+ * press, with nothing awaited between.
+ */
+export const SwitchFilter: Story = {
+  render: (args) => (
+    <Provider>
+      <AddressedHome {...args} />
+    </Provider>
+  ),
+  play: async ({ canvas }) => {
+    const control = (name: RegExp) => canvas.getByRole("radio", { name })
+    const heading = () => canvas.getByRole("heading", { level: 2 })
+    const reviewTitles = () =>
+      canvas
+        .getAllByRole("heading", { level: 4 })
+        .map((title) => title.textContent)
+    const listOf = (filter: ReviewsFilter) =>
+      realHome.lists[filter].reviews.map((review) => review.title)
+
+    await expect(heading()).toHaveTextContent("All reviews")
+    await expect(reviewTitles()).toEqual(listOf("all"))
+
+    await userEvent.click(control(/Waiting on you/))
+    await expect(control(/Waiting on you/)).toHaveAttribute(
+      "aria-checked",
+      "true"
+    )
+    await expect(control(/^All/)).toHaveAttribute("aria-checked", "false")
+    await expect(heading()).toHaveTextContent("Waiting on you")
+    await expect(reviewTitles()).toEqual(listOf("waiting"))
+    await expect(canvas.getByText("1–10 of 172 reviews")).toBeVisible()
+
+    await userEvent.click(control(/^All/))
+    await expect(control(/^All/)).toHaveAttribute("aria-checked", "true")
+    await expect(heading()).toHaveTextContent("All reviews")
+    await expect(reviewTitles()).toEqual(listOf("all"))
+    await expect(canvas.getByText("1–10 of 481 reviews")).toBeVisible()
+  },
+}
+
+export const SwitchFilterDark: Story = {
+  ...SwitchFilter,
+  globals: { theme: "dark" },
+}
+
+export const SwitchFilterPhone: Story = {
+  ...SwitchFilter,
+  globals: { viewport: { value: "phone390", isRotated: false } },
+}
+
+export const SwitchFilterPhoneDark: Story = {
+  ...SwitchFilter,
+  globals: {
+    theme: "dark",
+    viewport: { value: "phone390", isRotated: false },
+  },
 }

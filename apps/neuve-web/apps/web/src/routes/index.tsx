@@ -9,6 +9,7 @@ import type { ReviewsFilter } from "@workspace/ui/neuve/types"
 import { PENDING, RouteError } from "@/components/route-states"
 import { loadHome, requestClear } from "@/server/home-load"
 import { nextStart } from "@/components/next-start"
+import { useChosenList } from "@/components/chosen-list"
 import { loadMovedPast } from "@/server/branch-moved"
 import { loadStart, requestStart } from "@/server/start-review"
 
@@ -41,41 +42,44 @@ const ReviewsSearch = z.object({
  */
 export const Route = createFileRoute("/")({
   validateSearch: ReviewsSearch,
-  loaderDeps: ({
-    search,
-  }): { page: number; filter: ReviewsFilter; cycle?: string } => ({
+  // The filter is no dependency: a load holds the page of both lists, so a
+  // switch between them, back and forward included, shows the other list
+  // from the page's own data and waits on nothing.
+  loaderDeps: ({ search }): { page: number; cycle?: string } => ({
     cycle: search.cycle,
     page: search.page ?? 1,
-    filter: search.filter ?? "waiting",
   }),
-  loader: async ({ deps }) => {
+  // The data keeps the live mark it was read at (`live`): a switch reads no
+  // data, so the page is compared with that mark, not a newer navigation's.
+  loader: async ({ deps, context: { live } }) => {
     if (deps.cycle)
       return {
-        load: await loadHome({
-          data: { page: 1, filter: "all", cycle: deps.cycle },
-        }),
+        load: await loadHome({ data: { page: 1, cycle: deps.cycle } }),
         start: undefined,
+        live,
       }
     // The list and the branch's state are read side by side.
     const [load, start] = await Promise.all([
-      loadHome({ data: { page: deps.page, filter: deps.filter } }),
+      loadHome({ data: { page: deps.page } }),
       loadStart().catch(() => undefined),
     ])
     if (load.status === "empty")
       return {
         load,
         start: start ?? (await loadStart()),
+        live,
       }
     return {
       load,
       start: await nextStart(load.data.newestHead, start, (reviewed, head) =>
         loadMovedPast({ data: { reviewed, head } })
       ),
+      live,
     }
   },
   head: () => ({ meta: [{ title: "Reviews · Neuve" }] }),
-  // A new page or filter keeps the list on screen until the next one is
-  // read; the skeleton shows only for a load that takes a second or more.
+  // A new page keeps the list on screen until it is read; the skeleton
+  // shows only for a load that takes a second or more.
   ...PENDING,
   pendingMs: 1000,
   pendingComponent: ReviewsSkeleton,
@@ -121,8 +125,17 @@ function useStartHandler(
 
 function ReviewsRoute() {
   const result = Route.useLoaderData()
-  const { returnTo } = Route.useSearch()
+  const { returnTo, cycle, page = 1, filter = "waiting" } = Route.useSearch()
   const { load, start } = result
+  // The page shows the list the address names as soon as it names it when
+  // the loaded page holds it; a move to another page waits for its load,
+  // with the control already on the list chosen.
+  const chosen = useChosenList()
+  const shown: ReviewsFilter = cycle
+    ? "all"
+    : chosen && chosen.page === page
+      ? chosen.filter
+      : filter
   const navigate = useNavigate({ from: "/" })
   const onStartReview = useStartHandler(start)
   const started = useAtomValue(startedAtom)
@@ -130,6 +143,8 @@ function ReviewsRoute() {
   return (
     <HomePage
       load={load}
+      filter={shown}
+      chosen={chosen?.filter}
       start={start}
       onStartReview={onStartReview}
       focusTitle={started}
@@ -140,13 +155,16 @@ function ReviewsRoute() {
         await router.invalidate()
       }}
       // A new filter starts at its first page; the window stays where it is.
-      onFilterChange={(filter) =>
+      // No view transition: while one runs it takes pointer input, so a
+      // quick second press would be lost.
+      onFilterChange={(next) =>
         void navigate({
           search: {
-            filter: filter === "all" ? "all" : undefined,
+            filter: next === "all" ? "all" : undefined,
             returnTo,
           },
           resetScroll: false,
+          viewTransition: false,
         })
       }
     />
