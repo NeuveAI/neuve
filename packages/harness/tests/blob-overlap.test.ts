@@ -52,10 +52,10 @@ const admitted = <A, E, R>(
     Effect.provideService(CpuWork, { budget, priority, inherited: false }),
   );
 
-// Pause owned chunk work before admission, then observe the actual subscriber while it waits.
+// Pause owned chunk work before its CPU admission, then observe the actual subscriber while it waits.
 test("a foreground blob request joins an overlapping background computation without CPU", async () => {
   const root = mkdtempSync(join(tmpdir(), "blob-overlap-")),
-    { entries, contents, source, target } = overlapInput(root),
+    { contents, source, target } = overlapInput(root),
     budget = new Scheduler(1),
     admit = budget.admit.bind(budget),
     targetClaimed = Promise.withResolvers<void>(),
@@ -63,7 +63,7 @@ test("a foreground blob request joins an overlapping background computation with
     joined = Promise.withResolvers<void>(),
     allowBackground = Promise.withResolvers<void>(),
     targetInput = z.object({ blob: z.literal(`git-blob:${target.oid}`) });
-  let backgroundRequests = 0,
+  let backgroundPaused = false,
     targetStarted = false,
     targetKey = "";
   const original = SharedWork.prototype.run;
@@ -94,10 +94,8 @@ test("a foreground blob request joins an overlapping background computation with
         const sql = yield* SqlClient;
         const store = yield* Computations.ComputationStore;
         budget.admit = async (request, signal) => {
-          if (
-            request.priority.class === "preparation" &&
-            ++backgroundRequests === 2
-          ) {
+          if (request.priority.class === "preparation" && !backgroundPaused) {
+            backgroundPaused = true;
             await targetClaimed.promise;
             backgroundQueued.resolve();
             await allowBackground.promise;
@@ -111,7 +109,7 @@ test("a foreground blob request joins an overlapping background computation with
                 admitted(
                   budget,
                   preparation,
-                  blobChunks(root, entries, source, contents),
+                  blobChunks(root, [target], source, contents),
                 ),
                 admitted(
                   budget,
@@ -168,7 +166,7 @@ test("a foreground blob request joins an overlapping background computation with
     );
     expect(observed.heldWhileWaiting).toBe(0);
     expect(observed.callers.map((r) => [r.computed, r.reused])).toEqual([
-      [33, 0],
+      [1, 0],
       [0, 1],
     ]);
     expect(
