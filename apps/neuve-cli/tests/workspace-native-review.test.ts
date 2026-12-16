@@ -1310,6 +1310,13 @@ test("request-only lookup resolves the chat's latest job/run and the Records wat
   expect(
     await callbacks.reviewLookup(root, "native-fixture", { chat: 0 }),
   ).toMatchObject({ review: intent.requestId, state: "queued" });
+  // The main chat, which requested nothing, reads the channel's latest; another chat does not.
+  expect(
+    await callbacks.reviewLookup(root, "native-fixture", { chat: 1 }),
+  ).toMatchObject({ review: intent.requestId, state: "queued" });
+  await expect(
+    callbacks.reviewLookup(root, "native-fixture", { chat: 2 }),
+  ).rejects.toThrow("does not hold this review request");
   await expect(
     callbacks.reviewLookup(root, "other-channel", {
       chat: 0,
@@ -1637,7 +1644,53 @@ test("finished Records packets supply counts by review lane, open human judgment
     },
     BACKGROUND_CONTEXT,
   );
-  await stop();
+  try {
+    // A person deciding the human-required unit reaches the open feed as one fewer unit waiting.
+    const person = sha256Hex(
+      "neuve-actor/1\u0000human\u0000reviewer@example.com",
+    );
+    await write(
+      Log.append([
+        RecordEvent.parse({
+          id: mintUlid(),
+          kind: "actor.registered@1",
+          idempotencyKey: `actor:${person}`,
+          actor: person,
+          occurredAt: new Date().toISOString(),
+          payload: {
+            actorKind: "human",
+            harness: "git",
+            email: "reviewer@example.com",
+          },
+        }),
+        RecordEvent.parse({
+          id: mintUlid(),
+          kind: "disposition.recorded@2",
+          idempotencyKey: `decided:${units[0]!.unitId}`,
+          actor: person,
+          occurredAt: new Date().toISOString(),
+          attribution: {
+            cycleId: accepted.reference,
+            unitIds: [units[0]!.unitId],
+          },
+          payload: {
+            verdict: "approve",
+            reviewedHeadOid: request.attribution.range!.headOid,
+            restsOn: [],
+            proof: [],
+          },
+        }),
+      ]),
+    );
+    await settle(() => {
+      const progress = repeated.at(-1)?.progress;
+      return (
+        progress?.phase === "finished" && progress.finished.needJudgment === 0
+      );
+    });
+  } finally {
+    await stop();
+  }
   expect(repeated[0]?.progress).toEqual(snapshot.progress);
   const later = requireReview(
     await callbacks.reviewSubmit(
@@ -1692,7 +1745,7 @@ test("finished Records packets supply counts by review lane, open human judgment
         review: intent.requestId,
       })
     ).progress,
-  ).toEqual(snapshot.progress);
+  ).toEqual(repeated.at(-1)!.progress);
 }, 15000);
 
 test("concurrent replay of one admission recovers the same Records identity", async () => {

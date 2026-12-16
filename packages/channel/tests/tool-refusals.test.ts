@@ -58,7 +58,7 @@ test("chat tools show every bad field, the accepted choices, and the original ar
 			"against: Unknown argument, use only notify.",
 		]],
 		["neuve_review_status", { review: "bad" }, [
-			"review: Expected a review ULID, or omit review for this chat's latest review.",
+			"review: Expected a review ULID, or omit review for this chat's latest review, or the channel's latest in its main chat.",
 		]],
 		["neuve_review_outcome", { chat: 1 }, [
 			"chat: Unknown argument, use only review.",

@@ -8,7 +8,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - **Questions.** A run that waits for the person's answer marks the chat, and the channel's row in the sidebar.
 - **Permission requests.** A runtime with tools of its own asks before a piece of its own work, in an attended chat.
 - **Archive and return.** Archiving a channel removes the lanes the host made in it and keeps their branches. Uncommitted work is saved first, and comes back when the channel is unarchived and the chat runs again.
-- **Review cards.** A review requested from the chat's shell shows in the chat with links to the batch and the desk. The review itself is Neuve's: [Start a review and get review units to decide](../neuve/start-a-review.md).
+- **Review cards.** A review requested in a chat shows there and in the channel's main chat, with links to the batch and the desk. When it finishes with human-required units waiting, the Review tab opens at its batch overview. The review itself is Neuve's: [Start a review and get review units to decide](../neuve/start-a-review.md).
 
 ## How a person reaches it
 

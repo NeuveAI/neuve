@@ -805,7 +805,8 @@ export type Request =
 export type ReviewNewCommits = { review: string; branch: string; reviewedHead: string; head: string; label: string };
 
 export type Event =
-	| { kind: "review-cards"; chat: ChatId; cards: Record<string, ReviewCard> }
+	/** The chat's review cards, and in any other chat the main chat's, which hold the channel's live reviews. */
+	| { kind: "review-cards"; chat: ChatId; cards: Record<string, ReviewCard>; main?: Record<string, ReviewCard> }
 	/** The chat's complete plans, oldest first, sent on attachment and on every change. */
 	| { kind: "plans"; chat: ChatId; plans: Plan[] }
 	/** The comments on all the chat's plans, oldest first, sent on attachment and on every change. */

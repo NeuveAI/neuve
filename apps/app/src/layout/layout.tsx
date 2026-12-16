@@ -53,6 +53,7 @@ import {
 } from "@ace/ui/icons";
 
 import { isFocused, subscribe as onFocus } from "../focus";
+import { held, nextRaised, reviewInView, type ShownReviews } from "../review-card";
 import { host } from "../host";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
@@ -69,6 +70,7 @@ import {
 	write,
 } from "./storage";
 import { type DndDrag, type DndDrop, useDnd } from "./use-dnd";
+import { subscribe as onTyping, typingIn } from "./typing";
 import { useResize } from "./use-resize";
 
 export { CHAT, type Content };
@@ -121,10 +123,10 @@ type Props = {
 	/** Receives the function that shows the chat's Plan tab at a plan, opening one if needed. */
 	planOpener?: { current?: (plan?: string) => void };
 	/**
-	 * The chat's newest review with a batch overview, `null` when it has none, once known. A review
-	 * the layout hasn't opened a Review tab for opens one; those there on the chat's first load don't.
+	 * The chat's reviews, once known. Its newest own review opens the Review tab when it starts, and
+	 * each review waiting on a person brings the tab into view when it finishes.
 	 */
-	review?: { review: string; path: string } | null;
+	reviews?: ShownReviews;
 	/**
 	 * How many agents and messages the channel's work log holds; absent while the channel has no
 	 * build, when Work log is not offered. The first agent opens a Work log tab behind the chat, once.
@@ -237,6 +239,9 @@ function focus(uid: string, ring = false) {
 	}
 	tab.focus();
 }
+
+/** Whether the keyboard is inside a Review tab's embedded review. */
+const isReviewing = () => !!document.activeElement?.hasAttribute("data-review-frame");
 
 /** Moves focus into a Review tab's embedded review, or onto the tab while it lists reviews. */
 function enter(uid: string) {
@@ -853,7 +858,7 @@ function useLayout(
 		opener,
 		plan,
 		planOpener,
-		review: newest,
+		reviews,
 		shells,
 		work,
 		workOpener,
@@ -865,6 +870,7 @@ function useLayout(
 	const [diff, setDiff] = useState(data.diff);
 	const [planned, setPlanned] = useState(data.plans);
 	const [reviewed, setReviewed] = useState(data.reviews);
+	const [raised, setRaised] = useState(data.raised);
 	const [seen, setSeen] = useState(data.work);
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
@@ -887,8 +893,8 @@ function useLayout(
 		: undefined;
 
 	useEffect(() => {
-		write(id, state, meta, diff, planned, seen, reviewed);
-	}, [id, state, meta, diff, planned, seen, reviewed]);
+		write(id, state, meta, diff, planned, seen, reviewed, raised);
+	}, [id, state, meta, diff, planned, seen, reviewed, raised]);
 
 	const snapshot = useEffectEvent((): WindowState => {
 		const active = new Set(view.panes.map((pane) => pane.active));
@@ -903,7 +909,7 @@ function useLayout(
 			focused,
 		};
 	});
-	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed));
+	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised));
 	const command = useEffectEvent((request: TabRename) => {
 		if (request.expires <= Date.now()) throw new Error("Tab rename expired");
 		if (request.channel !== id) throw new Error("This window is showing another channel");
@@ -1078,8 +1084,9 @@ function useLayout(
 	// One Review tab per channel takes every review link: the one shown in a pane, else the first.
 	// Every caller's path is checked again here, so nothing but a review entry route is framed. A
 	// `quiet` link, the chat's new review, brings the tab into view without taking focus: beside the
-	// chat when there is room, else in front of it in a single-pane layout, else behind it.
-	const review = useEffectEvent((href: string, quiet = false) => {
+	// chat when there is room, else in front of it in a single-pane layout, else behind it, or in
+	// front of it too when the review `waits` on the person.
+	const review = useEffectEvent((href: string, quiet = false, waits = false) => {
 		const path = reviewPath(href);
 		if (!path) return;
 		const current = api.get();
@@ -1099,15 +1106,16 @@ function useLayout(
 				const chat = Split.host(current, CHAT)?.uid;
 				const to: Split.Target = { pane: chat, side: "right" };
 				// A single-pane layout shows the focused pane's tab, so there selecting is what brings it
-				// forward; keyboard focus stays put, since nothing enters the review.
+				// forward.
 				if (flat) return void api.select({ tab: open });
 				if (home !== chat) {
 					if (!shown.has(open)) api.select({ tab: open, pane: home });
 				} else if (Split.can(current, { ...fit, move: { tab: open, to } })) {
+					const front = Split.host(current, CHAT)?.active;
 					api.move({ tab: open, to, fit });
-					// The pane it leaves would show its first tab; the chat stays in front there.
-					api.select({ tab: CHAT, pane: chat });
-				}
+					// The pane it leaves would show its first tab; its front tab stays in front there.
+					api.select({ tab: front && front !== open ? front : CHAT, pane: chat });
+				} else if (waits) api.select({ tab: open, pane: home });
 				api.focus({ pane: current.focus });
 				return;
 			}
@@ -1122,7 +1130,7 @@ function useLayout(
 			? api.open({ tab: uid, to: flat ? undefined : { pane } })
 			: flat
 			? api.open({ tab: uid })
-			: place(uid, true);
+			: place(uid, !waits);
 		if (!opened) return;
 		setMeta((meta) => ({ ...meta, [uid]: { type: "review", path } }));
 		if (quiet) api.focus({ pane: current.focus });
@@ -1134,14 +1142,39 @@ function useLayout(
 	// The Review tab moves to each new review the chat starts, opening beside the chat as a Plan tab
 	// does; a closed one stays closed until the next review. Reviews a chat holds the first time it
 	// loads here are only noted, so an upgrade doesn't open a tab in every channel with old reviews.
+	// Each finished review of the channel that waits on the person brings the tab into view once, one
+	// at a time, as `nextRaised` picks it, once the keyboard is out of the review and out of the pane
+	// whose front tab it would change.
+	const reviewing = useSyncExternalStore(onFocus, isReviewing);
+	const typing = useSyncExternalStore(onTyping, typingIn);
+	const tabs = state.tabs.filter((uid) => meta[uid]?.type === "review");
+	const front = new Set(state.panes.map((pane) => pane.active));
+	const tab = tabs.find((uid) => front.has(uid)) || tabs[0];
+	const chatPane = Split.host(state, CHAT)?.uid;
+	const to: Split.Target = { pane: chatPane, side: "right" };
+	const busy = reviewing || held(state, {
+		tab,
+		chat: CHAT,
+		beside: Split.can(state, { ...fit, ...(tab ? { move: { tab, to } } : { open: { to } }) }),
+		single: view.panes.length < 2,
+		typing,
+	});
+	const open = reviewInView(view.panes, (uid) => {
+		const content = meta[uid];
+		return content?.type === "review" ? content.path : undefined;
+	});
 	useEffect(() => {
-		if (newest === undefined) return;
+		if (!reviews) return;
+		const { newest, finished } = reviews;
 		const last = reviewed[chat];
 		const next = newest?.review ?? "";
-		if (last !== undefined && next <= last) return;
-		setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
-		if (last !== undefined && newest) review(newest.path, true);
-	}, [chat, newest, reviewed]);
+		const started = last === undefined || next > last;
+		if (started) setReviewed((reviewed) => ({ ...reviewed, [chat]: next }));
+		const waits = nextRaised(finished, raised, open, busy);
+		if (waits?.forward) review(waits.review.path, true, true);
+		else if (waits) setRaised((raised) => [...raised, waits.review.review]);
+		else if (started && last !== undefined && newest) review(newest.path, true);
+	}, [chat, reviews, reviewed, raised, open, busy]);
 	const [link] = useState(() => (path: string) => review(path));
 
 	function nav(event: KeyboardEvent<HTMLElement>, pane: Split.Pane) {

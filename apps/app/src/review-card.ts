@@ -1,3 +1,4 @@
+import * as Split from "@ace/split-tabs";
 import type { BuildCardView, Event, PlanCardView, ReviewActions, ReviewCardView } from "@ace/ui";
 
 import { AGENT_ALIAS } from "./agent-mention";
@@ -53,16 +54,101 @@ export function reviewEntry(path: string): boolean {
 export type NewestReview = { review: string; path: string };
 
 /**
- * The chat's newest admitted review whose batch overview is a review entry route. Review ids are
+ * A finished review the Review tab weighs, with the range its units were found in, and whether units
+ * of it still `waits` on a person.
+ */
+export type FinishedReview = NewestReview & { range: string; waits: boolean };
+
+/** What a Review tab opens for: the chat's `newest` own review, and the `finished` ones it weighs. */
+export type ShownReviews = { newest: NewestReview | null; finished: FinishedReview[] };
+
+/**
+ * The newest review this chat requested whose batch overview is a review entry route. Review ids are
  * time-ordered, so the greatest is the newest; `updatedAt` moves with every progress update.
  */
 export function newestReview(cards: ReviewCards): NewestReview | null {
 	let newest: NewestReview | null = null;
 	for (const card of Object.values(cards)) {
-		if (card.kind !== "review" || !card.links || !reviewEntry(card.links.batch)) continue;
+		if (card.kind !== "review" || card.chat !== undefined || !card.links || !reviewEntry(card.links.batch)) continue;
 		if (!newest || card.review > newest.review) newest = { review: card.review, path: card.links.batch };
 	}
 	return newest;
+}
+
+/**
+ * The finished reviews the Review tab weighs, oldest first, each once: each with human-required
+ * units that wait on a person, and each complete one, whose run a later request of its range joins.
+ */
+export function finishedReviews(...held: ReviewCards[]): FinishedReview[] {
+	const finished = new Map<string, FinishedReview>();
+	for (const card of held.flatMap((cards) => Object.values(cards))) {
+		if (card.kind !== "review" || !card.finished || !card.links || !reviewEntry(card.links.batch)) continue;
+		const waits = card.finished.needJudgment > 0;
+		if (!waits && !card.finished.complete) continue;
+		finished.set(card.review, { review: card.review, path: card.links.batch, range: `${card.range.base}..${card.range.head}`, waits });
+	}
+	return [...finished.values()].sort((a, b) => a.review < b.review ? -1 : 1);
+}
+
+/** The page of the Review tab a pane shows in front; a tab behind another in its pane shows none. */
+export function reviewInView(
+	panes: readonly { active?: string }[],
+	page: (tab: string) => string | undefined,
+): string | undefined {
+	for (const { active } of panes) {
+		const path = active && page(active);
+		if (path) return path;
+	}
+}
+
+/**
+ * The waiting review to mark raised next, and whether the Review tab must come `forward` for it. A
+ * review is marked only once the tab shows its page in `open`; until then it comes forward. Otherwise
+ * the newest not yet `raised` whose page and range no raised review already showed, as when several
+ * requests join one run. None while the person is `busy`, with the keyboard inside a review or
+ * `held`, or while the tab shows a raised review that still waits.
+ */
+export function nextRaised(
+	finished: FinishedReview[],
+	raised: readonly string[],
+	open: string | undefined,
+	busy: boolean,
+): { review: FinishedReview; forward: boolean } | undefined {
+	const within = (path: string) => !!open?.startsWith(path) && /^(?:[/?#]|$)/.test(open.slice(path.length));
+	const waiting = finished.filter(({ waits }) => waits);
+	const unraised = waiting.filter(({ review }) => !raised.includes(review));
+	const seen = unraised.find(({ path }) => within(path));
+	if (seen) return { review: seen, forward: false };
+	if (busy) return undefined;
+	if (waiting.some(({ path }) => within(path))) return undefined;
+	const key = ({ path, range }: FinishedReview) => `${path} ${range}`;
+	const shown = new Set(finished.filter(({ review }) => raised.includes(review)).map(key));
+	const next = unraised.findLast((review) => !shown.has(key(review)));
+	return next && { review: next, forward: true };
+}
+
+/**
+ * Whether the Review `tab` coming forward waits for the keyboard, `typing` in one pane, to leave the
+ * pane whose front tab it would change: the tab's own pane when the `chat` tab's pane isn't it, else
+ * the chat's pane unless the tab has room `beside` the chat. A new tab, `tab` undefined, opens beside
+ * the chat or in front of it. A screen showing a `single` pane never waits: there it could wait until
+ * the person leaves the channel.
+ */
+export function held(
+	state: Split.State,
+	{ tab, chat, beside, single, typing }: {
+		tab: string | undefined;
+		chat: string;
+		beside: boolean;
+		single: boolean;
+		typing: string | undefined;
+	},
+): boolean {
+	if (single || !typing) return false;
+	const home = tab && Split.host(state, tab)?.uid;
+	const pane = Split.host(state, chat)?.uid;
+	const changes = home && home !== pane ? home : beside ? undefined : pane;
+	return changes === typing;
 }
 
 /** The host's mark on its notify wake, on a message or queued message; the mark, not the author, decides. */

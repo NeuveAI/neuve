@@ -39,7 +39,7 @@ export type Review = ReviewAdapter;
 export const REVIEW_CLOSING =
 	"Completing a review does not approve the change. Point the person at the review card.";
 export const REVIEW_NO_SUBSTITUTE = "No chat review replaces a Neuve review.";
-const lookupExpected = { review: "a review ULID, or omit review for this chat's latest review" };
+const lookupExpected = { review: "a review ULID, or omit review for this chat's latest review, or the channel's latest in its main chat" };
 const notifyExpected = "false, or true if the person asked to be told when the review finishes";
 const json = (value: unknown) =>
 	z.json().parse(JSON.parse(JSON.stringify(value)));
@@ -264,8 +264,16 @@ export function review(adapter?: Review): Extension {
 		sections: [
 			{
 				key: "neuve-review",
-				render: () =>
-					"When asked to review code, changes, a branch or a pull request, you MUST use the Neuve review tools. Never substitute a chat review for a Neuve review.",
+				async render({ conversationId, read }, context) {
+					const cards = Object.values((await read.snapshot(ReviewCardsDoc, conversationId, context))?.cards ?? {});
+					const shared = cards.findLast(card => card.kind === "review" && card.chat !== undefined);
+					return [
+						"When asked to review code, changes, a branch or a pull request, you MUST use the Neuve review tools. Never substitute a chat review for a Neuve review.",
+						...(shared?.kind === "review"
+							? [`Another chat of this channel requested Neuve review ${shared.review} of ${shared.range.branch}. Read it with neuve_review_status or neuve_review_outcome before you answer about it.`]
+							: []),
+					].join("\n");
+				},
 			},
 		],
 		tools: [
@@ -326,14 +334,14 @@ export function review(adapter?: Review): Extension {
 			defineTool({
 				...toolArguments("neuve_review_status", ReviewLookupInputSchema, lookupExpected),
 				description:
-					"Read where a requested Neuve review is when the person asks for progress. Omit review for this chat's latest review. Returns status without findings. The host updates the review card; do not poll.",
+					"Read where a requested Neuve review is when the person asks for progress. Omit review for this chat's latest review; in the channel's main chat, that is the latest review any of its chats requested. Returns status without findings. The host updates the review card; do not poll.",
 				replay: "safe",
 				execute: (args, api, context) => read("status", args, api, context),
 			}),
 			defineTool({
 				...toolArguments("neuve_review_outcome", ReviewLookupInputSchema, lookupExpected),
 				description:
-					"Read what Records recorded when the person asks for a Neuve review's result. Omit review for this chat's latest review. Point the person at the review card. Completing a review does not approve the change.",
+					"Read what Records recorded when the person asks for a Neuve review's result. Omit review for this chat's latest review; in the channel's main chat, that is the latest review any of its chats requested. Point the person at the review card. Completing a review does not approve the change.",
 				replay: "safe",
 				execute: (args, api, context) => read("outcome", args, api, context),
 			}),

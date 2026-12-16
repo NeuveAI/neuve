@@ -29,7 +29,7 @@ import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
 import { ChannelAccess } from "./channel-access";
 import { Conversation } from "./conversation";
-import { forget, publish, useDetails, useNewestPlan, useNewestReview } from "./details";
+import { forget, publish, useDetails, useNewestPlan, useShownReviews } from "./details";
 import { useAsked, useGit } from "./git";
 import { host, onOpen as onHostOpen } from "./host";
 import { CHAT, Layout } from "./layout/layout";
@@ -365,7 +365,7 @@ export function Channel(
 		return () => forget(channel.id);
 	}, [channel.id, chat]);
 	const plan = useNewestPlan(channel.id, chat);
-	const review = useNewestReview(channel.id, chat);
+	const reviews = useShownReviews(channel.id, chat);
 	const { builds } = useDetails(channel.id);
 	// Agents and messages, so a new one marks the Work log tab; none while the channel has no build.
 	const work = builds?.list.length
@@ -399,7 +399,7 @@ export function Channel(
 			opener={opener}
 			plan={plan}
 			planOpener={planOpener}
-			review={review}
+			reviews={reviews}
 			work={work}
 			workOpener={workOpener}
 			shells={shells}

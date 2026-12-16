@@ -384,6 +384,8 @@ export type ReviewCardView =
 	| {
 		kind: "review";
 		review: string;
+		/** The chat that requested it, when this card is the main chat's copy. */
+		chat?: number;
 		source: "branch" | "pull_request" | "lane";
 		label: string;
 		range: { branch: string; base: string; head: string; commits: number };

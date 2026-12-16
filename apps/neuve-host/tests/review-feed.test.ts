@@ -42,10 +42,13 @@ class Source implements ReviewFeedSource {
 	started = 0;
 	initialized = 0;
 	stopped = 0;
+	/** The most watches open at once. */
+	peak = 0;
 	constructor(public current: ReviewFeedSnapshot) {}
 	async watch(_review: string, receive: (value: unknown) => Promise<void>) {
 		this.started++;
 		this.receivers.add(receive);
+		this.peak = Math.max(this.peak, this.receivers.size);
 		try { await receive(this.current); } catch (error) { this.receivers.delete(receive); throw error; }
 		this.initialized++;
 		return () => { if (this.receivers.delete(receive)) this.stopped++; };
@@ -157,6 +160,79 @@ test("CLI requests post one entry and card per review across restart", async () 
 	expect(f.logs.filter(event => event === "review.card.requested")).toHaveLength(2);
 }, 15000);
 
+// The person reads the main chat, while a plan's reviewer requests the review from its own chat.
+test("a review requested in another chat shows in the main chat too, and only its own chat is woken", async () => {
+	const f = await fixture();
+	const asked = "01K00000000000000000000002";
+	const called = "01K00000000000000000000003";
+	const before = "01K00000000000000000000004";
+	const saved = await f.card();
+	if (saved.kind !== "review") throw new Error("Missing admitted fixture review");
+	const reviewer = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	await f.harness.commit(async tx => {
+		const { cards } = await tx.doc(ReviewCardsDoc, reviewer);
+		cards.call = { ...saved, review: called, notify: true };
+		cards.old = { ...saved, review: before, phase: "finished", finished };
+	}, context);
+	const sources = new Map([review, asked, called, before].map(id => [id, new Source({ ...f.source.current, review: id, chat: id === review ? chat : reviewer,
+		...(id === before ? { progress: { phase: "finished", finished } } : {}) })]));
+	const lines: { event: string; fields: unknown }[] = [];
+	const start = () => f.openFeed({
+		watch: (id, receive) => sources.get(id)!.watch(id, receive),
+		async requests(after, signal) {
+			if (!after) return ReviewRequestsReplySchema.parse({ after: 1, requests: [{ review: asked, chat: reviewer, at: 120, range: saved.range, baseRef: "refs/heads/main", pullRequest: null }] });
+			return new Promise(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
+		},
+	}, { log: (_level, event, fields) => lines.push({ event, fields }), branchIntervalMs: 100000 });
+	const cards = async (id: typeof chat) => (await f.harness.snapshot(ReviewCardsDoc, id, context))!.cards;
+	const rows = async () => (await f.harness.commit(tx => tx.scanEntries({ conversationId: chat }, 100), context)).items
+		.filter(entry => entry.kind === "neuve:review:requested").map(entry => (entry.data as { review: string }).review).sort();
+	// A third chat of the channel, the one the person is reading.
+	const third = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	const watched: Event[] = [];
+	await f.channel.handle({ op: "watch", chat: third }, event => watched.push(EventSchema.parse(event)));
+	const feed = await start();
+	closes.push(() => feed.close());
+	await until(async () => [asked, called].every(id => sources.get(id)!.receivers.size === 1));
+	expect(await rows()).toEqual([asked, called]);
+	expect((await cards(chat))[`request:${before}`]).toBeUndefined();
+	for (const id of [review, asked, called]) await sources.get(id)!.emit({ phase: "finished", finished });
+	for (const id of [asked, called]) expect((await cards(chat))[`request:${id}`]).toMatchObject({
+		review: id, chat: reviewer, phase: "finished", finished, notify: false, links: { batch: expect.stringContaining(`/cycles/${cycle}`) },
+	});
+	await until(async () => {
+		const sent = watched.findLast(event => event.kind === "review-cards");
+		return sent?.kind === "review-cards" && sent.chat === third
+			&& [asked, called].every(id => { const card = sent.main?.[`request:${id}`]; return card?.kind === "review" && card.phase === "finished"; });
+	});
+	// The one watch per review keeps the main chat's copy current: decisions and newer commits reach it.
+	await writeFile(join(f.project, "a"), "after review"); git(f.project, "commit", "-qam", "after review");
+	for (const id of [asked, called]) await sources.get(id)!.emit({ phase: "finished", finished: { ...finished, needJudgment: 0 } });
+	await until(async () => {
+		const main = await cards(chat);
+		return [asked, called].every(id => {
+			const copy = main[`request:${id}`];
+			return sources.get(id)!.receivers.size === 0 && copy?.kind === "review" && copy.finished?.needJudgment === 0 && copy.newCommits !== null;
+		});
+	});
+	for (const id of [asked, called]) expect(sources.get(id)!.peak).toBe(1);
+	const own = (await cards(reviewer)).call;
+	expect(own).toMatchObject({ phase: "finished" });
+	expect(own).not.toHaveProperty("chat");
+	const notices = async (id: typeof chat) => Object.keys((await f.harness.snapshot(FeedDoc, id, context))?.notices ?? {});
+	expect(await notices(reviewer)).toEqual([called]);
+	expect(await notices(chat)).toEqual([]);
+	expect(lines).toContainEqual({ event: "review.card.shared", fields: { chat, review: asked, from: reviewer } });
+	expect(lines).toContainEqual({ event: "review.card.updated", fields: expect.objectContaining({ chat: reviewer, review: asked, phase: "finished" }) });
+	await until(async () => !feed.pending());
+	await feed.close();
+	await f.restart();
+	const restarted = await start();
+	closes.push(() => restarted.close());
+	await until(async () => !restarted.pending());
+	expect(await rows()).toEqual([asked, called]);
+}, 15000);
+
 // A review can finish after the chat's provider has been removed.
 test("a finished review notice wakes the chat on Automatic when its stored provider is gone", async () => {
 	const f = await fixture(true);
@@ -210,6 +286,35 @@ test("Records stage progression and finished counts update the durable card with
 	await f.source.emit({ phase: "queued" }, 1);
 	expect(f.logs.filter(event => event === "review.card.updated")).toHaveLength(updates);
 	expect(await f.card()).toMatchObject({ phase: "finished" });
+});
+
+// Why: the main chat's copy shares its requesting chat's watch. When that chat no longer holds the
+// card, the copy must still be followed, or it keeps counting as waiting.
+test("a copy whose requesting chat holds no card keeps its own watch", async () => {
+	const f = await fixture();
+	const saved = await f.card();
+	const other = (await f.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "coder" } } }, context)).id;
+	await f.harness.commit(async tx => { (await tx.doc(ReviewCardsDoc, chat)).cards.start = { ...saved, chat: other, notify: false } as typeof saved; }, context);
+	await f.start();
+	await f.source.emit({ phase: "finished", finished });
+	expect(await f.card()).toMatchObject({ phase: "finished", chat: other });
+});
+
+test("a finished card's undecided count follows the person's decisions", async () => {
+	const f = await fixture();
+	const states: unknown[] = [];
+	const feed = await f.openFeed(f.source, { log: (_level, event, fields) => { if (event === "review.feed.state") states.push((fields as { state: string }).state); }, branchIntervalMs: 100000 });
+	closes.push(() => feed.close());
+	await until(async () => f.source.receivers.size === 1);
+	await f.source.emit({ phase: "finished", finished });
+	// The watch is kept while a unit waits on a person, without holding the worker open.
+	await until(async () => states.at(-1) === "following" && !feed.pending());
+	expect(f.source.receivers.size).toBe(1);
+	await f.source.emit({ phase: "finished", finished: { ...finished, needJudgment: 0 } });
+	await until(async () => f.source.receivers.size === 0);
+	expect(await f.card()).toMatchObject({ phase: "finished", finished: { needJudgment: 0 } });
+	expect(states.at(-1)).toBe("settled");
+	expect(feed.pending()).toBe(false);
 });
 
 test("stopped uses the recorded reason, with notify false producing no wake", async () => {
@@ -320,7 +425,7 @@ test("an archived channel stays unchanged and catches up once observation resume
 
 for (const phase of ["finished", "stopped"] as const) test(`a ${phase} card releases its Records watch and allows retirement`, async () => {
 	const f = await fixture(true); const feed = await f.start(undefined, 10);
-	await f.source.emit(phase === "finished" ? { phase, finished } : { phase, reason: "The review reached its time limit." });
+	await f.source.emit(phase === "finished" ? { phase, finished: { ...finished, needJudgment: 0 } } : { phase, reason: "The review reached its time limit." });
 	await until(async () => f.source.receivers.size === 0 && !feed.pending());
 	expect(f.source.stopped).toBe(1);
 	const started = f.source.started;
@@ -442,7 +547,7 @@ test("an unreachable project is retried at the next open and delivers its reques
 for (const phase of ["finished", "stopped"] as const) test(`a failed ${phase} refresh retries while open without preventing retirement`, async () => {
 	const f = await fixture();
 	const first = await f.start();
-	await f.source.emit(phase === "finished" ? { phase, finished } : { phase, reason: "Recorded deadline" });
+	await f.source.emit(phase === "finished" ? { phase, finished: { ...finished, needJudgment: 0 } } : { phase, reason: "Recorded deadline" });
 	await first.close(); await f.restart();
 	let time = 0, calls = 0;
 	const source: ReviewFeedSource = { async watch(review, receive, context, failed) {

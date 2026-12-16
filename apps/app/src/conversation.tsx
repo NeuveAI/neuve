@@ -34,7 +34,7 @@ import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
-import { newestReview, reviewActions, reviewTab, withCards } from "./review-card";
+import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
 import { AGENT, credit, linkedFile, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript, useTyping } from "./transcript";
 import { Usage } from "./usage";
@@ -130,8 +130,8 @@ export function Conversation(
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);
 	// Neuve review cards sit in the timeline under the turn whose start call made them.
-	const reviews = transcript.reviews;
-	const newest = useMemo(() => newestReview(reviews), [reviews]);
+	const { reviews, main } = transcript;
+	const shown = useMemo(() => ({ newest: newestReview(reviews), finished: finishedReviews(main, reviews) }), [reviews, main]);
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	const plans = useMemo(
@@ -424,7 +424,7 @@ export function Conversation(
 		if (transcript.live && !beside) {
 			publish(channel.id, {
 				plans: { chat: id, list: transcript.plans },
-				reviews: { chat: id, newest },
+				reviews: { chat: id, ...shown },
 				planComments: { chat: id, list: transcript.planComments, sends: transcript.commentSends },
 				builds: { list: transcript.builds, messages: transcript.messages },
 			});
@@ -435,7 +435,7 @@ export function Conversation(
 		id,
 		transcript.live,
 		transcript.plans,
-		newest,
+		shown,
 		transcript.planComments,
 		transcript.commentSends,
 		transcript.builds,
