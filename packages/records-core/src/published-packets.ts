@@ -166,7 +166,8 @@ export interface CitedId {
   readonly resolution: Resolution | undefined;
   /**
    * Why it stayed plain text: `unknown` (no entry in the index, or a malformed line cite) or
-   * `not-published` (points to nothing Records holds, or to lines outside the cited hunk's).
+   * `not-published` (points to nothing Records holds, to an event that is not a proof record, or
+   * to lines outside the cited hunk's).
    */
   readonly unresolved: "unknown" | "not-published" | undefined;
   /** For an unresolved ID, what it pointed to when it pointed somewhere. */
@@ -713,6 +714,9 @@ const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
  * holds the hunks its code Facts cite, which are the section's own hunks (at most 6), with all its
  * ranges and how many hunks its Facts cite: its lines are a hunk's own only when that is one.
  */
+/** An event's ID: a ULID. */
+const EVENT_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
 type HeldHunks = Map<
   string,
   Array<{
@@ -732,7 +736,9 @@ type HeldHunks = Map<
  * gives exactly the ranges named for it; one that names none gives all its lines when its Facts
  * cite that hunk alone. A hunk that a section naming none holds among several stays unresolved,
  * even where other sections name its ranges: which of that section's lines are its own is not
- * stored, and a link missing them, or reaching another hunk's lines, would mislead. An ID that
+ * stored, and a link missing them, or reaching another hunk's lines, would mislead. Any other ID of
+ * a new-shape batch that has an event ID's form is read as the proof record of that event; one the
+ * store does not hold, or an event of another kind, stays unresolved and says which. An ID that
  * resolves to nothing published stays unresolved, with why.
  */
 const resolverFor = (
@@ -865,20 +871,48 @@ const resolverFor = (
       detail: undefined,
     };
   };
+  /** A proof record by its event ID; `why` says, from the kind held if any, why one is not. */
+  const asProof = (
+    eventId: string,
+    why: (kind: string | undefined) => string,
+  ) =>
+    Effect.gen(function* () {
+      const event = yield* get(eventId);
+      const kind = Option.isSome(event) ? event.value.event.kind : undefined;
+      if (kind !== "proof.recorded@1")
+        return {
+          resolution: undefined,
+          unresolved: "not-published" as const,
+          detail: why(kind),
+        };
+      return {
+        resolution: { kind: "proof" as const, eventId },
+        unresolved: undefined,
+        detail: undefined,
+      };
+    });
   const resolve = (id: string) =>
     Effect.gen(function* () {
       const target = index?.citations[id];
-      if (target === undefined)
-        return (
-          ownResolution(id) ?? {
-            resolution: undefined,
-            unresolved: "unknown" as const,
-            detail:
-              index === undefined
-                ? "the assembled batch could not be read"
-                : undefined,
-          }
-        );
+      if (target === undefined) {
+        const own = ownResolution(id);
+        if (own !== undefined) return own;
+        // A new-shape batch's readings cite proof records by their event IDs, which no index names.
+        if (held !== undefined && EVENT_ID.test(id))
+          return yield* asProof(id, (kind) =>
+            kind === undefined
+              ? `event ${id} is not in this store`
+              : `event ${id} is a ${kind}, not a proof record`,
+          );
+        return {
+          resolution: undefined,
+          unresolved: "unknown" as const,
+          detail:
+            index === undefined
+              ? "the assembled batch could not be read"
+              : undefined,
+        };
+      }
       switch (target.kind) {
         case "reference":
           return asReference(id, undefined);
@@ -930,21 +964,10 @@ const resolverFor = (
             target.ref !== null && target.ref.startsWith("event:")
               ? target.ref.slice("event:".length)
               : id;
-          const held = yield* get(eventId);
-          if (
-            Option.isNone(held) ||
-            held.value.event.kind !== "proof.recorded@1"
-          )
-            return {
-              resolution: undefined,
-              unresolved: "not-published" as const,
-              detail: `proof record ${eventId} is not in this store`,
-            };
-          return {
-            resolution: { kind: "proof" as const, eventId },
-            unresolved: undefined,
-            detail: undefined,
-          };
+          return yield* asProof(
+            eventId,
+            () => `proof record ${eventId} is not in this store`,
+          );
         }
         case "change-fact":
         case "obligation":

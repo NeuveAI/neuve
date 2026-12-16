@@ -61,11 +61,17 @@ const oldShape = () => {
 };
 
 /** A store holding both reviews, everything their refs name, and the proof record the checkpoints name. */
-const bothShapes = async () => {
+const bothShapes = async (
+  options: Pick<
+    NonNullable<Parameters<typeof newShapeReview>[0]>,
+    "guidedEvidence"
+  > = {},
+) => {
   const location = freshLocation();
   const old = oldShape();
   const fixture = newShapeReview({
     earlier: { unitId: old.fixture.units[1], cycleId: old.fixture.cycleId },
+    ...options,
   });
   const ids = await runOn(
     location,
@@ -293,6 +299,54 @@ test("the standing packet of a new-shape cycle reads whole: every range, joined 
     needs: "a-human-disposition",
   });
   expect(small.lineage).toBeUndefined();
+});
+
+test("a new-shape unit's cited proof record resolves to it; an ID the store lacks, or an event of another kind, stays unresolved with why", async () => {
+  const missing = mintUlid();
+  let other = "";
+  const { location, fixture } = await bothShapes({
+    guidedEvidence: ({ proof, lineage }) => {
+      other = lineage;
+      return [proof, missing, lineage, "p9.e9"];
+    },
+  });
+  const packet = await runOn(
+    location,
+    PublishedPackets.readStanding(fixture.cycleId).pipe(
+      Effect.provide(contentLayer(location)),
+    ),
+  );
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("expected the second packet of the chain");
+  const [large] = packet.batches[0]!.units;
+  const cited = new Map(large!.citations.cited.map((c) => [c.id, c] as const));
+  expect(cited.get(fixture.namedProof)).toEqual({
+    id: fixture.namedProof,
+    stops: ["guided"],
+    resolution: { kind: "proof", eventId: fixture.namedProof },
+    unresolved: undefined,
+    detail: undefined,
+  });
+  expect(cited.get(missing)).toMatchObject({
+    resolution: undefined,
+    unresolved: "not-published",
+    detail: `event ${missing} is not in this store`,
+  });
+  expect(cited.get(other)).toMatchObject({
+    resolution: undefined,
+    unresolved: "not-published",
+    detail: `event ${other} is a lineage.recorded@1, not a proof record`,
+  });
+  // An ID that is not an event's is not looked up, and stays unknown as before.
+  expect(cited.get("p9.e9")).toMatchObject({
+    resolution: undefined,
+    unresolved: "unknown",
+    detail: undefined,
+  });
+  // u.large resolves through the index; the proof record is the other resolved ID.
+  expect([large!.citations.resolved, large!.citations.unresolved]).toEqual([
+    2, 3,
+  ]);
 });
 
 test("each packet's gaps are its manifest's, and a gap Records does not hold is disclosed", async () => {
