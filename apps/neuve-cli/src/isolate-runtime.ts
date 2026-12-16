@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { findProgram } from "@neuve/runtime";
-import { docker } from "@ace/host/isolate-runtime";
+import { localDocker } from "@neuve/runtime/local-docker";
 import {
   containerRuns,
   containerState,
@@ -25,10 +25,10 @@ export function kataState(
   kvm = "/dev/kvm",
 ): keyof typeof reasons | "ready" {
   if (!existsSync(kvm)) return "no-kvm";
-  if (!findProgram("docker", undefined, path)) return "absent";
+  if (!findProgram(localDocker[0], undefined, path)) return "absent";
   try {
     const result = Bun.spawnSync(
-      [...docker, "info", "--format", "{{json .Runtimes.kata}}"],
+      [...localDocker, "info", "--format", "{{json .Runtimes.kata}}"],
       {
         env: { ...process.env, PATH: path },
         stdin: "ignore",

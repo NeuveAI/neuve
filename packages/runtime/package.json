@@ -37,6 +37,10 @@
       "types": "./.types/src/skills.d.ts",
       "default": "./src/skills.ts"
     },
+    "./local-docker": {
+      "types": "./.types/src/local-docker.d.ts",
+      "default": "./src/local-docker.ts"
+    },
     "./open-browser": {
       "types": "./.types/src/open-browser.d.ts",
       "default": "./src/open-browser.ts"

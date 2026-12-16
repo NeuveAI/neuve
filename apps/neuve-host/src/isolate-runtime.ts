@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
+import { localDocker } from "@neuve/runtime/local-docker";
 import { z } from "zod";
 
-/** Bind mounts, images and saved clones belong to this machine, even with a remote Docker context. */
-export const docker = ["docker", "--host=unix:///var/run/docker.sock"];
 export const localContainer = process.platform === "linux" ? "docker" : "container";
-export const containerCommand = (container: string) => container === "docker" ? docker : [container];
+export const containerCommand = (container: string) => container === "docker" ? localDocker : [container];
 
 type Call = (args: string[], signal?: AbortSignal) => Promise<string>;
 type Result = { code: number; stdout: string; stderr: string };

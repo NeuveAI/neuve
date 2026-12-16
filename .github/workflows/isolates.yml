@@ -8,6 +8,7 @@ on:
       - "apps/neuve-host/tests/isolate-runtime.test.ts"
       - "apps/neuve-cli/src/isolate-runtime.ts"
       - "apps/neuve-cli/src/workspace-runtime.ts"
+      - "packages/runtime/src/local-docker.ts"
 permissions:
   contents: read
 concurrency:
