@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -82,41 +82,46 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } });
 		return output.trim();
 	};
-	try {
-		await mkdir(project);
-		git("init", "-q", "-b", "main");
-		git("config", "user.name", "Agent");
-		git("config", "user.email", "agent@isolate.invalid");
-		git("commit", "-q", "--allow-empty", "-m", "base");
-		const boot = "cat /proc/sys/kernel/random/boot_id";
-		const first = await exec(1, boot);
-		expect(first).toMatch(/^[a-f0-9-]{36}$/);
-		await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next");
-		expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
-		expect(await Bun.file(join(project, "note")).exists()).toBe(false);
-		await set.idle(1);
-		const second = await exec(2, "test ! -e note && test ! -e next && " + boot);
-		expect(second).toMatch(/^[a-f0-9-]{36}$/);
-		expect(second).not.toBe(first);
-		await set.idle(2);
-		const [resumed, draft] = (await exec(1, boot + " && cat next")).split("\n");
-		expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
-		expect(resumed).not.toBe(first);
-		expect(draft).toBe("draft");
-		await set.idle(1);
-		expect(await teardownChannel(options)).toEqual(new Map());
-		const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
-		expect(snapshots).toHaveLength(1);
-		expect(git("show", snapshots[0] + ":next")).toBe("draft");
-		for (const chat of [1, 2]) {
-			expect(await runtime.state(isolateName(channel, chat), channel, chat, async argv => {
-				const result = Bun.spawnSync(argv);
-				return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-			})).toBe("missing");
-		}
-	} finally {
+	const state = (chat: number) => runtime.state(isolateName(channel, chat), channel, chat, async argv => {
+		const result = Bun.spawnSync(argv);
+		return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+	});
+	// Bun skips a timed-out test's finally block. Leave no guest running even if the last boot stalls.
+	onTestFinished(async () => {
 		await set.close();
-		for (const chat of [1, 2]) Bun.spawnSync([...runtime.cli, ...runtime.remove(isolateName(channel, chat))]);
-		await rm(root, { recursive: true, force: true });
-	}
-}, 600_000);
+		try {
+			for (const chat of [1, 2]) {
+				if (await state(chat) === "missing") continue;
+				const removed = Bun.spawnSync([...runtime.cli, ...runtime.remove(isolateName(channel, chat))]);
+				if (!removed.success) throw new Error(removed.stderr.toString());
+			}
+		} finally { await rm(root, { recursive: true, force: true }); }
+	}, 120_000);
+	await mkdir(project);
+	git("init", "-q", "-b", "main");
+	git("config", "user.name", "Agent");
+	git("config", "user.email", "agent@isolate.invalid");
+	git("commit", "-q", "--allow-empty", "-m", "base");
+	const boot = "cat /proc/sys/kernel/random/boot_id";
+	const first = await exec(1, boot);
+	expect(first).toMatch(/^[a-f0-9-]{36}$/);
+	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next");
+	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
+	expect(await Bun.file(join(project, "note")).exists()).toBe(false);
+	await set.idle(1);
+	const second = await exec(2, "test ! -e note && test ! -e next && " + boot);
+	expect(second).toMatch(/^[a-f0-9-]{36}$/);
+	expect(second).not.toBe(first);
+	await set.idle(2);
+	const [resumed, draft] = (await exec(1, boot + " && cat next")).split("\n");
+	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
+	expect(resumed).not.toBe(first);
+	expect(draft).toBe("draft");
+	await set.idle(1);
+	expect(await teardownChannel(options)).toEqual(new Map());
+	const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
+	expect(snapshots).toHaveLength(1);
+	expect(git("show", snapshots[0] + ":next")).toBe("draft");
+	for (const chat of [1, 2]) expect(await state(chat)).toBe("missing");
+	// Two new guests, one resume and two snapshot boots can take over ten minutes under nested KVM.
+}, 15 * 60_000);
