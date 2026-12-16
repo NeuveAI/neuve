@@ -1,0 +1,235 @@
+// Why: a channel's permissions decide what its agents do without asking, so the header must show only
+// what the watch confirmed, send exactly what the owner saved, ask before Full access, keep an edit
+// when unrelated metadata arrives, and let nobody else, or an older host, change them.
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { JSDOM } from "jsdom";
+
+import type { ChannelPermissions } from "@ace/channel/protocol";
+
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+const { window } = dom;
+Object.assign(globalThis, {
+	window,
+	location: window.location,
+	document: window.document,
+	navigator: window.navigator,
+	getSelection: () => window.getSelection(),
+	getComputedStyle: window.getComputedStyle.bind(window),
+	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+	cancelAnimationFrame: (id: number) => clearTimeout(id),
+	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+});
+Object.assign(window, { matchMedia: globalThis.matchMedia });
+for (const name of ["HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "Element", "Node", "Text", "Event", "MutationObserver", "DocumentFragment", "ShadowRoot", "customElements", "KeyboardEvent", "MouseEvent", "FocusEvent", "PointerEvent", "getComputedStyle"]) {
+	const value = window[name as keyof typeof window];
+	if (value !== undefined) Object.assign(globalThis, { [name]: value });
+}
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const sent: unknown[] = [];
+mock.module("../src/host", () => ({
+	host: {
+		status: "open",
+		people: {},
+		presence: {},
+		channels: [],
+		settingsVersion: 0,
+		stalled: false,
+		subscribe: () => () => {},
+		channel: async (_id: string, request: unknown) => void sent.push(request),
+		request: () => new Promise(() => {}),
+	},
+	onOpen: () => () => {},
+	refused: async () => undefined,
+	nativeToken: undefined,
+}));
+const { act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { publish } = await import("../src/details");
+const { apply } = await import("../src/transcript");
+const { ChannelAccess } = await import("../src/channel-access");
+
+const CHANNEL = "c1";
+const listing = { id: CHANNEL, name: "exports", owner: "me", host: "mac", state: "open", created: 0, project: "/p" };
+const DEFAULT: ChannelPermissions = { mode: "default", allow: ["git status *"], ask: [], deny: [] };
+
+let root: ReturnType<typeof createRoot> | undefined;
+async function render(user: string) {
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	await act(async () => root!.render(<ChannelAccess channel={listing as never} user={user} />));
+}
+
+const button = () => document.querySelector<HTMLButtonElement>("button[aria-label^='Permissions']")!;
+const field = (name: string) =>
+	[...document.querySelectorAll("textarea")].find((area) =>
+		document.querySelector(`label[for='${area.id}']`)?.textContent?.startsWith(name)
+	)!;
+// The newest match, so a confirmation's Cancel is found over the dialog's beneath it.
+const named = (text: string) =>
+	[...document.querySelectorAll("button")].findLast((element) => element.textContent?.trim() === text);
+
+async function click(element: HTMLElement) {
+	await act(async () => element.click());
+}
+
+async function type(area: HTMLTextAreaElement, value: string) {
+	const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+	await act(async () => {
+		setter.call(area, value);
+		area.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+}
+
+beforeEach(() => {
+	sent.length = 0;
+	publish(CHANNEL, { permissions: DEFAULT, permissionsLive: true, isolated: false, shared: false, sharedLive: true });
+});
+
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = undefined;
+	document.body.replaceChildren();
+});
+
+test("the watch's metadata carries permissions and an unrelated event keeps them", () => {
+	const empty = { items: [] } as never;
+	const first = apply(empty, { kind: "metadata", chat: 0, name: "a", permissions: DEFAULT, isolated: true } as never);
+	expect(first.permissions).toEqual(DEFAULT);
+	expect(first.isolated).toBe(true);
+	const renamed = apply(first, { kind: "metadata", chat: 0, name: "b" } as never);
+	expect(renamed.permissions).toBe(first.permissions);
+	const resent = apply(renamed, { kind: "metadata", chat: 0, name: "b", permissions: { ...DEFAULT } } as never);
+	expect(resent.permissions).toBe(first.permissions);
+	const changed = apply(resent, {
+		kind: "metadata",
+		chat: 0,
+		name: "b",
+		permissions: { ...DEFAULT, mode: "full-access" },
+	} as never);
+	expect(changed.permissions?.mode).toBe("full-access");
+});
+
+const OPENED = { permissions: DEFAULT, shared: false, isolated: false };
+const mode = (value: string) => document.querySelector<HTMLInputElement>(`input[value='${value}']`)!;
+
+test("the owner's save sends the trimmed lists and the access it was opened with", async () => {
+	await render("me");
+	await click(button());
+	await click(mode("ask"));
+	await type(field("Deny"), "  curl *  \n\n rm -rf * ");
+	await click(named("Save")!);
+	expect(sent).toEqual([{
+		op: "permissions",
+		author: "me",
+		permissions: { mode: "ask", allow: ["git status *"], ask: [], deny: ["curl *", "rm -rf *"] },
+		previous: OPENED,
+	}]);
+});
+
+test("Full access waits for its own confirmation and shows only once the watch confirms it", async () => {
+	await render("me");
+	await click(button());
+	await click(mode("full-access"));
+	await click(named("Save")!);
+	expect(document.body.textContent).toContain("as you, with your files, credentials and network");
+	await click(named("Cancel")!);
+	expect(sent).toEqual([]);
+	await click(named("Save")!);
+	await click(named("Turn on Full access")!);
+	expect(sent).toEqual([{
+		op: "permissions",
+		author: "me",
+		permissions: { ...DEFAULT, mode: "full-access" },
+		previous: OPENED,
+	}]);
+	expect(button().getAttribute("aria-label")).toBe("Permissions: Default");
+	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } }));
+	expect(button().getAttribute("aria-label")).toBe("Permissions: Full access");
+});
+
+test("an edit survives metadata the watch re-sends while the dialog is open", async () => {
+	await render("me");
+	await click(button());
+	await type(field("Ask"), "git push *");
+	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT } }));
+	expect(field("Ask").value).toBe("git push *");
+	expect(named("Save")!.disabled).toBe(false);
+});
+
+test("access changed elsewhere stops the save, keeps the edit, and reopening shows the new settings", async () => {
+	await render("me");
+	await click(button());
+	await type(field("Ask"), "git push *");
+	await act(async () => publish(CHANNEL, { shared: true, permissions: { ...DEFAULT, deny: ["curl *"] } }));
+	expect(document.querySelector("[role='alert']")?.textContent).toContain("Reopen");
+	expect(named("Save")).toBeUndefined();
+	expect(field("Ask").value).toBe("git push *");
+	await click(named("Reopen")!);
+	expect(field("Ask").value).toBe("");
+	expect(field("Deny").value).toBe("curl *");
+	expect(sent).toEqual([]);
+});
+
+test("a Full access confirmation over changed access sends nothing", async () => {
+	await render("me");
+	await click(button());
+	await click(mode("full-access"));
+	await click(named("Save")!);
+	await act(async () => publish(CHANNEL, { isolated: true }));
+	expect(named("Turn on Full access")!.disabled).toBe(true);
+	await click(named("Turn on Full access")!);
+	expect(sent).toEqual([]);
+});
+
+test("patterns past the host's limits can't be saved", async () => {
+	await render("me");
+	await click(button());
+	await type(field("Allow"), "x".repeat(513));
+	expect(document.querySelector("[role='alert']")?.textContent).toContain("512");
+	expect(named("Save")!.disabled).toBe(true);
+});
+
+test("anyone but the owner reads the permissions and can't change them", async () => {
+	await render("guest");
+	await click(button());
+	expect(field("Allow").readOnly).toBe(true);
+	expect(field("Allow").value).toBe("git status *");
+	expect(mode("full-access").disabled).toBe(true);
+	expect(named("Save")).toBeUndefined();
+	expect(sent).toEqual([]);
+});
+
+test("a host that doesn't report permissions can't have them set", async () => {
+	publish(CHANNEL, { permissionsLive: false });
+	await render("me");
+	expect(button().disabled).toBe(true);
+});
+
+const agentAccess = () => document.querySelector<HTMLButtonElement>("button[aria-label='Agent access']")!;
+
+test("turning on agent access under Full access names the scope that was confirmed", async () => {
+	publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } });
+	await render("me");
+	await click(agentAccess());
+	expect(document.body.textContent).toContain("Full access is on");
+	await click(named("Turn on")!);
+	expect(sent).toEqual([{ op: "share", author: "me", shared: true, fullAccess: true }]);
+});
+
+test("turning on agent access without Full access leaves the scope out", async () => {
+	await render("me");
+	await click(agentAccess());
+	await click(named("Turn on")!);
+	expect(sent).toEqual([{ op: "share", author: "me", shared: true }]);
+});
+
+test("a mode change during the agent access confirmation stops it", async () => {
+	await render("me");
+	await click(agentAccess());
+	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } }));
+	expect(named("Turn on")!.disabled).toBe(true);
+	await click(named("Turn on")!);
+	expect(sent).toEqual([]);
+});

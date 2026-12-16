@@ -1,5 +1,6 @@
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
+import type { ChannelPermissions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import {
 	Button,
@@ -14,8 +15,9 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ace/ui";
-import { IconBot, IconCloud, IconLaptop, IconMonitor } from "@ace/ui/icons";
+import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
+import { type Access, fullAccessReach, PermissionsDialog } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
 import { placement } from "./placement";
@@ -120,20 +122,76 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 	);
 }
 
+const MODE_NAMES = { default: "Default", ask: "Ask first", "full-access": "Full access" } as const;
+
+/** Opens the channel's permissions once the watch reports them; older hosts don't. */
+function PermissionsButton({ mode, owner, onClick }: {
+	mode?: ChannelPermissions["mode"];
+	owner: boolean;
+	onClick: () => void;
+}) {
+	const state = mode ? MODE_NAMES[mode] : "Unknown";
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				render={
+					<span className="inline-flex shrink-0">
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							aria-label={`Permissions: ${state}`}
+							aria-haspopup="dialog"
+							disabled={!mode}
+							data-full={mode === "full-access" || undefined}
+							className="text-muted-foreground data-full:bg-primary/10 data-full:text-primary"
+							onClick={onClick}
+						>
+							<IconLock aria-hidden />
+						</Button>
+					</span>
+				}
+			/>
+			<TooltipContent className="max-w-72 flex-col items-start">
+				<p className="font-medium">Permissions: {state}</p>
+				{mode && !owner && <p>Only the channel owner can change these.</p>}
+				{!mode && <p>Waiting for live settings. Older hosts need a Neuve update.</p>}
+			</TooltipContent>
+		</Tooltip>
+	);
+}
+
 export function ChannelAccess({ channel, user }: { channel: Listing; user: string }) {
-	const { shared, sharedLive, desktop, desktopLive } = useDetails(channel.id);
+	const { shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } = useDetails(
+		channel.id,
+	);
 	const [sharing, setSharing] = useState(false);
-	const [confirming, setConfirming] = useState(false);
+	/** The Full access state the agent access confirmation was opened with. */
+	const [confirming, setConfirming] = useState<{ fullAccess: boolean }>();
 	const [changingDesktop, setChangingDesktop] = useState(false);
+	/** Counts each opening, so reopening starts the form from the current settings. */
+	const [editing, setEditing] = useState(0);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const owner = channel.owner === user;
 	const copy = reach(channel, owner, people);
+	const fullAccess = permissions?.mode === "full-access";
+	// A save names the access it replaces, so the dialog opens only once all of it is known.
+	const access: Access | undefined =
+		permissionsLive && permissions && isolated !== undefined && shared !== undefined
+			? { permissions, shared, isolated }
+			: undefined;
+	const shareStale = !!confirming && confirming.fullAccess !== fullAccess;
 
 	// Render only watch-confirmed values, never an optimistic permission grant.
-	function share() {
-		setConfirming(false);
+	function share(confirmed?: { fullAccess: boolean }) {
+		setConfirming(undefined);
 		setSharing(true);
-		host.channel(channel.id, { op: "share", author: user, shared: !shared }).catch(
+		host.channel(channel.id, {
+			op: "share",
+			author: user,
+			shared: !shared,
+			...(confirmed?.fullAccess && { fullAccess: true }),
+		}).catch(
 			(error: Error) =>
 				toast.error("Could not change agent access", { description: error.message }),
 		).finally(() => setSharing(false));
@@ -161,7 +219,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 				owner={owner}
 				pending={sharing}
 				description={copy.agents}
-				onClick={() => shared ? share() : setConfirming(true)}
+				onClick={() => shared ? share() : setConfirming({ fullAccess })}
 			>
 				<IconBot aria-hidden />
 			</AccessToggle>
@@ -178,7 +236,24 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 					<IconMonitor aria-hidden />
 				</AccessToggle>
 			)}
-			<Dialog open={confirming} onOpenChange={setConfirming}>
+			<PermissionsButton
+				mode={access?.permissions.mode}
+				owner={owner}
+				onClick={() => setEditing((count) => count + 1)}
+			/>
+			{editing > 0 && access && (
+				<PermissionsDialog
+					key={editing}
+					channel={channel}
+					user={user}
+					owner={owner}
+					access={access}
+					people={people}
+					onClose={() => setEditing(0)}
+					onReopen={() => setEditing((count) => count + 1)}
+				/>
+			)}
+			<Dialog open={!!confirming} onOpenChange={(open) => open || setConfirming(undefined)}>
 				<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
 					<DialogHeader>
 						<DialogTitle>Let teammates invoke agents?</DialogTitle>
@@ -186,13 +261,24 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 							{copy.confirm}
 							{copy.desktop && desktop
 								&& " Desktop tools are on, so they can also operate your apps."}
+							{confirming?.fullAccess
+								&& ` Full access is on, so their commands and file changes run without asking, ${
+									fullAccessReach(channel, isolated, owner, people)
+								}.`}
 						</DialogDescription>
 					</DialogHeader>
+					{shareStale && (
+						<p role="alert" className="text-xs text-destructive">
+							This channel's permissions changed. Cancel and check them before turning this on.
+						</p>
+					)}
 					<DialogFooter>
-						<Button type="button" variant="outline" onClick={() => setConfirming(false)}>
+						<Button type="button" variant="outline" onClick={() => setConfirming(undefined)}>
 							Cancel
 						</Button>
-						<Button type="button" onClick={share}>Turn on</Button>
+						<Button type="button" disabled={shareStale} onClick={() => share(confirming)}>
+							Turn on
+						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
