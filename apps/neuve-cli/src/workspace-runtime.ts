@@ -1,5 +1,5 @@
 import { CLI_VERSION, RELEASE_BUILD } from "./cli-version";
-import { containerRuns, containerState } from "./apple-container.ts";
+import { isolateState, linuxIsolation } from "./isolate-runtime.ts";
 import { requireInstalledAce } from "./installed-ace.ts";
 import { CliFailure } from "@neuve/runtime/failure";
 import {
@@ -128,9 +128,8 @@ function isolatesDirectory(home: string) {
 }
 
 /**
- * The isolates' folder when Apple's container runs on `path`, and nothing when chats work in the
- * Mac's folders. A stopped container is started again first, and one that still won't start is
- * reported; `look` only looks, for a command that starts no workspace.
+ * The isolates' folder when a local VM runtime is available. Only a workspace start or a
+ * command deciding where a channel works waits for a stopped service.
  */
 function isolatesOn(
   path: string,
@@ -138,11 +137,12 @@ function isolatesOn(
   look = false,
   again = "Restart the workspace to try again.",
 ) {
-  const container = look ? containerState(path) : containerRuns(path);
-  // The one state the person didn't choose and setup can't mend: it is set up and still won't start.
+  const container = isolateState(path, look);
   if (container === "stopped" && !look)
     process.stderr.write(
-      `Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. ${again}\n`,
+      process.platform === "linux"
+        ? `${linuxIsolation(container)} ${again}\n`
+        : `Apple's container is installed but did not start when tried again, so chats work in this Mac's folders. ${again}\n`,
     );
   return container === "ready" ? isolatesDirectory(home) : undefined;
 }
@@ -156,7 +156,7 @@ export function workspaceConfiguration(input: {
   port: number;
   route: AnyRouteConfig;
   app?: string;
-  /** Only looks at Apple's container; the caller starts a stopped one again when a channel's place depends on it. */
+  /** Only looks at the local runtime; the caller starts a stopped one again when a channel's place depends on it. */
   look?: boolean;
 }): HostConfig {
   const { home, lanes } = workspaceDirectories(input.storage);
@@ -205,7 +205,6 @@ export function workspaceConfiguration(input: {
       : input.port === 0
         ? { webPort: 0 }
         : {}),
-    // Chats run in isolates when Apple's container works on the host's PATH; otherwise in the Mac's folders.
     ...(isolates === undefined ? {} : { isolates }),
     ...routeCodingDefaults(input.route),
     workerCloseTimeoutMs: 130_000,

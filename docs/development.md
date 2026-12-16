@@ -150,6 +150,14 @@ The installed `neuve` remains separate. `bun run dev` continues to start only th
 
 The [pi implementation map](../architecture/decisions/0014-ace-style-pi-harness.md#implementation-entrypoints) links the runtime and capture contract. The transition scope in the maintainers' Linear (NEU-50) holds acceptance and current status. The owner counted the port's regression validation as passed on 23 November 2026 ([decisions record](../process/decisions.md#area-17-the-owners-rulings-on-returning-23-november-2026)).
 
+## Exercise the local micro-VM runtime
+
+With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), run the [live isolate test](../apps/neuve-host/tests/isolate-runtime.test.ts) from the root. It builds the shared guest image if missing, checks separate chat clones and read-only mounts, pushes a commit, resumes a draft after idle stop, and checks teardown. Its two disposable chats use no model account. The same file tests runtime identification without starting a VM by default.
+
+```sh
+NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/isolate-runtime.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
+```
+
 ## Validate Ace in a second workspace
 
 From a work lane with its dependencies installed, run:

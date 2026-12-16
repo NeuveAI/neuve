@@ -2,12 +2,9 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { quote } from "@ace/channel/git";
 import { openAsItStands } from "@neuve/records-core/read-only";
-import { z } from "zod";
+import { isolateRuntime } from "./isolate-runtime";
 import { isolateName } from "./isolate";
 
-const listing = z.array(z.object({
-	configuration: z.object({ id: z.string().min(1), labels: z.record(z.string(), z.string()).default({}) }),
-}));
 const chatId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
 const absent = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -18,8 +15,9 @@ export type IsolateDisposal = {
 	issues: string[];
 };
 
+const local = isolateRuntime();
 async function runContainer(args: string[]): Promise<string> {
-	const child = Bun.spawn(["container", ...args], {
+	const child = Bun.spawn([...local.cli, ...args], {
 		env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000, killSignal: "SIGKILL",
 	});
 	const [code, stdout, stderr] = await Promise.all([
@@ -32,7 +30,7 @@ async function runContainer(args: string[]): Promise<string> {
 /** Disposes only a stopped validation workspace's isolates, before its private state is removed.
  * Ordinary channel teardown must save work instead; this boundary intentionally disposes scratch.
  */
-export async function disposeWorkspaceIsolates(home: string, run = runContainer): Promise<IsolateDisposal> {
+export async function disposeWorkspaceIsolates(home: string, run = runContainer, runtime = local): Promise<IsolateDisposal> {
 	const result: IsolateDisposal = { remaining: [], unconfirmed: [], issues: [] };
 	const candidates = new Set<string>();
 	const channels = new Set<string>();
@@ -73,7 +71,7 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer)
 	}
 
 	if (!channels.size) return result;
-	const list = async () => listing.parse(JSON.parse(await run(["list", "--all", "--format", "json"])));
+	const list = () => runtime.list(run);
 	let owned: string[];
 	try {
 		owned = (await list()).flatMap(({ configuration: { id, labels } }) => {
@@ -89,7 +87,7 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer)
 	}
 	for (const name of new Set(owned)) {
 		try {
-			await run(["delete", "--force", name]);
+			await run(runtime.remove(name));
 		} catch (error) {
 			const reason = `Container deletion failed: ${detail(error)}`;
 			// A failed delete may have raced an earlier removal. Only a fresh listing can say it remains.
@@ -104,10 +102,11 @@ export async function disposeWorkspaceIsolates(home: string, run = runContainer)
 }
 
 export function isolateDisposalWarning(result: IsolateDisposal): string | undefined {
+	const remove = (name: string) => [...local.cli, ...local.remove(quote(name))].join(" ");
 	const lines = [
 		...result.issues,
-		...result.remaining.map(({ name, reason }) => `Container confirmed to remain: ${name}. ${reason} Remove manually: container delete --force ${quote(name)}`),
-		...result.unconfirmed.map(({ name, reason }) => `Container not confirmed removed: ${name}. ${reason} Check and, if present, remove: container delete --force ${quote(name)}`),
+		...result.remaining.map(({ name, reason }) => `Container confirmed to remain: ${name}. ${reason} Remove manually: ${remove(name)}`),
+		...result.unconfirmed.map(({ name, reason }) => `Container not confirmed removed: ${name}. ${reason} Check and, if present, remove: ${remove(name)}`),
 	];
 	if (lines.length) return `Workspace container cleanup incomplete:\n${lines.join("\n")}`;
 }

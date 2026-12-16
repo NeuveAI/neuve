@@ -72,7 +72,7 @@ if (record.hosted || record.moving) {
 	process.exit(0);
 }
 log("info", "worker.start", { bun: Bun.version });
-// An isolated channel whose Apple's container is gone carries on in the Mac's folders.
+// An isolated channel whose VM runtime is gone carries on in host folders.
 if (record.isolated && !config.isolates) record = await leaveIsolates(id);
 
 // Model SDKs turn a failed request into "Connection error." and pi-ai keeps only that message, so

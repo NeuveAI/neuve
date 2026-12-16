@@ -17,7 +17,7 @@ import { open as openLog } from "../src/log";
 import { lanePreferences, saveLanePreferences } from "../src/preferences";
 import { GatewayClient } from "../src/private-gateway-client";
 import type { Settings } from "../src/protocol";
-import { chatRefs, leftBehind } from "../src/isolate";
+import { chatRefs, isolateName, leftBehind } from "../src/isolate";
 import { nativeHandoff, validateNative } from "../src/review";
 import { validatePath } from "../src/review-projects";
 import { configureRuntime } from "../src/runtime-hooks";
@@ -451,8 +451,9 @@ test("with Apple's container gone, archive and delete save what each chat sent a
 	git(project, "init", "-q", "--bare", mirror);
 	git(project, "push", "-q", mirror, "refs/neuve/agents/*:refs/neuve/agents/*");
 	const refs = (repository: string) => git(repository, "for-each-ref", "--format=%(refname)", "refs/neuve/agents").split("\n").filter(Boolean);
-	const vm = "Its VM can only be removed with Apple's container, which isn't running.";
-	const unsent = `Its clone of ${theirs} holds commits no branch holds, and its working tree waits in its VM for Apple's container.`;
+	const runtime = process.platform === "linux" ? "Kata Containers" : "Apple's container";
+	const vm = `Its VM can only be removed with ${runtime}, which isn't running.`;
+	const unsent = `Its clone of ${theirs} holds commits no branch holds, and its working tree waits in its VM for ${runtime}.`;
 
 	const why = [`The isolate of chat ${ROOT_CONVERSATION_ID} was kept: ${vm}`, `The isolate of chat 2 was kept: ${vm}`, `The isolate of chat 5 was kept: ${unsent}`].sort();
 	const refused = await remove(record.id).then(() => "", (error: Error) => error.message);
@@ -619,7 +620,15 @@ test("deleting or archiving a channel whose isolate is kept says why it was kept
 	const bin = join(home, "isolate-bin");
 	await mkdir(bin, { recursive: true });
 	// A VM of the channel that the host never listed folders for, which teardown keeps.
-	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
+	const name = isolateName(record.id, 1);
+	await writeFile(join(bin, "docker"), `#!/bin/sh
+case "$2" in
+	ps) echo ${name} ;;
+	container) echo '{"name":"/${name}","runtime":"kata","labels":{"neuve.channel":"${record.id}","neuve.chat":"1"},"state":"running"}' ;;
+	exec) echo 16ba6785-19fc-4397-87a3-e891edb0846d ;;
+esac
+`, { mode: 0o755 });
+	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"id":"${name}","labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
 	const saved = { isolates: config.isolates, path: process.env.PATH };
 	Object.assign(config, { isolates: join(home, "isolates") });
 	catalog.write({ ...catalog.read(record.id), isolated: true });
@@ -678,6 +687,7 @@ test("a command that started no host asks where isolates run only once it makes 
 		await mkdir(bin);
 		const lists = join(root, "lists");
 		await writeFile(lists, "");
+		await writeFile(join(bin, "docker"), `#!/bin/sh\n[ "$2" = ps ] && printf x >> "${lists}"\n`, { mode: 0o755 });
 		await writeFile(join(bin, "container"), `#!/bin/sh\n[ "$1" = list ] && printf x >> "${lists}"\nprintf '[]'\n`, { mode: 0o755 });
 		const toreDown = async () => { const count = (await readFile(lists, "utf8")).length; await writeFile(lists, ""); return count > 0; };
 		process.env.PATH = `${bin}:${path}`;

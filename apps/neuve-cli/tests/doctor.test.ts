@@ -217,7 +217,8 @@ test("doctor names capture that isn't set up, a hook calling a program that is g
       schemaVersion: 1,
       steps: {
         "agent-programs": { ...stamp, outcome: "checked" },
-        "apple-container": stamp,
+        [process.platform === "linux" ? "linux-kata" : "apple-container"]:
+          stamp,
       },
     }),
   );

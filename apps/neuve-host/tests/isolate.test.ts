@@ -20,7 +20,7 @@ import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
 import { BudgetRefused } from "../../../packages/harness/src/budget/local.ts";
 import { Scheduler, type Request } from "../../../packages/harness/src/budget/scheduler.ts";
 import { answerNeuve, neuveAdmission } from "../src/isolate-neuve";
-import { type Arrival, agentName, chatRefs, cloneScript, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
+import { type Arrival, agentName, chatRefs, cloneScript, isolateName, isolates, leftBehind, OUTBOX_SCRIPT, teardown, teardownChannel } from "../src/isolate";
 import { MAX_LINE } from "../src/isolate-wire";
 import { bringIn, forwardOutbox, pushedLine } from "../src/arrivals";
 import { pushNotes } from "../src/push-notes";
@@ -36,7 +36,7 @@ case "$1" in
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
 	delete) [ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }; rm -f "$STATE/vm" ;;
-	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
+	list) [ -f "$STATE/vm" ] && printf '[{"configuration":{"id":"${isolateName("c", 1)}","labels":{"neuve.channel":"c","neuve.chat":"1"}},"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" || echo "[]" ;;
 	exec)
 		shift; [ "$1" = "--interactive" ] && shift
 		[ "$1" = "-i" ] && shift && [ "$1" = "-w" ] && cd "$2" && shift 2

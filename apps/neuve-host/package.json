@@ -41,6 +41,10 @@
 			"types": "./.types/src/config.d.ts",
 			"default": "./src/config.ts"
 		},
+		"./isolate-runtime": {
+			"types": "./.types/src/isolate-runtime.d.ts",
+			"default": "./src/isolate-runtime.ts"
+		},
 		"./door": {
 			"types": "./.types/src/door.d.ts",
 			"default": "./src/door.ts"

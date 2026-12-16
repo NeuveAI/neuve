@@ -364,8 +364,7 @@ export const pendingSteps = async (
  */
 export const machineSteps = (
   look: () => Promise<"applied" | "checked" | "skipped">,
-  /** The offer of Apple's container, which runs each chat's work in its own isolate. */
-  container?: SetupStep,
+  ...isolates: SetupStep[]
 ): ReadonlyArray<SetupStep> => [
   {
     id: "agent-programs",
@@ -375,7 +374,7 @@ export const machineSteps = (
     asks: false,
     run: look,
   },
-  ...(container === undefined ? [] : [container]),
+  ...isolates,
 ];
 
 /**

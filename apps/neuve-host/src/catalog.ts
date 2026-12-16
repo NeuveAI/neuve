@@ -45,8 +45,7 @@ export type Listing = {
 	/** The lanes root chosen at creation; older channels use the host's configured root. */
 	lanes?: string;
 	/**
-	 * Its chats run in isolates: decided when the channel was created, by whether Apple's container
-	 * worked then, and kept, so a later start without it never moves the channel's work.
+	 * Set on creation when the VM runtime is available. Cleared when the channel moves to host folders.
 	 */
 	isolated?: true;
 	model?: ModelRef;
