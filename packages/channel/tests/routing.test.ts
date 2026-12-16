@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
@@ -155,6 +157,23 @@ test("the first chat chooses a window large enough for its tools before binding 
 	expect(await wait(await run.request(ask))).toBe("done");
 	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({
 		model: route, rule: "Editors", excluded: [{ model: endpointRef(tiny), reason: expect.stringContaining("context") }],
+	});
+	expect(smallServer.state.callCount).toBe(0);
+	expect(server.state.callCount).toBe(1);
+});
+
+test("Automatic counts project instructions before choosing a first chat model", async () => {
+	const { run, config, server, wait } = await setup();
+	const small = { ...local, id: "small", contextWindow: 8192, maxOutputTokens: 1024 };
+	const smallServer = offer(run, small);
+	config.endpoints.push(small);
+	config.policy.automatic = [endpointRef(small), route];
+	await writeFile(join(run.lane.path, "AGENTS.md"), "Use this project convention.\n".repeat(1100));
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request(ask))).toBe("done");
+	const decision = (await run.channel.info()).chats[0]?.decision;
+	expect(decision).toMatchObject({
+		model: route, source: "automatic", excluded: [{ model: endpointRef(small), reason: expect.stringContaining("context") }],
 	});
 	expect(smallServer.state.callCount).toBe(0);
 	expect(server.state.callCount).toBe(1);

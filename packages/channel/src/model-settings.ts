@@ -3,7 +3,7 @@ import { getSupportedThinkingLevels, type Api, type Message, type Model, type Mo
 import { estimateContextTokens, estimateMessageTokens, estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 import { AgentDoc, configure, defineDoc, defineExtension, GenerationTask, hook,
-	type ConversationId, type Harness, type InputSubmissionDraft, LiveDoc, type Tx } from "@earendil-works/pi-durable";
+	type ConversationId, type Harness, type HarnessOptions, type InputSubmissionDraft, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, routingActive,
 	type RouteCandidate, type RouteDecision, type RoutingConfig, type RoutingInput, type RoutingTask } from "@neuve/runtime/routing";
 
@@ -78,6 +78,7 @@ export class ModelSettings {
 		private readonly options: ModelSettingsOptions,
 		readonly role: (chat: ConversationId) => AgentRole | undefined,
 		readonly defaultEffort: Effort = "off",
+		private readonly environmentFor?: HarnessOptions["env"],
 	) {}
 
 	get models() { return this.options.models; }
@@ -195,7 +196,8 @@ export class ModelSettings {
 			harness.snapshot(PendingModelDoc, chat, context),
 		]);
 		const config = this.#config();
-		if (routingActive(config.policy) || config.endpoints.length || doc?.decision) {
+		const routed = routingActive(config.policy) || doc?.decision || endpoint(selection.model ?? doc?.pending?.model ?? state?.model);
+		if (routed || config.endpoints.length) {
 			const conversation = await harness.conversation(chat, context);
 			const history = (await conversation?.context(context))?.messages ?? [];
 			const task = this.#task(mode ?? (await harness.snapshot(ChatModesDoc, context))?.chats[chat], chat);
@@ -205,7 +207,16 @@ export class ModelSettings {
 				const agent = await conversation.agent(context);
 				const tools = agent.tools.filter(tool => !deferredPluginTool(tool) &&
 					(task.purpose === "plan" ? planTools.has(tool.name) : aceTool(tool.name, !this.role(chat))));
-				const prompt = createInitialSystemMessage(undefined, tools.map(toToolDeclaration));
+				// Only render Ace's own sections before binding. Pi runs extension hooks during generation.
+				const sections = routed ? agent.extensions.find(extension => extension.name === "ace-channel")?.sections ?? [] : [];
+				const target = { conversationId: chat, read: harness, ...(agent.cwd ? { cwd: agent.cwd } : {}) };
+				const env = sections.length ? await this.environmentFor?.(target, context) : undefined;
+				const parts = [agent.instructions];
+				for (const section of sections) {
+					const text = await section.render({ ...target, agent, env, shown: {} }, context);
+					if (text) parts.push(text);
+				}
+				const prompt = createInitialSystemMessage(parts.filter(Boolean).join("\n\n"), tools.map(toToolDeclaration));
 				if (prompt) task.inputTokens += estimateMessageTokens(prompt);
 			}
 			if (hasImages(history) || typeof input.content !== "string" && input.content.some(block => block.type === "image")) task.images = true;

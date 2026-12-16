@@ -30,6 +30,7 @@ import {
 	type EntryRecord,
 	GenerationTask,
 	Harness,
+	type HarnessOptions,
 	InboxDoc,
 	type InboxState,
 	type InputSubmissionDraft,
@@ -325,7 +326,19 @@ export class Channel {
 		}, context);
 		const registry = createRegistry();
 		const { plugins } = options;
-		const modelSettings = new ModelSettings(options, chat => channel.#builds.agent(chat)?.role, options.extension?.thinkingLevel);
+		const environmentFor: HarnessOptions["env"] = async ({ cwd, conversationId }, context) => {
+			const folder = cwd || options.project;
+			const { planFileAccess } = options;
+			const chatPlanning = (context: Context) => planning(conversationId, context);
+			if (options.extension?.environment?.(folder) === false) {
+				if (!planFileAccess || !await chatPlanning(context).catch(() => false)) return;
+				// An environment granted by plan mode stays confined for its lifetime.
+				return planFileAccess(options.env(folder, conversationId), async () => true);
+			}
+			const env = options.env(folder, conversationId);
+			return planFileAccess?.(env, chatPlanning) ?? env;
+		};
+		const modelSettings = new ModelSettings(options, chat => channel.#builds.agent(chat)?.role, options.extension?.thinkingLevel, environmentFor);
 		if (options.routing) registry.install(modelSettings.extension);
 		registry.install(logging(log, plugins && (name => name === PLUGIN_SEARCH || plugins.ownsTool(name))));
 		registry.install(CodingTools);
@@ -478,18 +491,7 @@ export class Channel {
 			registry: visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
-			env: async ({ cwd, conversationId }, context) => {
-				const folder = cwd || options.project;
-				const { planFileAccess } = options;
-				const chatPlanning = (context: Context) => planning(conversationId, context);
-				if (options.extension?.environment?.(folder) === false) {
-					if (!planFileAccess || !await chatPlanning(context).catch(() => false)) return;
-					// An environment granted by plan mode stays confined for its lifetime.
-					return planFileAccess(options.env(folder, conversationId), async () => true);
-				}
-				const env = options.env(folder, conversationId);
-				return planFileAccess?.(env, chatPlanning) ?? env;
-			},
+			env: environmentFor,
 			onReport: (error) => log("error", "harness.report", failure(error)),
 		}, context);
 		ownedHarness = harness;
