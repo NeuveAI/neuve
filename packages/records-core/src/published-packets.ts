@@ -16,6 +16,7 @@ import {
   PacketManifest,
   SectionContent,
   SectionSide,
+  Ulid,
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
@@ -714,9 +715,6 @@ const idsOf = (stop: string, value: unknown): ReadonlyArray<string> => {
  * holds the hunks its code Facts cite, which are the section's own hunks (at most 6), with all its
  * ranges and how many hunks its Facts cite: its lines are a hunk's own only when that is one.
  */
-/** An event's ID: a ULID. */
-const EVENT_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
 type HeldHunks = Map<
   string,
   Array<{
@@ -898,7 +896,7 @@ const resolverFor = (
         const own = ownResolution(id);
         if (own !== undefined) return own;
         // A new-shape batch's readings cite proof records by their event IDs, which no index names.
-        if (held !== undefined && EVENT_ID.test(id))
+        if (held !== undefined && Ulid.safeParse(id).success)
           return yield* asProof(id, (kind) =>
             kind === undefined
               ? `event ${id} is not in this store`
