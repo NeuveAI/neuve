@@ -8,7 +8,9 @@ import type {
 } from "@neuve/runtime";
 import type { AccountStatus } from "@neuve/runtime/status";
 import { AccountNeedsNewerBuild } from "@neuve/runtime";
+import { enforceRoute, resolveEndpointKey } from "@neuve/runtime/routing-store";
 import {
+  reviewRouteRef,
   requireDirectRoute,
   credentialName,
   routeAccount,
@@ -34,6 +36,7 @@ export const credentialPresent = (
   auth: AuthOptions = {},
 ) => {
   const route = requireDirectRoute(configured);
+  if (route.provider === "compatible") return route.endpoint.auth === "none";
   if (route.provider === "openai") return signedIn(auth);
   const value = process.env[routeCredentialVariable(route)];
   return value !== undefined && value.trim() !== "";
@@ -101,6 +104,25 @@ export const routeReadiness = (
 ) =>
   Effect.gen(function* () {
     const credential = credentialName(route);
+    try {
+      enforceRoute(reviewRouteRef(route));
+    } catch (error) {
+      return {
+        ready: false,
+        credential:
+          error instanceof Error
+            ? error.message
+            : "Routing policy could not be checked.",
+      };
+    }
+    if (route.provider === "compatible") {
+      const ready =
+        route.endpoint.auth === "none" ||
+        (yield* Effect.promise(() =>
+          resolveEndpointKey(route.endpoint).then(Boolean, () => false),
+        ));
+      return { ready, credential };
+    }
     const account = routeAccount(route);
     if (account !== undefined) {
       const capabilities = yield* Effect.result(

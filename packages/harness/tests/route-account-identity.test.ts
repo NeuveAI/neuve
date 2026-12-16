@@ -3,12 +3,16 @@ import { Computations } from "@neuve/records-core";
 import { DEFAULT_ACCOUNTS } from "@neuve/runtime";
 import {
   defaultConfig,
+  publishedConfig,
   type PipelineConfig,
   runKeyFor,
 } from "../src/config.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import {
   OPUS_ROUTE,
+  compatibleRoute,
+  costOf,
+  zeroUsage,
   SOL_ROUTE,
   ClaudeRouteConfig,
   RouteConfig,
@@ -17,12 +21,81 @@ import {
   routeCredentialVariable,
   SubscriptionRouteRequiresRuntime,
 } from "../src/route.ts";
+import { reviewEndpoint } from "./fixtures/review-routing.ts";
 
 const range = {
   baseRef: "main",
   baseOid: "a".repeat(40),
   headOid: "b".repeat(40),
 };
+
+// Neither a new probe nor a fresh explanation changes an answer, but a remap can.
+test("compatible computation keys bind model revision, upstream, limits and destination", () => {
+  const keys = (replacement: Partial<typeof reviewEndpoint>) => {
+    const config = defaultConfig(
+      undefined,
+      compatibleRoute({ ...reviewEndpoint, ...replacement }),
+    );
+    return [
+      runKeyFor(range, config),
+      Computations.computationKey(
+        agentStageSpec(
+          config,
+          { stage: "frame", turnLimit: 1, agent: "frame" },
+          { op: "test.frame", opVersion: 1, inputs: {} },
+        ),
+      ).key,
+    ];
+  };
+  const before = keys({});
+  expect(
+    JSON.stringify(
+      publishedConfig(
+        defaultConfig(undefined, compatibleRoute(reviewEndpoint)),
+      ),
+    ),
+  ).not.toContain(reviewEndpoint.baseUrl);
+  expect(
+    keys({
+      verified: { ...reviewEndpoint.verified!, at: new Date().toISOString() },
+    }),
+  ).toEqual(before);
+  for (const changed of [
+    { revision: "new" },
+    { modelId: "other" },
+    { baseUrl: "http://127.0.0.1:8082/v1" },
+    { maxOutputTokens: 2048 },
+    { contextWindow: 65_535 },
+    { verified: { ...reviewEndpoint.verified!, modelId: "other" } },
+  ]) {
+    const after = keys(changed);
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+  }
+  const route = compatibleRoute({
+    ...reviewEndpoint,
+    contextWindow: 4096,
+    maxOutputTokens: 3000,
+    rates: { input: 1, output: 2, cacheRead: 0.25, cacheWrite: 1.5 },
+  });
+  expect(defaultConfig(undefined, route).budgets.contextCeiling).toBe(1096);
+  expect(
+    costOf(route, {
+      ...zeroUsage,
+      input: 100,
+      output: 10,
+      cacheRead: 40,
+      cacheWrite5m: 20,
+      thinking: 4,
+    }),
+  ).toBeCloseTo(0.00016, 8);
+  for (const changed of [
+    { revision: undefined },
+    { verified: undefined },
+    { verified: { ...reviewEndpoint.verified!, structured: false } },
+  ])
+    expect(() => compatibleRoute({ ...reviewEndpoint, ...changed })).toThrow();
+});
 
 // Why: who pays separates runs, while identical stage computations remain reusable across accounts.
 test("accounts of the same kind share agent-stage keys and have different run keys", () => {

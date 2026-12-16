@@ -1,4 +1,18 @@
 import { readData } from "@neuve/records-core";
+import { homedir } from "node:os";
+import {
+  chooseRoute,
+  endpointRef,
+  reviewReady,
+  sameRoute,
+  type RoutingConfig,
+  type RouteCandidate,
+  type RoutingInput,
+  type RoutingTask,
+  type RouteDecision,
+  type RouteRef,
+} from "@neuve/runtime/routing";
+import { enforceRoute, readRouting } from "@neuve/runtime/routing-store";
 import { Clock, type Duration, Effect, Option } from "effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -47,7 +61,10 @@ import { git, resolveCommit } from "./git.ts";
 import { hybridSearchFor } from "./readings/found.ts";
 import {
   ClaudeRouteConfig,
+  compatibleRoute,
   OPUS_ROUTE,
+  SOL_ROUTE,
+  reviewRouteRef,
   RouteName,
   routeByName,
   type RouteConfig,
@@ -72,6 +89,7 @@ import { keepExternalFetched } from "./scope-storage.ts";
 import { externalScopeText } from "./github-scope.ts";
 import {
   AccountName,
+  AccountStore,
   DEFAULT_ACCOUNTS,
   type AccountDirectoryShape,
   type RuntimeRegistryShape,
@@ -124,6 +142,23 @@ export const resolveNamedRoute = (
   Effect.gen(function* () {
     const direct = RouteName.safeParse(name);
     if (direct.success) return namedRoute(direct.data, settings);
+    const qualified = name.startsWith("endpoint:");
+    const endpoint = readRouting().endpoints.find(
+      (e) => e.id === (qualified ? name.slice("endpoint:".length) : name),
+    );
+    if (
+      endpoint &&
+      (qualified ||
+        !AccountStore.readStatuses(homedir()).some((s) => s.name === name))
+    ) {
+      if (!reviewReady(endpoint))
+        return yield* Effect.fail(
+          new Error(
+            "Test tools, per-call usage and structured output, and set a deployment revision before reviewing.",
+          ),
+        );
+      return compatibleRoute(endpoint);
+    }
     const parsed = AccountName.safeParse(name);
     const account = parsed.success
       ? yield* directory.lookup(parsed.data, "use")
@@ -131,7 +166,7 @@ export const resolveNamedRoute = (
     if (account?.kind !== "claude-subscription")
       return yield* Effect.fail(
         new Error(
-          "--route must name anthropic, openai or a Claude subscription account.",
+          "--route must name anthropic, openai or a Claude subscription account. Use endpoint:<name> for a verified compatible server.",
         ),
       );
     return claudeRoute(account, settings);
@@ -175,11 +210,8 @@ const builtInClaude = (() => {
 })();
 
 /**
- * The route the user's settings name (`review.route`), else the Anthropic route, at the settings'
- * effort: what `neuve review` freezes when no `--route` is given. `claude` is the built-in
- * account's Claude route, built from the static default with no account-store read, so it is the
- * route `--route claude` resolves to. The web app passes it to `requestReview`, so a request from
- * the desk freezes the same route, configuration and run key as one from the CLI.
+ * The legacy preference for both CLI and desk reviews, built without looking up an account.
+ * Automatic can supersede this preference when enabled for reviews.
  */
 export const settingsRoute = (settings = readSettings()): RouteConfig => {
   const named = reviewRoute(settings) ?? "anthropic";
@@ -187,6 +219,160 @@ export const settingsRoute = (settings = readSettings()): RouteConfig => {
     ? claudeRoute(builtInClaude, settings)
     : namedRoute(RouteName.parse(named), settings);
 };
+
+/** Snapshot only. Neither provider probes nor keychain reads belong in route selection. */
+export function reviewRoutingInput(
+  config: RoutingConfig,
+  task: RoutingTask = { purpose: "review" },
+  pin?: RouteRef,
+  settings = readSettings(),
+): RoutingInput {
+  const statuses = AccountStore.readStatuses(homedir());
+  const preferred = reviewRouteRef(settingsRoute(settings));
+  const effort = reviewEffort(settings) ?? task.effort;
+  const risk =
+    Option.getOrUndefined(settings)?.review?.sectionReadingsEffort ===
+    "by-risk";
+  const steps = Object.values(reviewStepEffort(settings) ?? {});
+  const candidates: RouteCandidate[] = [OPUS_ROUTE, SOL_ROUTE].map((route) => ({
+    ...reviewRouteRef(route),
+    account: route.account?.name,
+    review: true,
+    efforts: ["low", "medium", "high"],
+    contextWindow: route.window,
+    maxOutputTokens: route.maxOutputTokens,
+    ...(route.price
+      ? {
+          rates: {
+            input: route.price.input,
+            output: route.price.output,
+            cacheRead: route.price.input * route.price.cacheRead,
+            cacheWrite: route.price.input * route.price.cacheWrite5m,
+          },
+        }
+      : {}),
+  }));
+  for (const status of statuses) {
+    if (status.kind !== "claude-subscription") continue;
+    const rows =
+      status.models?.filter(
+        (row) => (row.resolvedModel ?? row.id) === OPUS_ROUTE.model,
+      ) ?? [];
+    const model = rows[0];
+    const efforts = model?.supportedEffortLevels ?? ["low", "medium", "high"];
+    const supported =
+      model?.supportsEffort !== false &&
+      [
+        reviewEffort(settings) ?? OPUS_ROUTE.effort,
+        ...steps,
+        ...(risk ? (["high", "medium"] as const) : []),
+      ].every((required) => efforts.includes(required));
+    for (const modelId of new Set([
+      OPUS_ROUTE.model,
+      ...rows.map((row) => row.id),
+    ]))
+      candidates.push({
+        provider: "account:" + status.name,
+        modelId,
+        account: status.name,
+        efforts,
+        review: supported,
+        available: !status.models?.length || !!model,
+        contextWindow: Math.min(
+          model?.contextWindow ?? Infinity,
+          OPUS_ROUTE.window,
+        ),
+        maxOutputTokens: Math.min(
+          model?.maxOutputTokens ?? Infinity,
+          OPUS_ROUTE.maxOutputTokens,
+        ),
+      });
+  }
+  for (const endpoint of config.endpoints)
+    candidates.push({
+      ...endpointRef(endpoint),
+      review: reviewReady(endpoint) && !risk && !steps.length,
+      efforts: ["off"],
+      contextWindow: endpoint.contextWindow,
+      maxOutputTokens: endpoint.maxOutputTokens,
+      rates: endpoint.rates,
+    });
+  return {
+    task: {
+      ...task,
+      purpose: "review",
+      tools: true,
+      ...(effort ? { effort } : {}),
+    },
+    config,
+    candidates,
+    statuses,
+    now: Date.now(),
+    preferred,
+    pin:
+      pin ??
+      (config.policy.enabled && config.policy.reviews ? undefined : preferred),
+  };
+}
+
+export const previewReviewRoute = (
+  config = readRouting(),
+  task?: RoutingTask,
+  pin?: RouteRef,
+): RouteDecision => chooseRoute(reviewRoutingInput(config, task, pin));
+
+function selectReviewRoute(
+  settings: Option.Option<Settings>,
+  pin?: RouteConfig,
+) {
+  const config = readRouting();
+  const preferred = pin ?? settingsRoute(settings);
+  if (
+    (!config.policy.enabled || !config.policy.reviews) &&
+    preferred.provider !== "compatible"
+  ) {
+    return { route: preferred };
+  }
+  const input = reviewRoutingInput(
+    config,
+    undefined,
+    pin ? reviewRouteRef(pin) : undefined,
+    settings,
+  );
+  const decision = chooseRoute(input);
+  const selected = decision.model;
+  if (!selected) throw new Error("Review is on hold. " + decision.reason);
+  if (pin) return { route: pin, decision };
+  const endpoint = config.endpoints.find((e) =>
+    sameRoute(endpointRef(e), selected),
+  );
+  if (endpoint) return { route: compatibleRoute(endpoint), decision };
+  const candidate = input.candidates.find((c) => sameRoute(c, selected));
+  if (
+    candidate?.account &&
+    selected.provider === "account:" + candidate.account
+  ) {
+    const route = claudeRoute(
+      {
+        name: AccountName.parse(candidate.account),
+        kind: "claude-subscription",
+      },
+      settings,
+    );
+    return {
+      route: {
+        ...route,
+        window: candidate.contextWindow ?? route.window,
+        maxOutputTokens: candidate.maxOutputTokens ?? route.maxOutputTokens,
+      },
+      decision,
+    };
+  }
+  return {
+    route: namedRoute(RouteName.parse(selected.provider), settings),
+    decision,
+  };
+}
 
 /** The section readings configuration a new request freezes. */
 export const readingsConfig = (
@@ -311,7 +497,7 @@ export type ReviewOptions = {
   /** Who asks; the caller resolves it. */
   readonly requester: Requester;
   readonly stub?: StubSettings | undefined;
-  /** The route the run is frozen with; the Anthropic route when absent. */
+  /** An explicit route. Its absence follows the review policy and settings. */
   readonly route?: RouteConfig | undefined;
   /**
    * Show the readings and claim checks excerpts from the range's prepared hybrid search results
@@ -340,30 +526,40 @@ export const prepareReviewConfig = (
     "sections" | "deadline" | "stub" | "route" | "runtimes"
   > &
     Partial<Pick<ReviewOptions, "readings">>,
+  recorded?: PipelineConfig,
 ) =>
   Effect.gen(function* () {
+    const settings = yield* Effect.sync(() => readSettings());
     const deadline =
-      "deadline" in options
-        ? options.deadline
-        : reviewDeadline(yield* Effect.sync(() => readSettings()));
+      "deadline" in options ? options.deadline : reviewDeadline(settings);
     // Responsibility sections: frozen unless the user's settings turn them off, so a run
     // with them off keeps its key.
     const sections =
       "sections" in options
         ? options.sections
-        : sectionsConfig(
-            reviewResponsibilitySections(
-              yield* Effect.sync(() => readSettings()),
-            ),
-          );
+        : sectionsConfig(reviewResponsibilitySections(settings));
     // The section readings: the options' block, else the one the user's settings give.
     const readings =
-      "readings" in options
-        ? options.readings
-        : readingsConfig(yield* Effect.sync(() => readSettings()));
-    const config = PipelineConfig.parse(
-      defaultConfig(options.stub, options.route, deadline, sections, readings),
-    );
+      "readings" in options ? options.readings : readingsConfig(settings);
+    const config = yield* Effect.try({
+      try: () => {
+        const { route, decision } = recorded?.decision
+          ? {
+              route: options.route ?? recorded.route,
+              decision: recorded.decision,
+            }
+          : selectReviewRoute(settings, options.route);
+        enforceRoute(reviewRouteRef(route));
+        return PipelineConfig.parse({
+          ...defaultConfig(options.stub, route, deadline, sections, readings),
+          ...(decision ? { decision } : {}),
+        });
+      },
+      catch: (cause) =>
+        cause instanceof Error
+          ? cause
+          : new Error("Cannot prepare the review route."),
+    });
     if (options.runtimes !== undefined)
       yield* routeOwnsLoop(config.route, options.runtimes);
     return config;
@@ -566,10 +762,23 @@ export const requestReview = (options: ReviewOptions) =>
       baseOid: yield* resolveCommit(options.repository, base),
       headOid: yield* resolveCommit(options.repository, head),
     };
+    const requestId =
+      options.requestId === undefined
+        ? mintUlid()
+        : Ulid.parse(options.requestId);
+    const recorded =
+      options.requestId === undefined
+        ? Option.none()
+        : yield* Log.get(requestId);
+    const prior =
+      Option.isSome(recorded) &&
+      recorded.value.event.kind === "review.requested@1"
+        ? readData(PipelineConfig, recorded.value.event.payload.pipeline.config)
+        : undefined;
     const { localPlan: _localPlan, ...preparedConfig } = options.frozenConfig
       ? PipelineConfig.parse(options.frozenConfig)
       : yield* Effect.gen(function* () {
-          const config = yield* prepareReviewConfig(options);
+          const config = yield* prepareReviewConfig(options, prior);
           return {
             ...config,
             ...(contextIdentity ? { externalContext: contextIdentity } : {}),
@@ -586,23 +795,23 @@ export const requestReview = (options: ReviewOptions) =>
         });
     if (options.frozenConfig !== undefined && options.runtimes !== undefined)
       yield* routeOwnsLoop(preparedConfig.route, options.runtimes);
+    if (options.frozenConfig !== undefined)
+      yield* Effect.try({
+        try: () => enforceRoute(reviewRouteRef(preparedConfig.route)),
+        catch: (cause) =>
+          cause instanceof Error
+            ? cause
+            : new Error("Cannot check routing policy."),
+      });
     if (preparedConfig.externalContext !== contextIdentity)
       throw new Error(
         "Frozen review configuration does not match its external context",
       );
     const { actor, registration } = requesterAttribution(options.requester);
-    const requestId =
-      options.requestId === undefined
-        ? mintUlid()
-        : Ulid.parse(options.requestId);
     const intent = reviewRequestIntent(origin);
     const sql = yield* SqlClient;
     const store = yield* Computations.ComputationStore;
     const blobs = yield* Blobs.BlobStore;
-    const recorded =
-      options.requestId === undefined
-        ? Option.none()
-        : yield* Log.get(requestId);
     const branchSelection =
       Option.isNone(recorded) && contextIdentity === undefined
         ? yield* Effect.gen(function* () {
@@ -700,15 +909,22 @@ export const requestReview = (options: ReviewOptions) =>
           : yield* Log.get(requestId);
         if (Option.isSome(previous)) {
           const event = previous.value.event;
-          const recordedPlan =
+          const saved =
             event.kind === "review.requested@1"
               ? readData(PipelineConfig, event.payload.pipeline.config)
-                  .localPlan
               : undefined;
+          // A concurrent first request can commit between the initial read and BEGIN IMMEDIATE.
+          const bound =
+            saved?.decision && !options.frozenConfig && !prior
+              ? yield* prepareReviewConfig(options, saved)
+              : undefined;
+          const current = bound
+            ? { ...preparedConfig, ...bound }
+            : preparedConfig;
           const config =
-            recordedPlan !== undefined
-              ? { ...preparedConfig, localPlan: recordedPlan }
-              : preparedConfig;
+            saved?.localPlan !== undefined
+              ? { ...current, localPlan: saved.localPlan }
+              : current;
           if (
             event.kind !== "review.requested@1" ||
             event.actor !== actor ||

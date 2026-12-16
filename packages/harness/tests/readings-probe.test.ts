@@ -2855,7 +2855,10 @@ test("create makes no reading and writes its row when the owner is completing or
  * leave a row of every kind (a not-started Assess; a Lane review's interrupted read, unstarted claim
  * and failed re-read).
  */
-const riskRows = async (byRisk: boolean, effort: RouteEffort = "low") => {
+const riskRows = async (
+  byRisk: boolean,
+  effort: Exclude<RouteEffort, "off"> = "low",
+) => {
   const run = await world(
     `rows-${byRisk ? "on" : "off"}${effort === "low" ? "" : `-${effort}`}`,
     defaultConfig(undefined, { ...OPUS_ROUTE, effort }),

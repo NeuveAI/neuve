@@ -33,6 +33,7 @@ type FinderStatus = "completed" | "cutoff" | "stopped" | "skipped" | "failed";
 import type { StageRecord } from "./pipeline.ts";
 import {
   routeAccount,
+  reviewRouteRef,
   addUsage,
   costOf,
   zeroUsage,
@@ -456,6 +457,17 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
         return { credentialVariable: route.credentialVariable };
       case "openai":
         return { credentialSource: route.credentialSource };
+      case "compatible":
+        return {
+          credentialSource:
+            route.endpoint.auth === "none"
+              ? ("none" as const)
+              : ("endpoint-key" as const),
+          deployment: reviewRouteRef(route).provider,
+          ...(calls.some(isCompletedModelCall)
+            ? { actualModel: route.endpoint.verified?.modelId }
+            : {}),
+        };
       case "claude":
         return {};
       default: {
@@ -799,17 +811,14 @@ export const receiptFromEvent = <E, R>(
   });
 
 const fmtUsd = (usd: number) => `$${usd.toFixed(4)}`;
-/** The cost, or that it is unknown when the route has no price table (the ChatGPT plan). */
-/**
- * An unpriced cost names the plan by the route's account kind; a receipt without one names
- * ChatGPT's.
- */
-const fmtCost = (usd: number | null, kind?: string | undefined) =>
+const fmtCost = (usd: number | null, route: Receipt["route"]) =>
   usd !== null
     ? fmtUsd(usd)
-    : kind === "claude-subscription"
-      ? "USD unknown (Claude plan usage)"
-      : "USD unknown (ChatGPT plan usage)";
+    : route.provider === "compatible"
+      ? "USD unknown (no endpoint price)"
+      : route.account?.kind === "claude-subscription"
+        ? "USD unknown (Claude plan usage)"
+        : "USD unknown (ChatGPT plan usage)";
 const fmtMs = (ms: number | null | undefined) =>
   ms === null || ms === undefined
     ? "-"
@@ -821,13 +830,29 @@ const fmtTokens = (u: CallTokenUsage) =>
 
 /** The receipt as `neuve review show` prints it. */
 export const formatReceipt = (receipt: Receipt) => {
+  const { route } = receipt;
+  const source =
+    route.provider === "compatible"
+      ? route.credentialSource === "none"
+        ? "no API key"
+        : "the endpoint's API key"
+      : route.provider === "claude" &&
+          route.account?.kind === "claude-subscription"
+        ? `the Claude Code sign-in of account ${route.account.name}`
+        : (route.credentialVariable ??
+          "the Neuve sign-in (neuve auth login openai)");
   const lines = [
     `Run ${receipt.runId} (generation ${receipt.generation}, job ${receipt.jobSeq}): ${receipt.outcome}`,
     `range      ${receipt.range.baseRef} ${receipt.range.baseOid.slice(0, 12)}..${receipt.range.headOid.slice(0, 12)}`,
     `route      ${receipt.route.provider}/${receipt.route.model}, effort ${receipt.route.effort}, output cap ${receipt.route.maxOutputTokens.toLocaleString("en")}, ceiling ${receipt.route.contextCeiling.toLocaleString("en")}, ${receipt.route.callsInFlight} calls in flight${receipt.route.callsInFlightMin === undefined ? "" : ` (observed ${receipt.route.callsInFlightMin} to ${receipt.route.callsInFlightMax})`}${receipt.route.budgetFloor ? "; recovery floor used" : ""}`,
-    `key from   ${receipt.route.provider === "claude" && receipt.route.account?.kind === "claude-subscription" ? `the Claude Code sign-in of account ${receipt.route.account.name}` : (receipt.route.credentialVariable ?? "the Neuve sign-in (neuve auth login openai)")} (value never recorded); organisation ${receipt.route.organization ?? "not named by the provider"}`,
+    ...(route.deployment
+      ? [
+          `endpoint   ${route.deployment.split(":")[1]}${route.actualModel ? ", served " + route.actualModel : ""}`,
+        ]
+      : []),
+    `key from   ${source} (value never recorded); organisation ${receipt.route.organization ?? "not named by the provider"}`,
     `time       ${fmtMs(receipt.timing.wallMs)} wall; queue wait ${fmtMs(receipt.timing.queueWaitMs)}; ${receipt.timing.attempts} attempt(s); cut-off ${receipt.timeout.cutoffAt}`,
-    `cost       ${fmtCost(receipt.totals.costUsd, receipt.route.account?.kind)} over ${receipt.totals.modelCalls} model call(s), ${receipt.totals.retries} retr${receipt.totals.retries === 1 ? "y" : "ies"}; ${fmtTokens(receipt.totals.usage)}`,
+    `cost       ${fmtCost(receipt.totals.costUsd, receipt.route)} over ${receipt.totals.modelCalls} model call(s), ${receipt.totals.retries} retr${receipt.totals.retries === 1 ? "y" : "ies"}; ${fmtTokens(receipt.totals.usage)}`,
     ...(receipt.totals.failedModelCalls || receipt.totals.abortedModelCalls
       ? [
           `attempts   ${receipt.totals.failedModelCalls ?? 0} failed, ${receipt.totals.abortedModelCalls ?? 0} aborted`,
@@ -849,7 +874,7 @@ export const formatReceipt = (receipt: Receipt) => {
     );
     if (stage.modelCalls > 0)
       lines.push(
-        `  ${"".padEnd(22)} ${stage.modelCalls} call(s), ${fmtCost(stage.costUsd, receipt.route.account?.kind)}; ${fmtTokens(stage.usage)}`,
+        `  ${"".padEnd(22)} ${stage.modelCalls} call(s), ${fmtCost(stage.costUsd, receipt.route)}; ${fmtTokens(stage.usage)}`,
       );
     if (stage.note !== undefined)
       lines.push(`  ${"".padEnd(22)} ${stage.note}`);

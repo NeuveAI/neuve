@@ -51,6 +51,12 @@ export interface RouteAdmissionInput {
 
 const routeIdentity = (input: Omit<RouteAdmissionInput, "path">) => {
   const route = requireDirectRoute(input.route);
+  if (route.provider === "compatible")
+    return {
+      provider: route.provider,
+      baseUrl: route.endpoint.baseUrl,
+      source: [route.endpoint.id, route.endpoint.auth],
+    };
   const auth = input.auth ?? {};
   const command =
     auth.tokenCommand === null ||

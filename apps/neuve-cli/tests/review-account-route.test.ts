@@ -17,6 +17,10 @@ import { Route, Settings } from "@neuve/harness";
 import * as runtimes from "@neuve/harness/runtimes";
 import { requestRangeReview } from "../src/review-cli.ts";
 import {
+  reviewEndpoint,
+  withReviewRouting,
+} from "../../../packages/harness/tests/fixtures/review-routing.ts";
+import {
   fakeRuntime,
   route as claude,
 } from "../../../packages/harness/tests/pi/stages/contract-fixture.ts";
@@ -33,6 +37,7 @@ for (const choice of [
   "anthropic",
   "openai",
   "mismatch",
+  "compatible",
 ] as const) {
   test(`--route ${choice} freezes or refuses before storage`, async () => {
     const root = mkdtempSync(join(tmpdir(), "review-account-"));
@@ -128,7 +133,26 @@ for (const choice of [
     ).mockReturnValue(false);
     cleanups.push(() => presence.mockRestore());
     const selected = choice === "mismatch" ? "fake-claude" : choice;
-    if (["missing", "chatgpt", "mismatch"].includes(choice)) {
+    if (choice === "compatible") {
+      await withReviewRouting(async (_config, save) => {
+        save();
+        await expect(
+          requestRangeReview(repository, "HEAD..HEAD", {
+            route: "endpoint:" + reviewEndpoint.id,
+          }),
+        ).rejects.toThrow("effort");
+        settings.mockReturnValue(Option.none());
+        const result = await requestRangeReview(repository, "HEAD..HEAD", {
+          route: "endpoint:" + reviewEndpoint.id,
+        });
+        expect(result.request.config.route).toEqual(
+          Route.compatibleRoute(reviewEndpoint),
+        );
+        expect(result.route).toEqual(result.request.config.route);
+        expect(checked).toEqual([]);
+        expect(starter).toHaveBeenCalledTimes(1);
+      });
+    } else if (["missing", "chatgpt", "mismatch"].includes(choice)) {
       const rejected = requestRangeReview(repository, "HEAD..HEAD", {
         route: selected,
       });
@@ -138,7 +162,7 @@ for (const choice of [
       if (choice !== "mismatch") {
         await expect(rejected).rejects.toMatchObject({
           message:
-            "--route must name anthropic, openai or a Claude subscription account.",
+            "--route must name anthropic, openai or a Claude subscription account. Use endpoint:<name> for a verified compatible server.",
         });
         // Reason: a refusal never prints the value the person supplied.
         await expect(rejected).rejects.not.toThrow(selected);

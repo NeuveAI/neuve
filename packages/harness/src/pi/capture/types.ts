@@ -109,7 +109,7 @@ const UsageInput = TokenUsage.strip();
  * Whether the route bills per token. A subscription route (the ChatGPT sign-in) has no per-token
  * price, so its cost stays unknown even where pi-ai's model table would price it.
  */
-export const RoutePricing = z.enum(["subscription", "metered"]);
+export const RoutePricing = z.enum(["subscription", "metered", "unknown"]);
 export type RoutePricing = z.infer<typeof RoutePricing>;
 
 /**

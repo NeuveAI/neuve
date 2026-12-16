@@ -43,7 +43,6 @@ import {
   prepareReviewConfig,
   reviewCommitCount,
   requestReview,
-  settingsRoute,
 } from "@neuve/harness/request";
 import {
   NativeReviewResultSchema,
@@ -176,7 +175,7 @@ export function nativeReviewCallbacks(
     readonly job: number;
   }) => Promise<unknown> = keepWorkerFor,
   prepareConfig: () => Effect.Effect<PipelineConfig, unknown> = () =>
-    prepareReviewConfig({ route: settingsRoute() }),
+    prepareReviewConfig({}),
 ): Required<NativeReviewCallbacks> {
   const admissions = new Map<string, Promise<NativeReviewResult>>();
   const serialize = async (

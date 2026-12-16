@@ -144,10 +144,10 @@ const commitManifestSettings = (storeDirectory: string | undefined) =>
   Effect.gen(function* () {
     if (storeDirectory === undefined) return defaultManifestSettings(1_000_000);
     // Loaded here for the same module cycle as commitRelations' request import below.
-    const { prepareReviewConfig, settingsRoute } = yield* Effect.tryPromise(
+    const { prepareReviewConfig } = yield* Effect.tryPromise(
       () => import("./request.ts"),
     );
-    const config = yield* prepareReviewConfig({ route: settingsRoute() });
+    const config = yield* prepareReviewConfig({});
     return config.precompute ?? defaultManifestSettings(config.route.window);
   });
 

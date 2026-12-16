@@ -1,0 +1,332 @@
+import { expect, test } from "bun:test";
+import { Effect, Exit, Scope } from "effect";
+import { z } from "zod";
+import { storedOutput } from "../../../src/pipeline.ts";
+import { createModels, type Context } from "@earendil-works/pi-ai";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { endpointRef, Endpoint } from "@neuve/runtime/routing";
+import {
+  reviewEndpoint,
+  withReviewRouting,
+} from "../../fixtures/review-routing.ts";
+import { compatibleRoute } from "../../../src/route.ts";
+import { createAgentRouteProvider } from "../../../src/pi/providers/agent-route-provider.ts";
+import { buildReceipt, formatReceipt } from "../../../src/receipt.ts";
+import { RunReceipt } from "@neuve/records-schema";
+import { openEndpoint } from "../providers/fixture.ts";
+import { world, settled } from "./fixture.ts";
+
+const compatible = async (
+  test: (
+    profile: Endpoint,
+    server: ReturnType<typeof openEndpoint>,
+    save: (profile: Endpoint) => void,
+  ) => Promise<void>,
+) =>
+  withReviewRouting(async (config, write) => {
+    const server = openEndpoint();
+    const save = (endpoint: Endpoint) => {
+      config.endpoints = [endpoint];
+      write();
+    };
+    try {
+      const profile = {
+        ...reviewEndpoint,
+        baseUrl: server.server.url.origin + "/prefix/v1",
+      };
+      save(profile);
+      await test(profile, server, save);
+    } finally {
+      server.stop();
+    }
+  });
+
+const tools = (name: string, args: unknown) => ({
+  tool_calls: [
+    {
+      index: 0,
+      id: "call-" + name,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    },
+  ],
+});
+const response =
+  (
+    id: string,
+    delta: Record<string, unknown>,
+    reason: string,
+    options: { model?: string; missing?: boolean; cached?: number } = {},
+  ) =>
+  () => {
+    const base = {
+      id,
+      model: options.model ?? "served-model",
+      object: "chat.completion.chunk",
+    };
+    const frames = [
+      {
+        ...base,
+        choices: [
+          {
+            index: 0,
+            delta: { role: "assistant", ...delta },
+            finish_reason: null,
+          },
+        ],
+      },
+      { ...base, choices: [{ index: 0, delta: {}, finish_reason: reason }] },
+      ...(options.missing
+        ? []
+        : [
+            {
+              ...base,
+              choices: [],
+              usage: {
+                prompt_tokens: 120,
+                completion_tokens: 10,
+                total_tokens: 130,
+                prompt_tokens_details: { cached_tokens: options.cached ?? 30 },
+                completion_tokens_details: { reasoning_tokens: 3 },
+              },
+            },
+          ]),
+    ];
+    return new Response(
+      frames.map((f) => "data: " + JSON.stringify(f) + "\n\n").join("") +
+        "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  };
+
+// A usable review must cross the actual stage, durable pi binding, tool and final generation boundaries.
+test(
+  "a keyless compatible stage reopens after a tool, disables tools for final JSON and counts both calls once",
+  () =>
+    compatible(async (profile, server) => {
+      const route = compatibleRoute(profile);
+      const run = await world(
+        "compatible",
+        1,
+        false,
+        false,
+        "openai-completions",
+        { route },
+      );
+      server.respond(
+        response("first", tools("probe", { n: 3 }), "tool_calls"),
+        response("last", { content: '{"answer":7}' }, "stop"),
+      );
+      const paused = Promise.withResolvers<void>();
+      run.pauseRound(async (signal) => {
+        paused.resolve();
+        await new Promise<void>((_resolve, reject) =>
+          signal?.addEventListener("abort", () => reject(new Error("closed")), {
+            once: true,
+          }),
+        );
+      });
+      const first = await run.open();
+      const id = await run.start(first);
+      await first.harness.resume();
+      await paused.promise;
+      await first.harness.close(context);
+      expect(run.probes).toEqual([{ n: 3 }]);
+      run.pauseRound(undefined);
+      const opened = await run.open();
+      try {
+        await opened.harness.resume();
+        const result = await settled(opened.harness, id);
+        expect(run.probes).toEqual([{ n: 3 }]);
+        expect(
+          await Effect.runPromise(
+            storedOutput(run.ctx, result.key!, z.unknown()),
+          ),
+        ).toMatchObject({ output: { answer: 7 } });
+        expect(result.agentResult?.finalGeneration).toBe(true);
+        expect(run.backstops).toEqual([]);
+        expect(server.received).toHaveLength(2);
+        const [normal, final] = server.received;
+        expect(normal?.path).toBe("/prefix/v1/chat/completions");
+        expect(normal?.headers.get("authorization")).toBeNull();
+        expect(normal?.body).toMatchObject({
+          model: profile.modelId,
+          max_tokens: 4096,
+          stream_options: { include_usage: true },
+        });
+        expect(JSON.stringify(normal?.body.tools)).toContain("submit_frame");
+        expect(JSON.stringify(normal?.body.tools)).not.toContain('"pattern":');
+        expect(final?.body.tools).toBeUndefined();
+        expect(final?.body.response_format).toMatchObject({
+          type: "json_schema",
+          json_schema: { strict: true },
+        });
+        expect(JSON.stringify(final?.body.messages)).toContain("probed 3");
+        const built = buildReceipt({
+          ...run.ctx,
+          generation: 0,
+          jobSeq: 1,
+          enqueuedAt: new Date(run.ctx.startedAt).toISOString(),
+          endedAt: Date.now(),
+          stages: [result],
+          records: run.ctx.log.read(),
+        });
+        expect(built.route).toMatchObject({
+          deployment: endpointRef(profile).provider,
+          actualModel: "served-model",
+          credentialSource: "none",
+          effort: "off",
+        });
+        expect(built.totals).toMatchObject({
+          modelCalls: 2,
+          costUsd: null,
+          usage: { input: 180, cacheRead: 60, output: 20, thinking: 6 },
+        });
+        expect(formatReceipt(built)).not.toContain("ChatGPT");
+        const {
+          type: _type,
+          runId: _id,
+          range: _range,
+          cycleId: _cycle,
+          ...payload
+        } = built;
+        expect(RunReceipt.safeParse(payload).success).toBe(true);
+      } finally {
+        await opened.harness.close(context);
+        await Effect.runPromise(
+          Scope.close(run.scope, Exit.succeed(undefined)),
+        );
+      }
+    }),
+  15_000,
+);
+
+// Incomplete or untrusted submissions must never reach the tool handler, even after a retry.
+test("a compatible review refuses truncation, missing usage, changed models, oversized turns and revoked deployments", () =>
+  compatible(async (profile, server, save) => {
+    const route = compatibleRoute(profile);
+    const models = createModels();
+    const logicalProvider = "review.stage";
+    models.setProvider(
+      createAgentRouteProvider({
+        route,
+        logicalProvider,
+        credentialInspection: "ephemeral",
+        capture: () => {},
+        readBinding: async () => ({
+          runId: "test",
+          stage: "frame",
+          agent: "frame",
+          conversationId: 7 as ConversationId,
+          logicalProvider,
+          physicalProvider: route.provider,
+          physicalModel: route.model,
+          mode: { kind: "normal" },
+        }),
+      }),
+    );
+    const model = models.getModel(logicalProvider, route.model)!;
+    const ask = (content: string) => {
+      const context: Context = {
+        messages: [{ role: "user", timestamp: 1, content }],
+      };
+      return models.complete(model, context);
+    };
+    const submit = tools("submit_frame", { answer: 7 });
+    server.respond(
+      response("bad", submit, "length"),
+      response("absent", submit, "tool_calls", { missing: true }),
+      response("remap", submit, "tool_calls", { model: "other" }),
+      response("bad-cache", submit, "tool_calls", { cached: 121 }),
+      response("valid", submit, "tool_calls"),
+    );
+    for (const _ of [1, 2, 3])
+      expect((await ask("Review")).stopReason).toBe("error");
+    const malformed = await ask("Review");
+    expect(malformed.stopReason).toBe("error");
+    expect(malformed.usage.totalTokens).toBe(0);
+    expect((await ask("Review")).stopReason).toBe("toolUse");
+    expect((await ask("x".repeat(90_000))).stopReason).toBe("error");
+    save({ ...profile, revision: "updated" });
+    expect((await ask("Review")).stopReason).toBe("error");
+    expect(server.received).toHaveLength(5);
+  }));
+
+// An explicit local smoke test exercises the server's own chat template, tool parser and schema support.
+const smoke = process.env.NEUVE_TEST_REVIEW_ENDPOINT;
+test.if(Boolean(smoke))(
+  "a local deployment completes a synthetic review stage",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const profile = Endpoint.parse(JSON.parse(smoke!));
+      if (profile.location !== "local" || profile.auth !== "none")
+        throw new Error("Use a keyless loopback deployment.");
+      config.endpoints = [profile];
+      save();
+      const route = compatibleRoute(profile);
+      const run = await world(
+        "local-smoke",
+        1,
+        false,
+        false,
+        "openai-completions",
+        { route },
+        false,
+        {},
+        {
+          configure: (step) => ({
+            ...step,
+            spec: {
+              ...step.spec,
+              system:
+                "You are testing tool calls. Follow the task exactly. Use the probe tool when it is available. If no tools are available, respond only with valid JSON.",
+              task: "First use the probe tool once with n equal to 3. Do not call submit_frame. When the result arrives, return a JSON object with answer equal to 7. /no_think",
+            },
+          }),
+        },
+      );
+      const opened = await run.open();
+      try {
+        const id = await run.start(opened, Date.now() + 30_000);
+        await opened.harness.resume();
+        const result = await settled(opened.harness, id);
+        const built = buildReceipt({
+          ...run.ctx,
+          generation: 0,
+          jobSeq: 1,
+          enqueuedAt: new Date(run.ctx.startedAt).toISOString(),
+          endedAt: Date.now(),
+          stages: [result],
+          records: run.ctx.log.read(),
+        });
+        console.log(
+          JSON.stringify({
+            deployment: profile.id,
+            stage: built.stages[0],
+            probes: run.probes.length,
+            backstops: run.backstops.length,
+            route: built.route,
+            totals: built.totals,
+          }),
+        );
+        expect(run.probes).toMatchObject([{ n: 3 }]);
+        expect(
+          await Effect.runPromise(
+            storedOutput(run.ctx, result.key!, z.unknown()),
+          ),
+        ).toMatchObject({ output: { answer: 7 } });
+        expect(run.backstops).toEqual([]);
+        expect(result.agentResult?.finalGeneration).toBe(true);
+        expect(built.totals.modelCalls).toBe(2);
+        expect(built.totals.usage.output).toBeGreaterThan(0);
+        expect(built.totals.usage.input).toBeGreaterThan(0);
+      } finally {
+        await opened.harness.close(context);
+        await Effect.runPromise(
+          Scope.close(run.scope, Exit.succeed(undefined)),
+        );
+      }
+    }),
+  35_000,
+);

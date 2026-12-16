@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect"
 import { JobQueue } from "@neuve/records-core"
-import { gitHuman, requestReview, settingsRoute } from "@neuve/harness/request"
+import { gitHuman, requestReview } from "@neuve/harness/request"
 
 import { createRecords, repository } from "./records.server"
 
@@ -36,7 +36,6 @@ export const requestFromWeb = (range: string) => {
         repository: at,
         range,
         requester: human.value,
-        route: settingsRoute(),
       })
     }).pipe(Effect.provide(JobQueue.layer))
   )

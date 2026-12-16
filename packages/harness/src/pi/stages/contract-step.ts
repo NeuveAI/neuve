@@ -25,7 +25,12 @@ import {
   MAX_INVALID_SUBMISSIONS,
   REMINDER_SHARE,
 } from "../../budget.ts";
-import { routeAccount, type AnyRouteConfig } from "../../route.ts";
+import { enforceRoute } from "@neuve/runtime/routing-store";
+import {
+  reviewRouteRef,
+  routeAccount,
+  type AnyRouteConfig,
+} from "../../route.ts";
 import type { RunLog } from "../../run-log.ts";
 import { wireSchema } from "../../toolkit.ts";
 import { dropAddedNulls } from "../providers/wire.ts";
@@ -235,6 +240,9 @@ export async function contractStep(input: {
   readonly cutoffAt: number;
 }): Promise<ContractEnding> {
   const { port, context, agent, kind, frozen, services, route } = input;
+  if (route.effort === "off")
+    throw new Error("Claude reviews require a supported reasoning effort.");
+  const ref = reviewRouteRef(services.ctx.config.route);
   const { step } = agent;
   const spec = step.spec;
   const schema = JsonSchema.parse(wireSchema(spec.submit.schema).schema);
@@ -356,6 +364,7 @@ export async function contractStep(input: {
     grant.signal?.addEventListener("abort", revoked, { once: true });
     if (grant.signal?.aborted) revoked();
     revokeGrant = () => grant.signal?.removeEventListener("abort", revoked);
+    enforceRoute(ref);
     session = await value(
       Scope.provide(
         services.runtimes.openSession(
@@ -609,6 +618,7 @@ export async function contractStep(input: {
       try {
         if (round.state !== "settled") {
           const live = await ensureSession();
+          enforceRoute(ref);
           await store.update((doc) => {
             const round = doc.rounds.at(-1);
             if (round !== undefined) {
@@ -620,6 +630,7 @@ export async function contractStep(input: {
           controller.signal.throwIfAborted();
           const sending = (await store.read()).rounds.at(-1);
           if (sending === undefined) throw protocol();
+          enforceRoute(ref);
           dispatch = value(
             live.startTurn({
               turnId: physicalTurnId(sending),

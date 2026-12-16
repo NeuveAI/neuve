@@ -158,9 +158,11 @@ export const costOf = (
           reason:
             pricing === "subscription"
               ? "subscription route: no per-token price"
-              : pricing === "metered"
-                ? "pi reported zero cost for non-zero usage without price provenance"
-                : "no run.start: the route's pricing is unknown",
+              : pricing === "unknown"
+                ? "no price configured for this route"
+                : pricing === "metered"
+                  ? "pi reported zero cost for non-zero usage without price provenance"
+                  : "no run.start: the route's pricing is unknown",
         },
   estimate:
     rate === null

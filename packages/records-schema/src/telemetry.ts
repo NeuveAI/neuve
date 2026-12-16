@@ -129,8 +129,12 @@ export const RunReceipt = z.strictObject({
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,127}$/)
         .optional(),
-      /** Or the Neuve sign-in the route's token came from, never its value. */
-      credentialSource: z.literal("neuve-sign-in").optional(),
+      /** A sign-in, a deployment-bound key, or explicitly keyless. */
+      credentialSource: z
+        .enum(["neuve-sign-in", "endpoint-key", "none"])
+        .optional(),
+      deployment: shortText.optional(),
+      actualModel: shortText.optional(),
       account: z
         .strictObject({
           name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
@@ -147,13 +151,23 @@ export const RunReceipt = z.strictObject({
     })
     .refine(
       (route) =>
-        (route.provider === "claude" &&
-          route.account?.kind === "claude-subscription" &&
-          route.credentialVariable === undefined &&
-          route.credentialSource === undefined) ||
-        (route.credentialVariable === undefined) !==
-          (route.credentialSource === undefined),
-      "a route names exactly one credential or its Claude subscription account",
+        route.provider === "compatible"
+          ? route.deployment !== undefined &&
+            route.credentialVariable === undefined &&
+            route.account === undefined &&
+            (route.credentialSource === "none" ||
+              route.credentialSource === "endpoint-key")
+          : route.deployment === undefined &&
+            route.actualModel === undefined &&
+            (route.credentialSource === undefined ||
+              route.credentialSource === "neuve-sign-in") &&
+            ((route.provider === "claude" &&
+              route.account?.kind === "claude-subscription" &&
+              route.credentialVariable === undefined &&
+              route.credentialSource === undefined) ||
+              (route.credentialVariable === undefined) !==
+                (route.credentialSource === undefined)),
+      "A route identifies its credential, keyless deployment or Claude subscription account.",
     ),
   outcome: z.enum(["completed", "timed-out"]),
   timeout: z.strictObject({

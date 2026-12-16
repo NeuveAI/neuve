@@ -167,7 +167,12 @@ export const openAttempt = async (input: {
           : "scored",
       sourceRevision: ctx.range.headOid,
       route: `${route.provider}/${route.model}`,
-      pricing: route.price === null ? "subscription" : "metered",
+      pricing:
+        route.price !== null
+          ? "metered"
+          : route.provider === "compatible"
+            ? "unknown"
+            : "subscription",
     });
     const registry = createRegistry();
     const host = await openReviewHost(

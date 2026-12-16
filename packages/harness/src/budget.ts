@@ -29,7 +29,12 @@ export const CALLS_IN_FLIGHT = 8;
 
 /** Any one context's input ceiling: half the route's window. */
 export const contextCeiling = (route: RouteConfig) =>
-  Math.floor(route.window / 2);
+  Math.min(
+    Math.floor(route.window / 2),
+    route.provider === "compatible"
+      ? route.window - route.maxOutputTokens
+      : Infinity,
+  );
 
 /** A tool result is capped at this many tokens; larger content is paged. */
 export const TOOL_RESULT_TOKENS = 3_000;

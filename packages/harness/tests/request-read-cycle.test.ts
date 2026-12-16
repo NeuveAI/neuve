@@ -23,6 +23,12 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION, runKeyFor } from "../src/config.ts";
+import { endpointRef } from "@neuve/runtime/routing";
+import { OPUS_ROUTE, compatibleRoute } from "../src/route.ts";
+import {
+  reviewEndpoint,
+  withReviewRouting,
+} from "./fixtures/review-routing.ts";
 import { publishSettled } from "../src/publish-sections.ts";
 import {
   requestReview,
@@ -134,6 +140,67 @@ const reviewJobs = Effect.gen(function* () {
   const jobs = yield* queue.list({ states: ["waiting"], limit: 20 });
   return jobs.filter((job) => isReviewRun(job.kind));
 });
+
+// An earlier route survives changed policy preferences. A revoked destination cannot resume.
+test(
+  "Automatic freezes one deployment per request and keeps original work through replay",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const repo = fixture();
+      const other = { ...reviewEndpoint, id: "other", revision: "revision-2" };
+      config.endpoints.push(other);
+      config.policy = {
+        ...config.policy,
+        enabled: true,
+        reviews: true,
+        automatic: [endpointRef(reviewEndpoint)],
+      };
+      save();
+      const requestId = mintUlid();
+      const automatic = { requestId, frozenConfig: undefined };
+      const [first, concurrent] = await repo.run(
+        Effect.all(
+          [
+            repo.request(repo.head, automatic),
+            repo.request(repo.head, automatic),
+          ],
+          { concurrency: 2 },
+        ),
+      );
+      expect(concurrent.dedupeKey).toBe(first.dedupeKey);
+      expect(concurrent.config).toEqual(first.config);
+      expect(first.config.route).toEqual(compatibleRoute(reviewEndpoint));
+      expect(first.config.decision?.source).toBe("automatic");
+      const pin = await repo.run(
+        repo.request(repo.head, {
+          frozenConfig: undefined,
+          route: compatibleRoute(reviewEndpoint),
+        }),
+      );
+      expect(pin.config.decision?.source).toBe("pin");
+      expect(pin.dedupeKey).toBe(first.dedupeKey);
+      config.policy.automatic = [endpointRef(other)];
+      save();
+      const replay = await repo.run(repo.request(repo.head, automatic));
+      expect(replay.config).toEqual(first.config);
+      expect(replay.dedupeKey).toBe(first.dedupeKey);
+      expect(await repo.run(reviewJobs)).toHaveLength(1);
+      await expect(
+        repo.run(
+          repo.request(repo.head, {
+            frozenConfig: defaultConfig(undefined, OPUS_ROUTE),
+          }),
+        ),
+      ).rejects.toThrow("local");
+      config.endpoints = [other];
+      save();
+      await expect(
+        repo.run(repo.request(repo.head, automatic)),
+      ).rejects.toThrow("changed or was removed");
+      expect(await repo.run(reviewJobs)).toHaveLength(1);
+    }),
+  15_000,
+);
 
 test.each(["feature", "other", "detached", "worktree"])(
   "joins the only branch ending at the head from the %s checkout",

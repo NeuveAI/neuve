@@ -1,4 +1,12 @@
 import { logTimed } from "../../log-span.ts";
+import { contextCeiling, estimateTokens } from "../../budget.ts";
+import {
+  endpointFetch,
+  endpointHeaders,
+  endpointSchema,
+  enforceRoute,
+  resolveEndpointKey,
+} from "@neuve/runtime/routing-store";
 import {
   ClaudeSubscriptionTokenRefused,
   isClaudeSubscriptionToken,
@@ -47,6 +55,10 @@ import {
 } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import {
+  stream as openAiCompletions,
+  type OpenAICompletionsOptions,
+} from "@earendil-works/pi-ai/api/openai-completions";
+import {
   stream as openAiResponses,
   type OpenAIResponsesOptions,
 } from "@earendil-works/pi-ai/api/openai-responses";
@@ -57,12 +69,16 @@ import {
   signInProblem,
   type AuthOptions,
 } from "../../openai-auth.ts";
-import { requireDirectRoute, routeCredentialVariable } from "../../route.ts";
+import {
+  requireDirectRoute,
+  reviewRouteRef,
+  routeCredentialVariable,
+} from "../../route.ts";
 import type {
   AnthropicRouteConfig,
   AnyRouteConfig,
+  CompatibleRouteConfig,
   OpenAiRouteConfig,
-  RouteEffort,
 } from "../../route.ts";
 import {
   CaptureFailed,
@@ -221,6 +237,8 @@ const routeProvider = (
   dispatchOf: DispatchOf,
 ): Provider => {
   const route = requireDirectRoute(options.route);
+  if (route.provider === "compatible")
+    return compatibleProvider(route, options, id, dispatchOf);
   return route.provider === "openai"
     ? openAiProvider(route, options, id, dispatchOf)
     : anthropicProvider(route, options, id, dispatchOf);
@@ -367,6 +385,8 @@ interface Call {
   captureFailure?: Failed;
   credentialGuard?: boolean;
   failure?: Failure;
+  invalid?: Failed["failure"];
+  validate?: (message: AssistantMessage) => Failed["failure"] | undefined;
   requestId?: string;
 }
 
@@ -666,6 +686,7 @@ const observedFetch = (
         bodyRedactions: requestEvidence.bodyRedactions,
       });
     signal?.throwIfAborted();
+    enforceRoute(reviewRouteRef(target.route));
     call.telemetry.sent();
     let response = await base(input, { ...init, redirect: "error" });
     call.telemetry.headers();
@@ -810,10 +831,10 @@ class RouteBindingError extends Error {}
 class RouteEffortError extends Error {}
 
 const effortOf = (
-  route: AnyRouteConfig,
+  route: AnthropicRouteConfig | OpenAiRouteConfig,
   dispatch: Dispatch,
   requested: string | undefined,
-): RouteEffort => {
+): AnthropicRouteConfig["effort"] => {
   if (dispatch.effortPolicy === "fixed" || requested === undefined)
     return route.effort;
   if (requested === "low" || requested === "medium" || requested === "high")
@@ -944,6 +965,12 @@ const runCall = (input: {
       };
     let message =
       failed === undefined ? reported : failedWith(reported, failed);
+    if (
+      failed &&
+      input.route.provider === "compatible" &&
+      !telemetry.matchesCompletion(message.usage)
+    )
+      message = { ...message, usage: failedMessage(model).usage };
     telemetry.endStream();
     if (call?.requested === true) {
       call.signal = AbortSignal.timeout(30_000);
@@ -1013,6 +1040,19 @@ const runCall = (input: {
   const settle = async (
     event: Extract<AssistantMessageEvent, { type: "done" | "error" }>,
   ) => {
+    if (
+      event.type === "done" &&
+      call?.validate !== undefined &&
+      call.invalid === undefined
+    ) {
+      const invalid = call.validate(event.message);
+      if (invalid) call.invalid = invalid;
+    }
+    if (call?.invalid !== undefined)
+      return finish(event.type === "done" ? event.message : event.error, {
+        type: call.invalid.kind,
+        failure: call.invalid,
+      });
     if (event.type === "done") return finish(event.message);
     const message = event.error;
     const own = message.errorMessage ?? message.stopReason;
@@ -1060,6 +1100,11 @@ const runCall = (input: {
   void (async () => {
     let prepared: Awaited<ReturnType<typeof input.prepare>>;
     try {
+      try {
+        enforceRoute(reviewRouteRef(input.route));
+      } catch (error) {
+        throw new RouteBindingError(messageOf(error));
+      }
       prepared = await input.prepare(telemetry);
     } catch (error) {
       if (error instanceof CaptureFailed)
@@ -1515,6 +1560,183 @@ const openAiProvider = (
     },
     models: [model],
     api: streams,
+  });
+};
+
+/** A verified Chat Completions deployment through pi's own review loop. */
+const compatibleProvider = (
+  route: CompatibleRouteConfig,
+  options: RouteTransportOptions,
+  id: string,
+  dispatchOf: DispatchOf,
+) => {
+  const { endpoint } = route;
+  const model = { ...routeModel(route), provider: id };
+  const stream = (
+    target: Model<Api>,
+    context: TranscriptContext,
+    streamOptions?: OpenAICompletionsOptions,
+  ) =>
+    runCall({
+      log: options.log,
+      route,
+      model: target,
+      messages: context.messages,
+      label: "Chat Completions",
+      capture: options.capture,
+      retry: options.retry,
+      credentialInspection: options.credentialInspection,
+      signal: streamOptions?.signal,
+      limits: options.stallLimits ?? {
+        quietMs: STREAM_STALL_MS,
+        reasoningMs: REASONING_STALL_MS,
+      },
+      prepare: async (telemetry) => {
+        const dispatch = await dispatchOf(target);
+        const final = finalSchemaOf(dispatch);
+        telemetry.bind(dispatch.telemetry, final !== undefined);
+        const key = await resolveEndpointKey(endpoint);
+        if (endpoint.auth === "key" && !key)
+          throw new Error("Missing endpoint key");
+        const open: Open = (call, signal, touch) => {
+          let observed = false;
+          call.validate = (message) => {
+            if (
+              !observed ||
+              (message.responseModel ?? message.model) !==
+                endpoint.verified?.modelId
+            )
+              return {
+                kind: "binding",
+                detail: "The server did not confirm the verified model.",
+              };
+            const { input, output, cacheRead, cacheWrite } = message.usage;
+            if (!telemetry.matchesCompletion(message.usage))
+              return {
+                kind: "invalid_request",
+                detail: "Review requires per-message token usage.",
+              };
+            if (
+              input + cacheRead + cacheWrite > contextCeiling(route) ||
+              output > route.maxOutputTokens ||
+              message.stopReason === "length"
+            )
+              return {
+                kind: "context_overflow",
+                detail:
+                  "The review exceeded its verified input or output limit.",
+              };
+            if (
+              final &&
+              message.content.some((part) => part.type === "toolCall")
+            )
+              return {
+                kind: "invalid_request",
+                detail: "The final generation must not invoke tools.",
+              };
+          };
+          return openAiCompletions(
+            target as Model<"openai-completions">,
+            context,
+            {
+              signal,
+              maxTokens: route.maxOutputTokens,
+              maxRetries: 0,
+              cacheRetention: "none",
+              apiKey: key ?? "keyless",
+              headers: endpointHeaders(endpoint),
+              fetch: observedFetch(
+                endpointFetch(endpoint, options.fetch),
+                call,
+                { route, model: target, dispatch },
+                openAiRequestId,
+                () => touch("event"),
+                async (_name, event) => {
+                  touch("event");
+                  if (isObject(event)) {
+                    if (typeof event.model === "string" && event.model) {
+                      observed = true;
+                      if (event.model !== endpoint.verified?.modelId)
+                        call.invalid = {
+                          kind: "binding",
+                          detail: "The server changed the verified model.",
+                        };
+                    }
+                  }
+                  await respond(
+                    call,
+                    isObject(event) && typeof event.id === "string"
+                      ? event.id
+                      : undefined,
+                  );
+                  await recordEvent(call, "chat.completion.chunk", event);
+                },
+                options.admission,
+                touch,
+              ),
+              onPayload: (payload) => {
+                if (!isObject(payload))
+                  throw new Error("Invalid Chat Completions payload");
+                const body = { ...payload };
+                if (final) {
+                  delete body.tools;
+                  delete body.tool_choice;
+                  delete body.parallel_tool_calls;
+                  body.response_format = {
+                    type: "json_schema",
+                    json_schema: {
+                      name: "review",
+                      strict: true,
+                      schema: endpointSchema(toStrictSchema(final)),
+                    },
+                  };
+                } else if (Array.isArray(body.tools)) {
+                  body.tools = body.tools.map((tool: unknown) =>
+                    isObject(tool) && isObject(tool.function)
+                      ? {
+                          ...tool,
+                          function: {
+                            ...tool.function,
+                            parameters: endpointSchema(
+                              tool.function.parameters,
+                            ),
+                          },
+                        }
+                      : tool,
+                  );
+                }
+                if (
+                  estimateTokens(Buffer.byteLength(JSON.stringify(body))) >
+                  contextCeiling(route)
+                ) {
+                  call.invalid = {
+                    kind: "context_overflow",
+                    detail:
+                      "The review prompt, tools and output allowance exceed the deployment's verified context.",
+                  };
+                  throw new Error(call.invalid.detail);
+                }
+                return body;
+              },
+            },
+          );
+        };
+        return { scope: dispatch.scope, open };
+      },
+    });
+  const streams: ProviderStreams = { stream, streamSimple: stream };
+  return createProvider({
+    id,
+    name: endpoint.id,
+    models: [model],
+    api: streams,
+    auth: {
+      apiKey: {
+        name: endpoint.id,
+        check: async () => ({ source: endpoint.auth, type: "api_key" }),
+        resolve: async () => ({ source: endpoint.auth, auth: {} }),
+      },
+    },
   });
 };
 
