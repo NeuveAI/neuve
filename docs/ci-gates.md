@@ -10,7 +10,7 @@ Every test that needs the Graph engine runs on every PR, forks included, against
 
 ## Browser tests
 
-A package's `test:browser` script is its own part of the [CI plan](../scripts/ci-plan.ts), run in the `packages` group. The web app's [browser tests](../apps/neuve-web/apps/web/browser/open-pages.test.ts) build the desk, serve it as Ace does over a scratch repository and drive the runner's preinstalled Chrome over the DevTools protocol. In CI or check mode a missing Chrome fails the part; elsewhere the tests skip and say so. Set `CHROME_BIN` to choose another Chrome. Run them locally from `apps/neuve-web/apps/web` with `bun run test:browser`.
+A package's `test:browser` script is its own part of the [CI plan](../scripts/ci-plan.ts), run in the `browser` group on a runner of its own, which keeps the `packages` group inside its time limit. The web app's [browser tests](../apps/neuve-web/apps/web/browser/open-pages.test.ts) build the desk, serve it as Ace does over a scratch repository and drive the runner's preinstalled Chrome over the DevTools protocol. In CI or check mode a missing Chrome fails the part; elsewhere the tests skip and say so. Set `CHROME_BIN` to choose another Chrome. Run them locally from `apps/neuve-web/apps/web` with `bun run test:browser`.
 
 ## Cases kept off Linux
 
