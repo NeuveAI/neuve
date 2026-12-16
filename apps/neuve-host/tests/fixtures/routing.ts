@@ -12,6 +12,7 @@ const { routingCommand } = await import("../../src/routing-cli");
 const { parseHostArgs } = await import("../../src/cli-args");
 const { dispatchGateway } = await import("../../src/gateway-extensions");
 const { models } = await import("../../src/keys");
+const { modelName, parseModel } = await import("../../src/manage");
 const { probe, refreshEndpoints } = await import("../../src/endpoint");
 
 const home = process.env.ACE_HOME!;
@@ -99,6 +100,10 @@ try {
 	assert(!JSON.stringify(readRouting()).includes(key));
 	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),key);
 	const ref = endpointRef(tested);
+	assert.equal(modelName(ref), "endpoint:llama");
+	assert.deepEqual(parseModel("endpoint:llama"), ref);
+	assert.deepEqual(parseModel(ref.provider + "/" + ref.modelId), ref);
+	assert.equal(modelName(parseModel("account/team/model")), "account/team/model");
 	assert(saved.models.some(m=>m.provider===ref.provider && m.available));
 	assert(!catalog.getModel(ref.provider,ref.modelId));
 	refreshEndpoints(catalog);
@@ -151,6 +156,7 @@ try {
 	const reset = await client.request<RoutingView>({op:"routing-policy",version:active.version,policy:before.config.policy});
 	const removed = await client.request<RoutingView>({op:"routing-remove",version:reset.version,endpointId:endpoint.id});
 	assert.equal(removed.config.endpoints.length,0);
+	assert.throws(() => parseModel("endpoint:llama"), /tested endpoint/);
 	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),null);
 	const count = attempts.length;
 	assert.equal((await ask()).stopReason,"error");

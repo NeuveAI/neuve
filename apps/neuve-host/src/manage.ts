@@ -10,6 +10,8 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { GitCommand } from "@ace/channel/git";
 import type { Changes, ChannelInfo, ModelRef } from "@ace/channel/protocol";
 import { available, choose, usable } from "@ace/channel/models";
+import { endpointRef, isEndpoint } from "@neuve/runtime/routing";
+import { readRouting } from "@neuve/runtime/routing-store";
 
 import * as catalog from "./catalog";
 import { Connection, hostedAuth, request } from "./client";
@@ -28,8 +30,17 @@ import { stopLaneWorkspaces } from "./lane-workspace";
 
 export function parseModel(value: string): ModelRef {
 	const split = value.indexOf("/");
+	if (split < 0 && isEndpoint(value)) {
+		const endpoint = readRouting().endpoints.find(e => "endpoint:" + e.id === value);
+		if (!endpoint?.verified) throw new Error("Choose a tested endpoint from the models list.");
+		return endpointRef(endpoint);
+	}
 	if (split < 1) throw new Error("A model is written provider/id, such as openai/gpt-6-astra");
 	return { provider: value.slice(0, split), modelId: value.slice(split + 1) };
+}
+
+export function modelName({ provider, modelId }: ModelRef) {
+	return isEndpoint(provider) ? provider.split(":", 2).join(":") : provider + "/" + modelId;
 }
 
 /** Models with credentials on this machine. */

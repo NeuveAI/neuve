@@ -34,6 +34,12 @@ Enter keys on the host. For CLI clients, pipe `{"endpoint":{…,"auth":"key"},"k
 
 Pick a model for one chat, set a default for new work or add trusted models to Automatic. Order your rules and preview them before saving. For example, choose a local model for recaps or move new work off a subscription when less than 20% remains.
 
+Use the name shown by `neuve ace models` to start a channel from the project directory. The chat remembers the tested deployment even if you reuse the name later.
+
+```sh
+neuve ace new --name local-work --model endpoint:studio
+```
+
 Preview uses your estimates without running inference. Allow room for instructions, history, attachments, tools and the reply.
 
 ```sh
