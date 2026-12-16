@@ -396,6 +396,7 @@ export class Channel {
 					planning,
 					options.ownTools,
 					{ models: options.models, used: (id, scope) => channel.#used(id, scope) },
+					() => channel.#accessSettings().permissions,
 				),
 				instructions(options.models, options.skills),
 			] }),
@@ -1951,7 +1952,7 @@ export class Channel {
 
 	#accessSettings() {
 		const { shared, desktop, permissions } = this.#settings;
-		const isolated = !!this.#options.build?.isolates;
+		const isolated = this.#options.hostEnvironment?.isolated ?? !!this.#options.build?.isolates;
 		// Moving a channel out of its VM cannot carry automatic grants onto the host.
 		const effective: ChannelPermissions = !permissions
 			? { mode: "default", allow: [], ask: [], deny: [] }

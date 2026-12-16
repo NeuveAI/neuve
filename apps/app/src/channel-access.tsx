@@ -17,7 +17,7 @@ import {
 } from "@ace/ui";
 import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
-import { type Access, fullAccessReach, PermissionsDialog } from "./channel-permissions";
+import { type Access, ASK_FIRST, fullAccessReach, PermissionsDialog } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
 import { placement } from "./placement";
@@ -122,7 +122,7 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 	);
 }
 
-const MODE_NAMES = { default: "Default", ask: "Ask first", "full-access": "Full access" } as const;
+const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full access" } as const;
 
 /** Opens the channel's permissions once the watch reports them; older hosts don't. */
 function PermissionsButton({ mode, owner, onClick }: {

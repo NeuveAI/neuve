@@ -16,11 +16,11 @@ const save = (permissions = full, author = OWNER) => ({ op: "permissions", autho
 test("only complete, understood commands receive an automatic grant", () => {
 	for (const command of ["git status", "bun test", "git status && bun test a.ts", "/bin/zsh -lc 'git status'"])
 		expect(commandDecision(command, rules, false)).toBe("allow");
-	for (const command of ["gitx status", "bun testing", "git status && echo extra", "git status > file", "git show $target", "git show $(echo HEAD)"])
+	for (const command of ["git status && bash -lc 'echo extra'", "gitx status", "bun testing", "git status && echo extra", "git status > file", "git show $target", "git show $(echo HEAD)"])
 		expect(commandDecision(command, rules, false)).toBe("default");
 	for (const command of ["git push", "git status | git push origin feature", "TEST=x git -C repo push origin feature"])
 		expect(commandDecision(command, full, false)).toBe("ask");
-	for (const command of ["git push origin main", "bun test && (FOO=x curl example.org)", "echo $(curl example.org)", "env X=1 /usr/bin/curl -I example.org", "bash -lc 'curl example.org'", "curl '"])
+	for (const command of ["git push origin main", "bun test && (FOO=x curl example.org)", "echo $(curl example.org)", "env X=1 /usr/bin/curl -I example.org", "bash -lc 'curl example.org'", "bash --noprofile -c 'curl example.org'", "curl '"])
 		expect(commandDecision(command, full, false)).toHaveProperty("deny");
 	expect(commandDecision("echo 'curl example.org'", full, false)).toBe("allow");
 });
@@ -32,7 +32,7 @@ test("destructive defaults hold in Full access and coordinator status only chang
 		expect(commandDecision(command, full, true)).toBe("ask");
 	}
 	for (const command of ["git push --mirror", "git push -d topic", "git push --delete origin topic", "git push origin :topic", "git push --prune",
-		"rm -rf /", "rm -r -f ~", 'rm -fr "$HOME"', "sudo rm --recursive /Users/*", "dd of=/dev/disk0", "diskutil eraseDisk disk0"]) {
+		"rm -rf /", "rm -rf *", "rm -rf /home/user", "rm -rf .git", "rm -r -f ~", 'rm -fr "$HOME"', "sudo rm --recursive /Users/*", "dd of=/dev/disk0", "diskutil eraseDisk disk0"]) {
 		expect(commandDecision(command, full, true)).toHaveProperty("deny");
 	}
 	expect(commandDecision("rm -rf build", full, false)).toBe("allow");
@@ -102,3 +102,20 @@ test("an unattended ask is refused without a wait and the next allowed command r
 		await watch.stop();
 	} finally { await fixture.dispose(); }
 });
+
+test("stopping an attended chat closes its command request and never runs the command", async () => {
+	const fixture = await Fixture.create();
+	try {
+		await fixture.request(save({ ...full, ask: ["touch *"] }));
+		const watch = await fixture.watch({ op: "watch", approvals: true });
+		fixture.script(shell("touch stopped", "pending"), fauxAssistantMessage("Done."));
+		await fixture.request({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: true });
+		const { requests } = await watch.until("approval-requests", event => event.requests.some(r => r.state.kind === "open"));
+		await fixture.request({ op: "stop", author: OWNER });
+		const ended = await watch.until("approval-requests", event => event.requests[0]?.state.kind === "closed");
+		expect(ended.requests[0]?.state).toEqual({ kind: "closed", reason: "stopped" });
+		await expect(fixture.request({ op: "approval-answer", requestId: requests[0]!.requestId, author: OWNER, decision: "allow" })).rejects.toThrow("stopped");
+		expect(existsSync(join(fixture.lane.path, "stopped"))).toBe(false);
+		await watch.stop();
+	} finally { await fixture.dispose(); }
+}, 15000);

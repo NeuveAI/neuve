@@ -22,6 +22,16 @@ function matches(command: string, pattern: string): boolean {
 	return offset <= command.length - end.length;
 }
 
+const roots = new Set([
+	"/", ".", "..", "*", "~", "$HOME", homedir(), "/root", "/Users", "/home",
+	"/System", "/Library", "/Applications", "/Volumes", "/usr", "/etc", "/var", "/bin", "/sbin", "/boot",
+]);
+
+function protectedFolder(arg: string) {
+	const path = normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1");
+	return roots.has(path) || basename(path) === ".git" || /^\/(?:Users|home)\/[^/]+$/.test(path);
+}
+
 function destructive([program, ...args]: string[], coordinator: boolean): string | undefined {
 	if (program === "git" && args[0] === "push") {
 		if (args.some(arg => /^(?:--(?:mirror|delete|prune)|-[^-]*d.*|:.*)$/.test(arg)))
@@ -30,9 +40,8 @@ function destructive([program, ...args]: string[], coordinator: boolean): string
 			return "Only the coordinator of an approved plan can force-push. Integrate the remote changes and push normally.";
 	}
 	if (program === "rm" && args.some(arg => arg === "--recursive" || /^-[^-]*[rR]/.test(arg))) {
-		const protectedPaths = new Set(["/", "~", "$HOME", homedir(), "/root", "/Users", "/home", "/System", "/usr", "/etc", "/var", "/Volumes", ".", ".."]);
-		if (args.some(arg => protectedPaths.has(normalize(arg.replace(/\/\*+$/, "/")).replace(/(.)\/$/, "$1"))))
-			return "Recursive removal of a root, home or system folder is blocked. Name a specific subfolder.";
+		if (args.some(protectedFolder))
+			return "Recursive removal of a whole checkout, home or system folder is blocked. Name a specific subfolder.";
 	}
 	if (program?.startsWith("mkfs.") || program === "mkfs" ||
 		(program === "diskutil" && /^(eraseDisk|partitionDisk|eraseVolume)$/i.test(args[0] ?? "")) ||
@@ -90,14 +99,20 @@ export function commandDecision(source: string, rules: ChannelPermissions, coord
 			const match = (pattern: string) => matches(original, pattern) || matches(normalized, pattern);
 			if (rules.deny.some(match)) return "A channel permission blocks this command. Choose a permitted operation.";
 			ask ||= rules.ask.some(match);
-			calls++;
-			// A shell wrapper carries another command, not authority to run any command it contains.
-			if (/^(?:bash|sh|zsh|dash|ksh)$/.test(program) && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(command[1] ?? "") && command[2]) {
-				const nested = inspect(command[2], depth + 1);
-				if (nested) return nested;
-			} else {
-				allowed &&= rules.allow.some(pattern => matches(original, pattern));
+			// Inspect a nested shell's command string before considering any automatic grant.
+			if (/^(?:bash|sh|zsh|dash|ksh)$/.test(program)) {
+				const option = command.findIndex(arg => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
+				const script = option > 0 && command[option + 1];
+				if (script) {
+					if (option !== 1 || command.length !== 3 || !/^(?:\/(?:usr\/)?bin\/)?\w+$/.test(args[first]!))
+						allowed = false;
+					const nested = inspect(script, depth + 1);
+					if (nested) return nested;
+					continue;
+				}
 			}
+			calls++;
+			allowed &&= rules.allow.some(pattern => matches(original, pattern));
 		}
 	}
 	try {

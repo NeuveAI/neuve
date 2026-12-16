@@ -1327,6 +1327,7 @@ describe("Codex's requests", () => {
                 trustStatus: "trusted",
                 enabled: true,
                 handlerType: "mcpTool",
+                matcher: "Bash",
                 server: "neuve",
                 tool: COMMAND_HOOK.tool,
               },
@@ -1335,6 +1336,72 @@ describe("Codex's requests", () => {
         ],
       };
     });
+
+  const preflight = (process: Process, call: string) => {
+    const url = /mcp_servers\.neuve\.url="([^"]+)"/.exec(
+      process.args.join(" "),
+    )![1]!;
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: "Bearer " + process.env.NEUVE_CODEX_TOOL_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: COMMAND_HOOK.tool,
+          arguments: { command: "git status", cwd: "/work", call },
+        },
+      }),
+    }).then((response) => response.json());
+  };
+
+  test("stopping a turn releases its waiting command without granting it", async () => {
+    const fake = guardedCodex();
+    let started = false;
+    const commands = {
+      ...guarded.commands!,
+      check: async (
+        _command: string,
+        _cwd: string,
+        _call: string,
+        signal?: AbortSignal,
+      ) => {
+        started = true;
+        await new Promise<void>((resolve) =>
+          signal!.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return undefined;
+      },
+    };
+    await run(
+      fake,
+      (session, read) =>
+        Effect.gen(function* () {
+          yield* startOn(fake, session);
+          const pending = preflight(fake.current(), "waiting");
+          yield* until(() => started);
+          yield* session.interruptTurn({ turnId: "turn", reason: "stop" });
+          const result = yield* Effect.promise(() => pending);
+          expect(result).toMatchObject({
+            result: {
+              content: [
+                {
+                  text: expect.stringContaining('"permissionDecision":"deny"'),
+                },
+              ],
+            },
+          });
+          fake.send("turn/completed", completed("interrupted"));
+          yield* read.next("turn.finished");
+        }),
+      { policy: { ...guarded, commands } },
+    );
+  });
 
   test("an inactive command hook stops the turn before sending work", async () => {
     const fake = codex();
@@ -1392,7 +1459,18 @@ describe("Codex's requests", () => {
             ],
             [57, { kind: "humanCommand" }],
             [58, { environmentId: "other" }],
+            [59, { availableDecisions: ["cancel"] }],
+            [60, { extraPermissions: { network: { enabled: true } } }],
+            [61, {}],
           ] as const) {
+            if (id !== 61) {
+              const response = yield* Effect.promise(() =>
+                preflight(process, String(id)),
+              );
+              expect(response).toMatchObject({
+                result: { content: [{ type: "text", text: "{}" }] },
+              });
+            }
             ask(
               process,
               "item/commandExecution/requestApproval",
@@ -1422,6 +1500,9 @@ describe("Codex's requests", () => {
 
   test("Full access keeps the isolate and never changes a read-only turn", () => {
     const commands = { ...guarded.commands!, fullAccess: true };
+    expect(
+      turnSettings(write, "ask", undefined, false, commands).approvalPolicy,
+    ).toBe("never");
     expect(
       turnSettings(write, "ask", undefined, false, commands).sandboxPolicy,
     ).toEqual({ type: "dangerFullAccess" });

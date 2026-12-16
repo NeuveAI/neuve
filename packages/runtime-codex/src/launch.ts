@@ -18,12 +18,14 @@ const TOOL_TIMEOUT_SECONDS = 31_536_000;
 /** The trust pin covers this exact session hook only. A changed or disabled hook refuses the turn. */
 export const COMMAND_HOOK = {
   key: "/<session-flags>/config.toml:pre_tool_use:0:0",
-  hash: "sha256:248e2b10318981e2653f923a811a514c138afbd3d3b3cd19738eb40759f2fd3b",
+  hash: "sha256:36bf5084ace773fe9ce02b4f5fe89959118f08c69163c1758a81c0aa0a13388e",
   tool: "command_permission",
 } as const;
 
 const commandHook = [
-  'hooks.PreToolUse=[{matcher="Bash",hooks=[{type="mcp_tool",server="neuve",tool="command_permission",input={command="${tool_input.command}",cwd="${cwd}",call="${tool_use_id}"},onFailure="block"}]}]',
+  'hooks.PreToolUse=[{matcher="Bash",hooks=[{type="mcp_tool",server="neuve",tool="command_permission",input={command="${tool_input.command}",cwd="${cwd}",call="${tool_use_id}"},timeout=' +
+    TOOL_TIMEOUT_SECONDS +
+    ',onFailure="block"}]}]',
   `hooks.state={"${COMMAND_HOOK.key}"={trusted_hash="${COMMAND_HOOK.hash}"}}`,
 ];
 export type ToolServers = Readonly<
@@ -291,14 +293,14 @@ const worktreeWriteRoots = (git: GitWorktree | undefined): string[] => {
 };
 
 /**
- * Read-only turns run clean and ask nothing. Write turns can write in the chat's folder and,
+ * Read-only turns run clean and ask nothing. By default write turns can write in the chat's folder and,
  * in a work lane, the Git paths needed to commit and merge on the channel's branch. The sandbox
  * protects hooks, Git settings, packed-refs, branches outside the channel, and the lane's HEAD,
  * commondir, gitdir, and config.worktree. In an isolate the folder is the agent's own clone, whose
  * work leaves only through the host's checks, so its whole Git folder is writable. The VM is the
  * network sandbox for both access modes. Codex needs network access there to reach the Unix
- * socket through which the host answers neuve. Attended write turns ask on request. Unattended
- * turns ask nothing.
+ * socket through which the host answers neuve. Full access removes the workspace restriction.
+ * The command hook still runs. Unattended requests reach only the channel's grant check.
  */
 export const turnSettings = (
   workspace: TurnWorkspace,
@@ -316,7 +318,9 @@ export const turnSettings = (
     : {
         configuration: "own",
         approvalPolicy:
-          approvals === "ask" || commands?.hasAllow ? "on-request" : UNATTENDED,
+          !commands?.fullAccess && (approvals === "ask" || commands?.hasAllow)
+            ? "on-request"
+            : UNATTENDED,
         sandboxPolicy: commands?.fullAccess
           ? isolated
             ? { type: "externalSandbox", networkAccess: "enabled" }

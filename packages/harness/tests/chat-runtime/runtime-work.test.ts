@@ -83,6 +83,15 @@ test.each([
           }
         : {}),
     });
+    const commands = {
+      fullAccess: true,
+      hasAllow: false,
+      allows: () => true,
+      check: async () => undefined,
+    };
+    runtime.bridge.attachCommandPermissions((chat) =>
+      chat === runtime.conversation.id ? commands : undefined,
+    );
     try {
       await runtime.conversation.configure({ cwd: "/work/lane" }, context);
       let planning = false;
@@ -136,6 +145,11 @@ test.each([
       ).toEqual([["question"], [], ["question"]]);
       expect(fake.opened.map(({ policy }) => policy.approvalPolicy)).toEqual(
         ownTools ? ["ask", "allow", "ask"] : ["allow", "allow", "allow"],
+      );
+      expect(fake.opened.map(({ policy }) => policy.commands)).toEqual(
+        ownTools
+          ? [commands, undefined, commands]
+          : [undefined, undefined, undefined],
       );
       if (devtools) {
         expect(

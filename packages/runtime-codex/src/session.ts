@@ -154,6 +154,8 @@ interface Turn {
   retries: number;
   readonly approvals: Map<string, Pending>;
   readonly commandChecks: AbortController;
+  /** Only a call admitted by this turn's hook can receive an automatic sandbox grant. */
+  readonly checked: Set<string>;
   readonly calls: Map<
     string,
     { readonly toolName: string; readonly controller: AbortController }
@@ -675,6 +677,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
             if (!active.work.has(item.data.id))
               reportWorkStart(active, item.data, work);
             active.work.delete(item.data.id);
+            active.checked.delete(item.data.id);
             emit({
               type: "work.finished",
               turnId: active.id,
@@ -930,22 +933,19 @@ export const openCodexSession = Effect.fnUntraced(function* (
           const active = turn;
           if (
             kind === "command" &&
+            policy.commands?.hasAllow &&
             active?.configuration === "own" &&
-            matches(active, asked.turnId) &&
             !active.interrupt &&
-            policy.commands &&
-            request.method === "item/commandExecution/requestApproval" &&
-            request.params.threadId === threadId &&
-            (executor === undefined
-              ? request.params.environmentId == null ||
-                request.params.environmentId === "local"
-              : request.params.environmentId === "isolate")
+            active.checked.delete(asked.itemId)
           ) {
-            const action = describeApproval(request);
+            const grant = Decode.CommandGrant.safeParse(request.params).data;
             if (
-              action.kind === "command" &&
-              !action.network &&
-              policy.commands.allows(action.command)
+              grant &&
+              grant.threadId === threadId &&
+              matches(active, grant.turnId) &&
+              (grant.environmentId ?? "local") ===
+                (executor ? "isolate" : "local") &&
+              policy.commands.allows(grant.command)
             )
               return { result: { decision: "accept" } };
           }
@@ -1589,7 +1589,15 @@ export const openCodexSession = Effect.fnUntraced(function* (
             return "There is no active write turn.";
           const scope = AbortSignal.any([signal, active.commandChecks.signal]);
           const refusal = await commands.check(command, cwd, call, scope);
-          return scope.aborted ? "Stopped." : refusal;
+          if (scope.aborted) return "Stopped.";
+          if (
+            !refusal &&
+            !commands.fullAccess &&
+            commands.hasAllow &&
+            commands.allows(command)
+          )
+            active.checked.add(call);
+          return refusal;
         }),
     ).pipe(
       Scope.provide(sessionScope),
@@ -1690,6 +1698,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
         retries: 0,
         approvals: new Map(),
         commandChecks: new AbortController(),
+        checked: new Set(),
         calls: new Map(),
         work: new Map(),
       };

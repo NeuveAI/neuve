@@ -20,6 +20,7 @@ export function commandHookActive(
     source: z.literal("sessionFlags"),
     eventName: z.literal("preToolUse"),
     handlerType: z.literal("mcpTool"),
+    matcher: z.literal("Bash"),
     server: z.literal("neuve"),
     tool: z.literal(hook.tool),
     enabled: z.literal(true),
@@ -37,6 +38,28 @@ export function commandHookActive(
     ]),
   }).safeParse(value).success;
 }
+
+/** An automatic answer can approve one ordinary command, never an additional permission. */
+export const CommandGrant = z.strictObject({
+  kind: z.literal("command"),
+  threadId: text,
+  turnId: text,
+  itemId: text,
+  startedAtMs: z.number().optional(),
+  approvalId: z.null().optional(),
+  environmentId: z.enum(["local", "isolate"]).nullish(),
+  command: text.min(1),
+  cwd: text.min(1),
+  reason: text.nullish(),
+  commandActions: z.array(z.unknown()).nullish(),
+  proposedExecpolicyAmendment: z.array(text).nullish(),
+  proposedNetworkPolicyAmendments: z.null().optional(),
+  networkApprovalContext: z.null().optional(),
+  availableDecisions: z
+    .array(z.unknown())
+    .refine((items) => items.includes("accept"))
+    .nullish(),
+});
 
 export const Initialize = loose({ userAgent: text });
 

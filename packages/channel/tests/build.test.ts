@@ -144,6 +144,22 @@ async function buildAt(watch: Watch, index: number, kind: Build["state"]["kind"]
 	return event.builds[index]!;
 }
 
+test("moving an isolated channel to the host keeps restrictions but requires fresh grants", async () => {
+	const { fixture } = await setup({ isolates: door().isolates });
+	const previous = { shared: false, isolated: true, permissions: { mode: "default" as const, deny: [], ask: [], allow: [] } };
+	const permissions = { mode: "full-access" as const, deny: ["git push *"], ask: ["bun run *"], allow: ["git *"] };
+	const save = { op: "permissions" as const, author: OWNER, previous, permissions };
+	await fixture.request(save);
+	await fixture.restart();
+	expect(await fixture.channel.info()).toMatchObject({ isolated: true, permissions });
+	delete fixture.options.build!.isolates;
+	await fixture.restart();
+	expect(await fixture.channel.info()).toMatchObject({
+		isolated: false, permissions: { mode: "default", allow: [], ask: permissions.ask, deny: permissions.deny },
+	});
+	await expect(fixture.request({ ...save, previous: { ...previous, permissions } })).rejects.toThrow("access changed");
+});
+
 test("the approved plan's implementer inherits channel rules without inheriting coordinator authority", async () => {
 	const { fixture, watch, draft, approve, worktrees } = await setup();
 	await fixture.request({ op: "permissions", author: OWNER,

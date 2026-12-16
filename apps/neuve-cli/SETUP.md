@@ -64,6 +64,24 @@ An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/ne
 
 On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrade` offer, once per machine, to install Apple's `container` with Homebrew and start it (`container system start --enable-kernel-install`), or only to start it when it is installed. Without Homebrew, setup names its signed package at <https://github.com/apple/container/releases>. When the container answers as `neuve workspace` starts (started first when it is installed but stopped), each chat's commands and file edits run in its own isolate, a micro-VM with its own clone of the chat's folder. Declined, missing, or on a Mac that can't run it, chats work in the Mac's folders. `neuve doctor` lists the step while it waits for an answer.
 
+## Channel permissions
+
+Open the lock in the Ace channel header. The owner can change **Permissions** while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings.
+
+| Mode | When no shell rule matches |
+| --- | --- |
+| Default | The runtime keeps its usual permissions. |
+| Ask before running unmatched commands | An attended chat asks for this command. An unattended chat skips it and can continue. |
+| Full access | Commands and file changes can proceed without a workspace prompt. Check the location shown before confirming. |
+
+Give each shell pattern its own line. For example, put `git status *` and `bun test *` in **Allow**, `git push *` in **Ask** and `git push origin main` in **Deny**. The first two can run automatically. A push to a feature branch asks, and the exact push to `origin main` is blocked even in Full access. An unattended chat skips any command that needs an answer.
+
+- `*` matches any text. A trailing ` *` also matches no arguments. Matching is case-sensitive. Each list accepts up to 100 patterns of up to 512 characters.
+- Built-in blocks and Deny win over Ask. Ask wins over Allow. Every command in a chain must match Allow for the rule to approve the whole call. A redirect, assignment or variable expansion gets no automatic grant from an Allow rule.
+- The harness checks for direct destructive commands such as recursive removal of the home folder, disk erasure and deleting remote branches. Only an approved plan’s coordinator can force-push. A rule can restrict that chat further.
+- On the host, Full access runs with your files, credentials and network. A matching Allow can let Codex run that command outside its work lane. A shell rule cannot control what a program or script does internally. Use the [isolate setup](#isolates) for a VM boundary. When a channel leaves its VM, Ace drops Full access and Allow grants on the host. Ask and Deny still apply.
+- Plan mode stays read-only. These settings never answer a question, approve a plan or decide a human-required review. Desktop tools have their own switch.
+
 ## Review settings
 
 Your own [review settings](../../packages/harness/src/settings.ts) choose the model a review runs on. They live outside every repository, at `~/Library/Application Support/Neuve/settings.json` on macOS and `~/.config/neuve/settings.json` elsewhere. Without the file, reviews run on the Anthropic route.

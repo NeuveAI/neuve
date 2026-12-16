@@ -3,10 +3,9 @@ import type { Context } from "@earendil-works/chord";
 import type { SystemMessage } from "@earendil-works/pi-ai";
 import type { SessionPolicy } from "@neuve/runtime";
 import { AgentDoc, ToolTask, defineDoc, defineExtension, GenerationTask, hook, type ConversationId, type Harness } from "@earendil-works/pi-durable";
-import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type Event, type Request } from "./protocol";
+import { ApprovalRequestsDefinition, ChannelRefusal, type ApprovalRequest, type ApprovalRequestsState, type ChannelPermissions, type Event, type Request } from "./protocol";
 import type { PersonWaits } from "./questions";
 import { commandDecision } from "./permissions";
-import type { ChannelPermissions } from "./protocol";
 import type { Log } from "./log";
 import { isAgent } from "./room";
 
@@ -106,9 +105,9 @@ export class Approvals {
 	}
 
 	async answer(harness: Harness, chat: ConversationId, answer: ApprovalAnswer) {
-		await openApproval(harness, chat, answer);
 		const { requestId, decision } = answer;
 		if (this.#commands.get(requestId)?.chat === chat) return openApproval(harness, chat, answer, true);
+		await openApproval(harness, chat, answer);
 		if (await this.#send?.(chat, { requestId, decision }, () => openApproval(harness, chat, answer, true))) return;
 		await openApproval(harness, chat, answer);
 		throw new Error("This answer could not be delivered, so it was not applied.");

@@ -22,12 +22,14 @@ const MAX_PATTERNS = 100;
 const MAX_LENGTH = 512;
 
 const LISTS = [
-	{ key: "allow", label: "Allow", hint: "Runs without asking when every command in it matches." },
-	{ key: "ask", label: "Ask", hint: "Sends a permission request. Refused when the chat isn't attended." },
-	{ key: "deny", label: "Deny", hint: "Refused." },
+	{ key: "allow", label: "Allow", hint: "Run when every command matches.", example: "git status *\nbun test *" },
+	{ key: "ask", label: "Ask", hint: "Ask every time. Unattended chats skip the command.", example: "git push *" },
+	{ key: "deny", label: "Deny", hint: "Block even in Full access.", example: "curl *\nnpm publish *" },
 ] as const;
 
 type List = (typeof LISTS)[number]["key"];
+
+export const ASK_FIRST = "Ask before running unmatched commands";
 
 /** What the host checks a change against: the access the person saw when they opened the dialog. */
 export type Access = { permissions: ChannelPermissions; shared: boolean; isolated: boolean };
@@ -101,6 +103,8 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 	const stale = !sameAccess(opened, access);
 	const reach = fullAccessReach(channel, opened.isolated, owner, people);
 	const ready = owner && changed && valid && !stale && !saving;
+	/** An allowed command reaches beyond the chat's folder on the host, which needs saying before saving. */
+	const outside = !opened.isolated && next.allow.length > 0;
 
 	// Render only watch-confirmed values: the dialog closes once the host accepts the change.
 	function send() {
@@ -129,8 +133,8 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
 					<DialogDescription>
-						For every chat in this channel, including agents on approved plans. Questions, plan approval
-						and reviews stay with people, and plan mode stays read-only.
+						For tasks and approved plans in this channel. Plan mode stays a separate, read-only session.
+						Questions, plan approval and human-required review always go to a person.
 					</DialogDescription>
 				</DialogHeader>
 				<form
@@ -148,7 +152,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							value="default"
 							checked={mode === "default"}
 							title="Default"
-							detail="Each runtime decides when to ask."
+							detail="Use each runtime's usual permissions."
 							disabled={!owner || saving}
 							onChange={() => setMode("default")}
 						/>
@@ -156,8 +160,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							name={`${id}-mode`}
 							value="ask"
 							checked={mode === "ask"}
-							title="Ask first"
-							detail="A shell command no rule allows sends a permission request."
+							title={ASK_FIRST}
 							disabled={!owner || saving}
 							onChange={() => setMode("ask")}
 						/>
@@ -166,14 +169,17 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							value="full-access"
 							checked={mode === "full-access"}
 							title="Full access"
-							detail={`Commands and file changes run without asking, ${reach}.`}
+							detail={`Run commands and file changes without asking, ${reach}.`}
 							disabled={!owner || saving}
 							onChange={() => setMode("full-access")}
 						/>
 					</fieldset>
 					<fieldset className="flex flex-col gap-2" aria-describedby={`${id}-rules`}>
-						<legend className="mb-1 text-xs font-medium">Shell command rules</legend>
-						{LISTS.map(({ key, label, hint }) => (
+						<legend className="text-xs font-medium">Shell command rules</legend>
+						<p className="text-xs">
+							One pattern per line. Use <code>*</code> for any text.
+						</p>
+						{LISTS.map(({ key, label, hint, example }) => (
 							<div key={key} className="flex flex-col gap-1">
 								<label htmlFor={`${id}-${key}`} className="text-xs">
 									<span className="font-medium">{label}.</span> {hint}
@@ -186,9 +192,12 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 									spellCheck={false}
 									autoCapitalize="off"
 									autoCorrect="off"
-									placeholder={owner ? "One pattern per line" : "None"}
+									placeholder={owner ? example : "None"}
 									aria-invalid={!!problems[key] || undefined}
-									aria-describedby={problems[key] ? `${id}-${key}-problem` : undefined}
+									aria-describedby={[
+										problems[key] && `${id}-${key}-problem`,
+										key === "allow" && outside && `${id}-outside`,
+									].filter(Boolean).join(" ") || undefined}
 									className="min-h-10 w-full resize-y rounded-md squircle border border-input bg-input/20 px-2 py-1 font-mono text-xs/relaxed outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 read-only:bg-transparent aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:read-only:bg-transparent"
 									onChange={(event) => setText({ ...text, [key]: event.target.value })}
 								/>
@@ -197,24 +206,24 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 										{problems[key]}
 									</p>
 								)}
+								{key === "allow" && outside && (
+									<p id={`${id}-outside`} className="text-xs">
+										Codex can run allowed commands outside the chat's folder, {reach}.
+									</p>
+								)}
 							</div>
 						))}
 						<details id={`${id}-rules`} className="text-xs">
 							<summary className="cursor-pointer font-medium">How rules match</summary>
 							<ul className="mt-1 flex list-disc flex-col gap-1 pl-4">
 								<li>
-									<code>*</code> matches any text, and <code>git status *</code> also matches{" "}
-									<code>git status</code>.
+									<code>git status *</code> also matches <code>git status</code>.
 								</li>
 								<li>
-									Deny wins over Ask, and Ask over Allow, in every mode. Neuve's built-in blocks on
-									destructive commands always apply.
+									Deny wins over Ask, and Ask over Allow. Neuve's built-in blocks on destructive
+									commands always apply.
 								</li>
-								<li>
-									An Allow covers that command only, never a permission request for another action.
-									Under Codex it also lets the command run outside the chat's folder
-									{opened.isolated ? ", still inside the sandbox." : "."}
-								</li>
+								<li>An Allow covers only that command, not a separate permission for another action.</li>
 								<li>Rules check the command an agent runs, not what a script it starts does.</li>
 								<li>Save while the channel is idle.</li>
 							</ul>
@@ -281,7 +290,7 @@ function Mode({ name, value, checked, disabled, title, detail, onChange }: {
 	checked: boolean;
 	disabled: boolean;
 	title: string;
-	detail: string;
+	detail?: string;
 	onChange: () => void;
 }) {
 	return (
@@ -296,7 +305,8 @@ function Mode({ name, value, checked, disabled, title, detail, onChange }: {
 				className="mt-0.5 accent-primary"
 			/>
 			<span className="min-w-0 text-xs wrap-anywhere">
-				<span className="font-medium">{title}.</span> {detail}
+				<span className="font-medium">{title}.</span>
+				{detail && ` ${detail}`}
 			</span>
 		</label>
 	);
