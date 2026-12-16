@@ -24,6 +24,7 @@ import {
   refuseCredentials,
   writeJson,
 } from "./store/files.ts";
+export { endpointTools } from "./endpoint-tools.ts";
 
 // The isolated workspace's commands and host share its Records registry and keychain.
 function isolatedSettings() {

@@ -47,7 +47,12 @@ const server = Bun.serve({
 			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":"blue"}'}}]});
 			return new Response(events + chunk({error:{message:"private response"}}), {headers:{"Content-Type":"text/event-stream"}});
 		}
-		if (behavior === "reasoning" && !body.reasoning_effort && call) {
+		if (["repeat", "collision", "partial", "distinct"].includes(behavior)) {
+			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":"blue","n":1}'}}]});
+			const id = behavior === "collision" ? "one" : "two";
+			const args = behavior === "repeat" ? '{"n":1, "value":"blue"}' : behavior === "partial" ? '{"value":"red"' : '{"value":"red"}';
+			events += emit({tool_calls:[{index:1,id,type:"function",function:{name:"echo",arguments:args}}]}, "tool_calls");
+		} else if (behavior === "reasoning" && !body.reasoning_effort && call) {
 			events += emit({reasoning: "test"}, "length");
 		} else if (call) {
 			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":'}}]});
@@ -166,6 +171,17 @@ try {
 	assert.equal(cut.stopReason,"error");
 	assert.match(cut.errorMessage ?? "", /did not run/);
 	assert(!cut.content.some(part => part.type === "toolCall"));
+	for (behavior of ["repeat", "collision", "partial"]) {
+		const invalid = await ask();
+		assert.equal(invalid.stopReason, "error", behavior);
+		assert.match(invalid.errorMessage ?? "", /tool call/);
+		assert.equal(invalid.usage.output, 3);
+		assert(!invalid.content.some(part => part.type === "toolCall"));
+	}
+	behavior = "distinct";
+	const valid = await ask();
+	assert.equal(valid.stopReason, "toolUse");
+	assert.equal(valid.content.filter(part => part.type === "toolCall").length, 2);
 	behavior = "throttled";
 	const limitedReply = await ask();
 	assert.equal(limitedReply.stopReason,"error");

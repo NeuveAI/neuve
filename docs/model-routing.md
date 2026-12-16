@@ -75,6 +75,8 @@ An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic 
 
 If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. A chat bound to it stays on hold. Try again after the wait shown in routing.
 
+If a server sends incomplete tool arguments or repeats the same tool and arguments in one response, Ace and Neuve run none of those calls. A model can issue distinct calls together and repeat a call after seeing the result.
+
 ## Review a change
 
 Pin an immutable deployment revision and test tools, usage and structured output. An alias alone cannot guarantee stable weights. A changed response model needs a new check. Compatible servers support effort off. Reviews requiring explicit effort need a route that supports it.

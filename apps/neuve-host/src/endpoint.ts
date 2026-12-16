@@ -7,7 +7,7 @@ import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
 import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, enforceRoute, readRouting, resolveEndpointKey,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, enforceRoute, readRouting, resolveEndpointKey,
 } from "@neuve/runtime/routing-store";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
@@ -37,11 +37,13 @@ export async function discover(baseUrl: string, key?: string, transport = fetch)
 }
 
 function observation() {
+	const tools = endpointTools();
 	let modelId: string | undefined;
 	let measured = false;
 	let changed = false;
 	return {
 		observe(data: unknown) {
+			tools.observe(data);
 			const parsed = chunk.safeParse(data);
 			if (parsed.success) {
 				modelId ??= parsed.data.model;
@@ -51,6 +53,7 @@ function observation() {
 		},
 		get modelId() { return changed ? undefined : modelId; },
 		get measured() { return measured; },
+		problem: tools.problem,
 	};
 }
 
@@ -125,7 +128,7 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 		modelId = seen.modelId;
 		limited ||= message.stopReason === "length" && message.content.some(c => c.type === "thinking");
 		measured &&= seen.measured && message.usage.input + message.usage.cacheRead > 0 && message.usage.output > 0;
-		return message;
+		if (!seen.problem(message)) return message;
 	}
 	const text = await run({messages: [question("Reply with just the word OK.")]});
 	if (!text || !hasText(text) || !modelId) return {limited, modelId, verified: undefined};
@@ -173,13 +176,13 @@ function provider(endpoint: Endpoint) {
 		});
 		void (async () => {
 			for await (const event of source) {
-				// Pi represents missing rates and an explicit zero price with the same numeric total.
-				if (endpoint.rates && seen.measured && event.type === "done") {
-					Object.assign(event.message.usage.cost, {neuvePriced: true});
-				}
-				if (event.type === "done" && seen.modelId !== endpoint.verified?.modelId) {
-					stream.push({type: "error", reason: "error", error: {
-						...event.message, content: [], stopReason: "error", errorMessage: "The server changed its model. Test the endpoint again.",
+				if (event.type === "done") {
+					// Pi represents missing rates and an explicit zero price with the same numeric total.
+					if (endpoint.rates && seen.measured) Object.assign(event.message.usage.cost, {neuvePriced: true});
+					const errorMessage = seen.modelId !== endpoint.verified?.modelId
+						? "The server changed its model. Test the endpoint again." : seen.problem(event.message);
+					stream.push(!errorMessage ? event : {type: "error", reason: "error", error: {
+						...event.message, content: [], stopReason: "error", errorMessage,
 					}});
 				} else if (event.type === "error" && event.reason !== "aborted") {
 					const content = event.error.content.filter(part => part.type !== "toolCall");

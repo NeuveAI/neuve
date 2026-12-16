@@ -243,6 +243,16 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
       response("absent", submit, "tool_calls", { missing: true }),
       response("remap", submit, "tool_calls", { model: "other" }),
       response("bad-cache", submit, "tool_calls", { cached: 121 }),
+      response(
+        "repeated",
+        {
+          tool_calls: [
+            ...submit.tool_calls,
+            { ...submit.tool_calls[0]!, index: 1, id: "another" },
+          ],
+        },
+        "tool_calls",
+      ),
       response("valid", submit, "tool_calls"),
     );
     for (const _ of [1, 2, 3])
@@ -250,11 +260,15 @@ test("a compatible review refuses truncation, missing usage, changed models, ove
     const malformed = await ask("Review");
     expect(malformed.stopReason).toBe("error");
     expect(malformed.usage.totalTokens).toBe(0);
+    const repeated = await ask("Review");
+    expect(repeated.stopReason).toBe("error");
+    expect(repeated.usage.totalTokens).toBe(130);
+    expect(repeated.content).toHaveLength(0);
     expect((await ask("Review")).stopReason).toBe("toolUse");
     expect((await ask("x".repeat(90_000))).stopReason).toBe("error");
     save({ ...profile, revision: "updated" });
     expect((await ask("Review")).stopReason).toBe("error");
-    expect(server.received).toHaveLength(5);
+    expect(server.received).toHaveLength(6);
   }));
 
 // An explicit local smoke test exercises the server's own chat template, tool parser and schema support.

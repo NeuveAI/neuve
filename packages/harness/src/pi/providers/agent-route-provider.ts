@@ -4,6 +4,7 @@ import {
   endpointFetch,
   endpointHeaders,
   endpointSchema,
+  endpointTools,
   enforceRoute,
   resolveEndpointKey,
 } from "@neuve/runtime/routing-store";
@@ -1012,6 +1013,11 @@ const runCall = (input: {
         ],
       };
     telemetry.finish(message, failed?.failure.kind, parent.reason);
+    if (failed && input.route.provider === "compatible")
+      message = {
+        ...message,
+        content: message.content.filter((part) => part.type !== "toolCall"),
+      };
     outer.push(
       outcomeOf(message) === "completed"
         ? {
@@ -1592,6 +1598,7 @@ const compatibleProvider = (
           throw new Error("Missing endpoint key");
         const open: Open = (call, signal, touch) => {
           let observed = false;
+          const tools = endpointTools();
           call.validate = (message) => {
             if (
               !observed ||
@@ -1626,6 +1633,8 @@ const compatibleProvider = (
                 kind: "invalid_request",
                 detail: "The final generation must not invoke tools.",
               };
+            const problem = tools.problem(message);
+            if (problem) return { kind: "invalid_request", detail: problem };
           };
           return openAiCompletions(
             target as Model<"openai-completions">,
@@ -1645,6 +1654,7 @@ const compatibleProvider = (
                 () => touch("event"),
                 async (_name, event) => {
                   touch("event");
+                  tools.observe(event);
                   if (isObject(event)) {
                     if (typeof event.model === "string" && event.model) {
                       observed = true;
