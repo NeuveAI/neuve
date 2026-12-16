@@ -413,7 +413,7 @@ jobs:
           for i in $(seq 1 20); do
           echo "probe iteration $i"
           dbus-run-session -- bash -eu <<'SH' || true
-          export XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
           printf '%s' test-only | gnome-keyring-daemon --unlock --components=secrets
           gnome-keyring-daemon --start --components=secrets
           export NEUVE_TEST_SECRET_BUS="${DBUS_SESSION_BUS_ADDRESS:?}"
