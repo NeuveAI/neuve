@@ -3,10 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  createModels,
+  createProvider,
   InMemoryCredentialStore,
   Type,
   type Models,
 } from "@earendil-works/pi-ai";
+import { stream as completions } from "@earendil-works/pi-ai/api/openai-completions";
+import {
+  endpointFetch,
+  endpointHeaders,
+  endpointModel,
+} from "@neuve/runtime/routing-store";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { CallRecord } from "../../../src/pi/capture/dump.ts";
 import { retainedContext } from "../../../src/pi/capture/retained-context.ts";
@@ -122,6 +130,87 @@ test("native provider catalogs, prices, effort, availability and private auth re
   expect(wrapped.getModelsOfType("chat", "openai")).toEqual(
     defaults.getModels("openai"),
   );
+});
+
+test("the first keyless HTTP call has no credential history and still records its actual request", async () => {
+  const server = local(
+    () =>
+      new Response(
+        'data: {"id":"local","model":"tiny","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  );
+  const endpoint = {
+    id: "test",
+    location: "local" as const,
+    auth: "none" as const,
+    modelId: "tiny",
+    baseUrl: server.server.url.origin + "/v1",
+    contextWindow: 8192,
+    maxOutputTokens: 256,
+  };
+  const model = endpointModel(endpoint);
+  const models = createModels();
+  models.setProvider(
+    createProvider({
+      id: model.provider,
+      models: [model],
+      auth: {
+        apiKey: {
+          name: "local",
+          check: async () => ({ type: "api_key", source: "local" }),
+          resolve: async () => ({ auth: {}, source: "local" }),
+        },
+      },
+      api: {
+        stream: (_target, context, options) =>
+          completions(model, context, {
+            ...options,
+            apiKey: "keyless",
+            headers: endpointHeaders(endpoint),
+            fetch: endpointFetch(endpoint, options?.fetch),
+          }),
+        streamSimple: () => {
+          throw new Error("not used");
+        },
+      },
+    }),
+  );
+  const root = mkdtempSync(join(directory, "local-"));
+  const source = join(root, "source");
+  mkdirSync(source, { mode: 0o700 });
+  const ownership = SourceOwnership.acquire(source);
+  const inspection = createPrivateInspection({
+    ownership,
+    source,
+    directory: join(root, "private"),
+    excludedRoots: [source],
+  });
+  const events: ModelCaptureEvent[] = [];
+  try {
+    const wrapped = captureNativeModels(models, {
+      capture: (e) => events.push(e),
+      credentialInspection: inspection,
+      runId: "keyless",
+    });
+    const reply = await wrapped.complete(model, {
+      messages: [{ role: "user", content: "hello", timestamp: 1 }],
+    });
+    expect(reply.stopReason).toBe("stop");
+    expect(server.received).toHaveLength(1);
+    expect(server.received[0]!.headers.has("authorization")).toBe(false);
+    expect(events.find((e) => e.type === "model.request")).toMatchObject({
+      credentialCoverage: "none",
+      body: { status: "sent", json: server.received[0]!.body },
+    });
+    expect(events.find((e) => e.type === "model.end")).toMatchObject({
+      outcome: "completed",
+    });
+  } finally {
+    server.server.stop(true);
+    inspection.close();
+    ownership.release();
+  }
 });
 
 test("actual pinned Anthropic SDK captures the HTTP body and offered tools, preserves execution and privately guards auth", async () => {

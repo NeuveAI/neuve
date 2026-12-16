@@ -42,7 +42,7 @@ const OPTIONS = {
 const COMMANDS = [
 	"agents", "answer", "archive", "ask", "backup", "chat", "delete", "desktop",
 	"directory", "export", "fork", "help", "import", "info", "key", "kill",
-	"logs", "ls", "model", "models", "move", "new", "open", "plan", "project",
+	"logs", "ls", "model", "models", "move", "new", "open", "plan", "project", "routing",
 	"rename", "restore", "say", "serve", "stop", "tab", "tabs", "unarchive",
 	"watch", "web",
 ];

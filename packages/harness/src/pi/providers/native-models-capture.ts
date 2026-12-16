@@ -145,6 +145,10 @@ export const captureNativeModels = (
       throw error;
     };
     const capture = options.capture;
+    // A first keyless HTTP request creates no credential epoch. Any earlier epochs still apply.
+    const mayHaveNoEpoch = () =>
+      current?.writes.lostRegistration === true ||
+      (current?.actualHttp === true && !current.guarded);
     const checkedWrite = async (event: ModelCaptureEvent) => {
       const evidence = eventEvidence(
         jsonCopy(event),
@@ -166,7 +170,7 @@ export const captureNativeModels = (
                 });
             },
             undefined,
-            current?.writes.lostRegistration,
+            mayHaveNoEpoch(),
           )
         ).data;
       }
@@ -429,7 +433,7 @@ export const captureNativeModels = (
                 });
             },
             undefined,
-            current.writes.lostRegistration,
+            mayHaveNoEpoch(),
           );
         if (exposed) {
           if (current.guarded)
@@ -457,7 +461,7 @@ export const captureNativeModels = (
               options.credentialInspection,
               () => {},
               undefined,
-              current.writes.lostRegistration,
+              mayHaveNoEpoch(),
             )
           ).data;
         return typeof data === "string"

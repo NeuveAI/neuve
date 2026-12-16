@@ -412,7 +412,7 @@ const record = async (call: Call, event: ModelCaptureEvent) => {
             });
         },
         call.signal,
-        call.captureWrites.lostRegistration,
+        call.captureWrites.lostRegistration || call.credentialGuard === false,
       );
       data = historical.data;
     }
@@ -505,7 +505,7 @@ const inspectNativeCredentials = async (
           });
       },
       call.signal,
-      call.captureWrites.lostRegistration,
+      call.captureWrites.lostRegistration || call.credentialGuard === false,
     );
   }
   const evidence = eventEvidence(
@@ -617,6 +617,7 @@ const observedFetch = (
       ([name, value]) =>
         /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
     );
+    call.credentialGuard = authenticated;
     if (authenticated && call.credentialInspection !== "ephemeral") {
       try {
         await call.captureWrites.register(
@@ -647,21 +648,12 @@ const observedFetch = (
       api: target.model.api,
       path: url.pathname,
       headerNames: [...new Headers(init?.headers).keys()].sort(),
-      credentialCoverage: [...headers].some(
-        ([name, value]) =>
-          /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-      )
-        ? "required"
-        : "none",
+      credentialCoverage: authenticated ? "required" : "none",
       body: RequestBody.parse(
         eventEvidence(Json.parse(requestBody(init?.body)), headers).data,
       ),
     });
     call.requested = true;
-    call.credentialGuard = [...headers].some(
-      ([name, value]) =>
-        /authorization|api[-_]?key|cookie/i.test(name) && value !== "",
-    );
     if (call.credentialGuard) {
       if (call.credentialInspection === "ephemeral")
         try {

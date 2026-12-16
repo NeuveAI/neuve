@@ -230,9 +230,10 @@ async function complete(
 	maxTokens: number,
 	signal: AbortSignal,
 ) {
+	if (signal.aborted) return;
 	const inputTokens = estimateTextTokens(systemPrompt) + estimateTextTokens(input);
 	const selection = await pick(work, inputTokens, maxTokens);
-	if (!selection) return;
+	if (!selection || signal.aborted) return;
 	const { transport, model, decision, account, subscription } = selection;
 	// Thinking makes these several times slower; use the least a model allows.
 	const levels = getSupportedThinkingLevels(model);

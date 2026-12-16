@@ -9,6 +9,7 @@ import type { RoutingView, RoutingUsage } from "../../src/protocol";
 const { startHost } = await import("../../src/host");
 const { GatewayClient } = await import("../../src/private-gateway-client");
 const { routingCommand } = await import("../../src/routing-cli");
+const { parseHostArgs } = await import("../../src/cli-args");
 const { dispatchGateway } = await import("../../src/gateway-extensions");
 const { models } = await import("../../src/keys");
 const { probe, refreshEndpoints } = await import("../../src/endpoint");
@@ -70,7 +71,10 @@ try {
 	const before = await client.request<RoutingView>({op:"routing"});
 	assert.deepEqual(before.config.endpoints,[]);
 	const catalog = models();
-	const cli = (args:string[],body:unknown) => routingCommand(args, request => client.request(request), async()=>JSON.stringify(body));
+	const cli = (args:string[],body:unknown) => {
+		const {positionals} = parseHostArgs(["routing",...args,"--json"],"ace");
+		return routingCommand(positionals.slice(1), request => client.request(request), async()=>JSON.stringify(body));
+	};
 	const discover = {baseUrl:endpoint.baseUrl,endpointId:endpoint.id,auth:endpoint.auth};
 	assert.deepEqual(await cli(["discover"],{...discover,key}), ["team/model"]);
 	assert.equal(attempts[0]?.path, "/tenant/v1/models");

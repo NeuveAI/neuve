@@ -263,7 +263,10 @@ export function endpointFetch(
       }
       if (endpoint.auth === "key" && !headers.has("authorization"))
         throw new Error("An endpoint API key is required.");
-      const result = await fetcher(request, {
+      const result = await fetcher(request.url, {
+        method: request.method,
+        body: await request.text(),
+        signal: request.signal,
         headers,
         redirect: "error",
         credentials: "omit",

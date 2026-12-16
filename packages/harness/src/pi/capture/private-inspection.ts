@@ -1230,7 +1230,7 @@ export class PrivateInspection {
     readonly json: CredentialJson;
     readonly budget: InspectionBudget;
     readonly signal?: AbortSignal;
-    /** A live call with a lost registration may have no historical epochs to observe. */
+    /** A keyless HTTP call or a lost registration may have no historical epochs to observe. */
     readonly allowEmpty?: boolean;
   }): Promise<InspectionResult> {
     return this.#inspect(
