@@ -2071,12 +2071,12 @@ export class Channel {
 				const result = await caption(pickFor, group, previous, signal);
 				if (!result) continue;
 				const { text, receipt } = result;
-				const value = { calls: group.calls.map((call) => call.id), text, done: group.closed };
+				// Remember a billed attempt even when it yielded no replacement text.
+				const value = { calls: group.calls.map((call) => call.id), text: text || captions[key]?.text || "", done: group.closed };
 				await this.#harness.commit(async (tx) => {
 					await recordAuxiliary(tx, id, receipt);
-					if (!text) return;
 					(await tx.doc(CaptionsDoc, id)).groups[key] = value;
-					await this.#builds.updateAgent(tx, id, { caption: text });
+					if (text) await this.#builds.updateAgent(tx, id, { caption: text });
 				}, context);
 				if (!text) continue;
 				captions[key] = value;
@@ -2091,7 +2091,7 @@ export class Channel {
 			const { text, receipt } = result;
 			await this.#harness.commit(async (tx) => {
 				await recordAuxiliary(tx, id, receipt);
-				if (text) (await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
+				(await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
 			}, context);
 			if (!text) continue;
 			recaps[key] = { calls, text };
@@ -2236,10 +2236,12 @@ export class Channel {
 	async #replayCaptions(chat: ConversationId, replayedCalls: ReadonlySet<string> | undefined, send: Send) {
 		const captions = await this.#harness.snapshot(CaptionsDoc, chat, context);
 		for (const { calls, text } of Object.values(captions?.groups || {})) {
+			if (!text) continue;
 			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 			send({ kind: "caption", chat, calls, text });
 		}
 		for (const { calls, text } of Object.values(captions?.recaps || {})) {
+			if (!text) continue;
 			if (replayedCalls && !calls.some(call => replayedCalls.has(call))) continue;
 			send({ kind: "recap", chat, calls, text });
 		}

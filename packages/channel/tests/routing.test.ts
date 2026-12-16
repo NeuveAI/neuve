@@ -343,3 +343,40 @@ test("caption and recap choices are scoped, independent and recorded without tra
 	expect(JSON.stringify(rows)).not.toContain("Confidential request");
 	expect(run.faux.state.callCount).toBe(2);
 });
+
+// A billed caption or recap can fail without producing any text worth showing.
+test("an unrelated turn never resends a failed caption or recap", async () => {
+	const { run, config, server, entries, wait } = await setup();
+	const other = { ...local, id: "summary" };
+	config.endpoints.push(other);
+	const recaps = offer(run, other);
+	config.policy.rules = [
+		{ name: "Labels", purpose: "caption", prefer: [route], fallback: "hold" },
+		{ name: "Summaries", purpose: "recap", prefer: [endpointRef(other)], fallback: "hold" },
+	];
+	const watch = await run.watch();
+	const partial = () => fauxAssistantMessage("partial", { stopReason: "length" });
+	server.setResponses(Array.from({ length: 10 }, () => partial()));
+	const first = Promise.withResolvers<void>();
+	recaps.setResponses([
+		() => { first.resolve(); return partial(); },
+		...Array.from({ length: 5 }, () => request =>
+			fauxAssistantMessage(JSON.stringify(request.messages).includes("Next turn") ? "Second recap" : "Repeated recap")),
+	]);
+	for (const text of ["First turn", "Next turn"]) {
+		run.script(fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+		expect(await wait(await run.request({ ...ask, text }))).toBe("done");
+		await first.promise;
+	}
+	await watch.until("recap", event => event.text === "Second recap");
+	expect(watch.of("caption")).toHaveLength(0);
+	expect(watch.of("recap").map(event => event.text)).toEqual(["Second recap"]);
+	expect(recaps.state.callCount).toBe(2);
+	expect(server.state.callCount).toBeLessThanOrEqual(4);
+	const receipts = (await entries()).filter(entry => entry.kind === "neuve.auxiliary-usage");
+	expect(receipts).toHaveLength(server.state.callCount + 2);
+	await run.restart();
+	const replay = await run.watch();
+	expect(replay.of("caption")).toHaveLength(0);
+	expect(replay.of("recap").map(event => event.text)).toEqual(["Second recap"]);
+});
