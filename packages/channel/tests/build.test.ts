@@ -144,6 +144,33 @@ async function buildAt(watch: Watch, index: number, kind: Build["state"]["kind"]
 	return event.builds[index]!;
 }
 
+test("the approved plan's implementer inherits channel rules without inheriting coordinator authority", async () => {
+	const { fixture, watch, draft, approve, worktrees } = await setup();
+	await fixture.request({ op: "permissions", author: OWNER,
+		previous: { shared: false, isolated: false, permissions: { mode: "default", deny: [], ask: [], allow: [] } }, permissions: {
+		mode: "full-access", deny: ["touch denied"], ask: ["touch ask"], allow: ["touch *"],
+	} });
+	const plan = await draft(planText);
+	expect(fixture.channel.coordinates(ROOT_CONVERSATION_ID)).toBe(false);
+	fixture.script(tool("bash", { command: "touch denied" }, "denied"), tool("bash", { command: "touch ask" }, "ask"),
+		tool("bash", { command: "touch allowed" }, "allowed"), fauxAssistantMessage("Done."));
+	await approve(plan);
+	const build = await buildAt(watch, 0, "started");
+	const chat = build.agents[0]!.chat;
+	expect(fixture.channel.coordinates(ROOT_CONVERSATION_ID)).toBe(true);
+	expect(fixture.channel.coordinates(chat)).toBe(false);
+	const agent = await fixture.watch({ op: "watch", chat, approvals: true });
+	try {
+		expect(await agent.until("result", event => event.call === "allowed")).toMatchObject({ error: false });
+		for (const name of ["denied", "ask"]) {
+			expect(await agent.until("result", event => event.call === name)).toMatchObject({ error: true });
+			expect(await Bun.file(join(worktrees[0]!.path, name)).exists()).toBe(false);
+		}
+		expect(await Bun.file(join(worktrees[0]!.path, "allowed")).exists()).toBe(true);
+		expect(agent.of("approval-requests").at(-1)?.requests).toEqual([]);
+	} finally { await agent.stop(); }
+});
+
 // Approval can succeed while the brief, role, inherited settings, or write access silently fail.
 test("approval starts one ownerless implementer with the marked brief and write access", async () => {
 	const run = await setup();

@@ -139,6 +139,7 @@ const kinds = new Map<string, readonly string[]>(
 		role: ["implementer", "reviewer"],
 		previousChatMode: ["plan", "ace"],
 		chatMode: ["plan", "ace"],
+		decision: ["allow", "ask", "deny"],
 		op: [
 			"create",
 			"list",
@@ -162,6 +163,7 @@ const kinds = new Map<string, readonly string[]>(
 			"plan-comment-remove",
 			"plan-comments-send",
 			"approval-answer",
+			"permissions",
 			"changes",
 			"patch",
 			"stop",

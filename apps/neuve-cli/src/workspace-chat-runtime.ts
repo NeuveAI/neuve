@@ -244,7 +244,7 @@ export type WorkerChatRuntime = {
     harness: Harness,
     admission?: Pick<
       WorkerAdmission,
-      "onStop" | "onApprovalAnswer" | "requestAttendance"
+      "onStop" | "onApprovalAnswer" | "requestAttendance" | "commandPermissions"
     >,
   ): void | Promise<void>;
   close(): Promise<void>;

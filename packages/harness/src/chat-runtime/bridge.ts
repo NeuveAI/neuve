@@ -93,6 +93,7 @@ type Generation = {
   owner: string;
   chat?: ConversationId;
   attended: boolean;
+  commands: SessionPolicy["commands"];
   account: AccountName;
   cancellation: AbortController;
   key: string;
@@ -293,6 +294,14 @@ export class ChatRuntimeBridge {
   private readonly now: () => number;
   private approvals?: ApprovalStore;
   private agentAdmission?: AgentAdmission;
+  private commandPermissions?: (
+    chat: ConversationId,
+  ) => SessionPolicy["commands"];
+  attachCommandPermissions(
+    permissions: (chat: ConversationId) => SessionPolicy["commands"],
+  ) {
+    this.commandPermissions = permissions;
+  }
   constructor(private readonly options: BridgeOptions) {
     this.log = options.log ?? (() => {});
     this.now = options.now ?? Date.now;
@@ -390,6 +399,10 @@ export class ChatRuntimeBridge {
           : String(identity.conversation),
       ...(identity === undefined ? {} : { chat: identity.conversation }),
       attended: attendance?.sections?.[ATTENDED_SECTION] === "true",
+      commands:
+        identity && route.capabilities.ownTools
+          ? this.commandPermissions?.(identity.conversation)
+          : undefined,
       account: route.name,
       cancellation: new AbortController(),
       streams: [],
@@ -719,6 +732,7 @@ export class ChatRuntimeBridge {
         deferredTools: gen.deferredTools,
         approvals: route.capabilities.approvals,
         attended: gen.attended,
+        commands: gen.commands,
       },
     );
     const tail = gen.messages.slice(previous.index + 1);
@@ -983,6 +997,7 @@ export class ChatRuntimeBridge {
           deferredTools: gen.deferredTools,
           approvals: route.capabilities.approvals,
           attended: gen.attended,
+          commands: gen.commands,
         },
       ),
       ...(environment === undefined ? {} : { environment }),

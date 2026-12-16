@@ -28,6 +28,13 @@ export const ChatFileSchema = z.discriminatedUnion("status", [
 ]);
 export const ModelRefSchema = z.strictObject({ provider: z.string().min(1), modelId: z.string().min(1) });
 export const ChatModeSchema = z.enum(["ace", "plan"]);
+const patterns = z.array(z.string().trim().min(1).max(512).regex(/^[^\p{Cc}]+$/u, "Use one command pattern per line.")).max(100);
+export const ChannelPermissionsSchema = z.strictObject({
+	mode: z.enum(["default", "ask", "full-access"]),
+	allow: patterns,
+	ask: patterns,
+	deny: patterns,
+});
 const images = z.array(z.strictObject({ mimeType: z.string(), data: z.string() })).optional();
 const files = z.array(z.strictObject({ name: z.string(), text: z.string() })).optional();
 const requestId = z.string().min(1).max(200).refine(value => !reservedReviewRequestId(value), {
@@ -159,8 +166,12 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		op: z.literal("build-merge"), author, build: z.string().regex(/^\d+:[a-f0-9]{64}$/),
 		number: z.int().positive(), head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
 	}),
+	z.strictObject({
+		op: z.literal("permissions"), author, permissions: ChannelPermissionsSchema,
+		previous: z.strictObject({ permissions: ChannelPermissionsSchema, shared: z.boolean(), isolated: z.boolean() }),
+	}),
 	z.strictObject({ op: z.literal("desktop"), author, enabled: z.boolean() }),
-	z.strictObject({ op: z.literal("share"), author, shared: z.boolean() }),
+	z.strictObject({ op: z.literal("share"), author, shared: z.boolean(), fullAccess: z.boolean().optional() }),
 	z.strictObject({ op: z.literal("rename"), author, name: z.string() }),
 	z.strictObject({ op: z.literal("typing"), chat, author }),
 	z.strictObject({ op: z.literal("wait"), submission: id }),

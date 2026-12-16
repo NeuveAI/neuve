@@ -23,7 +23,7 @@ import {
   Scope,
   Stream,
 } from "effect";
-import { launchArguments, turnSettings } from "../src/launch.ts";
+import { COMMAND_HOOK, launchArguments, turnSettings } from "../src/launch.ts";
 import type { LogEntry } from "../src/log.ts";
 import { openCodexSession, type CodexSignInCheck } from "../src/session.ts";
 import {
@@ -1301,6 +1301,138 @@ describe("Codex's requests", () => {
     });
   const answer = (process: Process, id: number) =>
     process.io.written.find((m) => m.id === id && m.method === undefined);
+
+  const guarded: SessionPolicy = {
+    ...policy,
+    commands: {
+      fullAccess: false,
+      hasAllow: true,
+      allows: (command) => command === "git status",
+      check: async (command) =>
+        command === "git status" ? undefined : "Blocked by the channel.",
+    },
+  };
+  const guardedCodex = () =>
+    codex((message, process) => {
+      if (message.method !== "hooks/list" || process.clean) return;
+      return {
+        data: [
+          {
+            hooks: [
+              {
+                eventName: "preToolUse",
+                source: "sessionFlags",
+                key: COMMAND_HOOK.key,
+                currentHash: COMMAND_HOOK.hash,
+                trustStatus: "trusted",
+                enabled: true,
+                handlerType: "mcpTool",
+                server: "neuve",
+                tool: COMMAND_HOOK.tool,
+              },
+            ],
+          },
+        ],
+      };
+    });
+
+  test("an inactive command hook stops the turn before sending work", async () => {
+    const fake = codex();
+    await run(
+      fake,
+      (session, read) =>
+        Effect.gen(function* () {
+          yield* session.startTurn({
+            turnId: "turn",
+            message: "go",
+            workspace: write,
+          });
+          expect(yield* read.next("turn.finished")).toMatchObject({
+            outcome: { status: "failed" },
+          });
+          expect(written(fake.current(), "turn/start")).toHaveLength(0);
+        }),
+      { policy: guarded },
+    );
+  });
+
+  test("an unattended allow answers just the matching command on this turn", async () => {
+    const fake = guardedCodex();
+    await run(
+      fake,
+      (session, read) =>
+        Effect.gen(function* () {
+          yield* startOn(fake, session);
+          const process = fake.current();
+          expect(
+            process.args.some(
+              (s) =>
+                s.startsWith("hooks.PreToolUse=") &&
+                s.includes('onFailure="block"'),
+            ),
+          ).toBe(true);
+          expect(written(process, "turn/start")[0]?.params).toMatchObject({
+            approvalPolicy: "on-request",
+            sandboxPolicy: { type: "workspaceWrite" },
+          });
+          for (const [id, extra] of [
+            [51, {}],
+            [52, { command: "git reset" }],
+            [53, { kind: "writeStdin" }],
+            [54, { turnId: "old" }],
+            [55, { threadId: "other" }],
+            [
+              56,
+              {
+                networkApprovalContext: {
+                  host: "example.com",
+                  protocol: "https",
+                },
+              },
+            ],
+            [57, { kind: "humanCommand" }],
+            [58, { environmentId: "other" }],
+          ] as const) {
+            ask(
+              process,
+              "item/commandExecution/requestApproval",
+              {
+                itemId: String(id),
+                kind: "command",
+                command: "git status",
+                cwd: "/work",
+                ...extra,
+              },
+              id,
+            );
+            yield* until(() => !!answer(process, id));
+            expect(answer(process, id)).toMatchObject({
+              result: { decision: id === 51 ? "accept" : "decline" },
+            });
+          }
+          expect(
+            read.events.some((event) => event.type === "approval.requested"),
+          ).toBe(false);
+          fake.send("turn/completed", completed("completed"));
+          yield* read.next("turn.finished");
+        }),
+      { policy: guarded },
+    );
+  });
+
+  test("Full access keeps the isolate and never changes a read-only turn", () => {
+    const commands = { ...guarded.commands!, fullAccess: true };
+    expect(
+      turnSettings(write, "ask", undefined, false, commands).sandboxPolicy,
+    ).toEqual({ type: "dangerFullAccess" });
+    expect(
+      turnSettings(write, "allow", undefined, true, commands).sandboxPolicy,
+    ).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+    for (const isolated of [false, true])
+      expect(
+        turnSettings(readOnly, "ask", undefined, isolated, commands),
+      ).toEqual(turnSettings(readOnly, "allow", undefined, isolated));
+  });
 
   test("attended: raised as the contract's request, and both answers reach Codex", async () => {
     const fake = codex();

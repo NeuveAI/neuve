@@ -14,6 +14,18 @@ export const NEUVE_SERVER = "neuve";
 export const NEUVE_PLUGINS_SERVER = "neuve_plugins";
 // A year: a call ends when its handler does, or the turn or the session ends.
 const TOOL_TIMEOUT_SECONDS = 31_536_000;
+
+/** The trust pin covers this exact session hook only. A changed or disabled hook refuses the turn. */
+export const COMMAND_HOOK = {
+  key: "/<session-flags>/config.toml:pre_tool_use:0:0",
+  hash: "sha256:248e2b10318981e2653f923a811a514c138afbd3d3b3cd19738eb40759f2fd3b",
+  tool: "command_permission",
+} as const;
+
+const commandHook = [
+  'hooks.PreToolUse=[{matcher="Bash",hooks=[{type="mcp_tool",server="neuve",tool="command_permission",input={command="${tool_input.command}",cwd="${cwd}",call="${tool_use_id}"},onFailure="block"}]}]',
+  `hooks.state={"${COMMAND_HOOK.key}"={trusted_hash="${COMMAND_HOOK.hash}"}}`,
+];
 export type ToolServers = Readonly<
   Partial<Record<typeof NEUVE_SERVER | typeof NEUVE_PLUGINS_SERVER, string>>
 >;
@@ -117,6 +129,7 @@ export const launchArguments = (
    * this machine's apps are off, since they would run here, outside it. Their connectors stay.
    */
   isolated = false,
+  guardCommands = false,
 ): ReadonlyArray<string> => {
   const variables = Object.entries(environment ?? {});
   const includeOnly = own.includeOnly ?? [];
@@ -163,6 +176,7 @@ export const launchArguments = (
         `shell_environment_policy.set.${name}=${JSON.stringify(value)}`,
     ),
     ...pluginServers,
+    ...(configuration === "own" && guardCommands ? commandHook : []),
     ...(variables.length === 0 || includeOnly.length === 0
       ? []
       : [
@@ -291,6 +305,7 @@ export const turnSettings = (
   approvals: SessionPolicy["approvalPolicy"],
   git?: GitWorktree,
   isolated = false,
+  commands?: SessionPolicy["commands"],
 ): TurnSettings =>
   workspace.access === "read-only"
     ? {
@@ -300,19 +315,24 @@ export const turnSettings = (
       }
     : {
         configuration: "own",
-        approvalPolicy: approvals === "ask" ? "on-request" : UNATTENDED,
-        sandboxPolicy: {
-          type: "workspaceWrite",
-          writableRoots: [
-            workspace.folder,
-            ...(isolated
-              ? [join(workspace.folder, ".git")]
-              : worktreeWriteRoots(git)),
-          ],
-          networkAccess: isolated,
-          excludeTmpdirEnvVar: true,
-          excludeSlashTmp: true,
-        },
+        approvalPolicy:
+          approvals === "ask" || commands?.hasAllow ? "on-request" : UNATTENDED,
+        sandboxPolicy: commands?.fullAccess
+          ? isolated
+            ? { type: "externalSandbox", networkAccess: "enabled" }
+            : { type: "dangerFullAccess" }
+          : {
+              type: "workspaceWrite",
+              writableRoots: [
+                workspace.folder,
+                ...(isolated
+                  ? [join(workspace.folder, ".git")]
+                  : worktreeWriteRoots(git)),
+              ],
+              networkAccess: isolated,
+              excludeTmpdirEnvVar: true,
+              excludeSlashTmp: true,
+            },
       };
 
 /** The person's environment for Codex, as T3 Code gives it, with the account's Codex home. */

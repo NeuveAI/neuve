@@ -135,6 +135,22 @@ export interface SessionPolicy {
   /** Declared at open; only a completed startTurn({ final: true }) carries structuredOutput. */
   readonly outputSchema?: JsonSchema | undefined;
   readonly approvalPolicy: "allow" | "ask";
+  /** Channel policy for write turns. Check before execution, even when the runtime would not ask. */
+  readonly commands?:
+    | {
+        readonly fullAccess: boolean;
+        readonly hasAllow: boolean;
+        /** Whether a native request to run this command can proceed without a person. */
+        allows(command: string): boolean;
+        /** Returns the reason to refuse, or undefined when the call may continue. */
+        check(
+          command: string,
+          folder: string,
+          call: string,
+          signal?: AbortSignal,
+        ): Promise<string | undefined>;
+      }
+    | undefined;
   readonly environment?: Readonly<Record<string, string>> | undefined;
   readonly mcpServers?: Readonly<Record<string, McpStdioServer>> | undefined;
   /**

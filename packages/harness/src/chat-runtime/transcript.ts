@@ -208,6 +208,7 @@ export function policy(
     deferredTools?: ReadonlyMap<string, string | undefined> | undefined;
     approvals?: boolean;
     attended?: boolean;
+    commands?: SessionPolicy["commands"];
   } = {},
 ): SessionPolicy {
   const sandboxed = where.ownTools === true;
@@ -259,6 +260,9 @@ export function policy(
     systemPrompt: prompt.filter(Boolean).join("\n\n"),
     tools: definitions(served, handle, where.deferredTools),
     approvalPolicy,
+    ...(sandboxed && !planning && where.commands
+      ? { commands: where.commands }
+      : {}),
     turnLimit: TurnLimit.parse(Number.MAX_SAFE_INTEGER),
     ...(model ? { model } : {}),
     ...(where.folder !== undefined && (sandboxed || mcpServers !== undefined)
@@ -276,6 +280,7 @@ export function policyKey(value: SessionPolicy): string {
     folder: value.folder,
     skillRoots: value.skillRoots,
     approvalPolicy: value.approvalPolicy,
+    commands: value.commands,
     mcpServers: value.mcpServers,
     tools: value.tools.map(
       ({ name, description, inputSchema, deferred, codexApp }) => ({

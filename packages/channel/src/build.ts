@@ -516,6 +516,11 @@ export class Builds {
 		}
 	}
 
+	coordinates(chat: number): boolean {
+		return Object.values(this.#document?.records ?? {}).some(({ build }) =>
+			build.chat === chat && !build.merged && build.state.kind === "started");
+	}
+
 	async refreshReviews(chats?: readonly number[]) {
 		const ids = chats ? new Set(chats.flatMap(chat => {
 			const agent = this.agent(chat);

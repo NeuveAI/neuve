@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
@@ -99,6 +100,7 @@ import type {
 	ApprovalRequestsState,
 	BuildNotice,
 	ChannelInfo,
+	ChannelPermissions,
 	Chat,
 	ChatId,
 	ChatMode,
@@ -133,7 +135,7 @@ const ReviewFeedDoc = defineDoc(ReviewFeedDefinition);
 
 declare const crypto: { randomUUID(): string };
 
-type Settings = { shared: boolean; desktop: boolean };
+type Settings = { shared: boolean; desktop: boolean; permissions?: ChannelPermissions; isolated?: boolean };
 
 const SettingsDoc = defineDoc<Settings>({
 	kind: "ace.settings",
@@ -349,6 +351,8 @@ export class Channel {
 		});
 		const questions = new Questions(waits);
 		const approvals = new Approvals(waits, error => log("warn", "approval.dismiss.failed", failure(error)),
+			() => ({ harness: channel.#harness, permissions: channel.#accessSettings().permissions,
+				coordinates: chat => channel.coordinates(chat), project: options.project, log }),
 			(chat, work) => channel.#admitted(chat, work));
 		registry.install(questions.extension);
 		const execute = options.desktop;
@@ -681,6 +685,7 @@ export class Channel {
 		await options.extension?.attach?.(harness, {
 			onStop: stop => approvals.registerStop(stop),
 			onApprovalAnswer: send => approvals.registerAnswer(send),
+			commandPermissions: chat => approvals.commands(chat),
 			requestAttendance: owns => approvals.registerRuntimeModels(owns),
 			agentAdmission: chat => channel.#builds.agentAdmission(chat, channel.#runs.get(chat)?.[0]),
 		});
@@ -907,7 +912,8 @@ export class Channel {
 			case "share":
 				return this.#share(request);
 			case "desktop":
-				return this.#desktop(request);
+			case "permissions":
+				return this.#access(request);
 			case "rename":
 				return this.#rename(request);
 			case "watch":
@@ -1009,7 +1015,7 @@ export class Channel {
 			revision,
 			project,
 			owner,
-			...this.#settings,
+			...this.#accessSettings(),
 			chats,
 			...(automatic ? { automatic } : {}),
 		};
@@ -1335,6 +1341,8 @@ export class Channel {
 		const { name, base } = found;
 		return { cwd, lane: base ? { name, base } : { name }, ...tip };
 	}
+
+	coordinates(chat: number) { return this.#builds.coordinates(chat); }
 
 	/** The implementers whose proof this chat may list as their build's reviewer. */
 	reviewed(chat: number) { return this.#builds.reviewed(chat); }
@@ -1933,22 +1941,46 @@ export class Channel {
 			throw new ChannelRefusal("owner_required", "Only the owner can change sharing");
 		}
 		const resumed = await this.#harness.commit(async (tx) => {
+			if (request.shared && this.#accessSettings().permissions.mode === "full-access" && !request.fullAccess)
+				throw new Error("Full access is on. Confirm that teammates can use it before turning on agent access.");
 			(await tx.doc(SettingsDoc)).shared = request.shared;
 			return this.#builds.share(tx, request.shared);
 		}, context);
 		if (this.#options.resume !== false && resumed.length) void this.#builds.resume(resumed);
 	}
 
-	async #desktop(request: Extract<Request, { op: "desktop" }>) {
+	#accessSettings() {
+		const { shared, desktop, permissions } = this.#settings;
+		const isolated = !!this.#options.build?.isolates;
+		// Moving a channel out of its VM cannot carry automatic grants onto the host.
+		const effective: ChannelPermissions = !permissions
+			? { mode: "default", allow: [], ask: [], deny: [] }
+			: this.#settings.isolated && !isolated ? { ...permissions, mode: permissions.mode === "ask" ? "ask" : "default", allow: [] } : permissions;
+		return { shared, desktop, isolated, permissions: effective };
+	}
+
+	async #access(request: Extract<Request, { op: "desktop" | "permissions" }>) {
 		if (request.author !== this.#options.owner) {
-			throw new ChannelRefusal("owner_required", "Only the owner can change desktop tools access");
+			throw new ChannelRefusal("owner_required", request.op === "desktop"
+				? "Only the owner can change desktop tools access"
+				: "Only the owner can change channel permissions.");
 		}
-		if (typeof request.enabled !== "boolean") throw new Error("enabled must be a boolean");
 		await this.#harness.commit(async (tx) => {
 			const doc = await tx.doc(SettingsDoc);
-			// A legacy channel's first write would otherwise store `initial`'s unshared default.
+			// A legacy channel's first write would otherwise store the unshared default.
 			doc.shared = this.#settings.shared;
-			doc.desktop = request.enabled;
+			if (request.op === "desktop") {
+				if (typeof request.enabled !== "boolean") throw new Error("enabled must be a boolean");
+				doc.desktop = request.enabled;
+			} else {
+				if (this.busy) throw new Error("Stop the channel’s active work or wait for it to finish before changing permissions.");
+				const { shared, isolated, permissions } = this.#accessSettings();
+				if (!isDeepStrictEqual(request.previous, { shared, isolated, permissions }))
+					throw new Error("The channel’s access changed. Reopen Permissions and check the new settings before saving.");
+				doc.desktop = this.#settings.desktop;
+				doc.isolated = isolated;
+				doc.permissions = request.permissions;
+			}
 		}, context);
 	}
 
@@ -1993,7 +2025,7 @@ export class Channel {
 	}
 
 	#event(chat: ChatId): Event {
-		return { kind: "metadata", chat, ...this.#metadata, ...this.#settings };
+		return { kind: "metadata", chat, ...this.#metadata, ...this.#accessSettings() };
 	}
 
 	#said(entry: EntryRecord, suppressMentions = false): void {

@@ -1,0 +1,104 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { commandDecision } from "../src/permissions";
+import { parseRequest } from "../src/parse";
+import type { ChannelPermissions } from "../src/protocol";
+import { Fixture, isolateClaudeConfig, MODEL, OWNER } from "./helpers";
+
+isolateClaudeConfig();
+const rules: ChannelPermissions = { mode: "default", allow: ["git *", "bun test *"], ask: ["git push *"], deny: ["git push origin main", "curl *"] };
+const full: ChannelPermissions = { ...rules, mode: "full-access" };
+const previous = { permissions: { mode: "default", allow: [], ask: [], deny: [] } as ChannelPermissions, shared: false, isolated: false };
+const save = (permissions = full, author = OWNER) => ({ op: "permissions", author, permissions, previous } as const);
+
+test("only complete, understood commands receive an automatic grant", () => {
+	for (const command of ["git status", "bun test", "git status && bun test a.ts", "/bin/zsh -lc 'git status'"])
+		expect(commandDecision(command, rules, false)).toBe("allow");
+	for (const command of ["gitx status", "bun testing", "git status && echo extra", "git status > file", "git show $target", "git show $(echo HEAD)"])
+		expect(commandDecision(command, rules, false)).toBe("default");
+	for (const command of ["git push", "git status | git push origin feature", "TEST=x git -C repo push origin feature"])
+		expect(commandDecision(command, full, false)).toBe("ask");
+	for (const command of ["git push origin main", "bun test && (FOO=x curl example.org)", "echo $(curl example.org)", "env X=1 /usr/bin/curl -I example.org", "bash -lc 'curl example.org'", "curl '"])
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+	expect(commandDecision("echo 'curl example.org'", full, false)).toBe("allow");
+});
+
+test("destructive defaults hold in Full access and coordinator status only changes forced pushes", () => {
+	for (const option of ["--force", "-f", "-uf", "--force-with-lease", "--force-with-lease=main:x", "--force-if-includes", "+HEAD:feature"]) {
+		const command = "git -C repo push origin " + option;
+		expect(commandDecision(command, full, false)).toHaveProperty("deny");
+		expect(commandDecision(command, full, true)).toBe("ask");
+	}
+	for (const command of ["git push --mirror", "git push -d topic", "git push --delete origin topic", "git push origin :topic", "git push --prune",
+		"rm -rf /", "rm -r -f ~", 'rm -fr "$HOME"', "sudo rm --recursive /Users/*", "dd of=/dev/disk0", "diskutil eraseDisk disk0"]) {
+		expect(commandDecision(command, full, true)).toHaveProperty("deny");
+	}
+	expect(commandDecision("rm -rf build", full, false)).toBe("allow");
+});
+
+test("only a verified owner saves permissions, and metadata agrees after reopening", async () => {
+	const fixture = await Fixture.create();
+	try {
+		const watch = await fixture.watch();
+		expect(await watch.until("metadata")).toMatchObject({ permissions: { mode: "default" }, isolated: false });
+		await expect(fixture.channel.handle(parseRequest(save(), "guest"), () => {})).rejects.toThrow("Only the owner");
+		await expect(fixture.request(save(full, "agent@other"))).rejects.toThrow("Only the owner");
+		for (const deny of [[""], ["a\nb"], ["x".repeat(513)], Array(101).fill("a")])
+			expect(() => parseRequest(save({ ...full, deny }), OWNER)).toThrow();
+		await fixture.request(save());
+		expect(await watch.until("metadata", event => event.permissions?.mode === "full-access")).toMatchObject({ permissions: full });
+		await watch.stop();
+		await fixture.restart();
+		expect((await fixture.channel.info()).permissions).toEqual(full);
+		await expect(fixture.request(save(rules))).rejects.toThrow("access changed");
+		const share = { op: "share", author: OWNER, shared: true } as const;
+		await expect(fixture.request(share)).rejects.toThrow("Full access is on");
+		await fixture.request({ ...share, fullAccess: true });
+		await expect(fixture.request({ ...save(rules), previous: { ...previous, permissions: full } })).rejects.toThrow("access changed");
+		await fixture.request({ ...save(rules), previous: { ...previous, permissions: full, shared: true } });
+		expect((await fixture.channel.info()).permissions).toEqual(rules);
+	} finally { await fixture.dispose(); }
+});
+
+const shell = (command: string, id: string) => fauxAssistantMessage(fauxToolCall("bash", { command }, { id }), { stopReason: "toolUse" });
+
+test("one permission request controls exactly one real shell call, even with Full access", async () => {
+	const fixture = await Fixture.create();
+	try {
+		await fixture.request(save({ ...full, allow: ["*"], deny: ["touch denied"], ask: ["touch *"] }));
+		const watch = await fixture.watch({ op: "watch", approvals: true });
+		fixture.script(shell("touch denied", "deny"), shell("touch first", "first"), shell("touch second", "second"), fauxAssistantMessage("Done."));
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: true });
+		for (const [call, decision] of [["first", "allow"], ["second", "deny"]] as const) {
+			const pending = await watch.until("approval-requests", event => event.requests.some(r => r.callId === call && r.state.kind === "open"));
+			const request = pending.requests.find(r => r.callId === call)!;
+			expect(request.asked).toMatchObject({ kind: "command", command: "touch " + call });
+			expect(existsSync(join(fixture.lane.path, call))).toBe(false);
+			await expect(fixture.request(save(rules))).rejects.toThrow("active work");
+			await fixture.request({ op: "approval-answer", requestId: request.requestId, author: OWNER, decision });
+		}
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(existsSync(join(fixture.lane.path, "first"))).toBe(true);
+		for (const path of ["denied", "second"]) expect(existsSync(join(fixture.lane.path, path))).toBe(false);
+		expect(watch.of("approval-requests").at(-1)?.requests).toHaveLength(2);
+		expect(fixture.log.filter(row => row.event === "command.permission").map(row => row.fields?.decision)).toEqual(["deny", "ask", "ask"]);
+		await watch.stop();
+	} finally { await fixture.dispose(); }
+}, 30000);
+
+test("an unattended ask is refused without a wait and the next allowed command runs", async () => {
+	const fixture = await Fixture.create();
+	try {
+		await fixture.request(save({ ...rules, mode: "ask", ask: [], allow: ["touch allowed"] }));
+		const watch = await fixture.watch({ op: "watch", approvals: true });
+		fixture.script(shell("touch blocked", "blocked"), shell("touch allowed", "allowed"), fauxAssistantMessage("Done."));
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, model: MODEL, text: "Work", attended: false });
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(watch.of("approval-requests").at(-1)?.requests).toEqual([]);
+		expect(existsSync(join(fixture.lane.path, "blocked"))).toBe(false);
+		expect(existsSync(join(fixture.lane.path, "allowed"))).toBe(true);
+		await watch.stop();
+	} finally { await fixture.dispose(); }
+});

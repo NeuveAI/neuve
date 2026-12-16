@@ -41,7 +41,7 @@ import { pushNotes } from "./push-notes";
 
 const RETIRE_AFTER = 10 * 60_000;
 /** An archived channel keeps its history as it was archived. */
-const ARCHIVED = new Set(["say", "ask", "select", "chat", "react", "delete", "edit", "plan-approve", "build-merge", "approval-answer"]);
+const ARCHIVED = new Set(["say", "ask", "select", "chat", "react", "delete", "edit", "plan-approve", "build-merge", "approval-answer", "permissions"]);
 for (const op of ["plan-comment", "plan-comment-reply", "plan-comment-edit", "plan-comment-remove", "plan-comments-send"]) {
 	ARCHIVED.add(op);
 }
@@ -123,7 +123,8 @@ const isolated = isolatesRoot ? isolates({
 			log("info", "isolate.arrived", { chat: arrival.chat, ref: arrival.ref, commits: commits.length, ms: Math.round(performance.now() - started) });
 		},
 		outbox: outbox => forwardOutbox({ ...outbox, project: record.project, channel: id, ...(isolationLanes ? { lanes: isolationLanes } : {}), log,
-			holder: async (cwd): Promise<number | undefined> => (await channel.laneAt(cwd))?.chat }),
+			coordinates: chat => channel.coordinates(chat),
+		holder: async (cwd): Promise<number | undefined> => (await channel.laneAt(cwd))?.chat }),
 	},
 	log,
 }) : undefined;

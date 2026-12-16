@@ -57,6 +57,7 @@ import type { CodexFailure, CodexTermination } from "./errors.ts";
 import type { FileUpdateChange } from "./generated/v2/FileUpdateChange";
 import type { UserInput } from "./generated/v2/UserInput";
 import {
+  COMMAND_HOOK,
   codexEnvironment,
   launchArguments,
   type ToolServers,
@@ -152,6 +153,7 @@ interface Turn {
   baseline: Decode.Breakdown | undefined;
   retries: number;
   readonly approvals: Map<string, Pending>;
+  readonly commandChecks: AbortController;
   readonly calls: Map<
     string,
     { readonly toolName: string; readonly controller: AbortController }
@@ -424,6 +426,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       if (active.finished) return;
       active.finished = true;
+      active.commandChecks.abort();
       if (turn === active) turn = undefined;
       yield* Deferred.succeed(active.started, active.codexId);
       for (const [id, pending] of active.approvals) {
@@ -925,6 +928,27 @@ export const openCodexSession = Effect.fnUntraced(function* (
               ? "file-change"
               : "command";
           const active = turn;
+          if (
+            kind === "command" &&
+            active?.configuration === "own" &&
+            matches(active, asked.turnId) &&
+            !active.interrupt &&
+            policy.commands &&
+            request.method === "item/commandExecution/requestApproval" &&
+            request.params.threadId === threadId &&
+            (executor === undefined
+              ? request.params.environmentId == null ||
+                request.params.environmentId === "local"
+              : request.params.environmentId === "isolate")
+          ) {
+            const action = describeApproval(request);
+            if (
+              action.kind === "command" &&
+              !action.network &&
+              policy.commands.allows(action.command)
+            )
+              return { result: { decision: "accept" } };
+          }
           const changes =
             kind === "file-change" && active && matches(active, asked.turnId)
               ? active.work.get(asked.itemId)?.changes
@@ -1070,6 +1094,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
           mcpServers,
           policy.tools,
           executor !== undefined,
+          !!policy.commands,
         ),
         env: codexEnvironment(
           environment,
@@ -1470,6 +1495,17 @@ export const openCodexSession = Effect.fnUntraced(function* (
   ) =>
     Effect.gen(function* () {
       const { connection, configuration } = next;
+      if (configuration === "own" && policy.commands) {
+        const hooks = yield* connection
+          .request("hooks/list", { cwds: [options.cwd] })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (!Decode.commandHookActive(hooks, COMMAND_HOOK)) {
+          yield* Effect.logWarning(
+            "codex: channel command permissions are unavailable; check Codex version and hook settings",
+          );
+          return yield* unavailable("unsupported-version");
+        }
+      }
       yield* addCarried(connection).pipe(
         Effect.catchCause(() => Effect.fail(unavailable("start-failed"))),
       );
@@ -1536,8 +1572,26 @@ export const openCodexSession = Effect.fnUntraced(function* (
       threadModel = (started as { model?: string }).model ?? threadModel;
     });
 
-  if (policy.tools.length > 0)
-    toolServers = yield* serveTools(policy.tools, token, runTool).pipe(
+  const { commands } = policy;
+  if (policy.tools.length > 0 || commands)
+    toolServers = yield* serveTools(
+      policy.tools,
+      token,
+      runTool,
+      commands &&
+        (async (command, cwd, call, signal) => {
+          const active = turn;
+          if (
+            !active?.sent ||
+            active.configuration !== "own" ||
+            active.commandChecks.signal.aborted
+          )
+            return "There is no active write turn.";
+          const scope = AbortSignal.any([signal, active.commandChecks.signal]);
+          const refusal = await commands.check(command, cwd, call, scope);
+          return scope.aborted ? "Stopped." : refusal;
+        }),
+    ).pipe(
       Scope.provide(sessionScope),
       Effect.catchDefect(() => Effect.fail(unavailable("start-failed"))),
     );
@@ -1618,6 +1672,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
           ? readGitWorktree(input.workspace.folder)
           : undefined,
         executor !== undefined,
+        policy.commands,
       );
       const active: Turn = {
         id: input.turnId,
@@ -1634,6 +1689,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
         baseline: undefined,
         retries: 0,
         approvals: new Map(),
+        commandChecks: new AbortController(),
         calls: new Map(),
         work: new Map(),
       };
@@ -1744,6 +1800,7 @@ export const openCodexSession = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       if (active.finished || active.interrupt !== undefined) return;
       active.interrupt = { reason };
+      active.commandChecks.abort();
       const ending: TurnOutcome = {
         status: "interrupted",
         ...(reason === undefined ? {} : { reason }),
