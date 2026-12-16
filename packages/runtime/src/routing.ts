@@ -323,6 +323,7 @@ export function classifyTask(task: RoutingTask): Complexity {
     (task.effort && ["high", "xhigh", "max"].includes(task.effort))
   )
     return "complex";
+  if (task.effort === "low" || task.effort === "minimal") return "bounded";
   return "unknown";
 }
 
@@ -474,7 +475,7 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
       : finish("pin", "Explicit model selection.", selected);
   }
   const fallback = policy.enabled
-    ? (policy.defaultModel ?? preferred)
+    ? (policy.defaultModel ?? (policy.automatic.length ? undefined : preferred))
     : preferred;
   const rule =
     policy.enabled &&

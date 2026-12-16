@@ -1,0 +1,195 @@
+import {
+	createAssistantMessageEventStream, createProvider, normalizeContext, Type,
+	type AssistantMessage, type Context, type Models, type MutableModels,
+	type OpenAICompletionsOptions, type ProviderStreams, type StreamOptions,
+} from "@earendil-works/pi-ai";
+import * as completions from "@earendil-works/pi-ai/api/openai-completions";
+import { z } from "zod";
+import { type Endpoint, endpointRef, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
+import {
+	endpointFetch, endpointHeaders, endpointModel, endpointSchema, enforceRoute, readRouting, resolveEndpointKey,
+} from "@neuve/runtime/routing-store";
+
+const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
+const usage = z.looseObject({
+	prompt_tokens: z.int().positive(),
+	completion_tokens: z.int().positive(),
+});
+const names = z.looseObject({data: z.array(z.looseObject({id: z.string().trim().min(1).max(256).regex(/^[^\p{Cc}]+$/u)})).max(4096)});
+
+export async function discover(baseUrl: string, key?: string, transport = fetch) {
+	const result = await transport(baseUrl + "/models", {
+		headers: key ? {authorization: "Bearer " + key} : {},
+		redirect: "error", credentials: "omit", signal: AbortSignal.timeout(10_000),
+	}).catch(() => undefined);
+	if (!result?.ok) throw new Error("Cannot list models. Check the URL and key, or enter the model manually.");
+	const list = names.safeParse(await result.json().catch(() => null));
+	if (!list.success) throw new Error("Expected a list of model names. Enter the model manually.");
+	return [...new Set(list.data.data.map(model => model.id))].sort();
+}
+
+function observation() {
+	let modelId: string | undefined;
+	let measured = false;
+	let changed = false;
+	return {
+		observe(data: unknown) {
+			const parsed = chunk.safeParse(data);
+			if (parsed.success) {
+				modelId ??= parsed.data.model;
+				if (modelId !== parsed.data.model) changed = true;
+			}
+			if (data && typeof data === "object" && "usage" in data && data.usage) measured = usage.safeParse(data.usage).success;
+		},
+		get modelId() { return changed ? undefined : modelId; },
+		get measured() { return measured; },
+	};
+}
+
+function optionsFor(endpoint: Endpoint, options: StreamOptions, key?: string): StreamOptions {
+	if (!key && endpoint.auth === "key") throw new Error("Add the endpoint key and retry.");
+	return {
+		...options, apiKey: key ?? "keyless", headers: endpointHeaders(endpoint),
+		fetch: endpointFetch(endpoint, options.fetch), maxRetries: 0, cacheRetention: "none",
+		maxTokens: Math.min(options.maxTokens ?? endpoint.maxOutputTokens, endpoint.maxOutputTokens),
+		async onPayload(payload, model) {
+			const body = (await options.onPayload?.(payload, model)) ?? payload;
+			if (body && typeof body === "object" && "tools" in body && Array.isArray(body.tools)) {
+				for (const item of body.tools) {
+					if (item.function?.parameters) item.function.parameters = endpointSchema(item.function.parameters);
+				}
+			}
+			return body;
+		},
+	};
+}
+
+const question = (content: string) => ({role: "user" as const, content, timestamp: Date.now()});
+const hasText = (message: AssistantMessage) => message.stopReason === "stop" && message.content.some(c => c.type === "text" && c.text.trim());
+const tool = {
+	name: "echo", description: "Return the given value.", parameters: Type.Object({value: Type.String()}),
+};
+const format = { type: "json_schema", json_schema: {
+	name: "check", strict: true, schema: {
+		type: "object", properties: {ok: {type: "boolean", enum: [true]}}, required: ["ok"], additionalProperties: false,
+	},
+}};
+
+/** Explicit synthetic tests use the same pi adapter as chats. A failed optional capability stays unavailable. */
+export async function probe(endpoint: Endpoint, key?: string, transport = fetch, signal?: AbortSignal): Promise<NonNullable<Endpoint["verified"]>> {
+	const model = endpointModel(endpoint);
+	const timeout = AbortSignal.timeout(90_000);
+	const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+	let modelId: string | undefined;
+	let measured = true;
+	async function run(context: Context, options: OpenAICompletionsOptions = {}) {
+		const seen = observation();
+		const message = await completions.stream(model, normalizeContext(context), {
+			...optionsFor(endpoint, {signal: deadline, maxTokens: 192, fetch: transport}, key),
+			...options, onProviderStreamEvent: seen.observe,
+		}).result();
+		if (deadline.aborted) throw new Error("Endpoint check cancelled or timed out.");
+		if (message.stopReason === "error" || message.stopReason === "aborted") return;
+		if (!seen.modelId || modelId && modelId !== seen.modelId) throw new Error("The server did not consistently identify its model.");
+		modelId = seen.modelId;
+		measured &&= seen.measured && message.usage.input + message.usage.cacheRead > 0 && message.usage.output > 0;
+		return message;
+	}
+	const text = await run({messages: [question("Reply with just the word OK.")]});
+	if (!text || !hasText(text) || !modelId) throw new Error("No complete streamed text reply. Check the endpoint, model, key and token limits.");
+	const ask = question("Call the echo tool exactly once with value \"blue\". Then reply with its returned value.");
+	const call = await run({messages: [ask], tools: [tool]}, {temperature: 0});
+	const calls = call?.content.filter(part => part.type === "toolCall");
+	const action = calls?.[0];
+	let tools = false;
+	if (call?.stopReason === "toolUse" && calls?.length === 1 && action?.id && action.name === "echo" && action.arguments.value === "blue") {
+		const result = await run({tools: [tool], messages: [ask, call, {
+			role: "toolResult", toolCallId: action.id, toolName: action.name,
+			content: [{type: "text", text: "blue"}], isError: false, timestamp: Date.now(),
+		}]}, {temperature: 0});
+		tools = !!result && hasText(result) && result.content.some(c => c.type === "text" && c.text.toLowerCase().includes("blue"));
+	}
+	const final = await run({messages: [question("Return only a JSON object matching the supplied response schema.")]}, {
+		onPayload: body => ({...Object(body), response_format: format}),
+	});
+	let structured = false;
+	if (final && hasText(final) && final.content.every(c => c.type !== "toolCall")) {
+		const reply = final.content.map(c => c.type === "text" ? c.text : "").join("");
+		try { structured = z.strictObject({ok: z.literal(true)}).safeParse(JSON.parse(reply)).success; }
+		catch { /* An unconstrained text model can still run captions. */ }
+	}
+	return {at: new Date().toISOString(), tools, structured, usage: measured, modelId};
+}
+
+function provider(endpoint: Endpoint) {
+	const model = endpointModel(endpoint);
+	const ref = endpointRef(endpoint);
+	const ready = async () => endpoint.auth === "none" || !!await resolveEndpointKey(endpoint);
+	const run: ProviderStreams["stream"] = (target, context, options = {}) => {
+		enforceRoute(ref);
+		if (target.id !== model.id) throw new Error("This endpoint does not offer that model.");
+		const seen = observation();
+		const stream = createAssistantMessageEventStream();
+		const opts = optionsFor(endpoint, options, endpoint.auth === "key" ? options.apiKey : undefined);
+		const source = completions.stream(model, context, {
+			...opts, onProviderStreamEvent: async (data, current) => {
+				seen.observe(data);
+				await options.onProviderStreamEvent?.(data, current);
+			},
+		});
+		void (async () => {
+			for await (const event of source) {
+				if (event.type === "done" && seen.modelId !== endpoint.verified?.modelId) {
+					stream.push({type: "error", reason: "error", error: {
+						...event.message, content: [], stopReason: "error", errorMessage: "The server changed its model. Test the endpoint again.",
+					}});
+				} else if (event.type === "error" && event.reason !== "aborted") {
+					stream.push({...event, error: {...event.error, errorMessage: "The endpoint failed to return a complete response. Check its availability and limits."}});
+				} else stream.push(event);
+			}
+			stream.end();
+		})();
+		return stream;
+	};
+	return createProvider({
+		id: model.provider, name: endpoint.id, models: [model],
+		auth: {apiKey: {
+			name: endpoint.id,
+			check: async () => await ready() ? {type: "api_key", source: endpoint.auth} : undefined,
+			resolve: async () => {
+				const apiKey = await resolveEndpointKey(endpoint);
+				return apiKey || endpoint.auth === "none" ? {source: endpoint.auth, auth: {apiKey}} : undefined;
+			},
+		}},
+		api: {stream: run, streamSimple: (target, context, options) => run(target, context, options)},
+	});
+}
+
+const catalogs = new WeakMap<Models, (config: RoutingConfig) => void>();
+
+export function installEndpoints(models: MutableModels) {
+	let version: string | undefined;
+	const registered = new Set<string>();
+	const refresh = (config: RoutingConfig) => {
+		const next = routingVersion(config.endpoints);
+		if (next === version) return;
+		for (const id of registered) models.deleteProvider(id);
+		registered.clear();
+		for (const endpoint of config.endpoints) {
+			if (!endpoint.verified) continue;
+			const value = provider(endpoint);
+			models.setProvider(value);
+			registered.add(value.id);
+		}
+		version = next;
+	};
+	catalogs.set(models, refresh);
+	refresh(readRouting());
+	return models;
+}
+
+export function refreshEndpoints(models: Models) {
+	const current = readRouting();
+	catalogs.get(models)?.(current);
+	return current;
+}

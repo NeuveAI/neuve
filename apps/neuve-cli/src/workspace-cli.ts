@@ -5,6 +5,8 @@ import { readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { routeCandidate } from "@neuve/runtime/routing";
+import { reviewRoutingInput } from "@neuve/harness/request";
 import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
@@ -13,6 +15,7 @@ import { workspaceNativeSources } from "./workspace-native-sources.ts";
 import { routeHostModels, routeModelRef } from "./workspace-models.ts";
 import {
   workspaceChatModels,
+  claudeDefaultModel,
   productionChatSources,
 } from "./workspace-chat-runtime.ts";
 import { configureRuntime } from "@ace/host/runtime-hooks";
@@ -549,6 +552,25 @@ async function workspace(args: readonly string[]): Promise<number> {
         },
       ),
       config: hostConfig,
+      routing: {
+        review: reviewRoutingInput,
+        chat() {
+          const candidates = chatModels.candidates();
+          if (route.provider === "claude") return candidates;
+          const model = routeModel(route);
+          return [
+            ...candidates,
+            routeCandidate(model, {
+              account: routeModelRef(route)?.account,
+              efforts: getSupportedThinkingLevels(model),
+            }),
+          ];
+        },
+        defaultModel: () =>
+          route.provider === "claude"
+            ? claudeDefaultModel(route, chatSources.statuses.current())
+            : routeModelRef(route),
+      },
       models: () => [
         ...routeHostModels(route, () =>
           route.provider === "claude"

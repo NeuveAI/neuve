@@ -100,6 +100,11 @@ const USAGE = `ace — channels on this host
                                                 give the team or one person every channel in it
   ace desktop <channel> on|off                   let the channel's agents use native desktop tools
   ace models
+  ace routing [usage|limits]                    show routes, usage or account limits as JSON
+  ace routing preview|policy|discover            read JSON from stdin
+  ace routing connect                            test and save a server from stdin JSON, including
+                                                 any key. Synthetic generation may incur charges.
+  ace routing remove <name>                     remove an unused server
   ace model [provider/id|auto]                   show or set the model for a chat's first agent run
   ace key set <NAME>                             store a key in the OS keychain, read from stdin;
                                                  a running host saves it so it can read it unprompted
@@ -592,7 +597,7 @@ async function main(args: string[]) {
 	if (command !== "serve") process.on("SIGINT", () => process.exit(130));
 	if (command !== "serve" && command !== "logs") {
 		openLog("cli");
-		log("info", "cli.command", { command, ...(ref && command !== "open" ? { ref } : {}) });
+		log("info", "cli.command", { command, ...(ref && command !== "open" && command !== "routing" ? { ref } : {}) });
 	}
 	switch (command) {
 		case "tabs":
@@ -679,6 +684,12 @@ async function main(args: string[]) {
 				now: flags.now,
 			});
 			return console.log(`${record.name}\t${record.id}`);
+		}
+		case "routing": {
+			if (inheritedAceChat !== undefined) throw new CliFailure("refused", "routing_owner", "Only the host owner can use routing and usage outside a channel.");
+			const { routingCommand } = await import("./routing-cli");
+			const value = await routingCommand(positionals.slice(1), local, () => Bun.stdin.text());
+			return console.log(JSON.stringify(value, null, flags.json ? undefined : 2));
 		}
 		case "models": {
 			for (const m of (await hostModels()) ?? (await models())) console.log(`${m.provider}/${m.modelId}`);

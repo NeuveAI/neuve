@@ -1,0 +1,150 @@
+import { calls } from "./memory-secrets";
+import { strict as assert } from "node:assert";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { endpointRef, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
+import { endpointSecret, readRouting } from "@neuve/runtime/routing-store";
+import type { RoutingView, RoutingUsage } from "../../src/protocol";
+
+const { startHost } = await import("../../src/host");
+const { GatewayClient } = await import("../../src/private-gateway-client");
+const { routingCommand } = await import("../../src/routing-cli");
+const { dispatchGateway } = await import("../../src/gateway-extensions");
+const { models } = await import("../../src/keys");
+const { probe, refreshEndpoints } = await import("../../src/endpoint");
+
+const home = process.env.ACE_HOME!;
+const lanes = join(process.env.HOME!, "lanes");
+mkdirSync(home, {recursive: true});
+mkdirSync(lanes, {recursive: true});
+const attempts: {path: string; key: string | null; project: string | null; max?: number}[] = [];
+let behavior = "good";
+const server = Bun.serve({
+	hostname: "127.0.0.1", port: 0,
+	async fetch(request) {
+		const path = new URL(request.url).pathname;
+		const sent = {path, key: request.headers.get("authorization"), project: request.headers.get("OpenAI-Project")};
+		if (request.method === "GET") {
+			attempts.push(sent);
+			return Response.json({data:[{id:"team/model"},{id:"team/model"}]});
+		}
+		const body = await request.json() as {max_tokens?: number; tools?: unknown; messages: {role: string}[]; response_format?: unknown};
+		attempts.push({...sent, max: body.max_tokens});
+		if (behavior === "denied") return new Response("private response", {status: 401});
+		if (behavior === "redirect") return Response.redirect(new URL("/other", request.url),307);
+		const call = !!body.tools && !body.messages.some(m => m.role === "tool");
+		const chunk = (value: object) => "data: " + JSON.stringify({
+			model: behavior === "remapped" ? "another" : "fixed", id: "request", ...value,
+		}) + "\n\n";
+		const emit = (delta: object, finish_reason: string | null = null) => chunk({choices:[{index:0,delta,finish_reason}]});
+		let events = emit({role:"assistant"});
+		if (call) {
+			events += emit({tool_calls:[{index:0,id:"one",type:"function",function:{name:"echo",arguments:'{"value":'}}]});
+			events += emit({tool_calls:[{index:0,function:{arguments:'"blue"}'}}]}, "tool_calls");
+		} else {
+			events += emit({content:body.response_format ? '{"ok":true}' : "blue"}, behavior === "truncated" ? null : "stop");
+		}
+		if (behavior !== "no-usage") events += chunk({choices:[], usage:{prompt_tokens:12,completion_tokens:3,total_tokens:15}});
+		return new Response(events + "data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}});
+	},
+});
+const endpoint: Endpoint = {
+	id:"llama", modelId:"team/model", baseUrl: server.url.origin + "/tenant/v1",
+	auth:"key",location:"remote", contextWindow:32000,maxOutputTokens:2048, revision:"release",
+};
+const key = "test-endpoint-credential";
+const host = await startHost({loopback:true,config:{home,lanes,user:"owner",port:0,environment:{},worker:[process.execPath]},models:()=>[]});
+const client = new GatewayClient(host.url,host.token);
+try {
+	await new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(()=>reject(new Error("Cannot connect to local gateway")),3000);
+		const ready = () => {
+			if (client.status !== "open") return;
+			clearTimeout(timer);
+			unsubscribe();
+			resolve();
+		};
+		const unsubscribe = client.subscribe(ready);
+		ready();
+	});
+	const before = await client.request<RoutingView>({op:"routing"});
+	assert.deepEqual(before.config.endpoints,[]);
+	const catalog = models();
+	const cli = (args:string[],body:unknown) => routingCommand(args, request => client.request(request), async()=>JSON.stringify(body));
+	const discover = {baseUrl:endpoint.baseUrl,endpointId:endpoint.id,auth:endpoint.auth};
+	assert.deepEqual(await cli(["discover"],{...discover,key}), ["team/model"]);
+	assert.equal(attempts[0]?.path, "/tenant/v1/models");
+	const connect = {op:"routing-endpoint" as const,endpoint,key,version:before.version};
+	const [saved, duplicate] = await Promise.all([client.request<RoutingView>(connect),client.request<RoutingView>(connect)]);
+	assert.equal(saved.version,duplicate.version);
+	assert.equal(attempts.length,5);
+	assert.equal(calls.set,1);
+	assert(attempts.slice(1).every(req=>req.path === "/tenant/v1/chat/completions"));
+	assert(attempts.every(req=>req.key === "Bearer " + key && req.project === null));
+	const tested = saved.config.endpoints[0]!;
+	assert(tested.verified?.structured && tested.verified.tools && tested.verified.usage);
+	assert.equal(tested.verified.modelId,"fixed");
+	assert(!JSON.stringify(saved).includes(key));
+	assert(!JSON.stringify(readRouting()).includes(key));
+	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),key);
+	const ref = endpointRef(tested);
+	assert(saved.models.some(m=>m.provider===ref.provider && m.available));
+	assert(!catalog.getModel(ref.provider,ref.modelId));
+	refreshEndpoints(catalog);
+	const model = catalog.getModel(ref.provider,ref.modelId);
+	assert(model);
+	const enabled = {...saved.config.policy, enabled:true, defaultModel:ref, automatic:[ref]};
+	await assert.rejects(client.request({op:"routing-policy",version:before.version,policy:enabled}),/changed/);
+	await assert.rejects(client.request({op:"routing-policy",version:saved.version,policy:{...enabled,defaultModel:{...ref,modelId:"absent"}}}),/configured/);
+	const active = await client.request<RoutingView>({op:"routing-policy",version:saved.version,policy:enabled});
+	const decision = await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision;
+	assert.deepEqual(decision.model,ref);
+	assert.equal(decision.policyVersion,active.version);
+	assert.equal((await client.request<RoutingUsage>({op:"routing-usage"})).rows.length,0);
+	await assert.rejects(cli(["discover"],{...discover,baseUrl:server.url.origin+"/moved/v1"}),/Enter an API key/);
+	await assert.rejects(cli(["remove",endpoint.id],{}),/Remove this endpoint/);
+	assert.equal(attempts.length,5);
+	const ask = () => catalog.completeSimple(model,{messages:[{role:"user",content:"test",timestamp:Date.now()}]}, {maxTokens:9000});
+	const message = await ask();
+	assert.equal(message.stopReason,"stop",message.errorMessage);
+	assert.equal(message.responseModel,"fixed");
+	assert.equal(message.usage.output,3);
+	assert.equal(attempts.at(-1)?.max,2048);
+	behavior = "remapped";
+	assert.equal((await ask()).stopReason,"error");
+	behavior = "denied";
+	assert(!(await ask()).errorMessage?.includes("private response"));
+	behavior = "redirect";
+	assert.equal((await ask()).stopReason,"error");
+	assert(!attempts.some(req=>req.path === "/other"));
+	const reset = await client.request<RoutingView>({op:"routing-policy",version:active.version,policy:before.config.policy});
+	const removed = await client.request<RoutingView>({op:"routing-remove",version:reset.version,endpointId:endpoint.id});
+	assert.equal(removed.config.endpoints.length,0);
+	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),null);
+	const count = attempts.length;
+	assert.equal((await ask()).stopReason,"error");
+	assert.equal(attempts.length,count);
+	refreshEndpoints(catalog);
+	assert(!catalog.getModel(ref.provider,ref.modelId));
+	const keyless = {...endpoint,auth:"none" as const};
+	behavior = "no-usage";
+	assert.equal((await probe(keyless)).usage,false);
+	assert(attempts.slice(count).every(req=>!req.key));
+	behavior = "truncated";
+	await assert.rejects(probe(keyless),/complete/);
+	for (const identity of [{local:false,peer:false,user:"owner"},{local:true,peer:true,user:"owner"},{local:true,peer:false,user:"guest"}]) {
+		for (const request of [{op:"routing-usage"} as const, connect]) {
+			await assert.rejects(dispatchGateway(identity, request, "test", async()=>{ throw new Error("opened a channel") }, async()=>{ throw new Error("reached host operations") }),/owner/);
+		}
+	}
+	const entries = readFileSync(join(home,"logs","host.jsonl"),"utf8");
+	assert(entries.includes("routing.changed"));
+	assert(!entries.includes(key));
+	assert(!entries.includes("private response"));
+	assert.equal(calls.externalFetch,0);
+	console.log("routing passed");
+} finally {
+	client.close();
+	await host.close();
+	server.stop(true);
+}

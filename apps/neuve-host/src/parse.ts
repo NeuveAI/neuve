@@ -3,6 +3,7 @@ import {NativeSourceRequestSchema} from "./native-source-protocol";
 import { GitHubExternalRefSchema } from "@neuve/records-schema";
 import { ReviewSubmissionSchema, ReviewFeedQuerySchema, ReviewTargetSchema, ReviewSnapshotSchema, ReviewStatusQuerySchema } from "./review-protocol";
 import { z } from "zod";
+import { Endpoint, EndpointName, EndpointUrl, RoutingPolicy, RoutingTask } from "@neuve/runtime/routing";
 
 import { FrameSchema } from "@ace/channel/frame";
 import { ModelRefSchema, RequestSchema } from "@ace/channel/parse";
@@ -46,6 +47,14 @@ const WindowStateSchema = z.strictObject({
 
 /** A client's host request, as `HostRequest` defines each operation; unknown fields are refused. */
 export const NativeHostRequestSchema = z.discriminatedUnion("op", [
+z.strictObject({op: z.literal("routing")}),
+z.strictObject({op: z.literal("routing-limits")}),
+z.strictObject({op: z.literal("routing-discover"), baseUrl: EndpointUrl, endpointId: EndpointName, auth: z.enum(["key","none"]), key: z.string().max(8192).optional()}),
+z.strictObject({op: z.literal("routing-endpoint"), endpoint: Endpoint, key: z.string().max(8192).optional(), version: z.string()}),
+z.strictObject({op: z.literal("routing-remove"), endpointId: EndpointName, version: z.string()}),
+z.strictObject({op: z.literal("routing-policy"), policy: RoutingPolicy, version: z.string()}),
+z.strictObject({op: z.literal("routing-preview"), task: RoutingTask, policy: RoutingPolicy.optional()}),
+z.strictObject({op: z.literal("routing-usage")}),
 z.strictObject({op: z.literal("window"), value: WindowStateSchema.nullable()}),
 z.strictObject({op: z.literal("windows")}),
 z.strictObject({op: z.literal("tab-rename"), window: z.string(), channel, tab: z.string(), name: z.string()}),

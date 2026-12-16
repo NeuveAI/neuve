@@ -1,0 +1,184 @@
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { available } from "@ace/channel/models";
+import { SharedWork } from "@neuve/records-core/shared-work";
+import {
+	chooseRoute, endpointRef, loopback, policyModels, routeCandidate, routingVersion, ruleWarnings, sameRoute,
+	type Endpoint, type RouteCandidate, type RouteRef, type RoutingConfig, type RoutingTask,
+} from "@neuve/runtime/routing";
+import {
+	checkEndpointKey, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
+} from "@neuve/runtime/routing-store";
+import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
+import * as accounts from "./accounts";
+import { discover, probe } from "./endpoint";
+import { models } from "./keys";
+import { log } from "./log";
+import { defaultModel } from "./manage";
+import { runtimeHooks } from "./runtime-hooks";
+import { routingUsage } from "./routing-usage";
+
+const identity = (model: RouteRef) => JSON.stringify([model.provider, model.modelId]);
+const changes = new SharedWork<RoutingView>();
+
+async function catalog(config: RoutingConfig) {
+	const native = models();
+	const offered = await available(native);
+	const choices = new Map<string, RouteCandidate>();
+	const names = new Map<string, string>();
+	for (const item of offered) {
+		const model = native.getModel(item.provider, item.modelId);
+		if (!model) continue;
+		choices.set(identity(item), routeCandidate(model, {account: item.account, efforts: getSupportedThinkingLevels(model)}));
+		names.set(identity(item), model.name);
+	}
+	const hooks = runtimeHooks().host?.routing;
+	for (const candidate of hooks?.chat() ?? []) choices.set(identity(candidate), candidate);
+	let preferred: RouteRef | undefined;
+	try { preferred = hooks?.defaultModel(); } catch { /* The configured account is unavailable. */ }
+	if (!preferred) preferred = await defaultModel(native).catch(() => undefined);
+	const reviews = hooks?.review(config).candidates ?? [];
+	const endpoints = new Map(config.endpoints.map(e => [identity(endpointRef(e)), e]));
+	const options = new Map<string, RoutingModel>();
+	for (const ref of [...choices.values(), ...reviews, ...config.endpoints.map(endpointRef)]) {
+		const id = identity(ref);
+		const endpoint = endpoints.get(id);
+		const chat = choices.get(id);
+		const review = reviews.find(row => sameRoute(row, ref));
+		const account = chat?.account ?? review?.account;
+		options.set(id, {
+			provider: ref.provider, modelId: ref.modelId,
+			name: endpoint ? endpoint.id + " · " + endpoint.modelId : names.get(id) ?? ref.modelId,
+			local: endpoint?.location === "local", available: !!chat && chat.available !== false,
+			review: !!review?.review && review.available !== false,
+			...(account ? {account} : {}),
+		});
+	}
+	return {choices, options, preferred};
+}
+
+function ensureEditable(version: string) {
+	const state = routingSettings();
+	if (state.managed) throw new Error("An administrator manages routing.");
+	if (routingVersion(state.config) !== version) throw new Error("Routing changed. Reload the current settings before saving.");
+	return state.config;
+}
+
+async function view(): Promise<RoutingView> {
+	const {config, managed} = routingSettings();
+	const {options} = await catalog(config);
+	const warnings = ruleWarnings(config.policy);
+	for (const model of policyModels(config.policy)) {
+		if (!options.has(identity(model))) warnings.push("Unavailable model “" + model.modelId + "”. Choose a replacement.");
+	}
+	return {config, managed, version: routingVersion(config), models: [...options.values()], warnings};
+}
+
+async function preview(config: RoutingConfig, task: RoutingTask) {
+	if (task.purpose === "review") {
+		const input = runtimeHooks().host?.routing?.review(config, task);
+		if (!input) throw new Error("Start the Neuve workspace to preview a review.");
+		return chooseRoute(input);
+	}
+	const {choices, preferred} = await catalog(config);
+	const refs = [...policyModels(config.policy), ...(preferred ? [preferred] : [])];
+	const candidates = refs.map(ref => choices.get(identity(ref)) ?? {...ref, available: false});
+	return chooseRoute({config, task, candidates, preferred, now: Date.now(), statuses: accounts.frame().accounts});
+}
+
+type Destination = Pick<Endpoint, "id" | "baseUrl" | "auth">;
+async function credential(config: RoutingConfig, target: Destination, supplied?: string) {
+	if (target.auth === "none") {
+		if (supplied) throw new Error("Select key authentication to supply an API key.");
+		return;
+	}
+	if (supplied) return checkEndpointKey(supplied);
+	const same = config.endpoints.find(e => e.id === target.id && e.baseUrl === target.baseUrl && e.auth === "key");
+	const key = same && await resolveEndpointKey(same);
+	if (!key) throw new Error("Enter an API key for this destination.");
+	return key;
+}
+
+type Edit = Extract<RoutingRequest, {version: string}>;
+async function edit(request: Edit, signal: AbortSignal) {
+	const config = ensureEditable(request.version);
+	const {policy} = config;
+	let next: RoutingConfig;
+	let remove: Endpoint | undefined;
+	if (request.op === "routing-policy") {
+		const {options} = await catalog(config);
+		for (const ref of policyModels(request.policy)) {
+			if (!options.has(identity(ref))) throw new Error("Select a configured model for every rule, default and Automatic choice.");
+		}
+		for (const rule of request.policy.rules) {
+			if (rule.below && !options.get(identity(rule.below.model))?.account) throw new Error("Choose an account with reported limits for the remaining capacity condition.");
+		}
+		next = {...config, policy: request.policy};
+	} else {
+		const id = request.op === "routing-endpoint" ? request.endpoint.id : request.endpointId;
+		const existing = config.endpoints.find(e => e.id === id);
+		let replacement: Endpoint | undefined;
+		let key: string | undefined;
+		if (request.op === "routing-endpoint") {
+			const endpoint = request.endpoint;
+			if (policy.localOnly && endpoint.location !== "local") throw new Error("Only local inference is allowed.");
+			key = await credential(config, endpoint, request.key);
+			const verified = await probe(endpoint, key, fetch, signal);
+			replacement = {...endpoint, verified};
+		} else if (!existing) throw new Error("Endpoint not found. Reload routing.");
+		if (existing && (!replacement || !sameRoute(endpointRef(existing), endpointRef(replacement))) &&
+			policyModels(policy).some(ref => sameRoute(ref, endpointRef(existing)))) {
+			throw new Error("Remove this endpoint from the default, Automatic and rules before changing its deployment.");
+		}
+		const endpoints = config.endpoints.filter(e => e.id !== id);
+		if (replacement) endpoints.push(replacement);
+		next = {...config, endpoints};
+		if (existing?.auth === "key" && (replacement?.auth !== "key" || existing.baseUrl !== replacement.baseUrl)) remove = existing;
+		if (replacement && key && request.op === "routing-endpoint" && request.key) {
+			ensureEditable(request.version);
+			await Bun.secrets.set({...endpointSecret(replacement), value: key}).catch(() => {
+				throw new Error("Cannot save the endpoint key. Unlock the keychain and retry.");
+			});
+		}
+	}
+	ensureEditable(request.version);
+	writeRouting(next);
+	log("info", "routing.changed", {operation: request.op, before: request.version, after: routingVersion(next)});
+	if (remove) await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
+		throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
+	});
+	return view();
+}
+
+/** The gateway checks host ownership and local access before any keychain or usage read. */
+export async function routingRequest(request: RoutingRequest, changed: () => void, signal?: AbortSignal) {
+	switch (request.op) {
+		case "routing": return view();
+		case "routing-limits": return accounts.frame().accounts.map(({name, limits, signIn}) => ({name, limits, state: signIn.state}));
+		case "routing-usage": return routingUsage();
+		case "routing-preview": {
+			const {config, managed} = routingSettings();
+			if (managed && request.policy && routingVersion(request.policy) !== routingVersion(config.policy))
+				throw new Error("An administrator manages routing.");
+			return preview({...config, policy: request.policy ?? config.policy}, request.task);
+		}
+		case "routing-discover": {
+			const {config, managed} = routingSettings();
+			if (managed) throw new Error("An administrator manages routing.");
+			if (config.policy.localOnly && !loopback(new URL(request.baseUrl))) throw new Error("Only local inference is allowed.");
+			const target = {id: request.endpointId, baseUrl: request.baseUrl, auth: request.auth};
+			return discover(request.baseUrl, await credential(config, target, request.key));
+		}
+		default: {
+			const {outcome} = await changes.run({
+				scope: "routing", key: routingVersion(request), signal,
+				run: async shared => {
+					const value = await edit(request, shared);
+					changed();
+					return {kind: "succeeded", value};
+				},
+			});
+			if (outcome.kind === "failed") throw outcome.error;
+			return outcome.value;
+		}
+	}
+}

@@ -1,6 +1,7 @@
 import {existsSync, statSync} from "node:fs";
 import { join } from "node:path";
 import type { ModelOption } from "@ace/channel";
+import type { RouteCandidate, RouteRef, RoutingConfig, RoutingInput, RoutingTask } from "@neuve/runtime/routing";
 import type { NativeReviewCallbacks, ReviewHistoryQuery, ReviewReceipt } from "./extension-protocol";
 import type { Review } from "./review";
 import { config, configure } from "./host-config";
@@ -10,6 +11,11 @@ import { configureRuntime } from "./runtime-hooks";
 export type HostOptions = NativeReviewCallbacks & {
 	config: unknown;
 	models(): ModelOption[];
+	routing?: {
+		review(config: RoutingConfig, task?: RoutingTask): RoutingInput;
+		chat(): RouteCandidate[];
+		defaultModel(): RouteRef | undefined;
+	};
 	review?: Review;
 	reviewLink?(project: string, reference: string): Promise<string>;
 	reviewHistory?(query: ReviewHistoryQuery): Promise<ReviewReceipt[]>;

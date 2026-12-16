@@ -23,6 +23,7 @@ import type { Planning } from "@ace/channel/planning";
 import type { Review } from "@ace/channel/review";
 import { config, configure, CONFIG_VARIABLE, workspaceSettingsEnvironment, type HostConfig } from "./host-config";
 import { configureRuntime, runtimeHooks } from "./runtime-hooks";
+import { refreshEndpoints } from "./endpoint";
 import { below, planExplore, planFileAccess, readBranch } from "./plan-git";
 import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
@@ -217,6 +218,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	} : undefined;
 	const planOptions = {
 		...options,
+		routing: () => refreshEndpoints(options.models),
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,
 			...config.build,
@@ -258,7 +260,10 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 			...(setup.nonTurnModels ? {nonTurnModels: (kind: "caption" | "recap", chat: ConversationId) => setup.nonTurnModels!(worker, kind, chat, options.models)} : {}),
 		};
 		const channel = await Channel.open({...planOptions, log: privateLog.log, storage, models, extension, routeModel: setup.routeModel,
-			...(setup.prepareModels ? { prepareModels: setup.prepareModels.bind(setup, worker) } : {}),
+			async prepareModels() {
+				refreshEndpoints(options.models);
+				await setup.prepareModels?.(worker);
+			},
 			...(setup.accountStatuses ? { accountStatuses: setup.accountStatuses } : {}),
 			...(additional?.ownTools ? { ownTools: additional.ownTools } : {}),
 			...(setup.review ? {

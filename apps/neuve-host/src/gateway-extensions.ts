@@ -30,6 +30,9 @@ export async function dispatchGateway(
 	signal?: AbortSignal,
 ): Promise<unknown> {
 	const options: Partial<HostOptions> = runtimeHooks().host || {};
+	if (request.op.startsWith("routing") && (!client.local || client.peer || client.user !== catalog.user)) {
+		throw new Error("Only this host's owner can use routing and usage from the local app.");
+	}
 	const requireOwner = () => {
 		if (!client.local || client.peer || client.user !== catalog.user) throw new Error("Neuve review is available only to this host's authenticated local owner");
 	};

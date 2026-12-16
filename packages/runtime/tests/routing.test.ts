@@ -201,6 +201,19 @@ test("unknown work uses the explicit default, Automatic without an explicit defa
   expect(chooseRoute(state)).toMatchObject({ source: "default", model: large });
 });
 
+test("an exhausted explicit pool cannot leak work to an implicit hosted default", () => {
+  const state = input({
+    task: { purpose: "chat" },
+    preferred: large,
+    candidates: [largeModel],
+  });
+  delete state.config.policy.defaultModel;
+  state.config.policy.automatic = [workstation];
+  expect(chooseRoute(state).source).toBe("hold");
+  state.config.policy.defaultModel = large;
+  expect(chooseRoute(state).model).toEqual(large);
+});
+
 test("among peers the router compares available capacity, then comparable prices, then configured order", () => {
   const cheap = {
     ...largeModel,

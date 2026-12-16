@@ -11,6 +11,7 @@ import type { MutableModels } from "@earendil-works/pi-ai";
 import { ClaudeSubscriptionTokenRefused, isClaudeSubscriptionToken } from "../../../packages/harness/src/subscription-token.ts";
 
 import { config } from "./config";
+import { installEndpoints } from "./endpoint";
 import { secretName } from "./plugin-manifest";
 import type { CredentialStatus } from "./protocol";
 
@@ -221,7 +222,7 @@ export async function latest(name: string, fresh?: boolean): Promise<CredentialS
 }
 
 function catalog(lookup: (name: string) => Promise<string | undefined>): MutableModels {
-	return createCatalogue({
+	return installEndpoints(createCatalogue({
 		authContext: {
 			env: lookup,
 			async fileExists(path) {
@@ -233,7 +234,7 @@ function catalog(lookup: (name: string) => Promise<string | undefined>): Mutable
 				}
 			},
 		},
-	});
+	}));
 }
 
 /** Ace's native catalogue, resolving credentials through the host. */

@@ -5,12 +5,12 @@ import { health } from "./health";
 import { CliFailure } from "@neuve/runtime/failure";
 import type { HostRequest } from "./protocol";
 
-export function within<T>(promise: Promise<T>): Promise<T> {
+export function within<T>(promise: Promise<T>, seconds = 10): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_, reject) => {
 		timer = setTimeout(
-			() => reject(new Error("The host did not answer within 10 seconds")),
-			10_000,
+			() => reject(new Error(`The host did not answer within ${seconds} seconds`)),
+			seconds * 1000,
 		);
 	});
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
@@ -52,7 +52,7 @@ export function hostNotRunning(port: number, message: string): CliFailure {
 export async function local<T>(request: HostRequest, port?: number): Promise<T> {
 	const client = await gateway(port);
 	try {
-		return await within(client.request<T>(request));
+		return await within(client.request<T>(request), request.op === "routing-endpoint" ? 120 : 10);
 	} finally {
 		client.close();
 	}
