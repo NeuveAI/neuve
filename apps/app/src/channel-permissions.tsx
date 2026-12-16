@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import type { ChannelPermissions } from "@ace/channel/protocol";
+import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import {
 	Button,
@@ -30,9 +30,6 @@ const LISTS = [
 type List = (typeof LISTS)[number]["key"];
 
 export const ASK_FIRST = "Ask before running unmatched commands";
-
-/** What the host checks a change against: the access the person saw when they opened the dialog. */
-export type Access = { permissions: ChannelPermissions; shared: boolean; isolated: boolean };
 
 function patterns(text: string): string[] {
 	return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -259,7 +256,8 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 						<DialogHeader>
 							<DialogTitle>Turn on Full access?</DialogTitle>
 							<DialogDescription>
-								Agents in this channel will run commands and change files without asking, {reach}.
+								Agents in this channel will run commands and change files without asking, {reach}. Ask
+								and Deny rules and Neuve's built-in blocks still apply.
 								{opened.shared && " Teammates' runs in this channel get the same access."}
 							</DialogDescription>
 						</DialogHeader>

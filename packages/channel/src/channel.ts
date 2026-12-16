@@ -99,6 +99,7 @@ import { answer, PersonWaits, Questions } from "./questions";
 import type {
 	ApprovalRequestsState,
 	BuildNotice,
+	ChannelAccess,
 	ChannelInfo,
 	ChannelPermissions,
 	Chat,
@@ -1942,8 +1943,9 @@ export class Channel {
 			throw new ChannelRefusal("owner_required", "Only the owner can change sharing");
 		}
 		const resumed = await this.#harness.commit(async (tx) => {
-			if (request.shared && this.#accessSettings().permissions.mode === "full-access" && !request.fullAccess)
-				throw new Error("Full access is on. Confirm that teammates can use it before turning on agent access.");
+			if (request.shared && request.previous) this.#checkAccess(request.previous);
+			else if (request.shared && this.#accessSettings().permissions.mode === "full-access")
+				throw new Error("Full access is on. Turn on Agent access in this channel’s header to confirm what teammates can use.");
 			(await tx.doc(SettingsDoc)).shared = request.shared;
 			return this.#builds.share(tx, request.shared);
 		}, context);
@@ -1958,6 +1960,12 @@ export class Channel {
 			? { mode: "default", allow: [], ask: [], deny: [] }
 			: this.#settings.isolated && !isolated ? { ...permissions, mode: permissions.mode === "ask" ? "ask" : "default", allow: [] } : permissions;
 		return { shared, desktop, isolated, permissions: effective };
+	}
+
+	#checkAccess(previous: ChannelAccess) {
+		const { shared, isolated, permissions } = this.#accessSettings();
+		if (!isDeepStrictEqual(previous, { shared, isolated, permissions }))
+			throw new Error("The channel’s access changed. Reopen the dialog and check the new settings before saving.");
 	}
 
 	async #access(request: Extract<Request, { op: "desktop" | "permissions" }>) {
@@ -1975,11 +1983,9 @@ export class Channel {
 				doc.desktop = request.enabled;
 			} else {
 				if (this.busy) throw new Error("Stop the channel’s active work or wait for it to finish before changing permissions.");
-				const { shared, isolated, permissions } = this.#accessSettings();
-				if (!isDeepStrictEqual(request.previous, { shared, isolated, permissions }))
-					throw new Error("The channel’s access changed. Reopen Permissions and check the new settings before saving.");
+				this.#checkAccess(request.previous);
 				doc.desktop = this.#settings.desktop;
-				doc.isolated = isolated;
+				doc.isolated = request.previous.isolated;
 				doc.permissions = request.permissions;
 			}
 		}, context);

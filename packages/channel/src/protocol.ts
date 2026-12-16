@@ -159,6 +159,9 @@ export type ChannelPermissions = {
 	deny: string[];
 };
 
+/** The permission settings and execution boundary the owner saw before confirming a change. */
+export type ChannelAccess = { permissions: ChannelPermissions; shared: boolean; isolated: boolean };
+
 export type ChannelInfo = Metadata & {
 	permissions?: ChannelPermissions;
 	isolated?: boolean;
@@ -768,9 +771,9 @@ export type Request =
 	 */
 	| { op: "build-stop"; author: string; build: string }
 	| { op: "build-merge"; author: string; build: string; number: number; head: string }
-	| { op: "share"; author: string; shared: boolean; fullAccess?: boolean }
+	| { op: "share"; author: string; shared: boolean; previous?: ChannelAccess }
 	| { op: "desktop"; author: string; enabled: boolean }
-	| { op: "permissions"; author: string; permissions: ChannelPermissions; previous: { permissions: ChannelPermissions; shared: boolean; isolated: boolean } }
+	| { op: "permissions"; author: string; permissions: ChannelPermissions; previous: ChannelAccess }
 	| { op: "rename"; author: string; name: string }
 	/** Tell the chat's other watchers that the author is writing. Nothing is stored. */
 	| { op: "typing"; chat?: ChatId; author: string }

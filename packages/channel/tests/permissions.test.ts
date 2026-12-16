@@ -70,7 +70,11 @@ test("only a verified owner saves permissions, and metadata agrees after reopeni
 		await expect(fixture.request(save(rules))).rejects.toThrow("access changed");
 		const share = { op: "share", author: OWNER, shared: true } as const;
 		await expect(fixture.request(share)).rejects.toThrow("Full access is on");
-		await fixture.request({ ...share, fullAccess: true });
+		const confirmed = { ...previous, permissions: full };
+		await expect(fixture.request({ ...share, previous: { ...confirmed, isolated: true } })).rejects.toThrow("access changed");
+		await expect(fixture.request({ ...share, previous: { ...confirmed, permissions: { ...full, deny: [] } } })).rejects.toThrow("access changed");
+		expect((await fixture.channel.info()).shared).toBe(false);
+		await fixture.request({ ...share, previous: confirmed });
 		await expect(fixture.request({ ...save(rules), previous: { ...previous, permissions: full } })).rejects.toThrow("access changed");
 		await fixture.request({ ...save(rules), previous: { ...previous, permissions: full, shared: true } });
 		expect((await fixture.channel.info()).permissions).toEqual(rules);

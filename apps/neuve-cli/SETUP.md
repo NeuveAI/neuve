@@ -66,7 +66,7 @@ On a Mac with Apple silicon and macOS 26 or later, setup and `neuve setup upgrad
 
 ## Channel permissions
 
-Open the lock in the Ace channel header. The owner can change **Permissions** while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings.
+Open the lock in the Ace channel header. The owner can change **Permissions** while the channel is idle. Everyone who can run agents in that channel shares the setting, including agents working on approved plans. Other channels keep their own settings. When Full access is on, use **Agent access** in the header to confirm what teammates can use. If the rules or execution location change, reopen the dialog to check them.
 
 | Mode | When no shell rule matches |
 | --- | --- |

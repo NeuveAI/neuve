@@ -1,6 +1,6 @@
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
-import type { ChannelPermissions } from "@ace/channel/protocol";
+import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import {
 	Button,
@@ -17,20 +17,22 @@ import {
 } from "@ace/ui";
 import { IconBot, IconCloud, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 
-import { type Access, ASK_FIRST, fullAccessReach, PermissionsDialog } from "./channel-permissions";
+import { ASK_FIRST, fullAccessReach, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
 import { placement } from "./placement";
 
 /**
  * What teammates' runs can reach. A cloud container has no desktop tools and no macOS
- * permissions, so its copy names neither. A guest reads whose account and machine they would use.
+ * permissions, so its copy names neither. An isolated channel's shell runs in its sandbox, and only
+ * desktop tools reach the host. A guest reads whose account and machine they would use.
  */
 function reach(
 	channel: Listing,
 	owner: boolean,
 	people: People,
-): { agents: string; confirm: string; desktop: boolean } {
+	isolated: boolean | undefined,
+): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
 	const place = placement(channel);
 	if (place.kind === "cloud") {
 		return {
@@ -39,11 +41,26 @@ function reach(
 			confirm:
 				"Teammates can run commands in this channel's cloud container, with its GitHub access to the repository. No macOS permissions apply.",
 			desktop: false,
+			desktopTools: "",
 		};
 	}
 	const name = people[channel.owner] || channel.owner.split("@")[0];
 	const machine = place.kind === "local" ? place.host : place.workspace;
+	const mac = owner ? "your Mac" : `${name}'s Mac`;
+	if (isolated) {
+		return {
+			agents: owner
+				? "Let teammates invoke this channel's agents, whose commands run inside this channel's sandbox. Desktop tools, when on and available, operate your Mac. Turning this off leaves chat available and active runs continue."
+				: `Teammates can invoke this channel's agents, whose commands run inside this channel's sandbox, with ${name}'s model keys. Desktop tools, when on and available, operate ${mac}.`,
+			confirm: "Teammates can run commands inside this channel's sandbox.",
+			desktop: true,
+			desktopTools:
+				`Allow native computer use in this channel, including the owner's and teammates' runs. It operates ${mac}, outside the sandbox. Turning this off refuses new desktop calls only.`,
+		};
+	}
 	return {
+		desktopTools:
+			"Allow native computer use in this channel, including the owner's and teammates' runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve's macOS permissions, such as Screen Recording, so this isn't a security boundary.",
 		agents: owner
 			? "Let teammates invoke this channel's agents, which run commands as you on this machine with Neuve's macOS permissions, such as Screen Recording. Turning this off leaves chat available and active runs continue."
 			: `Teammates can invoke this channel's agents, which run commands as ${name} on ${machine}, with ${name}'s model keys and Neuve's macOS permissions there, such as Screen Recording.`,
@@ -166,31 +183,34 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 		channel.id,
 	);
 	const [sharing, setSharing] = useState(false);
-	/** The Full access state the agent access confirmation was opened with. */
-	const [confirming, setConfirming] = useState<{ fullAccess: boolean }>();
+	/** The access the agent access confirmation was opened with; none from a host without permissions. */
+	const [confirming, setConfirming] = useState<{ access?: Access }>();
 	const [changingDesktop, setChangingDesktop] = useState(false);
 	/** Counts each opening, so reopening starts the form from the current settings. */
 	const [editing, setEditing] = useState(0);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const owner = channel.owner === user;
-	const copy = reach(channel, owner, people);
-	const fullAccess = permissions?.mode === "full-access";
+	const connected = useSyncExternalStore(host.subscribe, () => host.status === "open");
+	const copy = reach(channel, owner, people, isolated);
 	// A save names the access it replaces, so the dialog opens only once all of it is known.
 	const access: Access | undefined =
-		permissionsLive && permissions && isolated !== undefined && shared !== undefined
+		permissionsLive && sharedLive && permissions && isolated !== undefined && shared !== undefined
 			? { permissions, shared, isolated }
 			: undefined;
-	const shareStale = !!confirming && confirming.fullAccess !== fullAccess;
+	// Turning sharing on names the access the person confirmed, so nothing changed meanwhile is granted.
+	const shareStale = !!confirming && (!connected || (confirming.access
+		? !access || !sameAccess(confirming.access, access)
+		: !!access));
 
 	// Render only watch-confirmed values, never an optimistic permission grant.
-	function share(confirmed?: { fullAccess: boolean }) {
+	function share(confirmed?: { access?: Access }) {
 		setConfirming(undefined);
 		setSharing(true);
 		host.channel(channel.id, {
 			op: "share",
 			author: user,
 			shared: !shared,
-			...(confirmed?.fullAccess && { fullAccess: true }),
+			...(confirmed?.access && { previous: confirmed.access }),
 		}).catch(
 			(error: Error) =>
 				toast.error("Could not change agent access", { description: error.message }),
@@ -219,7 +239,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 				owner={owner}
 				pending={sharing}
 				description={copy.agents}
-				onClick={() => shared ? share() : setConfirming({ fullAccess })}
+				onClick={() => shared ? share() : setConfirming({ access })}
 			>
 				<IconBot aria-hidden />
 			</AccessToggle>
@@ -230,7 +250,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 					live={desktopLive}
 					owner={owner}
 					pending={changingDesktop}
-					description="Allow native computer use in this channel, including the owner's and teammates' runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve's macOS permissions, such as Screen Recording, so this isn't a security boundary."
+					description={copy.desktopTools}
 					onClick={computer}
 				>
 					<IconMonitor aria-hidden />
@@ -261,7 +281,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 							{copy.confirm}
 							{copy.desktop && desktop
 								&& " Desktop tools are on, so they can also operate your apps."}
-							{confirming?.fullAccess
+							{confirming?.access?.permissions.mode === "full-access"
 								&& ` Full access is on, so their commands and file changes run without asking, ${
 									fullAccessReach(channel, isolated, owner, people)
 								}.`}
@@ -269,7 +289,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 					</DialogHeader>
 					{shareStale && (
 						<p role="alert" className="text-xs text-destructive">
-							This channel's permissions changed. Cancel and check them before turning this on.
+							This channel's access changed. Cancel and check it before turning this on.
 						</p>
 					)}
 					<DialogFooter>

@@ -218,7 +218,7 @@ test("on the host, the Full access confirmation and Allow say what reaches this 
 	await click(mode("full-access"));
 	await click(named("Save")!);
 	expect(dialogs().at(-1)!.textContent).toContain(
-		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network.",
+		"Agents in this channel will run commands and change files without asking, on this machine as you, with your files, credentials and network. Ask and Deny rules and Neuve's built-in blocks still apply.",
 	);
 });
 
@@ -250,16 +250,33 @@ test("an empty dialog shows the owner example patterns and anyone else none", as
 
 const agentAccess = () => document.querySelector<HTMLButtonElement>("button[aria-label='Agent access']")!;
 
-test("turning on agent access under Full access names the scope that was confirmed", async () => {
-	publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } });
+test("turning on agent access under Full access names the access that was confirmed", async () => {
+	const full = { ...DEFAULT, mode: "full-access" as const };
+	publish(CHANNEL, { permissions: full });
 	await render("me");
 	await click(agentAccess());
 	expect(document.body.textContent).toContain("Full access is on");
 	await click(named("Turn on")!);
-	expect(sent).toEqual([{ op: "share", author: "me", shared: true, fullAccess: true }]);
+	expect(sent).toEqual([{
+		op: "share",
+		author: "me",
+		shared: true,
+		previous: { permissions: full, shared: false, isolated: false },
+	}]);
 });
 
-test("turning on agent access without Full access leaves the scope out", async () => {
+test("turning on agent access names the confirmed access in any mode, and turning it off names none", async () => {
+	await render("me");
+	await click(agentAccess());
+	await click(named("Turn on")!);
+	expect(sent).toEqual([{ op: "share", author: "me", shared: true, previous: OPENED }]);
+	await act(async () => publish(CHANNEL, { shared: true }));
+	await click(agentAccess());
+	expect(sent.at(-1)).toEqual({ op: "share", author: "me", shared: false });
+});
+
+test("a host without permissions turns agent access on with no access named", async () => {
+	publish(CHANNEL, { permissionsLive: false });
 	await render("me");
 	await click(agentAccess());
 	await click(named("Turn on")!);
@@ -273,4 +290,31 @@ test("a mode change during the agent access confirmation stops it", async () => 
 	expect(named("Turn on")!.disabled).toBe(true);
 	await click(named("Turn on")!);
 	expect(sent).toEqual([]);
+});
+
+test("a rule change in the same mode during the agent access confirmation stops it", async () => {
+	await render("me");
+	await click(agentAccess());
+	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT, deny: ["curl *"] } }));
+	expect(document.querySelector("[role='alert']")?.textContent).toContain("access changed");
+	await click(named("Turn on")!);
+	expect(sent).toEqual([]);
+});
+
+test("in a sandbox, the agent access confirmation says commands stay inside it", async () => {
+	publish(CHANNEL, { isolated: true });
+	await render("me");
+	await click(agentAccess());
+	const text = dialogs().at(-1)!.textContent;
+	expect(text).toContain("Teammates can run commands inside this channel's sandbox.");
+	expect(text).not.toContain("as you on this machine");
+	expect(text).not.toContain("Screen Recording");
+});
+
+test("on the host, the agent access confirmation says commands run as the owner", async () => {
+	await render("me");
+	await click(agentAccess());
+	const text = dialogs().at(-1)!.textContent;
+	expect(text).toContain("Teammates can run commands as you on this machine");
+	expect(text).not.toContain("sandbox");
 });
