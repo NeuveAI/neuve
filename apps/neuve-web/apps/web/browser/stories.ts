@@ -51,7 +51,8 @@ const WATCH = `(() => {
         channel.on(name, (e) => { for (const one of [e].flat()) errors.push(text(one)) })
       for (const name of ["storyErrored", "storyMissing"])
         channel.on(name, (e) => { errors.push(name + ": " + text(e)); end("error") })
-      channel.on("storyFinished", (e) => { if (e.storyId === id) end(e.status) })
+      // Storybook's own window reports a play that threw as finished with success.
+      channel.on("storyFinished", (e) => { if (e.storyId === id) end(errors.length > 0 ? "error" : e.status) })
     },
   })
 })()`
