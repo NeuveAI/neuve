@@ -416,7 +416,7 @@ jobs:
           gnome-keyring-daemon --start --components=secrets
           export NEUVE_TEST_SECRET_BUS="${DBUS_SESSION_BUS_ADDRESS:?}"
           bun scripts/secret-probe.ts
-          for i in $(seq 1 20); do echo "probe iteration $i"; bun test ./apps/neuve-host/tests/linux-release.test.ts 2>&1 | grep -E "keychain.probe|waiting polls|\((pass|fail)\)|error:" || true; done
+          for i in $(seq 1 20); do echo "probe iteration $i"; bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts 2>&1 | grep -E "keychain.probe|waiting polls|\((pass|fail)\)|error:" || true; done
           bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/workspace.xml"
           SH
       - name: Exercise the installed CLI and the real user manager
