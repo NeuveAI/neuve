@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 /** Bind mounts, images and saved clones belong to this machine, even with a remote Docker context. */
@@ -6,7 +8,7 @@ export const docker = ["docker", "--host=unix:///var/run/docker.sock"];
 export const localContainer = process.platform === "linux" ? "docker" : "container";
 export const containerCommand = (container: string) => container === "docker" ? docker : [container];
 
-type Call = (args: string[]) => Promise<string>;
+type Call = (args: string[], signal?: AbortSignal) => Promise<string>;
 type Result = { code: number; stdout: string; stderr: string };
 const labels = z.record(z.string(), z.string());
 const apple = z.object({
@@ -32,8 +34,26 @@ export function isolateRuntime(container: string = localContainer) {
 	return {
 		cli,
 		name: kata ? "Kata Containers" : "Apple's container",
-		run: [...cli, "run", ...(kata ? ["--runtime=kata", "--cpus=2"] : [])],
-		build: (image: string, recipe: string) => [...cli, "build", "-t", image, ...(kata ? ["--file", `${recipe}/Containerfile`] : []), recipe],
+		/** A failed Docker start can leave a named container. Remove only the new, empty guest by ID. */
+		async create(root: string, args: string[], call: Call) {
+			if (!kata) {
+				await call(["run", "--detach", ...args]);
+				return;
+			}
+			// Docker otherwise copies the user's proxy settings, including credentials, into new guests.
+			const id = z.string().regex(/^[a-f0-9]{64}$/).parse((await call([
+				"--config", join(root, "docker"), "create", "--runtime=kata", "--pull=never",
+				`--cpus=${Math.min(2, availableParallelism())}`, ...args,
+			])).trim());
+			try {
+				await call(["start", id]);
+				await this.verify(id, call);
+			} catch (error) {
+				await call(this.remove(id), AbortSignal.timeout(10_000)).catch(() => {});
+				throw error;
+			}
+		},
+		build: (image: string, recipe: string) => [...cli, "build", "-t", image, ...(kata ? ["--builder", "default", "--file", `${recipe}/Containerfile`] : []), recipe],
 		remove: (name: string) => [kata ? "rm" : "delete", "--force", name],
 		missing,
 		async state(name: string, channel: string, chat: number, run: (argv: string[]) => Promise<Result>) {
@@ -42,15 +62,14 @@ export function isolateRuntime(container: string = localContainer) {
 				if (missing(result.stderr)) return "missing";
 				throw new Error(`${container} inspect failed: ${result.stderr.trim() || `exit ${result.code}`}`);
 			}
-			if (!kata) return z.object({ status: apple.shape.status }).parse(JSON.parse(result.stdout)[0]).status.state;
-			const { configuration: info, status } = inspectDocker(result.stdout);
+			const { configuration: info, status } = kata ? inspectDocker(result.stdout) : apple.parse(JSON.parse(result.stdout)[0]);
 			if (info.id !== name || info.labels["neuve.channel"] !== channel || info.labels["neuve.chat"] !== String(chat)) {
 				throw new Error(`Refusing ${name}: its labels do not match this chat.`);
 			}
 			return status.state;
 		},
 		async list(call: Call, channel?: string) {
-			if (!kata) return z.array(apple).parse(JSON.parse(await call(["list", "--all", "--format", "json"]) || "[]"));
+			if (!kata) return z.array(apple).parse(JSON.parse(await call(["list", "--all", "--format", "json"])));
 			const names = await call(["ps", "--all", "--filter", channel ? `label=neuve.channel=${channel}` : "label=neuve.channel",
 				"--filter", "label=neuve.chat", "--format", "{{.Names}}"]);
 			const owned = names.split(/\s+/).filter(name => /^neuve-[a-f0-9]{12}-[1-9]\d*$/.test(name));

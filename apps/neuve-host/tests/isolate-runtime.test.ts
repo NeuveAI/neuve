@@ -23,7 +23,36 @@ test("Docker inspection distinguishes an absent isolate from a failed lookup and
 	await expect(state("", labels, "socket not found")).rejects.toThrow("socket not found");
 	await expect(state("runc")).rejects.toThrow("Kata");
 	await expect(state("kata", { ...labels, "neuve.chat": "2" })).rejects.toThrow("labels");
-	expect(runtime.run).toContain("--runtime=kata");
+});
+
+test("Apple inspection refuses a matching name owned by a different channel", async () => {
+	const name = isolateName("channel", 1);
+	const other = { id: name, labels: { "neuve.channel": "other", "neuve.chat": "1" } };
+	await expect(isolateRuntime("container").state(name, "channel", 1, async () => ({
+		code: 0, stdout: JSON.stringify([{ configuration: other, status: { state: "running" } }]), stderr: "",
+	}))).rejects.toThrow("labels");
+});
+
+test("a failed Kata start removes only its newly created guest and a name collision removes nothing", async () => {
+	const runtime = isolateRuntime("docker");
+	const id = "b".repeat(64);
+	const calls: string[][] = [];
+	const create = (collision: boolean) => runtime.create("/isolates", ["--name", "chat"], async args => {
+		calls.push(args);
+		if (args.includes("create")) {
+			if (collision) throw new Error("name in use");
+			return id;
+		}
+		if (args[0] === "start") throw new Error("boot failed");
+		return "";
+	});
+	await expect(create(false)).rejects.toThrow("boot failed");
+	expect(calls[0]!.slice(0, 4)).toEqual(["--config", "/isolates/docker", "create", "--runtime=kata"]);
+	expect(calls[0]).toContain("--pull=never");
+	expect(calls.slice(1)).toEqual([["start", id], ["rm", "--force", id]]);
+	calls.length = 0;
+	await expect(create(true)).rejects.toThrow("name in use");
+	expect(calls).toHaveLength(1);
 });
 
 test.skipIf(process.platform !== "linux")("a Docker alias that shares the host kernel cannot serve a chat", async () => {
@@ -67,11 +96,18 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 		expect(await Bun.file(join(project, "note")).exists()).toBe(false);
 		await set.idle(1);
 		const second = await exec(2, "test ! -e note && test ! -e next && " + boot);
+		expect(second).toMatch(/^[a-f0-9-]{36}$/);
 		expect(second).not.toBe(first);
 		await set.idle(2);
-		expect(await exec(1, "cat next")).toBe("draft");
+		const [resumed, draft] = (await exec(1, boot + " && cat next")).split("\n");
+		expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
+		expect(resumed).not.toBe(first);
+		expect(draft).toBe("draft");
 		await set.idle(1);
 		expect(await teardownChannel(options)).toEqual(new Map());
+		const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
+		expect(snapshots).toHaveLength(1);
+		expect(git("show", snapshots[0] + ":next")).toBe("draft");
 		for (const chat of [1, 2]) {
 			expect(await runtime.state(isolateName(channel, chat), channel, chat, async argv => {
 				const result = Bun.spawnSync(argv);

@@ -628,7 +628,7 @@ case "$2" in
 	exec) echo 16ba6785-19fc-4397-87a3-e891edb0846d ;;
 esac
 `, { mode: 0o755 });
-	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"id":"${name}","labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
+	await writeFile(join(bin, "container"), `#!/bin/sh\ncase "$1" in\n\tlist) printf '[{"configuration":{"id":"${name}","labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"stopped"}}]' ;;\n\tinspect) printf '[{"configuration":{"id":"${name}","labels":{"neuve.channel":"${record.id}","neuve.chat":"1"}},"status":{"state":"running"}}]' ;;\nesac\n`, { mode: 0o755 });
 	const saved = { isolates: config.isolates, path: process.env.PATH };
 	Object.assign(config, { isolates: join(home, "isolates") });
 	catalog.write({ ...catalog.read(record.id), isolated: true });

@@ -32,7 +32,7 @@ case "$1" in
 	image|build) [ "$1:$HANG" = build:build ] && { echo $$ > "$STATE/build.pid"; exec sleep 30; }; [ "$HANG" = build ] && exit 1; exit 0 ;;
 	inspect)
 		[ -f "$STATE/vm" ] || { echo "Error: container not found: $2" >&2; exit 1; }
-		printf '[{"status":{"state":"%s"}}]' "$(cat "$STATE/vm")" ;;
+		printf '[{"configuration":{"id":"%s","labels":{"neuve.channel":"c","neuve.chat":"%s"}},"status":{"state":"%s"}}]' "$2" "\${2##*-}" "$(cat "$STATE/vm")" ;;
 	run|start) [ "$1:$HANG" = start:start ] && exec sleep 30; echo running > "$STATE/vm" ;;
 	stop) echo stopped > "$STATE/vm" ;;
 	delete) [ "$HANG" = delete ] && { echo "Error: the VM is busy" >&2; exit 1; }; rm -f "$STATE/vm" ;;

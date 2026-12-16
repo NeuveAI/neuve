@@ -31,6 +31,7 @@ ${result}
       return kataState(bin, kvm);
     };
     expect(await probe("exit 1")).toBe("stopped");
+    expect(await probe("echo permission denied >&2; exit 1")).toBe("denied");
     expect(await probe("echo null")).toBe("no-kata");
     expect(await probe(`echo '{"path":"runc"}'`)).toBe("no-kata");
     expect(await probe("echo '[]'")).toBe("no-kata");

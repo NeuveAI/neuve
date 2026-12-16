@@ -14,6 +14,7 @@ const guide =
 const reasons = {
   "no-kvm": "KVM is unavailable (/dev/kvm is missing)",
   absent: "Docker Engine's CLI is missing",
+  denied: "the current user cannot access local Docker Engine",
   stopped: "the local Docker Engine did not answer",
   "no-kata": "local Docker has no Kata shim registered as kata",
 };
@@ -32,11 +33,14 @@ export function kataState(
         env: { ...process.env, PATH: path },
         stdin: "ignore",
         stdout: "pipe",
-        stderr: "ignore",
+        stderr: "pipe",
         timeout: 5000,
       },
     );
-    if (!result.success) return "stopped";
+    if (!result.success)
+      return /permission denied/i.test(result.stderr.toString())
+        ? "denied"
+        : "stopped";
     const runtime = JSON.parse(result.stdout.toString());
     // Docker reports a containerd shim as an object without a runc-compatible executable path.
     return runtime &&
@@ -95,7 +99,7 @@ export function isolateState(
   return state;
 }
 
-export function linuxIsolation(state = kataState(process.env.PATH ?? "")) {
+export function linuxIsolation(state: ReturnType<typeof kataState>) {
   return state === "ready"
     ? "Kata Containers is registered with local Docker. Ace checks each guest kernel before use."
     : `Chats use host worktrees with your permissions because ${reasons[state]}. For micro-VMs see ${guide}`;

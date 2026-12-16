@@ -138,7 +138,7 @@ function isolatesOn(
   again = "Restart the workspace to try again.",
 ) {
   const container = isolateState(path, look);
-  if (container === "stopped" && !look)
+  if ((container === "stopped" || container === "denied") && !look)
     process.stderr.write(
       process.platform === "linux"
         ? `${linuxIsolation(container)} ${again}\n`

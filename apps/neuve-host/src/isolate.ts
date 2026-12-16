@@ -964,7 +964,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				} else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
 				if (!this.link.attached) {
 					try {
-						await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
+						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
 					} catch (error) {
 						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).catch(() => {});
 						throw error;
@@ -979,7 +979,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				const cloned = !this.#clones.has(cwd) && await this.#clone(cwd, signal);
 				this.#clones.add(cwd);
 				log("info", "isolate.ready", {
-					chat: this.chat, isolate: this.name, was: state, cloned, ms: Math.round(performance.now() - started),
+					chat: this.chat, isolate: this.name, runtime: runtime.name, was: state, cloned, ms: Math.round(performance.now() - started),
 				});
 			});
 		}
@@ -995,11 +995,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				{ source: join(root, "server"), target: SERVER_DIR },
 				...shared.filter(({ source }) => existsSync(source)),
 			].flatMap(({ source, target }) => ["-v", `${source}:${target}:ro`]);
-			await must([
-				...runtime.run, "--detach", "--name", this.name, "--memory", MEMORY,
+			await runtime.create(root, [
+				"--name", this.name, "--memory", MEMORY,
 				"--label", `neuve.channel=${channel}`, "--label", `neuve.chat=${this.chat}`,
 				...mounts, image, "sleep", "infinity",
-			], undefined, signal);
+			], (args, cleanup) => must([...cli, ...args], undefined, cleanup ?? signal));
 			log("info", "isolate.create", { chat: this.chat, isolate: this.name, image, runtime: runtime.name });
 		}
 
