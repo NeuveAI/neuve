@@ -3,10 +3,10 @@ on:
   pull_request:
     paths:
       - ".github/workflows/isolates.yml"
-      - "apps/neuve-host/src/isolate*.ts"
+      - "apps/neuve-*/src/isolate*.ts"
+      - "apps/neuve-*/tests/isolate-runtime.test.ts"
+      - "apps/neuve-host/src/arrivals.ts"
       - "apps/neuve-host/src/door.ts"
-      - "apps/neuve-host/tests/isolate-runtime.test.ts"
-      - "apps/neuve-cli/src/isolate-runtime.ts"
       - "apps/neuve-cli/src/workspace-runtime.ts"
       - "packages/runtime/src/local-docker.ts"
 permissions:
@@ -17,7 +17,8 @@ concurrency:
 jobs:
   kata:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Allow for setup and guest disposal outside the live test's 15-minute deadline.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
