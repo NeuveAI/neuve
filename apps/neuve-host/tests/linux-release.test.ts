@@ -150,10 +150,13 @@ test.skipIf(process.platform !== "linux" || !archive || !bus)("Linux release run
 				return settings.plugins.find(plugin => plugin.name === key.plugin)?.credentials.find(found => found.name === key.name);
 			};
 			let saved = await credential(true);
+			let polls = 0;
 			for (const deadline = Date.now() + 15_000; saved?.waiting && Date.now() < deadline;) {
 				await Bun.sleep(250);
 				saved = await credential();
+				polls++;
 			}
+			console.info("waiting polls", polls);
 			expect(saved).toEqual({ name: key.name, source: "keychain", stored: true });
 			await client.request({ op: "plugin-key-remove", ...key });
 			const info = await client.channel<ChannelInfo>(channel, { op: "info" });
