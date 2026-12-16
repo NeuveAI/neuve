@@ -36,9 +36,9 @@ type Story =
 type Verdict = { id: string; status: string; errors: string[] }
 
 /** Runs before each document's own scripts: keeps the verdict of the story it loads. */
-const WATCH = `(() => {
+export const WATCH = `(() => {
   const errors = []
-  const text = (e) => [e?.name, e?.message ?? e?.description ?? String(e)].filter(Boolean).join(": ")
+  const text = (e) => e?.stack ?? [e?.name, e?.message ?? e?.description ?? String(e)].filter(Boolean).join(": ")
   const id = new URLSearchParams(location.search).get("id")
   const end = (status) => { window.__verdict ??= { id, status, errors } }
   let held
@@ -128,7 +128,7 @@ const sizeOf = (
     : { width, height }
 }
 
-/** Loads every story in one page and reads its tags, globals and viewport options. */
+/** Loads every story in one page and reads the globals and viewport options of those with a play function. */
 const readStories = async (tab: Tab, origin: string): Promise<Story[]> => {
   await tab.navigate(`${origin}/iframe.html`)
   await tab.until(
@@ -143,13 +143,16 @@ const readStories = async (tab: Tab, origin: string): Promise<Story[]> => {
     const { entries } = await (await fetch("index.json")).json()
     const only = ${JSON.stringify(only ?? null)}
     const ids = Object.values(entries)
-      .filter((e) => e.type === "story" && e.tags?.includes("play-fn"))
+      .filter((e) => e.type === "story")
       .map((e) => e.id)
       .filter((id) => !only || only.includes(id))
     const out = []
+    // The loaded story, not the index's play-fn tag: a story that spreads
+    // another's play has no tag.
     for (const id of ids) {
       const story = await preview.storyStoreValue.loadStory({ storyId: id })
-      out.push({ id, viewport: story.storyGlobals?.viewport, options: story.parameters?.viewport?.options })
+      if (story.playFunction)
+        out.push({ id, viewport: story.storyGlobals?.viewport, options: story.parameters?.viewport?.options })
     }
     return out
   })()`)
@@ -197,11 +200,17 @@ const play = async (
   return tab.evaluate<Verdict>("window.__verdict")
 }
 
-/** A tab of its own Chrome, focused as a person's page is, marked as Storybook's runners mark theirs. */
+/**
+ * A tab of its own Chrome, focused as a person's page is, marked as
+ * Storybook's runners mark theirs. Its scrollbars take no room, as a Mac's
+ * and a phone's do, so a story's frame is as wide as its viewport on every
+ * platform.
+ */
 const openTab = async (executable: string) => {
   const browser = await launchChrome(executable)
   const tab = await browser.open("about:blank", WATCH)
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  await tab.send("Emulation.setScrollbarsHidden", { hidden: true })
   const { userAgent } = (await tab.send("Browser.getVersion")) as {
     userAgent: string
   }
