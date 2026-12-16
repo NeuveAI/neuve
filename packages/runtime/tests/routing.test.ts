@@ -306,6 +306,44 @@ test("among peers the router compares available capacity, then comparable prices
   ).toEqual(large);
 });
 
+test("Automatic allows room for an unsized review without overriding ordered rules or the deployment cap", () => {
+  const narrow = {
+    ...local,
+    id: "narrow",
+    contextWindow: 64000,
+    maxOutputTokens: 60000,
+  };
+  const first = endpointRef(narrow);
+  const state = input({
+    task: { purpose: "review" },
+    candidates: [
+      { ...first, review: true },
+      { ...workstation, review: true },
+    ],
+  });
+  state.config.endpoints.push(narrow);
+  state.config.policy.automatic = [first, workstation];
+  expect(chooseRoute(state)).toMatchObject({
+    model: workstation,
+    reason: expect.stringContaining("room"),
+  });
+  state.config.policy.rules = [
+    {
+      name: "Specific reviews",
+      purpose: "review",
+      prefer: [first, workstation],
+      fallback: "hold",
+    },
+  ];
+  expect(chooseRoute(state).model).toEqual(first);
+  state.task.inputTokens = 4000;
+  expect(chooseRoute(state).model).toEqual(first);
+  state.task.inputTokens = 4001;
+  state.task.outputTokens = 512;
+  expect(chooseRoute(state).model).toEqual(workstation);
+  expect(chooseRoute({ ...state, pin: first }).source).toBe("hold");
+});
+
 test("context, image, reasoning and final review requirements cannot be overridden by a pin", () => {
   for (const task of [
     { purpose: "chat", inputTokens: 28001 },

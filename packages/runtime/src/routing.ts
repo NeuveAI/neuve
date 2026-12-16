@@ -393,6 +393,11 @@ function allowance(
   };
 }
 
+/** A compatible server shares one window between input and its frozen output allowance. */
+export function reviewInputLimit(window: number, sharedOutput = 0) {
+  return Math.min(Math.floor(window / 2), window - sharedOutput);
+}
+
 function eligibility(
   candidate: RouteCandidate,
   endpoint: Endpoint | undefined,
@@ -434,7 +439,8 @@ function eligibility(
     (!window ||
       task.inputTokens + (task.outputTokens ?? endpoint?.maxOutputTokens ?? 1) >
         window ||
-      (task.purpose === "review" && task.inputTokens > Math.floor(window / 2)))
+      (task.purpose === "review" &&
+        task.inputTokens > reviewInputLimit(window, endpoint?.maxOutputTokens)))
   )
     return "The input and output do not fit the context window.";
 }
@@ -577,6 +583,8 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
       const key = identity(ref);
       const endpoint = endpoints.get(key);
       const rates = endpoint?.rates ?? eligible.get(key)?.rates;
+      const window =
+        endpoint?.contextWindow ?? eligible.get(key)?.contextWindow;
       const price =
         rates &&
         task.inputTokens !== undefined &&
@@ -588,6 +596,10 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
         index,
         local: endpoint?.location === "local",
         remaining: capacity.get(key),
+        reviewRoom:
+          task.purpose === "review" && task.inputTokens === undefined && window
+            ? reviewInputLimit(window, endpoint?.maxOutputTokens)
+            : 0,
         price,
       };
     });
@@ -598,6 +610,7 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
     const [best, second] = peers.sort(
       (a, b) =>
         (knownCapacity ? b.remaining! - a.remaining! : 0) ||
+        b.reviewRoom - a.reviewRoom ||
         (comparable ? a.price! - b.price! : 0) ||
         a.index - b.index,
     );
@@ -605,11 +618,13 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
       const reason =
         second && knownCapacity && best.remaining !== second.remaining
           ? best.remaining + "% remaining, the most available capacity."
-          : second && comparable && best.price !== second.price
-            ? "Lowest estimated cost for the specified input and output."
-            : local
-              ? "Prefer qualified local inference for bounded work."
-              : "First eligible model in Automatic.";
+          : second && best.reviewRoom !== second.reviewRoom
+            ? "Most room for review input before the full prompt size is known."
+            : second && comparable && best.price !== second.price
+              ? "Lowest estimated cost for the specified input and output."
+              : local
+                ? "Prefer qualified local inference for bounded work."
+                : "First eligible model in Automatic.";
       return finish("automatic", reason, best.ref);
     }
   }
