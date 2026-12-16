@@ -197,13 +197,27 @@ export function endpointHeaders(
   };
 }
 
-/** Some compatible servers reject regular expressions in the wire grammar. The caller still validates the full schema locally. */
+// llama.cpp's grammar compiler limits the expansion of a repetition to fewer than 2,000 rules.
+const repetitionBounds = new Set([
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+]);
+
+/** Leave patterns and oversized repetitions to the caller's full local validator. */
 export function endpointSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(endpointSchema);
   if (!schema || typeof schema !== "object") return schema;
   return Object.fromEntries(
     Object.entries(schema).flatMap(([name, value]) => {
-      if (name === "pattern") return [];
+      if (
+        name === "pattern" ||
+        (typeof value === "number" &&
+          value >= 2000 &&
+          repetitionBounds.has(name))
+      )
+        return [];
       if (
         ["properties", "definitions", "$defs", "dependentSchemas"].includes(
           name,

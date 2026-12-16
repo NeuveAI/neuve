@@ -196,26 +196,38 @@ test("a failed request preserves retry delay without echoing provider content or
   expect(await result.text()).toBe("");
 });
 
-test("the grammar removes regex constraints without renaming fields or changing literal data or the validation schema", () => {
+test("the grammar removes unsupported patterns and oversized repetitions while the local validator keeps the limits", () => {
   const original = {
     type: "object",
     properties: {
       pattern: { type: "string", pattern: "\\d+" },
+      url: { type: "string", minLength: 1, maxLength: 4096 },
+      maxLength: { type: "number", maximum: 4096 },
       items: {
         type: "array",
+        minItems: 1,
+        maxItems: 2000,
         items: { anyOf: [{ type: "string", pattern: "test" }] },
       },
     },
-    const: { pattern: "value" },
+    const: { pattern: "value", maxLength: 4096 },
   };
   const wire = endpointSchema(original);
   expect(wire).toEqual({
     type: "object",
     properties: {
       pattern: { type: "string" },
-      items: { type: "array", items: { anyOf: [{ type: "string" }] } },
+      url: { type: "string", minLength: 1 },
+      maxLength: { type: "number", maximum: 4096 },
+      items: {
+        type: "array",
+        minItems: 1,
+        items: { anyOf: [{ type: "string" }] },
+      },
     },
-    const: { pattern: "value" },
+    const: { pattern: "value", maxLength: 4096 },
   });
   expect(original.properties.pattern.pattern).toBe("\\d+");
+  expect(original.properties.url.maxLength).toBe(4096);
+  expect(original.properties.items.maxItems).toBe(2000);
 });
