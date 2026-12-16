@@ -158,7 +158,9 @@ With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), 
 NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/isolate-runtime.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
 ```
 
-A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. In the disposable test host, Kata's QEMU configuration used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and a longer agent connection timeout. Ace leaves those host-specific settings to the administrator. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration.
+A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. The disposable test host used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and `reconnect_timeout_ms = 120000` in Kata's QEMU configuration.
+
+If even a simple command takes seconds on nested Apple silicon, check the QEMU guest memory mapping in `/proc/<pid>/smaps` on the Linux host. Following [the nested VM measurements in Tart](https://github.com/openai/tart/issues/1340), we tested [transparent huge pages on the tmpfs](https://docs.kernel.org/admin-guide/mm/transhuge.html#tmpfs-mounts) backing guest RAM. With `huge=within_size` on `/dev/shm` alone, `ShmemPmdMapped` stayed at zero. Adding [`align=2M` to QEMU's `memory-backend-file`](https://www.qemu.org/docs/master/system/invocation.html) let Linux map the guest RAM in large pages. On that host a cold boot fell from 87 seconds to 4. Ace leaves host tuning to the administrator.
 
 ## Validate Ace in a second workspace
 

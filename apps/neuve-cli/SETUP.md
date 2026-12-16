@@ -62,7 +62,9 @@ An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/ne
 
 ## Isolates
 
-On Linux x64 and arm64, Ace can run each chat in a separate Linux micro-VM with its own clone. Setup and upgrade check for the optional runtime. They do not install privileged software, restart Docker or grant access to its socket. [Docker daemon access carries root privileges](https://docs.docker.com/engine/install/linux-postinstall/), so only use a trusted local Engine.
+On Linux x64 and arm64, Ace can run each chat in a separate Linux micro-VM with its own clone. Each running chat requests 8 GiB of memory and up to two CPUs. The VM stops when the turn ends and its calls finish. The next turn can resume the same clone.
+
+Setup and upgrade check for the optional runtime. They do not install privileged software, restart Docker or grant access to its socket. [Docker daemon access carries root privileges](https://docs.docker.com/engine/install/linux-postinstall/), so only use a trusted local Engine.
 
 - Check that the Linux host has `/dev/kvm`. Inside a VM this requires nested virtualization.
 - Have the administrator install [Kata Containers and register the QEMU shim as `kata` with Docker Engine](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md#use-kata-containers-with-docker). Ace uses Docker 26 or later at `unix:///var/run/docker.sock`, regardless of the current Docker context. Install Docker Buildx for the first image build. Ace uses the default local builder and creates guests without copying Docker's client proxy settings.
