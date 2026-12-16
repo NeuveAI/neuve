@@ -4,8 +4,11 @@ import { AccountName } from "@neuve/runtime/account";
 import { RouteDecision, RouteRef, type RoutingUsageRow } from "@neuve/runtime/routing";
 
 const printable = z.string().trim().min(1).max(256)
-	.regex(/^(?![/~\\])(?!.*(?:[\p{Cc}\p{Cf}]|:\/\/|\b(?:Bearer\s+|sk-[\w-]{8,}))).+$/iu);
-export const model = RouteRef.extend({ provider: printable, modelId: printable });
+	.regex(/^(?![/~\\]|[a-z]:[/\\])(?!.*(?:[\p{Cc}\p{Cf}]|:\/\/|\b(?:Bearer\s+|sk-[\w-]{8,}))).+$/iu);
+// The ledger key can contain a model path. Keep it intact until the call and ledger have been reconciled.
+export const model = RouteRef.extend({ provider: printable });
+const displayModel = ({ provider, modelId }: RouteRef) => ({ provider, modelId: display(modelId, "Model name hidden") });
+const visible = model.transform(displayModel);
 export const attribution = z.object({
 	model,
 	actualModel: printable.nullish().catch(undefined),
@@ -13,12 +16,12 @@ export const attribution = z.object({
 });
 
 const decision = RouteDecision.extend({
-	model: model.optional(),
+	model: visible.optional(),
 	reason: printable,
 	rule: printable.optional(),
 	policyVersion: printable,
 	task: RouteDecision.shape.task.extend({ effort: printable.optional() }),
-	excluded: z.array(z.strictObject({ model, reason: printable })).max(128),
+	excluded: z.array(z.strictObject({ model: visible, reason: printable })).max(128),
 });
 
 export function display(value: string, fallback: string) {
@@ -56,7 +59,7 @@ export class Projection {
 		if (value.decision != null && !route) this.gaps.add("Some routing decisions could not be displayed.");
 		const costUsd = value.subscription || !total(value) ? null : value.costUsd ?? null;
 		this.rows.push({
-			workspace: this.workspace, work, label, at, model,
+			workspace: this.workspace, work, label, at, model: displayModel(model),
 			...(account && { account }),
 			...(actualModel && { actualModel }),
 			input, output, cacheRead, cacheWrite, costUsd,

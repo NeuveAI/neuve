@@ -35,7 +35,7 @@ const diagnostic = z.discriminatedUnion("type", [
 	z.object({
 		type: z.literal("neuve.usage"), timestamp: at,
 		details: turn.extend({
-			scope: z.enum(["request", "turn"]), model: model.shape.modelId.optional(),
+			scope: z.enum(["request", "turn"]), model: attribution.shape.actualModel,
 			usage: CallTokenUsage, costUsd: z.number().nonnegative().nullable(),
 		}),
 	}),

@@ -53,6 +53,33 @@ const reply = {
 	responseModel: "real-model", neuveRoute: decision, neuveAccount: "lab",
 };
 
+test("a server that names the model by file path keeps its usage and decision without publishing the path", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		const served = { ...selected, modelId: "/mnt/private/weights/Qwen" };
+		const excluded = [{ model: { ...selected, modelId: "C:\\private\\weights" }, reason: "Too small." }];
+		const why = { ...decision, model: served, excluded };
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			await tx.appendEntry(AssistantEntry, chat, { model: [{
+				...reply, model: served.modelId, responseModel: served.modelId, neuveRoute: why,
+			}] });
+			const ledger = await tx.doc(UsageDoc, chat);
+			ledger.models[served.provider + "/" + served.modelId] = reply.usage;
+		}, context);
+		const result = await routingUsage();
+		expect(result.gaps).toEqual([]);
+		expect(result.rows).toHaveLength(1);
+		const visible = { ...selected, modelId: "Model name hidden" };
+		expect(result.rows[0]).toMatchObject({
+			input: 3, output: 5, costUsd: 0.1, model: visible,
+			decision: { model: visible, excluded: [{ model: visible, reason: "Too small." }] },
+		});
+		expect(JSON.stringify(result)).not.toContain("private");
+	} finally { await session.close(context); }
+});
+
 test("a saved zero price remains distinguishable from missing prices after the endpoint changes", async () => {
 	const { storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));
