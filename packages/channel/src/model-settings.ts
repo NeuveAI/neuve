@@ -8,8 +8,9 @@ import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, ro
 	type RouteCandidate, type RouteDecision, type RoutingConfig, type RoutingInput, type RoutingTask } from "@neuve/runtime/routing";
 
 import type { AccountStatus } from "@neuve/runtime/status";
+import { accountForProvider } from "@neuve/runtime/account";
 import { selectableEfforts } from "./effort";
-import { accountForModel, available, choose, sameModel, usable } from "./models";
+import { accountForModel, available, choose, routingRef, sameModel, usable } from "./models";
 import { aceTool, ChatModesDoc, planTools } from "./plan-mode";
 import { deferredPluginTool } from "./plugin-search";
 import { ChannelRefusal, type AgentRole, type ChatMode, type Effort, type ModelOption, type ModelRef, type PendingModel } from "./protocol";
@@ -109,7 +110,7 @@ export class ModelSettings {
 			// A manual endpoint choice does not authorize sending its transcript to a host default.
 			const preferred = endpoint(chat) ? undefined : await this.#preferred(config);
 			decision = await this.#decide(config, { purpose, inputTokens, outputTokens, tools: false }, { preferred });
-			target = decision.model;
+			target = decision.model && this.#chatModel(decision.model);
 		} else {
 			if (endpoint(chat)) return;
 			target = captured && await choose(captured).catch(() => undefined);
@@ -148,6 +149,13 @@ export class ModelSettings {
 			account: this.#account(model), efforts: getSupportedThinkingLevels(model),
 			retryAt: this.options.endpointRetryAt?.({ provider: model.provider, modelId: model.id }),
 		});
+	}
+
+	/** Preserve the channel's provider for continuation. A same-named API is a different destination. */
+	#chatModel(ref: ModelRef): ModelRef {
+		const name = accountForProvider(ref.provider);
+		return name && this.models.getModel(name, ref.modelId)?.api === "neuve-runtime"
+			? { provider: name, modelId: ref.modelId } : ref;
 	}
 
 	/** Pi reports hook failures and continues. Check the actual request at the transport boundary. */
@@ -318,7 +326,7 @@ export class ModelSettings {
 			if (selection.images?.length) task.images = true;
 			const preferred = pin || bound ? undefined : inherited ? current : model ?? await this.#preferred(config);
 			decision = await this.#decide(config, task, { pin, bound, preferred, current });
-			model = routeOrThrow(decision);
+			model = this.#chatModel(routeOrThrow(decision));
 		}
 		if (!model) throw new Error("Choose a model before invoking the agent.");
 		const offered = decision || !selection.model || await usable(this.models, model);
@@ -352,7 +360,7 @@ export class ModelSettings {
 		}
 		const fixed = bound ?? pin;
 		const targets = fixed ? [fixed] : [preferred, ...policyModels(policy)];
-		const groups = Map.groupBy(targets.filter((target): target is ModelRef => !!target), target => target.provider);
+		const groups = Map.groupBy(targets.filter((target): target is ModelRef => !!target), target => this.#chatModel(target).provider);
 		const sandboxed = current && this.options.ownTools?.(current.provider);
 		const candidates = await Promise.all([...groups].map(async ([provider, refs]) => {
 			const allowed = !sandboxed || this.options.ownTools?.(provider);
@@ -363,7 +371,12 @@ export class ModelSettings {
 				return model ? this.#candidate(model) : { provider, modelId, available: false };
 			});
 		}));
-		const decision = chooseRoute({ config, task, candidates: candidates.flat(), statuses: this.accountStatuses(), pin, bound, preferred, now: Date.now() });
+		const choices = candidates.flat();
+		const decision = chooseRoute({
+			config, task, candidates: choices, statuses: this.accountStatuses(), now: Date.now(),
+			pin: pin && routingRef(pin, choices), bound: bound && routingRef(bound, choices),
+			preferred: preferred && routingRef(preferred, choices),
+		});
 		if (!storable(decision)) throw new Error("The routing decision could not be recorded.");
 		return decision;
 	}

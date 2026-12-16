@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
+import { ACCOUNT_PROVIDER_PREFIX, accountForProvider } from "./account.ts";
 import type { AccountStatus } from "./status.ts";
 
 const label = z
@@ -274,6 +275,8 @@ export const emptyRouting = (): RoutingConfig => ({
 
 export type RouteCandidate = RouteRef & {
   account?: string | undefined;
+  /** Pi shortens a native account's provider when it has no built-in namesake. */
+  chatProvider?: string;
   /** A native review can select an alias but always runs the resolved model. */
   resolvedModel?: string | undefined;
   retryAt?: number | undefined;
@@ -290,6 +293,7 @@ export function routeCandidate(
   model: {
     id: string;
     provider: string;
+    api?: string;
     contextWindow?: number;
     maxTokens?: number;
     input?: readonly string[];
@@ -300,8 +304,13 @@ export function routeCandidate(
     efforts?: readonly string[] | undefined;
   },
 ): RouteCandidate {
+  const shortened =
+    model.api === "neuve-runtime" && !accountForProvider(model.provider);
   return {
-    provider: model.provider,
+    provider: shortened
+      ? ACCOUNT_PROVIDER_PREFIX + model.provider
+      : model.provider,
+    ...(shortened ? { chatProvider: model.provider } : {}),
     modelId: model.id,
     account: option?.account,
     retryAt: option?.retryAt,

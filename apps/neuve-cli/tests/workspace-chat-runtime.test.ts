@@ -79,6 +79,13 @@ test("the host lists status rows and their exact efforts only while signed in, s
       { provider: name, modelId: "unspecified", efforts: [] },
       { provider: name, modelId: "no-levels", efforts: [] },
     ]);
+    // One policy can name the same account in Ace and a review, even when pi shortens its provider.
+    const choices = listing
+      .candidates()
+      .filter((row) => row.modelId === "sonnet");
+    expect(choices.map((row) => row.provider).sort()).toEqual(
+      ["account:" + name, "account:faux"].sort(),
+    );
     // The host's picker needs the same selectable provider ID and real account name as the worker.
     expect(
       listing.current().filter((row) => row.account === "faux"),

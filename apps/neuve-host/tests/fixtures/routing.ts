@@ -2,7 +2,7 @@ import { calls } from "./memory-secrets";
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { endpointRef, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
+import { endpointRef, routeCandidate, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
 import { endpointSecret, readRouting, writeRouting } from "@neuve/runtime/routing-store";
 import type { RoutingView, RoutingUsage, Settings } from "../../src/protocol";
 
@@ -70,11 +70,13 @@ const endpoint: Endpoint = {
 };
 const key = "test-endpoint-credential";
 const workspace = {provider:"account:workspace",modelId:"workspace-default"};
+const picker = {...workspace,provider:"workspace"};
 const host = await startHost({
 	loopback:true,config:{home,lanes,user:"owner",port:0,environment:{},worker:[process.execPath]},models:()=>[],
 	routing:{
-		chat:()=>[workspace], defaultModel:()=>workspace,
-		review:(config,task)=>({config,task:task ?? {purpose:"review"},candidates:[],now:Date.now()}),
+		chat:()=>[routeCandidate({api:"neuve-runtime",provider:picker.provider,id:picker.modelId},{account:picker.provider})],
+		defaultModel:()=>picker,
+		review:(config,task)=>({config,task:task ?? {purpose:"review"},candidates:[{...workspace,review:true}],now:Date.now()}),
 	},
 });
 const client = new GatewayClient(host.url,host.token);
@@ -92,6 +94,9 @@ try {
 	});
 	const before = await client.request<RoutingView>({op:"routing"});
 	assert.deepEqual(before.config.endpoints,[]);
+	const offered = before.models.filter(m=>m.modelId===workspace.modelId);
+	assert.equal(offered.length,1);
+	assert(offered[0]?.available && offered[0]?.review && offered[0]?.provider===workspace.provider);
 	const catalog = models();
 	const cli = (args:string[],body:unknown) => {
 		const {positionals} = parseHostArgs(["routing",...args,"--json"],"ace");
@@ -160,6 +165,9 @@ try {
 	const decision = await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision;
 	assert.deepEqual(decision.model,ref);
 	assert.equal(decision.policyVersion,active.version);
+	ace.model = modelName(picker);
+	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
+	ace.model = undefined;
 	assert.equal((await client.request<RoutingUsage>({op:"routing-usage"})).rows.length,0);
 	const secretInModel = {...endpoint, modelId: "sk-" + "a".repeat(34)};
 	await assert.rejects(client.request({...connect, endpoint: secretInModel, version:active.version}), /credential/);
@@ -229,7 +237,7 @@ try {
 	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source,"hold");
 	assert.equal((await settings()).automatic, undefined);
 	assert.equal(await cliDefault("auto"), "Automatic (account:workspace/workspace-default)");
-	assert.deepEqual((await settings()).automatic, workspace);
+	assert.deepEqual((await settings()).automatic, picker);
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
 	assert.throws(() => parseModel("endpoint:llama"), /tested endpoint/);
 	assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),null);

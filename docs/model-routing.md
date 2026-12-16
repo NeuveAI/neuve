@@ -44,6 +44,8 @@ Use the name shown by `neuve ace models` to start a channel from the project dir
 neuve ace new --name local-work --model endpoint:studio
 ```
 
+For rules, use the references from `neuve ace routing --json`. A native account has one reference across chats and reviews, such as `account:claude` with model `opus`. The chat picker can shorten the provider to `claude`. The catalog shows chat availability and review capability separately.
+
 Preview uses your estimates without running inference. Allow room for instructions, history, attachments, tools and the reply.
 
 ```sh

@@ -1,5 +1,5 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import { available } from "@ace/channel/models";
+import { available, routingRef } from "@ace/channel/models";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import {
 	chooseRoute, endpointRef, loopback, policyModels, retryNotice, routeCandidate, routingVersion, ruleWarnings, sameRoute,
@@ -34,10 +34,15 @@ async function catalog(config: RoutingConfig) {
 	}
 	const hooks = runtimeHooks().host?.routing;
 	for (const candidate of hooks?.chat() ?? []) choices.set(identity(candidate), candidate);
+	const fromChat = (ref: RouteRef) => routingRef(ref, choices.values());
+	const override = () => {
+		const ref = modelOverride();
+		return ref && fromChat(ref);
+	};
 	const preferred = await defaultModel(native, () => hooks?.defaultModel(), ref => {
-		const candidate = choices.get(identity(ref));
+		const candidate = choices.get(identity(fromChat(ref)));
 		return !!candidate && candidate.available !== false;
-	}).catch(() => undefined);
+	}).then(fromChat).catch(() => undefined);
 	const reviews = hooks?.review(config).candidates ?? [];
 	const endpoints = new Map(config.endpoints.map(e => [identity(endpointRef(e)), e]));
 	const options = new Map<string, RoutingModel>();
@@ -55,7 +60,7 @@ async function catalog(config: RoutingConfig) {
 			...(account ? {account} : {}),
 		});
 	}
-	return {choices, options, preferred};
+	return {choices, options, preferred, override};
 }
 
 function ensureEditable(version: string) {
@@ -67,10 +72,10 @@ function ensureEditable(version: string) {
 
 async function view(): Promise<RoutingView> {
 	const {config, managed} = routingSettings();
-	const {options, choices} = await catalog(config);
+	const {options, choices, override: currentOverride} = await catalog(config);
 	const warnings = ruleWarnings(config.policy);
 	try {
-		const override = modelOverride();
+		const override = currentOverride();
 		if (override) {
 			const model = options.get(identity(override));
 			warnings.push(model?.available
@@ -96,9 +101,9 @@ async function preview(config: RoutingConfig, task: RoutingTask) {
 		if (!input) throw new Error("Start the Neuve workspace to preview a review.");
 		return chooseRoute(input);
 	}
-	const {choices, preferred: hostDefault} = await catalog(config);
+	const {choices, preferred: hostDefault, override} = await catalog(config);
 	const {policy} = config;
-	const pin = policy.enabled && task.purpose !== "caption" && task.purpose !== "recap" ? modelOverride() : undefined;
+	const pin = policy.enabled && task.purpose !== "caption" && task.purpose !== "recap" ? override() : undefined;
 	const preferred = policy.enabled && (policy.defaultModel || policy.automatic.length) ? undefined : hostDefault;
 	const refs = pin ? [pin] : [...policyModels(policy), ...(preferred ? [preferred] : [])];
 	const candidates = refs.map(ref => choices.get(identity(ref)) ?? {...ref, available: false});

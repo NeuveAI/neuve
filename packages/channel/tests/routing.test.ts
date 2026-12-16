@@ -8,6 +8,7 @@ import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@n
 import { AccountStatus } from "@neuve/runtime/status";
 
 import type { Channel } from "../src/channel";
+import { ModelSettings } from "../src/model-settings";
 import { choose } from "../src/models";
 import { Fixture, MODEL, OWNER } from "./helpers";
 
@@ -115,6 +116,47 @@ test("disabled routing keeps manual endpoint guardrails without changing Automat
 	run.scripted.models.deleteProvider(route.provider);
 	await expect(run.request(ask)).rejects.toThrow("unavailable");
 	expect(server.state.callCount).toBe(1);
+});
+
+// The same account can serve both workflows while pi keeps its original provider on disk.
+test("one native account in policy governs Automatic, a pin, the running model and auxiliary work", async () => {
+	const chat = {provider: "subscription", modelId: "opus"};
+	const policy = {provider: "account:subscription", modelId: "opus"};
+	const { run, config, wait } = await setup({defaultModel: async () => chat});
+	const native = fauxProvider({
+		provider: chat.provider, api: "neuve-runtime", tokensPerSecond: 100_000,
+		models: [{id: chat.modelId, contextWindow: 64_000, maxTokens: 1024}],
+	});
+	run.scripted.models.setProvider(native.provider);
+	config.policy.allowedModels = [policy];
+	expect((await run.channel.info()).automatic).toEqual(chat);
+	config.policy.automatic = [policy];
+	expect((await run.channel.info()).automatic).toEqual(chat);
+	native.setResponses([fauxAssistantMessage("First"), fauxAssistantMessage("Second")]);
+	expect(await wait(await run.request(ask))).toBe("done");
+	expect((await run.channel.info()).chats[0]).toMatchObject({
+		model: chat, decision: {source: "automatic", model: policy},
+	});
+	const settings = new ModelSettings({models: run.scripted.models, routing: () => config}, () => undefined);
+	const recap = await settings.auxiliary("recap", 256, 64);
+	expect(recap?.decision?.model).toEqual(policy);
+	expect(recap?.model.provider).toBe(chat.provider);
+	await run.restart();
+	expect(await wait(await run.request({ ...ask, model: chat }))).toBe("done");
+	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({source: "pin", model: policy});
+	config.policy.allowedModels = [];
+	await expect(run.request(ask)).rejects.toThrow("does not allow");
+	expect(native.state.callCount).toBe(2);
+});
+
+test("an account policy cannot authorize a same-named API provider", async () => {
+	const { run, config } = await setup();
+	const account = { ...MODEL, provider: "account:" + MODEL.provider };
+	config.policy.allowedModels = [account];
+	config.policy.automatic = [account];
+	await expect(run.request(ask)).rejects.toThrow("unavailable");
+	await expect(run.request({ ...ask, model: MODEL })).rejects.toThrow("does not allow");
+	expect(run.faux.state.callCount).toBe(0);
 });
 
 // A fresh balance can steer new work. It cannot replay an admitted request or move an active chat.

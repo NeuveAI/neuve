@@ -1,7 +1,7 @@
 import { type Api, type CreateModelsOptions, getSupportedThinkingLevels, type Model, type Models, type MutableModels } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { accountForProvider } from "@neuve/runtime/account";
-import { isEndpoint } from "@neuve/runtime/routing";
+import { isEndpoint, type RouteCandidate } from "@neuve/runtime/routing";
 
 import type { ModelOption, ModelRef } from "./protocol";
 
@@ -45,6 +45,16 @@ export async function usable(models: Models, model: ModelRef): Promise<boolean> 
 
 export function sameModel(left: ModelRef | undefined, right: ModelRef | undefined): boolean {
 	return left?.provider === right?.provider && left?.modelId === right?.modelId;
+}
+
+/** Translate a picker's provider only when its native account actually offers this model. */
+export function routingRef(ref: ModelRef, candidates: Iterable<RouteCandidate>): ModelRef {
+	for (const candidate of candidates) {
+		if (candidate.chatProvider === ref.provider && candidate.modelId === ref.modelId) {
+			return { provider: candidate.provider, modelId: ref.modelId };
+		}
+	}
+	return ref;
 }
 
 /** Resolve an automatic choice only when admitting an agent invocation. */
