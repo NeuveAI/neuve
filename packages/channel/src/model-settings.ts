@@ -2,7 +2,7 @@ import { isJsonValue, type Context, type JsonRepresentation } from "@earendil-wo
 import { getSupportedThinkingLevels, type Api, type Message, type Model, type Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens, estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
-import { AgentDoc, configure, defineDoc, defineExtension, GenerationTask, hook,
+import { AgentDoc, CompactionTask, configure, defineDoc, defineExtension, GenerationTask, hook,
 	type ConversationId, type Harness, type HarnessOptions, type InputSubmissionDraft, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, routingActive,
 	type RouteCandidate, type RouteDecision, type RoutingConfig, type RoutingInput, type RoutingTask } from "@neuve/runtime/routing";
@@ -175,6 +175,18 @@ export class ModelSettings {
 				const account = model && this.#account(model);
 				if (account) Object.assign(message, { neuveAccount: account });
 				if (this.#subscription(account)) Object.assign(message, { neuveSubscription: true });
+			},
+		}), hook(CompactionTask, {
+			beforeCompact: async (request, api, context) => {
+				if (request.reason !== "threshold") return;
+				// Pi cannot summarize system instructions or tools. A summary can outgrow a short opening request.
+				const source = request.messages.filter(message => message.role !== "system");
+				if (source.length !== 1 || source[0]?.role !== "user") return;
+				const agent = await api.snapshot(AgentDoc, api.conversationId, context);
+				const ref = agent?.model;
+				if (!ref || !isEndpoint(ref.provider)) return;
+				const model = this.models.getModel(ref.provider, ref.modelId);
+				if (model && estimateMessageTokens(source[0]) <= model.maxTokens) return { decline: true };
 			},
 		})],
 	});

@@ -194,6 +194,29 @@ test("Automatic skips a route whose verified output allowance will not fit", asy
 	expect(smallServer.state.callCount).toBe(0);
 });
 
+// System instructions and tool declarations remain in the next request even after compaction.
+test.each([
+	{ text: ask.text, compact: false },
+	{ text: ask.text.repeat(900), compact: true },
+])("compact the opening request after one tool only when it can save space ($compact)", async ({ text, compact }) => {
+	const { run, server, config, wait, entries, harness } = await setup();
+	const small = { ...local, id: "small", contextWindow: 32_768, maxOutputTokens: 2_048 };
+	const smallServer = offer(run, small);
+	config.endpoints.push(small);
+	config.policy.defaultModel = endpointRef(small);
+	config.policy.rules = [{ name: "Labels", complexity: "bounded", prefer: [route], fallback: "hold" }];
+	server.setResponses(["Reading", "Read", "Finished"].map(text => fauxAssistantMessage(text)));
+	const root = await harness.root(context);
+	await root.configure({ instructions: "Use this project convention.\n".repeat(2600) }, context);
+	smallServer.setResponses([
+		fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("Checked"), fauxAssistantMessage("Extra"),
+	]);
+	expect(await wait(await run.request({ ...ask, text }))).toBe("done");
+	expect(smallServer.state.callCount).toBe(compact ? 3 : 2);
+	expect((await entries()).some(entry => entry.kind === "pi.compaction")).toBe(compact);
+});
+
 // Failed submissions must leave nothing bound. Already admitted host input can be collected after a policy change.
 test("host input restores a failed bind and recovers a successful one without redispatch", async () => {
 	const { run, config, submit, harness } = await setup();
