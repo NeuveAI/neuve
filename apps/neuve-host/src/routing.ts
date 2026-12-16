@@ -6,7 +6,7 @@ import {
 	type Endpoint, type RouteCandidate, type RouteRef, type RoutingConfig, type RoutingTask,
 } from "@neuve/runtime/routing";
 import {
-	checkEndpointKey, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
+	checkEndpointKey, checkedRouting, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
 } from "@neuve/runtime/routing-store";
 import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
 import * as accounts from "./accounts";
@@ -18,7 +18,8 @@ import { runtimeHooks } from "./runtime-hooks";
 import { routingUsage } from "./routing-usage";
 
 const identity = (model: RouteRef) => JSON.stringify([model.provider, model.modelId]);
-const changes = new SharedWork<RoutingView>();
+const changes = new SharedWork<{ intent: string; view: RoutingView }>();
+const conflict = "Routing changed. Reload the current settings before saving.";
 
 async function catalog(config: RoutingConfig) {
 	const native = models();
@@ -59,7 +60,7 @@ async function catalog(config: RoutingConfig) {
 function ensureEditable(version: string) {
 	const state = routingSettings();
 	if (state.managed) throw new Error("An administrator manages routing.");
-	if (routingVersion(state.config) !== version) throw new Error("Routing changed. Reload the current settings before saving.");
+	if (routingVersion(state.config) !== version) throw new Error(conflict);
 	return state.config;
 }
 
@@ -107,6 +108,7 @@ async function edit(request: Edit, signal: AbortSignal) {
 	const {policy} = config;
 	let next: RoutingConfig;
 	let remove: Endpoint | undefined;
+	let restore: (() => Promise<unknown>) | undefined;
 	if (request.op === "routing-policy") {
 		const {options} = await catalog(config);
 		for (const ref of policyModels(request.policy)) {
@@ -124,6 +126,7 @@ async function edit(request: Edit, signal: AbortSignal) {
 		if (request.op === "routing-endpoint") {
 			const endpoint = request.endpoint;
 			if (policy.localOnly && endpoint.location !== "local") throw new Error("Only local inference is allowed.");
+			checkedRouting({...config, endpoints: [...config.endpoints.filter(e => e.id !== id), endpoint]});
 			key = await credential(config, endpoint, request.key);
 			const verified = await probe(endpoint, key, fetch, signal);
 			replacement = {...endpoint, verified};
@@ -137,14 +140,27 @@ async function edit(request: Edit, signal: AbortSignal) {
 		next = {...config, endpoints};
 		if (existing?.auth === "key" && (replacement?.auth !== "key" || existing.baseUrl !== replacement.baseUrl)) remove = existing;
 		if (replacement && key && request.op === "routing-endpoint" && request.key) {
+			checkedRouting(next);
+			const secret = endpointSecret(replacement);
+			const previous = existing?.auth === "key" && !remove ? await resolveEndpointKey(existing) : undefined;
+			signal.throwIfAborted();
 			ensureEditable(request.version);
-			await Bun.secrets.set({...endpointSecret(replacement), value: key}).catch(() => {
+			await Bun.secrets.set({...secret, value: key}).catch(() => {
 				throw new Error("Cannot save the endpoint key. Unlock the keychain and retry.");
 			});
+			restore = () => previous ? Bun.secrets.set({...secret, value: previous}) : Bun.secrets.delete(secret);
 		}
 	}
-	ensureEditable(request.version);
-	writeRouting(next);
+	try {
+		signal.throwIfAborted();
+		ensureEditable(request.version);
+		writeRouting(next);
+	} catch (error) {
+		await restore?.().catch(() => {
+			throw new Error("Routing could not be saved or the prior key restored. Check the keychain before retrying.");
+		});
+		throw error;
+	}
 	log("info", "routing.changed", {operation: request.op, before: request.version, after: routingVersion(next)});
 	if (remove) await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
 		throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
@@ -172,16 +188,19 @@ export async function routingRequest(request: RoutingRequest, changed: () => voi
 			return discover(request.baseUrl, await credential(config, target, request.key));
 		}
 		default: {
+			// Only one edit can consume a configuration version. Identical callers share its result.
+			const intent = routingVersion(request);
 			const {outcome} = await changes.run({
-				scope: "routing", key: routingVersion(request), signal,
+				scope: "routing", key: request.version, signal,
 				run: async shared => {
-					const value = await edit(request, shared);
+					const view = await edit(request, shared);
 					changed();
-					return {kind: "succeeded", value};
+					return {kind: "succeeded", value: {intent, view}};
 				},
 			});
 			if (outcome.kind === "failed") throw outcome.error;
-			return outcome.value;
+			if (outcome.value.intent !== intent) throw new Error(conflict);
+			return outcome.value.view;
 		}
 	}
 }

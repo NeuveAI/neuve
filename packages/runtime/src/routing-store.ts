@@ -90,14 +90,20 @@ export function routingSettings(home = homedir()) {
 export const readRouting = (home = homedir()): RoutingConfig =>
   routingSettings(home).config;
 
+/** Reject an unpublishable change before it can modify a credential. */
+export function checkedRouting(config: RoutingConfig) {
+  refuseCredentials(config, "routing");
+  const next = RoutingConfig.parse(config);
+  if (Buffer.byteLength(JSON.stringify(next)) >= 1024 * 1024)
+    throw new Error("The routing policy is too large.");
+  return next;
+}
+
 export function writeRouting(config: RoutingConfig, home = homedir()) {
   if (routingSettings(home).managed)
     throw new Error("An administrator manages routing.");
   const root = isolatedSettings() ?? home;
-  const next = RoutingConfig.parse(config);
-  if (Buffer.byteLength(JSON.stringify(next)) >= 1024 * 1024)
-    throw new Error("The routing policy is too large.");
-  writeJson(root, policyPath(root), next);
+  writeJson(root, policyPath(root), checkedRouting(config));
 }
 
 type Destination = Pick<Endpoint, "baseUrl" | "id">;

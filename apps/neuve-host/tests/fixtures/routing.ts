@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { endpointRef, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
-import { endpointSecret, readRouting } from "@neuve/runtime/routing-store";
+import { endpointSecret, readRouting, writeRouting } from "@neuve/runtime/routing-store";
 import type { RoutingView, RoutingUsage } from "../../src/protocol";
 
 const { startHost } = await import("../../src/host");
@@ -81,7 +81,10 @@ try {
 	assert.deepEqual(await cli(["discover"],{...discover,key}), ["team/model"]);
 	assert.equal(attempts[0]?.path, "/tenant/v1/models");
 	const connect = {op:"routing-endpoint" as const,endpoint,key,version:before.version};
-	const [saved, duplicate] = await Promise.all([client.request<RoutingView>(connect),client.request<RoutingView>(connect)]);
+	const [saved, duplicate] = await Promise.all([
+		client.request<RoutingView>(connect), client.request<RoutingView>(connect),
+		assert.rejects(client.request({...connect, key:"concurrent-replacement"}), /changed/),
+	]);
 	assert.equal(saved.version,duplicate.version);
 	assert.equal(attempts.length,5);
 	assert.equal(calls.set,1);
@@ -107,6 +110,9 @@ try {
 	assert.deepEqual(decision.model,ref);
 	assert.equal(decision.policyVersion,active.version);
 	assert.equal((await client.request<RoutingUsage>({op:"routing-usage"})).rows.length,0);
+	const secretInModel = {...endpoint, modelId: "sk-" + "a".repeat(34)};
+	await assert.rejects(client.request({...connect, endpoint: secretInModel, version:active.version}), /credential/);
+	assert.equal(calls.set,1);
 	await assert.rejects(cli(["discover"],{...discover,baseUrl:server.url.origin+"/moved/v1"}),/Enter an API key/);
 	await assert.rejects(cli(["remove",endpoint.id],{}),/Remove this endpoint/);
 	assert.equal(attempts.length,5);
@@ -123,6 +129,23 @@ try {
 	behavior = "redirect";
 	assert.equal((await ask()).stopReason,"error");
 	assert(!attempts.some(req=>req.path === "/other"));
+	// A second host can publish a policy while the first is waiting for its keychain.
+	behavior = "good";
+	const set = Bun.secrets.set;
+	try {
+		Bun.secrets.set = async options => {
+			await set(options);
+			if (options.value === "new-credential") {
+				writeRouting({...active.config,policy:{...active.config.policy,reviews:true}});
+			}
+		};
+		await assert.rejects(client.request({...connect, key:"new-credential", version:active.version}), /changed/);
+		assert.equal(await Bun.secrets.get(endpointSecret(endpoint)),key);
+		assert(readRouting().policy.reviews);
+	} finally {
+		Bun.secrets.set = set;
+		writeRouting(active.config);
+	}
 	const reset = await client.request<RoutingView>({op:"routing-policy",version:active.version,policy:before.config.policy});
 	const removed = await client.request<RoutingView>({op:"routing-remove",version:reset.version,endpointId:endpoint.id});
 	assert.equal(removed.config.endpoints.length,0);
