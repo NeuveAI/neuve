@@ -1,5 +1,5 @@
 import * as React from "react"
-import { atom, useAtomValueRawSync } from "jotai"
+import { useAtomValueRawSync } from "jotai"
 import type { WritableAtom } from "jotai"
 import { atomWithStorage, createJSONStorage } from "jotai/utils"
 
@@ -22,10 +22,10 @@ import type {
  *
  * Owners:
  *
- *   deliverySettingsAtom      written by the settings page; read by the desk
- *   unitDeliveryOverrideAtom  written by the desk dial for one unit; never
- *                             persisted and never recorded in review history
- *   DeliveryPayload           carried by ReviewDeskData.delivery
+ *   deliverySettingsAtom  written by the settings page and the desk dial;
+ *                         kept in browser storage, never recorded in review
+ *                         history
+ *   DeliveryPayload       carried by ReviewDeskData.delivery
  *
  * Neuve never infers a reader's skill: the stop comes only from the workspace
  * setting, refined by language, or from the reader moving the dial.
@@ -169,19 +169,28 @@ export function useDeliverySettings(): DeliverySettings {
   return useAtomValueRawSync(useDeliverySettingsAtom())
 }
 
-/** The reader's stop for one unit, keyed by unit id. Session only. */
-export const unitDeliveryOverrideAtom = atom<Record<string, DeliveryStop>>({})
-
 export function resolveDeliveryStop(
   settings: DeliverySettings,
-  language: DeliveryLanguage | undefined,
-  override?: DeliveryStop
+  language: DeliveryLanguage | undefined
 ): DeliveryStop {
   return (
-    override ??
     (language === undefined ? undefined : settings.byLanguage[language]) ??
     settings.workspaceDefault
   )
+}
+
+/**
+ * The setting with `stop` written where it resolves for `language`: that
+ * language's own stop when it has one, otherwise the workspace default.
+ */
+export function withDeliveryStop(
+  settings: DeliverySettings,
+  language: DeliveryLanguage | undefined,
+  stop: DeliveryStop
+): DeliverySettings {
+  return language !== undefined && settings.byLanguage[language] !== undefined
+    ? { ...settings, byLanguage: { ...settings.byLanguage, [language]: stop } }
+    : { ...settings, workspaceDefault: stop }
 }
 
 /**
@@ -199,7 +208,7 @@ export function offeredStops(
 /**
  * The stop a unit shows: the one asked for when it is offered, else the
  * deepest offered stop below it (Facts when nothing below is offered). The
- * reader's setting and overrides keep their values; only what shows moves.
+ * stored setting keeps its value; only what shows moves.
  */
 export function clampDeliveryStop(
   stop: DeliveryStop,

@@ -414,9 +414,23 @@ export const closeExpandedAtom = atom(null, (get, set) => {
   if (get(composerAtom) !== null) set(escapeComposerAtom)
 })
 
+/** The proof record a checkpoint's sheet lands on, by its place among the checkpoint's records. */
+export const sheetRecordAtom = atom<number | null>(null)
+
+/** A proof record's row: its checkpoint's sheet opens on that record, over the card if one is open. */
+export const openProofAtom = atom(
+  null,
+  (_get, set, proof: { markerKey: string; record: number }) => {
+    set(sheetMarkerAtom, recordedMarkerKey(proof.markerKey))
+    set(sheetRecordAtom, proof.record)
+  }
+)
+
+/** The open card's sheet, from its top: no record was chosen. */
 export const openSheetAtom = atom(null, (get, set) => {
   const open = get(openMarkerAtom)
   set(sheetMarkerAtom, open === null ? null : recordedMarkerKey(open))
+  set(sheetRecordAtom, null)
 })
 
 /** "Back to unit": the sheet closes and the card it came from stays open. */

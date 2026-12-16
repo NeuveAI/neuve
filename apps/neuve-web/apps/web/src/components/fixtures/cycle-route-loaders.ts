@@ -29,6 +29,8 @@ export type Results = {
   deskWithoutReturn: Outcome
   deskWithoutUnit: Outcome
   search: Array<unknown>
+  /** The home route's loader key for each address: the filter is no part of it. */
+  homeKeys: Array<unknown>
 }
 
 type Loader = (context: {
@@ -46,11 +48,22 @@ if (import.meta.main) {
   mock.module("@/server/home-load", () => ({
     loadHome: (input: unknown) => {
       asked = input
-      return Promise.resolve({ status: "ready", data: { reviews: listed } })
+      return Promise.resolve({
+        status: "ready",
+        data: { lists: { all: { reviews: listed } } },
+      })
     },
+    requestClear: () => Promise.resolve(),
   }))
   const { Route: CycleRoute } = await import("../../routes/cycles/$cycle/index")
   const { Route: DeskRoute } = await import("../../routes/cycles/$cycle/desk")
+  const { Route: HomeRoute } = await import("../../routes/index")
+  const homeKey = (search: Record<string, unknown>) =>
+    (
+      HomeRoute.options as {
+        loaderDeps: (context: { search: unknown }) => unknown
+      }
+    ).loaderDeps({ search })
   const loaderOf = (route: { options: unknown }) =>
     (route.options as { loader: Loader }).loader
 
@@ -95,6 +108,12 @@ if (import.meta.main) {
     deskWithReturn: await run(DeskRoute, "unit-3", RETURN),
     deskWithoutReturn: await run(DeskRoute, "unit-3"),
     deskWithoutUnit: await run(DeskRoute, undefined, RETURN),
+    homeKeys: [
+      homeKey({}),
+      homeKey({ filter: "all" }),
+      homeKey({ page: 2 }),
+      homeKey({ page: 2, filter: "all" }),
+    ],
     search: [
       validate({ returnTo: RETURN }),
       validate({ returnTo: 42 }),

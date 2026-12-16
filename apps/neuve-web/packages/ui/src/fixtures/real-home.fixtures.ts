@@ -1,4 +1,5 @@
-import type { HomeData } from "@workspace/ui/neuve/home/home-data"
+import type { HomeData, HomeList } from "@workspace/ui/neuve/home/home-data"
+import type { ReviewsFilter } from "@workspace/ui/neuve/types"
 
 /*
  * The Neuve repository's own reviews as Records held them on 16 November
@@ -13,7 +14,10 @@ import type { HomeData } from "@workspace/ui/neuve/home/home-data"
 export const HOME_NOW = new Date("2026-11-16T09:00:00.000Z")
 export const HOME_TIME_ZONE = "Europe/Stockholm"
 
-export const realHome: HomeData = {
+/** One list's first page as the load read it, with what both lists share. */
+type ListRead = HomeList & Omit<HomeData, "lists"> & { filter: ReviewsFilter }
+
+const allPage: ListRead = {
   repo: "neuve",
   reviews: [
     {
@@ -1098,7 +1102,7 @@ export const realHome: HomeData = {
   newestHead: "8d089212a9f0ac836370c1b65069e4bfb70c00a4",
 }
 
-export const realHomeWaiting: HomeData = {
+const waitingPage: ListRead = {
   repo: "neuve",
   reviews: [
     {
@@ -2421,4 +2425,20 @@ export const realHomeWaiting: HomeData = {
     nextUnitId: "01M7G6QADR00027J1K5Z1W78WZ",
   },
   newestHead: "8d089212a9f0ac836370c1b65069e4bfb70c00a4",
+}
+
+const listOf = ({ reviews, page, total }: ListRead): HomeList => ({
+  reviews,
+  page,
+  total,
+})
+
+/** The first page of each list, from the same read. */
+export const realHome: HomeData = {
+  repo: allPage.repo,
+  pageSize: allPage.pageSize,
+  counts: allPage.counts,
+  waiting: allPage.waiting,
+  newestHead: allPage.newestHead,
+  lists: { all: listOf(allPage), waiting: listOf(waitingPage) },
 }

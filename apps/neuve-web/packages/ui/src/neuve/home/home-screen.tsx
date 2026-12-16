@@ -1,10 +1,11 @@
 /* ─────────────────────────────────────────────────────────
  * ANIMATION STORYBOARD — Home page (`/`)
  *
- *    0ms   a page of the list opens (a page number, Previous or Next, or
- *          the filter): its reviews and their batches fade in where they
- *          stand (contentFade 160ms); the page returns to the list's top
- *          under its bar
+ *    0ms   a page of the list opens (a page number, Previous or Next): its
+ *          reviews and their batches fade in where they stand (contentFade
+ *          160ms), the page back at the list's top under its bar
+ *    0ms   the filter pressed: the other list shows at once, with no fade,
+ *          and the window stays where it is
  *    0ms   a batch card hovered: see the batch card's storyboard
  *    0ms   a review's "Show all" opened: see the disclosure's storyboard
  *  rest    a running review's mark turns (pendingSpin), static under
@@ -290,6 +291,14 @@ function ClearButton({
 
 export interface HomeScreenProps {
   data: HomeData
+  /** The list shown, of the two the page holds (the page's address). */
+  filter: ReviewsFilter
+  /**
+   * The filter the reader chose whose list still loads (a later page, or a
+   * single review's address, moving to the first page): the control shows
+   * it at once. Absent, the control shows `filter`.
+   */
+  chosen?: ReviewsFilter
   /** Shows the list's other filter; the host moves to it (the page's address). */
   onFilterChange?: (filter: ReviewsFilter) => void
   /** "Clear" on either list, or its undo (`restore`); once recorded, the host reloads the list. */
@@ -304,6 +313,8 @@ export interface HomeScreenProps {
 
 function Home({
   data,
+  filter,
+  chosen = filter,
   onFilterChange,
   onClear,
   start,
@@ -311,9 +322,10 @@ function Home({
   now = new Date(),
   timeZone,
 }: HomeScreenProps) {
-  const groups = dayGroups(data.reviews, now, timeZone)
-  const first = (data.page - 1) * data.pageSize + 1
-  const last = first + data.reviews.length - 1
+  const list = data.lists[filter]
+  const groups = dayGroups(list.reviews, now, timeZone)
+  const first = (list.page - 1) * data.pageSize + 1
+  const last = first + list.reviews.length - 1
   return (
     <div className="min-h-svh bg-paper font-sans text-sm text-ink">
       <AppHeader repo={data.repo} current="reviews" />
@@ -357,19 +369,19 @@ function Home({
             >
               {data.cycle
                 ? "Review"
-                : data.filter === "waiting"
+                : filter === "waiting"
                   ? "Waiting on you"
                   : "All reviews"}
             </h2>
             <div className="flex items-center gap-2">
               {onClear &&
                 !data.cycle &&
-                (data.cleared || data.counts.all > 0) && (
-                  <ClearButton cleared={data.cleared} onClear={onClear} />
+                (list.cleared || data.counts.all > 0) && (
+                  <ClearButton cleared={list.cleared} onClear={onClear} />
                 )}
               <Segmented
                 label="Show"
-                value={data.filter}
+                value={chosen}
                 onValueChange={onFilterChange}
                 options={[
                   { value: "all", label: "All", count: data.counts.all },
@@ -382,14 +394,11 @@ function Home({
               />
             </div>
           </div>
-          {/* Keyed by page and filter: each page fades in where it stands. */}
-          <div
-            key={`${data.filter}:${data.page}`}
-            className="flex content-fade flex-col gap-10"
-          >
+          {/* Keyed by page: each page fades in where it stands; the other list swaps in place. */}
+          <div key={list.page} className="flex content-fade flex-col gap-10">
             {groups.length === 0 && (
               <p className="m-0 text-ink-muted">
-                {data.filter === "waiting" && !data.cleared
+                {filter === "waiting" && !list.cleared
                   ? "Nothing waits on you."
                   : "No reviews on this page."}
               </p>
@@ -421,11 +430,18 @@ function Home({
             className={cn("flex flex-wrap items-center justify-between gap-3")}
           >
             <span className="font-mono text-[12.5px] text-ink-muted tabular-nums">
-              {data.total === 0
+              {list.total === 0
                 ? "No reviews"
-                : `${first}–${last} of ${plural(data.total, "review", "reviews")}`}
+                : `${first}–${last} of ${plural(list.total, "review", "reviews")}`}
             </span>
-            <ReviewsPagination data={data} />
+            <ReviewsPagination
+              data={{
+                filter,
+                page: list.page,
+                pageSize: data.pageSize,
+                total: list.total,
+              }}
+            />
           </div>
         </section>
       </main>

@@ -12,6 +12,8 @@
  * only; the server never sets it, so a server render never reads it set.
  */
 
+import type { LiveMark } from "@workspace/ui/neuve/states/live-status"
+
 /** Live reloads in flight in this tab (they can overlap). */
 let inFlight = 0
 
@@ -52,3 +54,26 @@ export const loaderKeepsPage = (cause: "preload" | "enter" | "stay") =>
     liveReload: liveReloadInFlight(),
     cause,
   })
+
+const isMark = (value: unknown): value is LiveMark | null =>
+  value === null ||
+  (typeof value === "object" &&
+    typeof (value as Partial<LiveMark>).sequence === "number" &&
+    typeof (value as Partial<LiveMark>).jobs === "string")
+
+/**
+ * The mark the page on screen was read at, which the stream's mark is
+ * compared with: the mark its data keeps (`live`), where its loader keeps
+ * one, as the Reviews page does, since a filter switch reads a newer mark
+ * and no data; else the root's mark, read before any page loader ran.
+ */
+export function pageMark(
+  pageData: unknown,
+  rootMark: LiveMark | null
+): LiveMark | null {
+  const kept =
+    typeof pageData === "object" && pageData !== null && "live" in pageData
+      ? pageData.live
+      : undefined
+  return isMark(kept) ? kept : rootMark
+}

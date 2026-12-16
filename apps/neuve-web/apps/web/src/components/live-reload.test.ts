@@ -5,7 +5,14 @@
 // the decision and that the mark lasts exactly as long as the reload, however it ends.
 import { afterEach, expect, test } from "bun:test"
 
-import { keepsPage, liveReload, liveReloadInFlight } from "./live-reload"
+import { sameMark } from "@workspace/ui/neuve/states/live-status"
+
+import {
+  keepsPage,
+  liveReload,
+  liveReloadInFlight,
+  pageMark,
+} from "./live-reload"
 
 const hadWindow = "window" in globalThis
 afterEach(() => {
@@ -66,4 +73,23 @@ test("a server render never reads the mark set", async () => {
   await liveReload(async () => {
     expect(liveReloadInFlight()).toBe(false)
   })
+})
+
+// Why: every navigation reads a new mark at the root, and a filter switch on the Reviews page reads
+// no data. If the root compared the stream with its own mark, a Records change that a press
+// interrupts (the press lands inside the reload's wait) would read as already loaded and never
+// reload the page.
+test("a press that interrupts a live reload leaves the page compared with the mark its data was read at, so it still reloads", () => {
+  const read = { sequence: 41, jobs: "||" }
+  const moved = { sequence: 42, jobs: "||" }
+  // The data was read at 41; Records moved to 42; the press's navigation read 42 at the root.
+  const page = { load: {}, start: undefined, live: read }
+  expect(pageMark(page, moved)).toEqual(read)
+  expect(sameMark(moved, pageMark(page, moved))).toBe(false)
+  // A page whose data keeps no mark, or keeps none readable, is compared with the root's.
+  expect(pageMark({ load: {} }, moved)).toEqual(moved)
+  expect(pageMark(undefined, moved)).toEqual(moved)
+  expect(pageMark({ live: "stale" }, moved)).toEqual(moved)
+  // A page read where the store could not be read keeps that: nothing to follow.
+  expect(pageMark({ live: null }, moved)).toBeNull()
 })

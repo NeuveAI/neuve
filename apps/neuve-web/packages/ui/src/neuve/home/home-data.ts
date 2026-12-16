@@ -3,6 +3,7 @@ import type {
   ReviewLane,
   ReviewSummary,
   ReviewsData,
+  ReviewsFilter,
 } from "@workspace/ui/neuve/types"
 
 /*
@@ -36,9 +37,24 @@ export interface HomeReview extends Omit<ReviewSummary, "batches"> {
   batches: Array<HomeBatch>
 }
 
-export interface HomeData extends Omit<ReviewsData, "reviews"> {
-  /** This page's reviews, newest run first. */
+/** One list's page: its reviews, which page it is and how many it lists. */
+export interface HomeList extends Pick<
+  ReviewsData,
+  "page" | "total" | "cleared"
+> {
+  /** This page's reviews, in the list's order. */
   reviews: Array<HomeReview>
+}
+
+/**
+ * The same page of both lists, All and "Waiting on you": the page shows the
+ * one its address names and switches to the other with no load.
+ */
+export interface HomeData extends Omit<
+  ReviewsData,
+  "reviews" | "filter" | "page" | "total" | "cleared"
+> {
+  lists: Record<ReviewsFilter, HomeList>
 }
 
 export type HomeLoad =

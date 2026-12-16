@@ -40,6 +40,7 @@ import {
   FloatingCard,
   FloatingHint,
 } from "@workspace/ui/neuve/review-desk/floating"
+import { ProofRecordList } from "@workspace/ui/neuve/review-desk/proof-records"
 import type {
   CheckpointProof,
   ContextualMarker,
@@ -438,6 +439,12 @@ function CheckpointBody({
           {marker.checkpoint.note}
         </span>
       )}
+      {!clamp && marker.checkpoint?.records && (
+        <ProofRecordList
+          records={marker.checkpoint.records}
+          markerKey={marker.key}
+        />
+      )}
     </div>
   )
 }
@@ -722,6 +729,12 @@ export function CheckpointBriefing({
                 <span className="text-[12.5px] leading-[18px] text-ink-muted">
                   {marker.checkpoint.note}
                 </span>
+              )}
+              {marker.checkpoint?.records && (
+                <ProofRecordList
+                  records={marker.checkpoint.records}
+                  markerKey={marker.key}
+                />
               )}
             </span>
             {/* No line meets it on its own: it is the unit's. */}

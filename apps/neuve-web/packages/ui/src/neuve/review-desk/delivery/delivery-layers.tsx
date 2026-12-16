@@ -6,7 +6,7 @@ import {
   DELIVERY_STOPS,
   DELIVERY_STOP_LABEL,
   offeredStops,
-  useDeliverySettings,
+  useDeliverySettingsAtom,
 } from "@workspace/ui/neuve/shared/delivery"
 import type {
   DeliveryPayload,
@@ -27,7 +27,7 @@ import {
   deliveryGlyphFocusAtom,
   deliveryMoveAtom,
   deliveryTitleAwayAtom,
-  setUnitDeliveryStopAtom,
+  setDeliveryStopAtom,
 } from "@workspace/ui/neuve/review-desk/delivery/delivery-state"
 import {
   CriteriaCard,
@@ -60,7 +60,7 @@ export function guidedCheck(payload: DeliveryPayload) {
  * Guided always has a basis: the ticket's "Done when", else its scope, else
  * a scope the harness gathered. A
  * unit with no Guided rows is a contract error. Its payload's `stops` leave
- * Guided out, so a reader whose setting or override asks for Guided sees a
+ * Guided out, so a reader whose setting asks for Guided sees a
  * shallower stop (the clamp); a payload that offers Guided anyway shows it
  * with the diff kept. Either way the desk logs it here, once per unit, so a
  * review that arrives without Guided rows is noticed.
@@ -83,11 +83,11 @@ function useReportMissingCheck(
 /**
  * The desk dial's pick, as one write: when the reader is reading the diff
  * below the layers (its top scrolled past), remember where, so the layers
- * opening or closing above don't move their line; then set this unit's stop.
+ * opening or closing above don't move their line; then store the stop.
  */
 export const pickDeliveryStopAtom = atom(
   null,
-  (_get, set, input: Parameters<typeof setUnitDeliveryStopAtom.write>[2]) => {
+  (_get, set, input: Parameters<typeof setDeliveryStopAtom.write>[2]) => {
     const diff = document.querySelector<HTMLElement>(DIFF_ANCHOR)
     const top = diff?.getBoundingClientRect().top
     set(
@@ -96,14 +96,13 @@ export const pickDeliveryStopAtom = atom(
         ? { unitId: input.unitId, top }
         : null
     )
-    set(setUnitDeliveryStopAtom, input)
+    set(setDeliveryStopAtom, input)
   }
 )
 
 /**
  * Review delivery in the desk's title: the glyph after the h1
- * and the dial it opens. It writes this unit's override; moving back to the
- * workspace's stop clears it.
+ * and the dial it opens. It writes the stored setting (setDeliveryStopAtom).
  */
 export function DeliveryTitleGlyph({
   unitId,
@@ -121,7 +120,7 @@ export function DeliveryTitleGlyph({
   flow: React.RefObject<HTMLElement | null>
 }) {
   const pick = useSetAtom(pickDeliveryStopAtom)
-  const settings = useDeliverySettings()
+  const source = useDeliverySettingsAtom()
   const setAway = useSetAtom(deliveryTitleAwayAtom)
   const setHandOff = useSetAtom(deliveryGlyphFocusAtom)
   // While this glyph is out of view the dock shows its own; focus
@@ -146,7 +145,7 @@ export function DeliveryTitleGlyph({
           unitId,
           language: payload.language,
           stop: next,
-          settings,
+          source,
           offered: offeredStops(payload),
         })
       }
@@ -169,7 +168,7 @@ export function DeliveryDockGlyph({
   stop: DeliveryStop
 }) {
   const pick = useSetAtom(pickDeliveryStopAtom)
-  const settings = useDeliverySettings()
+  const source = useDeliverySettingsAtom()
   const away = useAtomValue(deliveryTitleAwayAtom)
   return (
     <DeliveryDockDial
@@ -181,7 +180,7 @@ export function DeliveryDockGlyph({
           unitId,
           language: payload.language,
           stop: next,
-          settings,
+          source,
           offered: offeredStops(payload),
         })
       }
@@ -228,7 +227,7 @@ export function DeliveryLayers({
   unit: ReviewDeskData["unit"]
   payload: DeliveryPayload
   stage: number
-  /** The stop the reader's override or setting asked for (useDeliveryStop). */
+  /** The stop the setting asked for (useDeliveryStop). */
   asked: DeliveryStop
   markers: Record<string, ContextualMarker>
   /** The reader, for the sent suggested review's avatar. */

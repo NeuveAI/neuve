@@ -62,15 +62,11 @@ import {
 } from "@workspace/ui/neuve/review-desk/landing"
 import { AppHeader } from "@workspace/ui/neuve/shared/app-header"
 import { batchOverview } from "@workspace/ui/neuve/shared/batch-menu"
-import { unitDeliveryOverrideAtom } from "@workspace/ui/neuve/shared/delivery"
 import {
   explainedShows,
   rowExplained,
 } from "@workspace/ui/neuve/shared/explained-rule"
-import type {
-  DeliveryStop,
-  DeliverySuggestion,
-} from "@workspace/ui/neuve/shared/delivery"
+import type { DeliverySuggestion } from "@workspace/ui/neuve/shared/delivery"
 import { regionTransition } from "@workspace/ui/neuve/shared/view-transitions"
 import { Segmented } from "@workspace/ui/neuve/shared/segmented"
 import { Button } from "@workspace/ui/components/button"
@@ -171,11 +167,6 @@ export interface ReviewDeskScreenProps {
    * hosts without a router (stories): the rail's click then drives it.
    */
   pendingUnitId?: string | null
-  /**
-   * Seeds the reader's review-delivery stop for this unit (stories, deep
-   * links). Applies only when the data carries a delivery payload.
-   */
-  initialDeliveryStop?: DeliveryStop
   /**
    * Records the reader's feedback. With the data's `feedback`, the
    * controls show once the feedback setting is on.
@@ -687,7 +678,6 @@ function ReviewDesk({
   decisionReceipt,
   historyLoader,
   pendingUnitId,
-  initialDeliveryStop,
 }: ReviewDeskScreenProps) {
   // A unit outside the human-required lane opens its rail lane group.
   useHydrateAtoms(
@@ -713,13 +703,6 @@ function ReviewDesk({
   useHydrateAtoms(threadsHydration(data.threads, threadEvents))
   useHydrateAtoms(agentsHydration(data.agents, agentConnector))
   useHydrateAtoms([[diffVirtualizerAtom, "pending"]] as const)
-  useHydrateAtoms(
-    new Map(
-      data.delivery && initialDeliveryStop
-        ? [[unitDeliveryOverrideAtom, { [data.unit.id]: initialDeliveryStop }]]
-        : []
-    )
-  )
   const store = useStore()
   // Effect: synchronizes external Jotai stores and the comment repository with authoritative backend snapshots.
   React.useEffect(() => {
@@ -789,7 +772,7 @@ function ReviewDesk({
     else if (store.get(dockAtom) !== "composing") store.set(dockAtom, "rest")
   }, [store, data.unit, data.currentDecision, responsibilityKey])
   // Review delivery: only units whose data carries a payload.
-  const delivery = useDeliveryStop(data.unit.id, data.delivery)
+  const delivery = useDeliveryStop(data.delivery)
   const stage = delivery?.stage ?? STAGE.briefed
   const guided = delivery !== null && stage === STAGE.guided
   // What Guided takes away (the diff, the checkpoint list) goes only when

@@ -5,6 +5,7 @@ import {
   Log,
   PublishedPackets,
   ReviewList,
+  ReviewProgress,
 } from "@neuve/records-core"
 import type {
   ReviewBatch,
@@ -17,15 +18,20 @@ import type {
   ReviewsLoad,
 } from "@workspace/ui/neuve/types"
 
-import { successorOf } from "./desk.server"
+import { batchesByUnit, successorOf } from "./desk.server"
 import type { OpensCache } from "./desk.server"
 import { repositoryName } from "./git-source.server"
 import { git } from "./git.server"
 import { excludedSections, LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { ancestryOf, rangeEnds, rangePatchesOf } from "./range-done.server"
+import { rangeReads } from "./range-done.server"
 import type { RangeEnd } from "./range-done.server"
-import { NoStore, readRecords, repository } from "./records.server"
+import {
+  NoStore,
+  readRecords,
+  repository,
+  sharedRecordsRead,
+} from "./records.server"
 
 /**
  * The Reviews page's load (`/`): every review of the repository, newest run
@@ -332,25 +338,6 @@ export const summaryOf = (
   }
 }
 
-type PersonKinds = Map<string, boolean>
-
-/** Whether `actorId` is a registered person, as `projection_actors` says (one read per actor). */
-const isPerson = (actorId: string, known: PersonKinds) =>
-  Effect.gen(function* () {
-    const held = known.get(actorId)
-    if (held !== undefined) return held
-    const registered = (yield* Log.history({
-      kind: "actor.registered@1",
-      actorId,
-      limit: 10,
-    })).at(-1)?.event
-    const person =
-      registered?.kind === "actor.registered@1" &&
-      registered.payload.actorKind === "human"
-    known.set(actorId, person)
-    return person
-  })
-
 /**
  * What Records says of `reviews`' human units:
  * - taken over: the desk's own `successorOf` with `laterThan` (the rule the
@@ -371,8 +358,6 @@ export const standingOf = (
   replaced: ReadonlySet<string> = new Set()
 ) =>
   Effect.gen(function* () {
-    // One shared cache: each later review's manifest and range read once.
-    const cache: OpensCache = new Map()
     const taken = new Set<string>()
     // One batched lineage read: only a unit lineage names as an earlier one
     // can have a successor, so only those walk the desk's rule.
@@ -384,6 +369,15 @@ export const standingOf = (
     const named = yield* Lineage.successorsMany(
       human.map(({ unit }) => unit.unitId)
     )
+    const cycles = yield* PublishedPackets.openedUnitCycles(
+      [...named.values()].flatMap((links) => links.map((link) => link.unitId))
+    )
+    const laterCycles = new Set(cycles.values())
+    const cache: OpensCache = new Map()
+    for (const review of reviews) {
+      if (!laterCycles.has(review.cycleId)) continue
+      cache.set(review.cycleId, batchesByUnit(review.batches))
+    }
     let walks = 0
     for (const { review, unit } of human) {
       if (replaced.has(review.cycleId)) {
@@ -398,6 +392,7 @@ export const standingOf = (
         laterThan: review.cycleId,
         cache,
         successors: named,
+        cycles,
       })
       if (later !== undefined) taken.add(unit.unitId)
     }
@@ -411,29 +406,21 @@ export const standingOf = (
     // Each asked unit's dispositions in force, of any actor (Records'
     // `liveDisposition`), judged against its lane: a person's decision on
     // human-required work, anyone's on human-suggested work.
-    const inForce = new Map<string, Array<Dispositions.JudgedDisposition>>()
-    const people: PersonKinds = new Map()
-    const cycleOf = new Map(
-      asked.map(({ review, unit }) => [unit.unitId, review.cycleId])
+    const dispositions = yield* Dispositions.currentMany(
+      asked.map(({ unit }) => unit.unitId)
     )
-    for (const [unitId, rows] of yield* Dispositions.currentMany([
-      ...cycleOf.keys(),
-    ])) {
-      const own: Array<Dispositions.JudgedDisposition> = []
-      // A unit belongs to one review: only its rows there count.
-      for (const row of rows)
-        if (row.cycleId === cycleOf.get(unitId))
-          own.push({
-            ...row,
-            actorKind: (yield* isPerson(row.actorId, people))
-              ? "human"
-              : "agent",
-            beforeAssessment: true,
-          })
-      inForce.set(unitId, own)
-    }
+    const own = asked.map(({ review, unit }) => ({
+      review,
+      unit,
+      rows: (dispositions.get(unit.unitId) ?? []).filter(
+        (row) => row.cycleId === review.cycleId
+      ),
+    }))
+    const people = yield* ReviewList.people(
+      own.flatMap(({ rows }) => rows.map((row) => row.actorId))
+    )
     const decided = new Map<string, Verdict>()
-    for (const { review, unit } of asked) {
+    for (const { review, unit, rows } of own) {
       const judgement = Dispositions.judgeDispositions(
         {
           unitId: unit.unitId,
@@ -441,7 +428,11 @@ export const standingOf = (
           lane: unit.lane,
           assessmentEventId: null,
         },
-        inForce.get(unit.unitId) ?? []
+        rows.map((row) => ({
+          ...row,
+          actorKind: people.has(row.actorId) ? "human" : "agent",
+          beforeAssessment: true,
+        }))
       )
       if (judgement.closed && judgement.standing)
         decided.set(unit.unitId, judgement.standing.verdict)
@@ -519,11 +510,24 @@ const answers = (
  */
 export type ReviewsRead =
   | { readonly status: "empty" }
+  | ({ readonly status: "ready"; readonly standing: UnitStanding } & ListRead)
+
+/** One filter's page: what the page shows, and the reviews it read them from. */
+interface ListRead {
+  readonly data: ReviewsData
+  readonly onPage: ReadonlyArray<Listed>
+}
+
+/**
+ * The same page of both lists, All and "Waiting on you", from one read:
+ * a page holds both, so switching between them needs no load.
+ */
+export type ReviewsLists =
+  | { readonly status: "empty" }
   | {
       readonly status: "ready"
-      readonly data: ReviewsData
-      readonly onPage: ReadonlyArray<Listed>
       readonly standing: UnitStanding
+      readonly lists: Readonly<Record<ReviewsFilter, ListRead>>
     }
 
 export async function reviewsLoad(options: {
@@ -547,6 +551,7 @@ const everyReview = Effect.gen(function* () {
   let before: number | undefined
   do {
     const page = yield* ReviewList.reviews({
+      includePublication: true,
       limit: ReviewList.LIMIT_MAX,
       before,
     })
@@ -556,15 +561,9 @@ const everyReview = Effect.gen(function* () {
   return all
 }).pipe(Effect.withSpan("web.reviews.every-review"))
 
-export async function reviewsRead(options: {
-  readonly page: number
-  readonly filter: ReviewsFilter
-  /** A cycle's own address: that one review, wherever it stands. */
-  readonly cycle?: string | undefined
-}): Promise<ReviewsRead> {
-  const at = repository()
-  const cycle = options.cycle
-  const read = await readRecords("web.load.reviews", () =>
+const readReviewsAndStanding = sharedRecordsRead(
+  "web.load.reviews",
+  ({ at, cycle }: { at: string; cycle: string | undefined }) =>
     Effect.gen(function* () {
       // A cycle's address reads the newest reviews, with the cycle on its
       // own when it is past them: the later ones hold what replaced it.
@@ -573,20 +572,25 @@ export async function reviewsRead(options: {
           ? yield* everyReview
           : yield* Effect.gen(function* () {
               const recent = (yield* ReviewList.reviews({
+                includePublication: true,
                 limit: ReviewList.LIMIT_MAX,
               })).reviews.filter((review) => review.cycleId >= cycle)
               return recent.some((review) => review.cycleId === cycle)
                 ? recent
                 : [
                     ...recent,
-                    ...(yield* ReviewList.reviews({ limit: 1, cycleId: cycle }))
-                      .reviews,
+                    ...(yield* ReviewList.reviews({
+                      includePublication: true,
+                      limit: 1,
+                      cycleId: cycle,
+                    })).reviews,
                   ]
             })
       yield* Effect.annotateCurrentSpan("neuve.reviews.read", reviews.length)
+      const ranges = rangeReads()
       const descends = yield* Effect.promise(() =>
         orNone(
-          ancestryOf(
+          ranges.ancestryOf(
             at,
             reviews.flatMap((review) => [
               review.range.baseOid,
@@ -599,15 +603,33 @@ export async function reviewsRead(options: {
       )
       return {
         reviews,
+        ranges,
         cleared: yield* ReviewList.cleared,
         ...(yield* answers(reviews, replacedOf(reviews, descends))),
       }
     })
-  ).catch((error: unknown) => {
-    if (error instanceof NoStore) return undefined
-    throw error
-  })
+)
+
+export async function reviewsLists(options: {
+  readonly page: number
+  /** A cycle's own address: that one review, wherever it stands. */
+  readonly cycle?: string | undefined
+}): Promise<ReviewsLists> {
+  const at = repository()
+  const cycle = options.cycle
+  // A new event or a job changing state must start a fresh read, even during another load.
+  const read = await readRecords("web.reviews.position", () =>
+    Effect.all([Log.currentSequence, ReviewProgress.openReviewJobs(-1)])
+  )
+    .then((position) =>
+      readReviewsAndStanding({ at, cycle }, [cycle, position])
+    )
+    .catch((error: unknown) => {
+      if (error instanceof NoStore) return undefined
+      throw error
+    })
   if (!cycle && (!read || read.reviews.length === 0)) return { status: "empty" }
+  const { rangeEnds, rangePatchesOf } = read?.ranges ?? rangeReads()
   const reviews = read?.reviews ?? []
   const feedback = new Set(read?.feedback)
   let standing = read?.standing ?? NO_STANDING
@@ -669,48 +691,94 @@ export async function reviewsRead(options: {
   // so the headline and the tabs agree; whether a clear also reaches it is
   // this one choice.
   const across = waitingOf(waiting, standing)
-  const listed = options.filter === "waiting" && !cycle ? waiting : shown
-  const total = listed.length
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const page = Math.min(Math.max(1, Math.trunc(options.page) || 1), pageCount)
-  const offset = (page - 1) * PAGE_SIZE
-  const onPage = listed.slice(offset, offset + PAGE_SIZE)
+  const pageOf = (listed: ReadonlyArray<Listed>) => {
+    const pageCount = Math.max(1, Math.ceil(listed.length / PAGE_SIZE))
+    const page = Math.min(Math.max(1, Math.trunc(options.page) || 1), pageCount)
+    const offset = (page - 1) * PAGE_SIZE
+    return { listed, page, onPage: listed.slice(offset, offset + PAGE_SIZE) }
+  }
+  // A cycle's address lists its one review under either filter.
+  const pages = {
+    all: pageOf(shown),
+    waiting: pageOf(cycle ? shown : waiting),
+  }
+  // The two pages may share reviews: each review's subject is read once.
+  const onEither = [
+    ...new Map(
+      [...pages.all.onPage, ...pages.waiting.onPage].map((review) => [
+        review.cycleId,
+        review,
+      ])
+    ).values(),
+  ]
   const [subjects, repo] = await Promise.all([
-    Promise.all(onPage.map((review) => subjectOf(at, review.range.headOid))),
+    Promise.all(
+      onEither.map(
+        async (review) =>
+          [review.cycleId, await subjectOf(at, review.range.headOid)] as const
+      )
+    ).then((pairs) => new Map(pairs)),
     repositoryName(at),
   ])
-  const data: ReviewsData = {
-    ...(cycle ? { cycle } : {}),
-    repo,
-    reviews: onPage.map((review, index) =>
-      summaryOf(review, standing, feedback, subjects[index])
-    ),
-    filter: cycle ? "all" : options.filter,
-    // Undo stays offered only while the clear still empties the list shown;
-    // once it lists a newer review, Clear clears it.
-    ...(read?.cleared && !cycle && total === 0
-      ? { cleared: true as const }
-      : {}),
-    page,
-    pageSize: PAGE_SIZE,
-    total,
-    counts: { all: shown.length, waiting: waiting.length },
-    waiting: {
-      units: across.units,
-      reviews: across.waiting.length,
-      nextUnitId: across.nextUnitId,
-    },
-    // A failed or running review reviewed nothing yet: new work counts from
-    // the newest review that finished, cleared or not. A cycle's address
-    // offers none.
-    newestHead: cycle
-      ? undefined
-      : reviews.find(
-          (review) =>
-            review.state === "completed" || review.state === "timed-out"
-        )?.range.headOid,
+  const dataOf = (filter: ReviewsFilter): ReviewsData => {
+    const { listed, page, onPage } = pages[filter]
+    return {
+      ...(cycle ? { cycle } : {}),
+      repo,
+      reviews: onPage.map((review) =>
+        summaryOf(review, standing, feedback, subjects.get(review.cycleId))
+      ),
+      filter: cycle ? "all" : filter,
+      // Undo stays offered only while the clear still empties the list;
+      // once it lists a newer review, Clear clears it.
+      ...(read?.cleared && !cycle && listed.length === 0
+        ? { cleared: true as const }
+        : {}),
+      page,
+      pageSize: PAGE_SIZE,
+      total: listed.length,
+      counts: { all: shown.length, waiting: waiting.length },
+      waiting: {
+        units: across.units,
+        reviews: across.waiting.length,
+        nextUnitId: across.nextUnitId,
+      },
+      // A failed or running review reviewed nothing yet: new work counts from
+      // the newest review that finished, cleared or not. A cycle's address
+      // offers none.
+      newestHead: cycle
+        ? undefined
+        : reviews.find(
+            (review) =>
+              review.state === "completed" || review.state === "timed-out"
+          )?.range.headOid,
+    }
   }
-  return { status: "ready", data, onPage, standing }
+  return {
+    status: "ready",
+    standing,
+    lists: {
+      all: { data: dataOf("all"), onPage: pages.all.onPage },
+      waiting: { data: dataOf("waiting"), onPage: pages.waiting.onPage },
+    },
+  }
+}
+
+/** One filter's page of the Reviews load, with what it read it from (`reviewsLists`). */
+export async function reviewsRead(options: {
+  readonly page: number
+  readonly filter: ReviewsFilter
+  /** A cycle's own address: that one review, wherever it stands. */
+  readonly cycle?: string | undefined
+}): Promise<ReviewsRead> {
+  const read = await reviewsLists(options)
+  return read.status === "empty"
+    ? read
+    : {
+        status: "ready",
+        ...read.lists[options.filter],
+        standing: read.standing,
+      }
 }
 
 /**

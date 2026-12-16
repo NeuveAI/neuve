@@ -71,6 +71,42 @@ export interface Checkpoint {
   proof: CheckpointProof
   /** What the state rests on, in a few words: "No proof is recorded." */
   note: string
+  /**
+   * The proof records it rests on that Records holds, in the order its
+   * requirement names them. Absent where none is held.
+   */
+  records?: Array<CheckpointRecord>
+}
+
+/** A proof record's kind, as Records names it. */
+export type ProofKind =
+  | "static-analysis"
+  | "test-run"
+  | "telemetry"
+  | "log"
+  | "screenshot"
+  | "video"
+
+/**
+ * A proof record a checkpoint rests on, as the desk shows it. It carries no
+ * ID of the record, its recorder or its session.
+ */
+export interface CheckpointRecord {
+  kind: ProofKind
+  /** What the artefact shows, in the recorder's words. */
+  claim: string
+  /** Who recorded it, in plain words: the agent program and its role, when Records knows them. */
+  recordedBy: string
+  /** When Records recorded it (ISO 8601). */
+  recordedAt: string
+  /** The commit the artefact observed (full OID). */
+  revision: string
+  /** The recorder's tracked files differed from that commit when it recorded. */
+  dirty: boolean
+  /** It counts for the unit at this read: false when stale, null when it could not be checked. */
+  current: boolean | null
+  /** Where the artefact is served, or null once retention pruned its bytes. */
+  artefact: { href: string; mediaType: string; bytes: number } | null
 }
 
 /**

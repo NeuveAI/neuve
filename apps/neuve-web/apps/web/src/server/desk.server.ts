@@ -5,6 +5,7 @@ import {
   Identity,
   Lineage,
   Log,
+  Proofs,
   PublishedPackets,
   ReviewOrigins,
   ReviewProgress,
@@ -38,6 +39,7 @@ import type {
 } from "./projection"
 import { feedbackTargets } from "./feedback.server"
 import { LANE_FACTS } from "./lane-facts"
+import type { DeskUnit } from "./lane-facts"
 import { hunksFor, repositoryName, sourcesFor } from "./git-source.server"
 import {
   NoStore,
@@ -456,12 +458,57 @@ export const opening = (unitId: string) =>
     return { opens: true as const, cycleId, found, batch, unit }
   })
 
+const earlierOpening = (unitId: string) =>
+  Effect.gen(function* () {
+    const cycleId = yield* PublishedPackets.cycleOfUnit(unitId)
+    const earlier = yield* earlierHolding(cycleId, (entry) =>
+      entry.units.some((unit) => unit.unitId === unitId)
+    )
+    const unit = earlier?.batch.units.find((entry) => entry.unitId === unitId)
+    if (earlier && unit && laneOf(unit) !== undefined)
+      return { cycleId: earlier.found.cycleId, ...earlier, unit }
+  })
+
+const proofsOf = (unit: DeskUnit) =>
+  Proofs.byIds(
+    unit.checkpoints.flatMap(({ records }) =>
+      records.filter((record) => record.held).map((record) => record.eventId)
+    )
+  )
+
+/** The proof cited on this unit's page, including a page that stayed on a replaced review. */
+export const citedProof = (unitId: string, hash: string) =>
+  Effect.gen(function* () {
+    const opened = yield* opening(unitId)
+    const page = opened.opens
+      ? opened
+      : opened.held
+        ? undefined
+        : yield* earlierOpening(unitId)
+    if (!page) return undefined
+    const proofs = yield* proofsOf(page.unit)
+    return [...proofs.values()].find((proof) => proof.artefact.hash === hash)
+  })
+
 /**
  * What `opensAt` has read of each review, by cycle: the batch of each unit
  * its standing manifest names, or undefined when it has none (no packet, a
  * manifest that does not read, or no range). One walk reads each once.
  */
 export type OpensCache = Map<string, ReadonlyMap<string, string> | undefined>
+
+/** Each unit's batch in the standing manifest, also available on a listed review. */
+export const batchesByUnit = (
+  batches: ReadonlyArray<{
+    batchId: string
+    units: ReadonlyArray<{ unitId: string }>
+  }>
+) =>
+  new Map(
+    batches.flatMap((batch) =>
+      batch.units.map((unit) => [unit.unitId, batch.batchId] as const)
+    )
+  )
 
 /** Whether a unit opens on the desk, and in which review and batch. */
 export interface Opens {
@@ -478,9 +525,15 @@ export interface Opens {
  * read whole: the redirect, the "Newer review" link and the Reviews page
  * decide by this, and only the unit then opened is read in full.
  */
-export const opensAt = (unitId: string, cache: OpensCache = new Map()) =>
+export const opensAt = (
+  unitId: string,
+  cache: OpensCache = new Map(),
+  cycles?: ReadonlyMap<string, string | undefined>
+) =>
   Effect.gen(function* () {
-    const cycleId = yield* PublishedPackets.cycleOfUnit(unitId)
+    const cycleId = cycles?.has(unitId)
+      ? cycles.get(unitId)
+      : yield* PublishedPackets.cycleOfUnit(unitId)
     const closed: Opens = { opens: false }
     if (cycleId === undefined) return closed
     if (!cache.has(cycleId)) {
@@ -489,13 +542,7 @@ export const opensAt = (unitId: string, cache: OpensCache = new Map()) =>
       const range = manifest ? yield* rangeOf(cycleId) : undefined
       cache.set(
         cycleId,
-        manifest && range
-          ? new Map(
-              manifest.batches.flatMap((batch) =>
-                batch.units.map((unit) => [unit.unitId, batch.batchId] as const)
-              )
-            )
-          : undefined
+        manifest && range ? batchesByUnit(manifest.batches) : undefined
       )
     }
     const batchId = cache.get(cycleId)?.get(unitId)
@@ -524,6 +571,8 @@ export const successorOf = (
     readonly laterThan?: string | undefined
     /** What the walk has read of each review, shared across one load's walks. */
     readonly cache?: OpensCache
+    /** Recorded cycles with ranges, including negative answers for the named units. */
+    readonly cycles?: ReadonlyMap<string, string | undefined>
     /**
      * Lineage already read for some units (`Lineage.successorsMany`, which
      * holds for every unit it was asked about exactly what
@@ -552,7 +601,7 @@ export const successorOf = (
               ? "unchanged"
               : "changed",
         }
-        const opened = yield* opensAt(next.unitId, cache)
+        const opened = yield* opensAt(next.unitId, cache, options.cycles)
         if (
           opened.opens &&
           (options.laterThan === undefined ||
@@ -655,22 +704,10 @@ export const deskRead = (
       // unit from the packet it was in, by the rule a unit opens by (a
       // lane), with the unit that holds the work now, by the redirect's
       // rule, or else where the newer review starts.
-      const cycleId = options.stay
-        ? yield* PublishedPackets.cycleOfUnit(unitId)
-        : undefined
-      const earlier = options.stay
-        ? yield* earlierHolding(cycleId, (entry) =>
-            entry.units.some((unit) => unit.unitId === unitId)
-          )
-        : undefined
-      const unit = earlier?.batch.units.find((entry) => entry.unitId === unitId)
-      if (earlier && unit && laneOf(unit) !== undefined)
+      const earlier = options.stay ? yield* earlierOpening(unitId) : undefined
+      if (earlier)
         return {
-          ...(yield* openedRead(
-            { cycleId: earlier.found.cycleId, ...earlier, unit },
-            unitId,
-            options
-          )),
+          ...(yield* openedRead(earlier, unitId, options)),
           newer: successor
             ? { unitId: successor.unitId }
             : yield* newestOf(earlier.found.cycleId),
@@ -795,6 +832,7 @@ const openedRead = (
       latest,
       batch,
       unit,
+      proofs: yield* proofsOf(unit),
       viewer: person,
       comments: comments.filter((comment) => people[comment.actor]),
       dispositions,
@@ -858,6 +896,10 @@ export const deskReady = (
       ? {}
       : { runGoing: read.found.runGoing }),
   }
+  const unit = {
+    ...read.unit,
+    proofs: { byId: read.proofs, base: process.env.NEUVE_REVIEW_BASE || "/" },
+  }
   const human = {
     viewer: read.viewer,
     people: read.people,
@@ -871,7 +913,7 @@ export const deskReady = (
     load: {
       status: "ready",
       data: {
-        ...deskData(context, read.unit, lane, sources, human),
+        ...deskData(context, unit, lane, sources, human),
         batches: reviewBatches(context),
         ...(read.feedback ? { feedback: read.feedback } : {}),
         ...("newer" in read ? { newer: read.newer } : {}),

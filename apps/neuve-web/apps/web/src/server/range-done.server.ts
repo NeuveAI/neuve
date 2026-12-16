@@ -19,13 +19,18 @@ import { git as run, spawnGit } from "./git.server"
  *   default branch after that fork (a squash merge); gone, when its head is
  *   on no branch or tag, so its commits were rewritten or deleted.
  *
+ * One bounded parent graph answers ancestry, range membership and which
+ * tips hold each head. One log reads the distinct uncached range commits,
+ * and one first-parent log per default tip covers forks that descend from
+ * the graph's bound. Git reads each remaining fork's range directly.
+ *
  * Only branches, remote branches and tags count as refs: Neuve's own refs
  * (`refs/neuve/reviews/<head>`) and other tools' refs keep
  * commits from pruning, not a range open.
  *
  * A git failure (a repository git refuses, a broken object database, a git
- * past its deadline) is never an answer: every read throws, and the caller
- * treats git as silent.
+ * past its deadline) is never an answer. Unreadable ranges have no patch
+ * list. A failed history or landing read leaves that question unanswered.
  *
  * Each read runs once per key through records-core's shared work:
  * concurrent loads join the run in flight, and an answer that commit
@@ -41,8 +46,15 @@ const COUNTED_REFS = ["refs/heads", "refs/remotes", "refs/tags"]
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
 /** Git exited with an error: it said nothing about the ranges. */
-export class GitSilent extends Error {
+class GitSilent extends Error {
   override readonly name = "GitSilent"
+
+  constructor(
+    command: string,
+    readonly code: number
+  ) {
+    super(`git ${command} exited ${code}`)
+  }
 }
 
 /** Stdout of a git command that must succeed. */
@@ -52,7 +64,7 @@ const must = async (
   input?: string | ReadableStream<Uint8Array>
 ) => {
   const { code, out } = await run(at, args, input)
-  if (code !== 0) throw new GitSilent(`git ${args[0]} exited ${code}`)
+  if (code !== 0) throw new GitSilent(args[0], code)
   return out
 }
 
@@ -60,7 +72,7 @@ const must = async (
 const maybe = async (at: string, args: ReadonlyArray<string>) => {
   const { code, out } = await run(at, args)
   if (code === 1) return undefined
-  if (code !== 0) throw new GitSilent(`git ${args[0]} exited ${code}`)
+  if (code !== 0) throw new GitSilent(args[0], code)
   return out
 }
 
@@ -68,11 +80,15 @@ const lines = (text: string | undefined) =>
   (text ?? "").split("\n").filter((line) => line !== "")
 
 /** Each change's patch-id in `git <args>`'s output, with the commit it names (none for a plain diff). */
-const patchIds = async (at: string, args: ReadonlyArray<string>) => {
-  const diff = spawnGit(at, args)
+const patchIds = async (
+  at: string,
+  args: ReadonlyArray<string>,
+  input?: string
+) => {
+  const diff = spawnGit(at, args, input)
   const ids = await must(at, ["patch-id", "--stable"], diff.stdout)
   const code = await diff.exited
-  if (code !== 0) throw new GitSilent(`git ${args[0]} exited ${code}`)
+  if (code !== 0) throw new GitSilent(args[0], code)
   return lines(ids).map((line) => {
     const [patch = "", commit = ""] = line.split(" ")
     return { patch, commit }
@@ -84,10 +100,22 @@ const ok = <A>(value: A): SharedOutcome<A, never> => ({
   value,
 })
 
-/**
- * One run per key in flight, and its answer kept in `memo`, which the
- * caller bounds. A failure is never kept.
- */
+const shared = async <A>(
+  work: SharedWork<A>,
+  scope: string,
+  key: string,
+  compute: () => Promise<A>
+): Promise<A> => {
+  const result = await work.run({
+    scope,
+    key,
+    run: async () => ok(await compute()),
+  })
+  if (result.outcome.kind !== "succeeded") throw result.outcome.error
+  return result.outcome.value
+}
+
+/** Only successful reads enter the caller's bounded memo. */
 const once = async <A>(
   work: SharedWork<A>,
   scope: string,
@@ -96,51 +124,71 @@ const once = async <A>(
   compute: () => Promise<A>
 ): Promise<A> => {
   if (memo.has(key)) return memo.get(key) as A
-  const result = await work.run({
-    scope,
-    key,
-    run: async () => ok(await compute()),
-  })
-  if (result.outcome.kind !== "succeeded") throw result.outcome.error
-  memo.set(key, result.outcome.value)
-  return result.outcome.value
+  const value = await shared(work, scope, key, compute)
+  memo.set(key, value)
+  return value
 }
 
-/** The commits among `oids` the repository holds (`cat-file --batch-check`). */
-const present = async (at: string, oids: ReadonlyArray<string>) => {
-  const asked = [...new Set(oids)].filter((oid) => OID.test(oid))
-  if (asked.length === 0) return new Set<string>()
-  const out = await must(
-    at,
-    ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
-    `${asked.join("\n")}\n`
-  )
-  return new Set(
-    lines(out)
-      .map((line) => line.split(" "))
-      .filter(([, type]) => type === "commit")
-      .map(([oid = ""]) => oid)
-  )
+const presentWork = new SharedWork<string>()
+
+/** Peel tags recursively in the same batch that checks the reviewed object IDs. */
+async function present(at: string, oids: ReadonlyArray<string>, refs: string) {
+  const asked = [...new Set(oids)].filter((oid) => OID.test(oid)).sort()
+  const branches = new Map<string, string>()
+  const tips = new Set<string>()
+  const tags = new Set<string>()
+  for (const ref of lines(refs)) {
+    const [oid, type, name] = ref.split(" ")
+    if (type === "commit") {
+      tips.add(oid)
+      if (!name.startsWith("refs/tags/")) branches.set(name, oid)
+    }
+    if (type === "tag") tags.add(`${oid}^{commit}`)
+  }
+  const input = [...asked, ...tags].join("\n")
+  const held = new Set<string>()
+  if (input) {
+    const out = await shared(
+      presentWork,
+      "web.range.present",
+      `${at}\0${input}`,
+      () =>
+        must(
+          at,
+          ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+          input + "\n"
+        )
+    )
+    lines(out).forEach((line, index) => {
+      const [oid, type] = line.split(" ")
+      if (type === "commit") (index < asked.length ? held : tips).add(oid)
+    })
+  }
+  return { held, branches, tips: [...tips].sort() }
 }
 
-type Descends = (ancestor: string, descendant: string) => boolean
+type History = {
+  bound: string | undefined
+  held: Set<string>
+  branches: ReadonlyMap<string, string>
+  tips: string[]
+  parents: Map<string, string[]>
+  ancestors: (from: string) => Set<string>
+  descends: (ancestor: string, descendant: string) => boolean
+}
 
-const ancestryWork = new SharedWork<Descends>()
-let ancestryMemo = new Map<string, Descends>()
+const ancestryWork = new SharedWork<History>()
+let ancestryMemo = new Map<string, History>()
 
-/**
- * Whether one of `oids` is an ancestor of, or equal to, another, from one
- * read of the history between them: the commits back to their common
- * ancestor (`merge-base --octopus`) with their parents. An oid the
- * repository doesn't hold descends from nothing and has no ancestor.
- */
-export async function ancestryOf(
+/** Read branch tips and their parent graph together, bounded by the reviewed commits' common ancestor. */
+async function historyOf(
   at: string,
   oids: ReadonlyArray<string>
-): Promise<Descends> {
-  const held = [...(await present(at, oids))].sort()
-  const key = `${at}\0${held.join(",")}`
-  // Only the newest set is kept: the next load reads the same reviews.
+): Promise<History> {
+  const refs = await countedRefs(at)
+  const { held, branches, tips } = await present(at, oids, refs)
+  const commits = [...held].sort()
+  const key = `${at}\0${commits.join(",")}\0${refs}`
   if (!ancestryMemo.has(key)) ancestryMemo = new Map()
   return once(
     ancestryWork,
@@ -148,30 +196,30 @@ export async function ancestryOf(
     key,
     ancestryMemo,
     async () => {
-      const holds = new Set(held)
-      if (held.length === 0) return () => false
       const bound =
-        held.length > 1
+        commits.length > 1
           ? lines(
               await maybe(at, [
                 "merge-base",
                 "--octopus",
                 "--end-of-options",
-                ...held,
+                ...commits,
               ])
             )[0]
           : undefined
-      const out = await must(at, [
-        "rev-list",
-        "--parents",
-        "--end-of-options",
-        ...held,
-        ...(bound ? [`^${bound}`] : []),
-      ])
-      const parents = new Map<string, ReadonlyArray<string>>()
-      for (const line of lines(out)) {
-        const [commit = "", ...rest] = line.split(" ")
-        parents.set(commit, rest)
+      const parents = new Map<string, string[]>()
+      if (commits.length) {
+        const revisions = new Set([...commits, ...tips])
+        if (bound) revisions.add(`^${bound}`)
+        const out = await must(
+          at,
+          ["rev-list", "--parents", "--stdin"],
+          [...revisions].join("\n") + "\n"
+        )
+        for (const line of lines(out)) {
+          const [commit, ...rest] = line.split(" ")
+          parents.set(commit, rest)
+        }
       }
       const reach = new Map<string, Set<string>>()
       const ancestors = (from: string) => {
@@ -188,148 +236,158 @@ export async function ancestryOf(
         reach.set(from, seen)
         return seen
       }
-      return (ancestor, descendant) =>
-        holds.has(ancestor) &&
-        holds.has(descendant) &&
-        ancestors(descendant).has(ancestor)
+      return {
+        bound,
+        held,
+        branches,
+        tips,
+        parents,
+        ancestors,
+        descends: (ancestor, descendant) =>
+          held.has(ancestor) &&
+          held.has(descendant) &&
+          ancestors(descendant).has(ancestor),
+      }
     }
   )
 }
 
-const rangePatchWork = new SharedWork<ReadonlyArray<string>>()
-let rangePatchMemo = new Map<string, ReadonlyArray<string>>()
-
-/**
- * Each range's commits by patch-id, merges left out, by `base..head`: the
- * changes a rebase carries under new hashes. Only ranges whose commits the
- * repository holds are read, and each on its own: a range git can't read is
- * absent (unknown, never "no commits"). Throws when git can't read the
- * repository at all.
- */
-export async function rangePatchesOf(
-  at: string,
-  ranges: ReadonlyArray<{ readonly baseOid: string; readonly headOid: string }>
-): Promise<ReadonlyMap<string, ReadonlyArray<string>>> {
-  const held = await present(
-    at,
-    ranges.flatMap(({ baseOid, headOid }) => [baseOid, headOid])
-  )
-  const asked = [
-    ...new Set(
-      ranges
-        .filter(
-          ({ baseOid, headOid }) => held.has(baseOid) && held.has(headOid)
-        )
-        .map(({ baseOid, headOid }) => `${baseOid}..${headOid}`)
-    ),
-  ]
-  // Only the ranges this load asks for keep their answers.
-  const kept = new Map<string, ReadonlyArray<string>>()
-  for (const range of asked) {
-    const answer = rangePatchMemo.get(`${at}\0${range}`)
-    if (answer) kept.set(`${at}\0${range}`, answer)
+/** The reads of one page use the same snapshot of the counted refs and reviewed commits. */
+export function rangeReads() {
+  let history: History | undefined
+  return {
+    async ancestryOf(at: string, oids: ReadonlyArray<string>) {
+      history = await historyOf(at, oids)
+      return history.descends
+    },
+    rangeEnds: (at: string, ranges: ReadonlyArray<ReviewedHead>) =>
+      rangeEnds(at, ranges, history),
+    rangePatchesOf: (at: string, ranges: ReadonlyArray<Range>) =>
+      rangePatchesOf(at, ranges, history),
   }
-  rangePatchMemo = kept
-  const read = await Promise.allSettled(
-    asked.map((range) =>
-      once(
-        rangePatchWork,
-        "web.range.patches",
-        `${at}\0${range}`,
-        rangePatchMemo,
-        async () =>
-          (
-            await patchIds(at, [
-              "log",
-              "-p",
-              "--no-merges",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--format=commit %H",
-              "--end-of-options",
-              range,
-            ])
-          ).map(({ patch }) => patch)
+}
+
+type Range = { readonly baseOid: string; readonly headOid: string }
+
+const rangePatchWork = new SharedWork<Map<string, string | undefined>>()
+let rangePatchMemo = new Map<string, string | undefined>()
+
+const logOptions = [
+  "-p",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--format=commit %H",
+]
+
+/** Split a fatal log error to isolate unreadable objects. Never retry a timed-out process. */
+async function readPatches(
+  at: string,
+  commits: string[]
+): Promise<Map<string, string | undefined>> {
+  const key = `${at}\0${commits.join(",")}`
+  return shared(rangePatchWork, "web.range.patches", key, async () => {
+    try {
+      const ids = await patchIds(
+        at,
+        ["log", ...logOptions, "--no-walk", "--stdin"],
+        commits.join("\n") + "\n"
       )
-    )
-  )
-  const patches = new Map<string, ReadonlyArray<string>>()
-  read.forEach((each, index) => {
-    const range = asked[index]
-    if (range === undefined) return
-    if (each.status === "fulfilled") patches.set(range, each.value)
-    else console.warn(`git could not read the commits of ${range}`, each.reason)
+      const patches = new Map<string, string | undefined>(
+        commits.map((commit) => [commit, undefined])
+      )
+      for (const { commit, patch } of ids) patches.set(commit, patch)
+      return patches
+    } catch (error) {
+      if (!(error instanceof GitSilent) || error.code !== 128) throw error
+      if (commits.length === 1) {
+        console.warn(`git could not read commit ${commits[0]}`, error)
+        return new Map<string, string | undefined>()
+      }
+      const middle = Math.floor(commits.length / 2)
+      const [left, right] = await Promise.all([
+        readPatches(at, commits.slice(0, middle)),
+        readPatches(at, commits.slice(middle)),
+      ])
+      return new Map([...left, ...right])
+    }
   })
+}
+
+/** Each readable base..head's non-merge changes, in no particular order. */
+async function rangePatchesOf(
+  at: string,
+  ranges: ReadonlyArray<Range>,
+  history?: History
+): Promise<ReadonlyMap<string, ReadonlyArray<string>>> {
+  const graph =
+    history ??
+    (await historyOf(
+      at,
+      ranges.flatMap(({ baseOid, headOid }) => [baseOid, headOid])
+    ))
+  const byRange = new Map<string, string[]>()
+  const needed = new Set<string>()
+  for (const { baseOid, headOid } of ranges) {
+    if (!graph.held.has(baseOid) || !graph.held.has(headOid)) continue
+    const base = graph.ancestors(baseOid)
+    const commits = [...graph.ancestors(headOid)].filter((commit) => {
+      const parents = graph.parents.get(commit)
+      return parents && parents.length <= 1 && !base.has(commit)
+    })
+    byRange.set(`${baseOid}..${headOid}`, commits)
+    for (const commit of commits) needed.add(commit)
+  }
+  const known = new Map<string, string | undefined>()
+  const missing: string[] = []
+  for (const commit of needed) {
+    const key = `${at}\0${commit}`
+    if (rangePatchMemo.has(key)) known.set(key, rangePatchMemo.get(key))
+    else missing.push(commit)
+  }
+  rangePatchMemo = known
+  if (missing.length) {
+    try {
+      for (const [commit, patch] of await readPatches(at, missing.sort()))
+        known.set(`${at}\0${commit}`, patch)
+    } catch (error) {
+      console.warn("git could not read the reviewed commits", error)
+    }
+  }
+  const patches = new Map<string, string[]>()
+  for (const [range, commits] of byRange) {
+    if (commits.every((commit) => known.has(`${at}\0${commit}`)))
+      patches.set(
+        range,
+        commits.flatMap((commit) => known.get(`${at}\0${commit}`) ?? [])
+      )
+  }
   return patches
 }
 
-/** What each default branch tip answers, dropped once a load no longer reads that tip. */
+type Change = { fork: string; patch: string }
+
 interface TipMemo {
-  /** The patch-ids of the tip's first-parent commits after a fork point, by fork point. */
-  readonly firstParent: Map<string, ReadonlySet<string>>
-  /** Whether a tip's change from its fork off this tip squash-landed on it. */
-  readonly squashed: Map<string, boolean>
-  /** How a head ended, by the head and the refs that hold it. */
-  readonly ends: Map<string, RangeEnd | undefined>
+  readonly changes: Map<string, Change | undefined>
+  readonly firstParent: Map<string, ReadonlyMap<string, Set<string>>>
 }
 
 const tips = new Map<string, TipMemo>()
-const patchWork = new SharedWork<ReadonlySet<string>>()
-const squashWork = new SharedWork<boolean>()
-const endWork = new SharedWork<RangeEnd | undefined>()
+const patchWork = new SharedWork<ReadonlyMap<string, Set<string>>>()
+const changeWork = new SharedWork<Change | undefined>()
 
-const tipMemo = (tip: string) => {
-  let memo = tips.get(tip)
-  if (!memo)
-    tips.set(
-      tip,
-      (memo = { firstParent: new Map(), squashed: new Map(), ends: new Map() })
-    )
-  return memo
-}
-
-/**
- * The patch-ids of `tip`'s first-parent commits after `fork`: only a commit
- * that landed after a branch forked can be that branch landing.
- */
-const firstParentPatches = (at: string, tip: string, fork: string) =>
+/** The branch diff and its fork must come from the same merge base, including criss-cross merges. */
+const changeOf = (at: string, from: string, tip: string, memo: TipMemo) =>
   once(
-    patchWork,
-    "web.range.first-parent",
-    `${at}\0${tip}\0${fork}`,
-    tipMemo(tip).firstParent,
-    async () =>
-      new Set(
-        (
-          await patchIds(at, [
-            "log",
-            "--first-parent",
-            "-m",
-            "-p",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--format=commit %H",
-            "--end-of-options",
-            `${fork}..${tip}`,
-          ])
-        ).map(({ patch }) => patch)
-      )
-  )
-
-/** Whether `from`'s change since it forks off `tip` landed on `tip` as one first-parent commit. */
-const squashLanded = (at: string, from: string, tip: string) =>
-  once(
-    squashWork,
-    "web.range.squash",
+    changeWork,
+    "web.range.change",
     `${at}\0${from}\0${tip}`,
-    tipMemo(tip).squashed,
+    memo.changes,
     async () => {
       const fork = lines(
         await maybe(at, ["merge-base", "--end-of-options", from, tip])
       )[0]
-      if (!fork) return false
+      if (!fork) return undefined
       const [change] = await patchIds(at, [
         "diff",
         "--no-color",
@@ -339,157 +397,176 @@ const squashLanded = (at: string, from: string, tip: string) =>
         fork,
         from,
       ])
-      if (!change) return false
-      return (await firstParentPatches(at, tip, fork)).has(change.patch)
+      return change && { fork, patch: change.patch }
     }
   )
 
-/** A ref's commit, or undefined when there is no such ref. */
-const commitOf = async (at: string, ref: string) =>
-  lines(
-    await maybe(at, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      "--end-of-options",
-      `${ref}^{commit}`,
-    ])
-  )[0]
+/** A fork excludes all of its ancestors, even when the fork is on a merge's second parent. */
+const firstParentPatches = (
+  at: string,
+  tip: string,
+  forks: string[],
+  graph: History,
+  memo: TipMemo
+) => {
+  const key = `${at}\0${tip}\0${forks.join(",")}`
+  if (!memo.firstParent.has(key)) memo.firstParent.clear()
+  return once(
+    patchWork,
+    "web.range.first-parent",
+    key,
+    memo.firstParent,
+    async () => {
+      const log = (fork: string) =>
+        patchIds(at, [
+          "log",
+          "--first-parent",
+          "-m",
+          ...logOptions,
+          "--end-of-options",
+          `${fork}..${tip}`,
+        ])
+      const after = new Map<string, Set<string>>()
+      let oldest: string | undefined
+      let commit: string | undefined = tip
+      for (const fork of forks) {
+        const excluded = graph.ancestors(fork)
+        if (graph.bound && !excluded.has(graph.bound)) {
+          after.set(fork, new Set((await log(fork)).map(({ patch }) => patch)))
+          continue
+        }
+        oldest ??= fork
+        // The included first-parent commits form a prefix. Extend it only for an older fork.
+        while (commit && graph.parents.has(commit) && !excluded.has(commit)) {
+          oldest = fork
+          commit = graph.parents.get(commit)?.[0]
+        }
+      }
+      if (!oldest) return after
+      const ids = await log(oldest)
+      for (const fork of forks) {
+        if (after.has(fork)) continue
+        const patches = new Set<string>()
+        const excluded = graph.ancestors(fork)
+        for (const { commit, patch } of ids)
+          if (!excluded.has(commit)) patches.add(patch)
+        after.set(fork, patches)
+      }
+      return after
+    }
+  )
+}
 
-/** The default branch's tip: `origin/HEAD`, else `baseRef` when it names a branch. */
+const refWork = new SharedWork<string | undefined>()
+
+/** Resolve a recorded branch name with Git, but take its tip from the history's refs. */
 const defaultTipOf = async (
   at: string,
   baseRef: string,
-  origin: string | undefined
+  branches: History["branches"]
 ) => {
+  const origin = branches.get("refs/remotes/origin/HEAD")
   if (origin) return origin
-  const name = lines(
-    await maybe(at, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      "--symbolic-full-name",
-      "--end-of-options",
-      baseRef,
-    ])
-  )[0]
-  if (!name?.startsWith("refs/heads/") && !name?.startsWith("refs/remotes/"))
-    return undefined
-  return commitOf(at, name)
+  const name = await shared(
+    refWork,
+    "web.range.default",
+    `${at}\0${baseRef}`,
+    async () =>
+      lines(
+        await maybe(at, [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          "--symbolic-full-name",
+          "--end-of-options",
+          baseRef,
+        ])
+      )[0]
+  )
+  return name && branches.get(name)
 }
 
 const refsWork = new SharedWork<string>()
-const holdWork = new SharedWork<ReadonlyArray<string>>()
-let holding: { refs: string; memo: Map<string, ReadonlyArray<string>> } = {
-  refs: "",
-  memo: new Map(),
-}
 
 /** Every counted ref and its commit, once per load (concurrent loads share it). */
-const countedRefs = async (at: string) => {
-  const result = await refsWork.run({
-    scope: "web.range.refs",
-    key: at,
-    run: async () =>
-      ok(
-        await must(at, [
-          "for-each-ref",
-          "--format=%(objectname) %(refname)",
-          ...COUNTED_REFS,
-        ])
-      ),
-  })
-  if (result.outcome.kind !== "succeeded") throw result.outcome.error
-  return result.outcome.value
-}
-
-/**
- * The tips of counted refs that hold `head`, peeled to commits: one read
- * per head while the refs don't change.
- */
-const tipsHolding = (at: string, head: string, refs: string) => {
-  if (holding.refs !== refs) holding = { refs, memo: new Map() }
-  return once(
-    holdWork,
-    "web.range.holding",
-    `${at}\0${head}\0${Bun.hash(refs)}`,
-    holding.memo,
-    async () =>
-      [
-        ...new Set(
-          lines(
-            await must(at, [
-              "for-each-ref",
-              "--contains",
-              head,
-              "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
-              ...COUNTED_REFS,
-            ])
-          )
-        ),
-      ].sort()
+const countedRefs = (at: string) =>
+  shared(refsWork, "web.range.refs", at, () =>
+    must(at, [
+      "for-each-ref",
+      "--format=%(objectname) %(objecttype) %(refname)",
+      ...COUNTED_REFS,
+    ])
   )
+
+type ReviewedHead = {
+  readonly cycleId: string
+  readonly baseRef: string
+  readonly headOid: string
 }
 
-/**
- * How each range ended, by cycle; a range still open, or one with no
- * default branch to judge it by, is absent. Commits the repository no longer
- * holds are gone. Throws when git can't read the repository.
- */
-export async function rangeEnds(
+/** A range still open, or with no default branch to judge it by, is absent. */
+async function rangeEnds(
   at: string,
-  ranges: ReadonlyArray<{
-    readonly cycleId: string
-    readonly baseRef: string
-    readonly headOid: string
-  }>
+  ranges: ReadonlyArray<ReviewedHead>,
+  history?: History
 ): Promise<ReadonlyMap<string, RangeEnd>> {
-  const [origin, held, refs] = await Promise.all([
-    commitOf(at, "refs/remotes/origin/HEAD"),
-    present(
+  const graph =
+    history ??
+    (await historyOf(
       at,
       ranges.map((range) => range.headOid)
-    ),
-    countedRefs(at),
-  ])
-  const placed = await Promise.all(
-    ranges.map(async (range) => {
-      if (!held.has(range.headOid)) return "gone" as const
-      const [tip, holding] = await Promise.all([
-        defaultTipOf(at, range.baseRef, origin),
-        tipsHolding(at, range.headOid, refs),
-      ])
-      if (holding.length === 0) return "gone" as const
-      if (tip === undefined) return undefined
-      return { tip, holding }
+    ))
+  const ends = new Map<string, RangeEnd>()
+  const byTip = new Map<string, Map<string, string[]>>()
+  await Promise.all(
+    ranges.map(async ({ cycleId, headOid, baseRef }) => {
+      const holding = graph.held.has(headOid)
+        ? graph.tips.filter((tip) => graph.ancestors(tip).has(headOid))
+        : []
+      if (!holding.length) {
+        ends.set(cycleId, "gone")
+        return
+      }
+      const tip = await defaultTipOf(at, baseRef, graph.branches)
+      if (!tip) return
+      if (holding.includes(tip)) {
+        ends.set(cycleId, "landed")
+        return
+      }
+      let candidates = byTip.get(tip)
+      if (!candidates) byTip.set(tip, (candidates = new Map()))
+      for (const from of new Set([headOid, ...holding])) {
+        const cycles = candidates.get(from) ?? []
+        cycles.push(cycleId)
+        candidates.set(from, cycles)
+      }
     })
   )
-  // Only the tips this load reads keep their answers.
-  const read = new Set(
-    placed.flatMap((each) => (typeof each === "object" ? [each.tip] : []))
-  )
-  for (const tip of tips.keys()) if (!read.has(tip)) tips.delete(tip)
-  const ends = new Map<string, RangeEnd>()
+  for (const tip of tips.keys()) if (!byTip.has(tip)) tips.delete(tip)
   await Promise.all(
-    ranges.map(async (range, index) => {
-      const place = placed[index]
-      if (place === "gone") return ends.set(range.cycleId, "gone")
-      if (place === undefined) return
-      const { tip, holding } = place
-      const end = await once(
-        endWork,
-        "web.range.end",
-        `${at}\0${range.headOid}\0${tip}\0${holding.join(",")}`,
-        tipMemo(tip).ends,
-        async () => {
-          // A ref at the tip holds the head: it is in the default branch.
-          if (holding.includes(tip)) return "landed"
-          for (const from of [range.headOid, ...holding])
-            if (await squashLanded(at, from, tip)) return "landed"
-          return undefined
-        }
+    [...byTip].map(async ([tip, candidates]) => {
+      const memo = tips.get(tip) ?? {
+        changes: new Map(),
+        firstParent: new Map(),
+      }
+      tips.set(tip, memo)
+      const changes = await Promise.all(
+        [...candidates].map(async ([from, cycles]) => ({
+          change: await changeOf(at, from, tip, memo),
+          cycles,
+        }))
       )
-      if (end) ends.set(range.cycleId, end)
+      const forks = [
+        ...new Set(
+          changes.flatMap(({ change }) => (change ? [change.fork] : []))
+        ),
+      ].sort()
+      if (!forks.length) return
+      const patches = await firstParentPatches(at, tip, forks, graph, memo)
+      for (const { change, cycles } of changes) {
+        if (change && patches.get(change.fork)?.has(change.patch))
+          for (const cycle of cycles) ends.set(cycle, "landed")
+      }
     })
   )
   return ends
