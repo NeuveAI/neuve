@@ -1,6 +1,6 @@
 import { calls } from "./memory-secrets";
 import { strict as assert } from "node:assert";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { endpointRef, type Endpoint, type RouteDecision } from "@neuve/runtime/routing";
 import { endpointSecret, readRouting, writeRouting } from "@neuve/runtime/routing-store";
@@ -253,6 +253,32 @@ try {
 			await assert.rejects(dispatchGateway(identity, request, "test", async()=>{ throw new Error("opened a channel") }, async()=>{ throw new Error("reached host operations") }),/owner/);
 		}
 	}
+	// Exercise the host owner boundary and an already-open catalog when an administrator withdraws access.
+	const { AccountStore } = await import("@neuve/runtime");
+	const permission = join(process.env.HOME!, "organization.json");
+	const pointer = join(AccountStore.neuveFolder(process.env.HOME!), "routing", "policy.json");
+	const managed = { ...retried.config, policy: { ...enabled, defaultModel: endpointRef(testedAgain), automatic: [] } };
+	writeFileSync(permission, JSON.stringify(managed), {mode:0o600});
+	writeFileSync(pointer, JSON.stringify({version:1,managed:permission}));
+	const readOnly = await client.request<RoutingView>({op:"routing"});
+	assert.equal(readOnly.managed, true);
+	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source, "default");
+	const previousRequests = attempts.length;
+	for (const request of [
+		{op:"routing-discover", ...discover, key},
+		{op:"routing-policy", version:readOnly.version, policy:before.config.policy},
+		{op:"routing-preview", task:{purpose:"chat"}, policy:before.config.policy},
+		{op:"routing-remove", version:readOnly.version, endpointId:endpoint.id},
+		{...connect, version:readOnly.version},
+	] as const) await assert.rejects(client.request(request), /administrator/);
+	writeFileSync(permission, JSON.stringify({...managed,policy:{...managed.policy,allowedModels:[]}}));
+	assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source, "hold");
+	const again = () => catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	assert.equal((await again()).stopReason, "error");
+	unlinkSync(permission);
+	await assert.rejects(client.request({op:"routing"}), /required managed/);
+	assert.equal((await again()).stopReason, "error");
+	assert.equal(attempts.length, previousRequests);
 	const entries = readFileSync(join(home,"logs","host.jsonl"),"utf8");
 	assert(entries.includes("routing.changed"));
 	assert(!entries.includes(key));
