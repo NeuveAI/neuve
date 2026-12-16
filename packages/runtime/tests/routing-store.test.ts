@@ -90,6 +90,17 @@ test("mandatory policy is read-only, checked again at dispatch, and fails closed
   expect(routingSettings(root).managed).toBe(true);
   expect(() => writeRouting(config, root)).toThrow("administrator");
   enforceRoute(endpointRef(server), readRouting(root));
+  config.policy.allowedModels = [endpointRef(server)];
+  writeFileSync(managed, JSON.stringify(config));
+  enforceRoute(endpointRef(server), readRouting(root));
+  expect(() =>
+    enforceRoute({ provider: "other", modelId: "another" }, readRouting(root)),
+  ).toThrow("policy");
+  config.policy.allowedModels = [];
+  writeFileSync(managed, JSON.stringify(config));
+  expect(() => enforceRoute(endpointRef(server), readRouting(root))).toThrow(
+    "policy",
+  );
   config.policy.localOnly = true;
   writeFileSync(managed, JSON.stringify(config));
   expect(() => enforceRoute(endpointRef(server), readRouting(root))).toThrow(

@@ -169,6 +169,61 @@ test("a pin and an existing conversation never fall through on exhaustion or pol
   expect(chooseRoute(input({ bound: large })).source).toBe("session");
 });
 
+test("build rules distinguish the implementing agent, its reviewer and the final review", () => {
+  const state = input();
+  state.config.policy.rules = [
+    {
+      name: "Author",
+      role: "implementer",
+      prefer: [workstation],
+      fallback: "hold",
+    },
+    {
+      name: "Reader",
+      role: "reviewer",
+      complexity: "complex",
+      prefer: [fast],
+      fallback: "hold",
+    },
+  ];
+  expect(ruleWarnings(state.config.policy)).toEqual([]);
+  expect(
+    chooseRoute({ ...state, task: { purpose: "implement", role: "reviewer" } }),
+  ).toMatchObject({
+    model: fast,
+    rule: "Reader",
+    task: { complexity: "complex", role: "reviewer" },
+  });
+  expect(
+    chooseRoute({
+      ...state,
+      task: { purpose: "implement", role: "implementer" },
+    }).model,
+  ).toEqual(workstation);
+  expect(
+    chooseRoute({ ...state, task: { purpose: "review" } }).rule,
+  ).toBeUndefined();
+});
+
+test("an explicit allowlist restricts defaults, pins and existing sessions even when Automatic is off", () => {
+  const state = input();
+  state.config.policy.allowedModels = [workstation];
+  expect(chooseRoute(state).model).toEqual(workstation);
+  state.config.policy.enabled = false;
+  for (const override of [
+    { pin: fast },
+    { bound: large },
+    { preferred: fast },
+  ]) {
+    expect(chooseRoute({ ...state, ...override })).toMatchObject({
+      source: "hold",
+      reason: expect.stringContaining("policy"),
+    });
+  }
+  state.config.policy.allowedModels = [];
+  expect(chooseRoute({ ...state, pin: workstation }).source).toBe("hold");
+});
+
 test("first matching rule owns fallback, thresholds and shadow warnings", () => {
   const narrow = { ...rule, name: "Size", minInputTokens: 500 };
   const configNow = config();

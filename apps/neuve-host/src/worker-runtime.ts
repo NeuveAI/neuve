@@ -29,7 +29,7 @@ import { installedNeuve } from "./environment";
 import { pluginTools } from "./plugin-tools";
 import { secretName } from "./plugin-manifest";
 import { git } from "./projects";
-import { defaultModel } from "./manage";
+import { defaultModel, modelOverride } from "./manage";
 /**
  * The channel a worker serves, given to root's factories before anything is created, so they can
  * bind provider capture and telemetry to it. The host keeps no capture store of its own.
@@ -219,6 +219,7 @@ export async function openChannel(options: Options, stateDirectory: string, isol
 	const planOptions = {
 		...options,
 		routing: () => refreshEndpoints(options.models),
+		modelOverride,
 		hostEnvironment: {
 			host: `${hostname()} (${platform()}/${arch()})`,
 			...config.build,

@@ -22,8 +22,10 @@ export const RoutePurpose = z.enum([
 export type RoutePurpose = z.infer<typeof RoutePurpose>;
 export const Complexity = z.enum(["bounded", "complex", "unknown"]);
 export type Complexity = z.infer<typeof Complexity>;
+const agentRole = z.enum(["implementer", "reviewer"]);
 export const RoutingTask = z.strictObject({
   purpose: RoutePurpose,
+  role: agentRole.optional(),
   complexity: Complexity.optional(),
   inputTokens: z.int().nonnegative().optional(),
   outputTokens: z.int().positive().optional(),
@@ -151,25 +153,32 @@ const uniqueRefs = z
     (refs) => new Set(refs.map(identity)).size === refs.length,
     "A route may appear only once.",
   );
-export const RouteRule = z.strictObject({
-  name: label.max(80),
-  purpose: RoutePurpose.optional(),
-  complexity: Complexity.optional(),
-  minInputTokens: z.int().nonnegative().optional(),
-  below: z
-    .strictObject({
-      model: RouteRef,
-      remainingPercent: z.number().positive().max(100),
-    })
-    .optional(),
-  prefer: uniqueRefs.refine((refs) => refs.length > 0),
-  fallback: z.enum(["default", "hold"]),
-});
+export const RouteRule = z
+  .strictObject({
+    name: label.max(80),
+    purpose: RoutePurpose.optional(),
+    role: agentRole.optional(),
+    complexity: Complexity.optional(),
+    minInputTokens: z.int().nonnegative().optional(),
+    below: z
+      .strictObject({
+        model: RouteRef,
+        remainingPercent: z.number().positive().max(100),
+      })
+      .optional(),
+    prefer: uniqueRefs.refine((refs) => refs.length > 0),
+    fallback: z.enum(["default", "hold"]),
+  })
+  .refine(
+    (rule) => !rule.role || !rule.purpose || rule.purpose === "implement",
+    "An agent role only applies to build agents.",
+  );
 export type RouteRule = z.infer<typeof RouteRule>;
 export const RoutingPolicy = z
   .strictObject({
     enabled: z.boolean(),
     localOnly: z.boolean(),
+    allowedModels: uniqueRefs.optional(),
     defaultModel: RouteRef.optional(),
     automatic: uniqueRefs,
     rules: z.array(RouteRule).max(64),
@@ -180,6 +189,25 @@ export const RoutingPolicy = z
     "Give each rule a unique name.",
   );
 export type RoutingPolicy = z.infer<typeof RoutingPolicy>;
+
+/** Disabling automatic selection leaves mandatory destination restrictions in force. */
+export const routingActive = (policy: RoutingPolicy) =>
+  policy.enabled || policy.localOnly || policy.allowedModels !== undefined;
+
+export function destinationRefusal(
+  policy: RoutingPolicy,
+  ref: RouteRef,
+  endpoint?: Endpoint,
+) {
+  if (policy.localOnly && endpoint?.location !== "local")
+    return "Only local inference is allowed.";
+  if (
+    policy.allowedModels &&
+    !policy.allowedModels.some((model) => sameRoute(model, ref))
+  )
+    return "Routing policy does not allow this model.";
+}
+
 export function policyModels(policy: RoutingPolicy): RouteRef[] {
   const refs = [
     policy.defaultModel,
@@ -200,6 +228,7 @@ export function ruleWarnings(policy: RoutingPolicy) {
       .find(
         (first) =>
           (!first.purpose || first.purpose === rule.purpose) &&
+          (!first.role || first.role === rule.role) &&
           (!first.complexity || first.complexity === rule.complexity) &&
           (first.minInputTokens === undefined ||
             (rule.minInputTokens !== undefined &&
@@ -322,6 +351,7 @@ export function classifyTask(task: RoutingTask): Complexity {
   if (task.purpose === "caption" || task.purpose === "recap") return "bounded";
   if (
     task.purpose === "review" ||
+    task.role === "reviewer" ||
     (task.effort && ["high", "xhigh", "max"].includes(task.effort))
   )
     return "complex";
@@ -367,10 +397,10 @@ function eligibility(
   candidate: RouteCandidate,
   endpoint: Endpoint | undefined,
   task: RoutingTask,
-  localOnly: boolean,
+  policy: RoutingPolicy,
 ) {
-  if (localOnly && endpoint?.location !== "local")
-    return "Only local inference is allowed.";
+  const refusal = destinationRefusal(policy, candidate, endpoint);
+  if (refusal) return refusal;
   if (candidate.available === false)
     return "This model or account is unavailable.";
   if (isEndpoint(candidate.provider) && !endpoint?.verified)
@@ -436,7 +466,7 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
     const { remaining, rejected } = allowance(status, model, now);
     if (remaining !== undefined) capacity.set(key, remaining);
     const reason =
-      eligibility(candidate, endpoint, task, policy.localOnly) ??
+      eligibility(candidate, endpoint, task, policy) ??
       (status &&
       status.signIn.state !== "signed-in" &&
       status.signIn.state !== "unknown"
@@ -484,6 +514,7 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
     policy.rules.find(
       (r) =>
         (!r.purpose || r.purpose === task.purpose) &&
+        (!r.role || r.role === task.role) &&
         (!r.complexity || r.complexity === task.complexity) &&
         (r.minInputTokens === undefined ||
           (task.inputTokens !== undefined &&

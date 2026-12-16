@@ -4,7 +4,7 @@ import { estimateContextTokens, estimateMessageTokens, estimateTextAndImageConte
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 import { AgentDoc, configure, defineDoc, defineExtension, GenerationTask, hook,
 	type ConversationId, type Harness, type InputSubmissionDraft, LiveDoc, type Tx } from "@earendil-works/pi-durable";
-import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate,
+import { chooseRoute, emptyRouting, isEndpoint, policyModels, routeCandidate, routingActive,
 	type RouteCandidate, type RouteDecision, type RoutingConfig, type RoutingInput, type RoutingTask } from "@neuve/runtime/routing";
 
 import type { AccountStatus } from "@neuve/runtime/status";
@@ -65,6 +65,7 @@ export type ModelSettingsOptions = {
 	models: Models;
 	/** The host's current preference, consulted only for a chat's first agent invocation. */
 	defaultModel?(): Promise<ModelRef>;
+	modelOverride?(): ModelRef | undefined;
 	routeModel?: Omit<ModelOption, "efforts"> | undefined;
 	accountStatuses?(): readonly AccountStatus[];
 	/** Read at admission and dispatch so policy changes apply to running chats too. */
@@ -102,7 +103,7 @@ export class ModelSettings {
 		const config = this.#config();
 		let target: ModelRef | undefined;
 		let decision: StoredDecision | undefined;
-		if (config.policy.enabled || config.policy.localOnly) {
+		if (routingActive(config.policy)) {
 			// A manual endpoint choice does not authorize sending its transcript to a host default.
 			const preferred = endpoint(chat) ? undefined : await this.#preferred(config);
 			decision = await this.#decide(config, { purpose, inputTokens, outputTokens, tools: false }, { preferred });
@@ -147,7 +148,7 @@ export class ModelSettings {
 	/** Pi reports hook failures and continues. Check the actual request at the transport boundary. */
 	readonly verify = (model: Model<Api>, messages: Message[], options: Parameters<Models["streamSimple"]>[2], tools: boolean) => {
 		const config = this.#config();
-		if (!config.policy.enabled && !config.policy.localOnly && !isEndpoint(model.provider)) return;
+		if (!routingActive(config.policy) && !isEndpoint(model.provider)) return;
 		if (!this.models.getModel(model.provider, model.id)) throw new Error("The selected model is no longer available.");
 		const task: RoutingTask = {
 			purpose: "chat", tools, images: hasImages(messages), inputTokens: estimateContextTokens(messages).tokens,
@@ -175,7 +176,7 @@ export class ModelSettings {
 
 	async checkPin(model: ModelRef, parent?: ModelRef) {
 		const config = this.#config();
-		if (!config.policy.enabled && !config.policy.localOnly && !endpoint(model) && !endpoint(parent)) return;
+		if (!routingActive(config.policy) && !endpoint(model) && !endpoint(parent)) return;
 		routeOrThrow(await this.#decide(config, this.#task(), { pin: model, current: parent }));
 	}
 
@@ -183,7 +184,7 @@ export class ModelSettings {
 		const role = chat !== undefined && this.role(chat);
 		return {
 			purpose: mode === "plan" ? "plan" : role ? "implement" : "chat",
-			...(role === "reviewer" ? { complexity: "complex" } : {}), tools: true,
+			...(role ? { role } : {}), tools: true,
 		};
 	}
 
@@ -194,7 +195,7 @@ export class ModelSettings {
 			harness.snapshot(PendingModelDoc, chat, context),
 		]);
 		const config = this.#config();
-		if (config.policy.enabled || config.policy.localOnly || config.endpoints.length || doc?.decision) {
+		if (routingActive(config.policy) || config.endpoints.length || doc?.decision) {
 			const conversation = await harness.conversation(chat, context);
 			const history = (await conversation?.context(context))?.messages ?? [];
 			const task = this.#task(mode ?? (await harness.snapshot(ChatModesDoc, context))?.chats[chat], chat);
@@ -276,7 +277,7 @@ export class ModelSettings {
 		const initial = selection.initial && !state.decision && !state.inherited && (config.policy.enabled || endpoint(current));
 		const pin = selection.model ?? (automatic ? undefined : pending.model ?? (initial ? current : undefined));
 		const bound = pin || automatic || inherited ? undefined : current;
-		const managed = config.policy.enabled || config.policy.localOnly || state.decision
+		const managed = routingActive(config.policy) || state.decision
 			|| endpoint(current) || endpoint(pin);
 		let decision: StoredDecision | undefined;
 		let model = pin ?? bound;
@@ -319,6 +320,9 @@ export class ModelSettings {
 		pin, bound, preferred, current,
 	}: Pick<RoutingInput, "pin" | "bound" | "preferred"> & { current?: ModelRef | undefined }) {
 		const { policy } = config;
+		if (!bound && !pin && policy.enabled && task.purpose !== "caption" && task.purpose !== "recap") {
+			pin = this.options.modelOverride?.();
+		}
 		const fixed = bound ?? pin;
 		const targets = fixed ? [fixed] : [preferred, ...policyModels(policy)];
 		const groups = Map.groupBy(targets.filter((target): target is ModelRef => !!target), target => target.provider);

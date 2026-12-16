@@ -7,6 +7,7 @@ import {
   type Endpoint,
   type RouteRef,
   RoutingConfig,
+  destinationRefusal,
   emptyRouting,
   endpointRef,
   isEndpoint,
@@ -145,8 +146,8 @@ export function enforceRoute(ref: RouteRef, config = readRouting()) {
     throw new Error(
       "This endpoint changed or was removed. Select a tested endpoint in a new session.",
     );
-  if (config.policy.localOnly && endpoint?.location !== "local")
-    throw new Error("Routing allows only local inference.");
+  const refusal = destinationRefusal(config.policy, ref, endpoint);
+  if (refusal) throw new Error(refusal);
 }
 
 export function endpointModel(endpoint: Endpoint) {

@@ -247,6 +247,34 @@ test("hard policy applies to pins, a teammate and a child even when Automatic is
 	expect(run.faux.state.callCount).toBe(0);
 });
 
+test("the host override precedes rules for a new chat, stays below an explicit owner pin and cannot bypass policy", async () => {
+	const { run, config, server, wait } = await setup({ modelOverride: () => MODEL });
+	config.policy.rules = [{ name: "All work", prefer: [route], fallback: "hold" }];
+	expect((await run.channel.info()).automatic).toEqual(MODEL);
+	config.policy.allowedModels = [route];
+	await expect(run.request(ask)).rejects.toThrow("policy");
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
+	config.policy.allowedModels = [route, MODEL];
+	server.appendResponses([fauxAssistantMessage("Continued")]);
+	expect(await wait(await run.request(ask))).toBe("done");
+	expect(server.state.callCount).toBe(2);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
+test("a changed allowlist is enforced before the next message in an existing chat", async () => {
+	const { run, config, server, wait } = await setup();
+	config.policy.enabled = false;
+	config.policy.allowedModels = [route];
+	await expect(run.request({ ...ask, model: MODEL })).rejects.toThrow("policy");
+	server.setResponses([fauxAssistantMessage("Checked")]);
+	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
+	config.policy.allowedModels = [MODEL];
+	await expect(run.request(ask)).rejects.toThrow("policy");
+	expect(server.state.callCount).toBe(1);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
 // The role and the permission boundary must be rechecked after a tool round.
 test("revoking a hosted destination stops further tool rounds and independent summaries", async () => {
 	const { run, config, wait, entries } = await setup();

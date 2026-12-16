@@ -13,7 +13,7 @@ import * as accounts from "./accounts";
 import { discover, probe } from "./endpoint";
 import { models } from "./keys";
 import { log } from "./log";
-import { defaultModel } from "./manage";
+import { defaultModel, modelOverride } from "./manage";
 import { runtimeHooks } from "./runtime-hooks";
 import { routingUsage } from "./routing-usage";
 
@@ -81,10 +81,11 @@ async function preview(config: RoutingConfig, task: RoutingTask) {
 	}
 	const {choices, preferred: hostDefault} = await catalog(config);
 	const {policy} = config;
+	const pin = policy.enabled && task.purpose !== "caption" && task.purpose !== "recap" ? modelOverride() : undefined;
 	const preferred = policy.enabled && (policy.defaultModel || policy.automatic.length) ? undefined : hostDefault;
-	const refs = [...policyModels(config.policy), ...(preferred ? [preferred] : [])];
+	const refs = pin ? [pin] : [...policyModels(policy), ...(preferred ? [preferred] : [])];
 	const candidates = refs.map(ref => choices.get(identity(ref)) ?? {...ref, available: false});
-	return chooseRoute({config, task, candidates, preferred, now: Date.now(), statuses: accounts.frame().accounts});
+	return chooseRoute({config, task, candidates, pin, preferred, now: Date.now(), statuses: accounts.frame().accounts});
 }
 
 type Destination = Pick<Endpoint, "id" | "baseUrl" | "auth">;

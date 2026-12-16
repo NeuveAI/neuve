@@ -37,9 +37,13 @@ export async function models(): Promise<ModelRef[]> {
 	return extendModels(available(providers()));
 }
 
+export function modelOverride() {
+	return config.model ? parseModel(config.model) : undefined;
+}
+
 /** `models` lets Settings resolve it without waiting on a keychain prompt. */
 export async function defaultModel(models: Models = providers()): Promise<ModelRef> {
-	const configured = config.model && parseModel(config.model);
+	const configured = modelOverride();
 	if (configured && await usable(models, configured).catch(() => false)) return configured;
 	const saved = preference();
 	if (saved && await usable(models, saved).catch(() => false)) return saved;
