@@ -17,7 +17,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import { Effect, Layer, Logger } from "effect";
-import { CpuWork, cpuPool } from "../src/budget/cpu.ts";
+import { CpuWork, cpuBatch, cpuPool } from "../src/budget/cpu.ts";
 import {
   Scheduler,
   type Budget,
@@ -110,6 +110,34 @@ test("concurrent cold preparations share computations and stay within one CPU pe
   expect(admissions).toBeLessThan(520);
   expect((await budget.observe()).held).toBe(0);
 }, 15000);
+
+test("a batch gives its CPU grant back before the next batch asks for one", async () => {
+  const budget = new Scheduler(1);
+  const admit = budget.admit.bind(budget);
+  const heldAtRequest: number[] = [];
+  budget.admit = async (...args) => {
+    heldAtRequest.push((await budget.observe()).held ?? 0);
+    return admit(...args);
+  };
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const compute = yield* cpuBatch("batch-release", (n: number) => n * 2);
+      return yield* Effect.all(
+        Array.from({ length: 33 }, (_, n) => compute(n)),
+        { concurrency: "unbounded" },
+      );
+    }).pipe(
+      Effect.provideService(CpuWork, {
+        budget,
+        priority: preparation,
+        inherited: false,
+      }),
+    ),
+  );
+  expect(results).toEqual(Array.from({ length: 33 }, (_, n) => n * 2));
+  expect(heldAtRequest.length).toBeGreaterThanOrEqual(2);
+  expect(heldAtRequest).toEqual(heldAtRequest.map(() => 0));
+});
 
 test("independent preparation clients share the host's CPU limit over real sockets", async () => {
   const directory = join(root, "socket-budget");
