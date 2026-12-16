@@ -359,7 +359,10 @@ test("Automatic allows room for an unsized review without overriding ordered rul
   state.task.inputTokens = 4001;
   state.task.outputTokens = 512;
   expect(chooseRoute(state).model).toEqual(workstation);
-  expect(chooseRoute({ ...state, pin: first }).source).toBe("hold");
+  expect(chooseRoute({ ...state, pin: first })).toMatchObject({
+    source: "hold",
+    reason: "This review needs 4,001 input tokens. This route allows 4,000.",
+  });
 });
 
 test("context, image, reasoning and final review requirements cannot be overridden by a pin", () => {

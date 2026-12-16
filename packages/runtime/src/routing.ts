@@ -463,13 +463,16 @@ function eligibility(
     return "Review limits are unknown.";
   if (task.outputTokens && (!maxOutput || task.outputTokens > maxOutput))
     return "The requested output exceeds the verified limit.";
+  if (task.purpose === "review" && task.inputTokens !== undefined && window) {
+    const limit = reviewInputLimit(window, endpoint?.maxOutputTokens);
+    if (task.inputTokens > limit)
+      return `This review needs ${task.inputTokens.toLocaleString("en-US")} input tokens. This route allows ${limit.toLocaleString("en-US")}.`;
+  }
   if (
     task.inputTokens !== undefined &&
     (!window ||
       task.inputTokens + (task.outputTokens ?? endpoint?.maxOutputTokens ?? 1) >
-        window ||
-      (task.purpose === "review" &&
-        task.inputTokens > reviewInputLimit(window, endpoint?.maxOutputTokens)))
+        window)
   )
     return "The input and output do not fit the context window.";
 }
