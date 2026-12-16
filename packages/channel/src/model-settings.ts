@@ -12,7 +12,7 @@ import { selectableEfforts } from "./effort";
 import { accountForModel, available, choose, sameModel, usable } from "./models";
 import { aceTool, ChatModesDoc, planTools } from "./plan-mode";
 import { deferredPluginTool } from "./plugin-search";
-import type { AgentRole, ChatMode, Effort, ModelOption, ModelRef, PendingModel } from "./protocol";
+import { ChannelRefusal, type AgentRole, type ChatMode, type Effort, type ModelOption, type ModelRef, type PendingModel } from "./protocol";
 import { type Attached, checkContext } from "./room";
 
 export type StoredDecision = JsonRepresentation<RouteDecision>;
@@ -46,7 +46,7 @@ function hasImages(messages: readonly Message[]) {
 
 function routeOrThrow(decision: RouteDecision): ModelRef {
 	if (decision.model) return decision.model;
-	throw new Error(`${decision.reason} Check the provider and routing settings or choose another model in a new chat.`);
+	throw new ChannelRefusal("routing_hold", `${decision.reason} Check the provider and routing settings or choose another model in a new chat.`);
 }
 
 const endpoint = (model: ModelRef | undefined) => model !== undefined && isEndpoint(model.provider);
@@ -228,7 +228,7 @@ export class ModelSettings {
 		const { decision, ...desired } = await this.#resolve(state.model, effort, doc, selection);
 		if (decision && state.model && desired.model.provider !== state.model.provider && !doc.inherited
 			&& (busy || (await tx.scanEntries({ conversationId: chat }, 1)).items.length)) {
-			throw new Error("This provider needs a new chat. Start one and share only the context you want it to receive.");
+			throw new ChannelRefusal("routing_hold", "This provider needs a new chat. Start one and share only the context you want it to receive.");
 		}
 		// A steer or queued wake runs on the current model even when the owner has a pending choice.
 		if (decision && admitting && busy && state.model && !sameModel(state.model, desired.model)) {

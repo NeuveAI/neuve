@@ -157,6 +157,10 @@ function provider(endpoint: Endpoint) {
 		});
 		void (async () => {
 			for await (const event of source) {
+				// Pi represents missing rates and an explicit zero price with the same numeric total.
+				if (endpoint.rates && seen.measured && event.type === "done") {
+					Object.assign(event.message.usage.cost, {neuvePriced: true});
+				}
 				if (event.type === "done" && seen.modelId !== endpoint.verified?.modelId) {
 					stream.push({type: "error", reason: "error", error: {
 						...event.message, content: [], stopReason: "error", errorMessage: "The server changed its model. Test the endpoint again.",

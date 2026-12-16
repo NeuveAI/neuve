@@ -53,6 +53,23 @@ const reply = {
 	responseModel: "real-model", neuveRoute: decision, neuveAccount: "lab",
 };
 
+test("a saved zero price remains distinguishable from missing prices after the endpoint changes", async () => {
+	const { storage } = setup();
+	const session = createSession(await openNodeSqliteStorage(storage));
+	try {
+		await session.commit(async tx => {
+			const { id: chat } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			for (const priced of [false, true]) {
+				const used = usage(25, 4);
+				if (priced) Object.assign(used.cost, {neuvePriced: true});
+				await tx.appendEntry(AssistantEntry, chat, { model: [{...reply, responseId: String(priced), usage: used}] });
+			}
+		}, context);
+		const { rows } = await routingUsage();
+		expect(rows.map(r => [r.pricing,r.costUsd])).toEqual([["unknown",null],["estimated",0]]);
+	} finally { await session.close(context); }
+});
+
 test("live and closed channels project each response, recaption and recap once and keep only unattributed usage from pi's ledger", async () => {
 	const { home, channel, storage } = setup();
 	const session = createSession(await openNodeSqliteStorage(storage));

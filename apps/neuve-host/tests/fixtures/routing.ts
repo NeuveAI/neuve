@@ -155,7 +155,7 @@ try {
 	assert.equal(attempts.length,count);
 	refreshEndpoints(catalog);
 	assert(!catalog.getModel(ref.provider,ref.modelId));
-	const keyless = {...endpoint,auth:"none" as const};
+	const keyless = {...endpoint,auth:"none" as const,rates:{input:0,output:0,cacheRead:0,cacheWrite:0}};
 	behavior = "no-usage";
 	assert.equal((await probe(keyless)).usage,false);
 	assert(attempts.slice(count).every(req=>!req.key));
@@ -171,7 +171,8 @@ try {
 	refreshEndpoints(catalog);
 	const selected = catalog.getModel(endpointRef(testedAgain).provider, testedAgain.modelId);
 	assert(selected);
-	await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	const free = await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	assert("neuvePriced" in free.usage.cost && free.usage.cost.neuvePriced && free.usage.cost.total === 0);
 	assert.equal(attempts.at(-1)?.effort, "none");
 	for (const identity of [{local:false,peer:false,user:"owner"},{local:true,peer:true,user:"owner"},{local:true,peer:false,user:"guest"}]) {
 		for (const request of [{op:"routing-usage"} as const, connect]) {

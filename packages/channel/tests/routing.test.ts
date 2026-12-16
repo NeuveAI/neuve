@@ -270,7 +270,7 @@ test("a changed allowlist is enforced before the next message in an existing cha
 	server.setResponses([fauxAssistantMessage("Checked")]);
 	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
 	config.policy.allowedModels = [MODEL];
-	await expect(run.request(ask)).rejects.toThrow("policy");
+	await expect(run.request(ask)).rejects.toMatchObject({reason:"routing_hold",message:expect.stringContaining("policy")});
 	expect(server.state.callCount).toBe(1);
 	expect(run.faux.state.callCount).toBe(0);
 });

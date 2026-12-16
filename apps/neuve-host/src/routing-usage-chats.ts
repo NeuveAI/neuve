@@ -28,7 +28,7 @@ const ledgers = `SELECT d.owner_id AS chat, r.kind, r.content
 	AND r.seq = (SELECT max(seq) FROM document_revisions WHERE document_id = d.id)`;
 
 const at = count.max(8_640_000_000_000_000).transform(stamp => new Date(stamp).toISOString());
-const piUsage = tokens.extend({ cost: z.object({ total: z.number().nonnegative() }).optional() });
+const piUsage = tokens.extend({ cost: z.object({ total: z.number().nonnegative(), neuvePriced: z.boolean().optional() }).optional() });
 const turn = z.object({ turnId: z.string().min(1) });
 const diagnostic = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("neuve.turn"), details: turn }),
@@ -124,7 +124,7 @@ export function chatUsage(
 			work: call.work, at: call.at, model: call.model, actualModel: call.actualModel, decision: call.decision,
 			...call.usage, label,
 			account: call.account ?? AccountName.safeParse(accountForProvider(provider) ?? (native ? provider : undefined)).data,
-			costUsd: call.usage.cost?.total || null,
+			costUsd: call.usage.cost?.total || (call.usage.cost?.neuvePriced ? 0 : null),
 			subscription: native || call.subscription || call.api === "openai-codex-responses",
 		};
 		if (native && call.diagnostics.length) collect(turns, chat, call, row);
