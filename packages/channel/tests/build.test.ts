@@ -8,6 +8,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurr
 import { defineDoc, ROOT_CONVERSATION_ID, type ConversationId, type Harness, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
 import { SharedWork } from "../../records-core/src/shared-work";
 import { TURN_CANCELLED, TURN_RETRY_FAILURE } from "@neuve/records-schema/turn-recovery";
+import { emptyRouting } from "@neuve/runtime/routing";
 import { planScopeRead } from "../../../apps/neuve-host/src/worker-runtime";
 import { git as hostGit } from "../../../apps/neuve-host/src/projects";
 import { policy } from "../../harness/src/chat-runtime/transcript";
@@ -55,6 +56,7 @@ async function setup(options: {
 	branches?: string;
 	onPlans?: Fixture["options"]["onPlans"];
 	nonTurnModels?: Fixture["options"]["nonTurnModels"];
+	routing?: Fixture["options"]["routing"];
 	wrapTool?(tool: ToolRegistration): ToolRegistration;
 } = {}) {
 	const files = new Map<string, Uint8Array>();
@@ -109,6 +111,7 @@ async function setup(options: {
 		} },
 		tool: options.wrapTool,
 		...(options.nonTurnModels ? { nonTurnModels: options.nonTurnModels } : {}),
+		...(options.routing ? { routing: options.routing } : {}),
 		log: (_level, step, fields) => options.onStep?.(step, fields),
 		onSaid: value => said.push(value),
 		onRun: value => runs.push(value),
@@ -143,6 +146,31 @@ async function buildAt(watch: Watch, index: number, kind: Build["state"]["kind"]
 	const event = await watch.until("builds", event => event.builds[index]?.state.kind === kind);
 	return event.builds[index]!;
 }
+
+// The planning chat's binding remains independent from the new implementer's task rule.
+test("an approved plan admits its implementer on the configured route only once", async () => {
+	const config = emptyRouting();
+	const model = { provider: "worker", modelId: "builder" };
+	config.policy.enabled = true;
+	config.policy.rules = [{ name: "Builds", purpose: "implement", complexity: "complex", prefer: [model], fallback: "hold" }];
+	const { fixture, watch, draft, approve } = await setup({ routing: () => config });
+	const worker = fauxProvider({
+		provider: model.provider, models: [{ id: model.modelId, reasoning: true }], tokensPerSecond: 100_000,
+	});
+	fixture.scripted.models.setProvider(worker.provider);
+	worker.setResponses([fauxAssistantMessage("Ready")]);
+	const plan = await draft(planText);
+	await Promise.all([approve(plan), approve(plan)]);
+	const build = await buildAt(watch, 0, "started");
+	const chat = build.agents[0]!.chat;
+	const agent = await fixture.watch({ op: "watch", chat });
+	await agent.until("reply", reply => reply.text === "Ready");
+	expect((await fixture.channel.info()).chats).toMatchObject([
+		{ model: MODEL, decision: { source: "pin", task: { purpose: "plan" } } },
+		{ model, effort: "high", decision: { rule: "Builds", task: { purpose: "implement" } } },
+	]);
+	expect(worker.state.callCount).toBe(1);
+});
 
 // Approval can succeed while the brief, role, inherited settings, or write access silently fail.
 test("approval starts one ownerless implementer with the marked brief and write access", async () => {

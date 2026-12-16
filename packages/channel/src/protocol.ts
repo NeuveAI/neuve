@@ -4,6 +4,7 @@ import type { JSONType } from "zod";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { RouteDecision } from "@neuve/runtime/routing";
 import type { CommentThreadState } from "@neuve/review-rules/comment-thread";
 import type { FileLine, FileLinesAnchor, FileLinesPlacement } from "@neuve/review-rules/file-lines-anchor";
 export type { CommentThreadState } from "@neuve/review-rules/comment-thread";
@@ -464,6 +465,8 @@ export type Chat = {
 	/** Set by the host on a chat it started for an approved plan: the build's `id`, and the agent's role and part in it. */
 	build?: AgentName & { id: string };
 	model?: ModelRef;
+	/** How the current model was selected. A pending change has not run yet. */
+	decision?: RouteDecision;
 	effort?: Effort;
 	pending?: PendingModel;
 	lane?: string;

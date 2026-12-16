@@ -1,0 +1,274 @@
+import { afterEach, expect, test } from "bun:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
+import { ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
+import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
+import { AccountStatus } from "@neuve/runtime/status";
+
+import type { Channel } from "../src/channel";
+import { choose } from "../src/models";
+import { Fixture, MODEL, OWNER } from "./helpers";
+
+let fixture: Fixture | undefined;
+afterEach(async () => { await fixture?.dispose(); fixture = undefined; });
+
+const local: Endpoint = {
+	id: "local", modelId: "lab/model", baseUrl: "http://localhost:9000/v1", auth: "none", location: "local",
+	contextWindow: 64_000, maxOutputTokens: 1_024,
+	verified: { at: "2026-12-10T00:00:00Z", tools: true, usage: true, structured: false, modelId: "lab/model" },
+};
+const route = endpointRef(local);
+const ask = { op: "ask", author: OWNER, text: "Inspect this" } as const;
+
+function offer(run: Fixture, endpoint: Endpoint) {
+	const { provider, modelId } = endpointRef(endpoint);
+	const handle = fauxProvider({
+		provider, tokensPerSecond: 100_000,
+		models: [{ id: modelId, input: ["text"], contextWindow: endpoint.contextWindow, maxTokens: endpoint.maxOutputTokens }],
+	});
+	run.scripted.models.setProvider(handle.provider);
+	return handle;
+}
+
+async function setup(options: Fixture["options"] = {}) {
+	let harness!: Harness;
+	let submit!: Channel["submitInput"];
+	const config: RoutingConfig = emptyRouting();
+	config.endpoints.push(local);
+	config.policy.enabled = true;
+	const run = fixture = await Fixture.create({
+		routing: () => config,
+		feed: async (value, admission) => {
+			harness = value;
+			submit = admission;
+			return { close: async () => {}, pending: () => false };
+		},
+		...options,
+	});
+	const server = offer(run, local);
+	const wait = ({ submission }: { submission: number }) => run.request({ op: "wait", submission });
+	const entries = () => harness.commit(async tx => (await tx.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 100)).items, context);
+	return { run, config, server, wait, entries, submit, harness };
+}
+
+// Selecting Automatic before entering the prompt must leave the task and mode for admission.
+test("a planning rule sees the actual attachment and retains its decision after a restart", async () => {
+	const { run, config, server, wait, entries } = await setup();
+	config.policy.rules = [{ name: "Long plans", purpose: "plan", minInputTokens: 500, prefer: [route], fallback: "hold" }];
+	expect((await run.channel.info()).automatic).toEqual(MODEL);
+	await run.request({ op: "select", author: OWNER, automatic: true });
+	const tools: string[] = [];
+	server.setResponses([request => {
+		tools.push(...getCurrentTools(request.messages).map(tool => tool.name));
+		return fauxAssistantMessage("Checked");
+	}]);
+	const request = { ...ask, mode: "plan", requestId: "once", files: [{ name: "sample", text: "x".repeat(2200) }] } as const;
+	const [first, duplicate] = await Promise.all([0, 1].map(() => run.request<{ submission: number }>({ ...request, files: [...request.files] })));
+	expect(duplicate).toEqual(first);
+	expect(await wait(first!)).toBe("done");
+	expect(tools).not.toContain("bash");
+	const decision = (await run.channel.info()).chats[0]?.decision;
+	expect(decision).toMatchObject({ model: route, source: "rule", rule: "Long plans", task: { purpose: "plan", complexity: "unknown", tools: true } });
+	expect(decision?.task.inputTokens).toBeGreaterThan(500);
+	expect(JSON.stringify(decision)).not.toContain("sample");
+	expect((await entries()).find(entry => entry.model?.[0]?.role === "assistant")?.model?.[0]).toMatchObject({ neuveRoute: decision });
+	config.policy.rules = [];
+	await run.restart();
+	server.appendResponses([request => {
+		if (JSON.stringify(request.messages).includes("neuveRoute")) throw new Error("Routing metadata entered the transcript");
+		return fauxAssistantMessage("Continued");
+	}]);
+	const next = await run.request<{ submission: number }>(ask);
+	expect(await wait(next)).toBe("done");
+	expect((await run.channel.info()).chats[0]?.decision).toEqual(decision);
+	expect(server.state.callCount).toBe(2);
+	expect(run.faux.state.callCount).toBe(0);
+	await expect(run.request({ op: "select", author: OWNER, model: MODEL })).rejects.toThrow("new chat");
+	config.policy.enabled = false;
+	config.endpoints = [];
+	await expect(run.request(ask)).rejects.toThrow("endpoint");
+	expect(await run.request({ ...request, files: [...request.files] })).toEqual(first);
+	expect(server.state.callCount).toBe(2);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
+// A registered endpoint is available to a picker but cannot become the first implicit model.
+test("disabled routing keeps manual endpoint guardrails without changing Automatic", async () => {
+	const { run, config, server, wait } = await setup();
+	config.policy.enabled = false;
+	expect((await run.channel.info()).automatic).toEqual(MODEL);
+	await expect(run.request({ ...ask, model: route, effort: "high" })).rejects.toThrow("effort");
+	await expect(run.request({ ...ask, model: route, images: [{ mimeType: "image/png", data: "AA==" }] })).rejects.toThrow("Image");
+	const unqualified = { ...local, verified: { ...local.verified!, tools: false } };
+	config.endpoints = [unqualified];
+	offer(run, unqualified);
+	await expect(run.request({ op: "chat", author: OWNER, model: endpointRef(unqualified) })).rejects.toThrow("Tool calls");
+	config.endpoints = [local];
+	run.scripted.models.deleteProvider(MODEL.provider);
+	await expect(choose(run.scripted.models)).rejects.toThrow("provider key");
+	await expect(run.request(ask)).rejects.toThrow("provider key");
+	server.setResponses([fauxAssistantMessage("Manual")]);
+	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
+	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({ source: "pin", model: route });
+	run.scripted.models.deleteProvider(route.provider);
+	await expect(run.request(ask)).rejects.toThrow("unavailable");
+	expect(server.state.callCount).toBe(1);
+});
+
+// A fresh balance can steer new work. It cannot replay an admitted request or move an active chat.
+test("a capacity rule may choose a new chat while an exhausted binding holds", async () => {
+	const observedAt = new Date().toISOString();
+	const account = AccountStatus.parse({
+		name: "main", kind: "chatgpt-subscription", signIn: { state: "signed-in" }, checkedAt: observedAt,
+		limits: [{ window: "weekly", utilization: 0.88, status: "warning", observedAt }],
+	});
+	const { run, config, server, wait, entries } = await setup({
+		accountStatuses: () => [account], routeModel: { ...MODEL, account: "main" },
+	});
+	config.policy.rules.push({ name: "Reserve", below: { model: MODEL, remainingPercent: 20 }, prefer: [route], fallback: "hold" });
+	expect((await run.channel.info()).automatic).toEqual(route);
+	run.script(fauxAssistantMessage("Pinned"));
+	const request = { ...ask, requestId: "pin", model: MODEL };
+	const admitted = await run.request<{ submission: number }>(request);
+	expect(await wait(admitted)).toBe("done");
+	expect((await entries()).find(entry => entry.model?.[0]?.role === "assistant")?.model?.[0])
+		.toMatchObject({ neuveAccount: "main", neuveSubscription: true });
+	account.limits[0]!.status = "rejected";
+	expect(await run.request(request)).toEqual(admitted);
+	await expect(run.request(ask)).rejects.toThrow("usage limit");
+	const { chat } = await run.request<{ chat: number }>({ op: "chat", author: OWNER });
+	server.setResponses([fauxAssistantMessage("New work")]);
+	expect(await wait(await run.request({ ...ask, chat }))).toBe("done");
+	expect((await run.channel.info()).chats.find(value => value.id === chat)?.decision).toMatchObject({ rule: "Reserve", model: route });
+	expect(run.faux.state.callCount).toBe(1);
+	expect(server.state.callCount).toBe(1);
+});
+
+// An endpoint can fit the attachment by itself while leaving too little room for the deployment's answer.
+test("Automatic skips a route whose verified output allowance will not fit", async () => {
+	const { run, config, wait } = await setup();
+	const small = { ...local, id: "small", contextWindow: 4096, maxOutputTokens: 2048 };
+	const smallServer = offer(run, small);
+	config.endpoints.push(small);
+	config.policy.rules = [{ name: "Editors", purpose: "chat", prefer: [endpointRef(small), MODEL], fallback: "hold" }];
+	run.script(fauxAssistantMessage("Checked"));
+	expect(await wait(await run.request({ ...ask, files: [{ name: "sample", text: "x".repeat(9000) }] }))).toBe("done");
+	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({
+		model: MODEL, rule: "Editors", excluded: [{ model: endpointRef(small), reason: expect.stringContaining("context") }],
+	});
+	expect(smallServer.state.callCount).toBe(0);
+});
+
+// Failed submissions must leave nothing bound. Already admitted host input can be collected after a policy change.
+test("host input restores a failed bind and recovers a successful one without redispatch", async () => {
+	const { run, config, submit, harness } = await setup();
+	const main = (await harness.conversation(ROOT_CONVERSATION_ID, context))!;
+	const input = { type: "input", content: "Check progress", requestId: "host:progress" } as const;
+	await expect(submit({ id: main.id, submit: async () => { throw new Error("Rejected"); } }, input, context))
+		.rejects.toThrow("Rejected");
+	const idle = (await run.channel.info()).chats[0];
+	expect(idle?.model).toBeUndefined();
+	expect(idle?.decision).toBeUndefined();
+	run.script(fauxAssistantMessage("Checked"));
+	const delivered = await submit(main, input, context);
+	expect((await delivered.wait(context)).status).toBe("done");
+	config.policy.localOnly = true;
+	expect((await submit(main, input, context)).id).toBe(delivered.id);
+	await expect(submit(main, { ...input, requestId: "host:next" }, context)).rejects.toThrow("local");
+	expect(run.faux.state.callCount).toBe(1);
+});
+
+// Pi keeps the running model during a busy turn. Only the next admitted input can consume a pending switch.
+test("a same-provider change stays pending and preserves the active binding", async () => {
+	const { run, wait } = await setup();
+	const second = { provider: MODEL.provider, modelId: "second" };
+	const first = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const models = fauxProvider({
+		provider: MODEL.provider, models: [{ id: MODEL.modelId }, { id: second.modelId }], tokensPerSecond: 100_000,
+	});
+	run.scripted.models.setProvider(models.provider);
+	models.appendResponses([async () => {
+		first.resolve();
+		await release.promise;
+		return fauxAssistantMessage("First");
+	}, fauxAssistantMessage("Second")]);
+	try {
+		const started = await run.request<{ submission: number }>(ask);
+		await first.promise;
+		await run.request({ op: "select", author: OWNER, model: second });
+		const active = { model: MODEL, pending: { model: second }, decision: { model: MODEL, source: "default" } };
+		expect((await run.channel.info()).chats[0]).toMatchObject(active);
+		release.resolve();
+		expect(await wait(started)).toBe("done");
+		await run.restart();
+		expect((await run.channel.info()).chats[0]).toMatchObject(active);
+		expect(await wait(await run.request(ask))).toBe("done");
+		const chat = (await run.channel.info()).chats[0];
+		expect(chat).toMatchObject({ model: second, decision: { model: second, source: "pin" } });
+		expect(chat?.pending).toBeUndefined();
+	} finally { release.resolve(); }
+});
+
+// The endpoint sees no prompt when a required destination or an owner's permission is missing.
+test("hard policy applies to pins, a teammate and a child even when Automatic is off", async () => {
+	const { run, config, server } = await setup();
+	config.policy.enabled = false;
+	config.policy.localOnly = true;
+	await run.request({ op: "share", author: OWNER, shared: true });
+	await expect(run.request({ ...ask, author: "member", model: route })).rejects.toThrow("owner");
+	await expect(run.request({ ...ask, author: "member" })).rejects.toThrow("local");
+	await expect(run.request({ op: "chat", author: OWNER, model: MODEL })).rejects.toThrow("local");
+	const watch = await run.watch();
+	server.setResponses([
+		fauxAssistantMessage(fauxToolCall("subagent", { task: "Read it", model: "faux/coder" }, { id: "child" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("Stopped"),
+	]);
+	await run.request({ ...ask, model: route, text: "Use coder" });
+	expect(await watch.until("result", event => event.call === "child")).toMatchObject({ error: true, text: expect.stringContaining("local") });
+	await watch.until("reply", event => event.text === "Stopped");
+	expect((await run.channel.info()).chats).toHaveLength(1);
+	expect(run.faux.state.callCount).toBe(0);
+});
+
+// The role and the permission boundary must be rechecked after a tool round.
+test("revoking a hosted destination stops further tool rounds and independent summaries", async () => {
+	const { run, config, wait, entries } = await setup();
+	run.script(() => {
+		config.policy.localOnly = true;
+		return fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" });
+	}, fauxAssistantMessage("Forbidden"));
+	expect(await wait(await run.request(ask))).toBe("unanswered");
+	expect(run.faux.state.callCount).toBe(1);
+	expect((await entries()).filter(entry => entry.kind === "neuve.auxiliary-usage")).toHaveLength(0);
+});
+
+// Each summarization request is separately metered, including a replacement caption for the closed group.
+test("caption and recap choices are scoped, independent and recorded without transcript text", async () => {
+	const captured = createModels();
+	const labels = fauxProvider({
+		provider: route.provider, models: [{ id: route.modelId }], tokensPerSecond: 100_000,
+	});
+	captured.setProvider(labels.provider);
+	const { run, config, server, entries, wait } = await setup({ nonTurnModels: () => captured });
+	const other = { ...local, id: "summary" };
+	config.endpoints.push(other);
+	const recaps = offer(run, other);
+	config.policy.rules = [
+		{ name: "Labels", purpose: "caption", prefer: [route], fallback: "hold" },
+		{ name: "Summaries", purpose: "recap", prefer: [endpointRef(other)], fallback: "hold" },
+	];
+	const watch = await run.watch();
+	labels.setResponses([fauxAssistantMessage("Inspecting repository"), fauxAssistantMessage("Inspected repository")]);
+	recaps.setResponses([fauxAssistantMessage("Read the project description")]);
+	run.script(fauxAssistantMessage(fauxToolCall("read", { path: "README.md" }), { stopReason: "toolUse" }), fauxAssistantMessage("Done"));
+	expect(await wait(await run.request({ ...ask, text: "Confidential request" }))).toBe("done");
+	await watch.until("recap");
+	const rows = (await entries()).filter(entry => entry.kind === "neuve.auxiliary-usage").map(entry => entry.data);
+	expect(server.state.callCount).toBe(0);
+	expect(rows).toHaveLength(labels.state.callCount + recaps.state.callCount);
+	expect(rows).toContainEqual(expect.objectContaining({ work: "recap", model: endpointRef(other), decision: expect.objectContaining({ rule: "Summaries" }) }));
+	expect(rows).toContainEqual(expect.objectContaining({ work: "caption", model: route, decision: expect.objectContaining({ rule: "Labels" }) }));
+	expect(JSON.stringify(rows)).not.toContain("Confidential request");
+	expect(run.faux.state.callCount).toBe(2);
+});

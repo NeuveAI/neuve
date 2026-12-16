@@ -1,5 +1,7 @@
+import { copyJson, type JsonValue } from "@earendil-works/chord";
 import {
 	type AssistantMessage,
+	type Api,
 	getSupportedThinkingLevels,
 	type Message,
 	type Model,
@@ -7,9 +9,10 @@ import {
 	type ThinkingLevel,
 	type Usage,
 } from "@earendil-works/pi-ai";
-import { defineDoc, type UsageState } from "@earendil-works/pi-durable";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { defineDoc, defineEntry, UsageDoc, type ConversationId, type Tx, type UsageState } from "@earendil-works/pi-durable";
+import type { StoredDecision } from "./model-settings";
 
-import { available } from "./models";
 import type { ModelRef } from "./protocol";
 
 /**
@@ -29,11 +32,23 @@ export const CaptionsDoc = defineDoc<{
 	initial: () => ({ groups: {}, recaps: {} }),
 });
 
-export async function pick(models: Models, chat?: ModelRef) {
-	const [model] = await available(models).catch(() => []);
-	return (model && models.getModel(model.provider, model.modelId))
-		?? (chat && models.getModel(chat.provider, chat.modelId));
-}
+type Work = "caption" | "recap";
+type Selection = { transport: Models; model: Model<Api>; decision?: StoredDecision; account?: string; subscription?: true };
+export type AuxiliaryPicker = (work: Work, inputTokens: number, outputTokens: number) => Promise<Selection | undefined>;
+
+type AuxiliaryUsage = {
+	at: number;
+	work: Work;
+	model: ModelRef;
+	actualModel?: string;
+	api: string;
+	account?: string;
+	subscription?: true;
+	diagnostics?: { type: string; timestamp: number; details: JsonValue }[];
+	decision?: StoredDecision;
+	usage: { [K in keyof Usage]: Usage[K] };
+};
+const AuxiliaryUsageEntry = defineEntry<AuxiliaryUsage>("neuve.auxiliary-usage");
 
 type Call = { id: string; name: string; args: unknown; result?: string; error?: boolean };
 
@@ -136,8 +151,7 @@ const DONE =
 	`The step has finished: start with a past-tense verb, as in "Investigated whether the editor causes the bug", "Edited the composer", or "Updated the repo and opened a PR".`;
 
 export async function caption(
-	models: Models,
-	model: Model<any>,
+	pick: AuxiliaryPicker,
 	request: string,
 	group: Group,
 	previous: string[],
@@ -159,16 +173,16 @@ export async function caption(
 		}`,
 	].filter(Boolean).join("\n\n");
 	const reply = await complete(
-		models,
-		model,
+		pick,
+		"caption",
 		`${CAPTION}\n\n${group.closed ? DONE : RUNNING}`,
 		input,
 		60,
 		signal,
 	);
+	if (!reply) return;
 	const text = reply.text.trim().split("\n")[0]!.replace(/^["'“]+|["'”.:;…]+$/g, "").trim();
-	if (!text) throw new Error("The model replied with no caption");
-	return { text: clip(text, 100), usage: reply.usage };
+	return { text: clip(text, 100), receipt: reply.receipt };
 }
 
 const RECAP =
@@ -177,8 +191,7 @@ const RECAP =
 Write one or two plain sentences, at most 40 words, in the past tense without a subject, such as "Traced how new chats choose a model through the composer, channel, and host defaults, then found where the CLI prints tool results." Be specific: name the files, components, and commands that mattered, and outcomes like failing checks, commits, or an opened pull request. Don't repeat the final answer's explanation. Reply with the summary only: no markdown, quotes, or preamble.`;
 
 export async function recap(
-	models: Models,
-	model: Model<any>,
+	pick: AuxiliaryPicker,
 	segment: Segment,
 	captions: Record<string, { text: string }>,
 	signal: AbortSignal,
@@ -203,43 +216,68 @@ export async function recap(
 		`Work log:\n${log.join("\n\n")}`,
 		segment.answer && `Final answer (shown separately): ${clip(segment.answer, 1500)}`,
 	].filter(Boolean).join("\n\n");
-	const reply = await complete(models, model, RECAP, input, 300, signal);
+	const reply = await complete(pick, "recap", RECAP, input, 300, signal);
+	if (!reply) return;
 	const text = reply.text.trim().replace(/^["“]+|["”]+$/g, "");
-	if (!text) throw new Error("The model replied with no recap");
-	return { text: clip(text, 400), usage: reply.usage };
+	return { text: clip(text, 400), receipt: reply.receipt };
 }
 
 async function complete(
-	models: Models,
-	model: Model<any>,
+	pick: AuxiliaryPicker,
+	work: Work,
 	systemPrompt: string,
 	input: string,
 	maxTokens: number,
 	signal: AbortSignal,
 ) {
+	const inputTokens = estimateTextTokens(systemPrompt) + estimateTextTokens(input);
+	const selection = await pick(work, inputTokens, maxTokens);
+	if (!selection) return;
+	const { transport, model, decision, account, subscription } = selection;
 	// Thinking makes these several times slower; use the least a model allows.
 	const levels = getSupportedThinkingLevels(model);
 	const reasoning = levels.includes("off")
 		? undefined
 		: levels.find((level): level is ThinkingLevel => level !== "off");
-	const reply: AssistantMessage = await models.completeSimple(model, {
+	const outputTokens = reasoning ? maxTokens + 2000 : maxTokens;
+	if (decision) {
+		if (outputTokens > model.maxTokens || inputTokens + outputTokens > model.contextWindow) return;
+		decision.task.outputTokens = outputTokens;
+		if (reasoning) decision.task.effort = reasoning;
+	}
+	const reply: AssistantMessage = await transport.completeSimple(model, {
 		systemPrompt,
 		messages: [{ role: "user", content: input, timestamp: Date.now() }],
 	}, {
-		maxTokens: reasoning ? maxTokens + 2000 : maxTokens,
+		maxTokens: outputTokens,
 		signal,
 		...(reasoning ? { reasoning } : {}),
 	});
-	if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-		throw new Error(reply.errorMessage || `Caption ${reply.stopReason}`);
-	}
-	const text = reply.content.flatMap((block) => block.type === "text" ? [block.text] : [])
-		.join("");
-	return { text, usage: reply.usage };
+	const actual = reply.responseModel ?? reply.model;
+	const diagnostics = reply.diagnostics?.flatMap(({ type, timestamp, details }) => {
+		if (!details || type !== "neuve.turn" && type !== "neuve.usage") return [];
+		const { turnId, usage, scope, model, costUsd } = details;
+		return [{ type, timestamp, details: copyJson({ turnId, usage, scope, model, costUsd }, { omitUndefinedProperties: true }) }];
+	});
+	const receipt: AuxiliaryUsage = {
+		at: Date.now(), work, api: model.api, model: { provider: model.provider, modelId: model.id }, usage: { ...reply.usage },
+		...(account ? { account } : {}), ...(decision ? { decision } : {}),
+		...(subscription ? { subscription } : {}), ...(diagnostics?.length ? { diagnostics } : {}),
+		...(actual && (reply.responseModel || actual !== model.id) ? { actualModel: actual } : {}),
+	};
+	// Failed and truncated requests may still have incurred usage.
+	const text = reply.stopReason === "stop"
+		? reply.content.flatMap(block => block.type === "text" ? [block.text] : []).join("") : "";
+	return { text, receipt };
+}
+
+export async function recordAuxiliary(tx: Tx, chat: ConversationId, receipt: AuxiliaryUsage) {
+	await tx.appendEntry(AuxiliaryUsageEntry, chat, { data: receipt });
+	spend(await tx.doc(UsageDoc, chat), receipt.usage);
 }
 
 /** Adds to the conversation's ledger like a tool's spend, so usage totals include captions. */
-export function spend(state: UsageState, usage: Usage): void {
+function spend(state: UsageState, usage: Usage): void {
 	state.tools.caption ||= {
 		input: 0,
 		output: 0,

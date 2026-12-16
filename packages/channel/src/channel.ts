@@ -1,13 +1,12 @@
 import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
-import type { Context } from "@earendil-works/chord";
+import { copyJson, type Context } from "@earendil-works/chord";
 import { type ChannelExtension, install, observe, price } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
 	isContextOverflow,
-	type Models,
 } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/chord/context";
 import {
@@ -50,7 +49,6 @@ import {
 import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-durable/env";
 import { FileReadError, readThrough } from "./workspace";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import type { AccountStatus } from "@neuve/runtime/status";
 
 import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
@@ -59,10 +57,10 @@ import {
 	caption,
 	CaptionsDoc,
 	isStale,
-	pick,
+	type AuxiliaryPicker,
 	recap,
 	segments,
-	spend,
+	recordAuxiliary,
 } from "./captions";
 import { instructions } from "./context";
 import { environment, type HostEnvironment } from "./environment";
@@ -83,8 +81,8 @@ import {
 	remove,
 } from "./messages";
 import { metadata, MetadataDoc, validateName } from "./metadata";
-import { sameModel, usable } from "./models";
-import { ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection } from "./model-settings";
+import { sameModel } from "./models";
+import { ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
@@ -107,7 +105,6 @@ import type {
 	HistoryPage,
 	MessagePosted,
 	Metadata,
-	ModelOption,
 	ModelRef,
 	PendingModel,
 	PlanNotice,
@@ -149,7 +146,7 @@ const LEGACY: Settings = { shared: true, desktop: true };
 /** Inactivity is measured in hours, so activity is published at most this often. */
 const ACTIVITY_INTERVAL = 5 * 60_000;
 
-export type Options = {
+export type Options = ModelSettingsOptions & {
 	id: string;
 	name: string;
 	/** Existing and explicitly named channels keep their name until a requested rename. */
@@ -170,17 +167,11 @@ export type Options = {
 	 * original's lanes, which are worktrees of the original project, are forgotten before work resumes.
 	 */
 	relocate?: boolean;
-	/** The host's current preference, consulted only for a chat's first agent invocation. */
-	defaultModel?(): Promise<ModelRef>;
-	routeModel?: Omit<ModelOption, "efforts"> | undefined;
-	accountStatuses?(): readonly AccountStatus[];
 	/** Administrative opens leave durable work for the configured worker. Defaults to true. */
 	resume?: boolean;
 	storage: Storage;
-	models: Models;
 	/** Resolve model limits before work starts. History and model display use the current limits. */
 	prepareModels?(): Promise<void>;
-	ownTools?(provider: string): boolean;
 	env(cwd: string, chat?: ChatId, existingOnly?: true): ExecutionEnv;
 	/** The canonical path of a file under the chat folder or project on this host. */
 	localChatFile?(cwd: string, path: string): Promise<string>;
@@ -334,8 +325,8 @@ export class Channel {
 		}, context);
 		const registry = createRegistry();
 		const { plugins } = options;
-		const modelSettings = new ModelSettings(options.models, options.defaultModel, options.extension?.thinkingLevel,
-			options.routeModel, options.accountStatuses);
+		const modelSettings = new ModelSettings(options, chat => channel.#builds.agent(chat)?.role, options.extension?.thinkingLevel);
+		if (options.routing) registry.install(modelSettings.extension);
 		registry.install(logging(log, plugins && (name => name === PLUGIN_SEARCH || plugins.ownsTool(name))));
 		registry.install(CodingTools);
 		const handoffs = new Handoffs(options.directory);
@@ -483,7 +474,7 @@ export class Channel {
 					const codexApp = "codexApp" in tool && typeof tool.codexApp === "string" ? tool.codexApp : undefined;
 					return [[tool.name, codexApp]];
 				})),
-			}),
+			}, modelSettings.verify),
 			registry: visible,
 			settings: { get extensions() { return registry.snapshot().installed().filter(extension => extension.name !== query.name); } },
 			conversationCreated: clearInheritedQuery,
@@ -995,6 +986,7 @@ export class Channel {
 			if (window && used) chat.context = { used, window };
 			if (record.owner) chat.parent = record.owner.conversationId;
 			if (agent?.model) chat.model = agent.model;
+			if (modelChange?.decision) chat.decision = modelChange.decision;
 			if (modelChange?.pending) chat.pending = modelChange.pending;
 			chat.effort = agent?.thinkingLevel || "off";
 			if (lane) Object.assign(chat, { lane, cwd });
@@ -1574,15 +1566,20 @@ export class Channel {
 
 	async #submitInput(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, callContext: Context, canSubmit?: () => boolean) {
 		if (canSubmit?.() === false) return;
+		const { requestId } = input;
+		if (requestId && await this.#harness.commit(tx => tx.submissionByRequest(handle.id, requestId), callContext)) {
+			// A recovered tool can collect its existing submission even if the account is now exhausted.
+			return handle.submit(input, callContext);
+		}
 		await this.#options.prepareModels?.();
-		await this.#modelSettings.check(this.#harness, handle.id, {}, callContext);
+		const selection = await this.#modelSettings.check(this.#harness, handle.id, {}, callContext, input);
 		if (canSubmit?.() === false) return;
 		await this.#placeChatLane(handle.id, callContext);
 		if (canSubmit?.() === false) return;
 		const mention = isMentionSubmission(input);
 		const { author, text } = room.input(input.content);
 		const ownerText = mention && author === this.#options.owner ? text : undefined;
-		return this.#submit(handle, input, {}, ownerText, callContext);
+		return this.#submit(handle, input, selection, ownerText, callContext);
 	}
 
 	async #submit(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, selection: ModelSelection, ownerText: string | undefined, callContext: Context): Promise<Submission> {
@@ -1597,10 +1594,7 @@ export class Channel {
 				model: agent.model ? { ...agent.model } : null,
 				thinkingLevel: agent.thinkingLevel ?? null,
 			};
-			const pending = change.pending && {
-				...(change.pending.model ? { model: { ...change.pending.model } } : {}),
-				...(change.pending.effort === undefined ? {} : { effort: change.pending.effort }),
-			};
+			const priorChange = copyJson(change) as typeof change;
 			const priorInput = owner.input && { ...owner.input };
 			await this.#modelSettings.select(tx, chat, selection, true);
 			const configured = !sameModel(previous.model ?? undefined, agent.model)
@@ -1622,7 +1616,10 @@ export class Channel {
 				}
 				const change = await tx.doc(PendingModelDoc, chat);
 				if (sameModel(change.pending?.model, applied.model) && change.pending?.effort === applied.effort) {
-					change.pending = pending;
+					change.pending = priorChange.pending;
+					change.decision = priorChange.decision;
+					change.automatic = priorChange.automatic;
+					change.inherited = priorChange.inherited;
 				}
 			};
 		}, callContext);
@@ -1685,6 +1682,7 @@ export class Channel {
 		if (agent && !await this.#harness.commit(tx => tx.submissionByRequest(conversation.id, agent.requestId), context)) {
 			throw new Error(waitForBrief);
 		}
+		if (this.#options.routing) await this.#options.prepareModels?.();
 		return this.#harness.commit(tx => this.#modelSettings.select(tx, conversation.id, request), context);
 	}
 
@@ -1798,7 +1796,7 @@ export class Channel {
 		let submission: SubmissionId;
 		try {
 			await this.#options.prepareModels?.();
-			await this.#modelSettings.check(this.#harness, chat, selection ?? {}, callContext);
+			selection = await this.#modelSettings.check(this.#harness, chat, selection ?? {}, callContext, input, mode);
 			if (mode !== undefined) this.#changingModes.set(chat, settled);
 			if (mode !== undefined || bound) {
 				modeChange = await this.#harness.commit(async tx => {
@@ -1893,7 +1891,7 @@ export class Channel {
 			this.#harness.snapshot(AgentDoc, chat, context),
 			this.#harness.snapshot(PendingModelDoc, chat, context),
 		]);
-		const model = agent?.model ?? (mode && await this.#modelSettings.automatic().catch(() => undefined));
+		const model = agent?.model ?? (mode && await this.#modelSettings.automatic(mode).catch(() => undefined));
 		if (model) this.#agentChanged(chat, model, agent?.thinkingLevel ?? "off", change?.pending, mode);
 	}
 
@@ -1920,7 +1918,10 @@ export class Channel {
 
 	async #chat(request: Extract<Request, { op: "chat" }>) {
 		this.#author(request.author);
-		if (request.model !== undefined) this.#maySelect(request.author);
+		if (request.model !== undefined) {
+			this.#maySelect(request.author);
+			await this.#modelSettings.checkPin(request.model);
+		}
 		const conversation = await this.#harness.createConversation({
 			ownership: { kind: "ownerless" },
 			agent: { model: request.model || this.#options.model, cwd: this.#options.project, ...(this.#options.extension?.thinkingLevel ? {thinkingLevel: this.#options.extension.thinkingLevel} : {}) },
@@ -2053,44 +2054,29 @@ export class Channel {
 		]);
 		const captions = { ...stored?.groups };
 		const recaps = { ...stored?.recaps };
-		const { models } = this.#options;
 		const signal = this.#closing.signal;
-		const pickFor = async (kind: "caption" | "recap") => {
+		const pickFor: AuxiliaryPicker = async (kind, inputTokens, outputTokens) => {
 			await this.#options.prepareModels?.();
 			const captured = this.#options.extension?.nonTurnModels?.(kind, id);
-			if (captured) {
-				const model = await pick(captured);
-				if (model && await usable(models, { provider: model.provider, modelId: model.id }).catch(() => false)) {
-					return { transport: captured, model };
-				}
-			}
-			const model = await pick(models, agent?.model);
-			if (model) return { transport: models, model };
+			return this.#modelSettings.auxiliary(kind, inputTokens, outputTokens, captured, agent?.model);
 		};
-		let captionsModel: Awaited<ReturnType<typeof pickFor>>;
-		let recapModel: Awaited<ReturnType<typeof pickFor>>;
 		for (const segment of segments(view.messages, !!live?.run)) {
 			for (const [index, group] of segment.groups.entries()) {
 				const key = group.calls[0]!.id;
 				if (!isStale(group, captions[key])) continue;
-				captionsModel ??= await pickFor("caption");
-				if (!captionsModel) return;
 				const previous = segment.groups.slice(Math.max(0, index - 3), index)
 					.flatMap((earlier) => captions[earlier.calls[0]!.id]?.text || []);
-				const { text, usage } = await caption(
-					captionsModel.transport,
-					captionsModel.model,
-					segment.request,
-					group,
-					previous,
-					signal,
-				);
+				const result = await caption(pickFor, segment.request, group, previous, signal);
+				if (!result) continue;
+				const { text, receipt } = result;
 				const value = { calls: group.calls.map((call) => call.id), text, done: group.closed };
 				await this.#harness.commit(async (tx) => {
+					await recordAuxiliary(tx, id, receipt);
+					if (!text) return;
 					(await tx.doc(CaptionsDoc, id)).groups[key] = value;
 					await this.#builds.updateAgent(tx, id, { caption: text });
-					spend(await tx.doc(UsageDoc, id), usage);
 				}, context);
+				if (!text) continue;
 				captions[key] = value;
 				this.#sendCaption(id, { kind: "caption", chat: id, calls: value.calls, text });
 			}
@@ -2098,13 +2084,14 @@ export class Channel {
 			const calls = segment.groups.flatMap((group) => group.calls.map((call) => call.id));
 			const key = calls[0]!;
 			if (recaps[key]?.calls.length === calls.length) continue;
-			recapModel ??= await pickFor("recap");
-			if (!recapModel) return;
-			const { text, usage } = await recap(recapModel.transport, recapModel.model, segment, captions, signal);
+			const result = await recap(pickFor, segment, captions, signal);
+			if (!result) continue;
+			const { text, receipt } = result;
 			await this.#harness.commit(async (tx) => {
-				(await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
-				spend(await tx.doc(UsageDoc, id), usage);
+				await recordAuxiliary(tx, id, receipt);
+				if (text) (await tx.doc(CaptionsDoc, id)).recaps[key] = { calls, text };
 			}, context);
+			if (!text) continue;
 			recaps[key] = { calls, text };
 			this.#sendCaption(id, { kind: "recap", chat: id, calls, text });
 		}
