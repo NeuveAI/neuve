@@ -9,7 +9,7 @@ import { deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
 import { storyFeedbackSink } from "@workspace/ui/neuve/story-kit/feedback"
 import type { DecisionSink } from "@workspace/ui/neuve/review-desk/atoms"
 import { pause, visible } from "@workspace/ui/neuve/story-kit/play"
-import { linePinWith } from "@workspace/ui/neuve/story-kit/dom"
+import { expectOnScreen, linePinWith } from "@workspace/ui/neuve/story-kit/dom"
 import type {
   DeskFeedback,
   FeedbackSubmission,
@@ -89,11 +89,11 @@ const { feedback: _feedback, ...requiredOff } = required
 
 const page = () => within(document.body)
 
-/** The open context card, once its entrance has settled. */
+/** The open context card, once placed at its pin. */
 const openCard = () =>
   waitFor(() => {
     const card = document.querySelector<HTMLElement>("[data-context-card]")
-    expect(card).toBeVisible()
+    expectOnScreen(card)
     return card!
   })
 
@@ -436,7 +436,11 @@ export const FindingJudgement: Story = {
         const scroller = document.querySelector("[data-desk-scroll]")
         const top = thread?.getBoundingClientRect().top ?? 0
         if (scroller && top > 480) scroller.scrollTop += top - 240
-        return page().getByRole("form", { name: "Feedback on this finding" })
+        const form = page().getByRole("form", {
+          name: "Feedback on this finding",
+        })
+        expectOnScreen(form)
+        return form
       },
       { timeout: 5000 }
     )

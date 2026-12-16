@@ -105,16 +105,19 @@ export const SecondPage: Story = {
   },
 }
 
-/** "Waiting on you": only the reviews with human-required units you haven't decided. */
+/**
+ * "Waiting on you": only the reviews with human-required units you haven't
+ * decided, fourteen of them, ten to a page.
+ */
 export const WaitingOnYou: Story = {
   args: { data: realReviewsWaiting },
   play: async ({ canvas }) => {
     await expect(
       canvas.getByRole("radio", { name: /Waiting on you/ })
     ).toHaveAttribute("aria-checked", "true")
-    await expect(
-      canvas.queryByRole("navigation", { name: "Pages of reviews" })
-    ).toBeNull()
+    await visible(canvas.getByText("1–10 of 14 reviews"))
+    const pages = canvas.getByRole("navigation", { name: "Pages of reviews" })
+    await visible(within(pages).getByRole("link", { name: "Page 2" }))
   },
 }
 
