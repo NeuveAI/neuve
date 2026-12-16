@@ -642,6 +642,14 @@ export const newShapeReview = (
     readonly noFloorInputs?: boolean;
     readonly kinds?: true | "lone-member";
     readonly spans?: boolean;
+    /**
+     * A Guided stop for the large unit whose one row's evidence lists these IDs, given the proof
+     * record the store holds and the large unit's lineage event, an event of another kind.
+     */
+    readonly guidedEvidence?: (held: {
+      readonly proof: string;
+      readonly lineage: string;
+    }) => ReadonlyArray<string>;
   } = {},
 ) => {
   const cycleId = mintUlid();
@@ -1378,6 +1386,38 @@ export const newShapeReview = (
       },
     ],
   };
+  const guided =
+    options.guidedEvidence === undefined
+      ? undefined
+      : {
+          ...envelope(
+            "delivery.recorded@1",
+            `delivery:${large}:guided`,
+            agent,
+            { cycleId, batchId: batchA, unitIds: [large] },
+            { content: "guided", verdictWords: 0 },
+          ),
+          refs: [
+            {
+              ref: computed("guided:large", {
+                rows: [
+                  {
+                    row: "D1",
+                    text: "The retry loop keeps retrying.",
+                    basis: "done-when",
+                    status: "met",
+                    does: "Met.",
+                    evidence: options.guidedEvidence({
+                      proof: namedProof,
+                      lineage: lineage.id,
+                    }),
+                  },
+                ],
+              }),
+              role: "content",
+            },
+          ],
+        };
   // The lockfile's unit and its assessment: human-suggested, as today's review gives such a file.
   const lock =
     options.excluded === true
@@ -1536,9 +1576,14 @@ export const newShapeReview = (
         unitId: large,
         path: "src/large.ts",
         key: unitKey(largeSections),
-        events: [units.large, assessments.large, impact, lineage, facts].map(
-          (e) => ({ kind: e.kind, id: e.id }),
-        ),
+        events: [
+          units.large,
+          assessments.large,
+          impact,
+          lineage,
+          facts,
+          ...(guided === undefined ? [] : [guided]),
+        ].map((e) => ({ kind: e.kind, id: e.id })),
       },
     ],
     events: [{ kind: "batch.recorded@1", id: batchEvents[0]!.id }],
@@ -1752,6 +1797,7 @@ export const newShapeReview = (
       impact,
       lineage,
       facts,
+      ...(guided === undefined ? [] : [guided]),
       ...(lock === undefined ? [] : [lock.unit, lock.assessment]),
       ...(kinds === undefined ? [] : [...kinds.units, ...kinds.assessments]),
       ...(smallLineage === undefined ? [] : [smallLineage]),
