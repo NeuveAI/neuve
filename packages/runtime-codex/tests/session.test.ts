@@ -1312,31 +1312,6 @@ describe("Codex's requests", () => {
         command === "git status" ? undefined : "Blocked by the channel.",
     },
   };
-  const guardedCodex = () =>
-    codex((message, process) => {
-      if (message.method !== "hooks/list" || process.clean) return;
-      return {
-        data: [
-          {
-            hooks: [
-              {
-                eventName: "preToolUse",
-                source: "sessionFlags",
-                key: COMMAND_HOOK.key,
-                currentHash: COMMAND_HOOK.hash,
-                trustStatus: "trusted",
-                enabled: true,
-                handlerType: "mcpTool",
-                matcher: "Bash",
-                server: "neuve",
-                tool: COMMAND_HOOK.tool,
-              },
-            ],
-          },
-        ],
-      };
-    });
-
   const preflight = (process: Process, call: string) => {
     const url = /mcp_servers\.neuve\.url="([^"]+)"/.exec(
       process.args.join(" "),
@@ -1361,7 +1336,7 @@ describe("Codex's requests", () => {
   };
 
   test("stopping a turn releases its waiting command without granting it", async () => {
-    const fake = guardedCodex();
+    const fake = codex();
     let started = false;
     const commands = {
       ...guarded.commands!,
@@ -1404,7 +1379,11 @@ describe("Codex's requests", () => {
   });
 
   test("an inactive command hook stops the turn before sending work", async () => {
-    const fake = codex();
+    const fake = codex(({ method }) =>
+      method === "hooks/list"
+        ? { data: [{ cwd: "/work", hooks: [], warnings: [], errors: [] }] }
+        : undefined,
+    );
     await run(
       fake,
       (session, read) =>
@@ -1424,7 +1403,7 @@ describe("Codex's requests", () => {
   });
 
   test("an unattended allow answers just the matching command on this turn", async () => {
-    const fake = guardedCodex();
+    const fake = codex();
     await run(
       fake,
       (session, read) =>
