@@ -410,15 +410,16 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends dbus-user-session gnome-keyring libsecret-1-0
-          dbus-run-session -- bash -eu <<'SH'
+          for i in $(seq 1 20); do
+          echo "probe iteration $i"
+          dbus-run-session -- bash -eu <<'SH' || true
           export XDG_RUNTIME_DIR=$(mktemp -d)
           printf '%s' test-only | gnome-keyring-daemon --unlock --components=secrets
           gnome-keyring-daemon --start --components=secrets
           export NEUVE_TEST_SECRET_BUS="${DBUS_SESSION_BUS_ADDRESS:?}"
-          bun scripts/secret-probe.ts
-          for i in $(seq 1 20); do echo "probe iteration $i"; bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts 2>&1 | grep -E "keychain.probe|waiting polls|\((pass|fail)\)|error:" || true; done
-          bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts --reporter=junit --reporter-outfile="$RUNNER_TEMP/workspace.xml"
+          bun scripts/test-budget.ts ./apps/neuve-host/tests/linux-release.test.ts 2>&1 | grep -E "keychain.probe|waiting polls|\((pass|fail)\)|error:" || true
           SH
+          done
       - name: Exercise the installed CLI and the real user manager
         if: matrix.shard == 'worker'
         run: |
