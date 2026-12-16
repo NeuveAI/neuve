@@ -13,6 +13,7 @@ const { parseHostArgs } = await import("../../src/cli-args");
 const { dispatchGateway } = await import("../../src/gateway-extensions");
 const { models } = await import("../../src/keys");
 const { modelName, parseModel } = await import("../../src/manage");
+const { config: ace } = await import("../../src/config");
 const { probe, refreshEndpoints } = await import("../../src/endpoint");
 
 const home = process.env.ACE_HOME!;
@@ -121,6 +122,10 @@ try {
 	refreshEndpoints(catalog);
 	const model = catalog.getModel(ref.provider,ref.modelId);
 	assert(model);
+	assert.equal(model.name, "team/model · llama");
+	ace.model = "endpoint:llama";
+	assert((await client.request<RoutingView>({op:"routing"})).warnings.some(w => w.includes("ACE_MODEL selects team/model · llama")));
+	ace.model = undefined;
 	// A saved server is the new-chat default even when the workspace has its own signed-in account.
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, workspace);
 	await client.request({op:"preferences", model:ref});

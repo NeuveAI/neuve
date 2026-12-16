@@ -164,7 +164,7 @@ export function endpointModel(endpoint: Endpoint) {
     api: "openai-completions" as const,
     provider: endpointRef(endpoint).provider,
     id: endpoint.modelId,
-    name: endpoint.id + " · " + endpoint.modelId,
+    name: endpoint.modelId + " · " + endpoint.id,
     baseUrl: endpoint.baseUrl,
     input: ["text"] as "text"[],
     reasoning: false,

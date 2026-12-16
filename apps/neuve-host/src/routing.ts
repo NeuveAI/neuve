@@ -6,7 +6,7 @@ import {
 	type Endpoint, type RouteCandidate, type RouteRef, type RoutingConfig, type RoutingTask,
 } from "@neuve/runtime/routing";
 import {
-	checkEndpointKey, checkedRouting, endpointRetryAt, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
+	checkEndpointKey, checkedRouting, endpointModel, endpointRetryAt, endpointSecret, resolveEndpointKey, routingSettings, writeRouting,
 } from "@neuve/runtime/routing-store";
 import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
 import * as accounts from "./accounts";
@@ -49,7 +49,7 @@ async function catalog(config: RoutingConfig) {
 		const account = chat?.account ?? review?.account;
 		options.set(id, {
 			provider: ref.provider, modelId: ref.modelId,
-			name: endpoint ? endpoint.id + " · " + endpoint.modelId : names.get(id) ?? ref.modelId,
+			name: endpoint ? endpointModel(endpoint).name : names.get(id) ?? ref.modelId,
 			local: endpoint?.location === "local", available: !!chat && chat.available !== false,
 			review: !!review?.review && review.available !== false,
 			...(account ? {account} : {}),
@@ -69,6 +69,17 @@ async function view(): Promise<RoutingView> {
 	const {config, managed} = routingSettings();
 	const {options, choices} = await catalog(config);
 	const warnings = ruleWarnings(config.policy);
+	try {
+		const override = modelOverride();
+		if (override) {
+			const model = options.get(identity(override));
+			warnings.push(model?.available
+				? "ACE_MODEL selects " + model.name + " before routing for new chats."
+				: "The model named by ACE_MODEL is unavailable.");
+		}
+	} catch {
+		warnings.push("Check the model named by ACE_MODEL.");
+	}
 	for (const [id, model] of choices) {
 		const notice = retryNotice(model.retryAt, Date.now());
 		if (notice) warnings.push((options.get(id)?.name ?? model.modelId) + " · " + notice);
