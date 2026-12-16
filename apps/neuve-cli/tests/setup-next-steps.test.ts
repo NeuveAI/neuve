@@ -119,6 +119,11 @@ test.skipIf(prerequisite.skip)(
       `ok      Repository   ${repository}, recorded in .git/neuve/setup`,
       `ok      Graph engine checked at ${git("rev-parse", "HEAD").slice(0, 12)}`,
       `to do   Reviews      choose how reviews run: --route anthropic for an Anthropic API key, --route claude for a Claude subscription, or for ChatGPT: neuve setup${repo} --route openai`,
+      ...(process.platform === "linux"
+        ? [
+            `skipped Isolates     Chats use host worktrees with your permissions because ${existsSync("/dev/kvm") ? "local Docker has no Kata shim registered as kata" : "KVM is unavailable (/dev/kvm is missing)"}. For micro-VMs see https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md#use-kata-containers-with-docker`,
+          ]
+        : []),
       "",
       "Left for you:",
       `  neuve setup${repo} --route openai`,
