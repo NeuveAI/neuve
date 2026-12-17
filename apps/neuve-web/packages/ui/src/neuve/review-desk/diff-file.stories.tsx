@@ -189,6 +189,18 @@ function revealedCell(root: ShadowRoot, line: number) {
   )
 }
 
+/**
+ * The focused cell `find` names, read again at each check: a late repaint
+ * can replace the line's row, and the renderer then moves focus to the new
+ * cell, so an element held from before the repaint is no longer the line.
+ */
+function focusedCell(root: ShadowRoot, find: () => HTMLElement | null) {
+  const found = find()
+  expect(found).toBeTruthy()
+  expect(root.activeElement).toBe(found)
+  return found!
+}
+
 /** The file's fold chevron, by the file's base name. */
 function foldChevron(
   canvas: { getByRole: (role: string, options: object) => HTMLElement },
@@ -241,20 +253,16 @@ export const GapKeyboardFull: Story = {
     })
     await tabTo(gap)
     await userEvent.keyboard("{Enter}")
-    const cell = await waitFor(() => {
-      const found = revealedCell(root, 11)
-      expect(found).toBeTruthy()
-      expect(root.activeElement).toBe(found)
-      return found!
-    })
+    const cell = () => focusedCell(root, () => revealedCell(root, 11))
+    await waitFor(cell)
     await expect(gap.isConnected).toBe(false)
-    await expectDocumentFocus(cell.ownerDocument)
-    await expect(cell.matches(":focus-visible")).toBe(true)
+    await expectDocumentFocus(canvasElement.ownerDocument)
+    await expect(cell().matches(":focus-visible")).toBe(true)
     // One roving tab stop in the gutter, and it's the landing cell.
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
-    await expect(stops[0]).toBe(cell)
-    await expect(cell.getAttribute("aria-label")).toBe("Line 11")
+    await expect(stops[0]).toBe(cell())
+    await expect(cell().getAttribute("aria-label")).toBe("Line 11")
     await userEvent.keyboard("{Enter}")
     await frames(2)
     await expect(foldChevron(canvas, "gap-sizes.ts")).toHaveAttribute(
@@ -558,14 +566,10 @@ export const GapPointerExpand: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: /^Show 18 of 18 unchanged lines/ })
     )
-    const cell = await waitFor(() => {
-      const found = revealedCell(root, 3)
-      expect(found).toBeTruthy()
-      expect(root.activeElement).toBe(found)
-      return found!
-    })
-    await expectDocumentFocus(cell.ownerDocument)
-    await expect(cell.matches(":focus-visible")).toBe(false)
+    const cell = () => focusedCell(root, () => revealedCell(root, 3))
+    await waitFor(cell)
+    await expectDocumentFocus(canvasElement.ownerDocument)
+    await expect(cell().matches(":focus-visible")).toBe(false)
     await expect(foldChevron(canvas, "index.tsx")).toHaveAttribute(
       "aria-expanded",
       "true"
@@ -617,19 +621,15 @@ export const GapKeyboardRemovalEnd: Story = {
     const gap = await openRemovalStretch(canvas, async () => {
       await userEvent.keyboard("{Enter}")
     })
-    const cell = await waitFor(() => {
-      const found = removedCell(root, 19)
-      expect(found).toBeTruthy()
-      expect(root.activeElement).toBe(found)
-      return found!
-    })
+    const cell = () => focusedCell(root, () => removedCell(root, 19))
+    await waitFor(cell)
     await expect(gap.isConnected).toBe(false)
-    await expectDocumentFocus(cell.ownerDocument)
-    await expect(cell.matches(":focus-visible")).toBe(true)
+    await expectDocumentFocus(canvasElement.ownerDocument)
+    await expect(cell().matches(":focus-visible")).toBe(true)
     await expect(revealedCell(root, 19)?.matches(":focus")).toBe(false)
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
-    await expect(stops[0]).toBe(cell)
+    await expect(stops[0]).toBe(cell())
   },
 }
 
@@ -647,16 +647,15 @@ export const GapPointerRemovalEndSplit: Story = {
       expect(root.querySelector("[data-deletions]")).toBeTruthy()
     )
     await openRemovalStretch(canvas, (gap) => userEvent.click(gap))
-    const cell = await waitFor(() => {
-      const found = root.querySelector<HTMLElement>(
-        '[data-deletions] [data-column-number="19"][data-line-type="change-deletion"]'
+    const cell = () =>
+      focusedCell(root, () =>
+        root.querySelector<HTMLElement>(
+          '[data-deletions] [data-column-number="19"][data-line-type="change-deletion"]'
+        )
       )
-      expect(found).toBeTruthy()
-      expect(root.activeElement).toBe(found)
-      return found!
-    })
-    await expectDocumentFocus(cell.ownerDocument)
-    await expect(cell.matches(":focus-visible")).toBe(false)
+    await waitFor(cell)
+    await expectDocumentFocus(canvasElement.ownerDocument)
+    await expect(cell().matches(":focus-visible")).toBe(false)
   },
 }
 

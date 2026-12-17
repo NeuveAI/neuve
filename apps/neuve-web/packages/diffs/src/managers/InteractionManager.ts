@@ -461,10 +461,12 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
   // the first extension. The host may echo the range back normalised (top
   // line first), so the range's own `start` is not the anchor.
   private keyboardAnchor: SelectionPoint | undefined;
-  // NEUVE FORK: the line number that has keyboard focus. When a re-render
-  // replaces it and focus falls to the page, setup() focuses the same
-  // line's new cell (restoreGutterFocus).
+  // NEUVE FORK: the line number that has keyboard focus, and whether it
+  // showed the focus ring. When a re-render replaces it and focus falls to
+  // the page, setup() focuses the same line's new cell, ring as before
+  // (restoreGutterFocus).
   private focusedNumberCell: HTMLElement | undefined;
+  private focusedNumberCellRing = false;
 
   private handleLineNumberKey(event: KeyboardEvent, cell: HTMLElement): void {
     if (event.altKey || event.metaKey || event.ctrlKey) {
@@ -614,8 +616,8 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
 
   // NEUVE FORK: after a render, if the focused line number was replaced and
   // focus fell to the page, focus the same line's new cell (it becomes the
-  // gutter's tab stop). Never takes focus from anything else, and scrolls
-  // nothing.
+  // gutter's tab stop), with the ring only if the replaced cell showed one.
+  // Never takes focus from anything else, and scrolls nothing.
   private restoreGutterFocus(): void {
     const lost = this.focusedNumberCell;
     const point = this.keyboardFocusPoint;
@@ -646,7 +648,10 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
       element.tabIndex = -1;
     }
     cell.tabIndex = 0;
-    cell.focus({ preventScroll: true });
+    cell.focus({
+      preventScroll: true,
+      focusVisible: this.focusedNumberCellRing,
+    });
   }
 
   // NEUVE FORK: focus leaving a line number for somewhere else (another
@@ -804,6 +809,7 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
     const point = this.selectionPointFromPath(getElementPath(target));
     // NEUVE FORK: remembered for restoreGutterFocus.
     this.focusedNumberCell = target;
+    this.focusedNumberCellRing = target.matches(':focus-visible');
     if (point != null) {
       this.keyboardFocusPoint = point;
       const removed = point.side === 'deletions' ? ' (removed)' : '';
