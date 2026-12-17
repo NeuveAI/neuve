@@ -8,6 +8,7 @@ import {
 	choices,
 	costHeadline,
 	costText,
+	counted,
 	daily,
 	decisionLines,
 	dollars,
@@ -101,7 +102,7 @@ export function UsageView({ active, models, onConnect }: {
 	}, [options, models]);
 	const name = (key: string) => names.get(key) ?? "Other models";
 	const filtered = filter.work || filter.workspace || filter.model || filter.account;
-	const priced = sum.reportedCalls + sum.estimatedCalls > 0;
+	const priced = sum.reportedRecords + sum.estimatedRecords > 0;
 	const headline = costHeadline(sum);
 
 	if (!usage) {
@@ -221,31 +222,33 @@ export function UsageView({ active, models, onConnect }: {
 }
 
 /**
- * What the total covers and leaves out: charges, estimates, calls on plans and unpriced calls with
- * their tokens when any were recorded, and incomplete records.
+ * What the total covers and leaves out: records without a call count, charges, estimates, usage on
+ * plans and unpriced usage with their tokens when any were recorded, and incomplete records.
  */
 function Coverage({ sum, measure }: { sum: Totals; measure: Measure }) {
 	// In cost, a single priced kind is already the headline's amount, so only mixed kinds repeat amounts.
-	const amounts = measure === "tokens" || (sum.reportedCalls > 0 && sum.estimatedCalls > 0);
-	const mixed = sum.unpricedCalls > 0 || sum.subscriptionCalls > 0 || sum.partial > 0;
+	const amounts = measure === "tokens" || (sum.reportedRecords > 0 && sum.estimatedRecords > 0);
+	const mixed = sum.unpricedRecords > 0 || sum.subscriptionRecords > 0 || sum.partial > 0;
 	const withTokens = (text: string, value: number) => value ? `${text} (${compact.format(value)} tokens)` : text;
-	// A kind that covers every call is named without counting the calls again.
-	const plans = sum.subscriptionCalls === sum.calls
-		? sum.calls === 1 ? "on a plan" : "on plans"
-		: sum.subscriptionCalls === 1 ? "1 call on a plan" : `${sum.subscriptionCalls} calls on plans`;
-	const unpriced = sum.unpricedCalls === sum.calls
-		? "unpriced"
-		: `${sum.unpricedCalls} unpriced ${sum.unpricedCalls === 1 ? "call" : "calls"}`;
+	const all = counted(sum);
+	const plan = counted(sum, "subscription");
+	const free = counted(sum, "unpriced");
+	// A kind that covers every record is named without counting again.
+	const plans = sum.subscriptionRecords === sum.records
+		? all.count === 1 ? "on a plan" : "on plans"
+		: `${plan.text} on ${plan.count === 1 ? "a plan" : "plans"}`;
+	const unpriced = sum.unpricedRecords === sum.records ? "unpriced" : `${free.count} unpriced ${free.noun}`;
 	const parts = [
-		sum.reportedCalls > 0 && (amounts ? `${dollars(sum.reported)} reported` : mixed && "Reported by providers"),
-		sum.estimatedCalls > 0 && (amounts ? `${dollars(sum.estimated)} estimated from your rates` : mixed && "Estimated from your rates"),
-		sum.subscriptionCalls > 0 && withTokens(plans, sum.subscription),
-		sum.unpricedCalls > 0 && withTokens(unpriced, sum.unpriced),
+		sum.uncounted > 0 && (sum.uncounted === sum.records ? "without call counts" : `${sum.uncounted} without a call count`),
+		sum.reportedRecords > 0 && (amounts ? `${dollars(sum.reported)} reported` : mixed && "Reported by providers"),
+		sum.estimatedRecords > 0 && (amounts ? `${dollars(sum.estimated)} estimated from your rates` : mixed && "Estimated from your rates"),
+		sum.subscriptionRecords > 0 && withTokens(plans, sum.subscription),
+		sum.unpricedRecords > 0 && withTokens(unpriced, sum.unpriced),
 		sum.partial > 0 && `${sum.partial} incomplete ${sum.partial === 1 ? "record" : "records"}`,
 	].filter(Boolean);
 	return (
 		<p className="text-xs/relaxed text-muted-foreground">
-			{sum.calls} {sum.calls === 1 ? "call" : "calls"}
+			{all.text}
 			{parts.length > 0 && ` · ${parts.join(" · ")}`}
 		</p>
 	);
@@ -353,7 +356,7 @@ function Ledgers({ lines, name }: { lines: Ledger[]; name: (key: string) => stri
 								<span className="truncate text-muted-foreground">
 									{[
 										...line.accounts,
-										`${line.totals.calls} ${line.totals.calls === 1 ? "call" : "calls"}`,
+										counted(line.totals).text,
 										...line.totals.partial ? [`${line.totals.partial} incomplete`] : [],
 									].join(" · ")}
 								</span>
@@ -374,7 +377,7 @@ function Ledgers({ lines, name }: { lines: Ledger[]; name: (key: string) => stri
 
 const PAGE = 12;
 
-/** A route's calls, newest first, each with why it ran there when the host recorded a decision. */
+/** A route's records, newest first, each with its call count when not one and why it ran there when the host recorded a decision. */
 function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 	const [count, setCount] = useState(PAGE);
 	return (
@@ -389,9 +392,13 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 							{exact.format(tokens(row))} · {costText(row, dollars)}
 						</span>
 					</div>
-					{(row.partial || row.actualModel) && (
+					{(row.partial || row.actualModel || (row.calls !== null && row.calls !== 1)) && (
 						<p className="text-muted-foreground">
-							{[row.partial && "Incomplete record", row.actualModel && `Served as ${row.actualModel}`]
+							{[
+								row.calls !== null && row.calls !== 1 && `${row.calls} calls`,
+								row.partial && "Incomplete record",
+								row.actualModel && `Served as ${row.actualModel}`,
+							]
 								.filter(Boolean)
 								.join(" · ")}
 						</p>

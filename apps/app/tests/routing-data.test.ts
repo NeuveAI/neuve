@@ -16,6 +16,7 @@ const plan = { provider: "claude-code", modelId: "opus" };
 function row(fields: Partial<RoutingUsageRow>): RoutingUsageRow {
 	return {
 		at: at(0),
+		calls: 1,
 		workspace: "neuve",
 		work: "chat",
 		label: "Chat",
@@ -41,6 +42,7 @@ const all: UsageFilter = { period: 30, work: "", workspace: "", model: "", accou
 test("charges, estimates, plans and unpriced tokens are summed apart", () => {
 	const sum = totals(rows);
 	expect(sum).toMatchObject({
+		records: 4,
 		calls: 4,
 		tokens: 800,
 		input: 400,
@@ -48,9 +50,9 @@ test("charges, estimates, plans and unpriced tokens are summed apart", () => {
 		cacheRead: 120,
 		cacheWrite: 80,
 		reported: 0.5,
-		reportedCalls: 1,
+		reportedRecords: 1,
 		estimated: 0,
-		estimatedCalls: 1,
+		estimatedRecords: 1,
 		subscription: 200,
 		unpriced: 200,
 		partial: 1,
@@ -144,6 +146,54 @@ test("one busy route keeps every call, newest first", () => {
 	expect(line!.totals.calls).toBe(12_000);
 	expect(line!.rows[0]!.at).toBe(busy[0]!.at);
 	expect(line!.rows.at(-1)!.at).toBe(busy.at(-1)!.at);
+});
+
+// A review receipt is one record of several calls: 4 completed, 2 failed and 1 interrupted on a
+// metered route, and 7 on a plan, with tokens and cost already summed across each record's calls.
+const review = [
+	row({ calls: 4, input: 3000, output: 500, cacheRead: 0, cacheWrite: 0, pricing: "estimated", costUsd: 1.25, work: "review" }),
+	row({ calls: 2, input: 800, output: 0, cacheRead: 0, cacheWrite: 0, pricing: "estimated", costUsd: 0.5, work: "review" }),
+	row({ calls: 1, input: 200, output: 0, cacheRead: 0, cacheWrite: 0, pricing: "estimated", costUsd: 0.3, work: "review" }),
+	row({ calls: 7, model: plan, input: 1000, output: 250, cacheRead: 0, cacheWrite: 0, pricing: "subscription", work: "review" }),
+];
+
+test("a receipt's call count is summed, and its tokens and cost count once", () => {
+	const sum = totals(review);
+	expect(sum).toMatchObject({ records: 4, calls: 14, uncounted: 0, tokens: 5750, subscriptionCalls: 7, subscription: 1250 });
+	expect(sum.estimated).toBeCloseTo(2.05, 10);
+	const single = totals(review.map((value) => ({ ...value, calls: 1 })));
+	expect([single.tokens, single.estimated, single.subscription]).toEqual([sum.tokens, sum.estimated, sum.subscription]);
+	const lines = ledger(review, "tokens");
+	expect(lines.map((line) => line.totals.calls)).toEqual([7, 7]);
+});
+
+test("failed calls on records with no tokens count as unpriced calls", () => {
+	const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	const sum = totals([row({ calls: 4, pricing: "reported", costUsd: 2.05 }), row({ ...none, calls: 2 }), row({ ...none, calls: 1 })]);
+	expect(sum).toMatchObject({ records: 3, calls: 7, unpricedRecords: 2, unpricedCalls: 3, tokens: 200, reported: 2.05, unpriced: 0 });
+});
+
+test("a record with no call count is never counted as zero or one call", () => {
+	const mixed = [row({ calls: 3, pricing: "reported", costUsd: 0.5 }), row({ calls: null, model: plan, pricing: "subscription" })];
+	const sum = totals(mixed);
+	expect(sum).toMatchObject({ records: 2, calls: 3, uncounted: 1, subscriptionRecords: 1, subscriptionCalls: 0, partial: 0, tokens: 400 });
+	expect(sum.reported).toBe(0.5);
+	const lines = ledger(mixed, "tokens");
+	expect(lines.find((line) => line.key === "anthropic/claude-x")!.totals).toMatchObject({ calls: 3, uncounted: 0 });
+	expect(lines.find((line) => line.key === "claude-code/opus")!.totals).toMatchObject({ records: 1, uncounted: 1 });
+});
+
+test("a missing or zero call count never changes what a cost covers", () => {
+	const dollars = (value: number) => `$${value.toFixed(2)}`;
+	for (const calls of [null, 0, 5]) {
+		const sum = totals([row({ calls, pricing: "reported", costUsd: 0.5 })]);
+		expect(costHeadline(sum)).toEqual({ label: "Charged, USD", value: "$0.50" });
+		expect(totalCost(sum, dollars)).toBe("$0.50");
+		expect(totalCost(totals([row({ calls, pricing: "subscription" })]), dollars)).toBe("Plan");
+	}
+	const partial = totals([row({ calls: null, pricing: "reported", costUsd: 0.5, partial: true }), row({ calls: 2 })]);
+	expect(partial).toMatchObject({ partial: 1, uncounted: 1, records: 2, calls: 2 });
+	expect(totalCost(partial, dollars)).toBe("$0.50+");
 });
 
 test("the ledger lists each route once, heaviest first, newest call first", () => {

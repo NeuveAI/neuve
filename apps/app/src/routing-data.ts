@@ -52,18 +52,18 @@ export function decisionLines(decision: Pick<RouteDecision, "source" | "rule" | 
 
 /**
  * The cost headline's label and amount. The label says whether the amount is charged, estimated
- * or both, whether some calls in the selection have no price, and whether some records are incomplete.
+ * or both, whether some records in the selection have no price, and whether some records are incomplete.
  */
 export function costHeadline(sum: Totals) {
-	const priced = sum.reportedCalls + sum.estimatedCalls;
+	const priced = sum.reportedRecords + sum.estimatedRecords;
 	if (!priced) return { label: "Cost, USD", value: unpricedText(sum) };
-	const label = sum.unpricedCalls || sum.subscriptionCalls
+	const label = sum.unpricedRecords || sum.subscriptionRecords
 		? "Cost of priced calls, USD"
 		: sum.partial
 		? "Known cost, USD"
-		: !sum.reportedCalls
+		: !sum.reportedRecords
 		? "Estimated cost, USD"
-		: !sum.estimatedCalls
+		: !sum.estimatedRecords
 		? "Charged, USD"
 		: "Charged and estimated, USD";
 	return { label, value: dollars(sum.reported + sum.estimated) };
@@ -120,22 +120,30 @@ export const tokens = (row: Pick<RoutingUsageRow, "input" | "output" | "cacheRea
 export const priced = (row: RoutingUsageRow) =>
 	(row.pricing === "reported" || row.pricing === "estimated") && row.costUsd !== null ? row.costUsd : undefined;
 
+/**
+ * A selection's usage. Tokens and dollars count each record once, since a record already sums its
+ * calls. Call counts add only the records that report one; `uncounted` holds the records that do not.
+ */
 export type Totals = {
 	input: number;
 	output: number;
 	cacheRead: number;
 	cacheWrite: number;
 	tokens: number;
+	records: number;
 	calls: number;
+	uncounted: number;
 	reported: number;
 	estimated: number;
-	/** Calls with a reported charge, and calls estimated from entered rates, explicit zeros included. */
-	reportedCalls: number;
-	estimatedCalls: number;
+	/** Records with a reported charge, and records estimated from entered rates, explicit zeros included. */
+	reportedRecords: number;
+	estimatedRecords: number;
 	/** Tokens whose cost no price covers, apart from subscriptions. */
 	unpriced: number;
 	subscription: number;
-	/** Calls with no price and calls on a plan, zero-token calls included. */
+	/** Records with no price and records on a plan, zero-token records included, and their counted calls. */
+	unpricedRecords: number;
+	subscriptionRecords: number;
 	unpricedCalls: number;
 	subscriptionCalls: number;
 	/** Rows whose totals the source marked incomplete. */
@@ -149,13 +157,17 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
 		cacheRead: 0,
 		cacheWrite: 0,
 		tokens: 0,
+		records: 0,
 		calls: 0,
+		uncounted: 0,
 		reported: 0,
 		estimated: 0,
-		reportedCalls: 0,
-		estimatedCalls: 0,
+		reportedRecords: 0,
+		estimatedRecords: 0,
 		unpriced: 0,
 		subscription: 0,
+		unpricedRecords: 0,
+		subscriptionRecords: 0,
 		unpricedCalls: 0,
 		subscriptionCalls: 0,
 		partial: 0,
@@ -166,25 +178,43 @@ export function totals(rows: readonly RoutingUsageRow[]): Totals {
 		sum.cacheRead += row.cacheRead;
 		sum.cacheWrite += row.cacheWrite;
 		sum.tokens += tokens(row);
-		sum.calls++;
+		sum.records++;
+		if (row.calls === null) sum.uncounted++;
+		const calls = row.calls ?? 0;
+		sum.calls += calls;
 		if (row.partial) sum.partial++;
 		const cost = priced(row);
 		if (cost !== undefined && row.pricing === "reported") {
 			sum.reported += cost;
-			sum.reportedCalls++;
+			sum.reportedRecords++;
 		} else if (cost !== undefined) {
 			sum.estimated += cost;
-			sum.estimatedCalls++;
+			sum.estimatedRecords++;
 		}
 		else if (row.pricing === "subscription") {
 			sum.subscription += tokens(row);
-			sum.subscriptionCalls++;
+			sum.subscriptionRecords++;
+			sum.subscriptionCalls += calls;
 		} else {
 			sum.unpriced += tokens(row);
-			sum.unpricedCalls++;
+			sum.unpricedRecords++;
+			sum.unpricedCalls += calls;
 		}
 	}
 	return sum;
+}
+
+/**
+ * How many of a total's units there are and what they are called. Calls when every record reports
+ * its count, records otherwise, so a missing count never reads as zero or one call.
+ */
+export function counted(sum: Totals, kind?: "unpriced" | "subscription") {
+	const exact = !sum.uncounted;
+	const count = !kind
+		? exact ? sum.calls : sum.records
+		: exact ? sum[`${kind}Calls`] : sum[`${kind}Records`];
+	const noun = exact ? count === 1 ? "call" : "calls" : count === 1 ? "record" : "records";
+	return { count, noun, text: `${count} ${noun}` };
 }
 
 export const measured = (row: RoutingUsageRow, measure: Measure) =>
@@ -227,7 +257,7 @@ export function daily(rows: readonly RoutingUsageRow[], shown: readonly Series[]
 
 export type Ledger = { key: string; model: RouteRef; accounts: string[]; rows: RoutingUsageRow[]; totals: Totals };
 
-/** One line per route, the heaviest first, holding its calls newest first. */
+/** One line per route, the heaviest first, holding its records newest first. */
 export function ledger(rows: readonly RoutingUsageRow[], measure: Measure): Ledger[] {
 	const lines = new Map<string, RoutingUsageRow[]>();
 	for (const row of rows) {
@@ -267,21 +297,21 @@ export function choices(rows: readonly RoutingUsageRow[]) {
 }
 
 /**
- * A total's cost as text. Any priced call gives dollars, marked `est.` when no charge was reported
- * and `+` when some calls have no price or some records are incomplete. Without one it says whether
+ * A total's cost as text. Any priced record gives dollars, marked `est.` when no charge was reported
+ * and `+` when some records have no price or are incomplete. Without one it says whether
  * the work ran on a plan.
  */
 export function totalCost(sum: Totals, format: (value: number) => string) {
-	if (sum.reportedCalls + sum.estimatedCalls) {
-		const more = sum.unpricedCalls || sum.subscriptionCalls || sum.partial ? "+" : "";
-		return `${format(sum.reported + sum.estimated)}${sum.reportedCalls ? "" : " est."}${more}`;
+	if (sum.reportedRecords + sum.estimatedRecords) {
+		const more = sum.unpricedRecords || sum.subscriptionRecords || sum.partial ? "+" : "";
+		return `${format(sum.reported + sum.estimated)}${sum.reportedRecords ? "" : " est."}${more}`;
 	}
 	return unpricedText(sum);
 }
 
-const unpricedText = (sum: Totals) => sum.subscriptionCalls && !sum.unpricedCalls ? "Plan" : "Unpriced";
+const unpricedText = (sum: Totals) => sum.subscriptionRecords && !sum.unpricedRecords ? "Plan" : "Unpriced";
 
-/** What one call cost, as a charge, an estimate with zero included, a plan or no price. */
+/** What one record cost, as a charge, an estimate with zero included, a plan or no price. */
 export function costText(row: Pick<RoutingUsageRow, "pricing" | "costUsd">, format: (value: number) => string) {
 	if (row.pricing === "subscription") return "Plan";
 	if ((row.pricing === "reported" || row.pricing === "estimated") && row.costUsd !== null) {
