@@ -76,7 +76,7 @@ Run the [signed-in Linux check](#signed-in-linux-check) on both architectures be
 
 ### Signed-in Linux check
 
-The [live check](../tests/release/linux-live.ts) spends model usage for one Ace turn and one Neuve review. Run it only with authorization, outside CI, on each native Linux host with the verified release pair first on `PATH`. Use a dedicated test user with an existing [Neuve ChatGPT sign-in and OpenAI review route](../apps/neuve-cli/SETUP.md#review-settings). Check `neuve auth status openai` locally. The check never signs in or changes the review route. Linux chats have the user's host permissions.
+The [live check](../tests/release/linux-live.ts) spends model usage for one Ace turn and one Neuve review. Run it only with authorization, outside CI, on each native Linux host with the verified release pair first on `PATH`. Use a dedicated test user with an existing [Neuve ChatGPT sign-in and OpenAI review route](../apps/neuve-cli/SETUP.md#review-settings). Check `neuve auth status openai` locally. The check never signs in or changes the review route. Without [Kata and KVM](../apps/neuve-cli/SETUP.md#isolates), chats run with the user's host permissions.
 
 From the prepared release checkout with the pinned Bun and dependencies installed, run the following command. Bun drives the check. The installed binary runs the workspace, chat and review.
 
@@ -161,6 +161,14 @@ NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/
 A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. The disposable test host used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and `reconnect_timeout_ms = 120000` in Kata's QEMU configuration.
 
 If even a simple command takes seconds on [nested Apple silicon](https://github.com/openai/tart/issues/1340), check the QEMU guest memory mapping in `/proc/<pid>/smaps` on the Linux host. A nonzero `ShmemPmdMapped` shows that Linux mapped shared guest memory in large pages. If it stays at zero with guest RAM backed by `/dev/shm`, check both the [tmpfs huge page policy](https://docs.kernel.org/admin-guide/mm/transhuge.html#tmpfs-mounts) and [QEMU's `memory-backend-file` alignment](https://www.qemu.org/docs/master/system/invocation.html). The disposable host used `huge=within_size` and `align=2M` together. Ace leaves host tuning to the administrator.
+
+### Check the plan and review across guests
+
+This check uses a model account. Use an installed Linux build with Ace, a disposable Git project and a bare local `origin` so all pushes stay on the test machine. Start `neuve workspace --loopback --repo "$PWD"` after [checking the guest kernel](../apps/neuve-cli/SETUP.md#isolates). In a new channel, ask for a small change with a failing example and a test command. Leave an untracked file in the planning chat and approve the test plan.
+
+Have the planning agent, implementer and reviewer each report `cat /proc/sys/kernel/random/boot_id`, `git rev-parse HEAD` and `git status --short`. Compare the boots with the host and the [work lane handoff](../architecture/decisions/0018-work-lanes.md). Each agent should have its own kernel and only the planner should see the draft. Check that the implementer commits, lands the change and starts a fresh reviewer. The reviewer should inspect the landed commit and run the test independently. After a correction, fetch the plan branch again before reviewing it.
+
+Match the review's head to the commit in the bare remote. Check `neuve ace logs --channel <name> --json` for guest starts and stops and `neuve ace logs --grep build.agent.landed --json` for landings. Archive the channel, check that its guests are gone and reopen it to read the planning draft. The [Linux release check](#signed-in-linux-check) tests a separate chat and review. It does not exercise this handoff.
 
 ## Validate Ace in a second workspace
 

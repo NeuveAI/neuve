@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 async function scratch() {
-  const folder = await mkdtemp(join(tmpdir(), "ace-isolation-"));
+  const folder = await mkdtemp(join(tmpdir(), "ace isolation-"));
   folders.push(folder);
   return folder;
 }
@@ -41,7 +41,7 @@ async function surroundings(
   }
   let said = "";
   const asked: string[] = [];
-  const ran: string[] = [];
+  const ran: ReadonlyArray<string>[] = [];
   const screen = plainScreen(
     async (text) => {
       said += text;
@@ -58,12 +58,12 @@ async function surroundings(
     path: bin,
     supported: true,
     run: async (argv) => {
-      ran.push(argv.join(" "));
+      ran.push(argv);
       return 0;
     },
   });
   if (step.dropped === true) throw new Error("The step is not dropped.");
-  return { step, ran, asked, said: () => said };
+  return { bin, step, ran, asked, said: () => said };
 }
 
 test("only macOS 26 or later on Apple silicon can run Apple's container, and any other machine leaves the offer out", () => {
@@ -78,14 +78,14 @@ test("only macOS 26 or later on Apple silicon can run Apple's container, and any
 });
 
 test("a yes installs Apple's container with Homebrew and starts it with its kernel", async () => {
-  const { step, ran, asked } = await surroundings(["brew"], "y");
+  const { bin, step, ran, asked } = await surroundings(["brew"], "y");
   expect(await step.run()).toBe("applied");
   expect(asked[0]).toContain(
     "Install Apple's container (brew install container) and start it",
   );
-  expect(ran.map((line) => line.replace(/^\S*\/brew /, "brew "))).toEqual([
-    "brew install container",
-    "container system start --enable-kernel-install",
+  expect(ran).toEqual([
+    [join(bin, "brew"), "install", "container"],
+    ["container", "system", "start", "--enable-kernel-install"],
   ]);
 });
 
@@ -96,7 +96,7 @@ test("an installed container is started without asking, and a no to the install 
   expect(await installed.step.run()).toBe("applied");
   expect(installed.asked).toEqual([]);
   expect(installed.ran).toEqual([
-    "container system start --enable-kernel-install",
+    ["container", "system", "start", "--enable-kernel-install"],
   ]);
   const no = await surroundings(["brew"], "n");
   expect(no.step.asks).toBe(true);

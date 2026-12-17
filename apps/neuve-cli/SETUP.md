@@ -20,7 +20,9 @@ Install with `--with ace` and start `neuve workspace --loopback --repo "$PWD"`. 
 
 If there is no graphical opener or the browser doesn't open, run `neuve ace open link` in a private terminal. Paste the entire link into a browser on the same machine. It grants owner access. Keep it out of logs, chat and screenshots. The command refuses redirected input or output and `--json`.
 
-For a separate micro-VM per chat, [configure Kata Containers](#isolates) before creating the channel. Without it commands and edits run in host worktrees with your Linux user permissions. Only give trusted people access. Use `neuve auth list` to check accounts. Saving keys in the desktop keyring requires libsecret and an unlocked Secret Service on the session bus.
+For a separate micro-VM per chat, [configure Kata Containers](#isolates) before creating the channel. Without it commands and edits run in host worktrees with your Linux user permissions. Only give trusted people access.
+
+Use `neuve auth list` to check accounts. Run `neuve ace models` while the workspace is running to include its signed-in accounts. On a headless server the standalone command can fail if it cannot read the desktop keyring. Reading or saving keys there requires libsecret and an unlocked Secret Service on the session bus.
 
 With a reachable systemd user manager the installer registers `dev.neuve.worker.timer`. Check it with `systemctl --user status dev.neuve.worker.timer`. Use `--no-agent` to skip registration. Without a user manager you can still start work on demand. Run `neuve worker start` in the repository to pick up pending jobs. The worker exits when idle.
 
