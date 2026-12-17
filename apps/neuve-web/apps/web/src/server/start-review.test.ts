@@ -218,6 +218,58 @@ test(
 )
 
 test(
+  "the desk previews the bound review when the server asks new work to wait",
+  async () => {
+    const at = join(directory, "shared")
+    const profile = join(directory, "shared-home")
+    await initRepository(at)
+    await commit(at, "base.ts")
+    await git(at, "checkout", "-q", "-b", "feature")
+    await commit(at, "head.ts")
+    const run = join(import.meta.dir, "review-request.server.ts")
+    const script = `
+      const { requestFromWeb } = await import(${JSON.stringify(run)})
+      const { emptyRouting, endpointRef } = await import("@neuve/runtime/routing")
+      const { endpointFetch, writeRouting } = await import("@neuve/runtime/routing-store")
+      const endpoint = {
+        id: "local", baseUrl: "http://127.0.0.1:8081/v1", auth: "none", location: "local",
+        modelId: "review", revision: "fixed", contextWindow: 65536, maxOutputTokens: 4096,
+        verified: { at: new Date().toISOString(), modelId: "review", tools: true, usage: true, structured: true }
+      }
+      const config = emptyRouting()
+      config.endpoints = [endpoint]
+      config.policy = { ...config.policy, enabled: true, localOnly: true, reviews: true, automatic: [endpointRef(endpoint)] }
+      writeRouting(config)
+      await requestFromWeb("main..HEAD")
+      await endpointFetch(endpoint,async () => new Response(null, {status:429,headers:{"retry-after":"300"}}))(endpoint.baseUrl+"/chat/completions",{method:"POST"})
+    `
+    const child = Bun.spawn([process.execPath, "--no-env-file", "-e", script], {
+      cwd: WEB,
+      env: {
+        ...environment(),
+        HOME: profile,
+        XDG_CONFIG_HOME: join(profile, ".config"),
+        NEUVE_REPOSITORY: at,
+      },
+      stdout: "ignore",
+      stderr: "pipe",
+    })
+    const [err, code] = await Promise.all([
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    if (code !== 0) throw new Error(err)
+    expect(await branchPreviewIn(at, profile)).toMatchObject({
+      status: "ready",
+      preview: { route: "local/review" },
+    })
+    await commit(at, "more.ts")
+    expect((await branchPreviewIn(at, profile)).status).toBe("refused")
+  },
+  TEST_MS
+)
+
+test(
   "a branch with nothing ahead, and main with nothing unpushed, are refused",
   async () => {
     await git(repository, "checkout", "-q", "-b", "empty", "main")

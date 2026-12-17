@@ -54,6 +54,26 @@ export const branchReadCycle = (branch: string) =>
     };
   });
 
+/** The first request that bound routing for this cycle's range and plan. */
+export const requestedRoute = (
+  cycleId: string,
+  routingIntent: string,
+  externalContext?: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{ id: string }>`SELECT e.id
+      FROM event_cycles c JOIN events e ON e.seq = c.event_seq
+      WHERE c.cycle_id = ${cycleId} AND e.kind = 'review.requested@1'
+        AND json_extract(e.envelope, '$.payload.pipeline.config.routingIntent') = ${routingIntent}
+        AND json_extract(e.envelope, '$.payload.pipeline.config.externalContext') IS ${externalContext ?? null}
+      ORDER BY e.seq LIMIT 1`;
+    if (!row) return;
+    const request = Option.getOrUndefined(yield* get(row.id))?.event;
+    if (request?.kind === "review.requested@1")
+      return request.payload.pipeline.config;
+  });
+
 export const requestedRunKey = (cycleId: string, runKey: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

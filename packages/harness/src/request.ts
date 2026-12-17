@@ -27,6 +27,7 @@ import {
   ExternalReviewSourceSchema,
   ReviewOriginSchema,
   GitOid,
+  Sha256,
   Ulid,
   type ExternalReviewPin,
   type ExternalReviewSource,
@@ -53,6 +54,7 @@ import {
   CompletedRun,
   PIPELINE_VERSION,
   defaultConfig,
+  keyedStub,
   runKeyFor,
   PipelineConfig,
   precomputeSettings,
@@ -374,6 +376,7 @@ function limitClaudeRoute(
 
 function selectReviewRoute(
   settings: Option.Option<Settings>,
+  config: RoutingConfig,
   pin?: RouteConfig,
   recorded?: PipelineConfig,
 ) {
@@ -386,7 +389,6 @@ function selectReviewRoute(
         : (pin ?? saved);
     return { route, decision: recorded.decision };
   }
-  const config = readRouting();
   const ref = pin && reviewRouteRef(pin);
   if (!routeReviews(config, ref))
     return { route: pin ?? settingsRoute(settings) };
@@ -535,10 +537,17 @@ export const requesterAttribution = (requester: Requester) => {
   return { actor, registration };
 };
 
+/** Ace can pin the settings before submission without choosing a second model for shared work. */
+export const ReviewHandoff = z.union([
+  PipelineConfig,
+  z.strictObject({ routingIntent: Sha256, externalContext: Sha256.optional() }),
+]);
+export type ReviewHandoff = z.infer<typeof ReviewHandoff>;
+
 export type ReviewOptions = {
   readonly runtimes?: Pick<RuntimeRegistryShape, "capabilities"> | undefined;
   readonly requestId?: string | undefined;
-  readonly frozenConfig?: PipelineConfig | undefined;
+  readonly frozenConfig?: ReviewHandoff | undefined;
   readonly location: StoreLocation;
   readonly repository: string;
   readonly branchCheckout?: string | undefined;
@@ -573,49 +582,123 @@ export type ReviewOptions = {
   readonly readings?: ReadingsConfig | undefined;
 };
 
-/** Shared settings resolution. Preparing intent never writes a review. */
-export const prepareReviewConfig = (
-  options: Pick<
-    ReviewOptions,
-    "sections" | "deadline" | "stub" | "route" | "runtimes"
-  > &
-    Partial<Pick<ReviewOptions, "readings">>,
+type ReviewPreferences = Pick<
+  ReviewOptions,
+  | "sections"
+  | "deadline"
+  | "stub"
+  | "route"
+  | "runtimes"
+  | "readings"
+  | "hybridSearch"
+>;
+
+/** Capture one settings snapshot before considering volatile availability. */
+const reviewPreferences = (options: ReviewPreferences) =>
+  Effect.try({
+    try: () => {
+      const settings = readSettings();
+      const routing = readRouting();
+      const deadline =
+        "deadline" in options ? options.deadline : reviewDeadline(settings);
+      const sections =
+        "sections" in options
+          ? options.sections
+          : sectionsConfig(reviewResponsibilitySections(settings));
+      const readings =
+        "readings" in options ? options.readings : readingsConfig(settings);
+      const make = (route: RouteConfig) =>
+        defaultConfig(options.stub, route, deadline, sections, readings);
+      const routingIntent = routeReviews(
+        routing,
+        options.route && reviewRouteRef(options.route),
+      )
+        ? sha256Hex(
+            canonicalJson({
+              pipeline: PIPELINE_VERSION,
+              policy: routingVersion(routing),
+              pin: options.route !== undefined,
+              effort: reviewEffort(settings),
+              summaries: reviewReasoningSummaries(settings),
+              hybrid: !!options.hybridSearch,
+              ...make(options.route ?? settingsRoute(settings)),
+              stub: keyedStub(options.stub),
+            }),
+          )
+        : undefined;
+      return { options, settings, routing, routingIntent, make };
+    },
+    catch: reviewError,
+  });
+
+const reviewError = (cause: unknown) =>
+  cause instanceof Error
+    ? cause
+    : new Error("Cannot prepare the review route.");
+
+type Preferences = Effect.Success<ReturnType<typeof reviewPreferences>>;
+
+/** Recheck access and the runtime contract even when joining an already recorded run. */
+const checkReviewRoute = (
+  config: PipelineConfig,
+  runtimes?: ReviewOptions["runtimes"],
+) =>
+  Effect.gen(function* () {
+    yield* Effect.try({
+      try: () => enforceRoute(reviewRouteRef(config.route)),
+      catch: reviewError,
+    });
+    if (runtimes) yield* routeOwnsLoop(config.route, runtimes);
+    return config;
+  });
+
+const resolveReviewConfig = (
+  preferences: Preferences,
   recorded?: PipelineConfig,
 ) =>
   Effect.gen(function* () {
-    const settings = yield* Effect.sync(() => readSettings());
-    const deadline =
-      "deadline" in options ? options.deadline : reviewDeadline(settings);
-    // Responsibility sections: frozen unless the user's settings turn them off, so a run
-    // with them off keeps its key.
-    const sections =
-      "sections" in options
-        ? options.sections
-        : sectionsConfig(reviewResponsibilitySections(settings));
-    // The section readings: the options' block, else the one the user's settings give.
-    const readings =
-      "readings" in options ? options.readings : readingsConfig(settings);
+    const { options, settings, routing, routingIntent, make } = preferences;
     const config = yield* Effect.try({
       try: () => {
         const { route, decision } = selectReviewRoute(
           settings,
+          routing,
           options.route,
           recorded,
         );
-        enforceRoute(reviewRouteRef(route));
+        const binding = recorded?.decision
+          ? recorded.routingIntent
+          : routingIntent;
         return PipelineConfig.parse({
-          ...defaultConfig(options.stub, route, deadline, sections, readings),
+          ...make(route),
           ...(decision ? { decision } : {}),
+          ...(binding ? { routingIntent: binding } : {}),
         });
       },
-      catch: (cause) =>
-        cause instanceof Error
-          ? cause
-          : new Error("Cannot prepare the review route."),
+      catch: reviewError,
     });
-    if (options.runtimes !== undefined)
-      yield* routeOwnsLoop(config.route, options.runtimes);
-    return config;
+    return yield* checkReviewRoute(config, options.runtimes);
+  });
+
+/** Shared settings resolution. Preparing intent never writes a review. */
+export const prepareReviewConfig = (
+  options: ReviewPreferences,
+  recorded?: PipelineConfig,
+) =>
+  Effect.gen(function* () {
+    return yield* resolveReviewConfig(
+      yield* reviewPreferences(options),
+      recorded,
+    );
+  });
+
+/** The channel persists this before the review request transaction has a cycle to bind. */
+export const prepareReviewHandoff = () =>
+  Effect.gen(function* () {
+    const preferences = yield* reviewPreferences({});
+    if (preferences.routingIntent)
+      return { routingIntent: preferences.routingIntent };
+    return yield* resolveReviewConfig(preferences);
   });
 
 const localBranches = (repository: string, filter: string) =>
@@ -718,6 +801,32 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
       );
     }
     return undefined;
+  });
+
+/** Calls for the same cycle already agree on the source range and pinned plan. */
+const sharedReviewConfig = (
+  cycle: { cycleId: string; bound: boolean } | undefined,
+  routingIntent: string | undefined,
+  externalContext?: string,
+) =>
+  Effect.gen(function* () {
+    if (!cycle?.bound || !routingIntent) return;
+    const stored = yield* Cycles.requestedRoute(
+      cycle.cycleId,
+      routingIntent,
+      externalContext,
+    );
+    if (stored) return readData(PipelineConfig, stored);
+  });
+
+/** A desk preview of an existing review describes the run the caller would join. */
+export const boundReviewDecision = (range: Range, branch: string) =>
+  Effect.gen(function* () {
+    const { routingIntent } = yield* reviewPreferences({});
+    if (!routingIntent) return;
+    const cycle = yield* selectReviewCycle(range, { branch });
+    const saved = yield* sharedReviewConfig(cycle, routingIntent);
+    if (saved) return (yield* checkReviewRoute(saved)).decision;
   });
 
 /** Review requests are recorded with this hash as their correlation ID and matched by it, so the hashed shape, `scope` included, must not change. */
@@ -823,40 +932,9 @@ export const requestReview = (options: ReviewOptions) =>
       options.requestId === undefined
         ? Option.none()
         : yield* Log.get(requestId);
-    const prior =
-      Option.isSome(recorded) &&
-      recorded.value.event.kind === "review.requested@1"
-        ? readData(PipelineConfig, recorded.value.event.payload.pipeline.config)
-        : undefined;
-    const { localPlan: _localPlan, ...preparedConfig } = options.frozenConfig
-      ? PipelineConfig.parse(options.frozenConfig)
-      : yield* Effect.gen(function* () {
-          const config = yield* prepareReviewConfig(options, prior);
-          return {
-            ...config,
-            ...(contextIdentity ? { externalContext: contextIdentity } : {}),
-            ...(options.hybridSearch
-              ? {
-                  hybridSearch: yield* frozenHybridSearch(
-                    options,
-                    range,
-                    config,
-                  ),
-                }
-              : {}),
-          };
-        });
-    if (options.frozenConfig !== undefined && options.runtimes !== undefined)
-      yield* routeOwnsLoop(preparedConfig.route, options.runtimes);
-    if (options.frozenConfig !== undefined)
-      yield* Effect.try({
-        try: () => enforceRoute(reviewRouteRef(preparedConfig.route)),
-        catch: (cause) =>
-          cause instanceof Error
-            ? cause
-            : new Error("Cannot check routing policy."),
-      });
-    if (preparedConfig.externalContext !== contextIdentity)
+    const frozen =
+      options.frozenConfig && ReviewHandoff.parse(options.frozenConfig);
+    if (frozen && frozen.externalContext !== contextIdentity)
       throw new Error(
         "Frozen review configuration does not match its external context",
       );
@@ -955,29 +1033,76 @@ export const requestReview = (options: ReviewOptions) =>
         : undefined;
     // The cycle, the generation and the append are one write transaction (`BEGIN IMMEDIATE`), so
     // two first requests for the same range and plan cannot open two cycles or pick different generations.
-    return yield* sql.withTransaction(
+    const admit = (searched?: PipelineConfig) =>
       Effect.gen(function* () {
         const previous = Option.isSome(recorded)
           ? recorded
           : yield* Log.get(requestId);
-        if (Option.isSome(previous)) {
-          const event = previous.value.event;
-          const saved =
-            event.kind === "review.requested@1"
-              ? readData(PipelineConfig, event.payload.pipeline.config)
-              : undefined;
-          // A concurrent first request can commit between the initial read and BEGIN IMMEDIATE.
-          const bound =
-            saved?.decision && !options.frozenConfig && !prior
-              ? yield* prepareReviewConfig(options, saved)
-              : undefined;
-          const current = bound
-            ? { ...preparedConfig, ...bound }
-            : preparedConfig;
+        const event = Option.getOrUndefined(previous)?.event;
+        const saved =
+          event?.kind === "review.requested@1"
+            ? readData(PipelineConfig, event.payload.pipeline.config)
+            : undefined;
+        const cycle = event
+          ? undefined
+          : yield* selectReviewCycle(range, branchSelection);
+        const selected = yield* Effect.gen(function* () {
+          if (frozen && "route" in frozen)
+            return yield* checkReviewRoute(frozen, options.runtimes);
+          if (saved && frozen) {
+            if (
+              saved.routingIntent !== frozen.routingIntent ||
+              saved.externalContext !== contextIdentity
+            )
+              return yield* Effect.fail(
+                new Error(
+                  "Review request identity was reused for different settings.",
+                ),
+              );
+            return yield* checkReviewRoute(saved, options.runtimes);
+          }
+          const preferences = yield* reviewPreferences(options);
+          if (frozen && frozen.routingIntent !== preferences.routingIntent)
+            return yield* Effect.fail(
+              new Error(
+                "Review settings changed before submission. Request the review again.",
+              ),
+            );
+          const recordedRoute =
+            saved ??
+            (yield* sharedReviewConfig(
+              cycle,
+              preferences.routingIntent,
+              contextIdentity,
+            ));
+          if (
+            !recordedRoute &&
+            searched &&
+            searched.routingIntent === preferences.routingIntent
+          )
+            return yield* checkReviewRoute(searched, options.runtimes);
+          return yield* resolveReviewConfig(preferences, recordedRoute);
+        });
+        // The manifest reads Git and search caches outside the writer. A concurrent binding
+        // can change the window, in which case the other manifest is the one the run reads.
+        const search = !frozen && options.hybridSearch;
+        if (
+          search &&
+          (!searched ||
+            canonicalJson(precomputeSettings(searched)) !==
+              canonicalJson(precomputeSettings(selected)))
+        )
+          return { searchFor: selected };
+        const { localPlan: _localPlan, ...preparedConfig } = {
+          ...selected,
+          ...(contextIdentity ? { externalContext: contextIdentity } : {}),
+          ...(search ? { hybridSearch: searched!.hybridSearch! } : {}),
+        };
+        if (event) {
           const config =
             saved?.localPlan !== undefined
-              ? { ...current, localPlan: saved.localPlan }
-              : current;
+              ? { ...preparedConfig, localPlan: saved.localPlan }
+              : preparedConfig;
           if (
             event.kind !== "review.requested@1" ||
             event.actor !== actor ||
@@ -1019,7 +1144,6 @@ export const requestReview = (options: ReviewOptions) =>
             ...(association ? { association } : {}),
           } satisfies ReviewRequest;
         }
-        const cycle = yield* selectReviewCycle(range, branchSelection);
         const cycleId = cycle?.cycleId ?? mintUlid();
         const joined = cycle?.bound === true;
         const plan =
@@ -1219,6 +1343,13 @@ export const requestReview = (options: ReviewOptions) =>
         };
         yield* Log.append(request.events);
         return request;
-      }),
-    );
+      });
+    let result: ReviewRequest | { searchFor: PipelineConfig } =
+      yield* sql.withTransaction(admit());
+    while ("searchFor" in result) {
+      const config = result.searchFor;
+      const hybridSearch = yield* frozenHybridSearch(options, range, config);
+      result = yield* sql.withTransaction(admit({ ...config, hybridSearch }));
+    }
+    return result;
   });

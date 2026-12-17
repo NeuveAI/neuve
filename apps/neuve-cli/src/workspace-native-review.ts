@@ -35,12 +35,12 @@ import {
   resolveStoreLocation,
   sha256Hex,
 } from "@neuve/records-core";
-import { PipelineConfig } from "@neuve/harness/config";
 import {
   CommandLineReview,
   commandLineReviewIntent,
   commandLineReviewRole,
-  prepareReviewConfig,
+  prepareReviewHandoff,
+  ReviewHandoff,
   reviewCommitCount,
   requestReview,
 } from "@neuve/harness/request";
@@ -174,8 +174,10 @@ export function nativeReviewCallbacks(
     readonly project: string;
     readonly job: number;
   }) => Promise<unknown> = keepWorkerFor,
-  prepareConfig: () => Effect.Effect<PipelineConfig, unknown> = () =>
-    prepareReviewConfig({}),
+  prepareConfig: () => Effect.Effect<
+    ReviewHandoff,
+    unknown
+  > = prepareReviewHandoff,
 ): Required<NativeReviewCallbacks> {
   const admissions = new Map<string, Promise<NativeReviewResult>>();
   const serialize = async (
@@ -283,7 +285,7 @@ export function nativeReviewCallbacks(
               : (h.sourceBranch ?? h.branch),
             branchCheckout: h.cwd,
             branchHeadRef: h.headRef,
-            frozenConfig: PipelineConfig.parse(prepared.config),
+            frozenConfig: ReviewHandoff.parse(prepared.config),
             origin: h.origin,
             externalSources: h.externalSources,
             requester: {

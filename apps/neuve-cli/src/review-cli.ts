@@ -953,7 +953,7 @@ export type RangeReviewOptions = {
   readonly branchHeadRef?: string | undefined;
   readonly requester?: Request.Requester | undefined;
   readonly requestId?: string | undefined;
-  readonly frozenConfig?: Config.PipelineConfig | undefined;
+  readonly frozenConfig?: Request.ReviewHandoff | undefined;
   readonly origin?: ReviewOrigin | undefined;
   readonly externalSources?: readonly ExternalReviewSource[] | undefined;
   readonly route?: string | undefined;

@@ -6,7 +6,7 @@ import {
   type Endpoint,
   type RoutingConfig,
 } from "@neuve/runtime/routing";
-import { writeRouting } from "@neuve/runtime/routing-store";
+import { endpointFetch, writeRouting } from "@neuve/runtime/routing-store";
 
 export const reviewEndpoint: Endpoint = {
   id: "workstation",
@@ -24,6 +24,18 @@ export const reviewEndpoint: Endpoint = {
     usage: true,
     structured: true,
   },
+};
+
+/** Record a real retry hint in the isolated registry without contacting a server. */
+export const delayReview = async (endpoint: Endpoint) => {
+  const delay = Object.assign(
+    async () =>
+      new Response(null, { status: 429, headers: { "retry-after": "300" } }),
+    { preconnect: fetch.preconnect },
+  );
+  await endpointFetch(endpoint, delay)(endpoint.baseUrl + "/chat/completions", {
+    method: "POST",
+  });
 };
 
 export async function withReviewRouting(

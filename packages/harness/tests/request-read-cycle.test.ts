@@ -28,12 +28,14 @@ import { AccountStatus } from "@neuve/runtime/status";
 import { endpointRef } from "@neuve/runtime/routing";
 import { OPUS_ROUTE, compatibleRoute } from "../src/route.ts";
 import {
+  delayReview,
   reviewEndpoint,
   withReviewRouting,
 } from "./fixtures/review-routing.ts";
 import { publishSettled } from "../src/publish-sections.ts";
 import {
   prepareReviewConfig,
+  prepareReviewHandoff,
   previewReviewRoute,
   requestReview,
   resolveNamedRoute,
@@ -292,6 +294,136 @@ test("pinned and Automatic Claude reviews freeze the same account limits through
       snapshots.mockRestore();
     }
   }));
+
+// Each caller owns its request event, even when the work belongs to one run.
+test(
+  "new callers join the first review before live limits can change its deployment",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const repo = fixture();
+      const other = { ...reviewEndpoint, id: "other", revision: "revision-2" };
+      config.endpoints.push(other);
+      config.policy = {
+        ...config.policy,
+        enabled: true,
+        reviews: true,
+        automatic: [endpointRef(reviewEndpoint), endpointRef(other)],
+      };
+      save();
+      const automatic = { frozenConfig: undefined };
+      const first = await repo.run(repo.request(repo.head, automatic));
+      expect(first.config.route).toEqual(compatibleRoute(reviewEndpoint));
+      await delayReview(reviewEndpoint);
+      expect(previewReviewRoute().model).toEqual(endpointRef(other));
+      const human = { _tag: "Human", email: "reviewer@example.test" } as const;
+      const second = await repo.run(
+        repo.request(repo.head, { ...automatic, requester: human }),
+      );
+      expect(second.actor).not.toEqual(first.actor);
+      expect(second.events.at(-1)?.id).not.toEqual(first.events.at(-1)?.id);
+      expect(second.config).toEqual(first.config);
+      expect(second.dedupeKey).toBe(first.dedupeKey);
+      expect(await repo.run(reviewJobs)).toHaveLength(1);
+      const changed = await repo.run(
+        repo.request(repo.head, {
+          ...automatic,
+          deadline: Duration.minutes(30),
+        }),
+      );
+      expect(changed.config.route).toEqual(compatibleRoute(other));
+      expect(changed.dedupeKey).not.toBe(first.dedupeKey);
+      const pinned = await repo.run(
+        repo.request(repo.head, {
+          ...automatic,
+          route: compatibleRoute(other),
+        }),
+      );
+      expect(pinned.config.decision?.source).toBe("pin");
+      expect(pinned.dedupeKey).not.toBe(first.dedupeKey);
+      await delayReview(other);
+      expect(previewReviewRoute().source).toBe("hold");
+      const statuses = spyOn(AccountStore, "readStatuses");
+      try {
+        const after = await repo.run(repo.request(repo.head, automatic));
+        expect(after.dedupeKey).toBe(first.dedupeKey);
+        expect(statuses).not.toHaveBeenCalled();
+      } finally {
+        statuses.mockRestore();
+      }
+      expect(await repo.run(reviewJobs)).toHaveLength(3);
+      const head = repo.commit("new work");
+      await expect(repo.run(repo.request(head, automatic))).rejects.toThrow(
+        "on hold",
+      );
+      config.policy.automatic = [endpointRef(other)];
+      save();
+      await expect(
+        repo.run(repo.request(repo.head, automatic)),
+      ).rejects.toThrow("on hold");
+    }),
+  15000,
+);
+
+// The desk and Ace assign their own identities before the admission transaction.
+test(
+  "concurrent Ace and desk requests read capacity once and recover their own events",
+  () =>
+    withReviewRouting(async (config, save) => {
+      const repo = fixture();
+      const model = endpointRef(reviewEndpoint);
+      config.policy = {
+        ...config.policy,
+        enabled: true,
+        reviews: true,
+        automatic: [model],
+      };
+      save();
+      const statuses = spyOn(AccountStore, "readStatuses").mockReturnValue([]);
+      try {
+        const frozenConfig = await Effect.runPromise(prepareReviewHandoff());
+        expect(frozenConfig).not.toHaveProperty("route");
+        expect(statuses).not.toHaveBeenCalled();
+        const ace = { requestId: mintUlid(), frozenConfig };
+        const [first, second] = await repo.run(
+          Effect.all(
+            [
+              repo.request(repo.head, ace),
+              repo.request(repo.head, {
+                frozenConfig: undefined,
+                requester: { _tag: "Human", email: "reviewer@example.test" },
+              }),
+            ],
+            { concurrency: 2 },
+          ),
+        );
+        expect(first.dedupeKey).toBe(second.dedupeKey);
+        expect(first.config).toEqual(second.config);
+        expect(statuses).toHaveBeenCalledTimes(1);
+        expect(await repo.run(reviewJobs)).toHaveLength(1);
+        config.policy.automatic = [];
+        save();
+        const recovered = await repo.run(repo.request(repo.head, ace));
+        expect(recovered.config).toEqual(first.config);
+        await expect(
+          repo.run(repo.request(repo.head, { frozenConfig })),
+        ).rejects.toThrow("settings changed");
+        const latest = await Effect.runPromise(prepareReviewHandoff());
+        await expect(
+          repo.run(repo.request(repo.head, { ...ace, frozenConfig: latest })),
+        ).rejects.toThrow("identity");
+        config.endpoints = [];
+        save();
+        await expect(repo.run(repo.request(repo.head, ace))).rejects.toThrow(
+          "changed or was removed",
+        );
+        expect(await repo.run(reviewJobs)).toHaveLength(1);
+        expect(statuses).toHaveBeenCalledTimes(1);
+      } finally {
+        statuses.mockRestore();
+      }
+    }),
+  15000,
+);
 
 // An earlier route survives changed policy preferences. A revoked destination cannot resume.
 test(

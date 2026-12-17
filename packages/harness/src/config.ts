@@ -104,6 +104,8 @@ const FrozenConfig = z.strictObject({
   route: RouteConfig,
   /** Admission facts belong to the request, never the computation identity. */
   decision: RouteDecision.optional(),
+  /** Stable review preferences before looking at account limits or server availability. */
+  routingIntent: Sha256.optional(),
   budgets: z.strictObject({
     turnLimits: z.strictObject({
       frame: z.int().min(1).optional(),
@@ -303,6 +305,7 @@ const keyedRoute = (route: AnyRouteConfig) => {
  */
 export const publishedConfig = ({
   decision: _decision,
+  routingIntent: _routingIntent,
   ...config
 }: PipelineConfig): unknown =>
   JSON.parse(JSON.stringify({ ...config, route: keyedRoute(config.route) }));

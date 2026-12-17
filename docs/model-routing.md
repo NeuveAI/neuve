@@ -105,7 +105,9 @@ Pin an immutable deployment revision and test tools, usage and structured output
 neuve review main..HEAD --route endpoint:studio
 ```
 
-Retries and recovery use the same deployment. Input must fit half its window and leave room for the output cap. Native Claude Code and Codex keep their sign-ins and tools. If you allowlist a Claude Code alias for reviews, include the full model name it resolves to. Native Codex currently lacks the capabilities needed for final review.
+Ace, the desk and the CLI share a review of the same commits, plan and sources with the same settings and routing policy. Each caller gets its own request. A change in available capacity affects new work. Joining, retrying or recovering the review keeps its original deployment and rechecks access.
+
+Input must fit half the deployment's window and leave room for the output cap. Native Claude Code and Codex keep their sign-ins and tools. If you allowlist a Claude Code alias for reviews, include the full model name it resolves to. Native Codex currently lacks the capabilities needed for final review.
 
 ## Read the report
 

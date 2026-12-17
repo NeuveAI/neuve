@@ -2,7 +2,7 @@ import { Effect, Option } from "effect"
 import { JobQueue, Log, ReviewProgress, Worker } from "@neuve/records-core"
 import type { StoreLocation } from "@neuve/records-core"
 import { heldForAccount, readHeldReviews } from "@neuve/harness/held-reviews"
-import { previewReviewRoute } from "@neuve/harness/request"
+import { boundReviewDecision, previewReviewRoute } from "@neuve/harness/request"
 import { REVIEW_STAGES } from "@workspace/ui/neuve/states/review-start"
 import type {
   ReviewStage,
@@ -118,7 +118,15 @@ export async function branchPreview(): Promise<Preview> {
       status: "refused",
       message: `${branch} has nothing ahead of ${base}. Commit to it or check out another branch.`,
     }
-  const { model, reason } = previewReviewRoute()
+  const bound = await readRecords("web.start.route", () =>
+    boundReviewDecision(
+      { baseRef: mergeBase, baseOid: mergeBase, headOid },
+      branch
+    )
+  ).catch((error: unknown) => {
+    if (!(error instanceof NoStore)) throw error
+  })
+  const { model, reason } = bound ?? previewReviewRoute()
   if (!model) return { status: "refused", message: reason }
   const provider = model.provider.startsWith("endpoint:")
     ? model.provider.split(":")[1]
