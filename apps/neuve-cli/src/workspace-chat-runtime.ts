@@ -5,13 +5,13 @@ import { config } from "@ace/host/host-config";
 import { createCatalogue } from "@ace/channel/models";
 import { StorageProfile } from "../../../scripts/pi-storage.ts";
 import { Starter, storeLocationIn } from "@neuve/records-core";
+import { SharedWork } from "@neuve/records-core/shared-work";
 import {
   budgetSharedWork,
   closeWorkerBudget,
   workerBudget,
 } from "../../../packages/harness/src/budget/local.ts";
-import { repositoryOwner } from "../../../packages/harness/src/budget/owner.ts";
-import { acquirePool } from "../../../packages/harness/src/budget/pool.ts";
+import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { type Models, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -234,8 +234,80 @@ function sourceModels(
     },
   };
 }
+type AskAgent = NonNullable<BridgeOptions["askAgent"]>;
+
+/** A chat's native process and VM share one place until both have stopped. */
+function channelAgents() {
+  type Place = {
+    users: Set<() => void>;
+    queued: boolean;
+    grant: Awaited<ReturnType<AskAgent>>;
+  };
+  const places = new Map<number, Place>();
+  const opening = new SharedWork<void>();
+  const askAgent: AskAgent = async ({
+    chat,
+    command,
+    folder,
+    signal,
+    onQueued,
+  }) => {
+    signal.throwIfAborted();
+    const place = places.get(chat) ?? {
+      users: new Set<() => void>(),
+      queued: false,
+      grant: undefined,
+    };
+    places.set(chat, place);
+    const queued = () => onQueued?.();
+    place.users.add(queued);
+    const release = async () => {
+      if (!place.users.delete(queued) || place.users.size) return;
+      places.delete(chat);
+      await place.grant?.release();
+    };
+    try {
+      if (place.queued) queued();
+      if (!place.grant) {
+        await opening.run({
+          scope: "agent",
+          key: String(chat),
+          signal,
+          run: async (shared) => {
+            const grant = await acquireAgent({
+              folder,
+              command,
+              signal: shared,
+              onQueued: () => {
+                place.queued = true;
+                for (const notify of place.users) notify();
+              },
+            });
+            if (shared.aborted) {
+              await grant?.release();
+              shared.throwIfAborted();
+            }
+            place.queued = false;
+            place.grant = grant;
+            return { kind: "succeeded", value: undefined };
+          },
+        });
+      }
+      signal.throwIfAborted();
+      if (place.grant) return { release };
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    await release();
+    return undefined;
+  };
+  return { askAgent, holdsAgent: (chat: number) => !!places.get(chat)?.grant };
+}
+
 export type WorkerChatRuntime = {
   models: Models;
+  askAgent: AskAgent;
   holdsAgent(chat: number): boolean;
   owns(provider: string): boolean;
   ownTools(provider: string): boolean;
@@ -336,10 +408,11 @@ export async function workspaceChatRuntime(
   channel?: string,
   executor?: BridgeOptions["executor"],
 ): Promise<WorkerChatRuntime> {
+  const agents = channelAgents();
   if (!sources)
     return {
       models: native,
-      holdsAgent: () => false,
+      ...agents,
       owns: () => false,
       ownTools: () => false,
       extensions: [],
@@ -393,16 +466,7 @@ export async function workspaceChatRuntime(
   });
   const bridge = new ChatRuntimeBridge({
     registry: sources.registry,
-    askAgent: ({ folder, command, signal, onQueued }) =>
-      acquirePool({
-        pool: "agent",
-        owner: repositoryOwner(folder),
-        command: [command],
-        cwd: folder,
-        held: process.env.NEUVE_POOLS_HELD,
-        signal,
-        onQueued,
-      }),
+    askAgent: agents.askAgent,
     channel,
     ...(executor === undefined ? {} : { executor }),
     ...(recovery === undefined ? {} : { recovery: recovery.driver }),
@@ -415,7 +479,7 @@ export async function workspaceChatRuntime(
     const extension = chatRuntimeExtension(bridge, layer.owns, approvalRecords);
     return {
       models: sourceModels(layer.models, native, sources),
-      holdsAgent: (chat) => bridge.holdsAgent(chat),
+      ...agents,
       owns: layer.owns,
       ownTools: layer.ownTools,
       extensions: extension.extensions,

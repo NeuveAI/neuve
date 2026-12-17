@@ -17,6 +17,7 @@ import { frozen } from "./compute";
 import { config } from "./config";
 import { config as host, settleIsolates } from "./host-config";
 import { chatRefs, clonedFolders, teardownChannel } from "./isolate";
+import { acquireAgent } from "../../../packages/harness/src/budget/pool.ts";
 import { forkLane } from "./fork-origin";
 import { refusal } from "./http";
 import { models as providers } from "./keys";
@@ -267,6 +268,7 @@ async function disposeIsolates(record: catalog.Listing, abandon = false): Promis
 	try {
 		const lanes = catalog.paths(record.id).lanes;
 		const kept = await teardownChannel({
+			admit: acquireAgent,
 			root: host.isolates ?? join(config.home, "isolates"), absent: !host.isolates, abandon, left: !record.isolated, channel: record.id, project: record.project, log,
 			// As the channel's worker names them, so a lane's snapshot is keyed by its branch.
 			...(host.lanes && lanes ? { lanes: { lanes, name: record.prefix || record.name } } : {}),

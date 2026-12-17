@@ -79,6 +79,9 @@ const isReply = (line: unknown): line is Reply =>
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
+type AgentPlace = { release(): void | Promise<void> };
+export type AdmitIsolate = (input: { chat: number; folder: string; command: string; signal: AbortSignal }) => Promise<AgentPlace | undefined>;
+
 export type IsolateOptions = {
 	/** The host directory that holds mirrors, the image recipe and the server. */
 	root: string;
@@ -92,6 +95,8 @@ export type IsolateOptions = {
 	lanes?: { lanes: string; name: string };
 	/** Host folders every isolate sees read-only at the given path, such as installed skills. */
 	shared?: { source: string; target: string }[];
+	/** Reserve this chat's place before boot, sharing it with a native agent when present. */
+	admit?: AdmitIsolate;
 	neuve?: NeuveHost;
 	/** The local container command. */
 	container?: string;
@@ -531,6 +536,7 @@ export type TeardownOptions = {
 	channel: string;
 	project: string;
 	chat: number;
+	admit?: AdmitIsolate;
 	lanes?: Lanes;
 	container?: string;
 	/** The runtime can't be asked, so only what the host holds of the isolate is cleaned up. */
@@ -592,7 +598,7 @@ async function sentSnapshot(project: string, channel: string, chat: number, cwd:
  * deleted. The teardown with the container back replaces that snapshot with the VM's own. A folder whose unlanded commits came without their working tree, or whose work holds a
  * submodule, keeps the chat's refs too, since only the VM has the rest.
  */
-export async function teardown({ root, channel, project, chat, lanes, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
+export async function teardown({ root, channel, project, chat, lanes, admit, container = localContainer, absent = false, left = false, log, signal }: TeardownOptions): Promise<Teardown> {
 	const name = isolateName(channel, chat);
 	const mirror = mirrorOf(root, project);
 	/** The submodule mirrors this teardown saved into, whose chat refs go with the project's. */
@@ -600,7 +606,14 @@ export async function teardown({ root, channel, project, chat, lanes, container 
 	const started = performance.now();
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
-	const state = absent ? undefined : await runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
+	const inspect = () => runtime.state(name, channel, chat, argv => run(argv, undefined, signal));
+	let state = absent ? undefined : await inspect();
+	const place = state && state !== "missing" && state !== "running"
+		? await admit?.({ chat, folder: project, command: `${container} start ${name}`, signal: signal ?? new AbortController().signal })
+		: undefined;
+	await using _place = place && { [Symbol.asyncDispose]: async () => place.release() };
+	// A stopped guest can disappear or be replaced while its snapshot waits for capacity.
+	if (place) state = await inspect();
 	if (state !== "missing") {
 		if (!absent && state !== "running") await must([...cli, "start", name], undefined, signal);
 		const stop = async () => { if (!absent) await must([...cli, "stop", "--time", "1", name], undefined, signal); };
@@ -810,7 +823,7 @@ async function channelChats(channel: string, container: string, running: boolean
 	});
 }
 
-export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, neuve, log }: IsolateOptions): Isolates {
+export function isolates({ root, channel, project, lanes, shared = [], container = localContainer, ping = PING_INTERVAL, door, admit, neuve, log }: IsolateOptions): Isolates {
 	const runtime = isolateRuntime(container);
 	const { cli } = runtime;
 	const unavailable = "This chat's isolate could not start, so nothing ran. " + (container === "docker"
@@ -913,6 +926,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 		#clones = new Set<string>();
 		#queue: Promise<unknown> = Promise.resolve();
 		#stopping = false;
+		#place: AgentPlace | undefined;
 		#cut = new AbortController();
 
 		constructor(readonly chat: ConversationId) {
@@ -960,16 +974,25 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				if (!existingOnly && this.link.attached && this.#clones.has(cwd)) return;
 				const started = performance.now();
 				const signal = AbortSignal.any([this.#cut.signal, closing.signal]);
-				const state = await this.#state(signal);
-				if (state === "missing") {
-					if (existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
-					await this.#create(signal);
-				} else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
+				const place = this.#place ?? await admit?.({ chat: this.chat, folder: project, command: `${container} exec ${this.name}`, signal });
+				let state: string;
+				try {
+					signal.throwIfAborted();
+					state = await this.#state(signal);
+					if (state === "missing" && existingOnly) throw new FileReadError(410, "The chat's isolate is gone");
+					if (state === "missing") await this.#create(signal);
+					else if (state !== "running") await must([...cli, "start", this.name], undefined, signal);
+					this.#place = place;
+				} catch (error) {
+					// A later inspection failure does not release a VM still serving another call.
+					if (!this.#place) await place?.release();
+					throw error;
+				}
 				if (!this.link.attached) {
 					try {
 						if (state !== "missing") await runtime.verify(this.name, args => must([...cli, ...args], undefined, signal));
 					} catch (error) {
-						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).catch(() => {});
+						await must([...cli, "stop", "--time", "1", this.name], undefined, signal).then(() => this.#release(), () => {});
 						throw error;
 					}
 					// A VM made by an earlier build lacks this build's server script.
@@ -1868,6 +1891,12 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				.catch((error: unknown) => log("warn", "isolate.push.failed", { chat: this.chat, isolate: this.name, cwd, message: String(error) }))));
 		}
 
+		async #release() {
+			const place = this.#place;
+			this.#place = undefined;
+			await place?.release();
+		}
+
 		stop(force = false): Promise<void> {
 			return this.#serial(async () => {
 				if (!force && (this.calls || this.#pushing.size || [...this.#sockets].some((ws) => !ws.data.closed))) return this.waitPushAcknowledgements();
@@ -1882,9 +1911,11 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 						if (await Promise.race([child.exited.then(() => true), Bun.sleep(STOP_WAIT).then(() => false)]) === false) child.kill();
 					}
 					// A server that died leaves its VM running, so the VM's own state decides.
-					if (await this.#state(this.#cut.signal) !== "running") return;
-					await must([...cli, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
-					log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
+					if (await this.#state(this.#cut.signal) === "running") {
+						await must([...cli, "stop", "--time", "1", this.name], undefined, this.#cut.signal);
+						log("info", "isolate.stop", { chat: this.chat, isolate: this.name, ms: Math.round(performance.now() - started) });
+					}
+					await this.#release();
 				} finally {
 					this.#stopping = false;
 					await this.waitPushAcknowledgements();
@@ -2019,7 +2050,7 @@ export function isolates({ root, channel, project, lanes, shared = [], container
 				await target.stop(true);
 				// A push still running finishes first, so its commits arrive before the VM goes.
 				await target.settled();
-				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(lanes ? { lanes } : {}), container, log, signal: shared }));
+				const value = await target.serial(() => teardown({ root, channel, project, chat, ...(admit ? { admit } : {}), ...(lanes ? { lanes } : {}), container, log, signal: shared }));
 				await target.forget();
 				return { kind: "succeeded", value };
 			} });

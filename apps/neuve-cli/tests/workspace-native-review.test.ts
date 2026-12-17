@@ -1061,7 +1061,7 @@ for (const route of ["host", "isolate"] as const) {
                 }
               : {
                   message:
-                    "Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.",
+                    "Neuve isn't set up for this project. Ask the person to run neuve setup in the project on the workspace host.",
                 }),
           });
         }),
@@ -2265,7 +2265,7 @@ test("only a build's reviewer can list its implementers' proof across chats shar
     ).toMatchObject({
       code: 1,
       stderr:
-        "neuve: Neuve isn't set up for this project on the host. Tell the person they need to run neuve setup on their Mac.\n",
+        "neuve: Neuve isn't set up for this project. Ask the person to run neuve setup in the project on the workspace host.\n",
     });
   });
   const close = await Sessions.openAceChannelSession(root, channel, (error) => {

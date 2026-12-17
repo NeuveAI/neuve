@@ -214,6 +214,10 @@ for (const [end, name] of [
   ["close", "a queued plan agent starts after the first session closes"],
   ["exit", "a queued plan agent starts after the first process dies"],
   ["stop", "a stopped plan agent leaves the queue without opening a process"],
+  [
+    "guest",
+    "an agent shares a place with its VM until both stop, even if the VM asks first",
+  ],
 ] as const) {
   test(
     name,
@@ -264,6 +268,48 @@ for (const [end, name] of [
           "pool-test",
         );
         worker = runtime;
+        if (end === "guest") {
+          const signal = AbortSignal.timeout(4_000);
+          const guest = {
+            chat: 1,
+            command: "docker exec",
+            folder: at.root,
+            signal,
+          };
+          const vm = await runtime.askAgent(guest);
+          const agent = await runtime.askAgent({ ...guest, command: "claude" });
+          await vm?.release();
+          expect(runtime.holdsAgent(guest.chat)).toBe(true);
+
+          const cancel = new AbortController();
+          const queued = Promise.withResolvers<void>();
+          const waiting = runtime.askAgent({
+            ...guest,
+            chat: 2,
+            signal: cancel.signal,
+          });
+          const sameChat = runtime.askAgent({
+            ...guest,
+            chat: 2,
+            command: "claude",
+            onQueued: queued.resolve,
+          });
+          await queued.promise;
+          expect(await budget.observe()).toMatchObject({
+            agentHeld: 1,
+            agentWaiting: 1,
+          });
+          cancel.abort();
+          await expect(waiting).rejects.toThrow();
+          expect((await budget.observe()).agentWaiting).toBe(1);
+          await agent?.release();
+          const admitted = await sameChat;
+          expect(runtime.holdsAgent(guest.chat)).toBe(false);
+          expect(runtime.holdsAgent(2)).toBe(true);
+          await admitted?.release();
+          expect(await budget.jobs()).toEqual([]);
+          return;
+        }
         const model = { provider: "claude", modelId: "default" };
         const logs: { event: string; chat: unknown }[] = [];
         const opened = await Channel.open({
@@ -388,6 +434,14 @@ for (const [end, name] of [
         );
         expect(child.poolsHeld).toBe("agent");
         const firstChat = first.build.agents[0]!.chat;
+        expect(runtime.holdsAgent(firstChat)).toBe(true);
+        const guest = await runtime.askAgent({
+          chat: firstChat,
+          command: "docker exec",
+          folder: at.root,
+          signal: AbortSignal.timeout(4_000),
+        });
+        await guest?.release();
         expect(runtime.holdsAgent(firstChat)).toBe(true);
         await waitForChannel(
           () =>

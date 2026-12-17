@@ -101,7 +101,7 @@ const isolated = isolatesRoot ? isolates({
 	channel: id,
 	project: record.project,
 	...(isolationLanes ? { lanes: isolationLanes } : {}),
-	...(neuve ? { neuve: {
+	...(neuve ? { admit: neuve.admit(id), neuve: {
 		command: neuve.command,
 		admit: neuveAdmission(chat => neuve.holdsAgent(id, chat)),
 		reviews: chat => channel.reviewed(chat),

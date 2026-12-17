@@ -104,7 +104,13 @@ const log = () => {};
 
 test("concurrent first calls share one isolate, an idle turn stops it, and the next call boots it with its files", async () => {
 	await fixture(async ({ root, folder, calls, container }) => {
-		const set = isolates({ root, channel: "c", project: folder, container, log });
+		const places: string[] = [];
+		const set = isolates({ root, channel: "c", project: folder, container, log,
+			admit: async () => {
+				places.push("admitted");
+				return { async release() { places.push((await calls()).at(-1)!); } };
+			},
+		});
 		const env = set.env(folder, 1);
 		const [written, listed] = await Promise.all([
 			env.writeFile(join(folder, "note"), "kept", BACKGROUND_CONTEXT),
@@ -112,14 +118,34 @@ test("concurrent first calls share one isolate, an idle turn stops it, and the n
 		]);
 		expect(written.ok && listed.ok).toBe(true);
 		expect((await calls()).filter((call) => call === "run")).toHaveLength(1);
+		expect(places).toEqual(["admitted"]);
 
 		await set.idle(1);
 		expect((await calls()).at(-1)).toBe("stop");
+		expect(places).toEqual(["admitted", "stop"]);
 
 		const read = await env.readTextFile(join(folder, "note"), BACKGROUND_CONTEXT);
 		expect(read).toEqual({ ok: true, value: "kept" });
 		expect((await calls()).filter((call) => call === "start")).toHaveLength(1);
 		await set.close();
+		expect(places).toEqual(["admitted", "stop", "admitted", "stop"]);
+	});
+});
+
+test("a full agent pool keeps the guest off until admitted and closing withdraws the wait", async () => {
+	await fixture(async ({ root, folder, calls, container }) => {
+		const waiting = Promise.withResolvers<void>();
+		const set = isolates({ root, channel: "c", project: folder, container, log,
+			admit: ({ signal }) => new Promise((_, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				waiting.resolve();
+			}),
+		});
+		const started = set.env(folder, 1).exists(folder, BACKGROUND_CONTEXT);
+		await Promise.race([waiting.promise, started]);
+		await set.close();
+		expect((await started).ok).toBe(false);
+		expect(await calls()).not.toContain("run");
 	});
 });
 
@@ -140,12 +166,20 @@ test("a turn that ends while a call still runs leaves the isolate up", async () 
 test("a call whose isolate can't start fails and runs nothing on the host", async () => {
 	await fixture(async ({ root, folder }) => {
 		const marker = join(folder, "ran-on-host");
-		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log });
+		let held = 0;
+		const set = isolates({ root, channel: "c", project: folder, container: join(root, "missing"), log,
+			admit: async () => {
+				held++;
+				return { release() { held--; } };
+			},
+		});
 		const env = set.env(folder, 1);
 		const ran = await env.exec(`touch '${marker}'`, {}, BACKGROUND_CONTEXT);
 		expect(ran.ok).toBe(false);
+		expect(held).toBe(0);
 		const wrote = await env.writeFile(marker, "x", BACKGROUND_CONTEXT);
 		expect(wrote.ok).toBe(false);
+		expect(held).toBe(0);
 		expect(await Bun.file(marker).exists()).toBe(false);
 	});
 });
@@ -1386,9 +1420,16 @@ test("archiving tears down a channel's isolates, leaving no snapshot when every 
 		expect((await set.env(folder, 1).exec("git status --porcelain", {}, BACKGROUND_CONTEXT)).ok).toBe(true);
 		await set.close();
 
-		expect(await teardownChannel({ root, channel: "c", project: folder, container, log })).toEqual(new Map());
+		const vm = join(root, "..", "vm");
+		const states: string[] = [];
+		expect(await teardownChannel({ root, channel: "c", project: folder, container, log,
+			admit: async () => {
+				states.push((await readFile(vm, "utf8")).trim());
+				return { async release() { states.push(await readFile(vm, "utf8").catch(() => "gone")); } };
+			},
+		})).toEqual(new Map());
 		expect(git(folder, "for-each-ref", "--format=%(refname)", "refs/neuve")).toBe("");
-		expect(await readFile(join(root, "..", "vm"), "utf8").catch(() => "gone")).toBe("gone");
+		expect(states).toEqual(["stopped", "gone"]);
 	});
 });
 
