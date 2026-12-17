@@ -57,8 +57,8 @@ export const WATCH = `(() => {
   })
 })()`
 
-const build = async (): Promise<string> => {
-  const out = mkdtempSync(join(tmpdir(), "neuve-storybook-"))
+/** Builds Storybook into `out`. */
+const build = async (out: string) => {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -79,7 +79,6 @@ const build = async (): Promise<string> => {
   ])
   if (code !== 0)
     throw new Error(`Storybook's build exited ${code}:\n${stdout}${stderr}`)
-  return out
 }
 
 const serve = (dir: string) =>
@@ -204,10 +203,11 @@ const play = async (
  * A tab of its own Chrome, focused as a person's page is, marked as
  * Storybook's runners mark theirs. Its scrollbars take no room, as a Mac's
  * and a phone's do, so a story's frame is as wide as its viewport on every
- * platform.
+ * platform. `owner` closes the Chrome, whether or not the tab opened.
  */
-const openTab = async (executable: string) => {
+const openTab = async (executable: string, owner: AsyncDisposableStack) => {
   const browser = await launchChrome(executable)
+  owner.defer(() => browser.close())
   const tab = await browser.open("about:blank", WATCH)
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
   await tab.send("Emulation.setScrollbarsHidden", { hidden: true })
@@ -217,7 +217,7 @@ const openTab = async (executable: string) => {
   await tab.send("Emulation.setUserAgentOverride", {
     userAgent: `${userAgent} StorybookTestRunner`,
   })
-  return { browser, tab }
+  return tab
 }
 
 type Run = {
@@ -226,20 +226,33 @@ type Run = {
   stop: () => Promise<void>
 }
 
-/** Builds and serves Storybook, then plays `part` of `of` of its stories on one browser per two cores. */
-const start = async (
+/**
+ * Builds and serves Storybook, then plays `part` of `of` of its stories on one
+ * browser per two cores. A failure on the way releases what it had opened
+ * and rejects with its own error.
+ */
+export const start = async (
   executable: string,
   part: number,
   of: number
 ): Promise<Run> => {
-  const dir = await build()
-  const server = serve(dir)
+  // Released in reverse order: the browsers, the server, then the folder.
+  await using owned = new AsyncDisposableStack()
+  const dir = mkdtempSync(join(tmpdir(), "neuve-storybook-"))
+  owned.defer(() => rmSync(dir, { recursive: true, force: true }))
+  await build(dir)
+  const server = owned.adopt(serve(dir), (server) => server.stop(true))
   const origin = `http://127.0.0.1:${server.port}`
   const workers = Math.max(1, Math.floor(availableParallelism() / 2))
-  const opened = await Promise.all(
-    Array.from({ length: workers }, () => openTab(executable))
+  // Every launch settles before a failure is thrown, so each Chrome opened is owned.
+  const launches = await Promise.allSettled(
+    Array.from({ length: workers }, () => openTab(executable, owned))
   )
-  const stories = (await readStories(opened[0]!.tab, origin)).filter(
+  const tabs = launches.map((launch) => {
+    if (launch.status === "rejected") throw launch.reason
+    return launch.value
+  })
+  const stories = (await readStories(tabs[0]!, origin)).filter(
     (_, index) => index % of === part - 1
   )
   const verdicts = new Map(
@@ -254,7 +267,7 @@ const start = async (
         .get(story.id)!
         .resolve({ id: story.id, status: "refused", errors: [story.refused] })
   // Each browser takes the next story as it finishes one, in index order.
-  for (const { tab } of opened)
+  for (const tab of tabs)
     void (async () => {
       for (let story = queue.shift(); story; story = queue.shift()) {
         const { id } = story
@@ -267,14 +280,11 @@ const start = async (
         )
       }
     })()
+  const release = owned.move()
   return {
     stories,
     verdicts: new Map([...verdicts].map(([id, { promise }]) => [id, promise])),
-    stop: async () => {
-      await Promise.all(opened.map(({ browser }) => browser.close()))
-      await server.stop(true)
-      rmSync(dir, { recursive: true, force: true })
-    },
+    stop: () => release.disposeAsync(),
   }
 }
 
