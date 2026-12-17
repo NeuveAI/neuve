@@ -1058,7 +1058,7 @@ The owner ruled on the design for recording disagreements between an implementer
 
 | # | Decision | Consequence for the code and the work |
 | --- | --- | --- |
-| 17.225 | A long branch name shortens with "…" in the header, and its full name shows on hover (owner, 17 December 2026: "fix the leftover folder and shorten long branch names") | **The maintainers' reading, beyond the words:** on the batch overview, the review desk and the lineage, a branch name never adds a row to the header that a 20-character name would not. It takes the room its row has left and shortens with "…" only past it, with no fixed character limit; the commit, the batch menu, "Newer review", the live status and the controls keep their size. The full name stays in the page for screen readers and shows on hover as the browser's own tooltip. The loading header stays as tall as the loaded one |
+| 17.225 | A long branch name shortens with "…" in the header, and its full name shows on hover (owner, 17 December 2026: "fix the leftover folder and shorten long branch names") | **The maintainers' reading, beyond the words:** on the batch overview, the review desk and the lineage, a branch name never adds a row to the header that a 20-character name would not. It takes the room its row has left and shortens with "…" only past it, with no fixed character limit; the commit, the batch menu, "Newer review", the live status and the controls keep their size. The full name stays in the page for screen readers and shows on hover as the browser's own tooltip. A long name keeps the loading header's height wherever a 20-character name does |
 
 ### Still open for the owner
 
