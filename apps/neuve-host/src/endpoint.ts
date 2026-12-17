@@ -158,10 +158,11 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 	return {limited, modelId, verified};
 }
 
-function provider(endpoint: Endpoint) {
+export type EndpointAvailable = (endpoint: Endpoint) => Promise<boolean>;
+
+function provider(endpoint: Endpoint, available: EndpointAvailable) {
 	const model = endpointModel(endpoint);
 	const ref = endpointRef(endpoint);
-	const ready = async () => endpoint.auth === "none" || !!await resolveEndpointKey(endpoint);
 	const run: ProviderStreams["stream"] = (target, context, options = {}) => {
 		enforceRoute(ref);
 		if (target.id !== model.id) throw new Error("This endpoint does not offer that model.");
@@ -202,7 +203,7 @@ function provider(endpoint: Endpoint) {
 		id: model.provider, name: endpoint.id, models: [model],
 		auth: {apiKey: {
 			name: endpoint.id,
-			check: async () => await ready() ? {type: "api_key", source: endpoint.auth} : undefined,
+			check: async () => endpoint.auth === "none" || await available(endpoint) ? {type: "api_key", source: endpoint.auth} : undefined,
 			resolve: async () => {
 				const apiKey = await resolveEndpointKey(endpoint);
 				return apiKey || endpoint.auth === "none" ? {source: endpoint.auth, auth: {apiKey}} : undefined;
@@ -214,7 +215,7 @@ function provider(endpoint: Endpoint) {
 
 const catalogs = new WeakMap<Models, (config: RoutingConfig) => void>();
 
-export function installEndpoints(models: MutableModels) {
+export function installEndpoints(models: MutableModels, available: EndpointAvailable = async endpoint => !!await resolveEndpointKey(endpoint)) {
 	let version: string | undefined;
 	const registered = new Set<string>();
 	const refresh = (config: RoutingConfig) => {
@@ -224,7 +225,7 @@ export function installEndpoints(models: MutableModels) {
 		registered.clear();
 		for (const endpoint of config.endpoints) {
 			if (!endpoint.verified) continue;
-			const value = provider(endpoint);
+			const value = provider(endpoint, available);
 			models.setProvider(value);
 			registered.add(value.id);
 		}

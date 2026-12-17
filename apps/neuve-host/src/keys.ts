@@ -8,10 +8,12 @@ import { homedir } from "node:os";
 
 import { createCatalogue } from "@ace/channel/models";
 import type { MutableModels } from "@earendil-works/pi-ai";
+import type { Endpoint } from "@neuve/runtime/routing";
+import { endpointSecret, resolveEndpointKey } from "@neuve/runtime/routing-store";
 import { ClaudeSubscriptionTokenRefused, isClaudeSubscriptionToken } from "../../../packages/harness/src/subscription-token.ts";
 
 import { config } from "./config";
-import { installEndpoints } from "./endpoint";
+import { installEndpoints, type EndpointAvailable } from "./endpoint";
 import { secretName } from "./plugin-manifest";
 import type { CredentialStatus } from "./protocol";
 
@@ -91,7 +93,7 @@ export async function key(name: string): Promise<string | undefined> {
 const PROMPT = 50;
 
 /** A finished keychain read for Settings. Values stay in Ace Helper; Settings shows only status. */
-type Read = { value?: string; error?: string; prompted?: boolean };
+type Read = { value?: string; available?: boolean; error?: string; prompted?: boolean };
 
 /** Each name's last finished Settings read. */
 const known = new Map<string, Read>();
@@ -146,8 +148,7 @@ let stuck = Promise.withResolvers<undefined>();
 /** The name whose read is at the head of the line. */
 let head: string | undefined;
 
-function look(name: string): Promise<Read> {
-	if (subscriptionOnly(name)) return Promise.resolve({});
+function look(name: string, load: () => Promise<Read>): Promise<Read> {
 	let read = queued.get(name);
 	if (read) return read;
 	read = line.then(async () => {
@@ -158,10 +159,7 @@ function look(name: string): Promise<Read> {
 			prompted = true;
 			stuck.resolve(undefined);
 		}, PROMPT);
-		const result: Read = await keychain(name).then(
-			(value) => ({ value }),
-			(error: Error) => ({ error: error.message }),
-		);
+		const result: Read = await load().catch((error: Error) => ({ error: error.message }));
 		clearTimeout(timer);
 		head = undefined;
 		if (prompted) stuck = Promise.withResolvers();
@@ -179,10 +177,21 @@ function look(name: string): Promise<Read> {
  * by a prompt, and a later call picks up the result. Settings polls while it waits, so after a
  * prompted read only `fresh` reads again, or each poll would raise another prompt.
  */
-export function peek(name: string, fresh?: boolean): Promise<Read | undefined> {
+function inspect(name: string, fresh: boolean | undefined, load: () => Promise<Read>): Promise<Read | undefined> {
 	const last = known.get(name);
 	if (last?.prompted && !fresh && !queued.has(name)) return Promise.resolve(last);
-	return Promise.race([look(name), stuck.promise]);
+	return Promise.race([look(name, load), stuck.promise]);
+}
+
+export function peek(name: string, fresh?: boolean): Promise<Read | undefined> {
+	if (subscriptionOnly(name)) return Promise.resolve({});
+	return inspect(name, fresh, async () => ({ value: await keychain(name) }));
+}
+
+const endpointStatus = (endpoint: Endpoint) => JSON.stringify(endpointSecret(endpoint));
+
+export function endpointKeyChanged(endpoint: Endpoint) {
+	change(endpointStatus(endpoint));
 }
 
 function describe(name: string, { value, error }: Read, override?: string): CredentialStatus {
@@ -221,7 +230,7 @@ export async function latest(name: string, fresh?: boolean): Promise<CredentialS
 	};
 }
 
-function catalog(lookup: (name: string) => Promise<string | undefined>): MutableModels {
+function catalog(lookup: (name: string) => Promise<string | undefined>, available?: EndpointAvailable): MutableModels {
 	return installEndpoints(createCatalogue({
 		authContext: {
 			env: lookup,
@@ -234,7 +243,7 @@ function catalog(lookup: (name: string) => Promise<string | undefined>): Mutable
 				}
 			},
 		},
-	}));
+	}), available);
 }
 
 /** Ace's native catalogue, resolving credentials through the host. */
@@ -256,6 +265,12 @@ export function settled(fresh?: boolean): { models: MutableModels; waiting(): bo
 			const read = await peek(name, fresh);
 			if (!read) waiting = true;
 			return usable(name, (read ?? known.get(name))?.value);
+		}, async endpoint => {
+			// Cache only presence. Dispatch always resolves the current key for this destination.
+			const name = endpointStatus(endpoint);
+			const read = await inspect(name, fresh, async () => ({ available: !!await resolveEndpointKey(endpoint) }));
+			if (!read) waiting = true;
+			return (read ?? known.get(name))?.available === true;
 		}),
 		waiting: () => waiting,
 	};

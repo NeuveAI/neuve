@@ -11,7 +11,7 @@ const { GatewayClient } = await import("../../src/private-gateway-client");
 const { routingCommand } = await import("../../src/routing-cli");
 const { parseHostArgs } = await import("../../src/cli-args");
 const { dispatchGateway } = await import("../../src/gateway-extensions");
-const { models } = await import("../../src/keys");
+const { models, KEYCHAIN_WAITING } = await import("../../src/keys");
 const { modelName, parseModel } = await import("../../src/manage");
 const { config: ace } = await import("../../src/config");
 const { probe, refreshEndpoints } = await import("../../src/endpoint");
@@ -158,6 +158,47 @@ try {
 	assert.equal(await cliDefault("endpoint:llama"), "endpoint:llama");
 	assert.deepEqual((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).model, ref);
 	const settings = () => client.request<Settings>({op:"settings"});
+	assert.deepEqual((await settings()).automatic, ref);
+	// One unattended keychain prompt must leave Settings, usage and preview reachable.
+	const get = Bun.secrets.get;
+	const prompt = Promise.withResolvers<void>();
+	let reads = 0;
+	const {service, name} = endpointSecret(tested);
+	Bun.secrets.get = async options => {
+		if (options.service === service && options.name === name) {
+			reads++;
+			await prompt.promise;
+		}
+		return get(options);
+	};
+	try {
+		const screens = Promise.all([
+			settings(), client.request<RoutingView>({op:"routing"}), client.request<RoutingUsage>({op:"routing-usage"}),
+			cli(["preview"],{task:{purpose:"chat"}}) as Promise<RouteDecision>,
+		]);
+		const timeout = new Promise<never>((_, reject) => {
+			setTimeout(() => reject(new Error("An endpoint keychain prompt blocked Settings.")), 2000).unref();
+		});
+		const [general, routing, usage, preview] = await Promise.race([screens, timeout]);
+		assert.equal(general.waiting,KEYCHAIN_WAITING);
+		assert(routing.warnings.includes(KEYCHAIN_WAITING));
+		assert.equal(usage.rows.length,0);
+		assert.deepEqual(preview.model,ref);
+		assert.equal(reads,1);
+		assert.equal(attempts.length,6);
+	} finally {
+		Bun.secrets.get = get;
+		prompt.resolve();
+	}
+	assert.deepEqual((await settings()).automatic, ref);
+	// Last known availability can help draw the picker but never authorizes a request.
+	Bun.secrets.get = async options => options.service === service && options.name === name ? null : get(options);
+	try {
+		assert.deepEqual(await catalog.getAvailable(ref.provider), []);
+		assert.equal((await client.request<Settings>({op:"settings",fresh:true})).automatic, undefined);
+		assert.equal((await cli(["preview"],{task:{purpose:"chat"}}) as RouteDecision).source, "hold");
+		assert.equal(attempts.length,6);
+	} finally { Bun.secrets.get = get; }
 	assert.deepEqual((await settings()).automatic, ref);
 	const enabled = {...saved.config.policy, enabled:true, defaultModel:ref, automatic:[ref]};
 	await assert.rejects(client.request({op:"routing-policy",version:before.version,policy:enabled}),/changed/);

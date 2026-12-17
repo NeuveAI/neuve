@@ -11,7 +11,7 @@ import {
 import type { RoutingModel, RoutingRequest, RoutingView } from "./protocol";
 import * as accounts from "./accounts";
 import { discover, probe } from "./endpoint";
-import { models } from "./keys";
+import { endpointKeyChanged, KEYCHAIN_WAITING, settled } from "./keys";
 import { log } from "./log";
 import { defaultModel, modelOverride } from "./manage";
 import { runtimeHooks } from "./runtime-hooks";
@@ -22,7 +22,8 @@ const changes = new SharedWork<{ intent: string; view: RoutingView }>();
 const conflict = "Routing changed. Reload the current settings before saving.";
 
 async function catalog(config: RoutingConfig) {
-	const native = models();
+	const status = settled();
+	const native = status.models;
 	const offered = await available(native);
 	const choices = new Map<string, RouteCandidate>();
 	const names = new Map<string, string>();
@@ -60,7 +61,7 @@ async function catalog(config: RoutingConfig) {
 			...(account ? {account} : {}),
 		});
 	}
-	return {choices, options, preferred, override};
+	return {choices, options, preferred, override, waiting: status.waiting()};
 }
 
 function ensureEditable(version: string) {
@@ -72,8 +73,9 @@ function ensureEditable(version: string) {
 
 async function view(): Promise<RoutingView> {
 	const {config, managed} = routingSettings();
-	const {options, choices, override: currentOverride} = await catalog(config);
+	const {options, choices, override: currentOverride, waiting} = await catalog(config);
 	const warnings = ruleWarnings(config.policy);
+	if (waiting) warnings.push(KEYCHAIN_WAITING);
 	try {
 		const override = currentOverride();
 		if (override) {
@@ -169,6 +171,7 @@ async function edit(request: Edit, signal: AbortSignal) {
 			await Bun.secrets.set({...secret, value: key}).catch(() => {
 				throw new Error("Cannot save the endpoint key. Unlock the keychain and retry.");
 			});
+			endpointKeyChanged(replacement);
 			restore = () => previous ? Bun.secrets.set({...secret, value: previous}) : Bun.secrets.delete(secret);
 		}
 	}
@@ -183,9 +186,12 @@ async function edit(request: Edit, signal: AbortSignal) {
 		throw error;
 	}
 	log("info", "routing.changed", {operation: request.op, before: request.version, after: routingVersion(next)});
-	if (remove) await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
-		throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
-	});
+	if (remove) {
+		await Bun.secrets.delete(endpointSecret(remove)).catch(() => {
+			throw new Error("The endpoint changed but the old key could not be removed from the keychain.");
+		});
+		endpointKeyChanged(remove);
+	}
 	return view();
 }
 
