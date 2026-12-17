@@ -415,6 +415,41 @@ test("among peers the router compares available capacity, then comparable prices
   ).toEqual(large);
 });
 
+test("caption and recap choices include the reasoning a provider requires before ranking or applying a rule", () => {
+  const rates = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const required = { ...fastModel, maxOutputTokens: 2060, contextWindow: 2160 };
+  const other = { ...largeModel, efforts: ["off", "low"] };
+  const state = input({
+    task: { purpose: "caption", inputTokens: 100 },
+    candidates: [required, other],
+  });
+  state.config.policy.automatic = [fast, large];
+  expect(chooseRoute(state).model).toEqual(fast);
+  state.task.inputTokens = 101;
+  expect(chooseRoute(state)).toMatchObject({
+    model: large,
+    excluded: [{ model: fast, reason: expect.stringContaining("context") }],
+  });
+  state.task = { purpose: "recap", inputTokens: 100, outputTokens: 300 };
+  state.config.policy.rules = [
+    { name: "Summaries", prefer: [fast, large], fallback: "hold" },
+  ];
+  expect(chooseRoute(state)).toMatchObject({
+    source: "rule",
+    model: large,
+    excluded: [{ model: fast, reason: expect.stringContaining("output") }],
+  });
+  state.config.policy.rules = [];
+  state.candidates = [
+    { ...fastModel, rates },
+    { ...other, rates: { ...rates, output: 2 } },
+  ];
+  expect(chooseRoute(state)).toMatchObject({
+    model: large,
+    reason: expect.stringContaining("cost"),
+  });
+});
+
 test("Automatic allows room for an unsized review without overriding ordered rules or the deployment cap", () => {
   const narrow = {
     ...local,

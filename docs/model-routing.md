@@ -81,6 +81,8 @@ An explicit choice takes precedence over `ACE_MODEL`, which overrides Automatic 
 
 Captions, recaps and low-effort tasks count as bounded. Final reviews, build reviewers and high-effort tasks count as complex. Other tasks stay unknown. The router uses the task description supplied by Ace or Neuve without sending your prompt to another model for classification.
 
+Ace reserves 60 output tokens for a caption and 300 for a recap. A model that requires reasoning needs another 2,000. Preview and dispatch both account for that space. If the total exceeds the model's output limit or available context, the router checks the next permitted choice.
+
 For bounded work the pool favors eligible local models. Among the remaining candidates it prefers more available capacity when every candidate reports it, more room for a review whose size is still unknown, then lower estimated cost when all prices and both token counts are known. Your order breaks ties.
 
 The router uses the least remaining share across applicable account and model windows reported in the last 15 minutes. A reset invalidates that observation. Missing data cannot trigger a reserve rule. To check a named account, run `neuve auth status claude --check` with its account name in place of `claude`.

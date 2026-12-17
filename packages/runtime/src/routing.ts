@@ -451,6 +451,24 @@ export function reviewInputLimit(window: number, sharedOutput = 0) {
   return Math.min(Math.floor(window / 2), window - sharedOutput);
 }
 
+/** Captions and recaps use the least reasoning available. Reserve the same space at selection and dispatch. */
+export function auxiliaryOutputTokens(
+  purpose: "caption" | "recap",
+  efforts?: readonly string[],
+) {
+  const text = purpose === "caption" ? 60 : 300;
+  return efforts?.length && !efforts.includes("off") ? text + 2000 : text;
+}
+
+function requiredOutput(task: RoutingTask, candidate: RouteCandidate) {
+  if (task.purpose !== "caption" && task.purpose !== "recap")
+    return task.outputTokens;
+  return Math.max(
+    task.outputTokens ?? 0,
+    auxiliaryOutputTokens(task.purpose, candidate.efforts),
+  );
+}
+
 function eligibility(
   candidate: RouteCandidate,
   endpoint: Endpoint | undefined,
@@ -496,7 +514,8 @@ function eligibility(
   const maxOutput = endpoint?.maxOutputTokens ?? candidate.maxOutputTokens;
   if (task.purpose === "review" && (!window || !maxOutput))
     return "Review limits are unknown.";
-  if (task.outputTokens && (!maxOutput || task.outputTokens > maxOutput))
+  const outputTokens = requiredOutput(task, candidate);
+  if (outputTokens && (!maxOutput || outputTokens > maxOutput))
     return "The requested output exceeds the verified limit.";
   if (task.purpose === "review" && task.inputTokens !== undefined && window) {
     const limit = reviewInputLimit(window, endpoint?.maxOutputTokens);
@@ -506,7 +525,7 @@ function eligibility(
   if (
     task.inputTokens !== undefined &&
     (!window ||
-      task.inputTokens + (task.outputTokens ?? endpoint?.maxOutputTokens ?? 1) >
+      task.inputTokens + (outputTokens ?? endpoint?.maxOutputTokens ?? 1) >
         window)
   )
     return "The input and output do not fit the context window.";
@@ -655,15 +674,14 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
   if (pool.length) {
     const ranked = pool.map((ref, index) => {
       const key = identity(ref);
+      const candidate = eligible.get(key)!;
       const endpoint = endpoints.get(key);
-      const rates = endpoint?.rates ?? eligible.get(key)?.rates;
-      const window =
-        endpoint?.contextWindow ?? eligible.get(key)?.contextWindow;
+      const rates = endpoint?.rates ?? candidate.rates;
+      const window = endpoint?.contextWindow ?? candidate.contextWindow;
+      const outputTokens = requiredOutput(task, candidate);
       const price =
-        rates &&
-        task.inputTokens !== undefined &&
-        task.outputTokens !== undefined
-          ? rates.input * task.inputTokens + rates.output * task.outputTokens
+        rates && task.inputTokens !== undefined && outputTokens !== undefined
+          ? rates.input * task.inputTokens + rates.output * outputTokens
           : undefined;
       return {
         ref,

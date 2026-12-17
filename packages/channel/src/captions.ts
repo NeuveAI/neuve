@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { defineDoc, defineEntry, UsageDoc, type ConversationId, type Tx, type UsageState } from "@earendil-works/pi-durable";
+import { auxiliaryOutputTokens } from "@neuve/runtime/routing";
 import type { StoredDecision } from "./model-settings";
 
 import type { ModelRef } from "./protocol";
@@ -165,7 +166,6 @@ export async function caption(
 		"caption",
 		`${CAPTION}\n\n${group.closed ? DONE : RUNNING}`,
 		input,
-		60,
 		signal,
 	);
 	if (!reply) return;
@@ -202,7 +202,7 @@ export async function recap(
 		`Work log:\n${log.join("\n\n")}`,
 		segment.answer && `Final answer (shown separately): ${clip(segment.answer, 1500)}`,
 	].filter(Boolean).join("\n\n");
-	const reply = await complete(pick, "recap", RECAP, input, 300, signal);
+	const reply = await complete(pick, "recap", RECAP, input, signal);
 	if (!reply) return;
 	const text = unquote(reply.text.trim());
 	return { text: clip(text, 400), receipt: reply.receipt };
@@ -213,12 +213,11 @@ async function complete(
 	work: Work,
 	systemPrompt: string,
 	input: string,
-	maxTokens: number,
 	signal: AbortSignal,
 ) {
 	if (signal.aborted) return;
 	const inputTokens = estimateTextTokens(systemPrompt) + estimateTextTokens(input);
-	const selection = await pick(work, inputTokens, maxTokens);
+	const selection = await pick(work, inputTokens, auxiliaryOutputTokens(work));
 	if (!selection || signal.aborted) return;
 	const { transport, model, decision, account, subscription } = selection;
 	// Thinking makes these several times slower; use the least a model allows.
@@ -226,7 +225,7 @@ async function complete(
 	const reasoning = levels.includes("off")
 		? undefined
 		: levels.find((level): level is ThinkingLevel => level !== "off");
-	const outputTokens = reasoning ? maxTokens + 2000 : maxTokens;
+	const outputTokens = auxiliaryOutputTokens(work, levels);
 	if (decision) {
 		if (outputTokens > model.maxTokens || inputTokens + outputTokens > model.contextWindow) return;
 		decision.task.outputTokens = outputTokens;

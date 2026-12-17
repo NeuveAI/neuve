@@ -7,7 +7,7 @@ import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATIO
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
-import { recordAuxiliary } from "../src/captions";
+import { caption, recordAuxiliary } from "../src/captions";
 import type { Channel } from "../src/channel";
 import { parseFrame } from "../src/frame";
 import { ModelSettings } from "../src/model-settings";
@@ -579,6 +579,42 @@ test("caption and recap choices are scoped, independent and recorded without tra
 	expect((await run.channel.info()).chats[0]?.usage).not.toHaveProperty("cost");
 	expect(JSON.stringify(rows)).not.toContain("Confidential request");
 	expect(run.faux.state.callCount).toBe(2);
+});
+
+test("a model that cannot fit mandatory reasoning leaves the caption to the next permitted choice", async () => {
+	const { run, config, server } = await setup();
+	const first = { provider: "thinking", modelId: "small" };
+	const required = fauxProvider({
+		provider: first.provider, tokensPerSecond: 100_000,
+		models: [{ id: first.modelId, reasoning: true, contextWindow: 8192, maxTokens: 2048 }],
+	});
+	const model = { ...required.getModel(), thinkingLevelMap: { off: null } };
+	run.scripted.models.setProvider({ ...required.provider, getModels: () => [model] });
+	config.policy.rules = [{ name: "Captions", purpose: "caption", prefer: [first, route], fallback: "hold" }];
+	const settings = new ModelSettings({ models: run.scripted.models, routing: () => config }, () => undefined);
+	const group = { calls: [{ id: "read", name: "read", args: { path: "README.md" }, status: "completed" as const }], narration: "", closed: true };
+	const describe = () => caption(settings.auxiliary.bind(settings), group, [], new AbortController().signal);
+	server.setResponses([fauxAssistantMessage("Read the introduction")]);
+	expect(await describe()).toMatchObject({
+		text: "Read the introduction",
+		receipt: { model: route, decision: { rule: "Captions", task: { outputTokens: 60 } } },
+	});
+	expect(required.state.callCount).toBe(0);
+	expect(server.state.callCount).toBe(1);
+	config.policy.allowedModels = [first];
+	expect(await describe()).toBeUndefined();
+	expect(required.state.callCount).toBe(0);
+	expect(server.state.callCount).toBe(1);
+	run.scripted.models.setProvider({ ...required.provider, getModels: () => [{ ...model, maxTokens: 2060 }] });
+	const sent: number[] = [];
+	required.setResponses([(_, options) => {
+		sent.push(options?.maxTokens ?? 0);
+		return fauxAssistantMessage("Checked the readme");
+	}]);
+	expect(await describe()).toMatchObject({
+		receipt: { model: first, decision: { task: { outputTokens: 2060, effort: "minimal" } } },
+	});
+	expect(sent).toEqual([2060]);
 });
 
 // A billed caption or recap can fail without producing any text worth showing.
