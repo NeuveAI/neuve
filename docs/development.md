@@ -152,10 +152,10 @@ The [pi implementation map](../architecture/decisions/0014-ace-style-pi-harness.
 
 ## Exercise the local micro-VM runtime
 
-With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), run the [registration check](../apps/neuve-cli/tests/isolate-runtime.test.ts) and [live isolate test](../apps/neuve-host/tests/isolate-runtime.test.ts) from the root. The test builds the guest image if missing, checks distinct kernels, separate clones and read-only mounts, pushes a commit, resumes a draft after a cold boot and reads it back from the host snapshot after teardown. The two disposable chats use no model account. By default these tests start no VM.
+With the [optional VM runtime configured](../apps/neuve-cli/SETUP.md#isolates), run the [registration check](../apps/neuve-cli/tests/ace-isolation.test.ts) and [live isolate test](../apps/neuve-host/tests/isolate-runtime.test.ts) from the root. The test builds the guest image if missing, checks distinct kernels, separate clones and read-only mounts, pushes a commit, resumes a draft after a cold boot and reads it back from the host snapshot after teardown. The two disposable chats use no model account. By default these tests start no VM.
 
 ```sh
-NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/isolate-runtime.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
+NEUVE_TEST_MICROVM=1 NEUVE_MODE=check bun scripts/test-budget.ts apps/neuve-cli/tests/ace-isolation.test.ts apps/neuve-host/tests/isolate-runtime.test.ts
 ```
 
 A Linux VM needs nested KVM to host Kata. Check the [two boot IDs](../apps/neuve-cli/SETUP.md#isolates) there first. The [x64 CI job](../.github/workflows/isolates.yml) uses Kata's stock QEMU configuration. On an arm64 Linux VM inside Apple Virtualization, QEMU could not set the host CPU's PMU property and the guest was slow to start through UEFI. The disposable test host used `cpu_features = ""`, direct kernel boot (`firmware = ""`) and `reconnect_timeout_ms = 120000` in Kata's QEMU configuration.
