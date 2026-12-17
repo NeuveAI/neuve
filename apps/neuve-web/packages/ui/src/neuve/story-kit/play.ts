@@ -227,24 +227,34 @@ export function tooltipText(doc: Document) {
 /**
  * A press and release at an element's point, as a hand clicks it: pressed
  * and released apart (one pointer session), on the topmost element there,
- * inside a diff's shadow root too.
+ * inside a diff's shadow root too. Each is aimed at what is under the point
+ * when it happens, as a real pointer's is: a repaint in between can replace
+ * the element, and an event sent to the replaced one reaches nothing.
  */
 export async function clickAt(element: HTMLElement) {
   // The first line box: a phrase that wraps spans two lines.
   const box = element.getClientRects()[0] ?? element.getBoundingClientRect()
   const x = box.left + Math.min(12, box.width / 2)
   const y = box.top + box.height / 2
-  let target = element.ownerDocument.elementFromPoint(x, y) as HTMLElement
-  while (target.shadowRoot) {
-    const inner = target.shadowRoot.elementFromPoint(x, y) as HTMLElement | null
-    if (!inner || inner === target) break
-    target = inner
+  const doc = element.ownerDocument
+  const at = () => {
+    let target = doc.elementFromPoint(x, y) as HTMLElement
+    while (target.shadowRoot) {
+      const inner = target.shadowRoot.elementFromPoint(
+        x,
+        y
+      ) as HTMLElement | null
+      if (!inner || inner === target) break
+      target = inner
+    }
+    return target
   }
   const coords = { clientX: x, clientY: y }
-  const user = userEvent.setup()
-  await user.pointer({ keys: "[MouseLeft>]", target, coords })
+  // No timers between aiming and sending, so no repaint falls in between.
+  const user = userEvent.setup({ delay: null })
+  await user.pointer({ keys: "[MouseLeft>]", target: at(), coords })
   await pause(120)
-  await user.pointer({ keys: "[/MouseLeft]", target, coords })
+  await user.pointer({ keys: "[/MouseLeft]", target: at(), coords })
 }
 
 /** Tab until `target` has focus (real keyboard focus, focus-visible). */

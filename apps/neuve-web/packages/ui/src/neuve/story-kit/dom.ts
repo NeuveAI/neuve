@@ -80,9 +80,27 @@ export function landed(root: ShadowRoot, line: number) {
   return row(root, line)?.getAttribute("data-overlay-land") ?? null
 }
 
-/** A row's tint, as computed (the overlay draws it as an inset shadow). */
-export function tint(root: ShadowRoot, line: number) {
-  return getComputedStyle(row(root, line)!).boxShadow
+/**
+ * A row's tint once the diff's fades have finished: its computed inset
+ * shadow (the overlay draws the tint as one), split into its numbers and
+ * the text around them.
+ */
+export async function tint(root: ShadowRoot, line: number) {
+  await Promise.all(
+    root
+      .getAnimations()
+      .filter(
+        (fade) =>
+          fade.playState === "running" &&
+          fade.effect?.getComputedTiming().endTime !== Infinity
+      )
+      .map((fade) => fade.finished.catch(() => undefined))
+  )
+  const shadow = getComputedStyle(row(root, line)!).boxShadow
+  return {
+    text: shadow.split(/-?[\d.]+/),
+    numbers: (shadow.match(/-?[\d.]+/g) ?? []).map(Number),
+  }
 }
 
 /** Matches of `selector` summed over every diff host's shadow root. */
@@ -127,11 +145,24 @@ export function openCard(root: Node) {
   return docOf(root).querySelector<HTMLElement>("[data-floating-card]")
 }
 
-/** The open floating card, once visible. */
+/**
+ * Fails until `card` shows where a person sees it: visible and in the view.
+ * A floating card mounts off-screen, visible, before it is placed at its pin.
+ */
+export function expectOnScreen(card: HTMLElement | null) {
+  expect(card).toBeVisible()
+  const { top, bottom } = card!.getBoundingClientRect()
+  expect(
+    bottom > 0 && top < card!.ownerDocument.documentElement.clientHeight,
+    "The card is placed in the view"
+  ).toBe(true)
+}
+
+/** The open floating card, once placed. */
 export function floatingCard(root: Node) {
   return waitFor(() => {
     const found = openCard(root)
-    expect(found).toBeVisible()
+    expectOnScreen(found)
     return found!
   })
 }

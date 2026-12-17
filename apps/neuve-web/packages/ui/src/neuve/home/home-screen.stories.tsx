@@ -257,6 +257,8 @@ export const SwitchFilter: Story = {
 
     await expect(heading()).toHaveTextContent("All reviews")
     await expect(reviewTitles()).toEqual(listOf("all"))
+    // The page itself fades in on mount; the presses come once it shows.
+    await visible(canvas.getByText("1–10 of 481 reviews"))
 
     await userEvent.click(control(/Waiting on you/))
     await expect(control(/Waiting on you/)).toHaveAttribute(

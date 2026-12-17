@@ -1048,6 +1048,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.222 | Neuve stopping with about six of its pages open is fixed now, and testing gets better (owner, 16 December 2026, told that each open page held a live-updates stream against the browser's six connections to one host, and that no test could see it: "fix it now, yes. We have to have better testing hygiene") | **The maintainers' reading, beyond the words:** a fault found by hand ships with an automated test that fails without the fix, and behaviour that belongs to the browser is tested in a browser in CI. The desk's browser tests drive the CI runner's own Chrome against the built desk, and a missing browser fails CI rather than skipping |
 
+### Storybook's checks run in CI, 16 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.224 | Every code pull request and every push to main runs the Storybook stories that have a play function, in a real Chrome (owner, 16 December 2026, shown that it adds about 8 minutes of runner time to each code pull request, beside longer jobs, that 31 of the checks failed on main and had to be repaired first, and that the Vite update belonged to the same work: "go ahead") | CI's browser runners build Storybook and play every such story, and a failing, missing or timed-out story fails the run. A repair never weakens what a check proves. Vite moves to releases with the fix for GHSA-p4f5-76q4-ffq7, and the `storybook` command listens on 127.0.0.1 only |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.

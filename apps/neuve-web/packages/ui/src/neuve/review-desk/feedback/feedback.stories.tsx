@@ -9,7 +9,7 @@ import { deskAt, deskMeta } from "@workspace/ui/neuve/story-kit/desk"
 import { storyFeedbackSink } from "@workspace/ui/neuve/story-kit/feedback"
 import type { DecisionSink } from "@workspace/ui/neuve/review-desk/atoms"
 import { pause, visible } from "@workspace/ui/neuve/story-kit/play"
-import { linePinWith } from "@workspace/ui/neuve/story-kit/dom"
+import { expectOnScreen, linePinWith } from "@workspace/ui/neuve/story-kit/dom"
 import type {
   DeskFeedback,
   FeedbackSubmission,
@@ -89,11 +89,11 @@ const { feedback: _feedback, ...requiredOff } = required
 
 const page = () => within(document.body)
 
-/** The open context card, once its entrance has settled. */
+/** The open context card, once placed at its pin. */
 const openCard = () =>
   waitFor(() => {
     const card = document.querySelector<HTMLElement>("[data-context-card]")
-    expect(card).toBeVisible()
+    expectOnScreen(card)
     return card!
   })
 
@@ -436,7 +436,11 @@ export const FindingJudgement: Story = {
         const scroller = document.querySelector("[data-desk-scroll]")
         const top = thread?.getBoundingClientRect().top ?? 0
         if (scroller && top > 480) scroller.scrollTop += top - 240
-        return page().getByRole("form", { name: "Feedback on this finding" })
+        const form = page().getByRole("form", {
+          name: "Feedback on this finding",
+        })
+        expectOnScreen(form)
+        return form
       },
       { timeout: 5000 }
     )
@@ -588,12 +592,31 @@ const fenced = (options: { open?: string } = {}) => ({
   }) satisfies DecisionSink,
 })
 
-/** ⌘↵, then ⌘↵ held (its autorepeat), wherever focus is now. */
-async function pressSaveTwice() {
-  await userEvent.keyboard("{Meta>}{Enter}{/Meta}")
+/** ⌘↵ once, wherever focus is now. */
+const pressSave = () => userEvent.keyboard("{Meta>}{Enter}{/Meta}")
+
+/**
+ * ⌘↵ held, wherever focus is now. user-event sends each as a fresh press,
+ * not a repeat, so each must meet a fence: the desk drops repeats before it
+ * looks at where focus is.
+ */
+async function holdSave() {
   await userEvent.keyboard("{Meta>}{Enter>3}{/Meta}")
   await pause(300)
 }
+
+/**
+ * Waits until the layer has left the document and its trigger holds focus.
+ * A closing layer hands focus back a task after it goes; a person's next
+ * press comes after that, so the story's does too.
+ */
+const triggerHoldsFocus = () =>
+  waitFor(() => {
+    expect(document.querySelector("[data-feedback-layer]")).toBeNull()
+    expect(document.activeElement?.matches("[data-feedback-trigger]")).toBe(
+      true
+    )
+  })
 
 /**
  * The control: ⌘↵ with focus on the page does approve the unit, so the
@@ -618,6 +641,8 @@ const layers = {
   reference: {
     args: () => fenced({ open: referenceKey }),
     open: openReferenceLayer,
+    // The reference's layer closes on save.
+    saved: triggerHoldsFocus,
     pick: async (form: HTMLElement) =>
       userEvent.click(within(form).getByRole("radio", { name: "Useful" })),
   },
@@ -633,6 +658,7 @@ const layers = {
     },
     pick: async (form: HTMLElement) =>
       userEvent.click(within(form).getByRole("radio", { name: "High" })),
+    saved: () => changeHoldsFocus(),
   },
   digest: {
     args: () => fenced(),
@@ -651,8 +677,15 @@ const layers = {
           { name: "Yes" }
         )
       ),
+    saved: () => changeHoldsFocus(),
   },
 } as const
+
+/** Waits until "Change" holds focus in the layer, which stays open on save. */
+const changeHoldsFocus = () =>
+  waitFor(() =>
+    expect(page().getByRole("button", { name: "Change" })).toHaveFocus()
+  )
 
 /**
  * ⌘↵ saves, then ⌘↵ again and held: focus is on what the save left (the
@@ -665,24 +698,23 @@ const againAfterSave = (layer: keyof typeof layers): Story => ({
     fencedDecisions.length = 0
     const form = await layers[layer].open()
     await layers[layer].pick(form)
-    await userEvent.keyboard("{Meta>}{Enter}{/Meta}")
+    await pressSave()
     await waitFor(() =>
       expect(page().queryByRole("button", { name: "Saving…" })).toBeNull()
     )
-    await waitFor(() =>
-      expect(
-        document.activeElement?.closest(
-          "[data-feedback-trigger], [data-feedback-layer]"
-        )
-      ).not.toBeNull()
-    )
-    await pressSaveTwice()
+    await layers[layer].saved()
+    await pressSave()
+    await holdSave()
     await expect(fencedDecisions).toEqual([])
     await expectPageShortcutApproves()
   },
 })
 
-/** ⌘↵ on the layer's Close button closes or does nothing; it never approves. */
+/**
+ * ⌘↵ on the layer's Close closes it (user-event's Enter clicks the button)
+ * and decides nothing; once the layer is gone, ⌘↵ held on its trigger
+ * decides nothing either.
+ */
 const onClose = (layer: keyof typeof layers): Story => ({
   args: layers[layer].args(),
   play: async () => {
@@ -693,7 +725,10 @@ const onClose = (layer: keyof typeof layers): Story => ({
     })
     close.focus()
     await expect(close).toHaveFocus()
-    await pressSaveTwice()
+    await pressSave()
+    await expect(fencedDecisions).toEqual([])
+    await triggerHoldsFocus()
+    await holdSave()
     await expect(fencedDecisions).toEqual([])
     await expectPageShortcutApproves()
   },

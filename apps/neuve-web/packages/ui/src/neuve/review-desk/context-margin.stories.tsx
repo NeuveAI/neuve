@@ -47,7 +47,6 @@ import {
   ThreadFrame,
   onPaper,
 } from "@workspace/ui/neuve/story-kit/frames"
-import { diffRoot, row } from "@workspace/ui/neuve/story-kit/dom"
 import {
   clickAt,
   expectFocusVisible,
@@ -826,13 +825,17 @@ export const SingleLine: PinStory = {
 /**
  * "Open source" from a card, then "Back to unit": the card waits hidden
  * under the source sheet and is open again on return. A press outside
- * both still dismisses it.
+ * both still dismisses it. The press lands on the column below the code:
+ * this frame has only the popover's own dismissal, which waits for the
+ * click, and a repaint that replaces a pressed code row loses that click
+ * (the desk closes on the press itself).
  */
 export const BackToUnitReturnsToCard: PinStory = {
   decorators: [withReviewDeskState()],
   render: () => (
     <SheetFrame markers={{ [kind("gap").key]: kind("gap") }}>
       <MarginLineFrame group={gapLine()} />
+      <div data-outside="" className="h-16" />
     </SheetFrame>
   ),
   play: async ({ canvas, canvasElement, userEvent }) => {
@@ -867,7 +870,7 @@ export const BackToUnitReturnsToCard: PinStory = {
       expect(doc.activeElement).toHaveAttribute("data-source-trigger")
     )
     // Outside both, a press still dismisses the card.
-    await clickAt(row(await diffRoot(canvasElement), 23)!)
+    await clickAt(canvasElement.querySelector<HTMLElement>("[data-outside]")!)
     await waitFor(() => expect(card()).toBeNull())
   },
 }
