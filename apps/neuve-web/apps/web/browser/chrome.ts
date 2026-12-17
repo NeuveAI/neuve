@@ -75,8 +75,12 @@ const LOOK_MS = 50
 /** How long one look waits for the page to answer. */
 const LOOK_ANSWER_MS = 2_000
 
+/** Starts a headless Chrome; if it fails to start, what it had opened is released. */
 export async function launchChrome(executable: string): Promise<Browser> {
+  // Released in reverse order: the socket, the exit hook, Chrome, its profile.
+  await using owned = new AsyncDisposableStack()
   const profile = mkdtempSync(join(tmpdir(), "neuve-chrome-"))
+  owned.defer(() => rmSync(profile, { recursive: true, force: true }))
   const chrome = Bun.spawn(
     [
       executable,
@@ -93,8 +97,15 @@ export async function launchChrome(executable: string): Promise<Browser> {
     ],
     { stdout: "ignore", stderr: "pipe" }
   )
+  owned.defer(async () => {
+    chrome.kill()
+    await chrome.exited
+  })
   const stop = () => chrome.kill()
   process.once("exit", stop)
+  owned.defer(() => {
+    process.off("exit", stop)
+  })
   const address = await (async () => {
     const decoder = new TextDecoder()
     let text = ""
@@ -106,6 +117,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
     throw new Error(`Chrome exited before it listened:\n${text}`)
   })()
   const socket = new WebSocket(address)
+  owned.defer(() => socket.close())
   await new Promise((resolve, reject) => {
     socket.onopen = resolve
     socket.onerror = reject
@@ -222,6 +234,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
     return tab
   }
 
+  const release = owned.move()
   return {
     open,
     async close() {
@@ -229,11 +242,7 @@ export async function launchChrome(executable: string): Promise<Browser> {
         send("Browser.close").catch(() => undefined),
         Bun.sleep(LOOK_ANSWER_MS),
       ])
-      socket.close()
-      process.off("exit", stop)
-      chrome.kill()
-      await chrome.exited
-      rmSync(profile, { recursive: true, force: true })
+      await release.disposeAsync()
     },
   }
 }

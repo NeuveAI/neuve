@@ -29,9 +29,9 @@ import {
  * page's breadcrumb is "Reviews" alone, with no Agents
  * control; a batch's (overview, desk, lineage) is the branch, reserved
  * at a 20-character name's width, and the commit, then the Agents control.
- * A much longer branch can wrap where the reserved one does not. On a
- * phone (narrower than 600px) both take the header's two rows
- * (app-header.tsx), the breadcrumb below the controls.
+ * A longer branch wraps only where the reserved one does, shortened to the
+ * room its row has. On a phone (narrower than 600px) both take the header's
+ * two rows (app-header.tsx), the breadcrumb below the controls.
  */
 function HeaderSkeleton({ page }: { page: "reviews" | "batch" }) {
   const batch = page === "batch"

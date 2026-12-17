@@ -1054,6 +1054,12 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.224 | Every code pull request and every push to main runs the Storybook stories that have a play function, in a real Chrome (owner, 16 December 2026, shown that it adds about 8 minutes of runner time to each code pull request, beside longer jobs, that 31 of the checks failed on main and had to be repaired first, and that the Vite update belonged to the same work: "go ahead") | CI's browser runners build Storybook and play every such story, and a failing, missing or timed-out story fails the run. A repair never weakens what a check proves. Vite moves to releases with the fix for GHSA-p4f5-76q4-ffq7, and the `storybook` command listens on 127.0.0.1 only |
 
+### Long branch names in the header, 17 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.225 | A long branch name shortens with "…" in the header, and its full name shows on hover (owner, 17 December 2026: "fix the leftover folder and shorten long branch names") | **The maintainers' reading, beyond the words:** on the batch overview, the review desk and the lineage, a branch name never adds a row to the header that a 20-character name would not. It takes the room its row has left and shortens with "…" only past it, with no fixed character limit; the commit, the batch menu, "Newer review", the live status and the controls keep their size. The full name stays in the page for screen readers and shows on hover as the browser's own tooltip. A long name keeps the loading header's height wherever a 20-character name does |
+
 ### Still open for the owner
 
 - Rows 9.23 and 10.2 set at least 4,000 tokens of context per hunk, while readings carry a bounded relation slice instead. The rows need the owner's amendment.
