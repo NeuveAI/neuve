@@ -124,11 +124,13 @@ test("live and closed channels project each response, recaption and recap once a
 		expect(result.rows.find(row => row.pricing === "estimated")).toEqual({
 			workspace: "demo", label: "main", work: "chat", at: new Date(stamp).toISOString(),
 			model: selected, decision, actualModel: "real-model", account: "lab",
-			input: 3, output: 5, cacheRead: 2, cacheWrite: 1, pricing: "estimated", costUsd: 0.1,
+			calls: 1, input: 3, output: 5, cacheRead: 2, cacheWrite: 1, pricing: "estimated", costUsd: 0.1,
 		});
 		expect(result.rows.filter(row => row.work === "caption")).toHaveLength(2);
 		expect(result.rows.find(row => row.work === "recap")).toMatchObject({ input: 0, cacheRead: 2, pricing: "unknown", costUsd: null });
 		expect(result.rows.filter(row => row.partial).map(row => row.input)).toEqual([2, 12]);
+		expect(result.rows.filter(row => row.partial).map(row => row.calls)).toEqual([1, null]);
+		expect(result.rows.filter(row => row.work !== "chat").map(row => row.calls)).toEqual([1, 1, 1]);
 		expect(result.gaps.join()).toContain("Undated");
 		expect(JSON.stringify(result)).not.toContain("private");
 		expect(JSON.stringify(result)).not.toContain(home);
@@ -161,6 +163,7 @@ test("latest runtime total per turn and model replaces overlapping messages, req
 		}, context);
 		const { rows } = await routingUsage();
 		expect(rows.map(row => row.input)).toEqual([11, 7, 3, 4]);
+		expect(rows.map(row => row.calls)).toEqual([null, null, 1, 1]);
 		expect(rows.every(row => row.output === 12 && row.cacheWrite === 7 && row.cacheRead === 10)).toBe(true);
 		expect(rows.every(row => row.costUsd === null && row.pricing === "subscription" && row.account === "team")).toBe(true);
 		expect(rows[1]?.actualModel).toBe("haiku");
@@ -184,7 +187,7 @@ test("Records replaces stage counters with one receipt and includes failed and i
 	const run = { ...cycle, runId: request.id };
 	const stage = { ...run, stage: "investigate" };
 	const calls = {
-		modelCalls: 4, failedModelCalls: 1, abortedModelCalls: 1,
+		modelCalls: 4, failedModelCalls: 2, abortedModelCalls: 1,
 		failedUsage: { ...data.totals.usage, input: 58, cacheWrite1h: 50, thinking: 7 }, failedCostUsd: 0.001,
 		abortedUsage: { ...data.totals.usage, input: 41 }, abortedCostUsd: 0.002,
 	};
@@ -197,6 +200,7 @@ test("Records replaces stage counters with one receipt and includes failed and i
 	]));
 	const pending = await routingUsage();
 	expect(pending.rows.map(row => row.input)).toEqual([1200, 58, 41]);
+	expect(pending.rows.map(row => row.calls)).toEqual([4, 2, 1]);
 	expect(pending.rows.every(row => row.partial)).toBe(true);
 	const first = { ...data, route, totals: { ...data.totals, usage: { ...data.totals.usage, input: 1500 } } };
 	await runOn(location, Log.append([
@@ -206,11 +210,36 @@ test("Records replaces stage counters with one receipt and includes failed and i
 	]));
 	const ended = await routingUsage();
 	expect(ended.rows.map(row => row.input)).toEqual([1500, 58, 41]);
+	expect(ended.rows.map(row => row.calls)).toEqual([4, 2, 1]);
 	expect(ended.rows.every(row => !row.partial && row.work === "review" && row.account === "work")).toBe(true);
 	expect(ended.rows[0]).toMatchObject({ decision: why, at: data.timing.endedAt, model: why.model, pricing: "estimated" });
 	expect(ended.rows[1]).toMatchObject({ cacheWrite: 350, output: 400, costUsd: 0.001 });
 	expect(JSON.stringify(ended)).not.toContain("not for export");
 	expect(JSON.stringify(ended)).not.toContain("ANTHROPIC_API_KEY");
+});
+
+test("Claude review attempts share the turn's usage but keep their separate call counts", async () => {
+	const { project } = setup();
+	git(project, "init", "-q");
+	const data = receipt("e".repeat(64), 1);
+	const { credentialVariable, ...route } = data.route;
+	const run = {
+		runId: mintUlid(), cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
+	};
+	const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+	await runOn(storeLocationIn(join(project, ".git")), Log.append([
+		envelope("model.calls-counted@2", "review:" + run.runId + ":calls:v2:run", agent, run, {
+			modelCalls: data.totals.modelCalls, failedModelCalls: 2, abortedModelCalls: 1,
+			failedUsage: empty, failedCostUsd: null, abortedUsage: empty, abortedCostUsd: null,
+		}),
+		envelope("run.completed@1", "review", agent, run, {
+			...data, route: { ...route, provider: "claude", account: { name: "work", kind: "claude-subscription" } },
+		}),
+	]));
+	const result = await routingUsage();
+	expect(result.gaps).toEqual([]);
+	expect(result.rows).toHaveLength(1);
+	expect(result.rows[0]).toMatchObject({ calls: 7, input: data.totals.usage.input, pricing: "subscription", costUsd: null });
 });
 
 test("reports stay inside the owner workspace and tolerate missing, inaccessible and invalid stores", async () => {

@@ -343,6 +343,8 @@ export type RoutingInput = {
 };
 export type RoutingUsageRow = {
   at: string;
+  /** One response or a receipt can cover several calls. Some turn and ledger totals omit the count. */
+  calls: number | null;
   workspace: string;
   work: "chat" | "review" | "caption" | "recap";
   label: string;

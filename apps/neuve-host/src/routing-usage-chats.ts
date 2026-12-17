@@ -73,7 +73,7 @@ function collect(turns: Map<string, Turn>, chat: number, call: z.infer<typeof en
 		const { turnId, model, scope, usage, costUsd } = item.details;
 		const group = forTurn(turnId);
 		const event = {
-			...row, ...amounts(usage), at: item.timestamp, actualModel: model ?? call.actualModel, costUsd,
+			...row, ...amounts(usage), calls: scope === "request" ? 1 : null, at: item.timestamp, actualModel: model ?? call.actualModel, costUsd,
 		};
 		if (scope === "turn") group.cumulative.set(model ?? "", event);
 		else group.requests.push(event);
@@ -122,7 +122,7 @@ export function chatUsage(
 		}
 		const row: Row = {
 			work: call.work, at: call.at, model: call.model, actualModel: call.actualModel, decision: call.decision,
-			...call.usage, label,
+			...call.usage, label, calls: native ? null : 1,
 			account: call.account ?? AccountName.safeParse(accountForProvider(provider) ?? (native ? provider : undefined)).data,
 			costUsd: call.usage.cost?.total || (call.usage.cost?.neuvePriced ? 0 : null),
 			subscription: native || call.subscription || call.api === "openai-codex-responses",
@@ -165,7 +165,7 @@ export function chatUsage(
 				const cost = (usage.cost?.total ?? 0) - (previous?.costUsd ?? 0);
 				report.add({
 					label, model: ref, work: auxiliary ? "caption" : "chat",
-					at: stamp, ...usage, costUsd: cost > 0 ? cost : null, partial: true,
+					at: stamp, ...usage, calls: null, costUsd: cost > 0 ? cost : null, partial: true,
 				});
 				report.gaps.add("Undated compaction and earlier caption or recap totals are included on the chat’s last known day.");
 			}

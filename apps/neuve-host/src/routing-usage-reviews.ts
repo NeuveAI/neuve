@@ -66,16 +66,15 @@ export function reviewUsage(database: DatabaseSync, report: Projection, channels
 			const incomplete = !total(measured) || (complete.costUsd !== null && !subscription && costUsd === null);
 			if (incomplete) report.gaps.add("Some review attempts have incomplete usage.");
 			if (source.partial) report.gaps.add("Reviews without a receipt include only recorded stages.");
-			report.add({ ...base, label, ...measured, costUsd, partial: !!source.partial || incomplete });
+			report.add({ ...base, label, ...measured, calls: calls || null, costUsd, partial: !!source.partial || incomplete });
 		};
-		add("Review", complete.modelCalls, complete.usage, complete.costUsd);
-		// Claude's runtime turn counters already include its retries.
-		if (!source.attempts || provider === "claude" || kind === "claude-subscription") continue;
 		const more = typeof source.attempts === "string" && failures.safeParse(JSON.parse(source.attempts)).data;
-		if (!more) {
-			report.gaps.add(missing);
-			continue;
-		}
+		if (source.attempts && !more) report.gaps.add(missing);
+		// Claude counts completed calls separately but its usage already covers all attempts in the turn.
+		const bundled = provider === "claude" || kind === "claude-subscription";
+		const extra = bundled && more ? more.failedModelCalls + more.abortedModelCalls : 0;
+		add("Review", complete.modelCalls + extra, complete.usage, complete.costUsd);
+		if (!more || bundled) continue;
 		add("Failed review calls", more.failedModelCalls, more.failedUsage, more.failedCostUsd);
 		add("Interrupted review calls", more.abortedModelCalls, more.abortedUsage, more.abortedCostUsd);
 	}

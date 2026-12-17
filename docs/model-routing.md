@@ -116,6 +116,8 @@ neuve ace routing limits
 
 The report uses the owner's channel entries and review receipts, including auxiliary calls. It flags gaps and undated totals. Output includes reasoning. Input excludes cache reads and writes. Account windows can include activity outside Ace. Other chat histories stay private.
 
+Each row contains the tokens and cost for all the calls it covers. A review receipt can combine several calls. Failed and interrupted attempts have separate totals when recorded separately. In JSON, `calls` is the recorded count or `null` when a turn or an older total has no count. Sum each row's tokens and cost once.
+
 Enter `endpoint.rates` in USD per million tokens for `input`, `output`, `cacheRead` and `cacheWrite`. Omit unknown prices. Subscriptions have no API price.
 
 ## Manage a deployment

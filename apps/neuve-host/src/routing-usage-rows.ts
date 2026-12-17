@@ -39,6 +39,7 @@ export const amounts = (usage: CallTokenUsage): Tokens => ({
 
 type Usage = z.infer<typeof attribution> & Tokens & {
 	work: RoutingUsageRow["work"];
+	calls: number | null;
 	at: string;
 	label: string;
 	decision?: unknown;
@@ -59,7 +60,7 @@ export class Projection {
 		if (value.decision != null && !route) this.gaps.add("Some routing decisions could not be displayed.");
 		const costUsd = value.subscription || !total(value) ? null : value.costUsd ?? null;
 		this.rows.push({
-			workspace: this.workspace, work, label, at, model: displayModel(model),
+			workspace: this.workspace, work, label, at, calls: value.calls, model: displayModel(model),
 			...(account && { account }),
 			...(actualModel && { actualModel }),
 			input, output, cacheRead, cacheWrite, costUsd,
