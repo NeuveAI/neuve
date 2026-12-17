@@ -578,24 +578,24 @@ test("the Records request feed catches up on CLI reviews of its channel", async 
 }, 15000);
 
 // A review committed after subscription must reach the worker without a polling interval.
-test("a Records file change wakes a waiting CLI review request", async () => {
+const expectReviewOnChange = async (project: string) => {
   const channel = "live-request-feed";
   const pull = "refs/pull/42/head";
   const stop = new AbortController();
-  git("update-ref", pull, head);
-  const following = callbacks.reviewRequests(root, channel, 0, stop.signal);
+  git("-C", project, "update-ref", pull, head);
+  const following = callbacks.reviewRequests(project, channel, 0, stop.signal);
   void following.catch(() => {});
   try {
     await Bun.sleep(150);
-    const second = mintUlid();
-    await requestRangeReview(root, `${base}..${pull}`, {
-      requestId: second,
+    const requestId = mintUlid();
+    await requestRangeReview(project, `${base}..${pull}`, {
+      requestId,
       requester: { _tag: "Agent", ...Identity.aceChatIdentity(channel, 7) },
       frozenConfig: config,
     });
     expect((await following)?.requests).toEqual([
       {
-        review: second,
+        review: requestId,
         chat: 7,
         at: expect.any(Number),
         baseRef: base,
@@ -606,9 +606,15 @@ test("a Records file change wakes a waiting CLI review request", async () => {
   } finally {
     stop.abort();
     await following.catch(() => {});
-    git("update-ref", "-d", pull);
+    git("-C", project, "update-ref", "-d", pull);
   }
-}, 15000);
+};
+
+test(
+  "a Records file change wakes a waiting CLI review request",
+  () => expectReviewOnChange(root),
+  15000,
+);
 
 // A batch with no usable requests must still advance, or it blocks every later card.
 test("the Records request feed advances past a missing presentation", async () => {
@@ -781,6 +787,18 @@ const inClone = async (
     rmSync(project, { recursive: true, force: true });
   }
 };
+
+// The first writer creates the SQLite file before the schema becomes visible to a reader.
+test(
+  "a channel waiting on an empty Records file receives the first review",
+  () =>
+    inClone(async (project, location) => {
+      await markSetUp(project);
+      writeFileSync(location.database, new Uint8Array());
+      await expectReviewOnChange(project);
+    }),
+  15000,
+);
 
 test("a channel accepts only the repository's own in-tree setup before Records exists", () =>
   inClone(async (project, location) => {
