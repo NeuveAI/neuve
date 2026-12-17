@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
 import { ACCOUNT_PROVIDER_PREFIX, accountForProvider } from "./account.ts";
-import type { AccountStatus } from "./status.ts";
+import type { AccountStatus, LimitWindow } from "./status.ts";
 
 const label = z
   .string()
@@ -395,10 +395,16 @@ function allowance(
       w.window !== "overage" &&
       (!w.resetsAt || Date.parse(w.resetsAt) > now),
   );
-  const rejected = relevant.find((w) => w.status === "rejected");
-  const values = relevant.flatMap((w) => {
+  const fresh = (w: LimitWindow) => {
     const age = w.observedAt ? now - Date.parse(w.observedAt) : Infinity;
-    if (age < 0 || age > 15 * 60_000 || w.utilization === undefined) return [];
+    return age >= 0 && age <= 15 * 60_000;
+  };
+  // An account probe may confirm sign-in without supplying a new window.
+  const rejected = relevant.some(
+    (w) => w.status === "rejected" && (w.resetsAt !== undefined || fresh(w)),
+  );
+  const values = relevant.flatMap((w) => {
+    if (!fresh(w) || w.utilization === undefined) return [];
     return [Math.round((1 - w.utilization) * 10000) / 100];
   });
   return {

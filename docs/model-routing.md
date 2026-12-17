@@ -83,11 +83,13 @@ Captions, recaps and low-effort tasks count as bounded. Final reviews, build rev
 
 For bounded work the pool favors eligible local models. Among the remaining candidates it prefers more available capacity when every candidate reports it, more room for a review whose size is still unknown, then lower estimated cost when all prices and both token counts are known. Your order breaks ties.
 
-The router uses the least remaining share across applicable account and model windows reported in the last 15 minutes. A reset invalidates that observation. Missing data cannot trigger a reserve rule. A provider can still reject a call when a window is missing. To check a named account, run `neuve auth status claude --check` with its account name in place of `claude`.
+The router uses the least remaining share across applicable account and model windows reported in the last 15 minutes. A reset invalidates that observation. Missing data cannot trigger a reserve rule. To check a named account, run `neuve auth status claude --check` with its account name in place of `claude`.
 
 ### When a model becomes unavailable
 
 Existing sessions keep their model or stop if it loses access. Start a new chat to change providers. To remove a server, clear policy references first, then run `neuve ace routing remove studio`.
+
+A provider rejection holds the model until the reported reset or a newer allowance report. Without a reset time, the rejection expires after 15 minutes. Capacity then counts as unknown, and the provider may still reject a new request. Retry held work explicitly.
 
 If a server sends `Retry-After` with a rate limit or service outage, Automatic skips that deployment for the requested interval. A chat bound to it stays on hold. Try again after the wait shown in routing.
 

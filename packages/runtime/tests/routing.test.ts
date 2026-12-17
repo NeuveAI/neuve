@@ -149,6 +149,40 @@ test("capacity comparisons require a fresh applicable window, below excludes equ
   }
 });
 
+test("a rejection without a reset stops holding work once the report goes stale", () => {
+  const rejected: LimitWindow = {
+    window: "five-hour",
+    status: "rejected",
+    observedAt: at(),
+  };
+  const state = input({
+    task: { purpose: "chat" },
+    statuses: [account("large", rejected)],
+  });
+  const after = now + 15 * 60_000 + 1;
+  expect(chooseRoute({ ...state, bound: large, now: after - 1 }).source).toBe(
+    "hold",
+  );
+  expect(chooseRoute({ ...state, bound: large, now: after })).toMatchObject({
+    source: "session",
+    model: large,
+  });
+  expect(chooseRoute({ ...state, now: after }).model).toEqual(large);
+
+  const reset = after + 60_000;
+  const withReset = input({
+    statuses: [
+      account("large", {
+        ...rejected,
+        resetsAt: new Date(reset).toISOString(),
+      }),
+    ],
+    pin: large,
+  });
+  expect(chooseRoute({ ...withReset, now: after }).source).toBe("hold");
+  expect(chooseRoute({ ...withReset, now: reset }).source).toBe("pin");
+});
+
 test("a server delay excludes new work and holds bound work until the original deadline", () => {
   const state = input({
     candidates: [
