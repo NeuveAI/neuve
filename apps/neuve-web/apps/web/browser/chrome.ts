@@ -95,11 +95,9 @@ export async function launchChrome(executable: string): Promise<Browser> {
       ...(process.platform === "linux" ? ["--no-sandbox"] : []),
       "about:blank",
     ],
-    // Chrome leads a process group of its own, which its helpers join.
-    { stdout: "ignore", stderr: "pipe", detached: true }
+    { stdout: "ignore", stderr: "pipe" }
   )
   // Every helper inherits Chrome's stderr, so the pipe ends only once each has exited.
-  let ended = false
   const listening = Promise.withResolvers<string>()
   const drained = (async () => {
     const decoder = new TextDecoder()
@@ -113,25 +111,14 @@ export async function launchChrome(executable: string): Promise<Browser> {
         if (address !== undefined) listening.resolve(address)
       }
     } finally {
-      ended = true
       listening.reject(new Error(`Chrome exited before it listened:\n${text}`))
     }
   })()
-  // Signals the group only until all of Chrome's processes have ended, while the group id is still Chrome's.
-  const stop = () => {
-    if (ended) return
-    try {
-      process.kill(-chrome.pid, "SIGKILL")
-    } catch (error) {
-      // No member was signalled: the group is gone, or macOS holds only Chrome's unreaped exit.
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== "ESRCH" && code !== "EPERM") throw error
-    }
-  }
   owned.defer(async () => {
-    stop()
+    chrome.kill()
     await Promise.all([chrome.exited, drained])
   })
+  const stop = () => chrome.kill()
   process.once("exit", stop)
   owned.defer(() => {
     process.off("exit", stop)
