@@ -97,25 +97,33 @@ export async function launchChrome(executable: string): Promise<Browser> {
     ],
     { stdout: "ignore", stderr: "pipe" }
   )
+  // Every helper inherits Chrome's stderr, so the pipe ends only once each has exited.
+  const listening = Promise.withResolvers<string>()
+  const drained = (async () => {
+    const decoder = new TextDecoder()
+    let text = ""
+    let address: string | undefined
+    try {
+      for await (const chunk of chrome.stderr) {
+        if (address !== undefined) continue
+        text += decoder.decode(chunk)
+        address = /DevTools listening on (ws:\/\/\S+)/.exec(text)?.[1]
+        if (address !== undefined) listening.resolve(address)
+      }
+    } finally {
+      listening.reject(new Error(`Chrome exited before it listened:\n${text}`))
+    }
+  })()
   owned.defer(async () => {
     chrome.kill()
-    await chrome.exited
+    await Promise.all([chrome.exited, drained])
   })
   const stop = () => chrome.kill()
   process.once("exit", stop)
   owned.defer(() => {
     process.off("exit", stop)
   })
-  const address = await (async () => {
-    const decoder = new TextDecoder()
-    let text = ""
-    for await (const chunk of chrome.stderr) {
-      text += decoder.decode(chunk)
-      const found = /DevTools listening on (ws:\/\/\S+)/.exec(text)
-      if (found) return found[1]!
-    }
-    throw new Error(`Chrome exited before it listened:\n${text}`)
-  })()
+  const address = await listening.promise
   const socket = new WebSocket(address)
   owned.defer(() => socket.close())
   await new Promise((resolve, reject) => {
