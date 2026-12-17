@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Deferred, Duration, Effect, Fiber, Layer } from "effect";
+import { Deferred, Duration, Effect, Fiber, Layer, Option } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -36,6 +36,7 @@ import {
   prepareReviewConfig,
   previewReviewRoute,
   requestReview,
+  resolveNamedRoute,
   type ReviewOptions,
   type ReviewRequest,
 } from "../src/request.ts";
@@ -199,6 +200,94 @@ test("an allowed alias cannot promise a review on a disallowed model", () =>
       save();
       expect(previewReviewRoute(config).model).toEqual(alias);
       expect((await request()).route.model).toBe(resolved.modelId);
+    } finally {
+      snapshots.mockRestore();
+    }
+  }));
+
+test("pinned and Automatic Claude reviews freeze the same account limits through replay", () =>
+  withReviewRouting(async (config, save) => {
+    const repo = fixture();
+    const alias = { provider: "account:claude", modelId: "opus" };
+    config.policy = {
+      ...config.policy,
+      enabled: true,
+      reviews: true,
+      localOnly: false,
+      automatic: [alias],
+    };
+    save();
+    const pin = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* AccountStore.make(repo.repository);
+          return yield* resolveNamedRoute(
+            "claude",
+            store.directory,
+            Option.none(),
+          );
+        }),
+      ),
+    );
+    const status = AccountStatus.parse({
+      name: "claude",
+      kind: "claude-subscription",
+      signIn: { state: "signed-in" },
+      checkedAt: new Date().toISOString(),
+      limits: [],
+      models: [
+        {
+          id: alias.modelId,
+          displayName: "Opus",
+          resolvedModel: pin.model,
+          description: "",
+          supportsEffort: true,
+          contextWindow: 200_000,
+          maxOutputTokens: 16_384,
+        },
+      ],
+    });
+    const snapshots = spyOn(AccountStore, "readStatuses").mockReturnValue([
+      status,
+    ]);
+    try {
+      const automatic = await Effect.runPromise(prepareReviewConfig({}));
+      const request = {
+        requestId: mintUlid(),
+        frozenConfig: undefined,
+        route: pin,
+      };
+      const first = await repo.run(repo.request(repo.head, request));
+      expect(first.config.decision?.source).toBe("pin");
+      expect(first.config.route).toMatchObject({
+        window: 200_000,
+        maxOutputTokens: 16_384,
+      });
+      expect(first.config.budgets.contextCeiling).toBe(100_000);
+      expect(first.config.route).toEqual(automatic.route);
+      expect(first.config.precompute).toEqual(automatic.precompute);
+      if (pin.provider !== "claude") throw new Error("Expected Claude Code");
+      const smaller = {
+        ...pin,
+        window: 64_000,
+        maxOutputTokens: 8192,
+        effort: "high" as const,
+      };
+      expect(
+        (await Effect.runPromise(prepareReviewConfig({ route: smaller })))
+          .route,
+      ).toEqual(smaller);
+      snapshots.mockReturnValue([]);
+      const again = await repo.run(repo.request(repo.head, request));
+      expect(again.config).toEqual(first.config);
+      expect(again.dedupeKey).toBe(first.dedupeKey);
+      expect(await repo.run(reviewJobs)).toHaveLength(1);
+      await expect(
+        repo.run(repo.request(repo.head, { ...request, route: OPUS_ROUTE })),
+      ).rejects.toThrow("identity");
+      await expect(
+        repo.run(repo.request(repo.head, { ...request, route: smaller })),
+      ).rejects.toThrow("identity");
     } finally {
       snapshots.mockRestore();
     }

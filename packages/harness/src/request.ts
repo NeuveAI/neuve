@@ -360,10 +360,32 @@ export function previewReviewRoute(
   };
 }
 
+function limitClaudeRoute(
+  route: ClaudeRouteConfig,
+  window = route.window,
+  maxOutputTokens = route.maxOutputTokens,
+): ClaudeRouteConfig {
+  return {
+    ...route,
+    window: Math.min(route.window, window),
+    maxOutputTokens: Math.min(route.maxOutputTokens, maxOutputTokens),
+  };
+}
+
 function selectReviewRoute(
   settings: Option.Option<Settings>,
   pin?: RouteConfig,
+  recorded?: PipelineConfig,
 ) {
+  if (recorded?.decision) {
+    // Resolving a repeated CLI pin starts with the built-in limits again.
+    const saved = recorded.route;
+    const route =
+      pin?.provider === "claude" && saved.provider === "claude"
+        ? limitClaudeRoute(pin, saved.window, saved.maxOutputTokens)
+        : (pin ?? saved);
+    return { route, decision: recorded.decision };
+  }
   const config = readRouting();
   const ref = pin && reviewRouteRef(pin);
   if (!routeReviews(config, ref))
@@ -372,7 +394,7 @@ function selectReviewRoute(
   const decision = chooseRoute(input);
   const selected = decision.model;
   if (!selected) throw new Error("Review is on hold. " + decision.reason);
-  if (pin) return { route: pin, decision };
+  if (pin && pin.provider !== "claude") return { route: pin, decision };
   const endpoint = config.endpoints.find((e) =>
     sameRoute(endpointRef(e), selected),
   );
@@ -382,19 +404,21 @@ function selectReviewRoute(
     candidate?.account &&
     selected.provider === "account:" + candidate.account
   ) {
-    const route = claudeRoute(
-      {
-        name: AccountName.parse(candidate.account),
-        kind: "claude-subscription",
-      },
-      settings,
-    );
+    const route =
+      pin ??
+      claudeRoute(
+        {
+          name: AccountName.parse(candidate.account),
+          kind: "claude-subscription",
+        },
+        settings,
+      );
     return {
-      route: {
-        ...route,
-        window: candidate.contextWindow ?? route.window,
-        maxOutputTokens: candidate.maxOutputTokens ?? route.maxOutputTokens,
-      },
+      route: limitClaudeRoute(
+        route,
+        candidate.contextWindow,
+        candidate.maxOutputTokens,
+      ),
       decision,
     };
   }
@@ -573,12 +597,11 @@ export const prepareReviewConfig = (
       "readings" in options ? options.readings : readingsConfig(settings);
     const config = yield* Effect.try({
       try: () => {
-        const { route, decision } = recorded?.decision
-          ? {
-              route: options.route ?? recorded.route,
-              decision: recorded.decision,
-            }
-          : selectReviewRoute(settings, options.route);
+        const { route, decision } = selectReviewRoute(
+          settings,
+          options.route,
+          recorded,
+        );
         enforceRoute(reviewRouteRef(route));
         return PipelineConfig.parse({
           ...defaultConfig(options.stub, route, deadline, sections, readings),
