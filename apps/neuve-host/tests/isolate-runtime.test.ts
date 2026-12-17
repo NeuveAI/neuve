@@ -74,10 +74,20 @@ test("a failed Kata start removes only its newly created guest and a name collis
 	expect(calls).toHaveLength(1);
 });
 
-test.skipIf(process.platform !== "linux")("a Docker alias that shares the host kernel cannot serve a chat", async () => {
+test.skipIf(process.platform !== "linux")("a new guest with a shared or missing kernel boot ID is rejected and removed", async () => {
 	const runtime = isolateRuntime("docker");
-	await expect(runtime.verify("guest", async () => readFile("/proc/sys/kernel/random/boot_id", "utf8"))).rejects.toThrow("separate guest kernel");
-	await expect(runtime.verify("guest", async () => "")).rejects.toThrow("separate guest kernel");
+	const id = "c".repeat(64);
+	const host = await readFile("/proc/sys/kernel/random/boot_id", "utf8");
+	for (const boot of [host, ""]) {
+		const calls: string[][] = [];
+		const create = runtime.create("/isolates", ["--name", "chat"], async args => {
+			calls.push(args);
+			if (args.includes("create")) return id;
+			return args[0] === "exec" ? boot : "";
+		});
+		await expect(create).rejects.toThrow("separate guest kernel");
+		expect(calls.at(-1)).toEqual(["rm", "--force", id]);
+	}
 });
 
 // A stand-in cannot prove a separate kernel, read-only host mounts or a clone surviving a cold boot.
