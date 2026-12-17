@@ -726,6 +726,7 @@ const onClose = (layer: keyof typeof layers): Story => ({
     close.focus()
     await expect(close).toHaveFocus()
     await pressSave()
+    await expect(fencedDecisions).toEqual([])
     await triggerHoldsFocus()
     await holdSave()
     await expect(fencedDecisions).toEqual([])
