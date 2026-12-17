@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { endpointUsage } from "@neuve/runtime/routing-store";
 import { enqueueTelemetry, type RunLog } from "./run-log.ts";
 import {
   costOf,
@@ -31,38 +32,6 @@ const ProviderUsage = z.object({
     .optional(),
 });
 
-const CompletionUsage = z
-  .object({
-    prompt_tokens: z.int().positive(),
-    completion_tokens: z.int().positive(),
-    total_tokens: z.int().positive().optional(),
-    prompt_tokens_details: z
-      .object({
-        cached_tokens: z.int().nonnegative().optional(),
-        cache_write_tokens: z.int().nonnegative().optional(),
-      })
-      .nullish(),
-    completion_tokens_details: z
-      .object({ reasoning_tokens: z.int().nonnegative().optional() })
-      .nullish(),
-  })
-  .refine(
-    (value) =>
-      (value.total_tokens === undefined ||
-        value.total_tokens === value.prompt_tokens + value.completion_tokens) &&
-      (value.prompt_tokens_details?.cached_tokens ?? 0) +
-        (value.prompt_tokens_details?.cache_write_tokens ?? 0) <=
-        value.prompt_tokens &&
-      (value.completion_tokens_details?.reasoning_tokens ?? 0) <=
-        value.completion_tokens,
-  )
-  .transform((value) => ({
-    input_tokens: value.prompt_tokens,
-    output_tokens: value.completion_tokens,
-    input_tokens_details: value.prompt_tokens_details ?? undefined,
-    output_tokens_details: value.completion_tokens_details ?? undefined,
-  }));
-
 /** Metadata only. Never retain a delta, provider error text, or an abort signal's reason. */
 export class CallTelemetry {
   readonly id = randomUUID();
@@ -82,11 +51,13 @@ export class CallTelemetry {
     toolArguments: { deltas: 0, characters: 0 },
   };
   private readonly route: DirectRouteConfig;
+  private readonly completion?: ReturnType<typeof endpointUsage>;
   constructor(
     private readonly log: RunLog | undefined,
     route: AnyRouteConfig,
   ) {
     this.route = requireDirectRoute(route);
+    if (this.route.provider === "compatible") this.completion = endpointUsage();
     this.write("model.call.start");
   }
   bind(
@@ -113,23 +84,20 @@ export class CallTelemetry {
         : "message" in value
           ? value.message
           : value;
-    if (
+    if (this.completion) {
+      if (this.completion.observe(value)) {
+        this.providerUsage = this.completion.report;
+        if (this.providerUsage) this.write("model.call.progress");
+      }
+    } else if (
       typeof response === "object" &&
       response !== null &&
       "usage" in response
     ) {
-      const parsed =
-        this.route.provider === "compatible"
-          ? CompletionUsage.safeParse(response.usage)
-          : ProviderUsage.safeParse(response.usage);
+      const parsed = ProviderUsage.safeParse(response.usage);
       if (parsed.success) {
         this.providerUsage = { ...this.providerUsage, ...parsed.data };
         this.write("model.call.progress");
-      } else if (
-        this.route.provider === "compatible" &&
-        response.usage != null
-      ) {
-        this.providerUsage = undefined;
       }
     }
     let delta: unknown = "delta" in value ? value.delta : undefined;
@@ -164,26 +132,8 @@ export class CallTelemetry {
       this.write("model.call.progress");
     }
   }
-  /** A completion's reported totals must agree with the SDK's cache and output accounting. */
-  matchesCompletion({
-    input,
-    output,
-    cacheRead,
-    cacheWrite,
-    reasoning,
-    totalTokens,
-  }: AssistantMessage["usage"]) {
-    const raw = this.providerUsage;
-    return (
-      !!raw &&
-      [input, output, cacheRead, cacheWrite, reasoning ?? 0].every(
-        (n) => Number.isSafeInteger(n) && n >= 0,
-      ) &&
-      raw.input_tokens === input + cacheRead + cacheWrite &&
-      output === raw.output_tokens &&
-      (reasoning ?? 0) <= output &&
-      totalTokens === raw.input_tokens + output
-    );
+  matchesCompletion(usage: AssistantMessage["usage"]) {
+    return this.completion?.complete && this.completion.matches(usage);
   }
   endStream() {
     this.streamEndAt = new Date().toISOString();

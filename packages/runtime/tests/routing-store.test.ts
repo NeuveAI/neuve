@@ -18,6 +18,7 @@ import {
   endpointKeyName,
   endpointRetryAt,
   endpointSchema,
+  endpointUsage,
   enforceRoute,
   readRouting,
   routingSettings,
@@ -115,6 +116,43 @@ test("mandatory policy is read-only, checked again at dispatch, and fails closed
   );
   writeFileSync(managed, "{");
   expect(() => readRouting(root)).toThrow("required managed");
+});
+
+test("the last completion report must agree on cache reads, writes and reasoning even when totals match", () => {
+  const seen = endpointUsage();
+  const raw = { prompt_tokens: 18, completion_tokens: 5, total_tokens: 23 };
+  const usage = {
+    input: 10,
+    output: 5,
+    cacheRead: 6,
+    cacheWrite: 2,
+    reasoning: 1,
+    totalTokens: 23,
+  };
+  seen.observe({
+    usage: {
+      ...raw,
+      prompt_tokens_details: { cached_tokens: 6, cache_write_tokens: 2 },
+      completion_tokens_details: { reasoning_tokens: 1 },
+    },
+  });
+  seen.observe({ usage: null });
+  expect(seen.complete && seen.matches(usage)).toBe(true);
+  expect(seen.matches({ ...usage, input: 11, cacheRead: 5 })).toBe(false);
+  expect(seen.matches({ ...usage, cacheRead: 7, cacheWrite: 1 })).toBe(false);
+  expect(seen.matches({ ...usage, reasoning: 0 })).toBe(false);
+  for (const field of ["prompt_cache_hit_tokens", "cached_tokens"]) {
+    seen.observe({ choices: [{ usage: { ...raw, [field]: 8 } }] });
+    expect(
+      seen.matches({ ...usage, cacheRead: 8, cacheWrite: 0, reasoning: 0 }),
+    ).toBe(true);
+    seen.observe({ usage: { ...raw, [field]: 19 } });
+    expect(seen.report).toBeUndefined();
+  }
+  seen.observe({
+    usage: { ...raw, completion_tokens_details: { reasoning_tokens: 6 } },
+  });
+  expect(seen.report).toBeUndefined();
 });
 
 test("credentials cannot move between servers or carry subscription tokens", () => {

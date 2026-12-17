@@ -25,6 +25,7 @@ import {
   writeJson,
 } from "./store/files.ts";
 export { endpointTools } from "./endpoint-tools.ts";
+export { endpointUsage } from "./endpoint-usage.ts";
 
 // The isolated workspace's commands and host share its Records registry and keychain.
 function isolatedSettings() {

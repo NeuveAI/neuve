@@ -60,7 +60,10 @@ const server = Bun.serve({
 		} else {
 			events += emit({content:body.response_format ? '{"ok":true}' : "blue"}, behavior === "truncated" ? null : "stop");
 		}
-		if (behavior !== "no-usage") events += chunk({choices:[], usage:{prompt_tokens:12,completion_tokens:3,total_tokens:15}});
+		if (behavior !== "no-usage") events += chunk({choices:[], usage:{
+			prompt_tokens:12, completion_tokens:3, total_tokens:behavior === "wrong-total" ? 16 : 15,
+			...(behavior === "bad-cache" ? {prompt_tokens_details:{cached_tokens:9, cache_write_tokens:4}} : {}),
+		}});
 		return new Response(events + "data: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}});
 	},
 });
@@ -298,6 +301,11 @@ try {
 	assert((await probe(larger)).tools);
 	behavior = "no-usage";
 	assert.equal((await probe(keyless)).usage,false);
+	for (behavior of ["bad-cache", "wrong-total"]) {
+		const checked = await probe(keyless);
+		assert(checked.tools && checked.structured);
+		assert.equal(checked.usage, false, behavior);
+	}
 	assert(attempts.slice(count).every(req=>!req.key));
 	behavior = "truncated";
 	await assert.rejects(probe(keyless),/complete/);
@@ -314,6 +322,12 @@ try {
 	const free = await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
 	assert("neuvePriced" in free.usage.cost && free.usage.cost.neuvePriced && free.usage.cost.total === 0);
 	assert.equal(attempts.at(-1)?.effort, "none");
+	behavior = "bad-cache";
+	const badCounts = await catalog.completeSimple(selected,{messages:[{role:"user",content:"test",timestamp:Date.now()}]});
+	assert.equal(badCounts.stopReason, "stop");
+	assert.equal(badCounts.usage.totalTokens, 0);
+	assert(!("neuvePriced" in badCounts.usage.cost));
+	behavior = "good";
 	for (const identity of [{local:false,peer:false,user:"owner"},{local:true,peer:true,user:"owner"},{local:true,peer:false,user:"guest"}]) {
 		for (const request of [{op:"routing-usage"} as const, connect]) {
 			await assert.rejects(dispatchGateway(identity, request, "test", async()=>{ throw new Error("opened a channel") }, async()=>{ throw new Error("reached host operations") }),/owner/);

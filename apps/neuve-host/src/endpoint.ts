@@ -7,14 +7,10 @@ import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
 import { type Endpoint, endpointRef, retryNotice, routingVersion, type RoutingConfig } from "@neuve/runtime/routing";
 import {
-	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, enforceRoute, readRouting, resolveEndpointKey,
+	endpointFetch, endpointHeaders, endpointModel, endpointRetryAt, endpointSchema, endpointTools, endpointUsage, enforceRoute, readRouting, resolveEndpointKey,
 } from "@neuve/runtime/routing-store";
 
 const chunk = z.looseObject({ model: z.string().trim().min(1).max(256) });
-const usage = z.looseObject({
-	prompt_tokens: z.int().positive(),
-	completion_tokens: z.int().positive(),
-});
 const names = z.object({data: z.array(z.object({
 	id: z.string().trim().min(1).max(256).regex(/^[^\p{Cc}]+$/u),
 	max_model_len: z.int().positive().optional().catch(undefined),
@@ -38,21 +34,21 @@ export async function discover(baseUrl: string, key?: string, transport = fetch)
 
 function observation() {
 	const tools = endpointTools();
+	const usage = endpointUsage();
 	let modelId: string | undefined;
-	let measured = false;
 	let changed = false;
 	return {
+		usage,
 		observe(data: unknown) {
 			tools.observe(data);
+			usage.observe(data);
 			const parsed = chunk.safeParse(data);
 			if (parsed.success) {
 				modelId ??= parsed.data.model;
 				if (modelId !== parsed.data.model) changed = true;
 			}
-			if (data && typeof data === "object" && "usage" in data && data.usage) measured = usage.safeParse(data.usage).success;
 		},
 		get modelId() { return changed ? undefined : modelId; },
-		get measured() { return measured; },
 		problem: tools.problem,
 	};
 }
@@ -127,7 +123,7 @@ async function qualify(endpoint: Endpoint, key: string | undefined, transport: t
 		if (!seen.modelId || modelId && modelId !== seen.modelId) throw new Error("The server did not consistently identify its model.");
 		modelId = seen.modelId;
 		limited ||= message.stopReason === "length" && message.content.some(c => c.type === "thinking");
-		measured &&= seen.measured && message.usage.input + message.usage.cacheRead > 0 && message.usage.output > 0;
+		measured &&= seen.usage.complete && seen.usage.matches(message.usage);
 		if (!seen.problem(message)) return message;
 	}
 	const text = await run({messages: [question("Reply with just the word OK.")]});
@@ -177,9 +173,20 @@ function provider(endpoint: Endpoint, available: EndpointAvailable) {
 		});
 		void (async () => {
 			for await (const event of source) {
+				if (event.type === "done" || event.type === "error") {
+					const message = event.type === "done" ? event.message : event.error;
+					if (!seen.usage.matches(message.usage)) {
+						// Pi records missing usage as empty. The report flags it and excludes it from price estimates.
+						message.usage = {
+							input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+							cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0},
+						};
+					} else if (endpoint.rates && seen.usage.complete) {
+						// Pi represents missing rates and an explicit zero price with the same numeric total.
+						Object.assign(message.usage.cost, {neuvePriced: true});
+					}
+				}
 				if (event.type === "done") {
-					// Pi represents missing rates and an explicit zero price with the same numeric total.
-					if (endpoint.rates && seen.measured) Object.assign(event.message.usage.cost, {neuvePriced: true});
 					const errorMessage = seen.modelId !== endpoint.verified?.modelId
 						? "The server changed its model. Test the endpoint again." : seen.problem(event.message);
 					stream.push(!errorMessage ? event : {type: "error", reason: "error", error: {
