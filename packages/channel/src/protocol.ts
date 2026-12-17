@@ -25,7 +25,7 @@ export type Usage = {
 	cacheRead: number;
 	cacheWrite: number;
 	totalTokens: number;
-	/** Estimated USD at the model catalog's prices. */
+	/** Estimated USD when prices cover the whole chat, including auxiliary calls. */
 	cost?: number;
 };
 

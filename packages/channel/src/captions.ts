@@ -48,7 +48,7 @@ type AuxiliaryUsage = {
 	decision?: StoredDecision;
 	usage: { [K in keyof Usage]: Usage[K] };
 };
-const AuxiliaryUsageEntry = defineEntry<AuxiliaryUsage>("neuve.auxiliary-usage");
+export const AuxiliaryUsageEntry = defineEntry<AuxiliaryUsage>("neuve.auxiliary-usage");
 
 type Call = { id: string; name: string; args: unknown; status: "running" | "failed" | "completed" };
 

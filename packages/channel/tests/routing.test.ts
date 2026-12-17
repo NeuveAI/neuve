@@ -3,10 +3,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
-import { ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
+import { defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
+import { recordAuxiliary } from "../src/captions";
 import type { Channel } from "../src/channel";
 import { ModelSettings } from "../src/model-settings";
 import { choose } from "../src/models";
@@ -113,9 +114,72 @@ test("disabled routing keeps manual endpoint guardrails without changing Automat
 	server.setResponses([fauxAssistantMessage("Manual")]);
 	expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
 	expect((await run.channel.info()).chats[0]?.decision).toMatchObject({ source: "pin", model: route });
+	const usage = (await run.channel.info()).chats[0]?.usage;
+	expect(usage?.totalTokens).toBeGreaterThan(0);
+	expect(usage).not.toHaveProperty("cost");
 	run.scripted.models.deleteProvider(route.provider);
 	await expect(run.request(ask)).rejects.toThrow("unavailable");
 	expect(server.state.callCount).toBe(1);
+});
+
+test("chat estimates distinguish an explicit zero from calls with missing rates, including after a restart", async () => {
+	let price: number | undefined = 0;
+	const rates = defineExtension({
+		name: "endpoint-prices",
+		hooks: [hook(GenerationTask, { afterResponse(message) {
+			if (price !== undefined) Object.assign(message.usage.cost, { neuvePriced: true, input: price, total: price });
+		} })],
+	});
+	const { run, config, server, wait } = await setup({ priced: () => true, extension: { extensions: [rates] } });
+	config.policy.enabled = false;
+	server.setResponses(["Free", "Metered", "Unknown"].map(text => fauxAssistantMessage(text)));
+	const send = async () => {
+		expect(await wait(await run.request({ ...ask, model: route }))).toBe("done");
+		return (await run.channel.info()).chats[0]?.usage;
+	};
+	expect((await send())?.cost).toBe(0);
+	price = 0.125;
+	expect((await send())?.cost).toBe(0.125);
+	price = undefined;
+	const mixed = await send();
+	expect(mixed).not.toHaveProperty("cost");
+	await run.restart();
+	expect((await run.channel.info()).chats[0]?.usage).toEqual(mixed);
+});
+
+test("captions contribute their recorded cost only while the whole estimate can be verified", async () => {
+	const { run, harness, server, config, wait } = await setup({ priced: () => true });
+	config.policy.enabled = false;
+	run.script(fauxAssistantMessage("Checked"));
+	expect(await wait(await run.request(ask))).toBe("done");
+	const before = (await run.channel.info()).chats[0]!.usage!;
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "caption", model: route, api: "openai-completions",
+		usage: { input: 4, output: 1, totalTokens: 5, cacheRead: 0, cacheWrite: 0,
+			cost: { input: 0.01, output: 0.01, total: 0.02, cacheRead: 0, cacheWrite: 0 } },
+	}), context);
+	const totalTokens = before.totalTokens + 5;
+	expect((await run.channel.info()).chats[0]?.usage).toMatchObject({ totalTokens, cost: 0.02 });
+	const main = (await harness.conversation(ROOT_CONVERSATION_ID, context))!;
+	await main.reset(undefined, context);
+	const reset = (await run.channel.info()).chats[0]?.usage;
+	expect(reset?.totalTokens).toBe(totalTokens);
+	expect(reset).not.toHaveProperty("cost");
+	expect(server.state.callCount).toBe(0);
+});
+
+test("an allowed endpoint cannot replace a runtime that controls its own tools", async () => {
+	const { run, config } = await setup();
+	const native = { provider: "agent", modelId: "native" };
+	run.scripted.models.setProvider(fauxProvider({
+		provider: native.provider, api: "neuve-runtime", models: [{ id: native.modelId }],
+	}).provider);
+	const settings = new ModelSettings({
+		models: run.scripted.models, routing: () => config, ownTools: provider => provider === native.provider,
+	}, () => undefined);
+	await settings.checkPin(route);
+	await settings.checkPin(native, native);
+	await expect(settings.checkPin(route, native)).rejects.toThrow("unavailable");
 });
 
 // The same account can serve both workflows while pi keeps its original provider on disk.
@@ -409,6 +473,7 @@ test("caption and recap choices are scoped, independent and recorded without tra
 	expect(rows).toHaveLength(labels.state.callCount + recaps.state.callCount);
 	expect(rows).toContainEqual(expect.objectContaining({ work: "recap", model: endpointRef(other), decision: expect.objectContaining({ rule: "Summaries" }) }));
 	expect(rows).toContainEqual(expect.objectContaining({ work: "caption", model: route, decision: expect.objectContaining({ rule: "Labels" }) }));
+	expect((await run.channel.info()).chats[0]?.usage).not.toHaveProperty("cost");
 	expect(JSON.stringify(rows)).not.toContain("Confidential request");
 	expect(run.faux.state.callCount).toBe(2);
 });

@@ -2,10 +2,11 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import { copyJson, type Context } from "@earendil-works/chord";
-import { type ChannelExtension, install, observe, price } from "./extensions";
+import { type ChannelExtension, install, observe, chatUsage } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
+	type Message,
 	isContextOverflow,
 } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/chord/context";
@@ -44,7 +45,6 @@ import {
 	type Tx,
 	ToolResultEntry,
 	UsageDoc,
-	type UsageState,
 	watchEvents,
 } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-durable/env";
@@ -117,7 +117,6 @@ import type {
 	ReviewNotice,
 	QueuedMessage,
 	Said,
-	Usage,
 } from "./protocol";
 import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition } from "./protocol";
 import { queue, withdrawn } from "./queue";
@@ -395,7 +394,7 @@ export class Channel {
 					chat => role(chat) ?? (chat === ROOT_CONVERSATION_ID ? "main chat" : "thread chat"),
 					planning,
 					options.ownTools,
-					{ models: options.models, used: (id, scope) => channel.#used(id, scope) },
+					{ models: options.models, used: async (id, scope) => contextTokens((await channel.#activeContext(id, scope))?.messages) },
 				),
 				instructions(options.models, options.skills),
 			] }),
@@ -975,16 +974,21 @@ export class Channel {
 			]);
 			const cwd = agent?.cwd;
 			const lane = cwd && byPath.get(cwd);
-			const chat: Chat = { id: record.id, busy: !!live?.run, usage: price(usage(spent), [...Object.keys(spent?.models || {}), ...Object.keys(spent?.tools || {})], this.#options.extension?.priced) };
+			const window = agent?.model
+				&& this.#options.models.getModel(agent.model.provider, agent.model.modelId)?.contextWindow;
+			const history = window || (spent && Object.keys(spent.models).length)
+				? await this.#activeContext(record.id) : undefined;
+			const chat: Chat = {
+				id: record.id, busy: !!live?.run,
+				usage: chatUsage(spent, record.id, history?.entries, this.#options.extension?.priced),
+			};
 			chat.mode = modes[record.id] ?? "ace";
 			const membership = this.#builds.agent(record.id);
 			if (membership) {
 				const { build, role, part } = membership;
 				chat.build = { id: build, role, ...(part === undefined ? {} : { part }) };
 			}
-			const window = agent?.model
-				&& this.#options.models.getModel(agent.model.provider, agent.model.modelId)?.contextWindow;
-			const used = window && await this.#used(record.id);
+			const used = contextTokens(history?.messages);
 			if (window && used) chat.context = { used, window };
 			if (record.owner) chat.parent = record.owner.conversationId;
 			if (agent?.model) chat.model = agent.model;
@@ -1009,21 +1013,9 @@ export class Channel {
 		};
 	}
 
-	/** The newest response's own token count; providers report what that request carried. */
-	async #used(id: ConversationId, scope = context): Promise<number | undefined> {
+	async #activeContext(id: ConversationId, scope = context) {
 		const conversation = await this.#harness.conversation(id, scope);
-		if (!conversation) return;
-		const { messages } = await conversation.context(scope);
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index]!;
-			if (message.role !== "assistant") continue;
-			const measured = message.diagnostics?.findLast(item => item.type === "neuve.context-usage")?.details?.["tokens"];
-			if (typeof measured === "number" && measured > 0) return measured;
-			const { input, output, cacheRead, cacheWrite } = message.usage;
-			const total = input + output + cacheRead + cacheWrite;
-			// A failed or aborted request reports nothing; the context is what the last real one carried.
-			if (total) return total;
-		}
+		return conversation?.context(scope);
 	}
 
 	get busy(): boolean {
@@ -2562,27 +2554,18 @@ function replayStart(entries: readonly EntryRecord[], turns: number): number {
 	return start;
 }
 
-function usage(state: Readonly<UsageState> | undefined): Usage {
-	const total: Usage = {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: 0,
-	};
-	if (!state) return total;
-	for (const bucket of [state.models, state.tools]) {
-		for (const value of Object.values(bucket)) {
-			total.input += value.input;
-			total.output += value.output;
-			total.cacheRead += value.cacheRead;
-			total.cacheWrite += value.cacheWrite;
-			total.totalTokens += value.totalTokens;
-			if (total.cost !== undefined) total.cost += value.cost.total;
-		}
+/** The newest response's own token count; providers report what that request carried. */
+function contextTokens(messages: readonly Message[] = []): number | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index]!;
+		if (message.role !== "assistant") continue;
+		const measured = message.diagnostics?.findLast(item => item.type === "neuve.context-usage")?.details?.["tokens"];
+		if (typeof measured === "number" && measured > 0) return measured;
+		const { input, output, cacheRead, cacheWrite } = message.usage;
+		const total = input + output + cacheRead + cacheWrite;
+		// A failed or aborted request reports nothing; the context is what the last real one carried.
+		if (total) return total;
 	}
-	return total;
 }
 
 /** Submission and chat ids a request produced, so later lines can be traced back to it. */

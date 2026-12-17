@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { CallTokenUsage } from "@neuve/records-schema";
 import { AccountName, accountForProvider } from "@neuve/runtime/account";
-import { isEndpoint } from "@neuve/runtime/routing";
+import { isEndpoint, recordedCost } from "@neuve/runtime/routing";
 import { amounts, attribution, count, fields, model, Projection, tokens, total, type Tokens } from "./routing-usage-rows";
 
 // pi keeps one assistant entry per response. Select the accounting fields, never message or tool content.
@@ -124,7 +124,7 @@ export function chatUsage(
 			work: call.work, at: call.at, model: call.model, actualModel: call.actualModel, decision: call.decision,
 			...call.usage, label, calls: native ? null : 1,
 			account: call.account ?? AccountName.safeParse(accountForProvider(provider) ?? (native ? provider : undefined)).data,
-			costUsd: call.usage.cost?.total || (call.usage.cost?.neuvePriced ? 0 : null),
+			costUsd: recordedCost(call.usage.cost),
 			subscription: native || call.subscription || call.api === "openai-codex-responses",
 		};
 		if (native && call.diagnostics.length) collect(turns, chat, call, row);

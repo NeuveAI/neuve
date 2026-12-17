@@ -1,7 +1,10 @@
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import type { ConversationId, Cursor, Extension, Harness, Registry, ToolRegistration } from "@earendil-works/pi-durable";
+import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, type Extension,
+	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
+import { isEndpoint, recordedCost } from "@neuve/runtime/routing";
+import { AuxiliaryUsageEntry } from "./captions";
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
@@ -79,11 +82,53 @@ export async function observe(harness: Harness, extension?: Omit<ChannelExtensio
 	}
 }
 
-export function price(usage: Usage, keys: readonly string[], priced?: ChannelExtension["priced"]): Usage {
-	if (!priced) return usage;
-	if (!keys.length || keys.some((key) => {
-		const separator = key.indexOf("/");
-		return separator < 1 || !priced({provider: key.slice(0, separator), modelId: key.slice(separator + 1)});
-	})) delete usage.cost;
-	return usage;
+/** Pi's ledger totals survive resets and compaction. Only quote a price when all of it is accounted for. */
+export function chatUsage(
+	state: Readonly<UsageState> | undefined,
+	chat: ConversationId,
+	entries: readonly EntryRecord[] = [],
+	priced?: ChannelExtension["priced"],
+): Usage {
+	const total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+	if (!state) return total;
+	let cost = 0;
+	let covered = true;
+	let outstanding: number | undefined;
+	for (const bucket of [state.models, state.tools]) {
+		for (const [key, value] of Object.entries(bucket)) {
+			total.input += value.input;
+			total.output += value.output;
+			total.cacheRead += value.cacheRead;
+			total.cacheWrite += value.cacheWrite;
+			total.totalTokens += value.totalTokens;
+			cost += value.cost.total;
+			if (bucket === state.tools && key === "caption") {
+				outstanding = (outstanding ?? 0) + value.totalTokens;
+				continue;
+			}
+			const slash = key.indexOf("/");
+			const model = { provider: key.slice(0, slash), modelId: key.slice(slash + 1) };
+			if (priced && (slash < 1 || !priced(model))) covered = false;
+			if (isEndpoint(model.provider)) outstanding = (outstanding ?? 0) + value.totalTokens;
+		}
+	}
+	// A rate change preserves the chat. The aggregate can't distinguish a free call from one without rates.
+	if (covered && outstanding !== undefined) {
+		for (const entry of entries) {
+			if (entry.conversationId !== chat) continue;
+			const aux = AuxiliaryUsageEntry.is(entry) ? entry.data : undefined;
+			if (aux) {
+				if (aux.subscription || aux.api === "neuve-runtime" || priced && !priced(aux.model)) return total;
+				if (recordedCost(aux.usage.cost) === null) return total;
+				outstanding -= aux.usage.totalTokens;
+				continue;
+			}
+			const reply = entry.model?.[0];
+			if (!AssistantEntry.is(entry) || reply?.role !== "assistant" || !isEndpoint(reply.provider)) continue;
+			if (recordedCost(reply.usage.cost) === null) return total;
+			outstanding -= reply.usage.totalTokens;
+		}
+	}
+	if (covered && !outstanding && total.totalTokens) total.cost = cost;
+	return total;
 }

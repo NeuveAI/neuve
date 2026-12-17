@@ -362,6 +362,13 @@ export type RoutingUsageRow = {
 };
 export type RoutingUsage = { rows: RoutingUsageRow[]; gaps: string[] };
 
+/** Pi records zero for both an unknown price and a free call. Only a price recorded at dispatch can confirm the latter. */
+export function recordedCost(
+  cost: { total: number; neuvePriced?: boolean | undefined } | undefined,
+): number | null {
+  return cost?.total || (cost?.neuvePriced ? 0 : null);
+}
+
 export function classifyTask(task: RoutingTask): Complexity {
   if (task.complexity) return task.complexity;
   if (task.purpose === "caption" || task.purpose === "recap") return "bounded";
