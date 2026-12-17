@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, createSession, UsageDoc, UserEntry } from "@earendil-works/pi-durable";
@@ -135,7 +136,9 @@ test("live and closed channels project each response, recaption and recap once a
 		expect(JSON.stringify(result)).not.toContain("private");
 		expect(JSON.stringify(result)).not.toContain(home);
 	} finally { await session.close(context); }
-	expect((await routingUsage()).rows).toHaveLength(6);
+	const closed = await routingUsage();
+	expect(closed.rows).toHaveLength(6);
+	expect(closed.gaps).toContain("demo · Some stores have no write-ahead log. Their latest changes could be missing.");
 });
 
 test("latest runtime total per turn and model replaces overlapping messages, request counters sum and reasoning stays inside output", async () => {
@@ -227,7 +230,7 @@ test("Claude review attempts share the turn's usage but keep their separate call
 		runId: mintUlid(), cycleId: mintUlid(), range: { baseRef: "main", baseOid: "a".repeat(40), headOid: "b".repeat(40) },
 	};
 	const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
-	await runOn(storeLocationIn(join(project, ".git")), Log.append([
+	const result = await runOn(storeLocationIn(join(project, ".git")), Log.append([
 		envelope("model.calls-counted@2", "review:" + run.runId + ":calls:v2:run", agent, run, {
 			modelCalls: data.totals.modelCalls, failedModelCalls: 2, abortedModelCalls: 1,
 			failedUsage: empty, failedCostUsd: null, abortedUsage: empty, abortedCostUsd: null,
@@ -235,8 +238,7 @@ test("Claude review attempts share the turn's usage but keep their separate call
 		envelope("run.completed@1", "review", agent, run, {
 			...data, route: { ...route, provider: "claude", account: { name: "work", kind: "claude-subscription" } },
 		}),
-	]));
-	const result = await routingUsage();
+	]).pipe(Effect.andThen(Effect.promise(routingUsage))));
 	expect(result.gaps).toEqual([]);
 	expect(result.rows).toHaveLength(1);
 	expect(result.rows[0]).toMatchObject({ calls: 7, input: data.totals.usage.input, pricing: "subscription", costUsd: null });
