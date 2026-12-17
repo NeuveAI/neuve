@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
-import { defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
+import { CompactionTask, defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, type Harness } from "@earendil-works/pi-durable";
 import { emptyRouting, endpointRef, type Endpoint, type RoutingConfig } from "@neuve/runtime/routing";
 import { AccountStatus } from "@neuve/runtime/status";
 
@@ -238,6 +238,39 @@ test("one native account in policy governs Automatic, a pin, the running model a
 	config.policy.allowedModels = [];
 	await expect(run.request(ask)).rejects.toThrow("does not allow");
 	expect(native.state.callCount).toBe(2);
+});
+
+// A native runtime can compact its own history or spend context on work outside the visible transcript.
+test.each([
+	{ previous: 36_000, measured: 16_000, next: 56_000, fits: true },
+	{ previous: 1_000, measured: 88_000, next: 3_000, fits: false },
+])("native context after restart uses the reported $measured tokens and only the new input", async ({ previous, measured, next, fits }) => {
+	const chat = { provider: "subscription", modelId: "native" };
+	const runtime = defineExtension({
+		name: "native-context",
+		hooks: [
+			hook(CompactionTask, { beforeCompact: async () => ({ decline: true }) }),
+			hook(GenerationTask, { afterResponse(message) {
+				message.usage = fauxAssistantMessage("").usage;
+				message.diagnostics = [{ type: "neuve.context-usage", timestamp: message.timestamp, details: { tokens: measured } }];
+			} }),
+		],
+	});
+	const { run, wait } = await setup({ defaultModel: async () => chat, extension: { extensions: [runtime] } });
+	const native = fauxProvider({
+		provider: chat.provider, api: "neuve-runtime", tokensPerSecond: 100_000,
+		models: [{ id: chat.modelId, contextWindow: 90_000, maxTokens: 1024 }],
+	});
+	run.scripted.models.setProvider(native.provider);
+	native.setResponses([() => fauxAssistantMessage("Checked"), () => fauxAssistantMessage("Continued")]);
+	expect(await wait(await run.request({ ...ask, text: "text".repeat(previous) }))).toBe("done");
+	await run.restart();
+	expect((await run.channel.info()).chats[0]?.context).toEqual({ used: measured, window: 90_000 });
+	const request = run.request<{ submission: number }>({ ...ask, text: "more".repeat(next) });
+	if (fits) expect(await wait(await request)).toBe("done");
+	else await expect(request).rejects.toThrow("do not fit");
+	expect(native.state.callCount).toBe(fits ? 2 : 1);
+	expect((await run.channel.info()).chats[0]?.usage?.totalTokens ?? 0).toBe(0);
 });
 
 test("an account policy cannot authorize a same-named API provider", async () => {

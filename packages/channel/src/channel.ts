@@ -84,7 +84,7 @@ import {
 } from "./messages";
 import { metadata, MetadataDoc, validateName } from "./metadata";
 import { sameModel } from "./models";
-import { ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
+import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
@@ -2566,8 +2566,8 @@ function contextTokens(messages: readonly Message[] = []): number | undefined {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index]!;
 		if (message.role !== "assistant") continue;
-		const measured = message.diagnostics?.findLast(item => item.type === "neuve.context-usage")?.details?.["tokens"];
-		if (typeof measured === "number" && measured > 0) return measured;
+		const measured = measuredContext(message);
+		if (measured) return measured;
 		const { input, output, cacheRead, cacheWrite } = message.usage;
 		const total = input + output + cacheRead + cacheWrite;
 		// A failed or aborted request reports nothing; the context is what the last real one carried.

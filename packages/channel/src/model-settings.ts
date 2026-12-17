@@ -1,5 +1,5 @@
 import { isJsonValue, type Context, type JsonRepresentation } from "@earendil-works/chord";
-import { getSupportedThinkingLevels, type Api, type Message, type Model, type Models } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, type Api, type AssistantMessage, type Message, type Model, type Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens, estimateTextAndImageContentTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createInitialSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 import { AgentDoc, CompactionTask, configure, defineDoc, defineExtension, GenerationTask, hook,
@@ -43,6 +43,27 @@ export type SelectedModel = { model: ModelRef; effort: Effort; pending?: Pending
 
 function hasImages(messages: readonly Message[]) {
 	return messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image"));
+}
+
+/** A native turn can span many calls. Only the last request describes the active context. */
+export function measuredContext(message: AssistantMessage) {
+	const tokens = message.diagnostics?.findLast(item => item.type === "neuve.context-usage")?.details?.["tokens"];
+	return typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+}
+
+function estimateInputTokens(messages: readonly Message[], model: ModelRef | undefined) {
+	for (let i = messages.length - 1; model && i >= 0; i--) {
+		const message = messages[i]!;
+		if (message.role !== "assistant") continue;
+		if (message.api !== "neuve-runtime" || message.provider !== model.provider || message.model !== model.modelId) break;
+		if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+		const measured = measuredContext(message);
+		if (!measured) continue;
+		// Let pi check that the prefix still applies and count later messages without changing billable usage.
+		messages = messages.with(i, { ...message, usage: { ...message.usage, totalTokens: measured } });
+		break;
+	}
+	return estimateContextTokens(messages).tokens;
 }
 
 function routeOrThrow(decision: RouteDecision): ModelRef {
@@ -164,7 +185,8 @@ export class ModelSettings {
 		if (!routingActive(config.policy) && !isEndpoint(model.provider)) return;
 		if (!this.models.getModel(model.provider, model.id)) throw new Error("The selected model is no longer available.");
 		const task: RoutingTask = {
-			purpose: "chat", tools, images: hasImages(messages), inputTokens: estimateContextTokens(messages).tokens,
+			purpose: "chat", tools, images: hasImages(messages),
+			inputTokens: estimateInputTokens(messages, { provider: model.provider, modelId: model.id }),
 			...(options?.reasoning ? { effort: options.reasoning } : {}),
 		};
 		if (isEndpoint(model.provider)) task.outputTokens = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens);
@@ -220,12 +242,13 @@ export class ModelSettings {
 			harness.snapshot(PendingModelDoc, chat, context),
 		]);
 		const config = this.#config();
-		const routed = routingActive(config.policy) || doc?.decision || endpoint(selection.model ?? doc?.pending?.model ?? state?.model);
+		const target = selection.model ?? doc?.pending?.model ?? state?.model;
+		const routed = routingActive(config.policy) || doc?.decision || endpoint(target);
 		if (routed || config.endpoints.length) {
 			const conversation = await harness.conversation(chat, context);
 			const history = (await conversation?.context(context))?.messages ?? [];
 			const task = this.#task(mode ?? (await harness.snapshot(ChatModesDoc, context))?.chats[chat], chat);
-			task.inputTokens = estimateContextTokens(history).tokens + estimateTextAndImageContentTokens(input.content);
+			task.inputTokens = estimateInputTokens(history, target) + estimateTextAndImageContentTokens(input.content);
 			// Pi writes the first tool declarations after admission. Include them before choosing a window.
 			if (conversation && !history.some(message => message.role === "system")) {
 				const agent = await conversation.agent(context);
