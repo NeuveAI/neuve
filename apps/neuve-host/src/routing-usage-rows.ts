@@ -1,7 +1,9 @@
 import { z } from "zod";
-import type { CallTokenUsage } from "@neuve/records-schema";
+import type { Tokens } from "@ace/channel/native-usage";
 import { AccountName } from "@neuve/runtime/account";
 import { RouteDecision, RouteRef, type RoutingUsageRow } from "@neuve/runtime/routing";
+
+export { amounts, fields, type Tokens } from "@ace/channel/native-usage";
 
 const printable = z.string().trim().min(1).max(256)
 	.regex(/^(?![/~\\]|[a-z]:[/\\])(?!.*(?:[\p{Cc}\p{Cf}]|:\/\/|\b(?:Bearer\s+|sk-[\w-]{8,}))).+$/iu);
@@ -30,12 +32,7 @@ export function display(value: string, fallback: string) {
 
 export const count = z.int().nonnegative();
 export const tokens = z.object({ input: count, output: count, cacheRead: count, cacheWrite: count });
-export type Tokens = z.infer<typeof tokens>;
 export const total = (u: Tokens) => u.input + u.output + u.cacheRead + u.cacheWrite;
-export const fields = ["input", "output", "cacheRead", "cacheWrite"] as const;
-export const amounts = (usage: CallTokenUsage): Tokens => ({
-	input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite5m + usage.cacheWrite1h,
-});
 
 type Usage = z.infer<typeof attribution> & Tokens & {
 	work: RoutingUsageRow["work"];

@@ -5,6 +5,7 @@ import { AssistantEntry, type ConversationId, type Cursor, type EntryRecord, typ
 	type Harness, type Registry, type ToolRegistration, type UsageState } from "@earendil-works/pi-durable";
 import { isEndpoint, recordedCost } from "@neuve/runtime/routing";
 import { AuxiliaryUsageEntry } from "./captions";
+import { amounts, fields, NativeDiagnostic, nativeResponse, NativeTurns, type Tokens } from "./native-usage";
 import type { Effort, ModelRef, Usage } from "./protocol";
 import type { Log } from "./log";
 import { type IsPlanning, planTools } from "./plan-mode";
@@ -82,25 +83,73 @@ export async function observe(harness: Harness, extension?: Omit<ChannelExtensio
 	}
 }
 
+/** Keep only the counters and identifiers needed to reconcile calls outside the visible context. */
+export function nativeReceipt(entry: EntryRecord, chat: ConversationId) {
+	if (entry.conversationId !== chat) return;
+	const aux = AuxiliaryUsageEntry.is(entry) ? entry.data : undefined;
+	const reply = AssistantEntry.is(entry) ? entry.model?.[0] : undefined;
+	const message = reply?.role === "assistant" ? reply : undefined;
+	const source = aux ?? message;
+	if (source?.api !== "neuve-runtime" || !source.usage) return;
+	const account = message && "neuveAccount" in message && typeof message.neuveAccount === "string" ? message.neuveAccount : undefined;
+	const { input, output, cacheRead, cacheWrite } = source.usage;
+	return {
+		key: message ? message.provider + "/" + message.model : "caption",
+		response: message && nativeResponse(message.provider, message.model, account, message.responseId),
+		counters: { input, output, cacheRead, cacheWrite },
+		diagnostics: Array.isArray(source.diagnostics) ? source.diagnostics.flatMap(item => {
+			if (item?.type !== "neuve.turn" && item?.type !== "neuve.usage") return [];
+			const parsed = NativeDiagnostic.safeParse(item);
+			return parsed.success ? [parsed.data] : [];
+		}) : [],
+	};
+}
+export type NativeReceipt = NonNullable<ReturnType<typeof nativeReceipt>>;
+
 /** Pi's ledger totals survive resets and compaction. Only quote a price when all of it is accounted for. */
 export function chatUsage(
 	state: Readonly<UsageState> | undefined,
 	chat: ConversationId,
 	entries: readonly EntryRecord[] = [],
 	priced?: ChannelExtension["priced"],
+	earlier: readonly NativeReceipt[] = [],
 ): Usage {
 	const total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 	if (!state) return total;
+	const turns = new NativeTurns<Tokens>((_, event) => amounts(event.details.usage));
+	const replaced = new Map<string, Tokens>();
+	const seen = new Set<string>();
+	const add = (value: Tokens & { totalTokens?: number }, previous?: Tokens) => {
+		let sum = 0;
+		for (const field of fields) {
+			const amount = Math.max(0, value[field] - (previous?.[field] ?? 0));
+			total[field] += amount;
+			sum += amount;
+		}
+		total.totalTokens += previous ? sum : value.totalTokens ?? sum;
+	};
+	const include = ({ key, counters, response, diagnostics }: NativeReceipt) => {
+		const previous = replaced.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+		for (const field of fields) previous[field] += counters[field];
+		replaced.set(key, previous);
+		if (response && seen.has(response)) return;
+		if (response) seen.add(response);
+		if (diagnostics.length) turns.add(chat, counters, diagnostics);
+		else add(counters);
+	};
+	for (const receipt of earlier) include(receipt);
+	for (const entry of entries) {
+		const receipt = nativeReceipt(entry, chat);
+		if (receipt) include(receipt);
+	}
+	for (const { rows } of turns.reports()) for (const row of rows) add(row);
 	let cost = 0;
-	let covered = true;
+	let covered = !replaced.size;
 	let outstanding: number | undefined;
 	for (const bucket of [state.models, state.tools]) {
 		for (const [key, value] of Object.entries(bucket)) {
-			total.input += value.input;
-			total.output += value.output;
-			total.cacheRead += value.cacheRead;
-			total.cacheWrite += value.cacheWrite;
-			total.totalTokens += value.totalTokens;
+			// Turn reports cover retries and work with no visible reply. Remove just their per-message overlap.
+			add(value, replaced.get(key));
 			cost += value.cost.total;
 			if (bucket === state.tools && key === "caption") {
 				outstanding = (outstanding ?? 0) + value.totalTokens;

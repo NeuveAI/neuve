@@ -273,6 +273,49 @@ test.each([
 	expect((await run.channel.info()).chats[0]?.usage?.totalTokens ?? 0).toBe(0);
 });
 
+test("native turn totals replace overlapping messages and include auxiliary requests once across a reset", async () => {
+	const chat = { provider: "subscription", modelId: "native" };
+	const notice = (turnId: string, scope: "request" | "turn", input: number) => ({
+		type: "neuve.usage", timestamp: Date.now(),
+		details: { turnId, scope, model: chat.modelId, costUsd: null,
+			usage: { input, output: 4, thinking: 1, cacheRead: 2, cacheWrite5m: 1, cacheWrite1h: 2 } },
+	});
+	let input = 12;
+	const runtime = defineExtension({
+		name: "native-usage",
+		hooks: [hook(GenerationTask, { afterResponse(message) {
+			message.usage = { ...fauxAssistantMessage("").usage, input: 5, totalTokens: 5 };
+			message.diagnostics = [
+				{ type: "neuve.turn", timestamp: message.timestamp, details: { turnId: "work" } },
+				notice("work", "turn", input),
+			];
+		} })],
+	});
+	const { run, wait, harness } = await setup({ defaultModel: async () => chat, extension: { extensions: [runtime] } });
+	const native = fauxProvider({
+		provider: chat.provider, api: "neuve-runtime", tokensPerSecond: 100_000,
+		models: [{ id: chat.modelId, contextWindow: 90_000, maxTokens: 1024 }],
+	});
+	run.scripted.models.setProvider(native.provider);
+	native.setResponses([() => fauxAssistantMessage("Checked"), () => fauxAssistantMessage("Continued")]);
+	const used = async () => (await run.channel.info()).chats[0]?.usage;
+	expect(await wait(await run.request(ask))).toBe("done");
+	expect(await used()).toEqual({ input: 12, output: 4, cacheRead: 2, cacheWrite: 3, totalTokens: 21 });
+	input = 40;
+	expect(await wait(await run.request(ask))).toBe("done");
+	expect(await used()).toEqual({ input: 40, output: 4, cacheRead: 2, cacheWrite: 3, totalTokens: 49 });
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "recap", model: chat, api: "neuve-runtime", usage: { ...fauxAssistantMessage("").usage },
+		diagnostics: [notice("recap", "request", 2), notice("recap", "request", 3)],
+	}), context);
+	const expected = { input: 45, output: 12, cacheRead: 6, cacheWrite: 9, totalTokens: 72 };
+	expect(await used()).toEqual(expected);
+	await (await harness.root(context)).reset(undefined, context);
+	expect(await used()).toEqual(expected);
+	await run.restart();
+	expect(await used()).toEqual(expected);
+});
+
 test("an account policy cannot authorize a same-named API provider", async () => {
 	const { run, config } = await setup();
 	const account = { ...MODEL, provider: "account:" + MODEL.provider };

@@ -2,7 +2,7 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import { copyJson, type Context } from "@earendil-works/chord";
-import { type ChannelExtension, install, observe, chatUsage } from "./extensions";
+import { type ChannelExtension, install, observe, chatUsage, nativeReceipt, type NativeReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import {
 	type AssistantMessage,
@@ -253,6 +253,7 @@ export class Channel {
 	#options: Options;
 	#modelSettings: ModelSettings;
 	#harness: Harness;
+	#earlierNative = new Map<ConversationId, { before: EntryId; receipts: NativeReceipt[] }>();
 	#log: Log;
 	#refreshPlugins?: (signal?: AbortSignal) => Promise<void> | undefined;
 	#metadata: Metadata;
@@ -982,11 +983,12 @@ export class Channel {
 			const lane = cwd && byPath.get(cwd);
 			const window = agent?.model
 				&& this.#options.models.getModel(agent.model.provider, agent.model.modelId)?.contextWindow;
-			const history = window || (spent && Object.keys(spent.models).length)
+			const history = window || (spent && (Object.keys(spent.models).length || spent.tools.caption))
 				? await this.#activeContext(record.id) : undefined;
+			const earlier = history?.head?.head && await this.#priorUsage(record.id, history.head.head);
 			const chat: Chat = {
 				id: record.id, busy: !!live?.run,
-				usage: chatUsage(spent, record.id, history?.entries, this.#options.extension?.priced),
+				usage: chatUsage(spent, record.id, history?.entries, this.#options.extension?.priced, earlier),
 			};
 			chat.mode = modes[record.id] ?? "ace";
 			const membership = this.#builds.agent(record.id);
@@ -1017,6 +1019,27 @@ export class Channel {
 			chats,
 			...(automatic ? { automatic } : {}),
 		};
+	}
+
+	/** Resets and compaction hide earlier calls. Entries before the active head are immutable. */
+	async #priorUsage(chat: ConversationId, before: EntryId) {
+		const cached = this.#earlierNative.get(chat);
+		if (cached?.before === before) return cached.receipts;
+		const prefix = cached && cached.before < before ? cached : undefined;
+		const query = { conversationId: chat, maxEntryId: (before - 1) as EntryId, ...(prefix && { minEntryId: prefix.before }) };
+		const added: NativeReceipt[] = [];
+		let cursor: Cursor | undefined;
+		do {
+			const page = await this.#harness.commit(tx => tx.scanEntries(query, 256, cursor), context);
+			for (const entry of page.items) {
+				const receipt = nativeReceipt(entry, chat);
+				if (receipt) added.push(receipt);
+			}
+			cursor = page.next;
+		} while (cursor);
+		const receipts = (prefix?.receipts ?? []).concat(added.reverse());
+		this.#earlierNative.set(chat, { before, receipts });
+		return receipts;
 	}
 
 	async #activeContext(id: ConversationId, scope = context) {
