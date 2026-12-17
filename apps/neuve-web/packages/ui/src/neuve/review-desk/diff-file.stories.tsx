@@ -201,6 +201,24 @@ function focusedCell(root: ShadowRoot, find: () => HTMLElement | null) {
   return found!
 }
 
+/**
+ * Whether the line `find` names showed a ring when focus first landed on it.
+ * Read at that moment, not after: a repaint can replace the line's row, and
+ * the renderer then refocuses the new cell with a plain focus, whose ring
+ * Chrome takes from the last input. A real pointer leaves none, but a story's
+ * synthetic one leaves a ring, so a later read would see one a person would
+ * not.
+ */
+function ringOnLanding(root: ShadowRoot, find: () => HTMLElement | null) {
+  let ring: boolean | undefined
+  root.addEventListener("focusin", (event) => {
+    const target = event.target as HTMLElement
+    if (ring === undefined && target === find())
+      ring = target.matches(":focus-visible")
+  })
+  return () => ring
+}
+
 /** The file's fold chevron, by the file's base name. */
 function foldChevron(
   canvas: { getByRole: (role: string, options: object) => HTMLElement },
@@ -252,12 +270,13 @@ export const GapKeyboardFull: Story = {
       name: /^Show 3 of 3 unchanged lines, L11–13/,
     })
     await tabTo(gap)
+    const landed = ringOnLanding(root, () => revealedCell(root, 11))
     await userEvent.keyboard("{Enter}")
     const cell = () => focusedCell(root, () => revealedCell(root, 11))
     await waitFor(cell)
     await expect(gap.isConnected).toBe(false)
     await expectDocumentFocus(canvasElement.ownerDocument)
-    await expect(cell().matches(":focus-visible")).toBe(true)
+    await expect(landed()).toBe(true)
     // One roving tab stop in the gutter, and it's the landing cell.
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
@@ -551,7 +570,9 @@ export const CommentUtilityOnOwnedLines: Story = {
 /**
  * Pointer: a click opens a chunk with no focus ring. The row that stays
  * (20 of 179) keeps focus on its labelled button; the row that goes
- * (18 of 18, L3–20) hands focus to L3. Both stay ringless.
+ * (18 of 18, L3–20) hands focus to L3. Both stay ringless. L3's ring is read
+ * as focus lands, since a repaint's refocus after this synthetic click would
+ * show one a real click does not (see ringOnLanding).
  */
 export const GapPointerExpand: Story = {
   args: { files: [ownedRangesFile] },
@@ -563,13 +584,14 @@ export const GapPointerExpand: Story = {
       expect(partial.getAttribute("aria-label")).toMatch(/^Show 20 of 159 /)
     )
     await expectNoFocusRing(partial)
+    const landed = ringOnLanding(root, () => revealedCell(root, 3))
     await userEvent.click(
       canvas.getByRole("button", { name: /^Show 18 of 18 unchanged lines/ })
     )
     const cell = () => focusedCell(root, () => revealedCell(root, 3))
     await waitFor(cell)
     await expectDocumentFocus(canvasElement.ownerDocument)
-    await expect(cell().matches(":focus-visible")).toBe(false)
+    await expect(landed()).toBe(false)
     await expect(foldChevron(canvas, "index.tsx")).toHaveAttribute(
       "aria-expanded",
       "true"
@@ -618,6 +640,7 @@ export const GapKeyboardRemovalEnd: Story = {
     const root = await fileRoot(canvasElement, removalEndRangedFile.path)
     const first = canvas.getByRole("button", { name: /^Show 15 of 15 / })
     await tabTo(first)
+    const landed = ringOnLanding(root, () => removedCell(root, 19))
     const gap = await openRemovalStretch(canvas, async () => {
       await userEvent.keyboard("{Enter}")
     })
@@ -625,7 +648,7 @@ export const GapKeyboardRemovalEnd: Story = {
     await waitFor(cell)
     await expect(gap.isConnected).toBe(false)
     await expectDocumentFocus(canvasElement.ownerDocument)
-    await expect(cell().matches(":focus-visible")).toBe(true)
+    await expect(landed()).toBe(true)
     await expect(revealedCell(root, 19)?.matches(":focus")).toBe(false)
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
@@ -636,7 +659,7 @@ export const GapKeyboardRemovalEnd: Story = {
 /**
  * Reason: as above, in split, where the removed lines sit only in the
  * deletions column. Pointer presses: focus lands on L−19 there, without a
- * ring.
+ * ring, read as focus lands for the reason ringOnLanding gives.
  */
 export const GapPointerRemovalEndSplit: Story = {
   args: { files: [removalEndRangedFile] },
@@ -646,16 +669,16 @@ export const GapPointerRemovalEndSplit: Story = {
     await waitFor(() =>
       expect(root.querySelector("[data-deletions]")).toBeTruthy()
     )
-    await openRemovalStretch(canvas, (gap) => userEvent.click(gap))
-    const cell = () =>
-      focusedCell(root, () =>
-        root.querySelector<HTMLElement>(
-          '[data-deletions] [data-column-number="19"][data-line-type="change-deletion"]'
-        )
+    const removed = () =>
+      root.querySelector<HTMLElement>(
+        '[data-deletions] [data-column-number="19"][data-line-type="change-deletion"]'
       )
+    const landed = ringOnLanding(root, removed)
+    await openRemovalStretch(canvas, (gap) => userEvent.click(gap))
+    const cell = () => focusedCell(root, removed)
     await waitFor(cell)
     await expectDocumentFocus(canvasElement.ownerDocument)
-    await expect(cell().matches(":focus-visible")).toBe(false)
+    await expect(landed()).toBe(false)
   },
 }
 
