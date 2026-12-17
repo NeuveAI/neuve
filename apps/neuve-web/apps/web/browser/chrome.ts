@@ -123,7 +123,9 @@ export async function launchChrome(executable: string): Promise<Browser> {
     try {
       process.kill(-chrome.pid, "SIGKILL")
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error
+      // No member was signalled: the group is gone, or macOS holds only Chrome's unreaped exit.
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "ESRCH" && code !== "EPERM") throw error
     }
   }
   owned.defer(async () => {
