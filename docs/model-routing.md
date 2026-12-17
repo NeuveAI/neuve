@@ -95,6 +95,8 @@ If a server sends incomplete tool arguments or repeats the same tool and argumen
 
 ## Review a change
 
+Until you turn on both routing and final reviews, the review desk and CLI use the review model in your settings. The worker checks its own credentials. An old sign-in failure on the host cannot stop that request. Destination restrictions still apply.
+
 Pin an immutable deployment revision and test tools, usage and structured output. An alias alone cannot guarantee stable weights. A changed response model needs a new check. Compatible servers support effort off. Reviews requiring explicit effort need a route that supports it.
 
 ```sh

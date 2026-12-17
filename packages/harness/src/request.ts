@@ -2,8 +2,12 @@ import { readData } from "@neuve/records-core";
 import { homedir } from "node:os";
 import {
   chooseRoute,
+  classifyTask,
+  destinationRefusal,
   endpointRef,
+  isEndpoint,
   reviewReady,
+  routingVersion,
   sameRoute,
   type RoutingConfig,
   type RouteCandidate,
@@ -318,36 +322,53 @@ export function reviewRoutingInput(
     statuses,
     now: Date.now(),
     preferred,
-    pin:
-      pin ??
-      (config.policy.enabled && config.policy.reviews ? undefined : preferred),
+    pin,
   };
 }
 
-export const previewReviewRoute = (
+const routeReviews = (config: RoutingConfig, pin?: RouteRef) =>
+  (config.policy.enabled && config.policy.reviews) ||
+  (pin !== undefined && isEndpoint(pin.provider));
+
+/** The worker can have a sign-in the host lacks. Only opted-in reviews use the host's account snapshot. */
+export function previewReviewRoute(
   config = readRouting(),
-  task?: RoutingTask,
+  task: RoutingTask = { purpose: "review" },
   pin?: RouteRef,
-): RouteDecision => chooseRoute(reviewRoutingInput(config, task, pin));
+): RouteDecision {
+  const settings = readSettings();
+  if (routeReviews(config, pin))
+    return chooseRoute(reviewRoutingInput(config, task, pin, settings));
+  const model = pin ?? reviewRouteRef(settingsRoute(settings));
+  const refusal = destinationRefusal(config.policy, model);
+  const work = { ...task, purpose: "review" as const, tools: true };
+  return {
+    task: { ...work, complexity: classifyTask(work) },
+    policyVersion: routingVersion(config),
+    ...(refusal
+      ? {
+          source: "hold",
+          reason: refusal,
+          excluded: [{ model, reason: refusal }],
+        }
+      : {
+          source: pin ? "pin" : "default",
+          model,
+          reason: "Review routing is off. The worker checks access.",
+          excluded: [],
+        }),
+  };
+}
 
 function selectReviewRoute(
   settings: Option.Option<Settings>,
   pin?: RouteConfig,
 ) {
   const config = readRouting();
-  const preferred = pin ?? settingsRoute(settings);
-  if (
-    (!config.policy.enabled || !config.policy.reviews) &&
-    preferred.provider !== "compatible"
-  ) {
-    return { route: preferred };
-  }
-  const input = reviewRoutingInput(
-    config,
-    undefined,
-    pin ? reviewRouteRef(pin) : undefined,
-    settings,
-  );
+  const ref = pin && reviewRouteRef(pin);
+  if (!routeReviews(config, ref))
+    return { route: pin ?? settingsRoute(settings) };
+  const input = reviewRoutingInput(config, undefined, ref, settings);
   const decision = chooseRoute(input);
   const selected = decision.model;
   if (!selected) throw new Error("Review is on hold. " + decision.reason);

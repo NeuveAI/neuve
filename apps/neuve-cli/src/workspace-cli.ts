@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { routeCandidate } from "@neuve/runtime/routing";
-import { reviewRoutingInput } from "@neuve/harness/request";
+import { previewReviewRoute, reviewRoutingInput } from "@neuve/harness/request";
 import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
@@ -553,7 +553,8 @@ async function workspace(args: readonly string[]): Promise<number> {
       ),
       config: hostConfig,
       routing: {
-        review: reviewRoutingInput,
+        reviewModels: (config) => reviewRoutingInput(config).candidates,
+        previewReview: previewReviewRoute,
         chat() {
           const candidates = chatModels.candidates();
           if (route.provider === "claude") return candidates;

@@ -43,7 +43,7 @@ async function catalog(config: RoutingConfig) {
 		const candidate = choices.get(identity(fromChat(ref)));
 		return !!candidate && candidate.available !== false;
 	}).then(fromChat).catch(() => undefined);
-	const reviews = hooks?.review(config).candidates ?? [];
+	const reviews = hooks?.reviewModels(config) ?? [];
 	const endpoints = new Map(config.endpoints.map(e => [identity(endpointRef(e)), e]));
 	const options = new Map<string, RoutingModel>();
 	for (const ref of [...choices.values(), ...reviews, ...config.endpoints.map(endpointRef)]) {
@@ -97,9 +97,9 @@ async function view(): Promise<RoutingView> {
 
 async function preview(config: RoutingConfig, task: RoutingTask) {
 	if (task.purpose === "review") {
-		const input = runtimeHooks().host?.routing?.review(config, task);
-		if (!input) throw new Error("Start the Neuve workspace to preview a review.");
-		return chooseRoute(input);
+		const routing = runtimeHooks().host?.routing;
+		if (!routing) throw new Error("Start the Neuve workspace to preview a review.");
+		return routing.previewReview(config, task);
 	}
 	const {choices, preferred: hostDefault, override} = await catalog(config);
 	const {policy} = config;

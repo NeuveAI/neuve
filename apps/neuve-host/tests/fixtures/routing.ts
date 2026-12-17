@@ -76,7 +76,9 @@ const host = await startHost({
 	routing:{
 		chat:()=>[routeCandidate({api:"neuve-runtime",provider:picker.provider,id:picker.modelId},{account:picker.provider})],
 		defaultModel:()=>picker,
-		review:(config,task)=>({config,task:task ?? {purpose:"review"},candidates:[{...workspace,review:true}],now:Date.now()}),
+		reviewModels:()=>[{...workspace,review:true}],
+		previewReview:taskConfig=>({task:{purpose:"review"},model:workspace,source:"default",
+			reason:"Use the configured review model.",excluded:[],policyVersion:String(taskConfig.version)}),
 	},
 });
 const client = new GatewayClient(host.url,host.token);
@@ -103,6 +105,7 @@ try {
 		return routingCommand(positionals.slice(1), request => client.request(request), async()=>JSON.stringify(body));
 	};
 	const discover = {baseUrl:endpoint.baseUrl,endpointId:endpoint.id,auth:endpoint.auth};
+	assert.deepEqual((await cli(["preview"],{task:{purpose:"review"}}) as RouteDecision).model, workspace);
 	assert.deepEqual(await cli(["discover"],{...discover,key}), ["team/model"]);
 	assert.equal(attempts[0]?.path, "/tenant/v1/models");
 	const connect = {op:"routing-endpoint" as const,endpoint,key,version:before.version};
