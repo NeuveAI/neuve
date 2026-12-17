@@ -25,6 +25,25 @@ test("Docker inspection distinguishes an absent isolate from a failed lookup and
 	await expect(state("kata", { ...labels, "neuve.chat": "2" })).rejects.toThrow("labels");
 });
 
+test("a disappearing Docker guest doesn't hide its peers or mask another lookup failure", async () => {
+	const runtime = isolateRuntime("docker");
+	const name = isolateName("channel", 1);
+	const gone = isolateName("other", 2);
+	const list = (failure: string) => runtime.list(async args => {
+		if (args[0] === "ps") return [name, gone].join("\n");
+		if (args.includes(gone)) throw new Error(failure);
+		expect(args.at(-1)).toBe(name);
+		return JSON.stringify({ name: "/" + name, runtime: "kata", labels: { "neuve.channel": "channel", "neuve.chat": "1" }, state: "exited" });
+	});
+	const missing = "Error response from daemon: No such container: ";
+	const remaining = await list(missing + gone);
+	expect(remaining.map(vm => vm.configuration.id)).toEqual([name]);
+	expect(await list(missing + gone + "\n" + missing + name)).toEqual([]);
+	await expect(list(missing + gone + "\npermission denied")).rejects.toThrow("permission denied");
+	await expect(list("No such container: unknown")).rejects.toThrow("unknown");
+	await expect(list("permission denied")).rejects.toThrow("permission denied");
+});
+
 test("Apple inspection refuses a matching name owned by a different channel", async () => {
 	const name = isolateName("channel", 1);
 	const other = { id: name, labels: { "neuve.channel": "other", "neuve.chat": "1" } };
