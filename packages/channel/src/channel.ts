@@ -55,6 +55,7 @@ import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
 import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
+	AuxiliaryUsageEntry,
 	caption,
 	CaptionsDoc,
 	isStale,
@@ -652,6 +653,11 @@ export class Channel {
 				.catch(error => channel.#log("warn", "agent.selection.failed", failure(error)));
 			// Publish once per atomic commit, not once per chat or streaming delta.
 			channel.#publishBusy();
+			// A run's end refreshes usage. A later receipt can still change it, even with no caption text.
+			if (changes.some(change => change.type === "entry" && AuxiliaryUsageEntry.is(change.value)
+				&& !channel.#runs.has(change.value.conversationId))) {
+				channel.#broadcast({ usageChanged: true });
+			}
 			if (changes.some((change) => change.type === "entry")) channel.#activity();
 		});
 		await channel.#builds.refreshReviews();
@@ -1977,17 +1983,18 @@ export class Channel {
 	}
 
 	/** Every metadata event carries the whole current state, so the newest one a client saw wins. */
-	#broadcast(): void {
+	#broadcast(hint?: { usageChanged: true }): void {
 		for (const listener of this.#listeners) {
+			if (hint?.usageChanged && !listener.captions) continue;
 			try {
-				listener.send(this.#event(listener.chat));
+				listener.send({ ...this.#event(listener.chat), ...hint });
 			} catch {
 				this.#listeners.delete(listener);
 			}
 		}
 	}
 
-	#event(chat: ChatId): Event {
+	#event(chat: ChatId): Extract<Event, { kind: "metadata" }> {
 		return { kind: "metadata", chat, ...this.#metadata, ...this.#settings };
 	}
 

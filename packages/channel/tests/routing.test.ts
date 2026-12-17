@@ -9,6 +9,7 @@ import { AccountStatus } from "@neuve/runtime/status";
 
 import { recordAuxiliary } from "../src/captions";
 import type { Channel } from "../src/channel";
+import { parseFrame } from "../src/frame";
 import { ModelSettings } from "../src/model-settings";
 import { choose } from "../src/models";
 import { Fixture, MODEL, OWNER } from "./helpers";
@@ -145,6 +146,32 @@ test("chat estimates distinguish an explicit zero from calls with missing rates,
 	expect(mixed).not.toHaveProperty("cost");
 	await run.restart();
 	expect((await run.channel.info()).chats[0]?.usage).toEqual(mixed);
+});
+
+// A late receipt can change the total in every open chat even when no caption text arrived.
+test("a late receipt invalidates the channel total once, without replay or a new chat event", async () => {
+	const { run, harness } = await setup();
+	const { chat } = await run.request<{ chat: number }>({ op: "chat", author: OWNER });
+	const main = await run.watch();
+	const sibling = await run.watch({ op: "watch", chat });
+	const quiet = await run.watch({ op: "watch", captions: false });
+	await harness.commit(tx => recordAuxiliary(tx, ROOT_CONVERSATION_ID, {
+		at: Date.now(), work: "recap", model: route, api: "openai-completions",
+		usage: { input: 4, output: 1, totalTokens: 5, cacheRead: 0, cacheWrite: 0,
+			cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 } },
+	}), context);
+	for (const [watch, id] of [[main, ROOT_CONVERSATION_ID], [sibling, chat]] as const) {
+		const hints = watch.of("metadata").filter(event => event.usageChanged);
+		expect(hints).toHaveLength(1);
+		expect(hints[0]?.chat).toBe(id);
+		const frame = { id: 1, event: hints[0] };
+		expect(parseFrame(JSON.stringify(frame))).toEqual(frame);
+		expect(watch.of("recap")).toHaveLength(0);
+	}
+	expect(quiet.of("metadata").some(event => event.usageChanged)).toBe(false);
+	const replay = await run.watch();
+	expect(replay.of("metadata").some(event => event.usageChanged)).toBe(false);
+	expect((await run.channel.info()).chats.find(value => value.id === ROOT_CONVERSATION_ID)?.usage?.totalTokens).toBe(5);
 });
 
 test("captions contribute their recorded cost only while the whole estimate can be verified", async () => {

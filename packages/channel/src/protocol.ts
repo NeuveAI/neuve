@@ -929,9 +929,10 @@ export type Event =
 	/**
 	 * Channel-wide metadata, sent initially and whenever its name, summary, or settings change.
 	 * `revision` covers only the name and summary. Older hosts omit `shared` and `desktop`;
-	 * missing settings do not establish support for changing them.
+	 * missing settings do not establish support for changing them. On watches with captions,
+	 * `usageChanged` asks clients to refresh the channel totals when work settles after a run.
 	 */
-	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean } & Metadata)
+	| ({ kind: "metadata"; chat: ChatId; shared?: boolean; desktop?: boolean; usageChanged?: true } & Metadata)
 	/** The replayed transcript has been sent; later events are live. */
 	| {
 		kind: "live";

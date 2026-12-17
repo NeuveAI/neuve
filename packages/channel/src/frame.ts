@@ -247,6 +247,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		...base,
 		shared: z.boolean().optional(),
 		desktop: z.boolean().optional(),
+		usageChanged: z.literal(true).optional(),
 		name: text,
 		summary: text,
 		revision: id,
