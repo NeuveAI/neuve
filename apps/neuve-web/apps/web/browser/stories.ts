@@ -38,7 +38,7 @@ type Verdict = { id: string; status: string; errors: string[] }
 /** Runs before each document's own scripts: keeps the verdict of the story it loads. */
 export const WATCH = `(() => {
   const errors = []
-  const text = (e) => e?.stack ?? [e?.name, e?.message ?? e?.description ?? String(e)].filter(Boolean).join(": ")
+  const text = (e) => e?.stack || [e?.name, e?.message ?? e?.description ?? String(e)].filter(Boolean).join(": ")
   const id = new URLSearchParams(location.search).get("id")
   const end = (status) => { window.__verdict ??= { id, status, errors } }
   let held

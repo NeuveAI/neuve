@@ -237,8 +237,7 @@ function AddressedHome(props: HomeScreenProps) {
 /**
  * A press on the filter moves the control and shows the other list at once,
  * from the page's own lists: no load. The checks run straight after each
- * press, with nothing awaited between; only the count waits out the page's
- * own fade in on mount, which a quick first press can land inside.
+ * press, with nothing awaited between.
  */
 export const SwitchFilter: Story = {
   render: (args) => (
@@ -258,6 +257,8 @@ export const SwitchFilter: Story = {
 
     await expect(heading()).toHaveTextContent("All reviews")
     await expect(reviewTitles()).toEqual(listOf("all"))
+    // The page itself fades in on mount; the presses come once it shows.
+    await visible(canvas.getByText("1–10 of 481 reviews"))
 
     await userEvent.click(control(/Waiting on you/))
     await expect(control(/Waiting on you/)).toHaveAttribute(
@@ -267,13 +268,13 @@ export const SwitchFilter: Story = {
     await expect(control(/^All/)).toHaveAttribute("aria-checked", "false")
     await expect(heading()).toHaveTextContent("Waiting on you")
     await expect(reviewTitles()).toEqual(listOf("waiting"))
-    await visible(canvas.getByText("1–10 of 172 reviews"))
+    await expect(canvas.getByText("1–10 of 172 reviews")).toBeVisible()
 
     await userEvent.click(control(/^All/))
     await expect(control(/^All/)).toHaveAttribute("aria-checked", "true")
     await expect(heading()).toHaveTextContent("All reviews")
     await expect(reviewTitles()).toEqual(listOf("all"))
-    await visible(canvas.getByText("1–10 of 481 reviews"))
+    await expect(canvas.getByText("1–10 of 481 reviews")).toBeVisible()
   },
 }
 
