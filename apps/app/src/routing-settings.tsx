@@ -92,7 +92,13 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 					<>
 						{visited.has("routing") && (
 							<div hidden={shown !== "routing"}>
-								<PolicyEditor view={view} onView={setView} disabled={offline} override={override} />
+								<PolicyEditor
+									view={view}
+									onView={setView}
+									disabled={offline}
+									override={override}
+									live={active && shown === "routing" && !offline}
+								/>
 							</div>
 						)}
 						{visited.has("servers") && (

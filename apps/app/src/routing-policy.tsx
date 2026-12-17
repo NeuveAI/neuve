@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button, Input, Switch } from "@ace/ui";
 import { IconArrowUpMicro, IconXMicro } from "@ace/ui/icons";
@@ -421,12 +421,14 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 }
 
 /** The policy as saved on the host and as edited here. Save sends the whole policy with its version. */
-export function PolicyEditor({ view, onView, disabled, override }: {
+export function PolicyEditor({ view, onView, disabled, override, live }: {
 	view: RoutingView;
 	onView: (view: RoutingView) => void;
 	disabled: boolean;
 	/** The model `ACE_MODEL` names for new chats, which comes before Automatic. */
 	override?: ModelRef;
+	/** The editor is on screen with the host connected. The preview asks the host only then. */
+	live: boolean;
 }) {
 	const saved = view.config.policy;
 	// `base` is the saved policy an edit started from. A save elsewhere that leaves it unchanged,
@@ -627,6 +629,7 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 				blocked={!!problem}
 				models={models}
 				version={view.version}
+				live={live}
 			/>
 		</div>
 	);
@@ -666,13 +669,18 @@ export function previewTask(ask: Ask): { task: RoutingTask } | { problem: string
 /**
  * Asks the host which model a task would get under the saved policy, or under `policy` while it
  * is unsaved. The host's selector answers. Nothing runs and no capacity is reserved.
+ *
+ * The answer also depends on account limits and availability the form does not show, so it is asked
+ * again whenever it could have changed unseen: on coming back on screen or reconnecting, on a new
+ * account report, and when the window regains focus. Nothing is asked while `live` is false.
  */
-function Preview({ policy, blocked, models, version }: {
+function Preview({ policy, blocked, models, version, live }: {
 	policy?: RoutingPolicy;
 	/** The unsaved policy has a problem the host would refuse, so nothing is asked until it is fixed. */
 	blocked: boolean;
 	models: readonly RoutingModel[];
 	version: string;
+	live: boolean;
 }) {
 	const id = useId();
 	const [ask, setAsk] = useState<Ask>({
@@ -684,15 +692,26 @@ function Preview({ policy, blocked, models, version }: {
 		tools: "",
 		images: false,
 	});
-	// An answer belongs to the exact task, policy and version it was asked for and shows only for them.
+	const accounts = useSyncExternalStore(host.subscribe, () => host.accounts);
+	const [round, setRound] = useState({ live, accounts, count: 0 });
+	if (round.live !== live || (live && round.accounts !== accounts)) {
+		setRound({ live, accounts, count: live ? round.count + 1 : round.count });
+	}
+	useEffect(() => {
+		if (!live) return;
+		const again = () => setRound((last) => ({ ...last, count: last.count + 1 }));
+		window.addEventListener("focus", again);
+		return () => window.removeEventListener("focus", again);
+	}, [live]);
+	// An answer belongs to the exact task, policy, version and round it was asked for and shows only for them.
 	const [answer, setAnswer] = useState<{ key?: string; decision?: RouteDecision; error?: string }>({});
 	const asked = useRef(0);
 	const checked = previewTask(ask);
 	const task = "task" in checked ? checked.task : undefined;
-	const key = JSON.stringify([task ?? null, policy ?? null, version, blocked]);
+	const key = JSON.stringify([task ?? null, policy ?? null, version, blocked, live, round.count]);
 	useEffect(() => {
 		const turn = ++asked.current;
-		if (blocked || !task) return;
+		if (!live || blocked || !task) return;
 		const timer = setTimeout(() => {
 			host.request<RouteDecision>({ op: "routing-preview", task, ...(policy ? { policy } : {}) }).then(
 				(decision) => turn === asked.current && setAnswer({ key, decision }),
@@ -704,6 +723,7 @@ function Preview({ policy, blocked, models, version }: {
 	const set = <K extends keyof Ask>(field: K, value: Ask[K]) => setAsk((last) => ({ ...last, [field]: value }));
 	const current = answer.key === key ? answer : {};
 	const decision = current.decision;
+	const waiting = !blocked && !!task && !decision && !current.error;
 	const lines = decision && decisionLines(decision);
 	const name = (ref: RouteRef) => modelName(ref, models);
 
@@ -782,7 +802,8 @@ function Preview({ policy, blocked, models, version }: {
 
 				<div
 					aria-live="polite"
-					aria-busy={!blocked && !!task && !decision && !current.error}
+					aria-busy={live && waiting}
+					hidden={!live && waiting}
 					className={`flex flex-col gap-1.5 rounded-lg p-3 ${decision && !decision.model ? "bg-destructive/[0.06]" : "bg-muted/50"}`}
 				>
 					{policy && decision && <p className="text-xs text-muted-foreground">With your unsaved changes</p>}
@@ -822,7 +843,7 @@ function Preview({ policy, blocked, models, version }: {
 						)
 						: current.error
 						? <Problem>{current.error}</Problem>
-						: <Status>Asking the host…</Status>}
+						: live && <Status>Asking the host…</Status>}
 				</div>
 			</div>
 		</Group>

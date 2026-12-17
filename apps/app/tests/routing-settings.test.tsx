@@ -72,13 +72,19 @@ let current = view();
 let usage: RoutingUsage = { rows: [], gaps: [] };
 let usageFailure: string | undefined;
 let preview: RouteDecision = decision;
+// While set, a preview reply waits for it, carrying the answer the host had when asked.
+let previewHeld: Promise<void> | undefined;
 const sent: { op: string; [key: string]: unknown }[] = [];
+const listeners = new Set<() => void>();
 mock.module("../src/host", () => ({
 	host: {
 		status: "open",
 		accounts: [],
 		settingsVersion: 0,
-		subscribe: () => () => {},
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		},
 		request: async (request: { op: string; [key: string]: unknown }) => {
 			sent.push(request);
 			switch (request.op) {
@@ -87,8 +93,11 @@ mock.module("../src/host", () => ({
 				case "routing-usage":
 					if (usageFailure) throw new Error(usageFailure);
 					return usage;
-				case "routing-preview":
-					return preview;
+				case "routing-preview": {
+					const answer = preview;
+					await previewHeld;
+					return answer;
+				}
 				case "routing-discover":
 					return ["llama", "qwen"];
 				case "routing-endpoint": {
@@ -112,6 +121,13 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { RoutingSettings } = await import("../src/routing-settings");
 const { Limits, windowFacts } = await import("../src/routing-limits");
+const { host: fakeHost } = await import("../src/host");
+/** Changes what the host publishes and tells subscribers, as a host frame does. */
+const publish = (fields: { status?: "open" | "connecting"; accounts?: AccountStatus[] }) =>
+	act(async () => {
+		Object.assign(fakeHost, fields);
+		for (const listener of listeners) listener();
+	});
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
@@ -123,6 +139,8 @@ afterEach(async () => {
 	usage = { rows: [], gaps: [] };
 	usageFailure = undefined;
 	preview = decision;
+	previewHeld = undefined;
+	Object.assign(fakeHost, { status: "open", accounts: [] });
 });
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 300)));
@@ -679,6 +697,124 @@ test("a changed preview hides the earlier answer until the host replies", async 
 	expect(element.textContent).toContain("Asking the host…");
 	await settle();
 	expect(element.textContent).toContain("Prefer qualified local inference");
+});
+
+// The host's answer can change with the form untouched, when an account's remaining share does.
+const reserve: RouteDecision = {
+	...decision,
+	model: opus,
+	reason: "Less than 12.5% is left on the watched account.",
+	rule: "Big plans",
+	source: "rule",
+	excluded: [],
+};
+const answer = (element: HTMLElement) =>
+	element.querySelector("section[aria-label='Preview'] [aria-live]")!.textContent;
+const previews = () => sentOps("routing-preview").length;
+const focusWindow = () => act(async () => void window.dispatchEvent(new window.Event("focus")));
+
+test("returning to Routing asks again for the same task and hides the earlier answer until the host replies", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await click("Move Big plans up");
+	await type(field("Input tokens"), "13000");
+	await type(field("Output tokens"), "2048");
+	await settle();
+	expect(answer(element)).toContain("Prefer qualified local inference");
+	const before = previews();
+	const asked = sentOps("routing-preview").at(-1)!;
+	await click("Limits");
+	preview = reserve;
+	await settle();
+	expect(previews()).toBe(before);
+	await click("Routing");
+	expect(answer(element)).not.toContain("Prefer qualified local inference");
+	expect(answer(element)).toContain("Asking the host…");
+	await settle();
+	expect(sentOps("routing-preview").slice(before)).toEqual([asked]);
+	expect(asked.task).toEqual({ purpose: "implement", inputTokens: 13000, outputTokens: 2048 });
+	expect((asked.policy as RoutingPolicy).rules.map((rule) => rule.name)).toEqual(["Big plans", "Local recaps"]);
+	expect(answer(element)).toContain(reserve.reason);
+	expect([field("Input tokens").value, field("Output tokens").value]).toEqual(["13000", "2048"]);
+	expect(element.textContent).toContain("Unsaved changes");
+});
+
+test("a new account report asks again while Routing is shown, and waits for the return while it is not", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	let before = previews();
+	preview = reserve;
+	await publish({ accounts: [] });
+	expect(answer(element)).toContain("Asking the host…");
+	await settle();
+	await settle();
+	expect(previews()).toBe(before + 1);
+	expect(answer(element)).toContain(reserve.reason);
+	await click("Usage");
+	before = previews();
+	preview = decision;
+	await publish({ accounts: [] });
+	await focusWindow();
+	await settle();
+	expect(previews()).toBe(before);
+	await click("Routing");
+	await settle();
+	expect(previews()).toBe(before + 1);
+	expect(answer(element)).toContain("Prefer qualified local inference");
+});
+
+test("a disconnected host is not asked, and reconnecting asks again", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const before = previews();
+	preview = reserve;
+	await publish({ status: "connecting" });
+	await focusWindow();
+	await settle();
+	expect(previews()).toBe(before);
+	expect(answer(element)).not.toContain("Prefer qualified local inference");
+	expect(answer(element)).not.toContain("Asking the host…");
+	expect(element.querySelector("section[aria-label='Preview'] [aria-busy=true]")).toBeNull();
+	await publish({ status: "open" });
+	await settle();
+	expect(previews()).toBe(before + 1);
+	expect(answer(element)).toContain(reserve.reason);
+});
+
+test("an answer asked before leaving Routing never replaces the one asked on return", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	let release!: () => void;
+	previewHeld = new Promise((resolve) => (release = resolve));
+	await type(field("Input tokens"), "13000");
+	await settle();
+	await click("Limits");
+	previewHeld = undefined;
+	preview = reserve;
+	await click("Routing");
+	await settle();
+	expect(answer(element)).toContain(reserve.reason);
+	await act(async () => release());
+	await settle();
+	expect(answer(element)).toContain(reserve.reason);
+	expect(answer(element)).not.toContain("Prefer qualified local inference");
+});
+
+test("coming back to the window asks again while Routing is shown", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const before = previews();
+	preview = reserve;
+	await focusWindow();
+	expect(answer(element)).toContain("Asking the host…");
+	await settle();
+	expect(previews()).toBe(before + 1);
+	expect(answer(element)).toContain(reserve.reason);
 });
 
 test("a model offered only for reviews says so", async () => {
