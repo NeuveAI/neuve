@@ -79,6 +79,21 @@ export const chatCost = (value: number | undefined) =>
 
 export const routeKey =(model: RouteRef) => `${model.provider}/${model.modelId}`;
 
+/** The number typed in plain decimal or exponent form, such as 0.5, .5 or 1e-3, else NaN. Signs, commas and hex never read. */
+export function decimalNumber(text: string) {
+	const value = text.trim();
+	const number = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ? Number(value) : NaN;
+	// A positive value too small for a double reads as 0, which it never is.
+	const underflow = number === 0 && /[1-9]/.test(value.split(/e/i)[0]!);
+	return Number.isFinite(number) && !underflow ? number : NaN;
+}
+
+/** The safe whole number typed in digits only, else NaN. */
+export function wholeNumber(text: string) {
+	const value = text.trim();
+	return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
+}
+
 /** How usage groups a route. A server's model is one group across its tests and edits, and any other route is its own. */
 export function usageKey(model: RouteRef) {
 	const server = serverName(model.provider);

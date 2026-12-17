@@ -91,7 +91,8 @@ mock.module("../src/host", () => ({
 					return ["llama", "qwen"];
 				case "routing-endpoint": {
 					const endpoint = request.endpoint as Endpoint;
-					return view({ config: { ...current.config, endpoints: [...current.config.endpoints, endpoint] }, version: "v2" });
+					const others = current.config.endpoints.filter((saved) => saved.id !== endpoint.id);
+					return view({ config: { ...current.config, endpoints: [...others, endpoint] }, version: "v2" });
 				}
 				case "routing-remove":
 					return view({
@@ -686,4 +687,178 @@ test("a model offered only for reviews says so", async () => {
 	const options = [...element.querySelectorAll("option")].map((value) => value.textContent ?? "");
 	expect(options.some((value) => value.startsWith("GPT (review only)"))).toBe(true);
 	expect(options.some((value) => value.includes("(unavailable)"))).toBe(false);
+});
+
+const sentOps = (op: string) => sent.filter((request) => request.op === op);
+async function serverWithPrices(prices: [string, string, string, string], window = "8192", output = "1024") {
+	await page();
+	await click("Connect a server");
+	await type(field("Name"), "box");
+	await type(field("Base URL"), "http://127.0.0.1:9000/v1");
+	await type(field("Model"), "qwen");
+	await type(field("Context window"), window);
+	await type(field("Output cap"), output);
+	await click("Review and pricing");
+	for (const [index, label] of ["Input", "Output", "Cache read", "Cache write"].entries()) {
+		await type(field(label), prices[index]!);
+	}
+}
+async function reset() {
+	await act(async () => root?.unmount());
+	root = undefined;
+	document.body.replaceChildren();
+}
+
+test("prices keep what was typed, save decimal and exponent forms and refuse anything else", async () => {
+	for (const bad of ["-0.5", "0,25", "0x10", "1000001", "1e"]) {
+		await serverWithPrices([bad, "0", "0", "0"]);
+		expect(field("Input").value).toBe(bad);
+		await click("Test and save");
+		await settle();
+		expect(sentOps("routing-endpoint")).toEqual([]);
+		expect(document.body.textContent).toContain("Enter prices in dollars per million tokens, from 0 to 1,000,000.");
+		await reset();
+	}
+	await serverWithPrices(["1e-3", "0", ".5", "2"]);
+	await click("Test and save");
+	await settle();
+	expect(sentOps("routing-endpoint").at(-1)!.endpoint).toMatchObject({
+		rates: { input: 0.001, output: 0, cacheRead: 0.5, cacheWrite: 2 },
+	});
+});
+
+test("token limits must be whole numbers as typed and are never reread", async () => {
+	const window = "Enter the context window as whole tokens, up to 100,000,000.";
+	const cap = "Enter the output cap as whole tokens, up to 100,000,000.";
+	for (const [context, output, problem] of [
+		["1.5", "1024", window],
+		["8192", "-1", cap],
+		["8192", "1e3", cap],
+		["100000001", "1024", window],
+	] as const) {
+		await serverWithPrices(["", "", "", ""], context, output);
+		expect(field("Context window").value).toBe(context);
+		expect(field("Output cap").value).toBe(output);
+		await click("Test and save");
+		await settle();
+		expect(sentOps("routing-endpoint")).toEqual([]);
+		expect(document.body.textContent).toContain(problem);
+		await reset();
+	}
+});
+
+test("a saved price reloads as the same number and saves unchanged", async () => {
+	const rates = { input: 1e-7, output: 0, cacheRead: 0.5, cacheWrite: 12.25 };
+	current = view({ config: { version: 1, endpoints: [{ ...studio, rates }], policy } });
+	await page();
+	await click("Servers");
+	await click("Edit studio");
+	expect(field("Input").value).toBe("1e-7");
+	await click("Test and save");
+	await settle();
+	expect(sentOps("routing-endpoint").at(-1)!.endpoint).toMatchObject({ rates });
+});
+
+const openRule = (name: string) =>
+	act(async () =>
+		[...document.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")]
+			.find((value) => value.textContent?.startsWith(name))!.click()
+	);
+const savedRule = (index: number) => (sentOps("routing-policy").at(-1)!.policy as RoutingPolicy).rules[index];
+
+test("a rule's input size keeps what was typed and saves only a whole number or blank", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await openRule("Big plans");
+	const size = field("Input of at least (tokens)");
+	for (const bad of ["1.5", "-1", "0x10", "1e3"]) {
+		const before = sentOps("routing-preview").length;
+		await type(size, bad);
+		await settle();
+		expect(size.value).toBe(bad);
+		expect(element.textContent).toContain("Enter the input size in “Big plans” as whole tokens, or leave it blank.");
+		expect(button("Save").disabled).toBe(true);
+		expect(sentOps("routing-preview").length).toBe(before);
+	}
+	await type(size, "0");
+	await click("Save");
+	await settle();
+	expect(savedRule(1)).toEqual({ ...policy.rules[1]!, minInputTokens: 0 });
+	await type(size, "");
+	await click("Save");
+	await settle();
+	const { minInputTokens: _, ...anySize } = policy.rules[1]!;
+	expect(savedRule(1)).toEqual(anySize);
+});
+
+test("a remaining share keeps what was typed and saves a fraction above 0 up to 100", async () => {
+	const watched = { ...policy.rules[1]!, below: { model: opus, remainingPercent: 20 } };
+	current = view({ config: { version: 1, endpoints: [studio], policy: { ...policy, rules: [policy.rules[0]!, watched] } } });
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await openRule("Big plans");
+	const share = element.querySelector<HTMLInputElement>("input[aria-label='Remaining share']")!;
+	for (const bad of ["150", "0", "", "-5", "1,5"]) {
+		const before = sentOps("routing-preview").length;
+		await type(share, bad);
+		await settle();
+		expect(share.value).toBe(bad);
+		expect(element.textContent).toContain("Set the remaining share in “Big plans” above 0 and up to 100%.");
+		expect(button("Save").disabled).toBe(true);
+		expect(sentOps("routing-preview").length).toBe(before);
+	}
+	await type(share, "12.5");
+	await click("Save");
+	await settle();
+	expect(savedRule(1)!.below).toEqual({ model: opus, remainingPercent: 12.5 });
+	expect(share.value).toBe("12.5");
+});
+
+test("typed rule text moves with its rule and Discard restores the saved number", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await openRule("Big plans");
+	await type(field("Input of at least (tokens)"), "1.5");
+	await click("Move Big plans up");
+	expect(field("Input of at least (tokens)").value).toBe("1.5");
+	expect(element.textContent).toContain("Enter the input size in “Big plans” as whole tokens, or leave it blank.");
+	expect(button("Save").disabled).toBe(true);
+	const before = sentOps("routing-preview").length;
+	await click("Discard");
+	await settle();
+	await openRule("Big plans");
+	expect(field("Input of at least (tokens)").value).toBe("50000");
+	expect(sentOps("routing-preview").length).toBeGreaterThan(before);
+	expect(element.textContent).toContain("Prefer qualified local inference");
+});
+
+test("preview token estimates are asked only as whole numbers, with zero input and positive output", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await type(field("Input tokens"), "0");
+	await settle();
+	expect(sentOps("routing-preview").at(-1)!.task).toEqual({ purpose: "implement", inputTokens: 0 });
+	const output = "Enter output tokens as a whole number above 0, or leave it blank.";
+	for (const [label, bad, problem, restore] of [
+		["Output tokens", "0", output, ""],
+		["Output tokens", "1.5", output, ""],
+		["Input tokens", "-1", "Enter input tokens as a whole number, or leave it blank.", "0"],
+	] as const) {
+		const before = sentOps("routing-preview").length;
+		await type(field(label), bad);
+		await settle();
+		expect(field(label).value).toBe(bad);
+		expect(element.textContent).toContain(problem);
+		expect(element.textContent).not.toContain("Prefer qualified local inference");
+		expect(sentOps("routing-preview").length).toBe(before);
+		await type(field(label), restore);
+	}
+	await type(field("Output tokens"), "2048");
+	await settle();
+	expect(sentOps("routing-preview").at(-1)!.task).toEqual({ purpose: "implement", inputTokens: 0, outputTokens: 2048 });
+	expect(element.textContent).toContain("Prefer qualified local inference");
 });

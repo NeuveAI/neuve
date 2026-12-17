@@ -4,11 +4,15 @@ import { Button, Input } from "@ace/ui";
 import type { Endpoint, Rates, RoutingView } from "@ace/host/protocol";
 
 import { host } from "./host";
+import { decimalNumber, wholeNumber } from "./routing-data";
 import { age } from "./routing-limits";
 import { Confirm, Group, Problem, Row, Segmented, Status } from "./settings-layout";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const NAME = /^[a-z][a-z0-9-]{0,47}$/;
+// The host's own limits for a server's token caps and prices.
+const MAX_TOKENS = 100_000_000;
+const MAX_RATE = 1_000_000;
 const RATES = [
 	["input", "Input"],
 	["output", "Output"],
@@ -86,18 +90,20 @@ export function endpointOf(draft: Draft): { endpoint: Endpoint } | { problem: st
 	}
 	const modelId = draft.modelId.trim();
 	if (!modelId) return { problem: "Enter or list the served model." };
-	const contextWindow = Number(draft.contextWindow);
-	const maxOutputTokens = Number(draft.maxOutputTokens);
-	if (!Number.isInteger(contextWindow) || contextWindow <= 0) return { problem: "Enter the context window in tokens." };
-	if (!Number.isInteger(maxOutputTokens) || maxOutputTokens <= 0) return { problem: "Enter the output cap in tokens." };
+	const contextWindow = wholeNumber(draft.contextWindow);
+	const maxOutputTokens = wholeNumber(draft.maxOutputTokens);
+	const tokens = (value: number) => value > 0 && value <= MAX_TOKENS;
+	if (!tokens(contextWindow)) return { problem: "Enter the context window as whole tokens, up to 100,000,000." };
+	if (!tokens(maxOutputTokens)) return { problem: "Enter the output cap as whole tokens, up to 100,000,000." };
 	if (maxOutputTokens >= contextWindow) return { problem: "Keep the output cap below the context window." };
 	const entered = RATES.filter(([field]) => draft.rates[field].trim() !== "");
 	if (entered.length && entered.length < RATES.length) return { problem: "Enter all four prices, or none." };
 	const rates = entered.length
-		? Object.fromEntries(RATES.map(([field]) => [field, Number(draft.rates[field])])) as Rates
+		? Object.fromEntries(RATES.map(([field]) => [field, decimalNumber(draft.rates[field])])) as Rates
 		: undefined;
-	if (rates && Object.values(rates).some((value) => !Number.isFinite(value) || value < 0)) {
-		return { problem: "Prices are dollars per million tokens, zero or more." };
+	// A failed read is NaN, which fails both comparisons.
+	if (rates && Object.values(rates).some((value) => !(value >= 0 && value <= MAX_RATE))) {
+		return { problem: "Enter prices in dollars per million tokens, from 0 to 1,000,000." };
 	}
 	const revision = draft.revision.trim();
 	return {
@@ -515,7 +521,7 @@ export function ServerForm({ view, initial, onDone }: {
 						placeholder="32768"
 						disabled={busy}
 						value={draft.contextWindow}
-						onChange={(event) => set("contextWindow", event.target.value.replace(/[^\d]/g, ""))}
+						onChange={(event) => set("contextWindow", event.target.value)}
 					/>
 				</Field>
 				<Field id={`${id}-output`} label="Output cap">
@@ -526,7 +532,7 @@ export function ServerForm({ view, initial, onDone }: {
 						placeholder="4096"
 						disabled={busy}
 						value={draft.maxOutputTokens}
-						onChange={(event) => set("maxOutputTokens", event.target.value.replace(/[^\d]/g, ""))}
+						onChange={(event) => set("maxOutputTokens", event.target.value)}
 					/>
 				</Field>
 			</div>
@@ -570,7 +576,7 @@ export function ServerForm({ view, initial, onDone }: {
 											onChange={(event) =>
 												setDraft((last) => ({
 													...last,
-													rates: { ...last.rates, [field]: event.target.value.replace(/[^\d.]/g, "") },
+													rates: { ...last.rates, [field]: event.target.value },
 												}))}
 										/>
 									</Field>

@@ -17,10 +17,18 @@ import type {
 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
-import { decisionLines, modelName, routeKey } from "./routing-data";
+import { decimalNumber, decisionLines, modelName, routeKey, wholeNumber } from "./routing-data";
 import { Group, Problem, Row, Select, Status } from "./settings-layout";
 
 type Role = NonNullable<RouteRule["role"]>;
+/** A rule as edited, with the text typed for its numbers kept as typed. A number that does not read is NaN. */
+type DraftRule = RouteRule & { entered?: { size?: string; share?: string } };
+type DraftPolicy = Omit<RoutingPolicy, "rules"> & { rules: DraftRule[] };
+/** The policy the host takes, without the typed text. */
+const settled = (policy: DraftPolicy): RoutingPolicy => ({
+	...policy,
+	rules: policy.rules.map(({ entered: _, ...rule }) => rule),
+});
 
 export const PURPOSES: Record<RoutePurpose, string> = {
 	chat: "Chats",
@@ -54,8 +62,11 @@ export function policyProblem(policy: RoutingPolicy): string | undefined {
 		if (rule.role && rule.purpose && rule.purpose !== "implement") {
 			return `“${name}” names an agent role, which only build agents have.`;
 		}
+		if (rule.minInputTokens !== undefined && !(Number.isSafeInteger(rule.minInputTokens) && rule.minInputTokens >= 0)) {
+			return `Enter the input size in “${name}” as whole tokens, or leave it blank.`;
+		}
 		if (rule.below && !(rule.below.remainingPercent > 0 && rule.below.remainingPercent <= 100)) {
-			return `Set the remaining share in “${name}” between 1 and 100%.`;
+			return `Set the remaining share in “${name}” above 0 and up to 100%.`;
 		}
 	}
 }
@@ -66,8 +77,9 @@ export function ruleSummary(rule: RouteRule, name: (ref: RouteRef) => string) {
 		rule.purpose ? PURPOSES[rule.purpose] : "Any work",
 		rule.role && ROLES[rule.role].toLowerCase(),
 		rule.complexity && COMPLEXITY[rule.complexity].toLowerCase(),
-		rule.minInputTokens !== undefined && `input ≥ ${rule.minInputTokens.toLocaleString("en-US")}`,
-		rule.below && `${name(rule.below.model)} under ${rule.below.remainingPercent}% left`,
+		Number.isSafeInteger(rule.minInputTokens) && `input ≥ ${rule.minInputTokens!.toLocaleString("en-US")}`,
+		rule.below && !Number.isNaN(rule.below.remainingPercent)
+			&& `${name(rule.below.model)} under ${rule.below.remainingPercent}% left`,
 	].filter(Boolean).join(", ");
 	const then = rule.prefer.length ? rule.prefer.map(name).join(" → ") : "no model yet";
 	return `${when} → ${then}, else ${rule.fallback === "hold" ? "hold" : "default"}`;
@@ -225,7 +237,7 @@ function Labeled({ label, children, id }: { label: string; children: ReactNode; 
 }
 
 function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, onChange, onMove, onRemove }: {
-	rule: RouteRule;
+	rule: DraftRule;
 	index: number;
 	count: number;
 	open: boolean;
@@ -233,16 +245,16 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 	policy: RoutingPolicy;
 	disabled: boolean;
 	onOpen: (open: boolean) => void;
-	onChange: (rule: RouteRule) => void;
+	onChange: (rule: DraftRule) => void;
 	onMove: (from: number, to: number) => void;
 	onRemove: () => void;
 }) {
 	const id = useId();
 	const name = (ref: RouteRef) => modelName(ref, models);
-	const patch = (next: Partial<RouteRule>) => {
+	const patch = (next: Partial<DraftRule>) => {
 		const merged = { ...rule, ...next };
 		// Clearing a condition removes its field, so the saved rule holds only what was set.
-		for (const key of Object.keys(merged) as (keyof RouteRule)[]) {
+		for (const key of Object.keys(merged) as (keyof DraftRule)[]) {
 			if (merged[key] === undefined) delete merged[key];
 		}
 		onChange(merged);
@@ -329,10 +341,13 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 								className="h-7 text-xs tabular-nums"
 								placeholder="Any size"
 								disabled={disabled}
-								value={rule.minInputTokens ?? ""}
+								value={rule.entered?.size ?? rule.minInputTokens ?? ""}
 								onChange={(event) => {
-									const digits = event.target.value.replace(/[^\d]/g, "");
-									patch({ minInputTokens: digits ? Number(digits) : undefined });
+									const size = event.target.value;
+									patch({
+										minInputTokens: size.trim() ? wholeNumber(size) : undefined,
+										entered: { ...rule.entered, size },
+									});
 								}}
 							/>
 						</Labeled>
@@ -349,20 +364,26 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 								disabled={disabled}
 								value={rule.below?.model}
 								onChange={(model) =>
-									patch({ below: model && { model, remainingPercent: rule.below?.remainingPercent ?? 20 } })}
+									patch({
+										below: model && { model, remainingPercent: rule.below?.remainingPercent ?? 20 },
+										...(model ? {} : { entered: { ...rule.entered, share: undefined } }),
+									})}
 							/>
 							{rule.below && (
 								<label className="flex items-center gap-1.5 text-xs">
 									<span>under</span>
 									<Input
 										aria-label="Remaining share"
-										inputMode="numeric"
+										inputMode="decimal"
 										className="h-7 w-14 text-xs tabular-nums"
 										disabled={disabled}
-										value={rule.below.remainingPercent}
+										value={rule.entered?.share ?? rule.below.remainingPercent}
 										onChange={(event) => {
-											const value = Number(event.target.value.replace(/[^\d]/g, "")) || 0;
-											patch({ below: { ...rule.below!, remainingPercent: Math.min(100, value) } });
+											const share = event.target.value;
+											patch({
+												below: { ...rule.below!, remainingPercent: decimalNumber(share) },
+												entered: { ...rule.entered, share },
+											});
 										}}
 									/>
 									<span>% left</span>
@@ -410,19 +431,22 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 	const saved = view.config.policy;
 	// `base` is the saved policy an edit started from. A save elsewhere that leaves it unchanged,
 	// such as connecting a server, moves the edit onto the new version instead of discarding it.
-	const [draft, setDraft] = useState({ version: view.version, base: saved, policy: saved });
+	const [draft, setDraft] = useState<{ version: string; base: RoutingPolicy; policy: DraftPolicy }>(
+		{ version: view.version, base: saved, policy: saved },
+	);
 	const [open, setOpen] = useState<number>();
 	const [action, setAction] = useState<{ busy?: boolean; error?: string; message?: string }>({});
-	const dirty = !samePolicy(draft.policy, draft.base);
+	const policy = draft.policy;
+	const edited = settled(policy);
+	const dirty = !samePolicy(edited, draft.base);
 	if (draft.version !== view.version) {
 		if (!dirty) setDraft({ version: view.version, base: saved, policy: saved });
 		else if (samePolicy(draft.base, saved)) setDraft({ ...draft, version: view.version, base: saved });
 	}
 	const stale = dirty && draft.version !== view.version;
-	const policy = draft.policy;
 	const locked = disabled || view.managed || !!action.busy;
 	const models = view.models;
-	const set = (next: Partial<RoutingPolicy>) => {
+	const set = (next: Partial<DraftPolicy>) => {
 		setAction({});
 		setDraft((last) => {
 			const merged = { ...last.policy, ...next };
@@ -430,13 +454,13 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 			return { ...last, policy: merged };
 		});
 	};
-	const rules = (next: RouteRule[]) => set({ rules: next });
-	const problem = dirty ? policyProblem(policy) : undefined;
+	const rules = (next: DraftRule[]) => set({ rules: next });
+	const problem = dirty ? policyProblem(edited) : undefined;
 
 	async function save() {
 		setAction({ busy: true });
 		try {
-			const next = await host.request<RoutingView>({ op: "routing-policy", policy, version: draft.version });
+			const next = await host.request<RoutingView>({ op: "routing-policy", policy: edited, version: draft.version });
 			setDraft({ version: next.version, base: next.config.policy, policy: next.config.policy });
 			onView(next);
 			setAction({ message: "Saved." });
@@ -599,7 +623,7 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 			)}
 
 			<Preview
-				policy={dirty && !view.managed ? policy : undefined}
+				policy={dirty && !view.managed ? edited : undefined}
 				blocked={!!problem}
 				models={models}
 				version={view.version}
@@ -618,16 +642,24 @@ type Ask = {
 	images: boolean;
 };
 
-/** The task a preview asks about. Unset fields are left for the host to infer. */
-export function previewTask(ask: Ask): RoutingTask {
+/** The task a preview asks about, or what to fix first. Unset fields are left for the host to infer. */
+export function previewTask(ask: Ask): { task: RoutingTask } | { problem: string } {
+	const input = ask.inputTokens.trim() ? wholeNumber(ask.inputTokens) : undefined;
+	const output = ask.outputTokens.trim() ? wholeNumber(ask.outputTokens) : undefined;
+	if (Number.isNaN(input)) return { problem: "Enter input tokens as a whole number, or leave it blank." };
+	if (output !== undefined && !(output > 0)) {
+		return { problem: "Enter output tokens as a whole number above 0, or leave it blank." };
+	}
 	return {
-		purpose: ask.purpose,
-		...(ask.purpose === "implement" && ask.role ? { role: ask.role } : {}),
-		...(ask.complexity ? { complexity: ask.complexity } : {}),
-		...(ask.inputTokens ? { inputTokens: Number(ask.inputTokens) } : {}),
-		...(Number(ask.outputTokens) > 0 ? { outputTokens: Number(ask.outputTokens) } : {}),
-		...(ask.tools ? { tools: ask.tools === "yes" } : {}),
-		...(ask.images ? { images: true } : {}),
+		task: {
+			purpose: ask.purpose,
+			...(ask.purpose === "implement" && ask.role ? { role: ask.role } : {}),
+			...(ask.complexity ? { complexity: ask.complexity } : {}),
+			...(input !== undefined ? { inputTokens: input } : {}),
+			...(output !== undefined ? { outputTokens: output } : {}),
+			...(ask.tools ? { tools: ask.tools === "yes" } : {}),
+			...(ask.images ? { images: true } : {}),
+		},
 	};
 }
 
@@ -655,11 +687,12 @@ function Preview({ policy, blocked, models, version }: {
 	// An answer belongs to the exact task, policy and version it was asked for and shows only for them.
 	const [answer, setAnswer] = useState<{ key?: string; decision?: RouteDecision; error?: string }>({});
 	const asked = useRef(0);
-	const task = previewTask(ask);
-	const key = JSON.stringify([task, policy ?? null, version, blocked]);
+	const checked = previewTask(ask);
+	const task = "task" in checked ? checked.task : undefined;
+	const key = JSON.stringify([task ?? null, policy ?? null, version, blocked]);
 	useEffect(() => {
 		const turn = ++asked.current;
-		if (blocked) return;
+		if (blocked || !task) return;
 		const timer = setTimeout(() => {
 			host.request<RouteDecision>({ op: "routing-preview", task, ...(policy ? { policy } : {}) }).then(
 				(decision) => turn === asked.current && setAnswer({ key, decision }),
@@ -712,7 +745,7 @@ function Preview({ policy, blocked, models, version }: {
 							placeholder="Unknown"
 							className="h-7 text-xs tabular-nums"
 							value={ask.inputTokens}
-							onChange={(event) => set("inputTokens", event.target.value.replace(/[^\d]/g, ""))}
+							onChange={(event) => set("inputTokens", event.target.value)}
 						/>
 					</Labeled>
 					<Labeled id={`${id}-output`} label="Output tokens">
@@ -722,7 +755,7 @@ function Preview({ policy, blocked, models, version }: {
 							placeholder="Unknown"
 							className="h-7 text-xs tabular-nums"
 							value={ask.outputTokens}
-							onChange={(event) => set("outputTokens", event.target.value.replace(/[^\d]/g, ""))}
+							onChange={(event) => set("outputTokens", event.target.value)}
 						/>
 					</Labeled>
 					<Labeled id={`${id}-tools`} label="Tools">
@@ -749,12 +782,14 @@ function Preview({ policy, blocked, models, version }: {
 
 				<div
 					aria-live="polite"
-					aria-busy={!blocked && !decision && !current.error}
+					aria-busy={!blocked && !!task && !decision && !current.error}
 					className={`flex flex-col gap-1.5 rounded-lg p-3 ${decision && !decision.model ? "bg-destructive/[0.06]" : "bg-muted/50"}`}
 				>
 					{policy && decision && <p className="text-xs text-muted-foreground">With your unsaved changes</p>}
 					{blocked
 						? <Status>Fix the change above to preview it.</Status>
+						: "problem" in checked
+						? <Problem>{checked.problem}</Problem>
 						: decision && lines
 						? (
 							<>

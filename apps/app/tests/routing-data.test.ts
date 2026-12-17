@@ -1,11 +1,12 @@
 // Why: the usage view must not blur what a total stands for. A reported charge, an estimate from
 // entered rates (an explicit zero included), plan usage and unpriced work stay apart, incomplete
-// records are counted, and filters and days select exactly the calls they name.
+// records are counted, and filters and days select exactly the calls they name. Typed numbers are
+// read exactly as written or not at all, since a reread price or token count changes billing.
 import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { chatCost, costHeadline, daily, day, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
+import { chatCost, costHeadline, daily, day, decimalNumber, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter, wholeNumber } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -209,4 +210,18 @@ test("the ledger lists each route once, heaviest first, newest call first", () =
 	expect(lines[0]!.key).toBe("endpoint:studio/llama");
 	expect(lines[0]!.rows.map((value) => value.at)).toEqual([at(0), at(10)]);
 	expect(lines.find((line) => line.key === "claude-code/opus")!.accounts).toEqual(["work"]);
+});
+
+test("a typed decimal reads as written, in plain or exponent form, or not at all", () => {
+	expect(["0", ".5", "0.5", "12.", "12.5", "1e-3", "2E3", " 3 "].map(decimalNumber)).toEqual([0, 0.5, 0.5, 12, 12.5, 0.001, 2000, 3]);
+	for (const text of ["", "-0.5", "-1", "+1", "0,25", "0x10", "0b1", "Infinity", "1e999", "1e-400", "1e", ".", "1.2.3", "12%", "1 000"]) {
+		expect(decimalNumber(text)).toBeNaN();
+	}
+});
+
+test("a typed token count is a safe whole number in digits, or not at all", () => {
+	expect(["0", "4096", "007", " 8 "].map(wholeNumber)).toEqual([0, 4096, 7, 8]);
+	for (const text of ["", "1.5", "-1", "1e3", "0x10", "1,000", "9007199254740993", "15 tokens"]) {
+		expect(wholeNumber(text)).toBeNaN();
+	}
 });
