@@ -149,6 +149,63 @@ test("capacity comparisons require a fresh applicable window, below excludes equ
   }
 });
 
+// A displayed percentage can round across a reserve or even turn positive capacity into zero.
+test("reserves, rank and exhaustion use the reported share before display rounding", () => {
+  const state = config();
+  state.policy.rules = [
+    { ...rule, below: { model: large, remainingPercent: 12.5 } },
+  ];
+  const choice = (used: number) =>
+    input({
+      config: state,
+      statuses: [account("large", window(used))],
+    });
+  expect(chooseRoute(choice(0.875)).rule).toBeUndefined();
+  expect(chooseRoute(choice(0.87501))).toMatchObject({
+    rule: rule.name,
+    model: workstation,
+    reason: expect.stringContaining("12.499% remains"),
+  });
+  state.policy.rules[0]!.below!.remainingPercent = 12.3;
+  expect(chooseRoute(choice(0.877)).rule).toBeUndefined();
+  expect(chooseRoute({ ...choice(0.99999), bound: large }).source).toBe(
+    "session",
+  );
+  expect(chooseRoute({ ...choice(1), bound: large }).source).toBe("hold");
+  state.policy.automatic = [fast, large];
+  expect(
+    chooseRoute(
+      input({
+        config: state,
+        task: { purpose: "implement", complexity: "complex" },
+        statuses: [
+          account("large", window(0.875)),
+          account("fast", window(0.87501)),
+        ],
+      }),
+    ).model,
+  ).toEqual(large);
+});
+
+// A watched account can still have a current report after its model leaves the chat catalog.
+test("a reserve watches an account independently of which models can take this task", () => {
+  for (const candidates of [
+    [fastModel],
+    [fastModel, { ...large, available: false }],
+  ]) {
+    const request = input({
+      candidates,
+      statuses: [account("large", window(0.93))],
+    });
+    expect(chooseRoute(request)).toMatchObject({
+      model: fast,
+      rule: rule.name,
+    });
+    expect(chooseRoute({ ...request, bound: large }).source).toBe("hold");
+    expect(chooseRoute({ ...request, statuses: [] }).rule).toBeUndefined();
+  }
+});
+
 test("a rejection without a reset stops holding work once the report goes stale", () => {
   const rejected: LimitWindow = {
     window: "five-hour",

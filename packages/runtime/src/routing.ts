@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
 import { ACCOUNT_PROVIDER_PREFIX, accountForProvider } from "./account.ts";
+import { freshReport, remainingPercent } from "./allowance.ts";
 import type { AccountStatus, LimitWindow } from "./status.ts";
 
 const label = z
@@ -404,17 +405,14 @@ function allowance(
       w.window !== "overage" &&
       (!w.resetsAt || Date.parse(w.resetsAt) > now),
   );
-  const fresh = (w: LimitWindow) => {
-    const age = w.observedAt ? now - Date.parse(w.observedAt) : Infinity;
-    return age >= 0 && age <= 15 * 60_000;
-  };
+  const fresh = (w: LimitWindow) => freshReport(w.observedAt, now);
   // An account probe may confirm sign-in without supplying a new window.
   const rejected = relevant.some(
     (w) => w.status === "rejected" && (w.resetsAt !== undefined || fresh(w)),
   );
   const values = relevant.flatMap((w) => {
     if (!fresh(w) || w.utilization === undefined) return [];
-    return [Math.round((1 - w.utilization) * 10000) / 100];
+    return [remainingPercent(w.utilization)];
   });
   return {
     rejected,
@@ -535,9 +533,8 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
     const candidate = candidates.get(key)!;
     const model = { provider: candidate.provider, modelId: candidate.modelId };
     const endpoint = endpoints.get(key);
-    const status = candidate.account
-      ? accounts.get(candidate.account)
-      : undefined;
+    const account = candidate.account ?? accountForProvider(candidate.provider);
+    const status = account ? accounts.get(account) : undefined;
     const { remaining, rejected } = allowance(status, model, now);
     if (remaining !== undefined) capacity.set(key, remaining);
     const reason =
@@ -585,6 +582,16 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
   const fallback = policy.enabled
     ? (policy.defaultModel ?? (policy.automatic.length ? undefined : preferred))
     : preferred;
+  // A reserve can watch a named account even when the current task's catalog omits its model.
+  const watched = (ref: RouteRef) => {
+    const account = accountForProvider(ref.provider);
+    return (
+      capacity.get(identity(ref)) ??
+      (account
+        ? allowance(accounts.get(account), ref, now).remaining
+        : undefined)
+    );
+  };
   const rule =
     policy.enabled &&
     policy.rules.find(
@@ -596,14 +603,11 @@ export function chooseRoute(input: RoutingInput): RouteDecision {
           (task.inputTokens !== undefined &&
             task.inputTokens >= r.minInputTokens)) &&
         (!r.below ||
-          (capacity.get(identity(r.below.model)) ?? Infinity) <
-            r.below.remainingPercent),
+          (watched(r.below.model) ?? Infinity) < r.below.remainingPercent),
     );
   if (rule) {
     const first = rule.prefer.find((ref) => eligible.has(identity(ref)));
-    const remaining = rule.below
-      ? capacity.get(identity(rule.below.model))
-      : undefined;
+    const remaining = rule.below ? watched(rule.below.model) : undefined;
     const detail = rule.below
       ? " " +
         remaining +

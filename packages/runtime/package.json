@@ -13,6 +13,10 @@
       "types": "./.types/src/account.d.ts",
       "default": "./src/account.ts"
     },
+    "./allowance": {
+      "types": "./.types/src/allowance.d.ts",
+      "default": "./src/allowance.ts"
+    },
     "./routing": {
       "types": "./.types/src/routing.d.ts",
       "default": "./src/routing.ts"
