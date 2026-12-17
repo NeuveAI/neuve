@@ -113,7 +113,7 @@ function RouteSelect({ value, models, policy, onChange, empty, label, only, clas
 	const servers = offered.filter((model) => model.provider.startsWith("endpoint:"));
 	const others = offered.filter((model) => !model.provider.startsWith("endpoint:"));
 	const current = value && routeKey(value);
-	const missing = value && !models.some((model) => routeKey(model) === current);
+	const missing = value && !offered.some((model) => routeKey(model) === current);
 	const option = (model: RoutingModel) => (
 		<option key={routeKey(model)} value={routeKey(model)}>{optionText(model, models, policy)}</option>
 	);

@@ -955,6 +955,31 @@ test("a remaining share keeps what was typed and saves a fraction above 0 up to 
 	expect(share.value).toBe("12.5");
 });
 
+test("a watched model with no account keeps showing as the rule's watched model, and an account model still selects", async () => {
+	const watched = { ...policy.rules[1]!, below: { model: local, remainingPercent: 20 } };
+	current = view({ config: { version: 1, endpoints: [studio], policy: { ...policy, rules: [policy.rules[0]!, watched] } } });
+	const element = await page();
+	await click("Routing");
+	await settle();
+	await openRule("Big plans");
+	const select = element.querySelector<HTMLSelectElement>("select[aria-label='Account model to watch']")!;
+	expect(select.selectedOptions[0]!.textContent).toBe("llama · studio (missing)");
+	expect(select.selectedOptions[0]!.disabled).toBe(true);
+	expect([...select.options].filter((option) => !option.disabled).map((option) => option.textContent))
+		.toEqual(["Any remaining capacity", "Opus"]);
+	await type(element.querySelector<HTMLInputElement>("input[aria-label='Remaining share']")!, "15");
+	await settle();
+	expect(select.selectedOptions[0]!.textContent).toBe("llama · studio (missing)");
+	await act(async () => {
+		select.value = select.options[[...select.options].findIndex((option) => option.textContent === "Opus")]!.value;
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	await click("Save");
+	await settle();
+	expect(savedRule(1)!.below).toEqual({ model: opus, remainingPercent: 15 });
+	expect(select.selectedOptions[0]!.textContent).toBe("Opus");
+});
+
 test("typed rule text moves with its rule and Discard restores the saved number", async () => {
 	const element = await page();
 	await click("Routing");
