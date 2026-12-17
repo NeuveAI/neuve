@@ -73,6 +73,10 @@ export function costHeadline(sum: Totals) {
 export const dollars = (value: number) =>
 	value > 0 && value < 0.0001 ? "<$0.0001" : value > 0 && value < 0.01 ? fine.format(value) : usd.format(value);
 
+/** A chat's cost to four decimals, never rounding a positive amount to zero; `Unavailable` when any of its work has no price. */
+export const chatCost = (value: number | undefined) =>
+	value === undefined ? "Unavailable" : value > 0 && value < 0.0001 ? "<$0.0001" : fine.format(value);
+
 export const routeKey =(model: RouteRef) => `${model.provider}/${model.modelId}`;
 
 /** How usage groups a route. A server's model is one group across its tests and edits, and any other route is its own. */

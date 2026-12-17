@@ -44,6 +44,7 @@ import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
 import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
+import { chatCost } from "./routing-data";
 import type { Item } from "./transcript";
 
 export type ChannelDraft = { channel: string; text: string };
@@ -65,7 +66,6 @@ type Props = {
 const LINK = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 const GITHUB = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)\/?$/;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Links people and agents wrote in the chat, newest mention first; tool output is left out. */
@@ -185,7 +185,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number): D
 		...(usage?.tokens
 			? [
 				{ label: "Tokens", value: compact.format(usage.tokens) },
-				{ label: "Estimated cost", value: usage.cost === undefined ? "No price for this model" : dollars.format(usage.cost) },
+				{ label: "Estimated cost", value: chatCost(usage.cost) },
 			]
 			: []),
 		{ label: "Created", value: date.format(channel.created) },

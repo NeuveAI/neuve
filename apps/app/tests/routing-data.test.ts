@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { costHeadline, daily, day, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
+import { chatCost, costHeadline, daily, day, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -138,6 +138,14 @@ test("a small positive cost never reads as zero", () => {
 	expect(dollars(0.00001)).toBe("<$0.0001");
 	expect(dollars(0)).toBe("$0.00");
 	expect(totalCost(totals([row({ pricing: "reported", costUsd: 0.003 })]), dollars)).toBe("$0.003");
+});
+
+test("a chat's cost is unavailable without a price, zero when free and never rounds a small charge away", () => {
+	expect(chatCost(undefined)).toBe("Unavailable");
+	expect(chatCost(0)).toBe("$0.00");
+	expect(chatCost(0.000002)).toBe("<$0.0001");
+	expect(chatCost(0.002)).toBe("$0.002");
+	expect(chatCost(1.2345)).toBe("$1.2345");
 });
 
 test("one busy route keeps every call, newest first", () => {
