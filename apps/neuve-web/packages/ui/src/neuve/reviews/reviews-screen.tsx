@@ -110,15 +110,13 @@ export function WaitingPanel({ data }: { data: Pick<ReviewsData, "waiting"> }) {
   return (
     <section
       aria-label="Waiting on you"
-      className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 rounded-[16px] bg-surface p-5 shadow-[0_0_0_1px_var(--nv-line)] max-[600px]:p-4"
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-[16px] bg-surface p-5 shadow-[0_0_0_1px_var(--nv-line)] max-[600px]:p-4"
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="m-0 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-pretty">
-          {units > 0
-            ? `${plural(units, "unit", "units")} in ${plural(reviews, "review", "reviews")} ${units === 1 ? "waits" : "wait"} on you`
-            : "Nothing waits on you"}
-        </p>
-      </div>
+      <p className="m-0 min-w-0 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-pretty">
+        {units > 0
+          ? `${plural(units, "unit", "units")} in ${plural(reviews, "review", "reviews")} ${units === 1 ? "waits" : "wait"} on you`
+          : "Nothing waits on you"}
+      </p>
       {nextUnitId && (
         <NeuveLink
           destination={{ to: "unit", unitId: nextUnitId }}

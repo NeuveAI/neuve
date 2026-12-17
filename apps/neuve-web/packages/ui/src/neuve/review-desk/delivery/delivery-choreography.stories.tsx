@@ -28,6 +28,8 @@ import type { TransitionConfig } from "dialkit"
 import "dialkit/styles.css"
 import {
   animate,
+  frame as motionFrame,
+  frameData,
   motion,
   motionValue,
   useReducedMotionConfig,
@@ -650,18 +652,22 @@ const frame = () =>
   new Promise<number>((resolve) => requestAnimationFrame(resolve))
 
 /**
- * Samples `read` every frame for `duration` ms after the call. `t` is the
- * frame's own rAF timestamp (the clock motion animates on), from the first
- * frame, so frame-to-frame speeds carry no scheduling jitter.
+ * Samples `read` every frame for `duration` ms after the call, once motion
+ * has drawn the frame. `t` is the time motion drew it at, the clock its
+ * animations run on, from the first frame. A frame's rAF stamp is not that
+ * clock: motion draws later in the frame, by however long the frame's
+ * earlier work took, so speeds over rAF stamps jitter on a loaded machine.
  */
 async function sample<T>(duration: number, read: () => T) {
   const start = performance.now()
   const frames: Array<T & { t: number }> = []
   let first: number | undefined
   while (performance.now() - start < duration) {
-    const stamp = await frame()
-    first ??= stamp
-    frames.push({ ...read(), t: stamp - first })
+    const drawn = await new Promise<number>((resolve) =>
+      motionFrame.postRender(() => resolve(frameData.timestamp))
+    )
+    first ??= drawn
+    frames.push({ ...read(), t: drawn - first })
   }
   return frames
 }
@@ -813,7 +819,7 @@ async function heights(canvasElement: HTMLElement, stop: string) {
  * +180, +230, +260, +300, +330 and +450ms; Facts → Guided → Facts at +300ms)
  * retarget from where the stack is: its visual and layout heights stay in
  * the band between the two totals, it never moves faster than the morph's
- * curve at its peak (rAF clock), and it ends where it started.
+ * curve at its peak (motion's clock), and it ends where it started.
  */
 export const StackMovesOnce: Story = {
   args: { initialStop: "explained" },
@@ -872,8 +878,8 @@ export const StackMovesOnce: Story = {
         await expect(f.height).toBe("")
       }
       // Never faster than the morph's own curve at its peak (a jump would
-      // be): px per ms over two frames (motion's clock and the sampled rAF
-      // stamps differ by part of a frame), against the band's travel.
+      // be): px per ms over two frames on motion's clock, against the band's
+      // travel.
       const peak = peakSpeed(high - low)
       for (let i = 2; i < trace.length; i++) {
         const step = Math.abs(trace[i]!.h - trace[i - 2]!.h)

@@ -19,7 +19,7 @@
 		"@effect/platform-bun": "4.0.0",
 		"effect": "4.0.0",
 		"zod": "4.6.7",
-		"ws": "8.22.0",
+		"ws": "8.23.2",
 		"@neuve/records-schema": "workspace:*",
 		"@neuve/records-core": "workspace:*",
 		"@neuve/runtime": "workspace:*"

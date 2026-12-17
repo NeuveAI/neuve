@@ -1048,11 +1048,17 @@ The owner ruled on the design for recording disagreements between an implementer
 | --- | --- | --- |
 | 17.222 | Neuve stopping with about six of its pages open is fixed now, and testing gets better (owner, 16 December 2026, told that each open page held a live-updates stream against the browser's six connections to one host, and that no test could see it: "fix it now, yes. We have to have better testing hygiene") | **The maintainers' reading, beyond the words:** a fault found by hand ships with an automated test that fails without the fix, and behaviour that belongs to the browser is tested in a browser in CI. The desk's browser tests drive the CI runner's own Chrome against the built desk, and a missing browser fails CI rather than skipping |
 
+### Storybook's checks run in CI, 16 December 2026
+
+| # | Decision | Consequence for the code and the work |
+| --- | --- | --- |
+| 17.224 | Every code pull request and every push to main runs the Storybook stories that have a play function, in a real Chrome (owner, 16 December 2026, shown that it adds about 8 minutes of runner time to each code pull request, beside longer jobs, that 31 of the checks failed on main and had to be repaired first, and that the Vite update belonged to the same work: "go ahead") | CI's browser runners build Storybook and play every such story, and a failing, missing or timed-out story fails the run. A repair never weakens what a check proves. Vite moves to releases with the fix for GHSA-p4f5-76q4-ffq7, and the `storybook` command listens on 127.0.0.1 only |
+
 ### Model routing, 16 December 2026
 
 | # | Decision | Consequence for the code and the work |
 | --- | --- | --- |
-| 17.224 | Connect local and external models, choose a default or route by task and available usage, support custom rules and show token usage in Ace (owner, 16 December 2026). | **The maintainers' reading.** Keep Automatic opt-in. The [route and budget record](../architecture/decisions/0008-model-routes-and-budgets.md#choose-a-deployment) replaces the universal output cap for compatible servers with the deployment's own cap. Built-in routes retain their limits. With routing enabled a stored choice that loses access holds the work. Recovery must preserve the destination and tool state. |
+| 17.225 | Connect local and external models, choose a default or route by task and available usage, support custom rules and show token usage in Ace (owner, 16 December 2026). | **The maintainers' reading.** Keep Automatic opt-in. The [route and budget record](../architecture/decisions/0008-model-routes-and-budgets.md#choose-a-deployment) replaces the universal output cap for compatible servers with the deployment's own cap. Built-in routes retain their limits. With routing enabled a stored choice that loses access holds the work. Recovery must preserve the destination and tool state. |
 
 ### Still open for the owner
 

@@ -323,7 +323,7 @@ export const SharedMarkerHover: Story = {
     await waitFor(() =>
       expect(
         rail.getByRole("img", {
-          name: "2 suggested units share the open context",
+          name: "2 human-suggested units share the open context",
         })
       ).toBeVisible()
     )
@@ -331,7 +331,7 @@ export const SharedMarkerHover: Story = {
     await waitFor(() =>
       expect(
         rail.queryByRole("img", {
-          name: "2 suggested units share the open context",
+          name: "2 human-suggested units share the open context",
         })
       ).toBeNull()
     )
@@ -584,7 +584,7 @@ export const RailReviewMarks: Story = {
     await expect(within(rail).getAllByText("1 hunk").length).toBeGreaterThan(0)
     await expect(within(rail).queryByText(/1 hunks/)).toBeNull()
     await expect(canvas.queryByText(/yours to override/)).toBeNull()
-    for (const label of ["Suggested", "Agentic review"]) {
+    for (const label of ["Human-suggested", "Agentic review"]) {
       const group = canvas.getByRole("button", {
         name: new RegExp(`^${label}`),
       })
@@ -592,7 +592,7 @@ export const RailReviewMarks: Story = {
         fireEvent.click(group)
     }
     const suggested = await canvas.findByRole("list", {
-      name: "Suggested units",
+      name: "Human-suggested units",
     })
     const marks = suggested.querySelectorAll(
       '[data-review-mark][data-verdict="approved"]'
