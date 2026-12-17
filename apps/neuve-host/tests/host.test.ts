@@ -1568,7 +1568,11 @@ for (const terminal of ["stopped", "finished"] as const) for (const notify of [f
 	await writeFile(join(at.project, "README.md"), "next commit\n"); await git(at.project, "commit", "-qam", "next");
 	const next = await git(at.project, "rev-parse", "HEAD");
 	await until(() => events.some(event => event.kind === "neuve:review:new-commits" && event.head === next), "one durable commit row over the gateway");
-	expect(card()).toMatchObject({ newCommits: { head: next } });
+	const newCommits = await until(() => {
+		const value = card();
+		return value?.kind === "review" && value.newCommits;
+	}, "the new commit on the live review card");
+	expect(newCommits).toEqual({ head: next });
 	expect(await client.request({ op: "review-status", channel: record.id, query: { review: admission.request, chat } })).toMatchObject({ new_commits: true });
 	const pid = Number(await readFile(join(at.home, "channels", record.id, "worker.pid"), "utf8"));
 	if (retireCase) {
