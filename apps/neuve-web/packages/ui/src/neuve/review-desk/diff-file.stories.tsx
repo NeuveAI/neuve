@@ -277,6 +277,7 @@ export const GapKeyboardFull: Story = {
     await expect(gap.isConnected).toBe(false)
     await expectDocumentFocus(canvasElement.ownerDocument)
     await expect(landed()).toBe(true)
+    await expect(cell().matches(":focus-visible")).toBe(true)
     // One roving tab stop in the gutter, and it's the landing cell.
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
@@ -649,6 +650,7 @@ export const GapKeyboardRemovalEnd: Story = {
     await expect(gap.isConnected).toBe(false)
     await expectDocumentFocus(canvasElement.ownerDocument)
     await expect(landed()).toBe(true)
+    await expect(cell().matches(":focus-visible")).toBe(true)
     await expect(revealedCell(root, 19)?.matches(":focus")).toBe(false)
     const stops = root.querySelectorAll('[data-column-number][tabindex="0"]')
     await expect(stops).toHaveLength(1)
