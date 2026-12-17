@@ -83,7 +83,7 @@ import {
 import { thisBuild } from "./cli-command.ts";
 import { prepareWorkerStore, warnIfPaused } from "./installed-copy.ts";
 import { CLI_VERSION } from "./cli-version.ts";
-import { setupRequired } from "./setup-status.ts";
+import { repositorySetup, setupRequired } from "./setup-status.ts";
 
 export const WORKER_HELP = `Usage:
   neuve worker run [--repo <path> | --store <Records dir>] [--idle-seconds <n>]
@@ -406,6 +406,11 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
         ),
       );
       const recordsMissing = queue instanceof StoreMissing;
+      const root = recordsMissing
+        ? await realpath(repositoryRoot(repository))
+        : undefined;
+      const needsSetup =
+        root !== undefined && (await repositorySetup(root)) === undefined;
       const {
         jobs = [],
         notes = new Map<number, string>(),
@@ -413,7 +418,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
       } = recordsMissing ? {} : queue;
       const engine = await localBudget().jobs();
       const poolJobs = engine === "outdated" ? [] : engine;
-      if (engine === "outdated" && (!json || !recordsMissing))
+      if (engine === "outdated" && (!json || !needsSetup))
         await Bun.write(
           Bun.stderr,
           "neuve: The running engine is older and can't list its jobs.\n",
@@ -438,8 +443,7 @@ export const runJobsCli = async (args: readonly string[]): Promise<number> => {
           lines.unshift(formatJobs(jobs, notes, retired));
         await write(lines.join("\n") || "No jobs.");
       }
-      if (recordsMissing)
-        throw setupRequired(await realpath(repositoryRoot(repository)));
+      if (needsSetup) throw setupRequired(root);
       return 0;
     }
     case "inspect": {
