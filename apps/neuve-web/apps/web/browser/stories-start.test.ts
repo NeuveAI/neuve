@@ -29,7 +29,7 @@ if (
  * stay, the run's build and profiles may not.
  */
 const leftBy = async (
-  failing: (scratch: string) => Promise<unknown>,
+  failing: (scratch: string) => unknown,
   env: Record<string, string> = {}
 ) => {
   const scratch = mkdtempSync(join(tmpdir(), "neuve-stories-start-"))
