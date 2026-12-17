@@ -2,10 +2,12 @@
 // chose. A server is listed and tested only on an explicit click, its key goes to the host and no
 // further, a rule reorder saves the whole policy with untouched restrictions kept, the preview
 // shows the host's reasons, a managed policy cannot be edited, and usage drills into decisions.
+// Limits show what a window has left precisely enough to judge a rule's remaining share against.
 import { afterEach, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
 import type { Endpoint, RouteDecision, RoutingPolicy, RoutingUsage, RoutingView } from "@ace/host/protocol";
+import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
 const dom = new JSDOM("<!doctype html><body></body>");
 const { window } = dom;
@@ -109,6 +111,7 @@ mock.module("../src/host", () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { RoutingSettings } = await import("../src/routing-settings");
+const { Limits, windowFacts } = await import("../src/routing-limits");
 
 let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
@@ -861,4 +864,69 @@ test("preview token estimates are asked only as whole numbers, with zero input a
 	await settle();
 	expect(sentOps("routing-preview").at(-1)!.task).toEqual({ purpose: "implement", inputTokens: 0, outputTokens: 2048 });
 	expect(element.textContent).toContain("Prefer qualified local inference");
+});
+
+const at = Date.parse("2026-12-17T12:00:00.000Z");
+const iso = (offset: number) => new Date(at + offset).toISOString();
+const limit = (fields: Partial<LimitWindow> = {}): LimitWindow => ({
+	window: "weekly",
+	status: "allowed",
+	observedAt: iso(-60_000),
+	...fields,
+});
+
+test("a window's amount left is never rounded up, and a positive remainder never reads as none", () => {
+	for (const [utilization, amount] of [
+		[0.87501, "12.499% left"],
+		[0.875, "12.5% left"],
+		[0.877, "12.3% left"],
+		[0.88, "12% left"],
+		[0.99999, "0.001% left"],
+		[0.9999999, "<0.001% left"],
+		[0.123456789, "87.654% left"],
+		[0.0000001, "99.999% left"],
+		[0, "100% left"],
+		[1, "0% left"],
+	] as const) {
+		expect([utilization, windowFacts(limit({ utilization }), at).amount]).toEqual([utilization, amount]);
+	}
+	expect(windowFacts(limit({ status: "rejected", utilization: 1 }), at).amount).toBe("Limit reached");
+	expect(windowFacts(limit(), at).amount).toBe("No amount reported");
+});
+
+test("a report is current for fifteen minutes and never when dated ahead of now", () => {
+	const facts = (observedAt: string | undefined) => windowFacts(limit({ utilization: 0.5, observedAt }), at);
+	expect(facts(iso(-15 * 60_000))).toMatchObject({ stale: false, freshness: "Reported 15 minutes ago" });
+	expect(facts(iso(-15 * 60_000 - 1))).toMatchObject({ stale: true, freshness: "Out of date, reported 15 minutes ago" });
+	expect(facts(iso(1))).toMatchObject({ stale: true, freshness: "Out of date, report time is in the future" });
+	expect(facts(iso(5 * 60_000))).toMatchObject({ stale: true, freshness: "Out of date, report time is in the future" });
+	expect(facts(undefined)).toMatchObject({ stale: true, freshness: "Not reported" });
+});
+
+test("limits show each current window's amount with its meter, and drop a window whose reset has passed", async () => {
+	const account: AccountStatus = {
+		name: "work" as AccountStatus["name"],
+		kind: "chatgpt-subscription",
+		signIn: { state: "signed-in" },
+		checkedAt: iso(0),
+		limits: [
+			limit({ window: "five-hour", utilization: 0.87501, resetsAt: iso(3_600_000) }),
+			limit({ window: "weekly", utilization: 0.9999999 }),
+			limit({ window: "overage", status: "rejected", utilization: 1 }),
+			limit({ window: "other", utilization: 0.2, resetsAt: iso(-1) }),
+		],
+	};
+	const element = document.body.appendChild(document.createElement("div"));
+	root = createRoot(element);
+	await act(async () => root!.render(<Limits accounts={[account]} now={at} />));
+	const meters = [...element.querySelectorAll("[role=meter]")];
+	expect(meters.map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuenow")])).toEqual([
+		["5-hour limit used", "87.501"],
+		["Weekly limit used", "99.99999"],
+		["Extra usage used", "100"],
+	]);
+	expect((meters[0]!.firstElementChild as HTMLElement).style.width).toBe("87.501%");
+	expect(element.textContent).toContain("12.499% left");
+	expect(element.textContent).toContain("<0.001% left");
+	expect(element.textContent).toContain("Limit reached");
 });

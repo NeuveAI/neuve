@@ -1,13 +1,11 @@
 import { useSyncExternalStore } from "react";
 
+import { freshReport, remainingPercent } from "@neuve/runtime/allowance";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
 import { accountDescription, accountsCopy, accountTime, currentLimits } from "./accounts-copy";
 import { host } from "./host";
 import { Status } from "./settings-layout";
-
-/** A report older than this cannot satisfy a capacity rule, as the host's selector also holds. */
-export const FRESH = 15 * 60_000;
 
 const ago = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
@@ -19,17 +17,33 @@ export function age(at: string, now = Date.now()) {
 	return Math.abs(hours) < 24 ? ago.format(hours, "hour") : ago.format(Math.round(hours / 24), "day");
 }
 
-/** What a window has left and how current that is, as text a person and a test can read alike. */
+/**
+ * A share left as text that never shows more than was reported: at most three decimals, cut toward
+ * zero, and a positive share too small for them reads as <0.001%.
+ */
+function leftText(left: number) {
+	if (left > 0 && left < 0.001) return "<0.001% left";
+	const [whole, fraction = ""] = String(left).split(".");
+	const kept = fraction.slice(0, 3).replace(/0+$/, "");
+	return `${whole}${kept && `.${kept}`}% left`;
+}
+
+/**
+ * What a window has left and how current that is, as text a person and a test can read alike.
+ * `left` is the exact percentage the host's selector compares; `stale` matches its freshness rule.
+ */
 export function windowFacts(window: LimitWindow, now = Date.now()) {
-	const left = window.utilization === undefined ? undefined : Math.max(0, Math.round((1 - window.utilization) * 100));
-	const stale = !window.observedAt || now - Date.parse(window.observedAt) > FRESH;
+	const left = window.utilization === undefined ? undefined : remainingPercent(window.utilization);
+	const stale = !freshReport(window.observedAt, now);
 	return {
 		label: accountsCopy.windows[window.window] + (window.model ? ` (${window.model})` : ""),
 		left,
-		amount: window.status === "rejected" ? "Limit reached" : left === undefined ? "No amount reported" : `${left}% left`,
-		freshness: window.observedAt
-			? `${stale ? "Out of date, reported" : "Reported"} ${age(window.observedAt, now)}`
-			: "Not reported",
+		amount: window.status === "rejected" ? "Limit reached" : left === undefined ? "No amount reported" : leftText(left),
+		freshness: !window.observedAt
+			? "Not reported"
+			: Date.parse(window.observedAt) > now
+			? "Out of date, report time is in the future"
+			: `${stale ? "Out of date, reported" : "Reported"} ${age(window.observedAt, now)}`,
 		stale,
 	};
 }
