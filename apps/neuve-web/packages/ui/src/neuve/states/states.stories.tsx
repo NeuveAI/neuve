@@ -87,6 +87,11 @@ const HEADER_VIEWPORTS = {
     styles: { width: "1024px", height: "768px" },
     type: "desktop",
   },
+  w1280: {
+    name: "1280×800",
+    styles: { width: "1280px", height: "800px" },
+    type: "desktop",
+  },
 } as const
 
 /**
@@ -430,6 +435,7 @@ export const LongBranchHeaderHolds860: Story = {
 
 /** Where the row has room for it, the long branch shows in full. */
 export const LongBranchHeaderWhole: Story = {
+  ...atWidth("w1280"),
   decorators: DESK_DECORATORS,
   render: () => <LongBranchDeskLoads />,
   play: async ({ canvasElement, userEvent }) => {
