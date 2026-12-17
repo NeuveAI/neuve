@@ -81,7 +81,7 @@ test.skipIf(process.platform !== "linux")("a Docker alias that shares the host k
 });
 
 // A stand-in cannot prove a separate kernel, read-only host mounts or a clone surviving a cold boot.
-test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate clones, deliver Git commits, resume and tear down", async () => {
+test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate clones, deliver commits and preserve project and submodule drafts", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "neuve-vm-")));
 	const project = join(root, "project with spaces");
 	const channel = randomUUID();
@@ -120,27 +120,36 @@ test.skipIf(process.env.NEUVE_TEST_MICROVM !== "1")("real chat VMs keep separate
 	git("init", "-q", "-b", "main");
 	git("config", "user.name", "Agent");
 	git("config", "user.email", "agent@isolate.invalid");
-	git("commit", "-q", "--allow-empty", "-m", "base");
+	// Linux bind mounts retain the host uid, so a real guest must trust the nested submodule mirror too.
+	const upstream = join(root, "upstream");
+	git("init", "-q", "-b", "main", upstream);
+	git("-C", upstream, "-c", "user.name=Agent", "-c", "user.email=agent@isolate.invalid", "commit", "-q", "--allow-empty", "-m", "library");
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "deps/lib");
+	git("commit", "-qm", "base");
 	const boot = "cat /proc/sys/kernel/random/boot_id";
-	const first = await exec(1, boot);
+	const [first, linked] = (await exec(1, boot + " && git -C deps/lib rev-parse HEAD")).split("\n");
 	expect(first).toMatch(/^[a-f0-9-]{36}$/);
-	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next");
+	expect(linked).toBe(git("rev-parse", "HEAD:deps/lib"));
+	await exec(1, "test ! -w /neuve/mirror && test ! -w /neuve/server && echo saved > note && git add note && git commit -qm saved && echo draft > next && echo inner > deps/lib/work");
 	expect(git("show", set.ref(1, project) + ":note")).toBe("saved");
-	expect(await Bun.file(join(project, "note")).exists()).toBe(false);
+	expect(git("status", "--porcelain", "--ignore-submodules=none")).toBe("");
 	await set.idle(1);
-	const second = await exec(2, "test ! -e note && test ! -e next && " + boot);
+	const second = await exec(2, "test ! -e note && test ! -e next && test ! -e deps/lib/work && " + boot);
 	expect(second).toMatch(/^[a-f0-9-]{36}$/);
 	expect(second).not.toBe(first);
 	await set.idle(2);
-	const [resumed, draft] = (await exec(1, boot + " && cat next")).split("\n");
+	const [resumed, draft, inner] = (await exec(1, boot + " && cat next deps/lib/work")).split("\n");
 	expect(resumed).toMatch(/^[a-f0-9-]{36}$/);
 	expect(resumed).not.toBe(first);
 	expect(draft).toBe("draft");
+	expect(inner).toBe("inner");
 	await set.idle(1);
 	expect(await teardownChannel(options)).toEqual(new Map());
 	const snapshots = git("for-each-ref", "--format=%(refname)", "refs/neuve/snapshots/").split("\n");
 	expect(snapshots).toHaveLength(1);
 	expect(git("show", snapshots[0] + ":next")).toBe("draft");
+	const saved = git("rev-parse", snapshots[0] + ":deps/lib");
+	expect(git("-C", "deps/lib", "show", saved + ":work")).toBe("inner");
 	for (const chat of [1, 2]) expect(await state(chat)).toBe("missing");
 	// Two new guests, one resume and two snapshot boots can take over ten minutes under nested KVM.
 }, 15 * 60_000);
