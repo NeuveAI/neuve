@@ -560,9 +560,9 @@ export function ServerForm({ view, initial, onDone }: {
 							<legend className="pb-1 text-xs">USD per million tokens</legend>
 							<div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
 								{RATES.map(([field, label]) => (
-									<Field key={field} id={`${id}-${field}`} label={label}>
+									<Field key={field} id={`${id}-rate-${field}`} label={label}>
 										<Input
-											id={`${id}-${field}`}
+											id={`${id}-rate-${field}`}
 											inputMode="decimal"
 											className="h-7 text-xs tabular-nums"
 											disabled={busy}

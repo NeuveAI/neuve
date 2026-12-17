@@ -16,8 +16,8 @@ import type {
 } from "@ace/host/protocol";
 
 import { host } from "./host";
-import { decisionSource, routeLabel } from "./route-label";
-import { modelName, routeKey } from "./routing-data";
+import { routeLabel } from "./route-label";
+import { decisionLines, modelName, routeKey } from "./routing-data";
 import { Group, Problem, Row, Select, Status } from "./settings-layout";
 
 type Role = NonNullable<RouteRule["role"]>;
@@ -80,7 +80,8 @@ function optionText(model: RoutingModel, models: readonly RoutingModel[], policy
 	const allowed = !policy.allowedModels || policy.allowedModels.some((ref) => routeKey(ref) === routeKey(model));
 	return [
 		twin && model.account ? `${name} · ${model.account}` : name,
-		!model.available && "(unavailable)",
+		// `available` describes the chat catalog and `review` final-review support, still subject to sign-in.
+		!model.available && (model.review ? "(review only)" : "(unavailable)"),
 		!allowed && "(not allowed)",
 	].filter(Boolean).join(" ");
 }
@@ -564,18 +565,18 @@ export function PolicyEditor({ view, onView, disabled, override }: {
 				</div>
 			</Group>
 
-			{(dirty || action.error || action.message) && (
+			{!dirty && !action.error && action.message && <Status>{action.message}</Status>}
+			{(dirty || action.error) && (
 				<div
 					role="region"
-					aria-label="Unsaved routing changes"
-					className="sticky bottom-0 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-sm @md:flex-row @md:items-center @md:justify-between"
+					aria-label={dirty ? "Unsaved routing changes" : "Routing save"}
+					className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3 @md:flex-row @md:items-center @md:justify-between"
 				>
 					<div className="flex min-w-0 flex-col gap-0.5">
 						{dirty && <p className="text-xs font-medium">Unsaved changes</p>}
 						{stale && <Problem>Routing changed elsewhere. Discard to load it.</Problem>}
 						{problem && <Problem>{problem}</Problem>}
 						{action.error && <Problem>{action.error}</Problem>}
-						{!dirty && action.message && <Status>{action.message}</Status>}
 					</div>
 					{dirty && (
 						<div className="flex shrink-0 gap-2">
@@ -651,24 +652,26 @@ function Preview({ policy, blocked, models, version }: {
 		tools: "",
 		images: false,
 	});
-	const [answer, setAnswer] = useState<{ decision?: RouteDecision; error?: string; busy?: boolean }>({});
+	// An answer belongs to the exact task, policy and version it was asked for and shows only for them.
+	const [answer, setAnswer] = useState<{ key?: string; decision?: RouteDecision; error?: string }>({});
 	const asked = useRef(0);
 	const task = previewTask(ask);
 	const key = JSON.stringify([task, policy ?? null, version, blocked]);
 	useEffect(() => {
 		const turn = ++asked.current;
-		if (blocked) return setAnswer({});
-		setAnswer((last) => ({ ...last, busy: true }));
+		if (blocked) return;
 		const timer = setTimeout(() => {
 			host.request<RouteDecision>({ op: "routing-preview", task, ...(policy ? { policy } : {}) }).then(
-				(decision) => turn === asked.current && setAnswer({ decision }),
-				(error: Error) => turn === asked.current && setAnswer({ error: error.message }),
+				(decision) => turn === asked.current && setAnswer({ key, decision }),
+				(error: Error) => turn === asked.current && setAnswer({ key, error: error.message }),
 			);
 		}, 250);
 		return () => clearTimeout(timer);
 	}, [key]);
 	const set = <K extends keyof Ask>(field: K, value: Ask[K]) => setAsk((last) => ({ ...last, [field]: value }));
-	const decision = answer.decision;
+	const current = answer.key === key ? answer : {};
+	const decision = current.decision;
+	const lines = decision && decisionLines(decision);
 	const name = (ref: RouteRef) => modelName(ref, models);
 
 	return (
@@ -746,21 +749,25 @@ function Preview({ policy, blocked, models, version }: {
 
 				<div
 					aria-live="polite"
-					aria-busy={answer.busy}
+					aria-busy={!blocked && !decision && !current.error}
 					className={`flex flex-col gap-1.5 rounded-lg p-3 ${decision && !decision.model ? "bg-destructive/[0.06]" : "bg-muted/50"}`}
 				>
-					{policy && !blocked && <p className="text-xs text-muted-foreground">With your unsaved changes</p>}
+					{policy && decision && <p className="text-xs text-muted-foreground">With your unsaved changes</p>}
 					{blocked
 						? <Status>Fix the change above to preview it.</Status>
-						: decision
+						: decision && lines
 						? (
 							<>
 								<p className="text-sm font-medium">{decision.model ? name(decision.model) : "On hold"}</p>
-								<p className="text-xs text-muted-foreground">
-									{decisionSource(decision)}
-									{decision.task.complexity && ` · ${COMPLEXITY[decision.task.complexity].toLowerCase()} task`}
-								</p>
-								<p className="text-xs/relaxed">{decision.reason}</p>
+								{(lines.source || decision.task.complexity) && (
+									<p className="text-xs text-muted-foreground">
+										{[
+											lines.source,
+											decision.task.complexity && `${COMPLEXITY[decision.task.complexity].toLowerCase()} task`,
+										].filter(Boolean).join(" · ")}
+									</p>
+								)}
+								{lines.reason && <p className="text-xs/relaxed">{lines.reason}</p>}
 								{decision.excluded.length > 0 && (
 									<details className="text-xs">
 										<summary className="cursor-pointer rounded outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -778,8 +785,8 @@ function Preview({ policy, blocked, models, version }: {
 								)}
 							</>
 						)
-						: answer.error
-						? <Problem>{answer.error}</Problem>
+						: current.error
+						? <Problem>{current.error}</Problem>
 						: <Status>Asking the host…</Status>}
 				</div>
 			</div>

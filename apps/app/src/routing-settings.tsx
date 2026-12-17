@@ -60,7 +60,7 @@ export function RoutingSettings({ active, override }: { active: boolean; overrid
 	};
 	return (
 		<Page>
-			<div className="-mt-2 flex flex-col gap-3">
+			<div className="flex flex-col gap-3">
 				<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onChange={show} />
 				<span id="routing-views" hidden>Usage and routing views</span>
 				{offline && <Status>Waiting for Neuve Helper…</Status>}

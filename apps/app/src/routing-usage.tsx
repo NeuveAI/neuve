@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@ace/ui";
-import type { RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
+import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
 
 import { host } from "./host";
-import { decisionSource } from "./route-label";
 import {
 	choices,
+	costHeadline,
 	costText,
 	daily,
+	decisionLines,
 	dollars,
 	filterRows,
 	ledger,
@@ -101,6 +102,7 @@ export function UsageView({ active, models, onConnect }: {
 	const name = (key: string) => names.get(key) ?? "Other models";
 	const filtered = filter.work || filter.workspace || filter.model || filter.account;
 	const priced = sum.reportedCalls + sum.estimatedCalls > 0;
+	const headline = costHeadline(sum);
 
 	if (!usage) {
 		return (
@@ -169,15 +171,13 @@ export function UsageView({ active, models, onConnect }: {
 				</div>
 			</div>
 
-			<div className="grid gap-4 @md:grid-cols-[minmax(0,1fr)_auto] @md:items-end" aria-live="polite">
+			<div className="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_auto] @xl:items-end" aria-live="polite">
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<p className="text-xs text-muted-foreground">
-						{measure === "tokens" ? "Tokens" : "Charged and estimated, USD"}
-					</p>
+					<p className="text-xs text-muted-foreground">{measure === "tokens" ? "Tokens" : headline.label}</p>
 					<p className="text-2xl font-semibold tracking-tight tabular-nums">
-						{measure === "tokens" ? exact.format(sum.tokens) : totalCost(sum, dollars)}
+						{measure === "tokens" ? exact.format(sum.tokens) : headline.value}
 					</p>
-					<Coverage sum={sum} />
+					<Coverage sum={sum} measure={measure} />
 				</div>
 				<dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs @md:grid-cols-4">
 					{([
@@ -220,10 +220,13 @@ export function UsageView({ active, models, onConnect }: {
 }
 
 /** What the total covers and leaves out, counting charges, estimates, plan usage, unpriced tokens and incomplete records. */
-function Coverage({ sum }: { sum: Totals }) {
+function Coverage({ sum, measure }: { sum: Totals; measure: Measure }) {
+	// In cost, a single priced kind is already the headline's amount, so only mixed kinds repeat amounts.
+	const amounts = measure === "tokens" || (sum.reportedCalls > 0 && sum.estimatedCalls > 0);
+	const mixed = sum.unpriced > 0 || sum.subscription > 0;
 	const parts = [
-		sum.reportedCalls > 0 && `${dollars(sum.reported)} reported`,
-		sum.estimatedCalls > 0 && `${dollars(sum.estimated)} estimated from your rates`,
+		sum.reportedCalls > 0 && (amounts ? `${dollars(sum.reported)} reported` : mixed && "Reported by providers"),
+		sum.estimatedCalls > 0 && (amounts ? `${dollars(sum.estimated)} estimated from your rates` : mixed && "Estimated from your rates"),
 		sum.subscription > 0 && `${compact.format(sum.subscription)} tokens on plans`,
 		sum.unpriced > 0 && `${compact.format(sum.unpriced)} tokens unpriced`,
 		sum.partial > 0 && `${sum.partial} incomplete ${sum.partial === 1 ? "record" : "records"}`,
@@ -371,13 +374,7 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 								.join(" · ")}
 						</p>
 					)}
-					{row.decision && (
-						<p className="text-muted-foreground">
-							<span className="text-foreground">{decisionSource(row.decision)}</span>
-							{" · "}
-							{row.decision.reason}
-						</p>
-					)}
+					{row.decision && <DecisionLine decision={row.decision} />}
 				</li>
 			))}
 			{rows.length > count && (
@@ -388,6 +385,18 @@ function Calls({ rows }: { rows: RoutingUsageRow[] }) {
 				</li>
 			)}
 		</ul>
+	);
+}
+
+/** Why a call ran where it did, each fact once. */
+function DecisionLine({ decision }: { decision: RouteDecision }) {
+	const { source, reason } = decisionLines(decision);
+	const cause = decision.source === "hold" ? ["On hold", source].filter(Boolean).join(" · ") : source;
+	return (
+		<p className="text-muted-foreground">
+			<span className="text-foreground">{cause}</span>
+			{reason && ` · ${reason}`}
+		</p>
 	);
 }
 

@@ -68,6 +68,7 @@ const decision: RouteDecision = {
 
 let current = view();
 let usage: RoutingUsage = { rows: [], gaps: [] };
+let preview: RouteDecision = decision;
 const sent: { op: string; [key: string]: unknown }[] = [];
 mock.module("../src/host", () => ({
 	host: {
@@ -83,7 +84,7 @@ mock.module("../src/host", () => ({
 				case "routing-usage":
 					return usage;
 				case "routing-preview":
-					return decision;
+					return preview;
 				case "routing-discover":
 					return ["llama", "qwen"];
 				case "routing-endpoint": {
@@ -114,6 +115,7 @@ afterEach(async () => {
 	sent.length = 0;
 	current = view();
 	usage = { rows: [], gaps: [] };
+	preview = decision;
 });
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 300)));
@@ -419,5 +421,98 @@ test("usage drills from a route into each call's decision", async () => {
 	)!;
 	await act(async () => (line as HTMLButtonElement).click());
 	expect(element.textContent).toContain("Fix the parser");
-	expect(element.textContent).toContain("Matched a rule · Local recaps · Matched Local recaps.");
+	expect(element.textContent).toContain("Matched a rule · Local recaps");
+	expect(element.textContent).not.toContain("Matched Local recaps.");
+});
+
+test("a cost total with unpriced calls names what it covers without repeating itself", async () => {
+	usage = {
+		rows: [call({ pricing: "estimated", costUsd: 4.54 }), call({ model: opus, pricing: "unknown" })],
+		gaps: [],
+	};
+	const element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("Cost of priced calls, USD$4.54");
+	expect(element.textContent).toContain("Estimated from your rates");
+	expect(element.textContent).toContain("1K tokens unpriced");
+	expect(element.textContent).not.toContain("$4.54 estimated from your rates");
+	expect(element.textContent).not.toContain("est.+");
+});
+
+test("price fields and the output cap are separate inputs", async () => {
+	await page();
+	await click("Connect a server");
+	await click("Review and pricing");
+	const ids = [...document.querySelectorAll("input")].map((value) => value.id).filter(Boolean);
+	expect(new Set(ids).size).toBe(ids.length);
+	expect(field("Output")).not.toBe(field("Output cap"));
+	expect(field("Output").id).toContain("rate-");
+});
+
+test("saving leaves only a status, in the page's flow", async () => {
+	const element = await page();
+	await click("Routing");
+	await click("Move Big plans up");
+	await click("Save");
+	await settle();
+	expect(element.querySelector("[aria-label='Unsaved routing changes']")).toBeNull();
+	expect(element.querySelector(".sticky")).toBeNull();
+	expect([...element.querySelectorAll("[role=status]")].some((value) => value.textContent === "Saved.")).toBe(true);
+});
+
+test("a held preview says it once and keeps the host's reason", async () => {
+	preview = {
+		reason: "No eligible route for Local captions. Only local inference is allowed.",
+		rule: "Local captions",
+		excluded: [],
+		task: { purpose: "caption", complexity: "bounded" },
+		source: "hold",
+		policyVersion: "p1",
+	};
+	const element = await page();
+	await click("Routing");
+	await settle();
+	const result = element.querySelector("[aria-live][aria-busy]")!;
+	expect(result.textContent!.split("On hold")).toHaveLength(2);
+	expect(result.textContent).toContain("From Local captions");
+	expect(result.textContent).toContain("Only local inference is allowed.");
+});
+
+test("a rule match names its rule once and keeps the facts after it", async () => {
+	preview = { ...decision, source: "rule", rule: "Local captions", reason: "Matched Local captions. 12% remains, below 20%." };
+	const element = await page();
+	await click("Routing");
+	await settle();
+	expect(element.textContent).toContain("Matched a rule · Local captions");
+	expect(element.textContent).not.toContain("Matched Local captions.");
+	expect(element.textContent).toContain("12% remains, below 20%.");
+});
+
+test("a changed preview hides the earlier answer until the host replies", async () => {
+	const element = await page();
+	await click("Routing");
+	await settle();
+	expect(element.textContent).toContain("Prefer qualified local inference");
+	const work = [...document.querySelectorAll("select")].find((value) => value.querySelector("option[value=recap]")
+		&& value.closest("section[aria-label='Preview']"))!;
+	const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")!.set!;
+	await act(async () => {
+		setter.call(work, "recap");
+		work.dispatchEvent(new window.Event("change", { bubbles: true }));
+	});
+	expect(element.textContent).not.toContain("Prefer qualified local inference");
+	expect(element.textContent).toContain("Asking the host…");
+	await settle();
+	expect(element.textContent).toContain("Prefer qualified local inference");
+});
+
+test("a model offered only for reviews says so", async () => {
+	current = view({
+		models: [...view().models, { provider: "codex", modelId: "gpt", name: "GPT", local: false, available: false, review: true }],
+	});
+	const element = await page();
+	await click("Routing");
+	const options = [...element.querySelectorAll("option")].map((value) => value.textContent ?? "");
+	expect(options.some((value) => value.startsWith("GPT (review only)"))).toBe(true);
+	expect(options.some((value) => value.includes("(unavailable)"))).toBe(false);
 });

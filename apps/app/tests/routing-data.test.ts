@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 
 import type { RoutingUsageRow } from "@ace/host/protocol";
 
-import { daily, day, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
+import { costHeadline, daily, day, decisionLines, dollars, filterRows, ledger, series, totalCost, totals, type UsageFilter } from "../src/routing-data";
 
 const NOW = Date.parse("2026-12-16T12:00:00");
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -85,6 +85,26 @@ test("each day holds its own calls, and the lightest routes fold into one series
 
 test("cost series leave out routes with no price", () => {
 	expect(series(rows, "cost").map((line) => line.key)).toEqual(["anthropic/claude-x"]);
+});
+
+test("a decision says each fact once", () => {
+	expect(decisionLines({ source: "rule", rule: "Local recaps", reason: "Matched Local recaps." }))
+		.toEqual({ source: "Matched a rule · Local recaps", reason: undefined });
+	expect(decisionLines({ source: "rule", rule: "Low", reason: "Matched Low. 12% remains, below 20%." }).reason)
+		.toBe("12% remains, below 20%.");
+	expect(decisionLines({ source: "hold", rule: "Low", reason: "No eligible route for Low." }))
+		.toEqual({ source: "From Low", reason: "No eligible route for Low." });
+	expect(decisionLines({ source: "hold", reason: "Choose a default." })).toEqual({ source: undefined, reason: "Choose a default." });
+});
+
+test("the cost headline says what its amount covers", () => {
+	expect(costHeadline(totals([row({ pricing: "estimated", costUsd: 0.004 })]))).toEqual({
+		label: "Estimated cost, USD",
+		value: "$0.004",
+	});
+	expect(costHeadline(totals([row({ pricing: "estimated", costUsd: 4.54 }), row({})])).label).toBe("Cost of priced calls, USD");
+	expect(costHeadline(totals([row({ pricing: "reported", costUsd: 1 })])).label).toBe("Charged, USD");
+	expect(costHeadline(totals([row({})]))).toEqual({ label: "Cost, USD", value: "Unpriced" });
 });
 
 test("a small positive cost never reads as zero", () => {

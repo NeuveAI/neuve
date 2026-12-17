@@ -1,6 +1,6 @@
-import type { RouteRef, RoutingModel, RoutingUsageRow } from "@ace/host/protocol";
+import type { RouteDecision, RouteRef, RoutingModel, RoutingUsageRow } from "@ace/host/protocol";
 
-import { routeLabel, serverName } from "./route-label";
+import { decisionSource, routeLabel, serverName } from "./route-label";
 
 export type Work = RoutingUsageRow["work"];
 export type Measure = "tokens" | "cost";
@@ -34,6 +34,38 @@ const fine = new Intl.NumberFormat("en-US", {
 	minimumFractionDigits: 2,
 	maximumFractionDigits: 4,
 });
+
+/**
+ * A decision's cause and reason with nothing said twice. A hold names only the rule it came
+ * through, and a rule match drops the host's "Matched <rule>." opening while keeping any facts after it.
+ */
+export function decisionLines(decision: Pick<RouteDecision, "source" | "rule" | "reason">) {
+	const source = decision.source === "hold"
+		? decision.rule && `From ${decision.rule}`
+		: decisionSource(decision);
+	const opening = decision.rule && `Matched ${decision.rule}.`;
+	const reason = decision.source === "rule" && opening && decision.reason.startsWith(opening)
+		? decision.reason.slice(opening.length).trim()
+		: decision.reason;
+	return { source: source || undefined, reason: reason || undefined };
+}
+
+/**
+ * The cost headline's label and amount. The label says whether the amount is charged, estimated
+ * or both, and whether some calls in the selection have no price.
+ */
+export function costHeadline(sum: Totals) {
+	const priced = sum.reportedCalls + sum.estimatedCalls;
+	if (!priced) return { label: "Cost, USD", value: sum.subscription && !sum.unpriced ? "Plan" : "Unpriced" };
+	const label = sum.unpriced || sum.subscription
+		? "Cost of priced calls, USD"
+		: !sum.reportedCalls
+		? "Estimated cost, USD"
+		: !sum.estimatedCalls
+		? "Charged, USD"
+		: "Charged and estimated, USD";
+	return { label, value: dollars(sum.reported + sum.estimated) };
+}
 
 /** Dollars that never round a positive amount down to zero. */
 export const dollars = (value: number) =>
