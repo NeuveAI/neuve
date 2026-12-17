@@ -393,9 +393,9 @@ export const ChipHoverLights: Story = {
     await expect(lit(root, 37)).toBe(false)
     // The same tint, but for the last digit Chrome rounds a mixed colour to.
     const sourceTint = await tint(root, 30)
-    await expect(sourceTint).toHaveLength(phraseTint.length)
-    for (const [index, value] of sourceTint.entries())
-      await expect(value).toBeCloseTo(phraseTint[index]!, 5)
+    await expect(sourceTint.text).toEqual(phraseTint.text)
+    for (const [index, value] of sourceTint.numbers.entries())
+      await expect(value).toBeCloseTo(phraseTint.numbers[index]!, 5)
     await userEvent.unhover(source)
     await waitFor(() => expect(lit(root, 29)).toBe(false))
     // Keyboard focus lights too: Tab from the wait phrase to the Doc chip.

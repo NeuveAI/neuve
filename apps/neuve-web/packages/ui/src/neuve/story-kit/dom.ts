@@ -81,8 +81,9 @@ export function landed(root: ShadowRoot, line: number) {
 }
 
 /**
- * A row's tint once the diff's fades have finished: the numbers of its
- * computed inset shadow (the overlay draws the tint as one), colour first.
+ * A row's tint once the diff's fades have finished: its computed inset
+ * shadow (the overlay draws the tint as one), split into its numbers and
+ * the text around them.
  */
 export async function tint(root: ShadowRoot, line: number) {
   await Promise.all(
@@ -96,7 +97,10 @@ export async function tint(root: ShadowRoot, line: number) {
       .map((fade) => fade.finished.catch(() => undefined))
   )
   const shadow = getComputedStyle(row(root, line)!).boxShadow
-  return (shadow.match(/-?[\d.]+/g) ?? []).map(Number)
+  return {
+    text: shadow.split(/-?[\d.]+/),
+    numbers: (shadow.match(/-?[\d.]+/g) ?? []).map(Number),
+  }
 }
 
 /** Matches of `selector` summed over every diff host's shadow root. */
