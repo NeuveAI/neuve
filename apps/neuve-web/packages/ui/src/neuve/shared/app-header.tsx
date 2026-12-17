@@ -234,7 +234,10 @@ export function EmbeddedRow({
               {repo}
             </NeuveLink>
             <span aria-hidden="true">/</span>
-            <span className="min-w-0 truncate font-medium text-ink">
+            <span
+              title={branch}
+              className="min-w-0 truncate font-medium text-ink"
+            >
               {branch}
             </span>
             {commit && (
@@ -347,13 +350,22 @@ function FullHeader({
       {repo && branch && current !== "reviews" && (
         // On a phone at least the loading header's second row
         // (skeletons.tsx), so the page below holds still as it loads.
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-muted max-[600px]:order-last max-[600px]:min-h-[21px] max-[600px]:basis-full">
+        // Wider, it takes the row's free room, which the branch grows into.
+        <div className="flex min-w-0 grow flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-muted max-[600px]:order-last max-[600px]:min-h-[21px] max-[600px]:basis-full">
           {/* On a phone one line: it fits by shortening the branch (basis 0,
               growing to its full width where there is room), so the live
               status stays beside the commit. The logo leads to the Reviews
               page, so the breadcrumb starts at the range. */}
           <span className="contents max-[600px]:flex max-[600px]:max-w-max max-[600px]:min-w-0 max-[600px]:grow max-[600px]:basis-0 max-[600px]:items-center max-[600px]:gap-2">
-            <span className="truncate font-medium text-ink">{branch}</span>
+            {/* Wider, the row wraps as for the loading header's 20-character
+                branch (126px), and a longer name grows into the room its
+                row has left, shortened with "…" past it. */}
+            <span
+              title={branch}
+              className="truncate font-medium text-ink min-[600px]:w-[126px] min-[600px]:max-w-max min-[600px]:grow"
+            >
+              {branch}
+            </span>
             {commit && (
               <span className="shrink-0 rounded-md bg-raised px-2 py-0.5 font-mono text-[11.5px] whitespace-nowrap text-ink-2">
                 {commit}
@@ -378,7 +390,8 @@ function FullHeader({
           <LiveIndicator />
         </div>
       )}
-      <div className="flex-auto max-[600px]:hidden" />
+      {/* Takes the room the breadcrumb leaves: the controls end the row. */}
+      <div className="ml-auto max-[600px]:hidden" />
       <AgentsControl />
       {repo && (
         <button
