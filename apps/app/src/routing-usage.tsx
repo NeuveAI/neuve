@@ -120,8 +120,9 @@ export function UsageView({ active, models, onConnect }: {
 				<h3 className="text-sm font-medium">No usage recorded yet</h3>
 				<div className="flex gap-2">
 					{onConnect && <Button onClick={onConnect}>Connect a server</Button>}
-					<Button variant="ghost" disabled={busy} onClick={reload}>Refresh</Button>
+					<Button variant="ghost" disabled={busy} onClick={reload}>{busy ? "Refreshing…" : "Refresh"}</Button>
 				</div>
+				{error && <Problem>{error}</Problem>}
 				<Gaps gaps={usage.gaps} />
 			</div>
 		);
@@ -219,16 +220,27 @@ export function UsageView({ active, models, onConnect }: {
 	);
 }
 
-/** What the total covers and leaves out, counting charges, estimates, plan usage, unpriced tokens and incomplete records. */
+/**
+ * What the total covers and leaves out: charges, estimates, calls on plans and unpriced calls with
+ * their tokens when any were recorded, and incomplete records.
+ */
 function Coverage({ sum, measure }: { sum: Totals; measure: Measure }) {
 	// In cost, a single priced kind is already the headline's amount, so only mixed kinds repeat amounts.
 	const amounts = measure === "tokens" || (sum.reportedCalls > 0 && sum.estimatedCalls > 0);
-	const mixed = sum.unpriced > 0 || sum.subscription > 0;
+	const mixed = sum.unpricedCalls > 0 || sum.subscriptionCalls > 0 || sum.partial > 0;
+	const withTokens = (text: string, value: number) => value ? `${text} (${compact.format(value)} tokens)` : text;
+	// A kind that covers every call is named without counting the calls again.
+	const plans = sum.subscriptionCalls === sum.calls
+		? sum.calls === 1 ? "on a plan" : "on plans"
+		: sum.subscriptionCalls === 1 ? "1 call on a plan" : `${sum.subscriptionCalls} calls on plans`;
+	const unpriced = sum.unpricedCalls === sum.calls
+		? "unpriced"
+		: `${sum.unpricedCalls} unpriced ${sum.unpricedCalls === 1 ? "call" : "calls"}`;
 	const parts = [
 		sum.reportedCalls > 0 && (amounts ? `${dollars(sum.reported)} reported` : mixed && "Reported by providers"),
 		sum.estimatedCalls > 0 && (amounts ? `${dollars(sum.estimated)} estimated from your rates` : mixed && "Estimated from your rates"),
-		sum.subscription > 0 && `${compact.format(sum.subscription)} tokens on plans`,
-		sum.unpriced > 0 && `${compact.format(sum.unpriced)} tokens unpriced`,
+		sum.subscriptionCalls > 0 && withTokens(plans, sum.subscription),
+		sum.unpricedCalls > 0 && withTokens(unpriced, sum.unpriced),
 		sum.partial > 0 && `${sum.partial} incomplete ${sum.partial === 1 ? "record" : "records"}`,
 	].filter(Boolean);
 	return (
@@ -251,7 +263,13 @@ function Chart({ bars, lines, measure, name }: {
 	const step = bars.length > 7 ? Math.ceil(bars.length / 6) : 1;
 	// Ninety bars need narrower gaps to keep a visible bar on a phone.
 	const gap = bars.length > 30 ? "gap-px" : "gap-[3px]";
-	if (!max) return <Status>Every priced call in this selection cost {dollars(0)}.</Status>;
+	if (!max) {
+		return (
+			<Status>
+				{measure === "tokens" ? "No call in this selection recorded tokens." : `Every priced call in this selection cost ${dollars(0)}.`}
+			</Status>
+		);
+	}
 	return (
 		<figure className="flex flex-col gap-2">
 			<div
@@ -333,7 +351,11 @@ function Ledgers({ lines, name }: { lines: Ledger[]; name: (key: string) => stri
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-sm text-foreground">{name(line.key)}</span>
 								<span className="truncate text-muted-foreground">
-									{[...line.accounts, `${line.totals.calls} ${line.totals.calls === 1 ? "call" : "calls"}`].join(" · ")}
+									{[
+										...line.accounts,
+										`${line.totals.calls} ${line.totals.calls === 1 ? "call" : "calls"}`,
+										...line.totals.partial ? [`${line.totals.partial} incomplete`] : [],
+									].join(" · ")}
 								</span>
 							</span>
 							<span className="text-right tabular-nums">{compact.format(line.totals.tokens)}</span>

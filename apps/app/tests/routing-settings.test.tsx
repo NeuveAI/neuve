@@ -68,6 +68,7 @@ const decision: RouteDecision = {
 
 let current = view();
 let usage: RoutingUsage = { rows: [], gaps: [] };
+let usageFailure: string | undefined;
 let preview: RouteDecision = decision;
 const sent: { op: string; [key: string]: unknown }[] = [];
 mock.module("../src/host", () => ({
@@ -82,6 +83,7 @@ mock.module("../src/host", () => ({
 				case "routing":
 					return current;
 				case "routing-usage":
+					if (usageFailure) throw new Error(usageFailure);
 					return usage;
 				case "routing-preview":
 					return preview;
@@ -115,6 +117,7 @@ afterEach(async () => {
 	sent.length = 0;
 	current = view();
 	usage = { rows: [], gaps: [] };
+	usageFailure = undefined;
 	preview = decision;
 });
 
@@ -434,9 +437,82 @@ test("a cost total with unpriced calls names what it covers without repeating it
 	await measure("Cost");
 	expect(element.textContent).toContain("Cost of priced calls, USD$4.54");
 	expect(element.textContent).toContain("Estimated from your rates");
-	expect(element.textContent).toContain("1K tokens unpriced");
+	expect(element.textContent).toContain("1 unpriced call (1K tokens)");
 	expect(element.textContent).not.toContain("$4.54 estimated from your rates");
 	expect(element.textContent).not.toContain("est.+");
+});
+
+test("a failed refresh after an empty load shows its error and keeps Refresh and the gaps", async () => {
+	usage = { rows: [], gaps: ["One review receipt had no token counts."] };
+	const element = await page();
+	usageFailure = "The host could not read usage.";
+	await click("Refresh");
+	await settle();
+	expect(element.querySelector("[role=alert]")?.textContent).toBe("The host could not read usage.");
+	expect(element.textContent).toContain("One review receipt had no token counts.");
+	expect(button("Refresh").disabled).toBe(false);
+});
+
+const line = (text: string) =>
+	[...document.querySelectorAll("button[aria-expanded]")].find((value) => value.textContent?.includes(text))!.textContent!;
+const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+test("calls with no recorded tokens say so in Tokens, never a price", async () => {
+	usage = { rows: [call({ ...none, pricing: "estimated", costUsd: 0 })], gaps: [] };
+	const element = await page();
+	expect(element.textContent).toContain("No call in this selection recorded tokens.");
+	expect(element.textContent).not.toContain("Every priced call");
+});
+
+test("a priced total with a zero-token unpriced call reads as partial billing", async () => {
+	usage = { rows: [call({ pricing: "reported", costUsd: 0.5 }), call({ ...none })], gaps: [] };
+	const element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("Cost of priced calls, USD$0.50");
+	expect(element.textContent).toContain("2 calls · Reported by providers · 1 unpriced call");
+	expect(element.textContent).not.toContain("(0 tokens)");
+	expect(line("llama · studio")).toContain("$0.50+");
+	await act(async () => root?.unmount());
+	usage = { rows: [call({ pricing: "reported", costUsd: 0.5 }), call({}), call({ ...none })], gaps: [] };
+	const both = await page();
+	await measure("Cost");
+	expect(both.textContent).toContain("3 calls · Reported by providers · 2 unpriced calls (1K tokens)");
+});
+
+test("plan calls with no recorded tokens read as plan usage, not unpriced", async () => {
+	usage = { rows: [call({ ...none, model: opus, pricing: "subscription" })], gaps: [] };
+	const element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("Cost, USDPlan");
+	expect(element.textContent).toContain("1 call · on a plan");
+	expect(element.textContent).not.toContain("Unpriced");
+	expect(line("Opus")).toContain("Plan");
+});
+
+test("incomplete records keep a priced total from reading as complete billing", async () => {
+	usage = {
+		rows: [call({ pricing: "reported", costUsd: 0.5, partial: true }), call({ ...none, model: opus, partial: true })],
+		gaps: [],
+	};
+	const element = await page();
+	await measure("Cost");
+	expect(element.textContent).toContain("Cost of priced calls, USD$0.50");
+	expect(element.textContent).toContain("1 unpriced call · 2 incomplete records");
+	expect(line("llama · studio")).toContain("1 incomplete");
+	expect(line("llama · studio")).toContain("$0.50+");
+	expect(line("Opus")).toContain("1 incomplete");
+	expect(line("Opus")).toContain("Unpriced");
+	await act(async () => root?.unmount());
+	usage = { rows: [call({ pricing: "reported", costUsd: 0.5, partial: true })], gaps: [] };
+	const only = await page();
+	await measure("Cost");
+	expect(only.textContent).toContain("Known cost, USD$0.50");
+	expect(only.textContent).toContain("1 call · Reported by providers · 1 incomplete record");
+	await act(async () => root?.unmount());
+	usage = { rows: [call({ ...none, partial: true })], gaps: [] };
+	const unknown = await page();
+	await measure("Cost");
+	expect(unknown.textContent).toContain("Cost, USDUnpriced1 call · unpriced · 1 incomplete record");
 });
 
 test("price fields and the output cap are separate inputs", async () => {

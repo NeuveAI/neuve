@@ -107,6 +107,30 @@ test("the cost headline says what its amount covers", () => {
 	expect(costHeadline(totals([row({})]))).toEqual({ label: "Cost, USD", value: "Unpriced" });
 });
 
+test("calls with no recorded tokens still count toward what a total leaves out", () => {
+	const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	const dollars = (value: number) => `$${value.toFixed(2)}`;
+	const mixed = totals([row({ pricing: "reported", costUsd: 0.5 }), row({ ...none })]);
+	expect(mixed).toMatchObject({ unpriced: 0, unpricedCalls: 1, tokens: 200 });
+	expect(costHeadline(mixed).label).toBe("Cost of priced calls, USD");
+	expect(totalCost(mixed, dollars)).toBe("$0.50+");
+	const plan = totals([row({ ...none, pricing: "subscription" })]);
+	expect(plan).toMatchObject({ subscription: 0, subscriptionCalls: 1 });
+	expect(totalCost(plan, dollars)).toBe("Plan");
+	expect(costHeadline(plan).value).toBe("Plan");
+	expect(totalCost(totals([row({ ...none, pricing: "estimated", costUsd: 0 })]), dollars)).toBe("$0.00 est.");
+});
+
+test("a priced total with incomplete records never reads as complete billing", () => {
+	const dollars = (value: number) => `$${value.toFixed(2)}`;
+	const partial = totals([row({ pricing: "reported", costUsd: 0.5, partial: true })]);
+	expect(costHeadline(partial).label).not.toBe("Charged, USD");
+	expect(totalCost(partial, dollars)).toBe("$0.50+");
+	const unknown = totals([row({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, partial: true })]);
+	expect(totalCost(unknown, dollars)).toBe("Unpriced");
+	expect(costHeadline(unknown).value).toBe("Unpriced");
+});
+
 test("a small positive cost never reads as zero", () => {
 	expect(dollars(0.004)).toBe("$0.004");
 	expect(dollars(0.00001)).toBe("<$0.0001");
