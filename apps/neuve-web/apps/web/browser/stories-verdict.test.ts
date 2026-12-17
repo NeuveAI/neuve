@@ -34,8 +34,12 @@ const verdictAfter = async (events: Array<[string, unknown]>) => {
   url.searchParams.set("id", "a--story")
   url.searchParams.set("events", JSON.stringify(events))
   await tab.navigate(url.href)
-  await tab.until(`location.search.includes("events")`, "the page loads")
-  await tab.until(`document.readyState === "complete"`, "the page loads")
+  // navigate returns before the new page commits: wait for this page itself,
+  // not a state the previous one also meets.
+  await tab.until(
+    `location.href === ${JSON.stringify(url.href)} && document.readyState === "complete"`,
+    "the page loads"
+  )
   return tab.evaluate("window.__verdict ?? null")
 }
 
@@ -91,8 +95,10 @@ describe.skipIf(chrome === undefined)("the runner's verdict on a story", () => {
   })
 
   test("a missing story fails without a finish", async () => {
-    expect(await verdictAfter([["storyMissing", "a--story"]])).toMatchObject({
+    expect(await verdictAfter([["storyMissing", "a--story"]])).toEqual({
+      id: "a--story",
       status: "error",
+      errors: ["storyMissing: a--story"],
     })
   })
 
