@@ -66,7 +66,7 @@ An earlier setup wrote `config.json`, `initial-index.json` and the links `bin/ne
 
 On Linux x64 and arm64, Ace can run each chat in a separate Linux micro-VM with its own clone. Each running chat requests 8 GiB of memory and up to two CPUs. The VM stops when the turn ends and its calls finish. The next turn can resume the same clone.
 
-A VM and its agent share one place in the [agent pool](../../architecture/decisions/0019-agent-control-plane.md#the-engine). When the pool is full the guest waits before booting. Run `neuve jobs` on the workspace host to see running and waiting jobs. The default cap is based on CPU threads. Set `NEUVE_AGENT_POOL` to a smaller positive number before the engine starts if the host has less memory than those guests would need.
+A VM and its agent share one place in the [agent pool](../../architecture/decisions/0019-agent-control-plane.md#the-engine). When the pool is full the guest waits before booting. Run `neuve jobs` on the workspace host to see running and waiting jobs. The default cap is based on CPU threads. If memory is tight, export `NEUVE_AGENT_POOL` with a smaller positive integer in every shell that starts Neuve or Ace. The first command to start the engine sets the cap for its lifetime.
 
 Setup and upgrade check for the optional runtime. They do not install privileged software, restart Docker or grant access to its socket. [Docker daemon access carries root privileges](https://docs.docker.com/engine/install/linux-postinstall/), so only use a trusted local Engine.
 
