@@ -291,11 +291,18 @@ function shiftedNode(node: Node | null) {
  * never moves the parts around it. `ignoring` names that part when it may
  * move inside itself (a composer growing with its text): shifts of nodes in
  * it don't count, and the play asserts its frame instead.
+ *
+ * The baseline is the page as drawn before the action: a shift is measured
+ * between painted frames, so anything laid out but not yet painted when it
+ * starts (rows a renderer has just written) is painted first and never
+ * counted as the action's.
  */
 export async function expectNoLayoutShift(
   action: () => Promise<unknown>,
   { ignoring }: { ignoring?: Element } = {}
 ) {
+  // The second callback runs after the first frame has painted.
+  await frames(2)
   const shifts: Array<LayoutShift> = []
   const observer = new PerformanceObserver((list) => {
     shifts.push(...(list.getEntries() as Array<LayoutShift>))
@@ -317,7 +324,11 @@ export async function expectNoLayoutShift(
           `${shiftedNode(source.node)} moved ${Math.round(source.currentRect.x - source.previousRect.x)}, ${Math.round(source.currentRect.y - source.previousRect.y)}`
       )
   )
-  await expect(moved, "Nothing around the interaction moves").toEqual([])
+  // The message names every move: the compared value prints truncated.
+  await expect(
+    moved,
+    `Nothing around the interaction moves:\n${moved.join("\n")}`
+  ).toEqual([])
 }
 
 /**

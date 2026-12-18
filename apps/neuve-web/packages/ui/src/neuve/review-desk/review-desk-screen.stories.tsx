@@ -338,6 +338,49 @@ export const SharedMarkerHover: Story = {
   },
 }
 
+/** Whether any line of the desk's diffs shows the landing tint. */
+function landing(canvasElement: HTMLElement) {
+  return hosts(canvasElement).some((host) =>
+    host.shadowRoot?.querySelector("[data-overlay-land]")
+  )
+}
+
+/**
+ * A pin click on a wrapped line moves nothing: the desk redraws the line as
+ * its card opens and as the landing tint comes and goes, and the line keeps
+ * its pins' room in every frame, so its code never rewraps.
+ */
+const pinClickOnWrappedLine: Story = {
+  play: async ({ canvasElement, userEvent }) => {
+    // Every file drawn: a file still growing would move what the click reads.
+    for (let index = 0; index < hosts(canvasElement).length; index++)
+      await diffRoot(canvasElement, index)
+    const pin = await placedPin(canvasElement, "doc")
+    pin.scrollIntoView({ block: "center" })
+    await expectNoLayoutShift(async () => {
+      await userEvent.click(pin)
+      await waitFor(() => expect(pin).toHaveAttribute("aria-expanded", "true"))
+      await waitFor(() => expect(landing(canvasElement)).toBe(true))
+      await waitFor(() => expect(landing(canvasElement)).toBe(false), {
+        timeout: 3000,
+      })
+    })
+  },
+}
+
+export const PinClickOnWrappedLine: Story = {
+  ...pinClickOnWrappedLine,
+  globals: { viewport: { value: "narrow860", isRotated: false } },
+}
+
+export const PinClickOnWrappedLinePhone: Story = {
+  ...pinClickOnWrappedLine,
+  globals: { viewport: { value: "phone", isRotated: false } },
+}
+
+/** At a desktop width the line doesn't wrap; the click moves nothing there either. */
+export const PinClickOnUnwrappedLine: Story = { ...pinClickOnWrappedLine }
+
 /** L3: the ticket behind the conflict, drilled from its card. */
 export const SourceSheetOpen: Story = {
   args: deskAt("revoke-live", { open: "conflict", sheet: "conflict" }),
